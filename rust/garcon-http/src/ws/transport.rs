@@ -38,22 +38,36 @@ enum SocketState {
     Terminated,
 }
 
+pub(crate) enum BrowserRead {
+    Frame(Frame),
+    NextBatch,
+    Closed,
+}
+
+#[derive(PartialEq, Eq)]
+enum ReadBatch {
+    Ready,
+    Buffered,
+    Exhausted,
+}
+
 pub(crate) struct BrowserTransport<S> {
     codec: RefCell<WebSocket<ClientSocket<S>>>,
-    socket: Rc<RefCell<ClientWrites<S>>>,
+    socket: Rc<RefCell<ClientIo<S>>>,
     task: RefCell<Option<Waker>>,
     state: Cell<SocketState>,
     local_close: Cell<Option<BrowserClose>>,
 }
 
-struct ClientWrites<S> {
+struct ClientIo<S> {
     socket: S,
     pending: BytesMut,
     hard_limit: usize,
     last_input: Instant,
+    read_batch: ReadBatch,
 }
 
-impl<S: AsyncWrite + Unpin> ClientWrites<S> {
+impl<S: AsyncWrite + Unpin> ClientIo<S> {
     fn poll_drain(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         while !self.pending.is_empty() {
             let written =
@@ -85,7 +99,7 @@ impl<S: AsyncWrite + Unpin> ClientWrites<S> {
     }
 }
 
-struct ClientSocket<S>(Rc<RefCell<ClientWrites<S>>>);
+struct ClientSocket<S>(Rc<RefCell<ClientIo<S>>>);
 
 impl<S: AsyncRead + Unpin> AsyncRead for ClientSocket<S> {
     fn poll_read(
@@ -94,10 +108,17 @@ impl<S: AsyncRead + Unpin> AsyncRead for ClientSocket<S> {
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
         let mut socket = self.0.borrow_mut();
+        // The codec has drained the complete frames. poll_frame turns this
+        // Pending into a read boundary rather than waiting for a wake.
+        if socket.read_batch != ReadBatch::Ready {
+            socket.read_batch = ReadBatch::Exhausted;
+            return Poll::Pending;
+        }
         let before = buf.filled().len();
         let result = Pin::new(&mut socket.socket).poll_read(cx, buf);
         if buf.filled().len() > before {
             socket.last_input = Instant::now();
+            socket.read_batch = ReadBatch::Buffered;
         }
         result
     }
@@ -132,11 +153,12 @@ impl<S: AsyncRead + AsyncWrite + Unpin> BrowserTransport<S> {
         shared_message_limit: usize,
         hard_write_limit: usize,
     ) -> yawc::Result<Rc<Self>> {
-        let socket = Rc::new(RefCell::new(ClientWrites {
+        let socket = Rc::new(RefCell::new(ClientIo {
             socket,
             pending: BytesMut::new(),
             hard_limit: hard_write_limit,
             last_input: Instant::now(),
+            read_batch: ReadBatch::Ready,
         }));
         // The inflater checks an exclusive boundary; the shared Bun limit is inclusive.
         let limit = shared_message_limit.saturating_add(1);
@@ -160,16 +182,26 @@ impl<S: AsyncRead + AsyncWrite + Unpin> BrowserTransport<S> {
         }))
     }
 
-    pub(crate) fn poll_frame(&self, cx: &mut Context<'_>) -> Poll<yawc::Result<Option<Frame>>> {
+    pub(crate) fn poll_frame(&self, cx: &mut Context<'_>) -> Poll<yawc::Result<BrowserRead>> {
         self.task.replace(Some(cx.waker().clone()));
         if self.state.get() != SocketState::Open {
-            return Poll::Ready(Ok(None));
+            return Poll::Ready(Ok(BrowserRead::Closed));
         }
         if let Poll::Ready(Err(error)) = self.socket.borrow_mut().poll_drain(cx) {
             return Poll::Ready(Err(error.into()));
         }
         let mut codec = self.codec.borrow_mut();
-        let result = std::task::ready!(codec.poll_next_frame(cx));
+        let result = match codec.poll_next_frame(cx) {
+            Poll::Ready(result) => result,
+            Poll::Pending => {
+                let mut socket = self.socket.borrow_mut();
+                if socket.read_batch == ReadBatch::Exhausted {
+                    socket.read_batch = ReadBatch::Ready;
+                    return Poll::Ready(Ok(BrowserRead::NextBatch));
+                }
+                return Poll::Pending;
+            }
+        };
         if let Ok(frame) = &result {
             match frame.opcode() {
                 OpCode::Ping => {
@@ -187,7 +219,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> BrowserTransport<S> {
                 _ => {}
             }
         }
-        Poll::Ready(result.map(Some))
+        Poll::Ready(result.map(BrowserRead::Frame))
     }
 
     pub(crate) fn ping(&self) -> yawc::Result<()> {
@@ -373,7 +405,9 @@ mod tests {
             ])
             .await
             .unwrap();
-        let ping = poll_fn(|cx| peer.poll_frame(cx)).await.unwrap().unwrap();
+        let BrowserRead::Frame(ping) = poll_fn(|cx| peer.poll_frame(cx)).await.unwrap() else {
+            panic!("expected a ping frame");
+        };
         assert_eq!(ping.opcode(), OpCode::Ping);
         assert_eq!(ping.payload(), &Bytes::from_static(b"abc"));
 
