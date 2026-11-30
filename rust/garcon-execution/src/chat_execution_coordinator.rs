@@ -738,6 +738,15 @@ impl ChatExecutionCoordinator {
         turn: Option<&TurnEventMetadata>,
         outcome: AgentTurnSettlementOutcome,
     ) -> ExecutionOperationResult<WorkingDirectorySettlement> {
+        if !self.options.host.chat_exists(chat_id) {
+            let identity = turn.map(TurnEventMetadata::identity);
+            if let Some(attempt) = self.ownership.attempt(chat_id)
+                && attempt.matches(identity.as_ref())
+            {
+                self.retire_attempt(chat_id, &attempt, None)?;
+            }
+            return Ok(WorkingDirectorySettlement::Settled);
+        }
         settle_agent_turn(
             TerminalSettlementDependencies {
                 ownership: &self.ownership,
