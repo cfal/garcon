@@ -550,5 +550,138 @@
     "test": "delegated snapshot turns and results > same-agent snapshot child resumes and reports exact turns",
     "path": "$.broadcasts",
     "reason": "Two of three original orders send child rows 5 and 6 before parent running/working; one sends the parent frames first at socket 1 index 33. The differing window through the first pair of replies ends at index 54."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/codex-scripted-ledger.test.ts",
+    "test": "[TLV5-A01-CODEX-SCRIPTED-01] restores accepted input without inventing held Codex output after a crash",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/3 vs 2). Run 1 vs 2, socket 1 index 7: settings-changed vs chat-processing-updated for chat 1 (running) (changed span [7,10) vs [7,10); 18/18 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/codex-scripted-ledger.test.ts",
+    "test": "[TLV5-L04.01-CODEX-SCRIPTED-01] [TLV5-L05.01-CODEX-SCRIPTED-01] [TLV5-L06.02-CODEX-SCRIPTED-01] commits Codex input before dispatch and orders session, tool, reply, and terminal rows",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/2 vs 3). Run 1 vs 3, socket 1 index 7: settings-changed vs chat-processing-updated for chat 1 (running) (changed span [7,10) vs [7,10); 37/37 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/codex-scripted-ledger.test.ts",
+    "test": "[TLV5-L04.02-CODEX-SCRIPTED-01] commits exact steer input before delivering it to Codex",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1 vs 2/3). Run 1 vs 2/3, socket 1 index 7: settings-changed vs chat-processing-updated for chat 1 (running) (changed span [7,10) vs [7,10); 27/27 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/codex-scripted-ledger.test.ts",
+    "test": "[TLV5-L07.07-CODEX-SCRIPTED-01] keeps the established Codex source when another native start fails",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/2 vs 3). Run 1 vs 3, socket 1 index 17: chat-processing-updated for chat 2 (running) vs settings-changed (changed span [17,23) vs [17,23); 48/48 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/codex-scripted-ledger.test.ts",
+    "test": "[TLV5-L10.02-CODEX-SCRIPTED-01] reloads only the bound Codex thread without duplicating the frozen prefix",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/2 vs 3). Run 1 vs 3, socket 1 index 47: chat-activity-updated for chat 1 (null) vs chat-reload-progress for chat 1 (preparing) (changed span [47,49) vs [47,49); 55/55 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/codex-scripted-ledger.test.ts",
+    "test": "[TLV5-L11.03-CODEX-SCRIPTED-01] commits a Codex error only to its owning operation while another chat stays live",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 33: chat-processing-updated for chat 2 (running) vs settings-changed (changed span [33,38) vs [33,38); 62/62 total). Run 1 vs 3, socket 1 index 17: settings-changed vs chat-processing-updated for chat 2 (running) (changed span [17,40) vs [17,40); 62/62 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/codex-scripted-ledger.test.ts",
+    "test": "[TLV5-PERM.01-CODEX-SCRIPTED-02] [TLV5-PERM.02-CODEX-SCRIPTED-01] [TLV5-PERM.04-CODEX-SCRIPTED-02] [TLV5-PERM.06-CODEX-SCRIPTED-01] fences distinct permission occurrences from real Codex clients",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 7: chat-processing-updated for chat 1 (running) vs settings-changed (changed span [7,105) vs [7,105); 105/105 total). Run 1 vs 3, socket 1 index 7: chat-processing-updated for chat 1 (running) vs settings-changed (changed span [7,100) vs [7,100); 105/105 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/codex-scripted-ledger.test.ts",
+    "test": "[TLV5-A01-CODEX-SCRIPTED-01] restores accepted input without inventing held Codex output after a crash",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 7: chat-processing-updated for chat 1 (running) vs settings-changed (changed span [7,11) vs [7,11); 18/18 total). Run 1 vs 3, socket 1 index 9: chat-list-refresh-requested for chat 1 (chat-added) vs settings-changed (changed span [9,11) vs [9,11); 18/18 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/codex-scripted-ledger.test.ts",
+    "test": "[TLV5-L04.02-CODEX-SCRIPTED-01] commits exact steer input before delivering it to Codex",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/2 vs 3). Run 1 vs 3, socket 1 index 7: chat-processing-updated for chat 1 (running) vs settings-changed (changed span [7,10) vs [7,10); 27/27 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/codex-scripted-ledger.test.ts",
+    "test": "[TLV5-L07.07-CODEX-SCRIPTED-01] keeps the established Codex source when another native start fails",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 19: settings-changed vs chat-list-refresh-requested for chat 2 (chat-added) (changed span [19,23) vs [19,23); 48/48 total). Run 1 vs 3, socket 1 index 7: settings-changed vs chat-processing-updated for chat 1 (running) (changed span [7,23) vs [7,23); 48/48 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/codex-scripted-ledger.test.ts",
+    "test": "[TLV5-L10.02-CODEX-SCRIPTED-01] reloads only the bound Codex thread without duplicating the frozen prefix",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 26: chat-list-refresh-requested for chat 1 (agent-handoff) vs settings-changed (changed span [26,49) vs [26,49); 55/55 total). Run 1 vs 3, socket 1 index 7: chat-processing-updated for chat 1 (running) vs settings-changed (changed span [7,49) vs [7,49); 55/55 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/codex-scripted-ledger.test.ts",
+    "test": "[TLV5-L11.03-CODEX-SCRIPTED-01] commits a Codex error only to its owning operation while another chat stays live",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 17: settings-changed vs chat-processing-updated for chat 2 (running) (changed span [17,38) vs [17,38); 62/62 total). Run 1 vs 3, socket 1 index 27: settings-changed vs chat-messages for chat 2 (3,3) (changed span [27,38) vs [27,38); 62/62 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/codex-scripted-ledger.test.ts",
+    "test": "[TLV5-PERM.01-CODEX-SCRIPTED-02] [TLV5-PERM.02-CODEX-SCRIPTED-01] [TLV5-PERM.04-CODEX-SCRIPTED-02] [TLV5-PERM.06-CODEX-SCRIPTED-01] fences distinct permission occurrences from real Codex clients",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 20: chat-processing-updated for chat 2 (running) vs settings-changed (changed span [20,77) vs [20,77); 105/105 total). Run 1 vs 3, socket 1 index 23: chat-messages for chat 2 (1,1) vs settings-changed (changed span [23,100) vs [23,100); 105/105 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/codex-scripted-ledger.test.ts",
+    "test": "[TLV5-PREAMBLE.03-CODEX-SCRIPTED-01] [TLV5-PREAMBLE.04-CODEX-SCRIPTED-01] applies selected preambles once and restores the receipt on native Reload",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1 vs 2/3). Run 1 vs 2/3, socket 1 index 40: chat-activity-updated for chat 1 (null) vs (end) (changed span [40,41) vs [40,40); 41/40 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/codex-scripted-ledger.test.ts",
+    "test": "[TLV5-A01-CODEX-SCRIPTED-01] restores accepted input without inventing held Codex output after a crash",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/3 vs 2). Run 1 vs 2, socket 1 index 7: settings-changed vs chat-processing-updated for chat 1 (running) (changed span [7,10) vs [7,10); 18/18 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/codex-scripted-ledger.test.ts",
+    "test": "[TLV5-L07.07-CODEX-SCRIPTED-01] keeps the established Codex source when another native start fails",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/2 vs 3). Run 1 vs 3, socket 1 index 19: chat-list-refresh-requested for chat 2 (chat-added) vs settings-changed (changed span [19,23) vs [19,23); 48/48 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/codex-scripted-ledger.test.ts",
+    "test": "[TLV5-L11.03-CODEX-SCRIPTED-01] commits a Codex error only to its owning operation while another chat stays live",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 7: chat-processing-updated for chat 1 (running) vs settings-changed (changed span [7,40) vs [7,40); 62/62 total). Run 1 vs 3, socket 1 index 7: chat-processing-updated for chat 1 (running) vs settings-changed (changed span [7,40) vs [7,40); 62/62 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/codex-scripted-ledger.test.ts",
+    "test": "[TLV5-PERM.01-CODEX-SCRIPTED-02] [TLV5-PERM.02-CODEX-SCRIPTED-01] [TLV5-PERM.04-CODEX-SCRIPTED-02] [TLV5-PERM.06-CODEX-SCRIPTED-01] fences distinct permission occurrences from real Codex clients",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 34: settings-changed vs chat-messages for chat 1 (4,4) (changed span [34,76) vs [34,76); 105/105 total). Run 1 vs 3, socket 1 index 20: settings-changed vs chat-processing-updated for chat 2 (running) (changed span [20,76) vs [20,76); 105/105 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/codex-scripted-ledger.test.ts",
+    "test": "[TLV5-PREAMBLE.03-CODEX-SCRIPTED-01] [TLV5-PREAMBLE.04-CODEX-SCRIPTED-01] applies selected preambles once and restores the receipt on native Reload",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1 vs 2/3). Run 1 vs 2/3, socket 1 index 40: chat-activity-updated for chat 1 (null) vs (end) (changed span [40,41) vs [40,40); 41/40 total)."
   }
 ]

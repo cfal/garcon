@@ -131,6 +131,13 @@
         "path": "$.broadcasts[\"[null,\\\"executors-changed\\\"]\"]",
         "expected": "(absent)",
         "actual": "{\"2\":[{\"executors\":[{\"id\":\"local\",\"label\":\"Local\",\"kind\":\"local\",\"enabled\":true,\"direction\":null,\"allowControllerCli\"..."
+      },
+      {
+        "suite": "integration-tests/tests/server/codex-scripted-ledger.test.ts",
+        "test": "[TLV5-L10.02-CODEX-SCRIPTED-01] reloads only the bound Codex thread without duplicating the frozen prefix",
+        "path": "$.receiveOrder[\"1\"][47][1]",
+        "expected": "\"chat-reload-progress\"",
+        "actual": "\"chat-activity-updated\""
       }
     ]
   }
