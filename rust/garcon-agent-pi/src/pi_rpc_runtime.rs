@@ -1,5 +1,8 @@
 //! Ports `server-agents/pi/src/agents/pi/pi-rpc-runtime.ts`.
 
+#[cfg(all(test, unix))]
+mod tests;
+
 use std::{
     cell::{Cell, RefCell},
     collections::HashSet,
@@ -26,6 +29,7 @@ use garcon_agents_common::{
 };
 use garcon_base::{
     errors::{ErrorInput, abort_error_with_message, js_string},
+    event_loop::microtask_hop,
     executor_disconnect::as_agent_integration_error,
 };
 use garcon_contract::{
@@ -1259,7 +1263,10 @@ impl PiRpcRuntime {
                 || {
                     async move {
                         if let Some(process) = process {
-                            terminate_pi_process(&process).await?;
+                            let terminated = terminate_pi_process(&process).await;
+                            // The original clears the session a microtask after the exit, on failure too.
+                            microtask_hop().await;
+                            terminated?;
                         }
                         {
                             let mut state = session.borrow_mut();
