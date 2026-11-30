@@ -457,6 +457,10 @@ the user corrects how a port behaves, the correction is added under
 
 ## Corrections
 
+- Shell native SQLite records keep the field order written by the original
+  provider, not the normalized chat message order. A process result writes
+  `cwd` before `capture`; fallback and reconciliation write `capture` first.
+  Keep this distinction in the store serializer, not the wire type.
 - 2026-11-27, number formatting. A hand-written shortest-digits routine
   picked the wrong digit when two shortest forms tie (the original prints
   `1695883772318900.2` for the bits `0x43181996d75152d1`; the routine printed
