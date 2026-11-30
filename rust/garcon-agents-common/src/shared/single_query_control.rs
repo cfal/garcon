@@ -10,6 +10,7 @@ use garcon_base::executor_disconnect::as_agent_integration_error;
 use garcon_base::{
     abort_signal::AbortSignal,
     errors::{ErrorInput, share_error},
+    event_loop::microtask_hop,
 };
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
 use garcon_interface::resources::ExecutorResult;
@@ -32,11 +33,16 @@ where
     Fut: Future<Output = ExecutorResult<T>>,
 {
     signal.throw_if_aborted()?;
-    let mut builder = tempfile::Builder::new();
-    builder.prefix("garcon-single-query-");
-    #[cfg(unix)]
-    builder.permissions(std::fs::Permissions::from_mode(0o700));
-    let directory = builder.tempdir_in(std::env::temp_dir())?;
+    let directory = tokio::task::spawn_blocking(|| {
+        let mut builder = tempfile::Builder::new();
+        builder.prefix("garcon-single-query-");
+        #[cfg(unix)]
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
+        builder.tempdir_in(std::env::temp_dir())
+    })
+    .await;
+    microtask_hop().await;
+    let directory = directory??;
     let result = match signal.throw_if_aborted() {
         Ok(()) => operation(directory.path().to_string_lossy().into_owned()).await,
         Err(error) => Err(error),

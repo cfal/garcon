@@ -1,4 +1,5 @@
 use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
 use std::ffi::OsStr;
 use std::future::Future;
 use std::rc::Rc;
@@ -17,7 +18,10 @@ use garcon_interface::terminals::{
     ExecutionTerminalService, TerminalAttachKind, TerminalAttachRequest, TerminalAuthority,
     TerminalPeer,
 };
-use garcon_js::{Number, clock::ManualClock};
+use garcon_js::{
+    Number,
+    clock::{Clock, ManualClock},
+};
 use indexmap::IndexSet;
 use tokio::sync::{Notify, mpsc};
 use tokio::task::LocalSet;
@@ -816,6 +820,104 @@ async fn real_shell_keeps_its_state_across_disconnect_and_drains_output_before_e
         ));
         runtime.shutdown();
     }).await;
+}
+
+#[tokio::test]
+async fn terminate_ends_the_terminal_before_its_caller_continues() {
+    run(async {
+        let (_temp, options, spawns) = options();
+        let manager = TerminalManager::new(options);
+        let id = create(&manager, "one").await.terminal_id;
+        let peer = Rc::new(Peer::default());
+        manager
+            .attach(&alice(), peer.clone(), attach_request(&id, "one", None))
+            .unwrap();
+        let pty = spawns.borrow()[0].pty.clone();
+        // One poll starts the call. The original's uncontended lock then ends the terminal
+        // inline, before another turn can list it or attach to it.
+        let terminating = manager.terminate(alice(), id.clone(), "stop".into());
+        tokio::pin!(terminating);
+        assert!(futures::poll!(terminating.as_mut()).is_pending());
+        assert!(manager.list(&alice()).is_empty());
+        assert!(matches!(
+            peer.take().last(),
+            Some(Message::TerminalTerminated { .. })
+        ));
+        assert_eq!(pty.kills.get(), 1);
+        assert_eq!(
+            manager
+                .attach(&alice(), peer, attach_request(&id, "one", None))
+                .unwrap_err()
+                .code,
+            Code::TERMINAL_NOT_FOUND
+        );
+        terminating.await.unwrap();
+    })
+    .await;
+}
+
+/// Reads its scripted values once, in order, and a fixed value afterwards.
+struct ScriptedClock {
+    next: RefCell<VecDeque<i64>>,
+    rest: Cell<i64>,
+}
+
+impl Clock for ScriptedClock {
+    fn now_ms(&self) -> i64 {
+        self.next
+            .borrow_mut()
+            .pop_front()
+            .unwrap_or(self.rest.get())
+    }
+}
+
+#[tokio::test]
+async fn an_authority_that_expires_as_it_subscribes_is_detached_inline() {
+    run(async {
+        let temp = tempfile::tempdir().unwrap();
+        let mut options = TerminalManagerOptions::new(temp.path().to_str().unwrap().to_owned());
+        let clock = Rc::new(ScriptedClock {
+            next: RefCell::default(),
+            rest: Cell::new(1),
+        });
+        options.clock = clock.clone();
+        let runtime = TerminalRuntime::new(options);
+        let service = runtime.service("local").unwrap();
+        let created = service
+            .create(alice(), create_request("shell", Some(runtime.id())), None)
+            .await
+            .unwrap()
+            .terminal;
+        let id = &created.terminal_id;
+        let epoch = epoch(&service).await;
+        let peer = Rc::new(Peer::default());
+        let authority = TerminalAuthority {
+            expires_at_ms: Some(2),
+            ..alice()
+        };
+        // The authority is current at the check and has run out at the subscription, as in
+        // the original, whose inline expiry check detaches before the manager attaches.
+        *clock.next.borrow_mut() = VecDeque::from([1, 2]);
+        service
+            .attach(
+                authority.clone(),
+                peer.clone(),
+                attach_request(id, "client", Some(&epoch)),
+            )
+            .await
+            .unwrap();
+        // Nothing reaches the upstream peer from that attachment, even before any turn passes.
+        service
+            .manager()
+            .rename(&authority, id, Some("renamed".into()))
+            .unwrap();
+        assert!(
+            peer.take().is_empty(),
+            "the expired subscription is detached before any turn passes"
+        );
+        runtime.shutdown();
+    })
+    .await;
 }
 
 #[tokio::test]

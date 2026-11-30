@@ -20,6 +20,7 @@ use garcon_agents_common::lifecycle::process_control::{signal_group, signal_proc
 use garcon_agents_common::spawn_failure::spawn_failure_in;
 use garcon_base::{
     errors::{SharedDiagnosticError, error_metadata},
+    event_loop::microtask_hop,
     listener_set::ListenerSet,
     subscription::Subscription,
 };
@@ -211,10 +212,11 @@ impl CodexAppServerProcess {
 
     async fn exit_by(&self, deadline: Instant) -> Option<()> {
         let mut exited = self.exited.clone();
-        tokio::time::timeout_at(deadline, exited.wait_for(Option::is_some))
+        let exited = tokio::time::timeout_at(deadline, exited.wait_for(Option::is_some))
             .await
-            .is_ok()
-            .then_some(())
+            .is_ok();
+        microtask_hop().await;
+        exited.then_some(())
     }
 }
 
@@ -317,7 +319,9 @@ impl CodexAppServerClient {
         params: Option<&impl Serialize>,
         timeout: Option<Duration>,
     ) -> ExecutorResult<Opaque> {
-        self.connect().await?;
+        let connected = self.connect().await;
+        microtask_hop().await;
+        connected?;
         let started = performance_now_ms();
         let result = self.send_request(method, params, timeout).await;
         self.emit_request_metric(method, started, result.is_ok())?;
@@ -438,7 +442,10 @@ impl CodexAppServerClient {
     async fn start(&self) -> ExecutorResult<Opaque> {
         let started = performance_now_ms();
         let options = &self.0.options;
-        let resolved = (options.resolve_cli)(&options.env).await?;
+        let resolved = (options.resolve_cli)(&options.env).await;
+        // Cold callers enter CLI resolution immediately; process launch follows its await.
+        microtask_hop().await;
+        let resolved = resolved?;
         if self.0.state.borrow().shutdown_requested {
             return Err(message("Codex app-server client is shut down"));
         }

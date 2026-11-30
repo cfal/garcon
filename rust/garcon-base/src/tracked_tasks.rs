@@ -27,6 +27,9 @@ impl TrackedTasks {
     }
 
     /// Tracks the task before running its synchronous prefix, unless already cancelled.
+    /// The prefix's one inline poll spends none of the caller's cooperative budget. A `yield_now`
+    /// in the prefix degrades to a local hop without polling the I/O driver, and a panic in the
+    /// prefix unwinds into the caller instead of resolving the handle to an error.
     /// Like [`spawn_started`], this must not be called while holding a RefCell borrow.
     pub fn spawn_started<F: Future + 'static>(&self, task: F) -> JoinHandle<Option<F::Output>>
     where
@@ -157,6 +160,40 @@ mod tests {
                         .unwrap(),
                     Some(42)
                 );
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn finishes_the_prefix_after_the_caller_spends_its_cooperative_budget() {
+        LocalSet::new()
+            .run_until(async {
+                tokio::task::spawn_local(async {
+                    let tasks = TrackedTasks::default();
+                    let lock = tokio::sync::Mutex::new(());
+                    let locked = Rc::new(Cell::new(false));
+                    // Each uncontended lock costs one unit of the polling task's budget.
+                    for _ in 0..128 {
+                        let mut guard = pin!(lock.lock());
+                        assert!(futures::poll!(&mut guard).is_ready());
+                    }
+                    assert!(!tokio::task::coop::has_budget_remaining());
+                    let task = tasks.spawn_started({
+                        let locked = locked.clone();
+                        async move {
+                            let _guard = lock.lock().await;
+                            locked.set(true);
+                            std::future::pending::<()>().await;
+                        }
+                    });
+                    assert!(
+                        locked.get(),
+                        "the prefix must pass the uncontended lock without budget"
+                    );
+                    task.abort();
+                })
+                .await
+                .unwrap();
             })
             .await;
     }
