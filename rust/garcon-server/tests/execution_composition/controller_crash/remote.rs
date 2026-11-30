@@ -122,6 +122,38 @@ async fn await_remote_ready(controller: &Controller) {
     }
 }
 
+async fn append_note(controller: &Controller, view: &Value, id: &str) -> u64 {
+    let row = controller
+        .json(
+            "POST",
+            ROWS,
+            Some(json!({
+                "chatId": CHAT, "transcriptViewId": view,
+                "clientRequestId": id, "clientMessageId": id,
+                "presentation": {"style": "info"}, "format": "plain", "disclosure": "expanded",
+                "content": id,
+            })),
+        )
+        .await;
+    assert_eq!(row["status"], "appended");
+    assert_eq!(&row["transcriptViewId"], view);
+    row["ordinal"].as_u64().unwrap()
+}
+
+fn assert_same_earlier_page(expected: &Value, actual: &Value) {
+    // Appends move the head watermark, not the older page or its addresses.
+    for field in [
+        "transcriptViewId",
+        "messages",
+        "pageOldestOrdinal",
+        "pageNewestOrdinal",
+        "nextBeforeOrdinal",
+        "hasMore",
+    ] {
+        assert_eq!(actual[field], expected[field], "{field}");
+    }
+}
+
 // Original: executor-restart.test.ts, controller restart keeps native work alive ... (both dial directions).
 #[tokio::test]
 async fn controller_crash_leaves_remote_turn_alive_but_fences_its_old_controller_in_both_directions()
@@ -163,6 +195,24 @@ async fn controller_crash_leaves_remote_turn_alive_but_fences_its_old_controller
 
             let target = original.get(&format!("{ROWS}?chatId={CHAT}")).await;
             let view = &target["transcriptViewId"];
+            let history_path = format!("/api/v1/chats/messages?chatId={CHAT}");
+            let newest_path = format!("{history_path}&limit=1");
+            let first_ordinal = append_note(&original, view, "before-cursor").await;
+            let second_ordinal = append_note(&original, view, "cursor-head").await;
+            let newest = original.get(&newest_path).await;
+            assert_eq!(newest["messages"][0]["ordinal"], second_ordinal);
+            assert_eq!(newest["nextBeforeOrdinal"], second_ordinal);
+            assert_eq!(newest["hasMore"], true);
+            let earlier_path = format!(
+                "{newest_path}&transcriptViewId={}&beforeOrdinal={}",
+                view.as_str().unwrap(),
+                newest["nextBeforeOrdinal"].as_u64().unwrap(),
+            );
+            let earlier = original.get(&earlier_path).await;
+            assert_eq!(earlier["messages"].as_array().unwrap().len(), 1);
+            assert_eq!(earlier["messages"][0]["ordinal"], first_ordinal);
+            assert_eq!(earlier["hasMore"], false);
+
             let active = run_input(view, "remote-active", "Synthetic remote input");
             let (accepted, held) = tokio::join!(
                 original.response(202, "POST", RUN, Some(active)),
@@ -192,8 +242,9 @@ async fn controller_crash_leaves_remote_turn_alive_but_fences_its_old_controller
                     .len(),
                 1
             );
-            let history_path = format!("/api/v1/chats/messages?chatId={CHAT}");
             let before = original.get(&history_path).await;
+            assert!(before["lastOrdinal"].as_u64().unwrap() > second_ordinal);
+            assert_same_earlier_page(&earlier, &original.get(&earlier_path).await);
             let port = original.port;
             original.kill().await;
 
@@ -210,6 +261,7 @@ async fn controller_crash_leaves_remote_turn_alive_but_fences_its_old_controller
             let history = restarted.get(&history_path).await;
             assert_eq!(history["transcriptViewId"], before["transcriptViewId"]);
             assert_eq!(history["messages"], before["messages"]);
+            assert_same_earlier_page(&earlier, &restarted.get(&earlier_path).await);
 
             let blocked = restarted
                 .response(
@@ -238,6 +290,11 @@ async fn controller_crash_leaves_remote_turn_alive_but_fences_its_old_controller
                     .contains("earlier turn is still running"),
                 "{failed}"
             );
+            let appended = append_note(&restarted, view, "after-restart").await;
+            let newest = restarted.get(&newest_path).await;
+            assert_eq!(newest["messages"][0]["ordinal"], appended);
+            assert!(appended > history["lastOrdinal"].as_u64().unwrap());
+            assert_same_earlier_page(&earlier, &restarted.get(&earlier_path).await);
             model.assert_idle();
             drop(held);
             restarted.kill().await;
