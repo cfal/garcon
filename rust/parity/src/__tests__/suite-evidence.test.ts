@@ -62,9 +62,9 @@ await Bun.write(process.env.GARCON_TEST_SUITE_LAUNCH_LOG!, 'controller:' + contr
     expect(partial).toBeGreaterThan(0);
     for (const lane of ['local', 'controller-dials']) {
       const totals = report.split('\n').find(line => line.startsWith(`| ${lane} |`))!.split('|');
-      expect(totals[equal]?.trim()).toBe('0');
-      expect(totals[partial]?.trim()).toBe('1');
-      expect(report).toContain(`STACK EVIDENCE ${lane} integration-tests/tests/e2e/quiet.test.ts: paired=controller; missing changed=worker,cli`);
+      expect(totals[equal]?.trim()).toBe('1');
+      expect(totals[partial]?.trim()).toBe('0');
+      expect(report).toContain(`STACK EVIDENCE ${lane} integration-tests/tests/e2e/quiet.test.ts: paired=controller; missing changed=none; required changed=controller; left=controller:original; right=controller:rust`);
       const location = `${lane} integration-tests/tests/e2e/stop.test.ts`;
       expect(report).toContain(`DIFFERS ${location} :: Stop settles: left=pass, right=fail`);
       expect(report).toContain(`ASSERTION ${location} :: Stop settles (right):`);

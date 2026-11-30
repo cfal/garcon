@@ -265,10 +265,10 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
             }
           }
           const tests = originalOnly.get(file);
-          const { paired, missing, coverage } = stackEvidence(before, after, left, right);
+          const { exercised, required, paired, missing, coverage } = stackEvidence(before, after, left, right);
           const result = compareSuite(before, after, originalSide && tests ? { side: originalSide, tests } : undefined,
             coverage);
-          details.push(`STACK EVIDENCE ${location}: paired=${paired.join(',') || 'none'}; missing changed=${missing.join(',') || 'none'}`);
+          details.push(`STACK EVIDENCE ${location}: paired=${paired.join(',') || 'none'}; missing changed=${missing.join(',') || 'none'}; required changed=${required.join(',') || 'none'}; left=${exercised.left.join(',') || 'none'}; right=${exercised.right.join(',') || 'none'}`);
           counters[traceFailed ? 'differing' : traceRegression && result.status === 'equal' ? 'trace-regression' : result.status]++;
           counters.originalOnlyTests += result.originalOnly.length;
           counters.failedBoth += result.failedBoth.length;
