@@ -7,7 +7,7 @@ use futures::{
     FutureExt,
     future::{LocalBoxFuture, Shared},
 };
-use garcon_base::subscription::Subscription;
+use garcon_base::{event_loop::microtask_hop, subscription::Subscription};
 use garcon_contract::error_codes::ErrorCode;
 use garcon_interface::producer::AgentRunFailureDetail;
 use garcon_ledger::{
@@ -152,6 +152,9 @@ impl AgentRegistry {
                                 "Transcript listener failed ({chat_id}, run-ended): {error}"
                             ));
                         }
+                        // The original awaits the result write in its transcript
+                        // listener before the registry enqueues terminal events.
+                        microtask_hop().await;
                         let LedgerRowData::RunEnded { outcome, error, .. } = &row.data else {
                             return Err(
                                 "Run-ended notification does not contain a terminal row".into()

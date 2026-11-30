@@ -94,7 +94,7 @@ for (const executionBackend of remoteBackendsForTrace()) {
           await observer?.close();
         }
       }, {
-        executionBackend,
+        executionBackend, executorReadiness: 'primary-and-bulk',
         interceptExecutorConnection: async url => { proxy = await tcpLinkProxy(url); return proxy.url; },
       });
     } finally {

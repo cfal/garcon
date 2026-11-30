@@ -170,6 +170,6 @@ for (const backend of ['in-process', 'remote-controller-dials', 'remote-executor
         .filter(message => ['user-message', 'command-output', 'command-result'].includes(message.type));
       expect(recovered).toEqual(after);
       expect((await fixture.client.listChats()).sessions.find(chat => chat.id === chatId)?.projectPath).toBe(next);
-    }, { executionBackend: backend, projectRoots: 'separate' });
+    }, { executionBackend: backend, projectRoots: 'separate', executorReadiness: 'primary-and-bulk' });
   }, 60_000);
 }

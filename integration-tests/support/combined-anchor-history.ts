@@ -4,19 +4,26 @@ import { AssistantMessage, BashToolUseMessage, ThinkingMessage, UserMessage } fr
 import type { LedgerRowDraft } from '../../server/controller/ledger/contracts.js';
 import { TranscriptLedgerStore } from '../../server/controller/ledger/store.js';
 import type { IntegrationFixture } from './integration-fixture.js';
+import { startOpenAiAndObserveStartupPreferences } from './startup-preferences-barrier.js';
 
 export const COMBINED_PROMPT = 'Synthetic combined history prompt';
 export const COMBINED_RESPONSE = 'Synthetic combined history response';
 
 export async function seedCombinedAnchorHistory(
   fixture: IntegrationFixture,
-  options: { tallResponse?: boolean; thinking?: boolean; toolPayloadSize?: number; trailingAnchors?: number } = {},
+  options: {
+    tallResponse?: boolean; thinking?: boolean; toolPayloadSize?: number; trailingAnchors?: number;
+    observeStartupPreferences?: boolean;
+  } = {},
 ) {
   const chatId = fixture.newChatId();
-  const started = await fixture.client.startDirectChat({
+  const input = {
     chatId, content: 'Synthetic combined history seed', projectPath: fixture.dirs.project,
     agent: fixture.directAgents.openAi,
-  });
+  };
+  const started = await (options.observeStartupPreferences
+    ? startOpenAiAndObserveStartupPreferences(fixture, input)
+    : fixture.client.startDirectChat(input));
   await fixture.client.waitForTurnTerminal(chatId, started.turnId);
   const initial = await fixture.client.getMessages(chatId);
   const at = '2026-01-01T00:00:00.000Z';

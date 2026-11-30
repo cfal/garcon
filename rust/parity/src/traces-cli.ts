@@ -7,10 +7,12 @@ import { readKnownDifferences } from './known-differences.js';
 import { parseLane, type Lane } from './suite-lanes.js';
 import { compareNamedTrace, loadSuiteTraces, originalOnlyTraceStatus, originalOnlyTraceTitles, traceContext } from './suite-trace-check.js';
 import { originalOnlyByFile, parseStack, runSuite, selectSuites, suiteEnvironment } from './suites-cli.js';
-import { RESTART_METADATA_REFRESH, STARTUP_SEARCH_STATUS, broadcastExclusions, isSuiteTracePath, isUnstableOriginal, readTraceExclusions, traceGroup } from './trace-unstable.js';
-import { STARTUP_EXECUTOR_BULK_READY, compareTraces, formatReceiveOrderObservation, formatTraceDifferences, mergeTraces, readTraces, writeTraces, type ExcludedFrames, type Traces } from './traces.js';
+import { RESTART_METADATA_REFRESH, broadcastExclusions, isSuiteTracePath, isUnstableOriginal, readTraceExclusions, traceGroup } from './trace-unstable.js';
+import { PROJECTION_VERSION } from './chat-order.js';
+import { compareTraces, formatReceiveOrderObservation, formatTraceDifferences, isStrictGolden, mergeTraces,
+  retainRawCapture, readTraces, strictGolden, writeTraces, type ExcludedFrames, type Traces } from './traces.js';
 
-export const TRACES_USAGE = `  bun rust/parity/cli.ts traces record --suite <test file>... --out <dir> [--runs <N>] [--broadcasts-only] [--lane <lane>]
+export const TRACES_USAGE = `  bun rust/parity/cli.ts traces record --suite <test file>... --out <dir> [--runs <N>] [--broadcasts-only | --strict] [--lane <lane>]
   bun rust/parity/cli.ts traces compare <golden dir> <run dir> [--broadcasts-only] [--lane <lane>]
   bun rust/parity/cli.ts traces replay --suite <test file> --test <full test name> [--lane <lane>] [--stack <controller,worker,cli>]
   Lanes: local (default), controller-dials, worker-dials.`;
@@ -52,8 +54,10 @@ function recordArgs(args: string[]): { suites: string[]; output: string; runs: n
 }
 
 async function record(repoRoot: string, args: string[]): Promise<number> {
-  const broadcastsOnly = args.includes('--broadcasts-only');
-  const { suites, output, runs, lane } = recordArgs(args.filter(arg => arg !== '--broadcasts-only'));
+  const strict = args.includes('--strict');
+  // A strict golden adds the client-dependent order to the broadcast projections.
+  const broadcastsOnly = args.includes('--broadcasts-only') || strict;
+  const { suites, output, runs, lane } = recordArgs(args.filter(arg => arg !== '--broadcasts-only' && arg !== '--strict'));
   const pinned = await pinnedBunVersion(repoRoot);
   if (Bun.version !== pinned) throw new Error(`Recording suite traces requires Bun ${pinned}; this is ${Bun.version}`);
   const allExclusions = await readTraceExclusions(repoRoot, lane);
@@ -67,35 +71,38 @@ async function record(repoRoot: string, args: string[]): Promise<number> {
     const directory = await mkdtemp(join(tmpdir(), 'garcon-traces-'));
     try {
       const samples: Traces[] = [];
-      const startupFrames: number[] = [];
-      const startupBulkFrames: number[] = [];
       const restartRefreshFrames: number[] = [];
       for (let index = 0; index < runs; index++) {
         const sample = join(directory, String(index));
         const run = await runSuite(cwd, file, join(directory, `${index}.xml`), { ...env, GARCON_TEST_TRACE_DIR: sample });
+        const kept = await retainRawCapture(lane, name, ['original'], `record-${index + 1}`, sample, join(directory, `${index}.xml`));
+        if (kept) console.log(`Raw capture kept in ${kept}`);
         if (run.error) throw new Error(run.error);
         if (run.failures?.length) throw new Error(run.stderr ?? 'Suite failed during trace recording');
         if (lane !== 'local' && !run.launches?.has('worker:original')) {
           throw new Error(`No original worker launch in ${lane} recording run ${index + 1}`);
         }
-        const excluded: ExcludedFrames = { startupSearchStatus: 0 };
-        const trace = await readTraces(sample, 'jsonl', broadcastsOnly, excluded, lane);
+        const excluded: ExcludedFrames = { restartMetadataRefresh: 0 };
+        const trace = await readTraces(sample, 'jsonl', broadcastsOnly, excluded);
         if (!trace.has(name)) throw new Error(`The client captured no traces in run ${index + 1}`);
         samples.push(trace);
-        startupFrames.push(excluded.startupSearchStatus);
-        startupBulkFrames.push(excluded.startupExecutorBulkReady ?? 0);
-        restartRefreshFrames.push(excluded.restartMetadataRefresh ?? 0);
+        restartRefreshFrames.push(excluded.restartMetadataRefresh);
       }
       const [first, second, ...rest] = samples;
-      console.log(`Startup search status frames left out in ${name}, per run: ${startupFrames.join(', ')}`);
-      if (lane !== 'local') {
-        console.log(`Initial worker bulk-ready frames left out in ${name}, per run: ${startupBulkFrames.join(', ')}. Pinned by ${STARTUP_EXECUTOR_BULK_READY.pinnedBy}.`);
-      }
       if (restartRefreshFrames.some(count => count > 0)) {
-        console.log(`Startup metadata refresh frames left out in ${name}, per run: ${restartRefreshFrames.join(', ')}. Pinned by ${RESTART_METADATA_REFRESH.pinnedBy.join(' and ')}.`);
+        console.log(`Restart metadata refresh frames left out in ${name}, per run: ${restartRefreshFrames.join(', ')}; ${RESTART_METADATA_REFRESH.reason} (not gating).`);
       }
       const declared = exclusions.filter((entry) => entry.suite === name);
-      const { golden, problems, noise, unstableBroadcasts } = mergeTraces([first!, second!, ...rest], declared);
+      const merged = mergeTraces([first!, second!, ...rest], declared);
+      const { problems, noise, unstableBroadcasts } = merged;
+      let golden = merged.golden;
+      if (strict) {
+        const recorded = strictGolden(samples, golden);
+        golden = recorded.golden;
+        for (const { test, difference } of recorded.unstable) {
+          console.log(`UNSTABLE CONTRACT ${lane} ${name} > ${test}: the original's order differs between runs at ${difference.path}`);
+        }
+      }
       for (const wildcard of noise) console.log(`wildcard ${wildcard}`);
       for (const entry of declared) {
         if (isUnstableOriginal(entry)) {
@@ -118,7 +125,8 @@ async function record(repoRoot: string, args: string[]): Promise<number> {
         const tests = declared.filter((entry) => 'test' in entry && !entry.path).length;
         const paths = declared.filter((entry) => 'test' in entry && entry.path && !isUnstableOriginal(entry)).length;
         const groups = declared.filter(entry => !('test' in entry)).length;
-        console.log(`Recorded ${name}: ${recorded} tests, ${noise.length} wildcards, ${tests} tests, ${paths} paths, and ${groups + unstableBroadcasts.length} broadcast groups excluded`);
+        console.log(`Recorded ${name}: ${recorded} tests, ${noise.length} wildcards, ${tests} tests, ${paths} paths, and ${groups + unstableBroadcasts.length} broadcast groups excluded` +
+          (strict ? `, ${Object.values(golden.get(name) ?? {}).filter(isStrictGolden).length} with contract order at projection ${PROJECTION_VERSION}` : ''));
       }
     } catch (error) {
       console.error(`${name}: ${error instanceof Error ? error.message : String(error)}`);
@@ -135,15 +143,9 @@ export function namedTracePattern(name: string): string {
   return `^${name.replaceAll(' > ', ' ').replace(/[.*+?^\${}()|[\]\\]/g, '\\$&')}$`;
 }
 
-function reportStartupFrames(excluded: ExcludedFrames): void {
-  if (excluded.startupSearchStatus) {
-    console.log(`Left out ${excluded.startupSearchStatus} startup search status frame(s): ${STARTUP_SEARCH_STATUS.reason}.`);
-  }
-  if (excluded.startupExecutorBulkReady) {
-    console.log(`Left out ${excluded.startupExecutorBulkReady} initial worker bulk-ready frame(s): ${STARTUP_EXECUTOR_BULK_READY.reason}. Pinned by ${STARTUP_EXECUTOR_BULK_READY.pinnedBy}.`);
-  }
+function reportMetadataRefresh(excluded: ExcludedFrames): void {
   if (excluded.restartMetadataRefresh) {
-    console.log(`Left out ${excluded.restartMetadataRefresh} startup metadata refresh frame(s): ${RESTART_METADATA_REFRESH.reason}. Pinned by ${RESTART_METADATA_REFRESH.pinnedBy.join(' and ')}.`);
+    console.log(`Left out ${excluded.restartMetadataRefresh} restart metadata refresh frame(s): ${RESTART_METADATA_REFRESH.reason} (not gating).`);
   }
 }
 
@@ -181,11 +183,15 @@ async function replay(repoRoot: string, args: string[]): Promise<number> {
     const env = { ...suiteEnvironment(repoRoot, lane, stack), GARCON_TEST_TRACE_DIR: directory };
     const run = await runSuite(cwd, file, join(directory, 'suite.xml'), env, undefined, namedTracePattern(name));
     if (run.error) throw new Error(run.error);
-    const excluded = { startupSearchStatus: 0 };
-    const actual = (await readTraces(directory, 'jsonl', true, excluded, lane)).get(suite)?.[name];
+    const excluded = { restartMetadataRefresh: 0 };
+    const actual = (await readTraces(directory, 'jsonl', true, excluded)).get(suite)?.[name];
     if (!actual) throw new Error(`No trace recorded for ${name}.`);
-    reportStartupFrames(excluded);
+    reportMetadataRefresh(excluded);
     const comparison = compareNamedTrace(fixtures, suite, name, expected, actual, stack[0]);
+    if (comparison.stale.length) {
+      console.log(`STALE GOLDEN ${suite} > ${name}: recorded with projection ${comparison.stale[0]!.found ?? 'none'}; re-record with ${PROJECTION_VERSION}`);
+      return 1;
+    }
     for (const observation of comparison.receiveOrder) console.log(formatReceiveOrderObservation(observation));
     for (const count of comparison.freeFrameCounts) console.log(`${count.group} on socket ${count.socket}: expected ${count.expected} frames, got ${count.actual}`);
     const problem = comparison.problems[0];
@@ -211,20 +217,23 @@ export async function tracesCli(args: string[], repoRoot: string): Promise<numbe
       const broadcastsOnly = values['broadcasts-only'] ?? false;
       const lane = parseLane(values.lane ?? 'local');
       const expected = await readTraces(paths[0]!, 'json');
-      const excluded = { startupSearchStatus: 0 };
-      const actual = await readTraces(paths[1]!, 'jsonl', broadcastsOnly, excluded, lane);
+      const excluded = { restartMetadataRefresh: 0 };
+      const actual = await readTraces(paths[1]!, 'jsonl', broadcastsOnly, excluded);
       const known = await readKnownDifferences(repoRoot);
       const declared = await readTraceExclusions(repoRoot, lane);
       const exclusions = broadcastsOnly ? broadcastExclusions(declared) : declared;
       if (expected.size === 0 && !exclusions.some(entry => isUnstableOriginal(entry) && actual.has(entry.suite))) {
         throw new Error('No golden traces found');
       }
-      const { total, problems, receiveOrder, freeFrameCounts, excludedBroadcasts, excludedTests, excludedPaths, unstableOriginal } = compareTraces(expected, actual,
+      const { total, problems, receiveOrder, freeFrameCounts, republications, stale, excludedBroadcasts, excludedTests, excludedPaths, unstableOriginal } = compareTraces(expected, actual,
         broadcastsOnly ? known.filter(entry => isSuiteTracePath(entry.path)) : known,
         exclusions);
-      console.log(`Matched ${total - problems.length}/${total} traced tests`);
+      for (const entry of stale) {
+        console.log(`STALE GOLDEN ${lane} ${entry.suite} > ${entry.test}: recorded with projection ${entry.found ?? 'none'}; re-record with ${PROJECTION_VERSION}`);
+      }
+      console.log(`Matched ${total - problems.length}/${total} traced tests` + (stale.length ? `, ${stale.length} stale golden(s) not compared` : ''));
       for (const entry of unstableOriginal) console.log(`UNSTABLE ORIGINAL ${lane} ${entry.suite} > ${entry.test}: ${entry.reason}`);
-      reportStartupFrames(excluded);
+      reportMetadataRefresh(excluded);
       if (excludedBroadcasts || excludedTests || excludedPaths) {
         console.log(`Excluded as unstable: ${excludedTests} tests, ${excludedPaths} paths, ${excludedBroadcasts} broadcast groups`);
       }
@@ -235,7 +244,7 @@ export async function tracesCli(args: string[], repoRoot: string): Promise<numbe
         console.log(`${count.suite} > ${count.test}: ${count.group} on socket ${count.socket}, expected ${count.expected} frames, got ${count.actual}`);
       }
       if (problems.length) console.log(formatTraceDifferences(problems));
-      return problems.length ? 1 : 0;
+      return problems.length || stale.length ? 1 : 0;
     }
     console.log(TRACES_USAGE);
     return command === '--help' || command === '-h' ? 0 : 2;
