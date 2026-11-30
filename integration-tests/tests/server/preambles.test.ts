@@ -22,6 +22,7 @@ import {
   type IntegrationFixture,
   withIntegrationFixture,
 } from '../../support/integration-fixture.js';
+import { rejectionOf } from '../../support/promise-assertions.js';
 
 async function createPreamble(
   fixture: IntegrationFixture,
@@ -644,15 +645,15 @@ describe('preambles', () => {
       const initial = await target();
       const initialHistory = await client.getMessages(chatId);
 
-      await expect(save(orderedPreambleIds)).rejects.toMatchObject(refused);
+      expect(await rejectionOf(save(orderedPreambleIds))).toMatchObject(refused);
       expect(await target()).toEqual(initial);
       expect(await client.getMessages(chatId)).toEqual(initialHistory);
 
       const notCreated = fixture.newChatId();
-      await expect(client.startDirectChat({
+      expect(await rejectionOf(client.startDirectChat({
         chatId: notCreated, projectPath: executionDirs.project, agent,
         content: 'Unsafe explicit selection', orderedPreambleIds,
-      })).rejects.toMatchObject(refused);
+      }))).toMatchObject(refused);
       expect((await client.listChats()).sessions.some(chat => chat.id === notCreated)).toBe(false);
       expect(fakeProviders.openAi.requests()).toHaveLength(priorRequests);
 
@@ -664,7 +665,7 @@ describe('preambles', () => {
       const beforeAdmission = await client.getMessages(chatId);
       await replaceTail(unsafeTail);
       const opening = 'Retry this boundary input once the catalog is repaired';
-      await expect(client.runDirectChat({ chatId, agent, content: opening })).rejects.toMatchObject(refused);
+      expect(await rejectionOf(client.runDirectChat({ chatId, agent, content: opening }))).toMatchObject(refused);
       expect(await client.getMessages(chatId)).toEqual(beforeAdmission);
       expect((await target()).selection).toEqual({ revision: 1, orderedPreambleIds });
       expect(fakeProviders.openAi.requests()).toHaveLength(priorRequests);
