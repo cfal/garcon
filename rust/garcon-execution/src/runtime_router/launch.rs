@@ -480,14 +480,12 @@ impl RegisteredTurnRunner {
         microtask_hop().await;
         match result {
             Ok(handle) => {
-                let retained = self
-                    .options
+                self.options
                     .registry
                     .runtime_sessions()
                     .retain_or_abort_handle(chat, agent, run, handle);
                 // Session publication can enqueue before this reservation is released.
                 microtask_hop().await;
-                retained
             }
             Err(error)
                 if is_lost_launch_reply(error.as_ref())
