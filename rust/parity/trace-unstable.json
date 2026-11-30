@@ -711,5 +711,82 @@
     "test": "transcript write-fence isolation > [TLV5-L11.05-SERVER-01] keeps durable history readable after a write failure",
     "path": "$.broadcasts",
     "reason": "2 orders in three original samples (runs 1 vs 2/3). Run 1 vs 2/3, socket 1 index 17: chat-messages for chat 1 (3,3) vs settings-changed (changed span [17,24) vs [17,24); 32/32 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/scripted-steering-conformance.test.ts",
+    "test": "Antigravity scripted steering conformance > keeps accepted guidance durable across best-effort stop",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/2 vs 3). Run 1 vs 3, socket 1 index 35: chat-processing-updated for chat 1 (running) vs chat-messages for chat 1 (6,6) (changed span [35,38) vs [35,38); 44/44 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/scripted-steering-conformance.test.ts",
+    "test": "Antigravity scripted steering conformance > uses queue position 1 as same-turn steering input exactly once",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/3 vs 2). Run 1 vs 2, socket 1 index 43: (end) vs settings-changed (changed span [43,43) vs [43,44); 43/44 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/scripted-steering-conformance.test.ts",
+    "test": "Codex scripted steering conformance > keeps accepted guidance durable across best-effort stop",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 17: chat-messages for chat 1 (3,3) vs settings-changed (changed span [17,32) vs [17,32); 44/44 total). Run 1 vs 3, socket 1 index 19: chat-messages for chat 1 (4,4) vs settings-changed (changed span [19,32) vs [19,32); 44/44 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/scripted-steering-conformance.test.ts",
+    "test": "Codex scripted steering conformance > uses queue position 1 as same-turn steering input exactly once",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 7: settings-changed vs chat-processing-updated for chat 1 (running) (changed span [7,23) vs [7,23); 44/44 total). Run 1 vs 3, socket 1 index 7: settings-changed vs chat-processing-updated for chat 1 (running) (changed span [7,26) vs [7,26); 44/44 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/scripted-steering-conformance.test.ts",
+    "test": "Codex scripted steering conformance > keeps accepted guidance durable across best-effort stop",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1 vs 2/3). Run 1 vs 2/3, socket 1 index 7: settings-changed vs chat-processing-updated for chat 1 (running) (changed span [7,20) vs [7,20); 44/44 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/scripted-steering-conformance.test.ts",
+    "test": "Codex scripted steering conformance > uses queue position 0 as same-turn steering input exactly once",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 19: chat-execution-control-updated for chat 1 (2) vs settings-changed (changed span [19,23) vs [19,23); 44/44 total). Run 1 vs 3, socket 1 index 17: chat-execution-control-updated for chat 1 (1) vs settings-changed (changed span [17,23) vs [17,23); 44/44 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/scripted-steering-conformance.test.ts",
+    "test": "Codex scripted steering conformance > uses queue position 1 as same-turn steering input exactly once",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 7: chat-processing-updated for chat 1 (running) vs settings-changed (changed span [7,10) vs [7,10); 44/44 total). Run 1 vs 3, socket 1 index 7: chat-processing-updated for chat 1 (running) vs settings-changed (changed span [7,23) vs [7,23); 44/44 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/scripted-steering-conformance.test.ts",
+    "test": "Codex scripted steering conformance > keeps accepted guidance durable across best-effort stop",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/2 vs 3). Run 1 vs 3, socket 1 index 17: settings-changed vs chat-messages for chat 1 (3,3) (changed span [17,32) vs [17,32); 44/44 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/scripted-steering-conformance.test.ts",
+    "test": "Codex scripted steering conformance > uses queue position 0 as same-turn steering input exactly once",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/3 vs 2). Run 1 vs 2, socket 1 index 17: settings-changed vs chat-execution-control-updated for chat 1 (1) (changed span [17,23) vs [17,23); 44/44 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/scripted-steering-conformance.test.ts",
+    "test": "Codex scripted steering conformance > uses queue position 1 as same-turn steering input exactly once",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/2 vs 3). Run 1 vs 3, socket 1 index 7: settings-changed vs chat-processing-updated for chat 1 (running) (changed span [7,20) vs [7,20); 44/44 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/scripted-steering-conformance.test.ts",
+    "test": "OpenCode scripted steering conformance > keeps accepted guidance durable across best-effort stop",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1 vs 2/3). Run 1 vs 2/3, socket 1 index 21: chat-activity-updated for chat 1 (null) vs chat-messages for chat 1 (5,5) (changed span [21,42) vs [21,41); 46/45 total)."
   }
 ]
