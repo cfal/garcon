@@ -100,7 +100,7 @@ pub fn parse_bulk_control(
         .and_then(BulkControlType::parse)
         .ok_or(InvalidBulkConnectionControl)?;
     Ok(BulkConnectionControl {
-        control_type: Opaque::from_value(control_type.clone()),
+        control_type: Opaque::from_ref(control_type),
         session_id: id.to_owned(),
     })
 }

@@ -70,6 +70,8 @@ use serde_json::json;
 use tokio::sync::{Notify, oneshot};
 use tokio_util::sync::CancellationToken;
 
+mod original_event_wiring;
+
 pub(super) const AGENT: &str = "test";
 pub(super) const MODEL: &str = "synthetic-model";
 const INSTANCE: &str = "command-fixture";
@@ -79,6 +81,8 @@ pub(in crate::server::tests) struct Local {
     base: String,
     project_delay: Rc<Cell<std::time::Duration>>,
     project_inspect: Option<Rc<dyn Fn()>>,
+    files: Option<Rc<dyn ExecutionFilesService>>,
+    ticket_default: Rc<RefCell<Option<Rc<TicketDefault>>>>,
 }
 
 impl Local {
@@ -92,12 +96,19 @@ impl Local {
             base,
             project_delay: provider.project_delay.clone(),
             project_inspect: None,
+            files: None,
+            ticket_default: provider.ticket_default.clone(),
         }
     }
 
     pub(super) fn with_agent(mut self, provider: &Rc<Provider>, agent: &str) -> Self {
         self.integrations
             .push(Self::integration_for(provider, agent));
+        self
+    }
+
+    pub(super) fn with_files(mut self, files: Rc<dyn ExecutionFilesService>) -> Self {
+        self.files = Some(files);
         self
     }
 
@@ -119,7 +130,7 @@ impl Local {
                     ThinkingMode::Medium,
                     ThinkingMode::Ultra,
                 ],
-                supports_images: false,
+                supports_images: provider.supports_images.get(),
                 supports_project_path_update: provider.project_path_updates.get(),
                 requires_native_path_for_project_path_update: false,
                 supported_endpoint_protocols: if provider.endpoint_fixture.get() {
@@ -207,7 +218,7 @@ impl ExecutionRuntimeApi for Local {
                 .map(|agent| agent.descriptor.id.clone())
                 .collect(),
             services: ExecutorServices {
-                files: false,
+                files: self.files.is_some(),
                 git: false,
                 gh: false,
                 terminals: false,
@@ -236,6 +247,7 @@ impl ExecutionRuntimeApi for Local {
         Ok(Rc::new(Project {
             delay: self.project_delay.take(),
             before_inspect: self.project_inspect.clone(),
+            ticket_default: self.ticket_default.borrow().clone(),
         }))
     }
 
@@ -251,7 +263,9 @@ impl ExecutionRuntimeApi for Local {
         &self,
         _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<Rc<dyn ExecutionFilesService>> {
-        Err("No fixture Files service".into())
+        self.files
+            .clone()
+            .ok_or_else(|| "No fixture Files service".into())
     }
     async fn get_git_service(
         &self,
@@ -279,19 +293,29 @@ impl ExecutionRuntimeApi for Local {
     }
 }
 
+type TicketDefault =
+    dyn Fn(
+        TicketProjectDefaultRequest,
+        Option<ExecutorCallOptions>,
+    ) -> futures::future::LocalBoxFuture<'static, ExecutorResult<TicketProjectDefault>>;
+
 struct Project {
     delay: std::time::Duration,
     before_inspect: Option<Rc<dyn Fn()>>,
+    ticket_default: Option<Rc<TicketDefault>>,
 }
 
 #[async_trait(?Send)]
 impl ExecutionProjectService for Project {
     async fn ticket_project_default(
         &self,
-        _: TicketProjectDefaultRequest,
-        _: Option<ExecutorCallOptions>,
+        request: TicketProjectDefaultRequest,
+        options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<TicketProjectDefault> {
-        Err("Fixture does not infer ticket projects".into())
+        match &self.ticket_default {
+            Some(resolve) => resolve(request, options).await,
+            None => Err("Fixture does not infer ticket projects".into()),
+        }
     }
 
     async fn inspect(
@@ -324,10 +348,12 @@ impl ExecutionProjectService for Project {
 
 #[derive(Default)]
 pub(in crate::server::tests) struct Provider {
+    pub(super) supports_images: Cell<bool>,
     pub(super) endpoint_fixture: Cell<bool>,
-    pub(super) validated_endpoints: RefCell<Vec<AgentEndpointSelection>>,
+    pub(super) validated_endpoints: RefCell<Vec<(AgentEndpointSelection, Option<f64>)>>,
     agent_id: OnceCell<String>,
     pub(super) project_delay: Rc<Cell<std::time::Duration>>,
+    pub(super) ticket_default: Rc<RefCell<Option<Rc<TicketDefault>>>>,
     pub(super) request_permission: Cell<bool>,
     pub(super) decisions: RefCell<Vec<AgentPermissionRespondRequest>>,
     pub(super) forking_enabled: Cell<bool>,
@@ -648,8 +674,9 @@ impl AgentEndpoints for Provider {
         selection: AgentEndpointSelection,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<()> {
-        assert!(options.unwrap().dispatch_deadline.is_some());
-        self.validated_endpoints.borrow_mut().push(selection);
+        self.validated_endpoints
+            .borrow_mut()
+            .push((selection, options.unwrap().dispatch_deadline));
         Ok(())
     }
 }

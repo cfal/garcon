@@ -414,6 +414,37 @@ async fn never_confirms_written_comments_after_a_transport_or_identity_failure()
 }
 
 #[tokio::test]
+async fn recovers_a_delivered_sha256_review_comment_after_repository_casing_changes() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new().await;
+            let head = "c".repeat(64);
+            fixture.configure(json!({
+                "label": "Synthetic", "login": "synthetic", "repository": "Repository",
+                "pulls": [{ "number": 3, "headRefOid": head }],
+            }));
+            let gh = fixture.runtime();
+            let marker = format!("<!-- garcon-review Synthetic/Repository#3 {head} -->");
+            let mut post = fixture.post(3, format!("Review\n{marker}"));
+            post.expected.head_ref_oid = head.clone();
+            let created = gh.create_pull_request_comment(post, None).await.unwrap();
+            let mut target = fixture.target(3);
+            target.marker = "garcon-review synthetic/repository#3 ".into();
+            let recovered = gh
+                .get_pull_request_review_target(target, None)
+                .await
+                .unwrap();
+            assert_eq!(recovered.result.head_ref_oid, head);
+            let [comment] = recovered.result.marked_comments.as_slice() else {
+                panic!("expected exactly one marked comment");
+            };
+            assert_eq!(comment.comment.id, created.result.id);
+            assert_eq!(comment.marker, marker);
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn boundary_missing_pull_and_optional_review_thread_failures_match_bun() {
     LocalSet::new()
         .run_until(async {

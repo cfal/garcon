@@ -315,7 +315,7 @@ async fn validates_model_annotations_without_a_native_session() {
 #[tokio::test]
 async fn usage_history_propagates_a_lazy_config_directory_read_failure() {
     use garcon_contract::usage::UsageReadRequest;
-    use garcon_interface::usage_history::AgentUsageReadRequest;
+    use garcon_interface::{abort_signal::AbortSignal, usage_history::AgentUsageReadRequest};
 
     LocalSet::new()
         .run_until(async {
@@ -334,7 +334,7 @@ async fn usage_history_propagates_a_lazy_config_directory_read_failure() {
                         until_day: "2026-07-21".into(),
                         time_zone: "UTC".into(),
                     },
-                    signal: Some(CancellationToken::new()),
+                    signal: Some(AbortSignal::new()),
                 })
                 .await
                 .unwrap_err();
@@ -383,7 +383,7 @@ printf ' synthetic answer \n'
             timeout_ms: Some(Number(5_000.0)),
             settings: integration.settings.defaults().unwrap(),
             endpoint: None,
-            signal: CancellationToken::new(),
+            signal: Default::default(),
         }).await.unwrap();
             assert_eq!(answer, " synthetic answer \n");
         let cwd = fs::read_to_string(root.path().join("query-cwd")).await.unwrap();

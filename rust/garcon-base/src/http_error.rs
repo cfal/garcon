@@ -184,7 +184,7 @@ mod tests {
     }
 
     #[test]
-    fn emits_the_shared_error_envelope() {
+    fn emits_the_shared_http_error_envelope() {
         let response = json_error(
             "Rate limited",
             429.0,
@@ -208,25 +208,7 @@ mod tests {
     }
 
     #[test]
-    fn keeps_typed_errors_and_does_not_expose_untyped_internal_details() {
-        let untyped = std::io::Error::other("/private/fixture failed");
-        let response =
-            json_error_from_unknown(ErrorInput::Error(&untyped), None, None, None).unwrap();
-        assert_eq!(response.status(), 500);
-        assert_eq!(
-            from_slice::<Value>(response.body()).unwrap()["error"],
-            "Internal server error"
-        );
-        let domain = DomainError::new(ErrorCode::INTERNAL_ERROR, "Operation failed.", 500, false);
-        let response =
-            json_error_from_unknown(ErrorInput::Error(&domain), None, None, None).unwrap();
-        assert_eq!(response.status(), 500);
-        assert_eq!(
-            from_slice::<Value>(response.body()).unwrap(),
-            json!({
-                "success":false, "error":"Operation failed.", "errorCode":"INTERNAL_ERROR", "retryable":false,
-            })
-        );
+    fn reports_rejected_s_input_as_non_retryable_validation_rather_than_a_server_error() {
         for code in [
             AgentIntegrationErrorCode::INVALID_SETTINGS,
             AgentIntegrationErrorCode::INVALID_ENDPOINT,
@@ -243,5 +225,42 @@ mod tests {
                 })
             );
         }
+    }
+
+    #[test]
+    fn does_not_expose_unexpected_500_error_details() {
+        let untyped = std::io::Error::other("/private/fixture failed");
+        let response =
+            json_error_from_unknown(ErrorInput::Error(&untyped), None, None, None).unwrap();
+        assert_eq!(response.status(), 500);
+        let body = from_slice::<Value>(response.body()).unwrap();
+        assert_eq!(body["error"], "Internal server error");
+        assert_eq!(body["errorCode"], "INTERNAL_ERROR");
+    }
+
+    #[test]
+    fn keeps_explicit_non_500_validation_messages() {
+        let error = std::io::Error::other("name is required");
+        let response =
+            json_error_from_unknown(ErrorInput::Error(&error), Some(400.0), None, None).unwrap();
+        assert_eq!(response.status(), 400);
+        let body = from_slice::<Value>(response.body()).unwrap();
+        assert_eq!(body["error"], "name is required");
+        assert_eq!(body["errorCode"], "VALIDATION_FAILED");
+    }
+
+    #[test]
+    fn preserves_explicit_domain_policy_without_exposing_its_cause() {
+        let domain = DomainError::new(ErrorCode::INTERNAL_ERROR, "Operation failed.", 500, false)
+            .with_cause(std::io::Error::other("/secret/internal failure").into());
+        let response =
+            json_error_from_unknown(ErrorInput::Error(&domain), None, None, None).unwrap();
+        assert_eq!(response.status(), 500);
+        assert_eq!(
+            from_slice::<Value>(response.body()).unwrap(),
+            json!({
+                "success":false, "error":"Operation failed.", "errorCode":"INTERNAL_ERROR", "retryable":false,
+            })
+        );
     }
 }

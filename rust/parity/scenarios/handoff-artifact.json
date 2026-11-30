@@ -2,6 +2,7 @@
   "name": "handoff-artifact",
   "description": "Authenticated handoff artifacts from stored rows, with exact query validation and token budget metadata.",
   "server": {
+    "transcriptViews": { "1000000000000001": "fixture-handoff-view" },
     "files": {
       "workspace/workspace-version.json": "{\"version\":10}",
       "workspace/api-provider-assignments.json": "{\"version\":1,\"revision\":0,\"assignments\":{}}",

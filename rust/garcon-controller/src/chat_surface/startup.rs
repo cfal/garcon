@@ -1,4 +1,4 @@
-use std::{path::Path, rc::Rc};
+use std::{future::Future, path::Path, pin::Pin, rc::Rc};
 
 use crate::execution::{
     CommandSurface, ExecutionAdoption, ExecutionFoundation, ExecutionHandles, ExecutionStartup,
@@ -72,6 +72,10 @@ use garcon_stores::{
 use tokio_util::task::TaskTracker;
 
 use crate::scheduled_prompts::ScheduledPrompts;
+
+#[cfg(test)]
+#[path = "shutdown_phase_tests.rs"]
+mod shutdown_phase_tests;
 
 use super::{
     ChatReadPorts, ChatReadStartup, ChatReadStorage, TranscriptArtifactRoutes,
@@ -896,45 +900,15 @@ impl StartedChatSurface {
             .await,
             self.logger.as_ref(),
         );
-        let drained = tokio::time::timeout(SHUTDOWN_TIMEOUT, async {
-            self.order_tasks.wait().await;
-            self.startup_tasks.wait().await;
-            self.execution.runtime.drain_availability().await;
-            self.execution.handoffs.drain().await;
-            self.execution.runtime.session_settings.drain().await;
-            self.agent_commands.drain().await;
-            self.execution.session_commands.support.drain().await;
-            record_error(
-                &mut error,
-                self.execution
-                    .runtime
-                    .coordinator
-                    .wait_for_dispatches()
-                    .await,
-                self.logger.as_ref(),
-            );
-            self.execution
-                .runtime
-                .coordinator
-                .wait_for_execution_owners()
-                .await;
-            self.preamble_selection.drain().await;
-            self.clear.drain().await;
-            self.reload.drain().await;
-            self.ownership.drain().await;
-            self.carryover.drain().await;
-            // Tag and parent writes publish registry events that the wiring delivers before it goes idle.
-            self.parents.drain().await;
-            self.execution.chat_tags.drain().await;
-            self.ledger.drain_commit_notifications().await;
-            self.chats.drain().await;
-            record_error(
-                &mut error,
-                self.wiring.wait_for_idle().await,
-                self.logger.as_ref(),
-            );
-            self.artifacts.close().await;
-        })
+        let drained = BackgroundDrain {
+            commands: Box::pin(self.drain_command_producers()),
+            recovery: Box::pin(self.drain_recovery()),
+            artifacts: Box::pin(async {
+                self.artifacts.close().await;
+                Ok(())
+            }),
+        }
+        .wait(SHUTDOWN_TIMEOUT, &mut error, self.logger.as_ref())
         .await;
         if drained.is_err() {
             self.artifacts.close_without_draining();
@@ -950,45 +924,114 @@ impl StartedChatSurface {
         drop(self.metadata_changes);
         drop(self.agent_command_subscriptions.take());
         self.execution.runtime.unsubscribe();
-        record_error(
+        settle_shutdown_cleanups(
+            [
+                Box::pin(self.search.close(SHUTDOWN_TIMEOUT)),
+                Box::pin(async {
+                    self.carryover.close();
+                    Ok(())
+                }),
+                Box::pin(
+                    self.execution
+                        .runtime
+                        .manager
+                        .dispose_after_mutation_drain(),
+                ),
+                Box::pin(async { self.ledger.close() }),
+                Box::pin(async {
+                    tokio::time::timeout(SHUTDOWN_TIMEOUT, async {
+                        metadata_closed.await?;
+                        self.metadata.drain_saves().await;
+                        self.metadata.flush().await
+                    })
+                    .await
+                    .unwrap_or_else(|_| Err("server: metadata drain timed out".into()))
+                }),
+                Box::pin(async {
+                    tokio::time::timeout(SHUTDOWN_TIMEOUT, async {
+                        self.chats.drain().await;
+                        self.chats.flush().await.map_err(Into::into)
+                    })
+                    .await
+                    .unwrap_or_else(|_| Err("server: chat registry drain timed out".into()))
+                }),
+            ],
             &mut error,
-            self.search.close(SHUTDOWN_TIMEOUT).await,
             self.logger.as_ref(),
-        );
-        self.carryover.close();
-        record_error(
-            &mut error,
-            self.execution
-                .runtime
-                .manager
-                .dispose_after_mutation_drain()
-                .await,
-            self.logger.as_ref(),
-        );
-        record_error(&mut error, self.ledger.close(), self.logger.as_ref());
-        let metadata_flushed = tokio::time::timeout(SHUTDOWN_TIMEOUT, async {
-            metadata_closed.await?;
-            self.metadata.drain_saves().await;
-            self.metadata.flush().await
-        })
+        )
         .await;
-        record_error(
-            &mut error,
-            metadata_flushed.unwrap_or_else(|_| Err("server: metadata drain timed out".into())),
-            self.logger.as_ref(),
-        );
-        let registry_flushed = tokio::time::timeout(SHUTDOWN_TIMEOUT, async {
-            self.chats.drain().await;
-            self.chats.flush().await.map_err(Into::into)
-        })
-        .await;
-        record_error(
-            &mut error,
-            registry_flushed
-                .unwrap_or_else(|_| Err("server: chat registry drain timed out".into())),
-            self.logger.as_ref(),
-        );
         error.map_or(Ok(()), Err)
+    }
+
+    async fn drain_command_producers(&self) -> ExecutorResult<()> {
+        self.order_tasks.wait().await;
+        self.startup_tasks.wait().await;
+        self.execution.runtime.drain_availability().await;
+        self.execution.handoffs.drain().await;
+        self.execution.runtime.session_settings.drain().await;
+        self.agent_commands.drain().await;
+        self.execution.session_commands.support.drain().await;
+        self.execution
+            .runtime
+            .coordinator
+            .wait_for_dispatches()
+            .await
+    }
+
+    async fn drain_recovery(&self) -> ExecutorResult<()> {
+        self.execution
+            .runtime
+            .coordinator
+            .wait_for_execution_owners()
+            .await;
+        self.preamble_selection.drain().await;
+        self.clear.drain().await;
+        self.reload.drain().await;
+        self.ownership.drain().await;
+        self.carryover.drain().await;
+        // Tag and parent writes publish registry events that the wiring delivers before it goes idle.
+        self.parents.drain().await;
+        self.execution.chat_tags.drain().await;
+        self.ledger.drain_commit_notifications().await;
+        self.chats.drain().await;
+        self.wiring.wait_for_idle().await
+    }
+}
+
+type ShutdownPhase<'a> = Pin<Box<dyn Future<Output = ExecutorResult<()>> + 'a>>;
+
+struct BackgroundDrain<'a> {
+    commands: ShutdownPhase<'a>,
+    recovery: ShutdownPhase<'a>,
+    artifacts: ShutdownPhase<'a>,
+}
+
+impl BackgroundDrain<'_> {
+    async fn wait(
+        self,
+        timeout: std::time::Duration,
+        first: &mut Option<Box<dyn std::error::Error>>,
+        logger: &dyn Logger,
+    ) -> Result<(), tokio::time::error::Elapsed> {
+        tokio::time::timeout(
+            timeout,
+            settle_shutdown_cleanups(
+                [self.commands, self.recovery, self.artifacts],
+                first,
+                logger,
+            ),
+        )
+        .await
+    }
+}
+
+async fn settle_shutdown_cleanups<const N: usize>(
+    phases: [ShutdownPhase<'_>; N],
+    first: &mut Option<Box<dyn std::error::Error>>,
+    logger: &dyn Logger,
+) {
+    for phase in phases {
+        record_error(first, phase.await, logger);
     }
 }
 

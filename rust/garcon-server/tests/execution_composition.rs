@@ -63,6 +63,9 @@ mod opencode_admission;
 #[cfg(unix)]
 #[path = "support/provider_admission_receipts.rs"]
 mod provider_admission_receipts;
+#[cfg(unix)]
+#[path = "execution_composition/snippet_path_boundary.rs"]
+mod snippet_path_boundary;
 
 fn unexpected<T>() -> ExecutionOperationResult<T> {
     Err("unexpected fixture operation".into())

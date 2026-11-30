@@ -19,6 +19,7 @@ enum Completion {
 #[derive(Default)]
 struct Observation {
     transcripts: RefCell<Vec<Vec<String>>>,
+    efforts: RefCell<Vec<ThinkingMode>>,
     completions: RefCell<VecDeque<Completion>>,
     cancel_while_projecting: RefCell<Option<CancellationToken>>,
 }
@@ -46,6 +47,7 @@ impl DirectChatProtocol for Protocol {
         &self,
         session: DirectStreamSession<Self::Message>,
     ) -> ExecutorResult<DirectTurnCompletion> {
+        self.0.efforts.borrow_mut().push(session.thinking_mode);
         self.0
             .transcripts
             .borrow_mut()
@@ -71,6 +73,263 @@ impl DirectChatProtocol for Protocol {
             }),
         }
     }
+}
+
+#[tokio::test]
+async fn captures_effort_before_initial_provider_work() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new();
+            let (observed, runtime) =
+                runtime(fixture.store.clone(), [Completion::Ready("answer")], 5);
+            let (sink, mut events) = mpsc::unbounded_channel();
+            let mut execution = request("run-start", "first message", sink);
+            execution.thinking_mode = ThinkingMode::High;
+            runtime
+                .start_session(DirectStartRequest {
+                    execution,
+                    on_session_activated: None,
+                })
+                .await
+                .unwrap();
+            assert!(matches!(
+                next_events(&mut events).await.1,
+                ProviderRunOutcome::Finished { .. }
+            ));
+            assert_eq!(*observed.efforts.borrow(), [ThinkingMode::High]);
+            assert_eq!(
+                *observed.transcripts.borrow(),
+                [vec!["user: first message"]]
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn activates_a_durable_session_before_starting_provider_work() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Rc::new(Fixture::new());
+            let (observed, runtime) =
+                runtime(fixture.store.clone(), [Completion::Ready("answer")], 5);
+            let (sink, mut events) = mpsc::unbounded_channel();
+            let activated = Rc::new(RefCell::new(None));
+            let started = runtime
+                .start_session(DirectStartRequest {
+                    execution: request("run-start", "first message", sink),
+                    on_session_activated: Some(Rc::new({
+                        let activated = activated.clone();
+                        let observed = observed.clone();
+                        let fixture = fixture.clone();
+                        move |started: &DirectStartedSession| {
+                            assert!(observed.efforts.borrow().is_empty());
+                            let raw = std::fs::read_to_string(
+                                fixture.path_for(&started.agent_session_id),
+                            )
+                            .unwrap();
+                            assert!(raw.contains("first message"));
+                            activated.replace(Some((
+                                started.agent_session_id.clone(),
+                                started.native_session.clone(),
+                            )));
+                            Ok(())
+                        }
+                    })),
+                })
+                .await
+                .unwrap();
+            assert!(matches!(
+                next_events(&mut events).await.1,
+                ProviderRunOutcome::Finished { .. }
+            ));
+            assert_eq!(
+                activated.take(),
+                Some((started.agent_session_id, started.native_session))
+            );
+            assert_eq!(observed.efforts.borrow().len(), 1);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn replaces_effort_on_every_in_memory_resume_including_default() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new();
+            let (observed, runtime) = runtime(
+                fixture.store.clone(),
+                (0..3).map(|_| Completion::Ready("OK")),
+                5,
+            );
+            let (sink, mut events) = mpsc::unbounded_channel();
+            let mut first = request("run-first", "first message", sink.clone());
+            first.thinking_mode = ThinkingMode::High;
+            let started = runtime
+                .start_session(DirectStartRequest {
+                    execution: first,
+                    on_session_activated: None,
+                })
+                .await
+                .unwrap();
+            assert!(matches!(
+                next_events(&mut events).await.1,
+                ProviderRunOutcome::Finished { .. }
+            ));
+            for (run, input, effort) in [
+                ("run-second", "second message", ThinkingMode::Low),
+                ("run-third", "third message", ThinkingMode::None),
+            ] {
+                let mut execution = request(run, input, sink.clone());
+                execution.thinking_mode = effort;
+                runtime
+                    .run_turn(DirectResumeRequest {
+                        execution,
+                        agent_session_id: started.agent_session_id.clone(),
+                        native_session: Some(started.native_session.clone()),
+                    })
+                    .await
+                    .unwrap();
+                assert!(matches!(
+                    next_events(&mut events).await.1,
+                    ProviderRunOutcome::Finished { .. }
+                ));
+            }
+            assert_eq!(
+                *observed.efforts.borrow(),
+                [ThinkingMode::High, ThinkingMode::Low, ThinkingMode::None]
+            );
+            assert_eq!(
+                observed.transcripts.borrow()[2],
+                [
+                    "user: first message",
+                    "assistant: OK",
+                    "user: second message",
+                    "assistant: OK",
+                    "user: third message"
+                ]
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn uses_the_current_resume_effort_with_persisted_native_history() {
+    use crate::direct::{
+        session_store::{DirectAssistantInput, DirectUserInput},
+        test_runtime::SESSION_ID,
+    };
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new();
+            fixture
+                .store
+                .create(DirectUserInput {
+                    session_id: SESSION_ID.into(),
+                    run_id: "seed".into(),
+                    content: "first message".into(),
+                    attachments: vec![],
+                })
+                .await
+                .unwrap();
+            fixture
+                .store
+                .append_assistant(DirectAssistantInput {
+                    session_id: SESSION_ID.into(),
+                    run_id: "seed".into(),
+                    content: "first response".into(),
+                    checkpoint: None,
+                })
+                .await
+                .unwrap();
+            let (observed, runtime) = runtime(fixture.store.clone(), [Completion::Ready("OK")], 5);
+            let (sink, mut events) = mpsc::unbounded_channel();
+            let mut execution = request("resumed", "resumed message", sink);
+            execution.thinking_mode = ThinkingMode::Max;
+            runtime
+                .run_turn(DirectResumeRequest {
+                    execution,
+                    agent_session_id: SESSION_ID.into(),
+                    native_session: Some(fixture.store.native_reference(SESSION_ID).unwrap()),
+                })
+                .await
+                .unwrap();
+            assert!(matches!(
+                next_events(&mut events).await.1,
+                ProviderRunOutcome::Finished { .. }
+            ));
+            assert_eq!(*observed.efforts.borrow(), [ThinkingMode::Max]);
+            assert_eq!(
+                observed.transcripts.borrow()[0],
+                [
+                    "user: first message",
+                    "assistant: first response",
+                    "user: resumed message"
+                ]
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn retains_the_first_seeded_input_when_bounding_provider_request_history() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new();
+            let (observed, runtime) = runtime(
+                fixture.store.clone(),
+                (0..3).map(|_| Completion::Ready("OK")),
+                3,
+            );
+            let (sink, mut events) = mpsc::unbounded_channel();
+            let seed = "<carried-context>seed</carried-context>\n\nfirst message";
+            let started = runtime
+                .start_session(DirectStartRequest {
+                    execution: request("run-first", seed, sink.clone()),
+                    on_session_activated: None,
+                })
+                .await
+                .unwrap();
+            assert!(matches!(
+                next_events(&mut events).await.1,
+                ProviderRunOutcome::Finished { .. }
+            ));
+            for (run, input) in [
+                ("run-second", "second message"),
+                ("run-third", "third message"),
+            ] {
+                runtime
+                    .run_turn(DirectResumeRequest {
+                        execution: request(run, input, sink.clone()),
+                        agent_session_id: started.agent_session_id.clone(),
+                        native_session: Some(started.native_session.clone()),
+                    })
+                    .await
+                    .unwrap();
+                assert!(matches!(
+                    next_events(&mut events).await.1,
+                    ProviderRunOutcome::Finished { .. }
+                ));
+            }
+            assert_eq!(
+                observed.transcripts.borrow()[2],
+                [
+                    format!("user: {seed}"),
+                    "assistant: OK".into(),
+                    "user: third message".into()
+                ]
+            );
+            assert_eq!(
+                fixture
+                    .store
+                    .load(&started.agent_session_id)
+                    .await
+                    .unwrap()
+                    .records
+                    .len(),
+                6
+            );
+        })
+        .await;
 }
 
 fn runtime(
@@ -252,7 +511,8 @@ async fn refuses_abort_during_durable_answer_publication_and_rejects_empty_provi
 }
 
 #[tokio::test]
-async fn a_successor_reloads_a_late_predecessor_record_without_retargeting_its_output() {
+async fn tlv5_l05_03_direct_unit_01_admits_a_successor_after_abort_and_refreshes_it_after_late_output()
+ {
     LocalSet::new().run_until(async {
         let fixture = Fixture::new();
         let (reply, deferred) = oneshot::channel();
@@ -267,9 +527,9 @@ async fn a_successor_reloads_a_late_predecessor_record_without_retargeting_its_o
             execution: request("run-2", "second", next_sink.clone()), agent_session_id: started.agent_session_id.clone(),
             native_session: Some(started.native_session.clone()),
         }).await.unwrap();
-        assert!(matches!(next_events(&mut next_events_rx).await, (1, ProviderRunOutcome::Finished { final_response: Some(AgentFinalResponse::Text { text }) }) if text == "second answer"));
+        assert!(matches!(published_response(&mut next_events_rx, "run-2", "second answer").await, ProviderRunOutcome::Finished { final_response: Some(AgentFinalResponse::Text { text }) } if text == "second answer"));
         reply.send("late first answer").unwrap();
-        assert!(matches!(next_events(&mut first_events).await, (1, ProviderRunOutcome::Finished { final_response: None })));
+        assert!(matches!(published_response(&mut first_events, "run-1", "late first answer").await, ProviderRunOutcome::Finished { final_response: None }));
         runtime.run_turn(DirectResumeRequest {
             execution: request("run-3", "third", next_sink), agent_session_id: started.agent_session_id,
             native_session: Some(started.native_session),
@@ -279,7 +539,7 @@ async fn a_successor_reloads_a_late_predecessor_record_without_retargeting_its_o
 }
 
 #[tokio::test]
-async fn does_not_publish_an_answer_when_the_durable_session_disappears() {
+async fn publishes_no_assistant_row_when_durable_assistant_storage_fails() {
     LocalSet::new().run_until(async {
         let fixture = Fixture::new();
         let (reply, deferred) = oneshot::channel();
@@ -290,7 +550,39 @@ async fn does_not_publish_an_answer_when_the_durable_session_disappears() {
         }).await.unwrap();
         fixture.store.delete(&started.agent_session_id).await.unwrap();
         reply.send("orphan answer").unwrap();
-        assert!(matches!(next_events(&mut events).await, (0, ProviderRunOutcome::Failed { error: Some(AgentRunFailureDetail { code, .. }) }) if code == "TRANSCRIPT_UNAVAILABLE"));
+        assert!(matches!(next_events(&mut events).await, (0, ProviderRunOutcome::Failed { error: Some(AgentRunFailureDetail { code, message }) }) if code == "TRANSCRIPT_UNAVAILABLE" && message.as_deref() == Some("This conversation cannot be loaded because its Direct history is unavailable.")));
+    }).await;
+}
+
+async fn published_response(
+    events: &mut mpsc::UnboundedReceiver<AgentRuntimeEvent>,
+    id: &str,
+    expected: &str,
+) -> ProviderRunOutcome {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        let AgentRuntimeEvent::Rows {rows} = events.recv().await.unwrap() else { panic!("expected authored rows before terminal outcome") };
+        assert!(matches!(rows.as_slice(), [row] if matches!(&row.message, ChatMessage::Assistant(message) if message.content == expected)));
+        let AgentRuntimeEvent::RunEnded {run_id, outcome, ..} = events.recv().await.unwrap() else { panic!("missing terminal outcome") };
+        assert_eq!(run_id, id);
+        assert!(events.try_recv().is_err());
+        outcome
+    }).await.unwrap()
+}
+
+#[tokio::test]
+async fn publishes_a_delayed_response_through_the_request_that_started_it() {
+    LocalSet::new().run_until(async {
+        let fixture = Fixture::new();
+        let (reply, delayed) = oneshot::channel();
+        let (_, runtime) = runtime(fixture.store.clone(), [Completion::Deferred(delayed),Completion::Ready("second response")], 8);
+        let (first_sink, mut first) = mpsc::unbounded_channel();
+        let (second_sink, mut second) = mpsc::unbounded_channel();
+        let started = runtime.start_session(DirectStartRequest {execution:request("run-1","first message",first_sink),on_session_activated:None}).await.unwrap();
+        assert!(runtime.abort(&started.agent_session_id));
+        runtime.run_turn(DirectResumeRequest {execution:request("run-2","second message",second_sink),agent_session_id:started.agent_session_id,native_session:Some(started.native_session)}).await.unwrap();
+        assert!(matches!(published_response(&mut second, "run-2", "second response").await, ProviderRunOutcome::Finished {final_response:Some(AgentFinalResponse::Text {text})} if text == "second response"));
+        reply.send("late first response").unwrap();
+        assert!(matches!(published_response(&mut first, "run-1", "late first response").await, ProviderRunOutcome::Finished {final_response:None}));
     }).await;
 }
 

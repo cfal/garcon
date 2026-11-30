@@ -203,9 +203,9 @@ impl DirectSessionStore {
                 created_at: created_at.clone(),
             };
             let record = DirectSessionRecordV1::User(build_user_record(created_at, input)?);
-            let mut payload = serde_json::to_vec(&header)?;
+            let mut payload = json::to_vec(&header)?;
             payload.push(b'\n');
-            serde_json::to_writer(&mut payload, &record)?;
+            json::to_writer(&mut payload, &record)?;
             payload.push(b'\n');
             let mut open = open_options_without_symlink();
             open.write(true).create_new(true);
@@ -391,7 +391,7 @@ impl DirectSessionStore {
             if separator {
                 encoded.push(b'\n');
             }
-            serde_json::to_writer(&mut encoded, &record)?;
+            json::to_writer(&mut encoded, &record)?;
             encoded.push(b'\n');
             write_all(&mut file, &encoded, offset).await?;
             file.flush().await?;
@@ -846,12 +846,8 @@ fn raw_fields(raw: Option<&str>) -> HashMap<String, &RawValue> {
     parse_raw(raw).unwrap_or_default()
 }
 
-#[expect(
-    clippy::disallowed_methods,
-    reason = "keeps the original raw field tokens solely for well-formed Unicode validation"
-)]
 fn parse_raw<'a, T: Deserialize<'a>>(raw: Option<&'a str>) -> Option<T> {
-    serde_json::from_str(raw?).ok()
+    json::from_raw_str(raw?).ok()
 }
 
 fn parse_json_line(bytes: &[u8], line_number: usize) -> ExecutorResult<ParsedLine<'_>> {

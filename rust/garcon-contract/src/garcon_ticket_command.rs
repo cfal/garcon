@@ -178,3 +178,57 @@ pub fn parse_garcon_ticket_command(content: &str) -> Option<GarconTicketCommand>
         payload,
     }))
 }
+#[cfg(test)]
+mod tests {
+    use crate::{
+        chat_types::parse_chat_message,
+        garcon_commands::{GarconCommandTransform, extract_garcon_commands},
+    };
+    use serde_json::json;
+
+    fn transform(kind: &str, content: &str) -> Option<GarconCommandTransform> {
+        let message = parse_chat_message(
+            &json!({"type": kind, "timestamp": "2026-01-01T00:00:00.000Z", "content": content}),
+        )
+        .unwrap()
+        .unwrap();
+        extract_garcon_commands(&message)
+    }
+
+    #[test]
+    fn extracts_edge_commands_once_leaving_fenced_nested_and_user_text_inert() {
+        let create = r#"<garcon-ticket-create ref="create">{"title":"Synthetic ticket"}</garcon-ticket-create>"#;
+        let read = r#"<garcon-ticket-read ticket-id="G-1" />"#;
+        let result =
+            transform("assistant-message", &format!("{create}\nSummary.\n{read}")).unwrap();
+        let commands = json!(result.commands);
+        assert_eq!(commands[0]["payload"]["action"], "create");
+        assert_eq!(commands[1]["payload"]["action"], "read");
+        assert_eq!(result.commands.len(), 2);
+        assert_eq!(result.message.unwrap().content, "Summary.");
+        for input in [
+            format!("```xml\n{create}\n```"),
+            format!("Example {read} in text."),
+            format!(
+                r#"<garcon-ticket-comment ref="nested" ticket-id="G-1">{create}</garcon-ticket-comment>"#
+            ),
+        ] {
+            assert!(
+                transform("assistant-message", &input)
+                    .is_none_or(|result| result.commands.is_empty())
+            );
+        }
+        assert!(transform("user-message", create).is_none());
+        let malformed = transform(
+            "assistant-message",
+            "<garcon-ticket-create>{}</garcon-ticket-create>",
+        )
+        .unwrap();
+        assert!(malformed.commands.is_empty());
+        assert_eq!(
+            json!(malformed.issues),
+            json!([{"command": "ticket-create", "reason": "malformed", "edge": "leading"}])
+        );
+        assert!(transform("assistant-message", "<garcon-ticket-read-result />").is_none());
+    }
+}

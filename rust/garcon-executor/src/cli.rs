@@ -456,9 +456,15 @@ mod tests {
             ("USERPROFILE", home),
             ("GARCON_CONTROLLER_URL", &dial),
         ]);
+        // Windows uses the process profile, not the supplied worker HOME.
+        let default_home = if cfg!(windows) {
+            std::env::home_dir().unwrap()
+        } else {
+            root.path().to_path_buf()
+        };
         assert_eq!(
             read_worker_cli_options(&[], &mut env).unwrap().config_dir,
-            root.path().join(".garcon").to_str().unwrap()
+            default_home.join(".garcon").to_str().unwrap()
         );
         let explicit = root.path().join("explicit");
         let explicit = explicit.to_str().unwrap();

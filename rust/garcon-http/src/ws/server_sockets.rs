@@ -97,8 +97,39 @@ impl BrowserSocketLimits {
 #[async_trait::async_trait(?Send)]
 pub(crate) trait PrimaryRequests {
     async fn message(&self, peer: &Rc<PrimaryPeer>, bytes: Bytes);
-    fn closed(&self, _peer: &Rc<PrimaryPeer>) {}
+    fn closed(&self, _peer: &Rc<PrimaryPeer>, _close: BrowserCloseDiagnostic) {}
     fn drained(&self, _peer: &Rc<PrimaryPeer>) {}
+}
+
+pub(crate) struct BrowserCloseDiagnostic {
+    pub(super) code: u16,
+    pub(super) reason: String,
+}
+
+impl BrowserCloseDiagnostic {
+    fn received(payload: &[u8]) -> Self {
+        if let Some((code, reason)) = payload.split_first_chunk::<2>() {
+            Self {
+                code: u16::from_be_bytes(*code),
+                reason: String::from_utf8_lossy(reason).into_owned(),
+            }
+        } else {
+            Self::ended(None, if payload.is_empty() { 1005 } else { 1006 })
+        }
+    }
+
+    fn ended(local_close: Option<BrowserClose>, fallback: u16) -> Self {
+        match local_close {
+            Some(close) => Self {
+                code: close.code,
+                reason: close.reason.into(),
+            },
+            None => Self {
+                code: fallback,
+                reason: String::new(),
+            },
+        }
+    }
 }
 
 pub struct BrowserSockets {
@@ -258,16 +289,22 @@ impl BrowserSockets {
         }
         let id = reservation.id();
         let peer = self.delivery.add(reservation, principal, transport.clone());
-        if peer.is_open() {
+        let close = if peer.is_open() {
             peer.subscribe(CHAT_TOPIC);
-            self.drive(&peer, &transport).await;
-        }
+            self.drive(&peer, &transport).await
+        } else {
+            BrowserCloseDiagnostic::ended(transport.local_close(), 1006)
+        };
         self.delivery.remove(id);
-        self.primary.closed(&peer);
+        self.primary.closed(&peer, close);
         transport.finish().await;
     }
 
-    async fn drive<S>(&self, peer: &Rc<PrimaryPeer>, transport: &BrowserTransport<S>)
+    async fn drive<S>(
+        &self,
+        peer: &Rc<PrimaryPeer>,
+        transport: &BrowserTransport<S>,
+    ) -> BrowserCloseDiagnostic
     where
         S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
     {
@@ -300,7 +337,7 @@ impl BrowserSockets {
                 break;
             };
             match frame.opcode() {
-                OpCode::Close => break,
+                OpCode::Close => return BrowserCloseDiagnostic::received(frame.payload()),
                 OpCode::Text | OpCode::Binary => {
                     if let Some(rejection) = self.auth.rejection(&peer.principal) {
                         peer.close(rejection);
@@ -316,6 +353,7 @@ impl BrowserSockets {
             }
             tokio::task::yield_now().await;
         }
+        BrowserCloseDiagnostic::ended(transport.local_close(), 1006)
     }
 
     async fn dispatch_message(&self, peer: &Rc<PrimaryPeer>, payload: Bytes) {
@@ -422,8 +460,14 @@ mod tests {
     use crate::http_request::HttpAuthentication;
     use crate::http_route::{HttpRouteOptions, HttpRouter};
     use crate::listener::Listener;
+    use crate::ws::ExecutorSockets;
     use garcon_base::json_file_store::JsonFileStore;
     use garcon_js::{Clock, SystemClock};
+    use garcon_link::{
+        link_handshake::LinkRole,
+        noise_ws::{MAX_FRAME_BYTES, MAX_MESSAGE_BYTES},
+        websocket_link::{WebSocketLink, WebSocketLinkOptions},
+    };
     use garcon_stores::auth::passwords::BunPasswords;
     use garcon_stores::auth::store::{AuthAccountStore, AuthWriteFailure, AuthWriter};
     use garcon_stores::auth::token::{AuthTokens, VerifiedAuthClaims};
@@ -514,6 +558,27 @@ mod tests {
             writer: Rc<dyn AuthWriter>,
             primary: Rc<dyn PrimaryRequests>,
         ) -> Self {
+            Self::with_routes(
+                auth_disabled,
+                base_path,
+                max_clients,
+                writer,
+                primary,
+                None,
+                32_768,
+            )
+            .await
+        }
+
+        async fn with_routes(
+            auth_disabled: bool,
+            base_path: &str,
+            max_clients: usize,
+            writer: Rc<dyn AuthWriter>,
+            primary: Rc<dyn PrimaryRequests>,
+            executor: Option<Rc<ExecutorSockets>>,
+            max_message_bytes: usize,
+        ) -> Self {
             let root = tempfile::tempdir().unwrap();
             let clock: Rc<dyn Clock> = Rc::new(SystemClock);
             let store = AuthAccountStore::open_with_writer(
@@ -534,7 +599,7 @@ mod tests {
                 BrowserSocketOptions {
                     max_clients,
                     limits: BrowserSocketLimits::from_config(
-                        Number(32_768.0),
+                        Number(max_message_bytes as f64),
                         Number(0.0),
                         Number(16_384.0),
                     )
@@ -546,25 +611,27 @@ mod tests {
                 primary,
             )
             .unwrap();
-            let router = Rc::new(
-                HttpRouter::new(
-                    RouteMap::new(),
-                    HttpRouteOptions {
-                        base_path: base_path.into(),
-                        auth_disabled,
-                        compression_enabled: true,
-                        server_instance_id: None,
-                        shutting_down: closing,
-                        unported_log: None,
-                    },
-                    Rc::new(HttpAuthentication::new(
-                        auth.clone(),
-                        "fixture-local-capability".into(),
-                    )),
-                )
-                .unwrap()
-                .with_browser_sockets(sockets.clone()),
-            );
+            let mut router = HttpRouter::new(
+                RouteMap::new(),
+                HttpRouteOptions {
+                    base_path: base_path.into(),
+                    auth_disabled,
+                    compression_enabled: true,
+                    server_instance_id: None,
+                    shutting_down: closing,
+                    unported_log: None,
+                },
+                Rc::new(HttpAuthentication::new(
+                    auth.clone(),
+                    "fixture-local-capability".into(),
+                )),
+            )
+            .unwrap()
+            .with_browser_sockets(sockets.clone());
+            if let Some(executor) = executor {
+                router = router.with_executor_sockets(executor);
+            }
+            let router = Rc::new(router);
             let listener = Listener::bind("0.0.0.0", 0, 1024, 0).await.unwrap();
             let address = SocketAddr::from(([127, 0, 0, 1], listener.local_addr().unwrap().port()));
             let shutdown = CancellationToken::new();
@@ -718,8 +785,13 @@ mod tests {
 
     fn client_frame(opcode: u8, payload: &[u8]) -> Vec<u8> {
         let key = [1, 2, 3, 4];
-        assert!(payload.len() < 126);
-        let mut frame = vec![0x80 | opcode, 0x80 | payload.len() as u8];
+        let mut frame = vec![0x80 | opcode];
+        if payload.len() < 126 {
+            frame.push(0x80 | payload.len() as u8);
+        } else {
+            frame.push(0x80 | 126);
+            frame.extend(u16::try_from(payload.len()).unwrap().to_be_bytes());
+        }
         frame.extend(key);
         frame.extend(
             payload
@@ -733,11 +805,361 @@ mod tests {
     async fn server_frame(stream: &mut (impl tokio::io::AsyncRead + Unpin)) -> (u8, Vec<u8>) {
         use tokio::io::AsyncReadExt;
         let opcode = stream.read_u8().await.unwrap();
-        let size = stream.read_u8().await.unwrap();
-        assert!(size < 126);
+        let size = match stream.read_u8().await.unwrap() {
+            126 => stream.read_u16().await.unwrap(),
+            size if size < 126 => u16::from(size),
+            size => panic!("unexpected length byte {size}"),
+        };
         let mut payload = vec![0; usize::from(size)];
         stream.read_exact(&mut payload).await.unwrap();
         (opcode, payload)
+    }
+
+    #[tokio::test]
+    async fn logs_received_and_abnormal_browser_close_diagnostics() {
+        use garcon_base::log::{LogMethod, Sink};
+        use tokio::{io::AsyncWriteExt, process::Command, sync::mpsc};
+
+        struct RecordedLog(mpsc::UnboundedSender<(LogMethod, String)>);
+
+        impl Sink for RecordedLog {
+            fn write(&self, method: LogMethod, line: &str) {
+                self.0.send((method, line.into())).unwrap();
+            }
+        }
+
+        let mut oracle = Command::new("bun");
+        oracle
+            .arg(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/oracles/browser-close.ts"
+            ))
+            .kill_on_drop(true);
+        let bun = tokio::time::timeout(Duration::from_secs(3), oracle.output())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(
+            bun.status.success(),
+            "{}",
+            String::from_utf8_lossy(&bun.stderr)
+        );
+        let original: Value = garcon_js::json::from_slice(&bun.stdout).unwrap();
+        assert_eq!(
+            original,
+            serde_json::json!({
+                "named": [4002, "switching views"],
+                "empty": [1005, ""],
+                "abnormal": [1006, ""],
+            }),
+        );
+
+        LocalSet::new()
+            .run_until(async {
+                let (write, mut records) = mpsc::unbounded_channel();
+                let handler = PrimaryHandler::new("fixture".into(), Rc::new(SystemClock), None)
+                    .with_chat_log_sink(RecordedLog(write));
+                let fixture = Fixture::with_primary(
+                    true,
+                    "",
+                    1,
+                    Rc::new(JsonFileStore::default()),
+                    Rc::new(handler),
+                )
+                .await;
+                for (payload, event) in [
+                    (
+                        Some(&b"\x0f\xa2switching views"[..]),
+                        "4002 (switching views)",
+                    ),
+                    (Some(&b""[..]), "1005 "),
+                    (None, "1006 "),
+                ] {
+                    let (mut browser, head) = upgrade_wire(fixture.address, "/ws", HANDSHAKE).await;
+                    assert!(head.starts_with("HTTP/1.1 101 "), "{head}");
+                    if let Some(payload) = payload {
+                        browser.write_all(&client_frame(8, payload)).await.unwrap();
+                    } else {
+                        drop(browser);
+                    }
+                    let logged = tokio::time::timeout(Duration::from_secs(3), records.recv())
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    assert_eq!(
+                        logged,
+                        (
+                            LogMethod::Info,
+                            format!("[ws:chat] ws: chat client disconnected {event}")
+                        ),
+                    );
+                }
+                assert!(records.try_recv().is_err());
+                fixture.stop().await;
+            })
+            .await;
+    }
+
+    struct CompressionProbe;
+
+    #[async_trait::async_trait(?Send)]
+    impl PrimaryRequests for CompressionProbe {
+        async fn message(&self, peer: &Rc<PrimaryPeer>, _: Bytes) {
+            assert!(peer.subscribe(crate::ws::CHAT_TOPIC));
+            let reply = serde_json::json!({"type":"direct","body":"compressible".repeat(1024)});
+            peer.send(Bytes::from(serde_json::to_vec(&reply).unwrap()));
+        }
+    }
+
+    async fn compression_fixture() -> (Fixture, tokio::net::TcpStream) {
+        use tokio::io::AsyncWriteExt;
+
+        let fixture = Fixture::with_primary(
+            true,
+            "",
+            1,
+            Rc::new(JsonFileStore::default()),
+            Rc::new(CompressionProbe),
+        )
+        .await;
+        let headers = format!(
+            "{HANDSHAKE}Sec-WebSocket-Extensions: permessage-deflate; client_max_window_bits\r\n"
+        );
+        let (mut stream, head) = upgrade_wire(fixture.address, "/ws", &headers).await;
+        assert!(head.starts_with("HTTP/1.1 101 "), "{head}");
+        assert!(
+            head.to_ascii_lowercase()
+                .contains("sec-websocket-extensions: permessage-deflate")
+        );
+        stream.write_all(&client_frame(1, b"probe")).await.unwrap();
+        (fixture, stream)
+    }
+
+    async fn assert_compressed_text(stream: &mut tokio::net::TcpStream, expected: &[u8]) {
+        let (opcode, mut payload) =
+            tokio::time::timeout(Duration::from_secs(3), server_frame(stream))
+                .await
+                .expect("compressed primary frame");
+        assert_eq!(opcode, 0xc1);
+        // RFC 7692 omits the empty block at the end of a compressed message.
+        payload.extend_from_slice(&[0, 0, 0xff, 0xff]);
+        let mut decoded = Vec::with_capacity(expected.len() + 1);
+        flate2::Decompress::new(false)
+            .decompress_vec(&payload, &mut decoded, flate2::FlushDecompress::Sync)
+            .unwrap();
+        assert_eq!(decoded, expected);
+    }
+
+    #[tokio::test]
+    async fn negotiates_permessage_deflate_for_direct_json_and_published_messages() {
+        LocalSet::new()
+            .run_until(async {
+                let (fixture, mut stream) = compression_fixture().await;
+                let reply = format!(
+                    r#"{{"type":"direct","body":"{}"}}"#,
+                    "compressible".repeat(1024)
+                );
+                assert_compressed_text(&mut stream, reply.as_bytes()).await;
+                let payload = Bytes::from("published".repeat(1024));
+                assert_ne!(fixture.sockets.publish(crate::ws::CHAT_TOPIC, &payload), 0);
+                assert_compressed_text(&mut stream, &payload).await;
+                drop(stream);
+                fixture.stop().await;
+            })
+            .await;
+    }
+
+    #[test]
+    fn shared_native_frame_admission_reserves_only_the_noise_frame_ceiling() {
+        for maximum in [1024, MAX_FRAME_BYTES, 1024 * 1024] {
+            let limits = BrowserSocketLimits::from_config(
+                Number(maximum as f64),
+                Number(60.0),
+                Number(1024.0),
+            )
+            .unwrap();
+            assert_eq!(limits.shared_message_bytes, maximum.max(MAX_FRAME_BYTES));
+            assert_eq!(limits.max_message_bytes, maximum);
+        }
+    }
+
+    const SHARED_EXECUTOR_ID: &str = "22222222-2222-4222-8222-222222222222";
+
+    async fn shared_listener_fixture(
+        auth_disabled: bool,
+        base_path: &str,
+        primary: Rc<dyn PrimaryRequests>,
+    ) -> (Fixture, Rc<WebSocketLink>, Rc<WebSocketLink>) {
+        let secret = garcon_base::executor_connection_url::create_executor_secret().unwrap();
+        let link = |role| {
+            let mut options = WebSocketLinkOptions::new(role, secret.clone());
+            options.no_tls = true;
+            options.executor_id = Some(SHARED_EXECUTOR_ID.into());
+            WebSocketLink::new(options).unwrap()
+        };
+        let controller = link(LinkRole::Controller);
+        let worker = link(LinkRole::Worker);
+        let inbound = controller.clone();
+        let executor = Rc::new(
+            ExecutorSockets::new(move |id| (id == SHARED_EXECUTOR_ID).then(|| inbound.clone()))
+                .unwrap(),
+        );
+        let fixture = Fixture::with_routes(
+            auth_disabled,
+            base_path,
+            1,
+            Rc::new(JsonFileStore::default()),
+            primary,
+            Some(executor),
+            1024,
+        )
+        .await;
+        (fixture, controller, worker)
+    }
+
+    #[tokio::test]
+    async fn shared_listener_preserves_large_noise_messages_and_separates_primary_delivery() {
+        // Ends a hung run. A 16 MiB Noise round trip in an unoptimized build
+        // beside every other test took longer than the 15 s first given here.
+        const HANG_GUARD: Duration = Duration::from_secs(120);
+        use tokio::io::AsyncWriteExt;
+
+        LocalSet::new()
+            .run_until(async {
+                let (fixture, controller, worker) =
+                    shared_listener_fixture(false, "/tools/garcon", Rc::new(Echo::default())).await;
+                for (path, status) in [
+                    ("/tools/garcon/ws", "401"),
+                    ("/tools/garcon/executor/123", "404"),
+                    ("/tools/garcon/unrelated", "404"),
+                    ("/tools/garcon/ws/", "404"),
+                    ("/tools/garcon-other/ws", "404"),
+                    ("/ws", "404"),
+                    ("/executor/123", "404"),
+                ] {
+                    let (_, head) = upgrade_wire(fixture.address, path, HANDSHAKE).await;
+                    assert!(
+                        head.starts_with(&format!("HTTP/1.1 {status} ")),
+                        "{path}: {head}"
+                    );
+                }
+                let (token, _) = fixture.register().await;
+                let headers = format!(
+                    "{HANDSHAKE}Sec-WebSocket-Protocol: garcon-auth.{token}, garcon-v1\r\n"
+                );
+                let (mut browser, head) =
+                    upgrade_wire(fixture.address, "/tools/garcon/ws?v=1", &headers).await;
+                assert!(head.starts_with("HTTP/1.1 101 "), "{head}");
+                let reply = br#"{"type":"reply"}"#;
+                browser.write_all(&client_frame(1, reply)).await.unwrap();
+                assert_eq!(
+                    tokio::time::timeout(HANG_GUARD, server_frame(&mut browser))
+                        .await
+                        .unwrap(),
+                    (0x81, reply.to_vec())
+                );
+                assert!(
+                    fixture
+                        .sockets
+                        .admission
+                        .try_reserve(Uuid::new_v4())
+                        .is_err()
+                );
+
+                worker
+                    .dial(&format!(
+                        "ws://{}/tools/garcon/executor/{SHARED_EXECUTOR_ID}",
+                        fixture.address,
+                    ))
+                    .unwrap();
+                let (left, right) = tokio::time::timeout(HANG_GUARD, async {
+                    tokio::join!(worker.ready(), controller.ready())
+                })
+                .await
+                .unwrap();
+                let (worker_session, controller_session) = (left.unwrap(), right.unwrap());
+                let echo_session = Rc::downgrade(&controller_session);
+                let echo = controller_session.on_message(Rc::new(move |message| {
+                    echo_session.upgrade().unwrap().send(message.to_owned())
+                }));
+                let (deliver, mut receive) = tokio::sync::mpsc::unbounded_channel();
+                let result = worker_session.on_message(Rc::new(move |message| {
+                    deliver.send(message.to_owned()).unwrap();
+                    Ok(())
+                }));
+                let payload = "x".repeat(MAX_MESSAGE_BYTES);
+                worker_session.send(payload.clone()).unwrap();
+                let broadcast = Bytes::from_static(br#"{"type":"broadcast"}"#);
+                assert_ne!(fixture.sockets.publish(CHAT_TOPIC, &broadcast), 0);
+                assert_eq!(
+                    tokio::time::timeout(HANG_GUARD, server_frame(&mut browser))
+                        .await
+                        .unwrap(),
+                    (0x81, broadcast.to_vec())
+                );
+                assert_eq!(
+                    tokio::time::timeout(HANG_GUARD, receive.recv())
+                        .await
+                        .unwrap(),
+                    Some(payload)
+                );
+                drop((echo, result, browser));
+                worker.dispose().await;
+                controller.dispose().await;
+                fixture.stop().await;
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn primary_payloads_retain_their_byte_limit_on_the_shared_listener() {
+        use tokio::io::AsyncWriteExt;
+
+        LocalSet::new()
+            .run_until(async {
+                let (fixture, controller, worker) =
+                    shared_listener_fixture(true, "", Rc::new(Echo::default())).await;
+                let payload = "x".repeat(1024);
+                for (opcode, oversized) in [
+                    (1, "x".repeat(1025).into_bytes()),
+                    (2, vec![0; 1025]),
+                    (1, "\u{00e9}".repeat(513).into_bytes()),
+                ] {
+                    let (mut browser, head) = upgrade_wire(fixture.address, "/ws", HANDSHAKE).await;
+                    assert!(head.starts_with("HTTP/1.1 101 "), "{head}");
+                    browser
+                        .write_all(&client_frame(1, payload.as_bytes()))
+                        .await
+                        .unwrap();
+                    assert_eq!(
+                        tokio::time::timeout(Duration::from_secs(3), server_frame(&mut browser))
+                            .await
+                            .unwrap(),
+                        (0x81, payload.as_bytes().to_vec())
+                    );
+                    browser
+                        .write_all(&client_frame(opcode, &oversized))
+                        .await
+                        .unwrap();
+                    let (opcode, payload) =
+                        tokio::time::timeout(Duration::from_secs(3), server_frame(&mut browser))
+                            .await
+                            .unwrap();
+                    assert_eq!(opcode, 0x88);
+                    assert_eq!(u16::from_be_bytes(payload[..2].try_into().unwrap()), 1009);
+                    assert!(
+                        fixture
+                            .sockets
+                            .admission
+                            .try_reserve(Uuid::new_v4())
+                            .is_ok()
+                    );
+                }
+                worker.dispose().await;
+                controller.dispose().await;
+                fixture.stop().await;
+            })
+            .await;
     }
 
     #[tokio::test]
@@ -960,6 +1382,172 @@ mod tests {
             drop(first);
             fixture.stop().await;
         }).await;
+    }
+
+    fn browser_upgrade_request(token: Option<&str>) -> crate::listener::HttpRequest {
+        let mut request = http::Request::builder()
+            .uri("/ws")
+            .header("Upgrade", "websocket")
+            .header("Connection", "Upgrade")
+            .header("Sec-WebSocket-Version", "13")
+            .header("Sec-WebSocket-Key", "dGhlIHNhbXBsZSBub25jZQ==");
+        if let Some(token) = token {
+            request = request.header("Sec-WebSocket-Protocol", format!("garcon-auth.{token}"));
+        }
+        request
+            .body(crate::listener::RequestBody::buffered(
+                Bytes::new(),
+                CancellationToken::new(),
+            ))
+            .unwrap()
+    }
+
+    #[tokio::test]
+    async fn preserves_local_authority_and_admission_until_the_socket_opens() {
+        use tokio::io::AsyncWriteExt;
+
+        struct LocalEcho;
+
+        #[async_trait::async_trait(?Send)]
+        impl PrimaryRequests for LocalEcho {
+            async fn message(&self, peer: &Rc<PrimaryPeer>, bytes: Bytes) {
+                assert!(matches!(&peer.principal, BrowserPrincipal::Local));
+                peer.send(bytes);
+            }
+        }
+
+        LocalSet::new()
+            .run_until(async {
+                let fixture = Fixture::with_primary(
+                    true,
+                    "",
+                    1,
+                    Rc::new(JsonFileStore::default()),
+                    Rc::new(LocalEcho),
+                )
+                .await;
+                let (mut browser, head) = upgrade_wire(fixture.address, "/ws", HANDSHAKE).await;
+                assert!(head.starts_with("HTTP/1.1 101 "), "{head}");
+                assert!(
+                    fixture
+                        .sockets
+                        .admission
+                        .try_reserve(Uuid::new_v4())
+                        .is_err()
+                );
+                browser.write_all(&client_frame(1, b"local")).await.unwrap();
+                assert_eq!(
+                    tokio::time::timeout(Duration::from_secs(3), server_frame(&mut browser))
+                        .await
+                        .unwrap(),
+                    (0x81, b"local".to_vec()),
+                );
+                drop(browser);
+                fixture.stop().await;
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn a_failed_hyper_upgrade_releases_the_pending_admission() {
+        LocalSet::new()
+            .run_until(async {
+                let fixture = Fixture::start(true, "", 1).await;
+                let reservation = fixture
+                    .sockets
+                    .admission
+                    .try_reserve(Uuid::new_v4())
+                    .unwrap();
+                assert!(
+                    fixture
+                        .sockets
+                        .admission
+                        .try_reserve(Uuid::new_v4())
+                        .is_err()
+                );
+                let missing_upgrade = hyper::upgrade::on(browser_upgrade_request(None));
+                fixture
+                    .sockets
+                    .accept(missing_upgrade, None, reservation, BrowserPrincipal::Local)
+                    .await;
+                assert!(
+                    fixture
+                        .sockets
+                        .admission
+                        .try_reserve(Uuid::new_v4())
+                        .is_ok()
+                );
+                fixture.stop().await;
+            })
+            .await;
+    }
+
+    fn assert_shutdown_upgrade(response: crate::http_route_types::RouteResponse) {
+        assert_eq!(response.status(), 503);
+        let bytes = response.into_body().expect("shutdown error");
+        let error: Value = garcon_js::json::from_slice(&bytes).unwrap();
+        assert_eq!(error["errorCode"], "SERVER_SHUTTING_DOWN");
+        assert_eq!(error["retryable"], true);
+    }
+
+    #[tokio::test]
+    async fn rejects_upgrades_during_shutdown_before_admission_with_and_without_auth() {
+        LocalSet::new()
+            .run_until(async {
+                for auth_disabled in [false, true] {
+                    let fixture = Fixture::start(auth_disabled, "", 1).await;
+                    fixture.sockets.options.shutting_down.set(true);
+                    assert_shutdown_upgrade(
+                        fixture
+                            .sockets
+                            .upgrade(browser_upgrade_request(None))
+                            .await
+                            .unwrap(),
+                    );
+                    assert!(
+                        fixture
+                            .sockets
+                            .admission
+                            .try_reserve(Uuid::new_v4())
+                            .is_ok()
+                    );
+                    fixture.stop().await;
+                }
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn rechecks_shutdown_after_async_authentication_before_admitting_the_browser() {
+        LocalSet::new()
+            .run_until(async {
+                let fixture = Fixture::start(false, "", 1).await;
+                let (token, _) = fixture.register().await;
+                let mut pending = Box::pin(
+                    fixture
+                        .sockets
+                        .upgrade(browser_upgrade_request(Some(&token))),
+                );
+                assert!(futures::poll!(pending.as_mut()).is_pending());
+                assert!(
+                    fixture
+                        .sockets
+                        .admission
+                        .try_reserve(Uuid::new_v4())
+                        .is_ok()
+                );
+                fixture.sockets.options.shutting_down.set(true);
+                assert_shutdown_upgrade(pending.await.unwrap());
+                assert!(
+                    fixture
+                        .sockets
+                        .admission
+                        .try_reserve(Uuid::new_v4())
+                        .is_ok()
+                );
+                fixture.stop().await;
+            })
+            .await;
     }
 
     #[tokio::test]

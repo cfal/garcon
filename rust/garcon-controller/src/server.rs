@@ -419,6 +419,8 @@ async fn bind_controller(
     )?);
     open_workspace(lease.workspace_dir()).await?;
     let clock: Rc<dyn garcon_js::Clock> = Rc::new(SystemClock);
+    #[cfg(test)]
+    let clock = resources.clock.take().unwrap_or(clock);
     let store = AuthAccountStore::open(&config.config_dir, clock.clone()).await?;
     let auth = Rc::new(AuthService::new(
         store,
@@ -792,6 +794,7 @@ mod tests {
     mod share_shutdown;
     mod shutdown_bounds;
     mod stalled_handoff;
+    mod storage_startup;
     mod telegram_shutdown;
 
     use std::collections::BTreeMap;
@@ -878,6 +881,47 @@ mod tests {
                     assert_eq!(local.0.get(), 1, "failed stage: {stage:?}");
                     assert!(!workspace.join(WORKSPACE_LOCK_NAME).exists());
                 }
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn propagates_scheduled_producer_startup_failure() {
+        use super::unavailable_local_executor::rollback_fixture::DisposeProbe;
+
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let config = config(root.path());
+                let workspace = PathBuf::from(&config.workspace_dir);
+                let runtime_file = cli_runtime_file(&config.config_dir, RuntimeKind::Controller);
+                let local = Rc::new(DisposeProbe::default());
+                let result = Controller::start_with_resources(
+                    config,
+                    async |_| {
+                        fs::write(
+                            workspace.join("scheduled-prompts.json"),
+                            r#"{"version":999,"prompts":[]}"#,
+                        )
+                        .await?;
+                        Ok(local.clone() as Rc<dyn ExecutionRuntimeApi>)
+                    },
+                    ControllerResources::default(),
+                    Rc::new(create_logger("server")),
+                    async |_, _, _| panic!("listener bound after scheduler startup failed"),
+                )
+                .await;
+
+                let error = result
+                    .err()
+                    .expect("the bad schedule version must refuse startup");
+                assert_eq!(
+                    error.to_string(),
+                    "Unsupported scheduled-prompts.json version: 999"
+                );
+                assert_eq!(local.0.get(), 1);
+                assert!(!Path::new(&runtime_file).exists());
+                assert!(!workspace.join(WORKSPACE_LOCK_NAME).exists());
             })
             .await;
     }

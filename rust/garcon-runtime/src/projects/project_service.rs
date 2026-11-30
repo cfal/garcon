@@ -247,6 +247,36 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test]
+    async fn a_symlinked_configured_base_accepts_its_own_canonical_project_paths() {
+        let root = tempfile::tempdir().unwrap();
+        let base = root.path().join("base");
+        let project = base.join("project");
+        fs::create_dir_all(&project).await.unwrap();
+        let alias = root.path().join("alias");
+        std::os::unix::fs::symlink(&base, &alias).unwrap();
+        let expected = fs::canonicalize(project).await.unwrap();
+        let expected = expected.to_str().unwrap();
+        let result = ProjectService::new(alias.to_str().unwrap(), Rc::new(|_| Ok(())))
+            .unwrap()
+            .inspect(
+                ExecutionProjectInspectRequest {
+                    project_path: expected.into(),
+                    include_git_repository: None,
+                },
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            result.resolution,
+            ProjectResolution::Available {
+                effective_project_key: expected.into()
+            }
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
     async fn disables_optional_git_locks_for_the_repository_probe() {
         use garcon_cases::fixtures::write_executable;
         use tokio::task::LocalSet;

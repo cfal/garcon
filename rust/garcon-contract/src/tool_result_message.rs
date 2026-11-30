@@ -90,10 +90,10 @@ impl ToolResultMessage {
             data.get("primaryTextItems"),
             content.and_then(|content| content.get("items")),
         );
-        let content = content
-            .cloned()
-            .unwrap_or_else(|| Value::Object(Map::new()))
-            .into();
+        let content = content.map_or_else(
+            || Opaque::from_value(Value::Object(Map::new())),
+            Opaque::from_ref,
+        );
         let is_error = data.get("isError").is_some_and(is_truthy);
         Self::new(timestamp, tool_id, content, is_error, primary_text_items)
     }

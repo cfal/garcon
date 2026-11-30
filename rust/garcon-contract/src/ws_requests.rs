@@ -314,7 +314,7 @@ mod tests {
     }
 
     #[test]
-    fn parses_a_reload_cancellation_without_coercing_ids() {
+    fn parses_the_reload_it_cancels() {
         let good = json!({"type":"chat-reload-cancel","chatId":"chat-1","reloadRequestId":"r-1"});
         assert_eq!(json!(parse_client_ws_message(&good).unwrap()), good);
         let malformed = json!({"type":"chat-reload-cancel","chatId":"chat-1","reloadRequestId":7});

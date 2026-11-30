@@ -59,3 +59,5 @@ mod review_bodies_tests;
 mod run_tests;
 #[cfg(test)]
 mod runtime_tests;
+#[cfg(test)]
+mod tests;

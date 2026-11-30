@@ -97,3 +97,31 @@ pub fn create_static_routes(options: StaticRoutes) -> RouteMap<Route> {
         ("/login".into(), get(shell)),
     ])
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn routes() -> RouteMap<Route> {
+        create_static_routes(StaticRoutes {
+            web_build_dir: PathBuf::new(),
+            base_path: String::new(),
+            app_title: Rc::new(PublicAppTitle::default),
+        })
+    }
+
+    #[test]
+    fn serves_the_spa_shell_for_the_bare_chat_route() {
+        let routes = routes();
+        for path in ["/chat", "/chat/"] {
+            assert!(routes[path].contains_key(&Method::GET));
+        }
+    }
+
+    #[test]
+    fn serves_checksum_addressed_icon_assets_through_a_bounded_public_route() {
+        let routes = routes();
+        assert!(routes["/icons/*"].contains_key(&Method::GET));
+        assert!(!routes.contains_key("/favicon.ico"));
+    }
+}

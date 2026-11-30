@@ -93,6 +93,21 @@ mod tests {
     use garcon_js::date_parse::date_parse;
 
     #[test]
+    fn retains_distinct_delay_and_recurrence_bounds() {
+        assert_eq!(
+            parse_schedule_duration("366d"),
+            Err(ScheduleDurationError::TooLong)
+        );
+        assert_eq!(
+            parse_schedule_interval("366d"),
+            Ok(ScheduleDuration {
+                ok: true,
+                minutes: 366 * 1440
+            })
+        );
+    }
+
+    #[test]
     fn parses_single_and_ordered_compound_units_case_insensitively() {
         for (token, minutes) in [
             ("1m", 1),

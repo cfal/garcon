@@ -56,6 +56,7 @@ use super::{super::ServerEventWiringDeps, *};
 
 mod activity_recovery;
 mod ordering;
+mod original_titles;
 mod wiring_contract;
 
 const CHAT: &str = "1000000000000001";

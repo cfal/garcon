@@ -88,8 +88,77 @@ pub async fn acquire_controller_lease(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use garcon_base::workspace_lease::WORKSPACE_LOCK_NAME;
+    use garcon_base::workspace_lease::{AcquireWorkspaceLeaseError, WORKSPACE_LOCK_NAME};
     use tokio::task::LocalSet;
+
+    fn without_retries() -> WorkspaceLeaseOptions {
+        WorkspaceLeaseOptions {
+            retries: Some(0),
+            ..Default::default()
+        }
+    }
+
+    fn assert_in_use<T>(result: Result<T, AcquireWorkspaceLeaseError>) {
+        assert!(matches!(result, Err(AcquireWorkspaceLeaseError::InUse(_))));
+    }
+
+    #[tokio::test]
+    async fn allows_one_worker_alongside_one_controller_but_not_a_second_worker_including_aliases()
+    {
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let workspace = root.path().join("workspace-default");
+                let worker_dir = root.path().join("executor");
+                let controller = acquire_controller_lease(root.path(), &workspace, Rc::new(|_| {}))
+                    .await
+                    .unwrap();
+                let worker = acquire_workspace_lease(&worker_dir, without_retries())
+                    .await
+                    .unwrap();
+                assert_in_use(acquire_workspace_lease(&worker_dir, without_retries()).await);
+                #[cfg(unix)]
+                {
+                    let alias = root.path().join("alias");
+                    std::os::unix::fs::symlink(&worker_dir, &alias).unwrap();
+                    assert_in_use(acquire_workspace_lease(&alias, without_retries()).await);
+                }
+                worker.release().await.unwrap();
+                controller.release().await.unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn one_controller_owns_the_config_directory_even_with_distinct_workspaces() {
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let config = root.path().join("config");
+                let first = root.path().join("first");
+                let second = root.path().join("second");
+                let owner = acquire_controller_lease(&config, &first, Rc::new(|_| {}))
+                    .await
+                    .unwrap();
+                let canonical = realpath(&config).await.unwrap();
+                assert!(matches!(
+                    acquire_controller_lease(&config, &second, Rc::new(|_| {}))
+                        .await
+                        .err()
+                        .unwrap()
+                        .downcast_ref::<AcquireWorkspaceLeaseError>(),
+                    Some(AcquireWorkspaceLeaseError::InUse(error))
+                        if error.workspace_dir == canonical
+                ));
+                assert_in_use(acquire_workspace_lease(&first, without_retries()).await);
+                owner.release().await.unwrap();
+                let owner = acquire_controller_lease(&config, &second, Rc::new(|_| {}))
+                    .await
+                    .unwrap();
+                owner.release().await.unwrap();
+            })
+            .await;
+    }
 
     #[tokio::test]
     async fn holds_config_then_workspace_and_releases_both() {
@@ -111,8 +180,9 @@ mod tests {
             .await;
     }
 
-    #[tokio::test]
-    async fn locks_the_same_config_and_workspace_once() {
+    #[tokio::test(start_paused = true)]
+    async fn acquires_an_identical_config_workspace_path_only_once_and_cleans_up_partial_acquisition()
+     {
         LocalSet::new()
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
@@ -121,24 +191,54 @@ mod tests {
                     .unwrap();
                 assert!(lease.workspace.is_none());
                 assert_eq!(lease.workspace_dir(), realpath(root.path()).await.unwrap());
+                let config = root.path().join("other-config");
+                assert!(matches!(
+                    acquire_controller_lease(&config, root.path(), Rc::new(|_| {}))
+                        .await
+                        .err()
+                        .unwrap()
+                        .downcast_ref::<AcquireWorkspaceLeaseError>(),
+                    Some(AcquireWorkspaceLeaseError::InUse(error))
+                        if error.workspace_dir == lease.workspace_dir()
+                ));
+                let recovered = acquire_workspace_lease(&config, without_retries())
+                    .await
+                    .unwrap();
+                recovered.release().await.unwrap();
                 lease.release().await.unwrap();
             })
             .await;
     }
 
     #[tokio::test]
-    async fn refuses_the_executor_directory_and_releases_the_config_lock() {
+    async fn rejects_controller_workspaces_in_reserved_worker_storage_even_when_the_worker_is_stopped()
+     {
         LocalSet::new()
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
-                let workspace = root.path().join("executor/other");
-                let error = acquire_controller_lease(root.path(), &workspace, Rc::new(|_| {}))
-                    .await
-                    .err()
-                    .unwrap();
-                assert!(error.is::<ReservedExecutorDirectory>());
-                assert!(!root.path().join(WORKSPACE_LOCK_NAME).exists());
-                assert!(!workspace.join(WORKSPACE_LOCK_NAME).exists());
+                let executor = root.path().join("executor");
+                fs::create_dir(&executor).await.unwrap();
+                let workspaces = vec![executor.clone(), executor.join("nested")];
+                #[cfg(unix)]
+                let workspaces = {
+                    let mut workspaces = workspaces;
+                    let alias = root.path().join("alias");
+                    std::os::unix::fs::symlink(&executor, &alias).unwrap();
+                    workspaces.push(alias);
+                    workspaces
+                };
+                for workspace in workspaces {
+                    let error = acquire_controller_lease(root.path(), &workspace, Rc::new(|_| {}))
+                        .await
+                        .err()
+                        .unwrap();
+                    assert!(error.is::<ReservedExecutorDirectory>());
+                    assert!(!workspace.join(WORKSPACE_LOCK_NAME).exists());
+                    let recovered = acquire_workspace_lease(root.path(), without_retries())
+                        .await
+                        .unwrap();
+                    recovered.release().await.unwrap();
+                }
             })
             .await;
     }

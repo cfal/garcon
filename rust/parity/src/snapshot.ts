@@ -87,37 +87,40 @@ async function readFileEntry({ path, target, mode, copy, sideCars, normalize }: 
   return { kind: 'sqlite', mode, ...readDatabase(copy, normalize), ...(beside.length > 0 ? { sideCars: beside } : {}) };
 }
 
-async function filesUnder(directory: string, root: string): Promise<string[]> {
-  const paths: string[] = [];
+async function entriesUnder(directory: string, root: string, entries: Map<string, 'directory' | 'leaf'>): Promise<void> {
+  entries.set(relative(root, directory), 'directory');
   for (const entry of await readdir(directory, { withFileTypes: true })) {
     const path = join(directory, entry.name);
-    if (entry.isDirectory()) paths.push(...await filesUnder(path, root));
-    else paths.push(relative(root, path));
+    if (entry.isDirectory()) await entriesUnder(path, root, entries);
+    else entries.set(relative(root, path), 'leaf');
   }
-  return paths;
 }
 
-// Every file under config/ and workspace/, by its path from the parity root.
+// Every file and directory under config/ and workspace/, by path from the parity root.
 export async function diskSnapshot(dirs: Pick<ParityDirectories, 'root' | 'configDir' | 'workspaceDir'>, normalize: Normalize): Promise<Json> {
-  const paths = (await filesUnder(dirs.configDir, dirs.root)).concat(await filesUnder(dirs.workspaceDir, dirs.root)).sort();
+  const entries = new Map<string, 'directory' | 'leaf'>();
+  await entriesUnder(dirs.configDir, dirs.root, entries);
+  await entriesUnder(dirs.workspaceDir, dirs.root, entries);
   const files: Record<string, Json> = {};
+  const directories: Record<string, string> = {};
   const scratch = await mkdtemp(join(tmpdir(), 'garcon-parity-sqlite-'));
   try {
-    for (const [index, path] of paths.entries()) {
+    for (const [index, path] of [...entries.keys()].sort().entries()) {
       const target = join(dirs.root, path);
       const info = await lstat(target);
       const name = normalize(path) as string;
       const mode = (info.mode & 0o777).toString(8).padStart(4, '0');
-      if (info.isSymbolicLink()) files[name] = { kind: 'symlink', target: normalize(await readlink(target)) };
+      if (info.isDirectory()) directories[name] = mode;
+      else if (info.isSymbolicLink()) files[name] = { kind: 'symlink', target: normalize(await readlink(target)) };
       else if (info.isFile()) {
         files[name] = await readFileEntry({
           path, target, mode, copy: join(scratch, String(index)),
-          sideCars: SQLITE_SIDE_CARS.filter((suffix) => paths.includes(`${path}${suffix}`)), normalize,
+          sideCars: SQLITE_SIDE_CARS.filter((suffix) => entries.get(`${path}${suffix}`) === 'leaf'), normalize,
         });
       } else files[name] = { kind: 'other' };
     }
   } finally {
     await rm(scratch, { recursive: true, force: true });
   }
-  return { files };
+  return { directories, files };
 }

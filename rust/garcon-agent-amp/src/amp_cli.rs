@@ -36,7 +36,7 @@ use garcon_agents_common::{
     },
     spawn_failure::spawn_failure,
 };
-use garcon_base::errors::abort_error;
+use garcon_base::{abort_signal::AbortSignal, errors::abort_error};
 use garcon_contract::chat_types::{ChatMessage, UserMessage};
 use garcon_interface::{
     execution::AgentRunningSession,
@@ -258,7 +258,7 @@ pub async fn export_thread(
 pub async fn run_single_query(
     prompt: &str,
     options: &Value,
-    signal: Option<CancellationToken>,
+    signal: Option<AbortSignal>,
     config: &AmpConfig,
     logger: &dyn AgentLogger,
 ) -> ExecutorResult<String> {
