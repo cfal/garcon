@@ -22,7 +22,7 @@ use garcon_contract::{
 use garcon_execution::command_ledger::{CommandLedgerOptions, LedgerAcceptInput};
 use garcon_http::{
     http_request::request_url,
-    http_route_types::{HttpRouteContext, Route, ServerPrincipal},
+    http_route_types::{HttpRouteContext, ServerPrincipal},
     listener::Listener,
     routes::pull_request_reviews::create_pull_request_review_routes,
 };
@@ -815,9 +815,8 @@ async fn original_review_scenario_matches_the_injected_native_http_handlers() {
             async move {
                 let url = request_url(&request).unwrap();
                 let route = routes[url.path()].iter().find(|(method, _)| *method == request.method()).unwrap().1;
-                let Route::Ported { handler, .. } = route else { panic!("fixture route not mounted"); };
                 let context = HttpRouteContext::new(Some(ServerPrincipal::Local), peer);
-                handler(request, url, context).await.unwrap().map(|body| {
+                (route.handler)(request, url, context).await.unwrap().map(|body| {
                     let garcon_http::http_route_types::RouteBody::Buffered(body) = body else {
                         panic!("expected buffered review response");
                     };

@@ -177,8 +177,7 @@ async fn both_cli_transports(mutation: Mutation) {
                         unported_log: None,
                     },
                     Rc::new(TestAuth),
-                )
-                .unwrap(),
+                ),
             );
             let listener = Listener::bind("0.0.0.0", 0, 32 * 1024, 10).await.unwrap();
             let client = client(listener.local_addr().unwrap());

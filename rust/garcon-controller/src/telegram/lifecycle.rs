@@ -166,8 +166,7 @@ impl Fixture {
                     unported_log: None,
                 },
                 Rc::new(LocalPrincipal),
-            )
-            .unwrap(),
+            ),
         );
         let changes = Rc::new(Cell::new(0));
         let counted = Rc::clone(&changes);

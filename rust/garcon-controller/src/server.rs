@@ -724,7 +724,7 @@ async fn bind_controller(
             auth,
             runtime.local_capability.clone(),
         )),
-    )?
+    )
     .with_activity_tracker(activities.clone())
     .with_browser_sockets(browser_sockets.clone())
     .with_executor_sockets(executor_sockets.clone());
@@ -1744,8 +1744,7 @@ mod tests {
                             unported_log: None,
                         },
                         Rc::new(LocalPrincipal),
-                    )
-                    .unwrap(),
+                    ),
                 );
                 let stop = CancellationToken::new();
                 tokio::task::spawn_local(listener.serve(

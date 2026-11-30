@@ -220,8 +220,7 @@ async fn preserves_missing_file_errors_despite_a_range_header() {
                 [("/missing.txt".into(), [(Method::GET, missing)].into())].into(),
                 options(Rc::new(Cell::new(false)), false),
                 Rc::new(FixtureAuth),
-            )
-            .unwrap();
+            );
             let (addr, shutdown) = start(router).await;
             let reply = exchange(
                 addr,
@@ -290,8 +289,7 @@ async fn streamed_file_ranges_and_atomic_replacement_match_bun_on_the_wire() {
                     ..options(Rc::new(Cell::new(false)), false)
                 },
                 Rc::new(FixtureAuth),
-            )
-            .unwrap();
+            );
             let (addr, shutdown) = start(router).await;
             let root = root.path().to_owned();
             let output = tokio::task::spawn_blocking(move || {
@@ -364,8 +362,7 @@ async fn unmatched_paths_and_methods_validate_host_unless_shutting_down() {
                 compose_routes::RouteMap::new(),
                 options(closing.clone(), false),
                 Rc::new(FixtureAuth),
-            )
-            .unwrap();
+            );
             let (addr, shutdown) = start(router).await;
             for (method, path) in [("GET", "/tools/unknown"), ("PUT", "/tools/api/v1/tickets")] {
                 let result = exchange(addr, method, path, "Host: a b\r\n").await;
@@ -396,67 +393,6 @@ async fn unmatched_paths_and_methods_validate_host_unless_shutting_down() {
 }
 
 #[tokio::test]
-async fn only_recognized_unported_routes_return_the_marker_and_are_logged() {
-    LocalSet::new()
-        .run_until(async {
-            let root = tempfile::tempdir().unwrap();
-            let log = root.path().join("unported.log");
-            let mut config = options(Rc::new(Cell::new(false)), false);
-            config.unported_log = Some(log.clone());
-            let router = HttpRouter::new(unported_fixture(), config, Rc::new(FixtureAuth)).unwrap();
-            let (addr, shutdown) = start(router).await;
-            for (method, path) in [
-                ("POST", "/wrong/api/v1/unported-fixture"),
-                ("PUT", "/tools/api/v1/unported-fixture"),
-                ("GET", "/tools/unknown"),
-            ] {
-                let result = exchange(addr, method, path, HOST).await;
-                assert!(result.starts_with("HTTP/1.1 404 "), "{result}");
-                assert!(result.ends_with("\r\n\r\nNot found"), "{result}");
-                assert!(!result.contains("x-garcon-rs-unported:"), "{result}");
-            }
-            let result = exchange(addr, "POST", "/tools/api/v1/unported-fixture", HOST).await;
-            assert!(result.starts_with("HTTP/1.1 401 "), "{result}");
-            assert!(result.contains("cache-control: no-store"), "{result}");
-            let duplicate = format!("{AUTHORIZED}Authorization: Bearer surplus\r\n");
-            let result = exchange(addr, "POST", "/tools/api/v1/unported-fixture", &duplicate).await;
-            assert!(result.starts_with("HTTP/1.1 401 "), "{result}");
-            assert!(result.contains("AUTH_SESSION_INVALID"), "{result}");
-            assert!(!log.exists());
-            let result = exchange(
-                addr,
-                "POST",
-                "/tools/api/v1/unported-fixture?project=default",
-                AUTHORIZED,
-            )
-            .await;
-            assert!(result.starts_with("HTTP/1.1 501 "), "{result}");
-            assert!(result.contains("x-garcon-rs-unported: 1"), "{result}");
-            assert!(result.ends_with(r#"{"error":"not ported"}"#), "{result}");
-            assert_eq!(
-                tokio::fs::read_to_string(log).await.unwrap(),
-                "POST /tools/api/v1/unported-fixture\n"
-            );
-            shutdown.cancel();
-        })
-        .await;
-}
-
-fn unported_fixture() -> compose_routes::RouteMap<Route> {
-    compose_routes::RouteMap::from([(
-        "/api/v1/unported-fixture".into(),
-        [(
-            Method::POST,
-            Route::Unported(RouteMetadata {
-                no_store: true,
-                ..Default::default()
-            }),
-        )]
-        .into(),
-    )])
-}
-
-#[tokio::test]
 async fn wraps_the_handler_after_auth_and_preserves_route_headers_on_failure() {
     LocalSet::new()
         .run_until(async {
@@ -473,15 +409,38 @@ async fn wraps_the_handler_after_auth_and_preserves_route_headers_on_failure() {
                 assert!(context.principal.is_none());
                 Ok(Response::new(Some(Bytes::from_static(b"public"))))
             });
-            let mut routes = unported_fixture();
-            routes.insert("/fixture".into(), [(Method::GET, public)].into());
+            let private = Route::new(
+                RouteMetadata {
+                    no_store: true,
+                    ..Default::default()
+                },
+                |_, _, _| async { Err("refused request reached the private handler".into()) },
+            );
+            let routes = compose_routes::RouteMap::from([
+                ("/fixture".into(), [(Method::GET, public)].into()),
+                ("/private-fixture".into(), [(Method::POST, private)].into()),
+            ]);
             let router = HttpRouter::new(
                 routes,
                 options(closing.clone(), false),
                 Rc::new(FixtureAuth),
-            )
-            .unwrap();
+            );
             let (addr, shutdown) = start(router).await;
+            for (method, path) in [
+                ("POST", "/wrong/private-fixture"),
+                ("PUT", "/tools/private-fixture"),
+                ("GET", "/tools/unknown"),
+            ] {
+                let result = exchange(addr, method, path, HOST).await;
+                assert!(result.starts_with("HTTP/1.1 404 "), "{result}");
+                assert!(result.ends_with("\r\n\r\nNot found"), "{result}");
+                assert!(!result.contains("x-garcon-rs-unported:"), "{result}");
+            }
+            let duplicate = format!("{AUTHORIZED}Authorization: Bearer surplus\r\n");
+            let result = exchange(addr, "POST", "/tools/private-fixture", &duplicate).await;
+            assert!(result.starts_with("HTTP/1.1 401 "), "{result}");
+            assert!(result.contains("AUTH_SESSION_INVALID"), "{result}");
+            assert!(result.contains("cache-control: no-store"), "{result}");
             let result = exchange(addr, "GET", "/tools?next=%2Fchat", HOST).await;
             assert!(result.starts_with("HTTP/1.1 308 "), "{result}");
             assert!(
@@ -498,7 +457,7 @@ async fn wraps_the_handler_after_auth_and_preserves_route_headers_on_failure() {
             let result = exchange(
                 addr,
                 "POST",
-                "/tools/api/v1/unported-fixture",
+                "/tools/private-fixture",
                 "Host: a b\r\n",
             )
             .await;
@@ -506,7 +465,7 @@ async fn wraps_the_handler_after_auth_and_preserves_route_headers_on_failure() {
             let result = exchange(
                 addr,
                 "POST",
-                "/tools/api/v1/unported-fixture",
+                "/tools/private-fixture",
                 &format!("{AUTHORIZED}{CLI_SERVER_INSTANCE_HEADER}: obsolete\r\n"),
             )
             .await;
@@ -544,8 +503,7 @@ async fn disabled_auth_uses_the_local_principal_and_still_checks_cli_identity() 
                 routes,
                 options(Rc::new(Cell::new(false)), true),
                 Rc::new(FixtureAuth),
-            )
-            .unwrap();
+            );
             let (addr, shutdown) = start(router).await;
             let result = exchange(addr, "GET", "/tools/fixture", HOST).await;
             assert!(result.starts_with("HTTP/1.1 200 "), "{result}");
@@ -580,8 +538,7 @@ async fn fences_cli_requests_before_handler_dispatch_with_auth_disabled() {
                     ),
                     config,
                     Rc::new(FixtureAuth),
-                )
-                .unwrap();
+                );
                 let (addr, shutdown) = start(router).await;
                 let fenced = request(
                     addr,
@@ -632,8 +589,7 @@ async fn rejects_routes_once_shutdown_begins() {
                     ),
                     options(Rc::new(Cell::new(true)), disabled),
                     auth.clone(),
-                )
-                .unwrap();
+                );
                 let (addr, shutdown) = start(router).await;
                 let reply = request(addr, "POST", "/tools/api/private", headers).await;
                 shutdown.cancel();
@@ -665,8 +621,7 @@ async fn preserves_the_no_store_route_policy_on_authentication_rejection_before_
                 ),
                 options(Rc::default(), false),
                 Rc::new(FixtureAuth),
-            )
-            .unwrap();
+            );
             let (addr, shutdown) = start(router).await;
             for authorization in [HOST, "Host: localhost\r\nAuthorization: Bearer invalid\r\n"] {
                 let reply = request(addr, "GET", "/tools/api/v1/tickets", authorization).await;
@@ -718,8 +673,7 @@ async fn adds_marked_response_headers_to_success_unhandled_error_and_shutdown_re
                     one_route("/shared/:token", Method::GET, route),
                     options(closing.clone(), disabled),
                     Rc::new(FixtureAuth),
-                )
-                .unwrap();
+                );
                 let (addr, shutdown) = start(router).await;
                 let mut replies = vec![request(addr, "GET", "/tools/shared/token", headers).await];
                 failing.set(true);
@@ -776,7 +730,6 @@ async fn names_the_route_pattern_not_the_url_when_its_handler_holds_the_event_lo
                 },
                 Rc::new(FixtureAuth),
             )
-            .unwrap()
             .with_activity_tracker(Rc::clone(&tracker));
             let (addr, shutdown) = start(router).await;
             let reply = exchange(addr, "GET", "/shared/synthetic-token", HOST).await;
@@ -814,8 +767,7 @@ async fn requires_auth_for_unmarked_handlers() {
                 ),
                 options(Rc::default(), false),
                 auth.clone(),
-            )
-            .unwrap();
+            );
             let (addr, shutdown) = start(router).await;
             let reply = request(addr, "GET", "/tools/api/private", AUTHORIZED).await;
             shutdown.cancel();
@@ -844,8 +796,7 @@ async fn bypasses_auth_for_marked_handlers() {
                 one_route("/api/public", Method::GET, route),
                 options(Rc::default(), false),
                 auth.clone(),
-            )
-            .unwrap();
+            );
             let (addr, shutdown) = start(router).await;
             let reply = request(addr, "GET", "/tools/api/public", HOST).await;
             shutdown.cancel();
@@ -866,7 +817,7 @@ async fn redirects_the_bare_mount_without_auth_and_honors_subsequent_shutdown() 
                 ..options(closing.clone(), false)
             };
             let router =
-                HttpRouter::new(compose_routes::RouteMap::new(), config, auth.clone()).unwrap();
+                HttpRouter::new(compose_routes::RouteMap::new(), config, auth.clone());
             let (addr, shutdown) = start(router).await;
             // The mount registers GET alone, so another method is not found.
             assert_eq!(
@@ -903,8 +854,7 @@ async fn bypasses_auth_for_all_handlers_when_auth_is_globally_disabled() {
                 one_route("/api/private", Method::GET, route),
                 options(Rc::default(), true),
                 auth.clone(),
-            )
-            .unwrap();
+            );
             let (addr, shutdown) = start(router).await;
             let reply = request(addr, "GET", "/tools/api/private", HOST).await;
             shutdown.cancel();
@@ -931,8 +881,7 @@ async fn wrapped_route_reply(config: HttpRouteOptions, accept_encoding: &str) ->
         ),
         config,
         Rc::new(FixtureAuth),
-    )
-    .unwrap();
+    );
     let (addr, shutdown) = start(router).await;
     let reply = request(
         addr,
@@ -1081,7 +1030,7 @@ async fn edge_routes(web_build_dir: PathBuf, config: &Path) -> compose_routes::R
 }
 
 #[tokio::test]
-async fn unported_inventory_matches_the_original_after_subtracting_registered_handlers() {
+async fn native_routes_cover_the_original_inventory() {
     use garcon_stores::api_providers::{
         access::ApiProviderAccess, assignments::ApiProviderAssignmentStore,
         service::ApiProviderService, store::ApiProviderStore,
@@ -1188,7 +1137,7 @@ async fn unported_inventory_matches_the_original_after_subtracting_registered_ha
     .unwrap();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let output = Command::new("bun")
-        .arg("rust/garcon-http/tests/oracles/unported-routes.ts")
+        .arg("rust/garcon-http/tests/oracles/native-route-coverage.ts")
         .args(routes.iter().flat_map(|(path, methods)| {
             methods.keys().map(move |method| format!("{method} {path}"))
         }))
@@ -1382,10 +1331,6 @@ async fn unported_inventory_matches_the_original_after_subtracting_registered_ha
         "{}",
         String::from_utf8_lossy(&output.stderr)
     );
-    assert_eq!(
-        include_str!("../src/unported-routes.json"),
-        std::str::from_utf8(&output.stdout).unwrap(),
-    );
 }
 
 #[tokio::test]
@@ -1401,7 +1346,7 @@ async fn native_routes_serve_the_shell_and_runtime_with_their_original_access_ru
             edge_routes(build.path().to_path_buf(), config.path()).await,
             options(Rc::new(Cell::new(false)), false),
             Rc::new(FixtureAuth),
-        ).unwrap();
+        );
         let (addr, shutdown) = start(router).await;
         let shell = exchange(addr, "GET", "/tools/chat/fixture", HOST).await;
         assert!(shell.starts_with("HTTP/1.1 200 "), "{shell}");
@@ -1441,8 +1386,7 @@ async fn native_head_preserves_buns_fallback_redirect_and_file_headers() {
                 edge_routes(build.path().to_path_buf(), config.path()).await,
                 options(Rc::new(Cell::new(false)), false),
                 Rc::new(FixtureAuth),
-            )
-            .unwrap();
+            );
             let (addr, shutdown) = start(router).await;
             for (path, status, length, omitted) in [
                 ("/outside", "404", "9", "content-type:"),

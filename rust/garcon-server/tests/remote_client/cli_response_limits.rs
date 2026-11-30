@@ -162,9 +162,7 @@ async fn forwarded_receipts_fit_escaped_output_without_losing_success() {
         turns.push((format!("{PATH}?chatId={CHAT}&turnId={turn}"), text));
     }
     let routes = create_agent_turn_receipt_routes(ledger);
-    let Route::Ported { handler: direct, .. } = &routes[PATH][&Method::GET] else {
-        panic!("expected the native receipt handler");
-    };
+    let direct = &routes[PATH][&Method::GET].handler;
     let adapter = HttpControllerCliRoutes::new(&routes, None);
     remote_faults::in_both_directions_with_reverse_requests(
         bind_dispatcher(Rc::new(adapter)),
