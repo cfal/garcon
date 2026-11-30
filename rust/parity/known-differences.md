@@ -364,6 +364,22 @@ exception, which specifies the complete input and exact Rust result.
 | [`projectSearchMessage#3`](../garcon-search/tests/cases/server-common/search-leaves/known-differences.jsonl#L1) <!-- a25de0725ba3807d --> | The indexed user message ends in U+FFFD rather than a split surrogate. | Readers of the derived transcript search index or snippet text. | Unpaired surrogate in a result. | Standing approval, [RULES: Errors]. |
 | [`projectSearchMessage#55`](../garcon-search/tests/cases/server-common/search-leaves/known-differences.jsonl#L2) <!-- 550a113c4e36fa1b --> | The truncated tool result contains U+FFFD rather than a split surrogate. | Readers of the derived transcript search index or snippet text. | Unpaired surrogate in a result. | Standing approval, [RULES: Errors]. |
 
+## Accepted interleaving
+
+User accepted this class once under
+[ADR-033](../DECISIONS.md#adr-033-match-contract-order-not-scheduler-order).
+The examples isolate the accepted variation; they do not approve every
+mismatch in the same title. The client-dependent order within a chat on one
+socket, correct payloads and statuses, delivery, and data integrity still
+hold.
+
+| Accepted variation | Example from the trace evidence |
+| --- | --- |
+| Unrelated frames or different chats can interleave. | In [inter-agent restart on Local](https://github.com/cfal/garcon/blob/f0f3cd561fc89d47e676088734ee740f7de0b800/rust/parity/suite-trace-regressions.json#L14), Bun sends the target's `working` activity before the source's `complete` activity at socket 1 indices 33-34; Rust swaps the two. Neither chat's own activity or transcript changes. |
+| Either concurrent operation can acquire a lock first. | In [queue interrupt-and-send](https://github.com/cfal/garcon/blob/f0f3cd561fc89d47e676088734ee740f7de0b800/rust/parity/trace-unstable.json#L413), the duplicate command's locked control read precedes successor dequeue in four Bun runs and follows it in two. The retry can truthfully report the successor as queued or already dispatched; it must still report a duplicate and not dispatch it again. |
+| A broadcast can arrive slightly later and still be delivered. | In the [Local Shell queue-edit pilot](evidence/458d54ebcf1a07a68e59c596ffda0e9420bd4505/local-receive-order-2d5b424dd.md#shell-deferred-surrogates-refuses-an-ill-formed-shell-queue-edit-before-execution), `settings-changed` arrives after intervening transcript rows rather than before them, on the same socket. The frame is present; a missing invalidation is not covered by this rule. |
+| A non-turn notice can move relative to an independent row. | In [immediate self-send on the dial lanes](https://github.com/cfal/garcon/blob/f0f3cd561fc89d47e676088734ee740f7de0b800/rust/parity/suite-trace-regressions.json#L67), the outcome notice lands at ordinal 5 before the terminal row on Bun and at ordinal 6 after it on Rust. Both keep the triggering rows first and preserve a gap-free transcript. The notice has no `turnId`; it is not a late row from the finished turn. |
+
 [ADR-028]: ../DECISIONS.md#adr-028-the-manager-approves-known-differences-that-are-clear-bugs
 [ADR-029]: ../DECISIONS.md#adr-029-three-differences-from-the-original-are-accepted
 [RULES: Errors]: ../RULES.md#errors

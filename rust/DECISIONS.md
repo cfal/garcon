@@ -715,3 +715,62 @@ carries the new sessions (`garcon-rs-remote` picks the machine by label), and
 incremental compilation is off on both to bound disk use. The manager
 merges more often and gates in batches; the reviewer still reads every
 merge.
+
+## ADR-033: Match contract order, not scheduler order
+
+Status: accepted by the user (2026-11-30)
+
+Context: The Bun 1.4.3 WebSocket oracle sent two messages in one TCP read.
+In 20 of 20 trials for each of the Bun server, Bun client, and binary Noise
+client listener, the first callback's queued microtasks and promise
+continuations, three settled awaits deep, drained before the second callback.
+That is a real runtime difference, not a guarantee that independent work
+will run in the same order across executions.
+
+The [Local strict pilot](parity/evidence/458d54ebcf1a07a68e59c596ffda0e9420bd4505/local-receive-order-pilot.md)
+found 29 stable and 4 unstable original titles. Native reordered 28 of the
+29 stable titles while the default projection matched. The
+[release follow-up at `2d5b424dd`](parity/evidence/458d54ebcf1a07a68e59c596ffda0e9420bd4505/local-receive-order-2d5b424dd.md)
+matched 27 of 29 without changing the goldens. Across the seven-suite
+Local and remote survey, Bun itself changed order in 52 of 123 lane/title
+pairs. The [seven-suite integration snapshot](https://github.com/cfal/garcon/commit/1920bb3ec210696f79ff37e9e86c552dd52b4f29)
+had 94 strict goldens after scoped fixture barriers and exclusions, not 94
+native passes. Separately, the [release recheck at `2e12c8c69`](https://github.com/cfal/garcon/commit/4b367d2612b48169d2b4506553f8c6045b7ad0ec)
+ran three samples of each of 22 open native pairs: all 22 differed at least
+once, 16 reproduced the recorded signature, six had a different first
+mismatch, and eight signatures were intermittent. These are observations,
+not counts of contract defects.
+
+Decision: Keep the order the client relies on within one chat on one socket.
+A turn's `chat-messages` precede its terminal-driven processing, stop, and
+finish or failure frames; rows arrive in ordinal order without gaps; other
+ordering dependencies in the web reducers hold. A response or frame must
+make the correct claim about its payload and status, and required frames must
+be delivered. Do not lose or change data. Preserve the original's first
+`await` boundary where a caller or client can observe it under this bar.
+
+Independent interleavings are not contract: different chats or unrelated
+frame types, which concurrent request acquires a lock first, small broadcast
+delays without loss, and a non-turn notice's position relative to an
+independent row when the transcript is valid in either order. A lock winner
+does not excuse an incorrect response about the state that actually won.
+
+The JavaScript-ordered executor will not be built. The architecture report
+*Scoping Report: JavaScript-Ordered Current-Thread Executor in `garcon-base`*
+(`js-ordered-executor-scope.md`, at `1920bb3ec`, 2026-11-30) estimated about
+400 lines for a two-queue executor on top of Tokio, but inventoried 299
+production local spawn sites in 163 files across 19 crates and 4,383 Tokio
+tests. The proposal also needed message-dispatch
+boundaries and a temporary `LocalSet` fallback for tests; the executor alone
+could not separate callbacks that currently run in one transport poll. That
+reach is not justified for reproducing orders the contract does not require
+and the original itself does not consistently produce. Keep Tokio and fix
+contract failures at their owning boundaries.
+
+Consequences: Strict receive-order traces remain a discovery tool alongside
+ADR-020's existing checks. Classify each difference: fix contract failures;
+record harmless variations once under
+[Accepted interleaving](parity/known-differences.md#accepted-interleaving),
+not as per-title parity requirements. Passing a strict sample does not prove
+that other schedules preserve the contract; use held tests for the required
+order where possible.
