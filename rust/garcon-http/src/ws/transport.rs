@@ -287,6 +287,31 @@ mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt, duplex};
 
+    #[test]
+    fn distinguishes_closed_dropped_queued_and_delivered_direct_json_sends() {
+        let payload = Bytes::from_static(br#"{"type":"direct"}"#);
+        let (socket, _client) = duplex(1024);
+        let sent = BrowserTransport::new(socket, None, 1024, 1024).unwrap();
+        assert_eq!(sent.send(payload.clone()), SendResult::Sent(payload.len()));
+        sent.close(BrowserClose {
+            code: 1001,
+            reason: "Closing",
+        });
+        assert_eq!(sent.send(payload.clone()), SendResult::Dropped);
+
+        let (socket, _client) = duplex(1);
+        let queued = BrowserTransport::new(socket, None, 1024, 1024).unwrap();
+        assert_eq!(queued.send(payload.clone()), SendResult::Queued);
+        assert!(queued.buffered_amount() > 0);
+
+        let (socket, client) = duplex(1024);
+        drop(client);
+        let dropped = BrowserTransport::new(socket, None, 1024, 1024).unwrap();
+        assert_eq!(dropped.state.get(), SocketState::Open);
+        assert_eq!(dropped.send(payload), SendResult::Dropped);
+        assert_eq!(dropped.state.get(), SocketState::Terminated);
+    }
+
     #[tokio::test]
     async fn counts_only_encoded_bytes_that_the_client_socket_did_not_accept() {
         let (socket, mut client) = duplex(16);

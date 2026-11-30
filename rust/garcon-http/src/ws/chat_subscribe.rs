@@ -248,6 +248,19 @@ mod tests {
     }
 
     #[test]
+    fn uses_bounded_replay_pages_without_the_temporary_slow_replay_watchdog() {
+        for source in [
+            include_str!("chat_subscribe.rs"),
+            include_str!("primary.rs"),
+        ] {
+            let production = source.split("#[cfg(test)]").next().unwrap();
+            assert!(!production.contains("SLOW_REPLAY_WARNING_MS"));
+            assert!(!production.contains("watch_slow_replay"));
+            assert!(!production.contains("chat-subscribe replay is still pending"));
+        }
+    }
+
+    #[test]
     fn frame_limit_counts_utf8_bytes_and_keeps_the_watermark_and_raw_cursor() {
         let text = "\u{1f680}".repeat(150_000);
         let frame = encode_replay(
