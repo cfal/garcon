@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import type { TranscriptSearchStatusResponse } from '../../../common/chat-search.js';
 import type { ClearChatRequest } from '../../../common/chat-clear.js';
 import { isRecord } from '../../../common/json.js';
+import type { SettingsChangedMessage } from '../../../common/ws-events.js';
 import { TRANSCRIPT_SEARCH_SCHEMA_VERSION } from '../../../server-agents/common/src/search/schema.js';
 import {
   SEARCH_CORPUS_TIER_S,
@@ -256,7 +257,14 @@ describe('transcript search v9 availability', () => {
   test('[TLV5-SEARCH.03-SERVER-01] builds, searches, restarts idempotently, and prunes', async () => {
     await withIntegrationFixture('transcript-search-v9-availability', async (fixture) => {
       const corpus = await createSearchCorpusChats(fixture, SEARCH_CORPUS_TIER_S);
-      await fixture.client.updateSettings({ features: { transcriptSearch: { enabled: true } } });
+      const { client } = fixture;
+      const afterIndex = client.markEvents();
+      const { settings } = await client.updateSettings({ features: { transcriptSearch: { enabled: true } } });
+      // The settings snapshot broadcasts independently of the HTTP response.
+      await client.waitForEvent((event): event is SettingsChangedMessage =>
+        event.type === 'settings-changed' && event.settings.version === settings.version
+          && event.settings.features.transcriptSearch.enabled,
+      'transcript search enabled settings snapshot', { afterIndex });
       await fixture.restartGarcon({
         beforeStart: async () => {
           await bulkAppendCorpusRows(fixture.dirs.workspace, corpus, SEARCH_CORPUS_TIER_S);
@@ -303,7 +311,7 @@ describe('transcript search v9 availability', () => {
         'transcript-ledgers',
         deletedChatId,
       )))).toMatchObject({ code: 'ENOENT' });
-    });
+    }, { executorReadiness: 'primary-and-bulk' });
   }, 120_000);
 
   test('[TLV5-SEARCH.10-SERVER-01] discards v7/v8 files and recreates corrupt current index files', async () => {
