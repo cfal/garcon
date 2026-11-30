@@ -211,6 +211,39 @@ async fn rejects_invalid_inputs_and_routing_overrides_before_spending_tokens() {
 }
 
 #[tokio::test]
+async fn body_routed_git_operations_reject_url_targets_before_resolving_any_executor_or_generator()
+{
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::new(Rc::new(Discovery::default())).await;
+            let git = super::super::create_git_routes_with(async |_, _, _| {
+                panic!("unexpected Git dispatch")
+            });
+            for (path, methods) in git.iter().chain(f.routes.iter()) {
+                let Some(route) = methods.get(&Method::POST) else {
+                    continue;
+                };
+                let target = format!("{path}?executorId=00000000-0000-4000-8000-000000000001");
+                let (status, body) = post_route(
+                    route,
+                    &target,
+                    json!({"project":"/project","message":"synthetic commit","files":["file.txt"]}),
+                    CancellationToken::new(),
+                )
+                .await;
+                assert_eq!(status, StatusCode::BAD_REQUEST, "{path}: {body}");
+                assert_eq!(body["errorCode"], "GIT_INVALID_INPUT", "{path}");
+                assert_eq!(
+                    body["error"], "Git body-routed requests do not accept query parameters",
+                    "{path}"
+                );
+            }
+            f.executors.dispose().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn stops_automatic_configuration_discovery_when_the_request_is_cancelled() {
     LocalSet::new()
         .run_until(async {

@@ -13,3 +13,7 @@ pub(super) struct BundledPreambleDefinition {
 pub(super) fn definitions() -> Result<Vec<BundledPreambleDefinition>, serde_json::Error> {
     garcon_js::json::from_str(include_str!("bundled.json"))
 }
+
+#[cfg(test)]
+#[path = "bundled_tests.rs"]
+mod tests;
