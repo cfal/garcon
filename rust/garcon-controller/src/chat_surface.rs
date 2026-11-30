@@ -75,7 +75,7 @@ use garcon_ledger::{
     },
     contracts::LedgerRowData,
     service::{TranscriptLedgerService, TranscriptLedgerServiceOptions},
-    store::{TranscriptLedgerStore, TranscriptWatermark},
+    store::{TranscriptLedgerStore, TranscriptLedgerStoreOptions, TranscriptWatermark},
     view_reader::{TranscriptViewAdoption, TranscriptViewReader},
 };
 use garcon_stores::settings::{SettingsStore, SettingsStoreOptions};
@@ -96,10 +96,12 @@ impl ChatReadStorage {
         registry_options: ChatRegistryOptions,
         settings_options: SettingsStoreOptions,
         ledger_options: TranscriptLedgerServiceOptions,
+        activities: Rc<ActivityTracker>,
     ) -> ExecutorResult<Self> {
         let registry = ChatRegistry::open_with_options(workspace, registry_options).await?;
         let settings = SettingsStore::open(&workspace.to_string_lossy(), settings_options).await?;
-        let transcript = TranscriptStorage::open(workspace, &registry, ledger_options).await?;
+        let transcript =
+            TranscriptStorage::open(workspace, &registry, ledger_options, activities).await?;
         Ok(Self {
             registry,
             settings,
@@ -166,10 +168,14 @@ impl TranscriptStorage {
         workspace: &Path,
         registry: &ChatRegistry,
         options: TranscriptLedgerServiceOptions,
+        activities: Rc<ActivityTracker>,
     ) -> ExecutorResult<Self> {
         let store = Rc::new(TranscriptLedgerStore::new(
             &workspace.join("transcript-ledgers").to_string_lossy(),
-            Default::default(),
+            TranscriptLedgerStoreOptions {
+                activity_tracker: Some(activities),
+                ..Default::default()
+            },
         )?);
         let registered = registry.loaded_from_disk().then(|| {
             registry

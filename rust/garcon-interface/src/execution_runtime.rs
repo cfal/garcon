@@ -12,6 +12,7 @@ use garcon_contract::tickets::TicketProjectDefault;
 use serde::{Deserialize, Serialize};
 
 use crate::{
+    abort_signal::AbortSignal,
     files::ExecutionFilesService,
     git::{ExecutionGhService, ExecutionGitService},
     integration::AgentIntegration,
@@ -63,7 +64,7 @@ pub trait ExecutionProjectService {
     async fn ticket_project_default(
         &self,
         request: TicketProjectDefaultRequest,
-        options: Option<ExecutorCallOptions>,
+        options: Option<ExecutorCallOptions<AbortSignal>>,
     ) -> ExecutorResult<TicketProjectDefault>;
     async fn inspect(
         &self,

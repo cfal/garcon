@@ -22,15 +22,17 @@ type StackCoverage = 'complete' | 'partial' | 'none';
 
 export function stackEvidence(left: SuiteRun, right: SuiteRun, leftStack: readonly string[], rightStack: readonly string[]) {
   const changed = roles.filter((_, index) => leftStack[index] !== rightStack[index]);
+  const exercised = { left: [...(left.launches ?? [])].sort(), right: [...(right.launches ?? [])].sort() };
+  const required = changed.filter(role => exercised.left.some(launch => launch.startsWith(`${role}:`)));
   const paired = roles.filter((role, index) => {
     return left.launches?.has(`${role}:${leftStack[index]}`) && right.launches?.has(`${role}:${rightStack[index]}`);
   });
-  const missing = changed.filter(role => !paired.includes(role));
+  const missing = required.filter(role => !paired.includes(role));
   const coverage: StackCoverage = changed.length === 0 ? (paired.length > 0 ? 'complete' : 'none')
-    : missing.length === 0 ? 'complete'
-    : missing.length === changed.length ? 'none'
-    : 'partial';
-  return { paired, missing, coverage };
+    : missing.length > 0 ? 'partial'
+    : required.length > 0 ? 'complete'
+    : 'none';
+  return { exercised, required, paired, missing, coverage };
 }
 
 export function originalOnlyKey(test: OriginalOnlyTest): string {
@@ -91,8 +93,9 @@ export function compareSuite(
   const status = errors.length || compared.differences.length ? 'differing' as const
     : compared.failedBoth.length ? 'failed-in-both' as const
     : inProcess ? 'in-process' as const
+    : coverage === 'partial' && compared.passedBoth > 0 ? 'partial-stack' as const
     : compared.skippedBoth.length ? 'skipped-in-both' as const
-    : compared.passedBoth > 0 ? (coverage === 'partial' ? 'partial-stack' as const : 'equal' as const)
+    : compared.passedBoth > 0 ? 'equal' as const
     : 'original-only' as const;
   return { status, errors, originalOnly, inProcess, ...compared };
 }

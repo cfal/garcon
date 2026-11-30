@@ -1,0 +1,564 @@
+use std::cell::Cell;
+
+use garcon_contract::{
+    agent_execution::AgentAuthSource,
+    error_codes::ErrorCode,
+    preambles::{PREAMBLE_FILE_CONTEXT_SEPARATOR, PreamblesSnapshot},
+};
+use garcon_execution::{
+    catalog_service::AgentCatalogService, directory::ExecutionIntegrationDirectory,
+    generation_config_source::AgentGenerationSource,
+};
+use garcon_interface::integration::AgentIntegration;
+use garcon_ledger::contracts::LedgerRow;
+use garcon_stores::preambles::selection::{
+    assert_preamble_selection_composition, resolve_preamble_selection,
+};
+
+use super::*;
+
+const SECOND: &str = "3502b645-222b-49d2-ac39-1c91f9fb1175";
+const MISSING: &str = "3502b645-222b-49d2-ac39-1c91f9fb1176";
+
+#[derive(Default)]
+struct Catalog {
+    entries: RefCell<Vec<Preamble>>,
+    reads: Cell<usize>,
+}
+
+impl InputPreambleSelection for Catalog {
+    fn resolve(&self, session: &ChatRegistryEntry) -> Vec<Preamble> {
+        self.reads.set(self.reads.get() + 1);
+        resolve_preamble_selection(
+            &session.preamble_selection,
+            &PreamblesSnapshot {
+                revision: 1,
+                preambles: self.entries.borrow().clone(),
+            },
+            &session.project_path,
+            session.executor_id.as_deref(),
+        )
+        .eligible
+    }
+
+    fn assert_composition(
+        &self,
+        chat: &str,
+        eligible: &[Preamble],
+    ) -> ExecutionOperationResult<()> {
+        assert_preamble_selection_composition(chat, eligible)
+    }
+}
+
+fn preamble(id: &str, body: &str, enabled: bool) -> Preamble {
+    Preamble {
+        id: id.into(),
+        definition: PreambleDefinition {
+            enabled,
+            title: body.into(),
+            snippet_short_name: None,
+            content: body.into(),
+            scope: PreambleScope::Global,
+            agent_ids: vec![],
+            tag_filter: PreambleTagFilter {
+                mode: PreambleTagMatchMode::Any,
+                tags: vec![],
+            },
+        },
+        created_at: AT.into(),
+        updated_at: AT.into(),
+    }
+}
+
+struct Fixture {
+    _root: tempfile::TempDir,
+    adapter: RegisteredInputTranscript,
+    catalog: Rc<Catalog>,
+}
+
+impl Fixture {
+    async fn new() -> Self {
+        let catalog = Rc::new(Catalog::default());
+        let (_root, adapter, _) = fixture("queued", Some(catalog.clone())).await;
+        Self {
+            _root,
+            adapter,
+            catalog,
+        }
+    }
+
+    fn catalog(&self, entries: Vec<Preamble>) {
+        self.catalog.entries.replace(entries);
+    }
+
+    fn arm(&self, boundary: PendingPreambleBoundary, revision: u64, ids: &[&str]) {
+        let epoch = match &boundary {
+            PendingPreambleBoundary::NewChat { ownership_epoch }
+            | PendingPreambleBoundary::Fork { ownership_epoch }
+            | PendingPreambleBoundary::Continuation { ownership_epoch }
+            | PendingPreambleBoundary::AgentSwitch { ownership_epoch }
+            | PendingPreambleBoundary::SelectionChange {
+                ownership_epoch, ..
+            } => ownership_epoch.clone(),
+        };
+        self.adapter
+            .chats
+            .update_chat(
+                CHAT,
+                ChatRegistryPatch {
+                    agent_ownership_epoch: Some(epoch),
+                    pending_preamble_boundary: Some(Some(boundary)),
+                    preamble_selection: Some(ChatPreambleSelection {
+                        revision,
+                        ordered_preamble_ids: ids.iter().map(|id| (*id).into()).collect(),
+                    }),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+    }
+
+    fn pending(&self) -> Option<PendingPreambleBoundary> {
+        self.adapter
+            .chats
+            .get_chat(CHAT)
+            .unwrap()
+            .pending_preamble_boundary
+    }
+
+    async fn admit(&self, id: &str, content: &str, queued: bool) -> ExecutionOperationResult<bool> {
+        let (message, options) = input(id, content);
+        let identified = IdentifiedUserInput {
+            client_request_id: id,
+            options: &options,
+        };
+        let result = if queued {
+            self.adapter.admit_queued_input(CHAT, message, identified)?
+        } else {
+            self.adapter.admit_input(CHAT, message, identified).await?
+        };
+        Ok(result.inserted)
+    }
+
+    fn prefix(&self, id: &str) -> String {
+        self.adapter
+            .service
+            .take_prepared_input(CHAT, Some(id))
+            .unwrap()
+            .provider_prefix
+            .clone()
+    }
+
+    fn rows(&self) -> Vec<LedgerRow> {
+        self.adapter.store.current_rows(CHAT).unwrap()
+    }
+
+    fn boundaries(&self) -> Vec<Option<PendingPreambleBoundary>> {
+        self.rows()
+            .into_iter()
+            .filter_map(|row| match row.data {
+                LedgerRowData::UserInput { detail } => Some(detail.preamble_boundary),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+fn input(id: &str, content: &str) -> (UserMessage, UserInputAdmissionOptions) {
+    (
+        UserMessage {
+            timestamp: AT.into(),
+            content: content.into(),
+            images: None,
+            metadata: None,
+            presentation: None,
+        },
+        UserInputAdmissionOptions {
+            client_request_id: Some(id.into()),
+            client_message_id: Some(id.into()),
+            turn_id: Some(id.into()),
+            command_type: Some(UserInputCommandType::AgentRun),
+            ..Default::default()
+        },
+    )
+}
+
+fn selection(revision: u64) -> PendingPreambleBoundary {
+    PendingPreambleBoundary::SelectionChange {
+        ownership_epoch: "epoch-a".into(),
+        selection_revision: revision,
+    }
+}
+
+#[tokio::test]
+async fn applies_the_saved_selection_order_skipping_missing_and_including_manual_only_entries() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::new().await;
+            f.arm(boundary(), 1, &[MISSING, SECOND, PREAMBLE]);
+            f.catalog(vec![
+                preamble(PREAMBLE, "first body", true),
+                preamble(SECOND, "second body", false),
+            ]);
+            assert!(f.admit("opening", "continue", false).await.unwrap());
+            assert!(f.pending().is_none());
+            assert_eq!(f.catalog.reads.get(), 1);
+            let rows = f.rows();
+            assert_eq!(
+                rows.iter().map(|row| row.data.kind()).collect::<Vec<_>>(),
+                ["notice", "user-input"]
+            );
+            let wire = json!(rows[0]);
+            assert_eq!(
+                wire["detail"]["preambles"],
+                json!([
+                    {"id":SECOND, "title":"second body"},
+                    {"id":PREAMBLE, "title":"first body"}
+                ])
+            );
+            assert!(f.prefix("opening").contains("second body\n\nfirst body"));
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn consumes_a_zero_match_boundary_and_does_not_apply_later_catalog_changes() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::new().await;
+            f.arm(boundary(), 1, &[PREAMBLE]);
+            assert!(f.admit("first", "/help", false).await.unwrap());
+            f.catalog(vec![preamble(PREAMBLE, "later", true)]);
+            assert!(f.admit("second", "continue", false).await.unwrap());
+            assert_eq!(f.boundaries(), [Some(boundary()), None]);
+            assert_eq!(f.rows().len(), 2);
+            assert!(f.pending().is_none());
+            assert_eq!(f.catalog.reads.get(), 1);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn older_proofs_cannot_consume_newer_ownership_epochs_or_selection_revisions() {
+    LocalSet::new()
+        .run_until(async {
+            for (old, fresh) in [
+                (
+                    PendingPreambleBoundary::AgentSwitch {
+                        ownership_epoch: "epoch-old".into(),
+                    },
+                    PendingPreambleBoundary::AgentSwitch {
+                        ownership_epoch: "epoch-a".into(),
+                    },
+                ),
+                (selection(1), selection(2)),
+            ] {
+                let f = Fixture::new().await;
+                f.arm(old.clone(), 1, &[PREAMBLE]);
+                f.catalog(vec![
+                    preamble(PREAMBLE, "first body", true),
+                    preamble(SECOND, "second body", true),
+                ]);
+                assert!(f.admit("earlier", "hello", true).await.unwrap());
+                assert!(f.pending().is_none());
+                f.arm(fresh.clone(), 2, &[PREAMBLE, SECOND]);
+                assert!(f.admit("later", "continue", true).await.unwrap());
+                assert!(f.pending().is_none());
+                assert_eq!(f.boundaries(), [Some(old), Some(fresh)]);
+                assert!(f.prefix("later").contains("first body\n\nsecond body"));
+                assert_eq!(
+                    f.rows()
+                        .iter()
+                        .filter(|row| row.data.kind() == "notice")
+                        .count(),
+                    2
+                );
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn returns_the_original_committed_input_for_a_same_id_retry_without_resolving_newer_catalog_state()
+ {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::new().await;
+            f.arm(selection(1), 1, &[PREAMBLE]);
+            f.catalog(vec![preamble(PREAMBLE, "first body", true)]);
+            assert!(f.admit("opening", "continue", false).await.unwrap());
+            f.arm(selection(1), 1, &[PREAMBLE]);
+            f.catalog(vec![preamble(
+                PREAMBLE,
+                PREAMBLE_FILE_CONTEXT_SEPARATOR,
+                true,
+            )]);
+            assert!(!f.admit("opening", "continue", false).await.unwrap());
+            assert_eq!(f.catalog.reads.get(), 1);
+            assert!(f.pending().is_none());
+            assert_eq!(f.rows().len(), 2);
+            assert!(f.prefix("opening").contains("first body"));
+            f.arm(selection(1), 1, &[PREAMBLE]);
+            assert!(f.admit("next", "continue", false).await.unwrap());
+            assert_eq!(f.catalog.reads.get(), 1);
+            assert_eq!(f.boundaries(), [Some(selection(1)), None]);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn returns_a_slash_leading_duplicate_before_gating_a_newly_armed_boundary() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::new().await;
+            assert!(f.admit("slash", "/provider-command", false).await.unwrap());
+            f.arm(selection(1), 1, &[PREAMBLE]);
+            f.catalog(vec![preamble(PREAMBLE, "newly selected", false)]);
+            assert!(!f.admit("slash", "/provider-command", false).await.unwrap());
+            assert_eq!(f.pending(), Some(selection(1)));
+            assert_eq!(f.catalog.reads.get(), 0);
+            assert_eq!(f.rows().len(), 1);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn rejects_queued_and_direct_provider_slash_commands_until_matching_preambles_are_sent() {
+    LocalSet::new()
+        .run_until(async {
+            for queued in [false, true] {
+                for boundary in [boundary(), selection(1)] {
+                    let f = Fixture::new().await;
+                    f.arm(boundary.clone(), 1, &[PREAMBLE]);
+                    f.catalog(vec![preamble(PREAMBLE, "manual-only", false)]);
+                    let error = f
+                        .admit("blocked", " \t/provider-command", queued)
+                        .await
+                        .unwrap_err();
+                    assert_eq!(
+                        as_domain_error(error.as_ref()).unwrap().code,
+                        ErrorCode::PREAMBLE_SLASH_COMMAND_BLOCKED
+                    );
+                    assert_eq!(f.pending(), Some(boundary));
+                    assert!(f.rows().is_empty());
+                    assert!(f.admit("normal", "continue", queued).await.unwrap());
+                    assert!(f.prefix("normal").contains("manual-only"));
+                    assert!(f.pending().is_none());
+                    assert!(f.admit("slash", "/provider-command", queued).await.unwrap());
+                    assert_eq!(f.rows().len(), 3);
+                    assert_eq!(f.prefix("slash"), "");
+                }
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn rejects_an_unsafe_selected_order_before_the_ledger_commits() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::new().await;
+            f.arm(boundary(), 1, &[PREAMBLE]);
+            f.catalog(vec![preamble(
+                PREAMBLE,
+                PREAMBLE_FILE_CONTEXT_SEPARATOR,
+                true,
+            )]);
+            let error = f.admit("unsafe", "continue", false).await.unwrap_err();
+            assert_eq!(
+                as_domain_error(error.as_ref()).unwrap().code,
+                ErrorCode::PREAMBLE_SELECTION_COMPOSITION_INVALID
+            );
+            assert_eq!(f.pending(), Some(boundary()));
+            assert!(f.rows().is_empty());
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn checks_input_identity_without_executor_inventory() {
+    LocalSet::new()
+        .run_until(async {
+            let (_root, mut adapter, _) = fixture("literal", None).await;
+            let (message, options) = input("accepted", "finished input");
+            assert!(
+                adapter
+                    .admit_queued_input(
+                        CHAT,
+                        message.clone(),
+                        IdentifiedUserInput {
+                            client_request_id: "accepted",
+                            options: &options,
+                        }
+                    )
+                    .unwrap()
+                    .inserted
+            );
+            let lookups = Rc::new(RefCell::new(Vec::<Value>::new()));
+            adapter.directory = Rc::new(AgentDirectory::new(Rc::new(SourceDirectory {
+                integration: None,
+                effects: lookups.clone(),
+            })));
+            assert!(
+                adapter
+                    .has_matching_input(CHAT, &message, &options)
+                    .unwrap()
+            );
+            let (_, unknown) = input("missing", &message.content);
+            assert!(
+                !adapter
+                    .has_matching_input(CHAT, &message, &unknown)
+                    .unwrap()
+            );
+            let (changed, _) = input("accepted", "changed input");
+            assert!(
+                adapter
+                    .has_matching_input(CHAT, &changed, &options)
+                    .is_err()
+            );
+            assert!(lookups.borrow().is_empty());
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn assigns_literal_input_format_from_the_effective_selection_not_caller_metadata() {
+    LocalSet::new()
+        .run_until(async {
+            for (model, format) in [
+                ("notes", InputFormat::Plain),
+                ("notes-markdown", InputFormat::Markdown),
+                ("sh", InputFormat::Plain),
+            ] {
+                let (_root, adapter, _) = fixture("literal", None).await;
+                let (mut message, mut options) = input("accepted", "literal input");
+                options.model = Some(model.into());
+                message.metadata.get_or_insert_default().content_format =
+                    Some(if format == InputFormat::Plain {
+                        InputFormat::Markdown
+                    } else {
+                        InputFormat::Plain
+                    });
+                assert!(
+                    adapter
+                        .admit_queued_input(
+                            CHAT,
+                            message,
+                            IdentifiedUserInput {
+                                client_request_id: "accepted",
+                                options: &options,
+                            }
+                        )
+                        .unwrap()
+                        .inserted
+                );
+                let rows = adapter.store.current_rows(CHAT).unwrap();
+                assert_eq!(rows.len(), 1);
+                let LedgerRowData::UserInput { detail } = &rows[0].data else {
+                    panic!("the literal input was not committed");
+                };
+                let metadata = detail.message.metadata.as_ref().unwrap();
+                assert_eq!(metadata.content_mode, Some(ChatContentMode::Literal));
+                assert_eq!(metadata.content_format, Some(format));
+            }
+        })
+        .await;
+}
+
+struct AuthDirectory(Rc<AgentIntegration>);
+
+impl ExecutionIntegrationDirectory for AuthDirectory {
+    fn require_integration(
+        &self,
+        _: &garcon_contract::executors::AgentExecutionTarget,
+    ) -> ExecutionOperationResult<Rc<AgentIntegration>> {
+        panic!("auth status is derived from the selected executor's inventory")
+    }
+
+    fn known_integration(
+        &self,
+        _: &garcon_contract::executors::AgentExecutionTarget,
+    ) -> Option<Rc<AgentIntegration>> {
+        None
+    }
+
+    fn integrations_for(
+        &self,
+        target: &str,
+    ) -> ExecutionOperationResult<Vec<Rc<AgentIntegration>>> {
+        self.is_ready(target)
+            .then(|| vec![self.0.clone()])
+            .ok_or_else(|| {
+                garcon_base::domain_error::DomainError::new(
+                    ErrorCode::EXECUTOR_UNAVAILABLE,
+                    "Executor is unavailable",
+                    503,
+                    true,
+                )
+                .into()
+            })
+    }
+
+    fn is_ready(&self, target: &str) -> bool {
+        target == "local"
+    }
+}
+
+#[tokio::test]
+async fn individual_and_catalog_auth_share_the_no_auth_status_and_preserve_readiness_detail() {
+    use garcon_stores::api_providers::{
+        access::ApiProviderAccess, assignments::ApiProviderAssignmentStore,
+        endpoint_resolver::ApiProviderEndpointResolver, store::ApiProviderStore,
+    };
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let path = root.path().to_str().unwrap();
+            ApiProviderAssignmentStore::initialize_fresh_workspace(root.path())
+                .await
+                .unwrap();
+            let endpoints = Rc::new(ApiProviderEndpointResolver::new(
+                ApiProviderAccess::new(
+                    ApiProviderStore::open(path, Rc::new(garcon_js::SystemClock))
+                        .await
+                        .unwrap(),
+                    ApiProviderAssignmentStore::open(path).await.unwrap(),
+                    Rc::new(|id| id == "local"),
+                ),
+                Rc::new(|_, _| vec![]),
+            ));
+            let directory = Rc::new(AgentDirectory::new(Rc::new(AuthDirectory(
+                fixture_integration(None, None, None),
+            ))));
+            let service = AgentGenerationSource {
+                directory: directory.clone(),
+                catalog: Rc::new(AgentCatalogService::new(directory, endpoints)),
+            };
+            let mut states = service.auth_status_map(None).await.unwrap();
+            let individual = service.auth_status("test", None).await.unwrap().unwrap();
+            assert_eq!(states["test"], individual);
+            assert_eq!(individual.source, AgentAuthSource::None);
+            assert_eq!(individual.label, "Test");
+            assert!(!individual.authenticated && !individual.can_reauth);
+            states["test"].detail = Some("Install the provider CLI.".into());
+            let ready = service.readiness_map(&states, None).await.unwrap();
+            assert!(!ready["test"].ready);
+            assert_eq!(ready["test"].reason, "Install the provider CLI.");
+            assert!(
+                service
+                    .auth_status("unknown", None)
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+            let error = service
+                .auth_status("unknown", Some("22222222-2222-4222-8222-222222222222"))
+                .await
+                .unwrap_err();
+            assert_eq!(
+                as_domain_error(error.as_ref()).unwrap().code,
+                ErrorCode::EXECUTOR_UNAVAILABLE
+            );
+        })
+        .await;
+}

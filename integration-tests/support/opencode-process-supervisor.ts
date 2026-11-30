@@ -10,6 +10,7 @@ import { createServer as createTcpServer } from 'node:net';
 import { readdirSync, readFileSync } from 'node:fs';
 import { access, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { probeTranscriptLedger, type ProbedTranscriptRow } from './transcript-ledger-probe.js';
 
 export const PINNED_OPENCODE_VERSION = '1.19.6';
 const PROVIDER_OWNER_ENV = 'GARCON_TEST_OPENCODE_OWNER_GENERATION';
@@ -107,9 +108,15 @@ interface HeldResponseRuntime {
   release(): void;
 }
 
+export interface OpenCodeRequestObservation {
+  method: string;
+  path: string;
+  ledger?: { rows: ProbedTranscriptRow[] } | { error: string };
+}
+
 interface TransportObservations {
   appliedSeq: number;
-  requests: Array<{ method: string; path: string }>;
+  requests: OpenCodeRequestObservation[];
   connections: GlobalConnectionObservation[];
   responses: HeldResponseObservation[];
 }
@@ -745,6 +752,7 @@ function startTransportProxy(input: {
 }): Server {
   const directivesPath = join(input.proxyDir, 'directives.json');
   const observationsPath = join(input.proxyDir, 'observations.json');
+  const ledgerAddressPath = join(input.proxyDir, 'ledger-address');
   const backend = new URL(input.backendUrl);
   const observations: TransportObservations = {
     appliedSeq: 0,
@@ -818,7 +826,23 @@ function startTransportProxy(input: {
   directivePump.unref?.();
 
   const recordRequest = (method: string, path: string) => {
-    observations.requests.push({ method, path });
+    const observation: OpenCodeRequestObservation = { method, path };
+    if (method === 'POST' && /^\/session(?:\/[^/]+\/(?:message|prompt_async))?$/.test(path)) {
+      try {
+        const ledgerPath = readFileSync(ledgerAddressPath, 'utf8');
+        try {
+          // Read through a separate SQLite connection before forwarding to the real binary.
+          observation.ledger = { rows: probeTranscriptLedger(ledgerPath) };
+        } catch (error) {
+          observation.ledger = { error: String(error) };
+        }
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+          observation.ledger = { error: String(error) };
+        }
+      }
+    }
+    observations.requests.push(observation);
     if (observations.requests.length > MAX_OBSERVED_REQUESTS) {
       observations.requests.splice(0, observations.requests.length - MAX_OBSERVED_REQUESTS);
     }

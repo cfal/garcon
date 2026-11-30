@@ -1,7 +1,7 @@
 import { constants } from 'node:fs';
 import { access, mkdir, mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { delimiter, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { parseArgs } from 'node:util';
 import { SERVER_SUITE_TIMEOUT_MS, withServerSuiteLane } from '../../../integration-tests/support/server-suite-lane.js';
 import { SUITE_LAUNCH_LOG } from '../../../integration-tests/support/suite-launch-evidence.js';
@@ -9,7 +9,7 @@ import { parseJunit, type JunitFailure } from '../compare-junit.js';
 import nativeCounterparts from '../suite-native-counterparts.json';
 import originalOnlyTests from '../suite-original-only.json';
 import { bunCheck, pinnedBunVersion } from './bun-version.js';
-import { evidencePath, retainSuiteEvidence, writeSuiteReport } from './suite-evidence.js';
+import { prepareEvidenceAttempt, retainSuiteEvidence, writeSuiteReport } from './suite-evidence.js';
 import { laneBackends, parseLane, type Lane } from './suite-lanes.js';
 import { compareSuite, originalOnlyKey, stackEvidence, suiteFailures, type OriginalOnlyTest, type SuiteRun } from './suite-outcomes.js';
 import { compareSuiteTrace, hasSuiteTrace, loadSuiteTraces, trackTraceRegressions } from './suite-trace-check.js';
@@ -23,7 +23,8 @@ const testFile = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
 export const SUITES_USAGE = `  bun rust/parity/cli.ts suites --left <controller,worker,cli> --right <controller,worker,cli>
       --lanes <local,controller-dials,worker-dials> [--files-from <path>] [--report <path>]
       [--evidence <full commit SHA>] [--require-traces] <files, directories or globs>...
-      Each stack component is original or rust. Paths are relative to integration-tests/ or the repository root.`;
+      Each stack component is original or rust. Paths are relative to integration-tests/ or the repository root.
+      Retry an existing evidence report with --rerun-test <test name> --rerun-cause <cause>.`;
 
 export function parseStack(value: string): Stack {
   const [controller, worker, cli, ...extra] = value.split(',');
@@ -110,9 +111,11 @@ export async function runSuite(
   const isServer = file.startsWith('tests/server/');
   const timeout = isServer ? SERVER_SUITE_TIMEOUT_MS : file.startsWith('tests/e2e/') ? 60_000 : 120_000;
   const run = async (prepared: NodeJS.ProcessEnv) => {
+    // Bun package scripts in CI put workspace executables ahead of the inherited PATH.
+    const path = [join(cwd, 'node_modules', '.bin'), prepared.PATH].filter(Boolean).join(delimiter);
     const child = Bun.spawn([process.execPath, 'test', '--max-concurrency=1', `--timeout=${timeout}`,
       '--reporter=junit', `--reporter-outfile=${xml}`, ...(testNamePattern ? ['--test-name-pattern', testNamePattern] : []), resolve(cwd, file)],
-    { cwd, env: { ...prepared, [SUITE_LAUNCH_LOG]: launchLog }, stdin: 'ignore', stdout: 'ignore', stderr: 'pipe' });
+    { cwd, env: { ...prepared, PATH: path, [SUITE_LAUNCH_LOG]: launchLog }, stdin: 'ignore', stdout: 'ignore', stderr: 'pipe' });
     return Promise.all([child.exited, new Response(child.stderr).text()]);
   };
   const [exit, stderr] = isServer ? await withLane([file], env, run) : await run(env);
@@ -159,12 +162,21 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
     const { values, positionals } = parseArgs({ args, allowPositionals: true, options: {
       left: { type: 'string' }, right: { type: 'string' }, lanes: { type: 'string' },
       'files-from': { type: 'string', multiple: true }, report: { type: 'string' }, evidence: { type: 'string' },
+      'rerun-test': { type: 'string' }, 'rerun-cause': { type: 'string' },
       'require-traces': { type: 'boolean' },
       help: { type: 'boolean', short: 'h' },
     } });
     if (values.help) { console.log(SUITES_USAGE); return 0; }
     if (!values.left || !values.right || !values.lanes) throw new Error('--left, --right and --lanes are required.');
-    const reportPath = values.evidence === undefined ? undefined : evidencePath(repoRoot, values.evidence, values.report);
+    let rerun;
+    if (values['rerun-test'] !== undefined || values['rerun-cause'] !== undefined) {
+      const test = values['rerun-test']?.trim();
+      const cause = values['rerun-cause']?.trim();
+      if (!values.evidence || !test || !cause || /[\r\n]/.test(test + cause)) {
+        throw new Error('A rerun requires --evidence, a nonempty --rerun-test, and a nonempty --rerun-cause on one line each.');
+      }
+      rerun = { test, cause };
+    }
     const left = parseStack(values.left);
     const right = parseStack(values.right);
     const selectedLanes = parseLanes(values.lanes);
@@ -197,6 +209,7 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
     await checkBinaries(right, suiteEnvironment(repoRoot, selectedLanes[0], right));
     const bun = bunCheck('replay', Bun.version, await pinnedBunVersion(repoRoot), false);
     if (bun.warning) console.error(`warning: ${bun.warning}`);
+    const evidence = values.evidence === undefined ? undefined : await prepareEvidenceAttempt(repoRoot, values.evidence, values.report, rerun);
     const directory = await mkdtemp(join(tmpdir(), 'garcon-suite-parity-'));
     const rows = [];
     const details = [];
@@ -278,10 +291,10 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
           counters.unstableOriginalTraces += unstableOriginal.size;
           for (const [test, reason] of unstableOriginal) details.push(`UNSTABLE ORIGINAL ${location} :: ${test}: ${reason}`);
           const tests = originalOnly.get(file);
-          const { paired, missing, coverage } = stackEvidence(before, after, left, right);
+          const { exercised, required, paired, missing, coverage } = stackEvidence(before, after, left, right);
           const result = compareSuite(before, after, originalSide && tests ? { side: originalSide, tests } : undefined,
             coverage);
-          details.push(`STACK EVIDENCE ${location}: paired=${paired.join(',') || 'none'}; missing changed=${missing.join(',') || 'none'}`);
+          details.push(`STACK EVIDENCE ${location}: paired=${paired.join(',') || 'none'}; missing changed=${missing.join(',') || 'none'}; required changed=${required.join(',') || 'none'}; left=${exercised.left.join(',') || 'none'}; right=${exercised.right.join(',') || 'none'}`);
           const status = traceFailed ? 'differing' : result.status !== 'equal' ? result.status
             : traceRegression ? 'trace-regression' : unstableOriginal.size ? 'unstable-original' : 'equal';
           counters[status]++;
@@ -299,9 +312,9 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
               if (excerpt) details.push(`ASSERTION ${location} :: ${test} (${side}): ${excerpt}`);
             }
           }
-          if (reportPath && (traceFailed || traceRegression || result.status === 'differing'
+          if (evidence && (rerun || traceFailed || traceRegression || result.status === 'differing'
             || before.stderr !== undefined || after.stderr !== undefined)) {
-            const raw = await retainSuiteEvidence(reportPath, lane, file, {
+            const raw = await retainSuiteEvidence(evidence, lane, file, {
               left: { xml: xml.left, stderr: before.stderr },
               right: { xml: xml.right, stderr: after.stderr },
             });
@@ -326,7 +339,7 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
       '',
       '| Lane | Equal files | Differing files | Files failed in both | Files skipped in both | Partial stack files | Files with no compared launch | Original-only files | Original-only tests | Tests failed in both | Tests skipped in both | Traced tests | Files with open trace regressions | Open trace regressions | New or stale trace regressions | Files classified unstable-original | Unstable original trace titles |',
       '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |', ...rows, '', ...details].join('\n').trimEnd() + '\n';
-    await writeSuiteReport(repoRoot, report, selectors, values.report, values.evidence);
+    await writeSuiteReport(repoRoot, report, selectors, values.report, evidence);
     console.log(report.trimEnd());
     return different ? 1 : 0;
   } catch (error) {

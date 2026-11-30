@@ -3,6 +3,7 @@ import { access, appendFile, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { assistantContents, messagesOfType } from '../../support/chat-assertions.js';
+import { codexLedgerPath, codexRowValue, readCodexLedger } from '../../support/codex-ledger-probe.js';
 import {
   codexAssistantMessage,
   codexCodeModeCall,
@@ -63,6 +64,9 @@ describe('scripted Codex interrupt lifecycle', () => {
       await waitForFile(join(fixture.dirs.project, startedFile));
       const nativePath = await waitForNativeSessionPath(fixture.dirs, chatId);
       await appendNativeOnlyTool(nativePath, nativeOnlyTool);
+      expect(JSON.stringify((await fixture.client.getMessages(chatId)).messages)).not.toContain(nativeOnlyTool);
+      const ledger = codexLedgerPath(fixture.dirs.workspace, chatId);
+      expect(readCodexLedger(ledger).filter(row => row.kind === 'run-ended')).toEqual([]);
 
       const stopCursor = fixture.client.markEvents();
       const stopped = await fixture.client.stopChat({
@@ -85,6 +89,11 @@ describe('scripted Codex interrupt lifecycle', () => {
         chatId,
         active.turnId,
       );
+      const stoppedRows = readCodexLedger(ledger).filter(row => row.kind === 'run-ended');
+      expect(stoppedRows).toHaveLength(1);
+      expect(codexRowValue(stoppedRows[0]!)).toMatchObject({ outcome: 'interrupted', origin: 'core' });
+      expect((await fixture.client.stopChat({ chatId, clientRequestId: crypto.randomUUID() })).outcome).toBe('already-idle');
+      expect(readCodexLedger(ledger).filter(row => row.kind === 'run-ended')).toEqual(stoppedRows);
       expect(assistantContents((await fixture.client.getMessages(chatId)).messages).join('\n'))
         .not.toContain(stoppedReply);
 
@@ -135,6 +144,9 @@ describe('scripted Codex interrupt lifecycle', () => {
         messagesOfType(messages, 'tool-result')
           .filter((message) => message.toolId === recoveryCommands[0]?.toolId),
       ).toHaveLength(1);
+      const finalTerminals = readCodexLedger(ledger).filter(row => row.kind === 'run-ended');
+      expect(finalTerminals).toHaveLength(2);
+      expect(finalTerminals[0]).toEqual(stoppedRows[0]);
       testEnvironment.model.assertSettled();
     }, {
       serverEnvironment: testEnvironment.serverEnvironment,

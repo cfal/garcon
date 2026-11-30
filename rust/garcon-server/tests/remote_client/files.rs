@@ -2,6 +2,8 @@
 
 use crate::{remote_fault_test, support::remote_faults};
 
+use std::time::Duration;
+
 use futures::poll;
 use garcon_base::{domain_error::as_domain_error, executor_disconnect::as_agent_call_error};
 use garcon_contract::{
@@ -18,8 +20,8 @@ use garcon_interface::{
     resources::ExecutorCallOptions,
 };
 use garcon_link::rpc_lane::RpcLane;
-use remote_faults::in_both_directions;
-use tokio::fs;
+use remote_faults::{FrozenTime, in_both_directions};
+use tokio::{fs, time::advance};
 
 fn save(
     target: &ExecutionFileTarget,
@@ -209,6 +211,7 @@ async fn file_save_is_definite_before_dispatch_and_unknown_after_a_lost_commit_r
             if !committed {
                 fixture.controller.dispose().await;
             }
+            let _time = FrozenTime::new();
             let mut saving = Box::pin(files.save(
                 save(
                     &target,
@@ -228,7 +231,11 @@ async fn file_save_is_definite_before_dispatch_and_unknown_after_a_lost_commit_r
                 assert_eq!(fs::read_to_string(&path).await.unwrap(), "replacement");
                 fixture.controller.dispose().await;
             }
-            let error = saving.await.unwrap_err();
+            let (result, ()) = tokio::join!(biased;
+                saving,
+                advance(Duration::from_millis(1_001)),
+            );
+            let error = result.unwrap_err();
             if committed {
                 assert_eq!(
                     as_domain_error(error.as_ref()).unwrap().code,
@@ -273,6 +280,7 @@ async fn directory_creation_is_definite_before_dispatch_and_unknown_after_a_lost
             if !created {
                 fixture.controller.dispose().await;
             }
+            let _time = FrozenTime::new();
             let mut creating = Box::pin(files.create_directory(
                 ExecutionDirectoryCreation {
                     parent_path,
@@ -289,7 +297,11 @@ async fn directory_creation_is_definite_before_dispatch_and_unknown_after_a_lost
                 assert_eq!(requests.recv().await.unwrap().session.id, reply.session.id);
                 fixture.controller.dispose().await;
             }
-            let error = creating.await.unwrap_err();
+            let (result, ()) = tokio::join!(biased;
+                creating,
+                advance(Duration::from_millis(1_001)),
+            );
+            let error = result.unwrap_err();
             if created {
                 domain(error.as_ref(), ErrorCode::FILE_CREATE_OUTCOME_UNKNOWN, 503);
             } else {

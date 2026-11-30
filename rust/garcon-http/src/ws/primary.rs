@@ -1,9 +1,11 @@
 //! Session requests from the controller's primary browser WebSocket.
 
+use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::path::PathBuf;
 use std::rc::Rc;
 
 use bytes::Bytes;
+use garcon_base::event_loop_stalls::ActivityTracker;
 use garcon_base::log::{Logger, ScopedLogger, create_logger};
 use garcon_contract::terminal::parse_terminal_stream_client_message;
 use garcon_contract::ws_events::{
@@ -33,6 +35,7 @@ pub(super) struct PrimaryHandler {
     unported_log: Option<PathBuf>,
     chat_services: Option<BrowserChatServices>,
     terminal_streams: Option<TerminalStreams>,
+    activities: Option<Rc<ActivityTracker>>,
     logger: ScopedLogger,
     chat_logger: Rc<dyn Logger>,
 }
@@ -49,6 +52,7 @@ impl PrimaryHandler {
             unported_log,
             chat_services: None,
             terminal_streams: None,
+            activities: None,
             logger: create_logger("ws:primary"),
             chat_logger: Rc::new(create_logger(CHAT_LOG_SCOPE)),
         }
@@ -61,6 +65,11 @@ impl PrimaryHandler {
 
     pub(super) fn with_terminal_streams(mut self, terminals: TerminalStreams) -> Self {
         self.terminal_streams = Some(terminals);
+        self
+    }
+
+    pub(super) fn with_activity_tracker(mut self, activities: Rc<ActivityTracker>) -> Self {
+        self.activities = Some(activities);
         self
     }
 
@@ -198,6 +207,29 @@ impl PrimaryHandler {
             }
         }
     }
+
+    async fn handle_raw(&self, peer: &Rc<PrimaryPeer>, raw: &Value) -> Option<Reply> {
+        if let Some(terminals) = &self.terminal_streams
+            && is_terminal_stream_client_message_type(&raw["type"])
+        {
+            terminals
+                .message(peer, parse_terminal_stream_client_message(raw))
+                .await;
+            return None;
+        }
+        self.reply_raw(raw, Some(peer)).await
+    }
+}
+
+fn activity_message_type(raw: &Value) -> &str {
+    raw["type"]
+        .as_str()
+        .filter(|name| {
+            matches!(name.as_bytes(), [first, rest @ ..] if first.is_ascii_lowercase()
+                && rest.len() < 64
+                && rest.iter().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || *byte == b'-'))
+        })
+        .unwrap_or("unknown")
 }
 
 #[async_trait::async_trait(?Send)]
@@ -205,15 +237,14 @@ impl PrimaryRequests for PrimaryHandler {
     async fn message(&self, peer: &Rc<PrimaryPeer>, bytes: Bytes) {
         let reply = match json::parse(&String::from_utf8_lossy(&bytes)) {
             Ok(raw) => {
-                if let Some(terminals) = &self.terminal_streams
-                    && is_terminal_stream_client_message_type(&raw["type"])
-                {
-                    terminals
-                        .message(peer, parse_terminal_stream_client_message(&raw))
-                        .await;
-                    return;
+                let handle = self.handle_raw(peer, &raw);
+                if let Some(activities) = &self.activities {
+                    activities
+                        .with_activity(&format!("ws {}", activity_message_type(&raw)), handle)
+                        .await
+                } else {
+                    handle.await
                 }
-                self.reply_raw(&raw, Some(peer)).await
             }
             Err(_) => Some(Reply::fault("Malformed JSON")),
         };
@@ -237,9 +268,13 @@ impl PrimaryRequests for PrimaryHandler {
     }
 
     fn closed(&self, peer: &Rc<PrimaryPeer>, close: BrowserCloseDiagnostic) {
-        if let Some(terminals) = &self.terminal_streams {
-            terminals.closed(peer);
-        }
+        // The chat diagnostic is written even when terminal cleanup panics; the
+        // panic then continues, as the original's finally rethrows.
+        let cleanup = catch_unwind(AssertUnwindSafe(|| {
+            if let Some(terminals) = &self.terminal_streams {
+                terminals.closed(peer);
+            }
+        }));
         let reason = if close.reason.is_empty() {
             String::new()
         } else {
@@ -249,6 +284,9 @@ impl PrimaryRequests for PrimaryHandler {
             "ws: chat client disconnected {} {reason}",
             close.code
         ));
+        if let Err(panic) = cleanup {
+            resume_unwind(panic);
+        }
     }
 
     fn drained(&self, peer: &Rc<PrimaryPeer>) {
@@ -402,6 +440,18 @@ mod tests {
     use crate::ws::{ChatSessionState, ChatSubscriptions};
     use garcon_js::ManualClock;
     use serde_json::json;
+
+    #[test]
+    fn stall_labels_only_include_protocol_shaped_message_types() {
+        assert_eq!(
+            activity_message_type(&json!({"type": "ws-ping"})),
+            "ws-ping"
+        );
+        for name in ["", "secret/path", "  path", "UPPERCASE", &"a".repeat(65)] {
+            assert_eq!(activity_message_type(&json!({"type": name})), "unknown");
+        }
+        assert_eq!(activity_message_type(&json!([])), "unknown");
+    }
 
     #[test]
     fn uses_bounded_replay_pages_without_the_temporary_slow_replay_watchdog() {
@@ -625,6 +675,112 @@ mod tests {
             assert_eq!(value["processing"], json!({"outcome":"unavailable"}));
             assert_eq!(value["serverInstanceId"], "controller-instance");
         }
+    }
+
+    #[tokio::test]
+    async fn rejects_a_replay_request_when_its_response_is_dropped_by_the_socket() {
+        use std::cell::RefCell;
+
+        use crate::websocket_auth::{BrowserClose, BrowserPrincipal};
+        use crate::websocket_capacity::WebSocketAdmissionController;
+        use crate::ws::transport::{PrimaryTransport, SendResult};
+        use crate::ws::{BrowserChatServices, primary_delivery::PrimarySocketDelivery};
+
+        struct Replay(RefCell<Vec<(String, String, u64)>>);
+
+        #[async_trait::async_trait(?Send)]
+        impl ChatSubscriptions for Replay {
+            async fn subscribe(
+                &self,
+                request: &ChatSubscribeRequest,
+                id: &str,
+                chat_id: &str,
+            ) -> Result<Bytes, ClientRequestErrorMessage> {
+                self.0.borrow_mut().push((
+                    chat_id.into(),
+                    request.transcript_view_id.clone(),
+                    request.after_ordinal,
+                ));
+                Ok(Bytes::from(format!(
+                    r#"{{"type":"chat-subscribed","clientRequestId":"{id}"}}"#
+                )))
+            }
+        }
+
+        struct Unused;
+
+        #[async_trait::async_trait(?Send)]
+        impl ChatSessionState for Unused {
+            fn processing_snapshot(&self) -> ChatProcessingSnapshotResult {
+                unreachable!()
+            }
+
+            async fn reconnect(
+                &self,
+                _: &ReconnectStateQueryRequest,
+                _: &str,
+            ) -> Result<Bytes, SessionWsMessage> {
+                unreachable!()
+            }
+        }
+
+        struct ClosedSocket(RefCell<Vec<Value>>);
+
+        impl PrimaryTransport for ClosedSocket {
+            fn send(&self, payload: Bytes) -> SendResult {
+                self.0
+                    .borrow_mut()
+                    .push(json::from_slice(&payload).unwrap());
+                SendResult::Dropped
+            }
+
+            fn buffered_amount(&self) -> usize {
+                0
+            }
+            fn close(&self, _: BrowserClose) {}
+            fn terminate(&self) {}
+        }
+
+        let replay = Rc::new(Replay(RefCell::default()));
+        let handler = PrimaryHandler::new(
+            "controller-instance".into(),
+            Rc::new(ManualClock::new(1000)),
+            None,
+        )
+        .with_chat_services(BrowserChatServices {
+            subscriptions: replay.clone(),
+            session_state: Rc::new(Unused),
+            reload: None,
+        });
+        let socket = Rc::new(ClosedSocket(RefCell::default()));
+        let peer = PrimarySocketDelivery::new(1024).add(
+            WebSocketAdmissionController::new(1)
+                .unwrap()
+                .try_reserve(uuid::Uuid::nil())
+                .unwrap(),
+            BrowserPrincipal::Local,
+            socket.clone(),
+        );
+        assert!(peer.is_open());
+        handler
+            .message(
+                &peer,
+                Bytes::from_static(
+                    br#"{"type":"chat-subscribe","chatId":"123","clientRequestId":"req-sub-dropped",
+                        "transcriptViewId":"view-1","afterOrdinal":10}"#,
+                ),
+            )
+            .await;
+        assert_eq!(
+            *replay.0.borrow(),
+            [("123".to_owned(), "view-1".to_owned(), 10)]
+        );
+        assert_eq!(
+            *socket.0.borrow(),
+            [json!({"type":"chat-subscribed","clientRequestId":"req-sub-dropped"})]
+        );
+        // A reply the socket drops ends the peer, which is how the request is rejected.
+        assert!(!peer.is_open());
     }
 
     #[tokio::test]

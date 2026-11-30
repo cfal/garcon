@@ -64,6 +64,10 @@ type AvailabilityListener = Rc<dyn Fn(ExecutorAvailability)>;
 
 #[path = "executor_manager/availability.rs"]
 mod availability;
+#[path = "executor_manager/durability.rs"]
+mod durability;
+#[path = "executor_manager/provider_discovery.rs"]
+mod provider_discovery;
 #[path = "executor_manager/reference_publication.rs"]
 mod reference_publication;
 #[path = "executor_manager/working_directory.rs"]
@@ -73,6 +77,7 @@ struct Runtime {
     id: String,
     info: RefCell<ExecutorInfo>,
     availability: Cell<ExecutorAvailability>,
+    discovery_requests: RefCell<Option<Vec<ApiProviderDiscoveryRequest>>>,
     listener: RefCell<Option<AvailabilityListener>>,
     hold_info: RefCell<Option<oneshot::Receiver<()>>>,
     rpc: RefCell<Option<Rc<ExecutorRpc>>>,
@@ -98,6 +103,7 @@ impl Runtime {
                 },
             }),
             availability: Cell::new(availability),
+            discovery_requests: RefCell::new(None),
             listener: RefCell::default(),
             hold_info: RefCell::default(),
             rpc: RefCell::default(),
@@ -149,10 +155,20 @@ impl ExecutionRuntimeApi for Runtime {
     }
     async fn discover_api_provider_models(
         &self,
-        _: ApiProviderDiscoveryRequest,
-        _: Option<ExecutorCallOptions>,
+        request: ApiProviderDiscoveryRequest,
+        options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<ApiProviderModelDiscoveryResponse> {
-        Err("unexpected discovery request".into())
+        let mut calls = self.discovery_requests.borrow_mut();
+        let Some(calls) = calls.as_mut() else {
+            return Err("unexpected discovery request".into());
+        };
+        assert!(options.is_none());
+        calls.push(request);
+        Ok(ApiProviderModelDiscoveryResponse {
+            success: true,
+            models: Some(vec![]),
+            error: None,
+        })
     }
     async fn get_files_service(
         &self,
@@ -247,6 +263,13 @@ async fn fixture() -> (TempDir, Rc<ExecutorManager>, Rc<Runtime>) {
 }
 
 async fn fixture_with_local(local: Rc<Runtime>) -> (TempDir, Rc<ExecutorManager>, Rc<Runtime>) {
+    fixture_with_logger(local, Rc::new(create_logger("executor-manager-test"))).await
+}
+
+async fn fixture_with_logger(
+    local: Rc<Runtime>,
+    logger: Rc<dyn garcon_base::log::Logger>,
+) -> (TempDir, Rc<ExecutorManager>, Rc<Runtime>) {
     let root = tempfile::tempdir().unwrap();
     let snapshot = json!({"version":1,"executors":[{
         "id":ID,"label":"Synthetic worker","enabled":true,
@@ -274,7 +297,7 @@ async fn fixture_with_local(local: Rc<Runtime>) -> (TempDir, Rc<ExecutorManager>
         config,
         remote_factory: factory.clone(),
         resolve_credential: Rc::new(|_, _, _| Box::pin(async { Ok(None) })),
-        logger: Rc::new(create_logger("executor-manager-test")),
+        logger,
     })
     .await
     .unwrap();

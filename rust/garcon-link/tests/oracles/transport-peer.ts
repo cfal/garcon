@@ -5,6 +5,7 @@ import { RpcAdmissionBudgets } from "../../../../server/remote/transport/rpc-adm
 import { ExecutorRpcConnection } from "../../../../server/remote/transport/rpc-connection.ts";
 import { RpcReplyJournal } from "../../../../server/remote/transport/rpc-journal.ts";
 import { ParkedRpcCalls } from "../../../../server/remote/transport/rpc.ts";
+import { EXECUTOR_PROTOCOL_REVISION } from "../../../../server/remote/transport/rpc-protocol.ts";
 import { WebSocketLink } from "../../../../server/remote/transport/websocket-link.ts";
 import { version } from "../../../../package.json";
 
@@ -26,7 +27,11 @@ if (mode === "bad-version" || mode === "bad-revision") {
           const hello = JSON.parse(String(message));
           socket.send(JSON.stringify({
             ...hello, role, runtimeId: "synthetic-bun-bad-version",
-            version: mode === "bad-version" ? "0.0.0+protocol.71" : `${version}+protocol.70`,
+            // Follows the current revision so a bump cannot turn the bad-revision
+            // peer into a matching one.
+            version: mode === "bad-version"
+              ? `0.0.0+protocol.${EXECUTOR_PROTOCOL_REVISION}`
+              : `${version}+protocol.${EXECUTOR_PROTOCOL_REVISION - 1}`,
           }));
         },
       });

@@ -1,3 +1,7 @@
+mod contract;
+
+pub(super) use contract::{observe_admission_refusal, observe_repository_validation};
+
 use std::cell::Cell;
 use std::process::Stdio;
 use std::rc::Rc;

@@ -94,6 +94,7 @@ struct Host {
     validation: Cell<bool>,
     live: Cell<bool>,
     admitted: Cell<bool>,
+    native_turn: Cell<bool>,
     reservation: Cell<bool>,
     control_locked: Cell<bool>,
     late_input: Cell<bool>,
@@ -144,6 +145,7 @@ impl Host {
             validation: Cell::new(true),
             live: Cell::new(true),
             admitted: Cell::default(),
+            native_turn: Cell::default(),
             reservation: Cell::default(),
             control_locked: Cell::default(),
             late_input: Cell::default(),
@@ -309,7 +311,7 @@ impl SettingsEndpointResolver for Host {
 #[async_trait(?Send)]
 impl SettingsExecutionPort for Host {
     fn owns_execution(&self, _: &str) -> bool {
-        self.reservation.get()
+        self.native_turn.get() || self.reservation.get()
     }
 
     fn reserve_transcript_snapshot(
@@ -591,6 +593,48 @@ async fn serializes_queue_admission_with_native_confirmation_and_durable_setting
         admission.await.unwrap();
         assert_eq!(update.await.unwrap().model, "model-next");
     }).await;
+}
+
+#[tokio::test]
+async fn a_permission_reset_waits_for_provider_admission_even_when_the_saved_mode_is_default() {
+    LocalSet::new()
+        .run_until(async {
+            for saved in [PermissionMode::Default, PermissionMode::BypassPermissions] {
+                let f = Fixture::new();
+                f.host.saved.borrow_mut().permission_mode = saved;
+                f.host.native_turn.set(true);
+                let reset = || {
+                    f.service.update_session_settings(
+                        CHAT,
+                        AgentSessionSettingsPatch {
+                            permission_mode: Some(PermissionMode::Default),
+                            ..Default::default()
+                        },
+                        None,
+                        None,
+                    )
+                };
+
+                let error = reset().await.unwrap_err();
+                let error = as_domain_error(error.as_ref()).unwrap();
+                assert_eq!(error.code, ErrorCode::SESSION_BUSY);
+                assert_eq!(error.status, 409);
+                assert!(error.retryable);
+                assert!(f.host.configurations.borrow().is_empty());
+                assert_eq!(f.host.saved.borrow().permission_mode, saved);
+
+                f.host.admitted.set(true);
+                assert_eq!(
+                    reset().await.unwrap().permission_mode,
+                    PermissionMode::Default
+                );
+                let configurations = f.host.configurations.borrow();
+                assert_eq!(configurations.len(), 1);
+                assert!(configurations[0].0.permission_mode_explicit);
+                assert_eq!(configurations[0].1.permission_mode, saved);
+            }
+        })
+        .await;
 }
 
 #[tokio::test]
