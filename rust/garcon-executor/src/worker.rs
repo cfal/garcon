@@ -1113,6 +1113,11 @@ mod tests {
                 let info = api.get_info(None).await.unwrap();
                 assert!(info.services.files && info.services.terminals);
                 assert!(info.services.git && info.services.gh);
+                assert_eq!(
+                    info.services.directory_creation,
+                    garcon_runtime::files::directory_creation::descriptor_paths_directory()
+                        .is_some(),
+                );
                 assert!(Rc::ptr_eq(
                     &api.get_project_service(None).await.unwrap(),
                     &api.get_project_service(None).await.unwrap(),

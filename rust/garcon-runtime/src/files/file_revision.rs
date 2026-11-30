@@ -125,6 +125,15 @@ pub async fn write_versioned_text_file(
     file_path: &str,
     content: &str,
 ) -> ExecutorResult<FileRevision> {
+    write_versioned_text(
+        open_text_for_write(file_path),
+        content,
+        std::future::ready(Ok(())),
+    )
+    .await
+}
+
+async fn open_text_for_write(file_path: &str) -> io::Result<File> {
     let mut open = OpenOptions::new();
     open.write(true).create(true);
     #[cfg(unix)]
@@ -133,7 +142,15 @@ pub async fn write_versioned_text_file(
         .custom_flags(libc::O_NOFOLLOW);
     #[cfg(windows)]
     open.custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT);
-    let mut handle = open.open(file_path).await?;
+    open.open(file_path).await
+}
+
+async fn write_versioned_text(
+    open: impl Future<Output = io::Result<File>>,
+    content: &str,
+    after_write: impl Future<Output = io::Result<()>>,
+) -> ExecutorResult<FileRevision> {
+    let mut handle = open.await?;
     #[cfg(windows)]
     if handle.metadata().await?.is_symlink() {
         return Err(io::Error::from_raw_os_error(1921).into());
@@ -143,6 +160,7 @@ pub async fn write_versioned_text_file(
         handle.set_len(0).await?;
         handle.write_all(content.as_bytes()).await?;
         handle.flush().await?;
+        after_write.await?;
         Ok(revision_for_file_stat(&stat_handle(&handle).await?)?)
     }
     .await;
@@ -272,6 +290,59 @@ mod tests {
     use garcon_base::domain_error::as_domain_error;
 
     use super::*;
+
+    #[tokio::test]
+    async fn anchors_a_write_revision_to_the_opened_handle() {
+        let root = tempfile::tempdir().unwrap();
+        let target = root.path().join("target.txt");
+        let replacement = root.path().join("replacement.txt");
+        tokio::fs::write(&replacement, "external\n").await.unwrap();
+        let path = target.to_str().unwrap();
+        let revision = write_versioned_text(open_text_for_write(path), "submitted\n", async {
+            tokio::fs::rename(&replacement, &target).await
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            tokio::fs::read_to_string(&target).await.unwrap(),
+            "external\n"
+        );
+        assert_ne!(revision, get_file_revision(path).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn distinguishes_a_denied_open_from_an_uncertain_post_open_write() {
+        use super::super::errors::file_operation_error;
+
+        let fixture = tempfile::tempdir().unwrap();
+        let target = fixture.path().join("target.txt");
+        tokio::fs::write(&target, "initial").await.unwrap();
+        let error = write_versioned_text(
+            std::future::ready(Err(io::Error::from(io::ErrorKind::PermissionDenied))),
+            "replacement",
+            async { panic!("a rejected open cannot reach the write") },
+        )
+        .await
+        .unwrap_err();
+        let denied = file_operation_error(error);
+        assert_eq!(
+            as_domain_error(denied.as_ref()).unwrap().code,
+            ErrorCode::FILE_PERMISSION_DENIED
+        );
+        assert_eq!(tokio::fs::read_to_string(&target).await.unwrap(), "initial");
+        let error = write_versioned_text(
+            open_text_for_write(target.to_str().unwrap()),
+            "replacement",
+            std::future::ready(Err(io::Error::from(io::ErrorKind::StorageFull))),
+        )
+        .await
+        .unwrap_err();
+        let unknown = file_operation_error(error);
+        assert_eq!(
+            as_domain_error(unknown.as_ref()).unwrap().code,
+            ErrorCode::FILE_SAVE_OUTCOME_UNKNOWN
+        );
+    }
 
     #[tokio::test]
     async fn stable_files_share_the_read_and_metadata_revision() {

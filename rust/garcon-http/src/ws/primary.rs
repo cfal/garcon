@@ -21,9 +21,11 @@ use serde_json::Value;
 
 use crate::http_route::log_unported;
 
-use super::server_sockets::PrimaryRequests;
+use super::server_sockets::{BrowserCloseDiagnostic, PrimaryRequests};
 use super::terminal_stream::TerminalStreams;
 use super::{chat_session_state::BrowserChatServices, primary_delivery::PrimaryPeer};
+
+const CHAT_LOG_SCOPE: &str = "ws:chat";
 
 pub(super) struct PrimaryHandler {
     instance_id: String,
@@ -32,6 +34,7 @@ pub(super) struct PrimaryHandler {
     chat_services: Option<BrowserChatServices>,
     terminal_streams: Option<TerminalStreams>,
     logger: ScopedLogger,
+    chat_logger: Rc<dyn Logger>,
 }
 
 impl PrimaryHandler {
@@ -47,6 +50,7 @@ impl PrimaryHandler {
             chat_services: None,
             terminal_streams: None,
             logger: create_logger("ws:primary"),
+            chat_logger: Rc::new(create_logger(CHAT_LOG_SCOPE)),
         }
     }
 
@@ -57,6 +61,19 @@ impl PrimaryHandler {
 
     pub(super) fn with_terminal_streams(mut self, terminals: TerminalStreams) -> Self {
         self.terminal_streams = Some(terminals);
+        self
+    }
+
+    #[cfg(test)]
+    pub(super) fn with_chat_log_sink(
+        mut self,
+        sink: impl garcon_base::log::Sink + 'static,
+    ) -> Self {
+        self.chat_logger = Rc::new(ScopedLogger::with_sink(
+            CHAT_LOG_SCOPE,
+            garcon_base::log::LogLevel::Info,
+            sink,
+        ));
         self
     }
 
@@ -219,10 +236,19 @@ impl PrimaryRequests for PrimaryHandler {
         }
     }
 
-    fn closed(&self, peer: &Rc<PrimaryPeer>) {
+    fn closed(&self, peer: &Rc<PrimaryPeer>, close: BrowserCloseDiagnostic) {
         if let Some(terminals) = &self.terminal_streams {
             terminals.closed(peer);
         }
+        let reason = if close.reason.is_empty() {
+            String::new()
+        } else {
+            format!("({})", close.reason)
+        };
+        self.chat_logger.info(&format!(
+            "ws: chat client disconnected {} {reason}",
+            close.code
+        ));
     }
 
     fn drained(&self, peer: &Rc<PrimaryPeer>) {
@@ -376,6 +402,16 @@ mod tests {
     use crate::ws::{ChatSessionState, ChatSubscriptions};
     use garcon_js::ManualClock;
     use serde_json::json;
+
+    #[test]
+    fn uses_bounded_replay_pages_without_the_temporary_slow_replay_watchdog() {
+        for source in [include_str!("chat_subscribe.rs"), include_str!("primary.rs")] {
+            let production = source.split("#[cfg(test)]\nmod tests").next().unwrap();
+            assert!(!production.contains("SLOW_REPLAY_WARNING_MS"));
+            assert!(!production.contains("watch_slow_replay"));
+            assert!(!production.contains("chat-subscribe replay is still pending"));
+        }
+    }
 
     async fn reply(request: &str) -> Option<Value> {
         let handler = PrimaryHandler::new(
