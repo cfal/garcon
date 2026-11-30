@@ -113,6 +113,32 @@ async fn drain_tasks() {
     }
 }
 
+#[tokio::test]
+async fn retains_the_steer_slot_until_an_already_settled_delivery_is_awaited() {
+    LocalSet::new()
+        .run_until(async {
+            let turn = Rc::new(Script::default()).turn();
+            let called = Rc::new(Cell::new(false));
+            let first = turn.with_steer_slot(|| async { Ok(AgentSteerResult::Accepted) });
+            let second = turn.with_steer_slot({
+                let called = called.clone();
+                move || async move {
+                    called.set(true);
+                    Ok(AgentSteerResult::Accepted)
+                }
+            });
+            assert!(
+                !called.get(),
+                "the second delivery must await the first slot"
+            );
+            let (first, second) = tokio::join!(first, second);
+            assert!(matches!(first.unwrap(), AgentSteerResult::Accepted));
+            assert!(matches!(second.unwrap(), AgentSteerResult::Accepted));
+            assert!(called.get());
+        })
+        .await;
+}
+
 async fn script_steps(steps: &[Value]) -> Value {
     let script = Rc::new(Script::default());
     let turn = script.turn();

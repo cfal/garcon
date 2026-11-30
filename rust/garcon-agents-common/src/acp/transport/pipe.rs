@@ -79,7 +79,17 @@ pub(super) fn spawn(spec: &AcpSpawnSpec) -> ExecutorResult<Box<dyn AcpProcess>> 
         let waiting: LocalBoxFuture<'static, Result<i32, Rc<io::Error>>> = Box::pin(async move {
             let status = child.wait().await;
             pid.set(None);
-            waited.borrow_mut().closed = true;
+            {
+                let mut stdin = waited.borrow_mut();
+                stdin.closed = true;
+                // Bun's sink keeps nothing for a child that exited: what it still
+                // held is dropped, and its pending writes fail with EPIPE.
+                stdin.buffer.clear();
+                stdin.head = 0;
+                for waiter in stdin.waiters.drain(..) {
+                    waiter.wake();
+                }
+            }
             status.map(exit_code).map_err(Rc::new)
         });
         waiting.shared()
@@ -302,6 +312,12 @@ impl Future for PipeWrite {
         if stdin.written >= self.target {
             return Poll::Ready(Ok(self.reported));
         }
+        if stdin.closed {
+            return Poll::Ready(Err(io::Error::new(
+                io::ErrorKind::BrokenPipe,
+                "broken pipe, write",
+            )));
+        }
         let pushed = stdin.push(Some(context));
         if stdin.written >= self.target {
             return Poll::Ready(Ok(self.reported));
@@ -402,5 +418,50 @@ mod tests {
             AcpStdin::flush(&mut handle),
             Ok(StdinReport::Accepted(None))
         ));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_pending_write_fails_with_a_broken_pipe_once_the_child_exited() {
+        use std::time::Duration;
+        use tokio::io::AsyncReadExt;
+
+        // The first stage signals that it inherited stdin before the shell is killed.
+        let spec = AcpSpawnSpec {
+            command: "sh".into(),
+            args: vec![
+                "-c".into(),
+                "exec 3>&1; (printf R >&3; sleep 5) | sleep 5".into(),
+            ],
+            cwd: std::env::current_dir()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned(),
+            env: std::env::vars()
+                .map(|(name, value)| (name, Some(value)))
+                .collect(),
+        };
+        let mut process = spawn(&spec).unwrap();
+        let mut stdout = process.take_stdout().unwrap();
+        assert_eq!(
+            tokio::time::timeout(Duration::from_secs(3), stdout.read_u8())
+                .await
+                .expect("the stdin holder did not start")
+                .unwrap(),
+            b'R',
+        );
+        let stdin = process.stdin().unwrap();
+        // Wider than the pipe, so the sink cannot hand it over at once.
+        let StdinReport::Pending(written) = stdin.borrow_mut().write(&[b'x'; 600_000]).unwrap()
+        else {
+            panic!("expected a pending write");
+        };
+        process.kill(AcpSignal::Sigterm);
+        process.exited().await.unwrap();
+        let error = tokio::time::timeout(Duration::from_secs(3), written)
+            .await
+            .expect("the pending write outlived the child")
+            .unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::BrokenPipe);
     }
 }

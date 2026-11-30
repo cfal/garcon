@@ -3,7 +3,9 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ChatMessagesMessage } from '../../../common/ws-events.js';
 import {
+  antigravityAcpFrames,
   antigravityLedgerProbeOptions,
+  antigravityObservation,
   antigravityObservations,
   readScriptedLedgerRows,
   scriptedLedgerPath,
@@ -12,7 +14,7 @@ import {
 } from '../../support/antigravity-ledger-probe.js';
 import { assistantContents } from '../../support/chat-assertions.js';
 import { withTimeout } from '../../support/deferred.js';
-import { geminiText } from '../../support/fake-gemini-model.js';
+import { geminiFunctionCall, geminiText } from '../../support/fake-gemini-model.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { expectFinished, LIVE_TURN_TIMEOUT_MS } from '../../support/live-agent.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
@@ -291,5 +293,133 @@ describe.skipIf(!ANTIGRAVITY_BINARY || process.platform === 'win32')('scripted A
         environment.model.assertSettled();
       }, { serverEnvironment: environment.serverEnvironment, prepareWorkspace: environment.prepareWorkspace });
     } finally { held.release(); environment.dispose(); }
+  }, TIMEOUT_MS);
+
+  test('commits the real agy wakeup output that arrives after its prompt settled', async () => {
+    const environment = startScriptedAntigravityTestEnvironment();
+    environment.model.scriptTurn([geminiFunctionCall('wakeup-call', 'schedule', {
+      DurationSeconds: 2, Prompt: 'Check the result.', TimerCondition: '', IsDaemon: false, ExactTiming: false,
+      CronExpression: '', MaxIterations: 0,
+    })]);
+    environment.model.scriptTurn([geminiText('Synthetic reply before the wakeup')]);
+    // The wakeup asks the model two seconds after the prompt settles; its answer is held until the test releases it.
+    const woken = environment.model.scriptHeldTurn([geminiText('Synthetic reply after the wakeup')]);
+    try {
+      await withIntegrationFixture('antigravity-ledger-wakeup', async (fixture) => {
+        const { client, executionDirs } = fixture;
+        const chatId = fixture.newChatId();
+        const path = await watchAntigravityLedger(fixture, chatId);
+        // The probe holds agy's wakeup output until the terminal row is committed.
+        const held = join(executionDirs.home, 'agy-held-tool-update');
+        await writeFile(held, 'wakeup-call');
+        const cursor = client.markEvents();
+        const turn = await client.startChat(scriptedAntigravityStartRequest({
+          chatId, projectPath: executionDirs.project, command: FIRST, permissionMode: 'bypassPermissions',
+        }));
+        expectFinished((await client.waitForTurnTerminal(chatId, turn.turnId, {
+          afterIndex: cursor, timeoutMs: LIVE_TURN_TIMEOUT_MS,
+        })).type);
+        const settled = readScriptedLedgerRows(path);
+        expect(settled.map(row => row.kind)).toEqual(['user-input', 'session', 'provider-row', 'provider-row', 'run-ended']);
+        expect(storedValue(settled[2]!)).toMatchObject({ type: 'schedule-tool-use', toolId: 'wakeup-call' });
+        expect(storedValue(settled[3]!)).toMatchObject({ type: 'assistant-message', content: 'Synthetic reply before the wakeup' });
+        expect(storedValue(settled[4]!)).toMatchObject({ origin: 'provider', outcome: 'finished' });
+        await rm(held);
+
+        await withTimeout(woken.requested, LIVE_TURN_TIMEOUT_MS, () => 'agy never ran its scheduled wakeup');
+        await client.waitForEvent(
+          (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === chatId
+            && event.messages.some(({ message }) => message.type === 'tool-result' && message.toolId === 'wakeup-call'),
+          'wakeup tool result', { afterIndex: cursor, timeoutMs: LIVE_TURN_TIMEOUT_MS },
+        );
+        woken.release();
+        await client.waitForEvent(
+          (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === chatId
+            && event.messages.some(({ message }) => message.type === 'assistant-message'
+              && message.content.includes('Synthetic reply after the wakeup')),
+          'wakeup output', { afterIndex: cursor, timeoutMs: LIVE_TURN_TIMEOUT_MS },
+        );
+        const final = readScriptedLedgerRows(path);
+        expect(final.slice(0, settled.length)).toEqual(settled);
+        expect(final.slice(settled.length).map(row => row.kind)).toEqual(['provider-row', 'provider-row']);
+        expect(storedValue(final[settled.length]!)).toMatchObject({ type: 'tool-result', toolId: 'wakeup-call' });
+        expect(storedValue(final.at(-1)!)).toMatchObject({
+          type: 'assistant-message', content: expect.stringContaining('Synthetic reply after the wakeup'),
+        });
+        // The wakeup's updates reached Garcon after the terminal row was committed, and only the
+        // first of them added a row before the second arrived.
+        const late = (await antigravityAcpFrames(fixture)).filter(frame => frame.kind === 'update'
+          && ['tool_call_update', 'agent_message_chunk'].includes(frame.update ?? '') && frame.rows.length >= settled.length);
+        expect(late.length).toBeGreaterThanOrEqual(2);
+        expect(late[0]!.update).toBe('tool_call_update');
+        expect(late[0]!.rows).toEqual(settled);
+        expect(late.at(-1)!.update).toBe('agent_message_chunk');
+        expect(late.at(-1)!.rows.slice(0, settled.length)).toEqual(settled);
+        expect(storedValue(late.at(-1)!.rows[settled.length]!)).toMatchObject({ type: 'tool-result', toolId: 'wakeup-call' });
+        environment.model.assertSettled();
+      }, antigravityLedgerProbeOptions(environment));
+    } finally { woken.release(); environment.dispose(); }
+  }, TIMEOUT_MS);
+
+  test('ends a start interrupted before its session fact without a session row', async () => {
+    const environment = startScriptedAntigravityTestEnvironment();
+    environment.model.scriptTurn([geminiText('Synthetic fork source reply')]);
+    environment.model.scriptTurn([geminiText('Synthetic reply to the next input')]);
+    try {
+      await withIntegrationFixture('antigravity-ledger-start-interrupted', async (fixture) => {
+        const { client, executionDirs } = fixture;
+        const sourceChatId = fixture.newChatId();
+        const chatId = fixture.newChatId();
+        const path = await watchAntigravityLedger(fixture, chatId);
+        const sourceCursor = client.markEvents();
+        const source = await client.startChat(scriptedAntigravityStartRequest({
+          chatId: sourceChatId, projectPath: executionDirs.project, command: 'Synthetic fork source',
+        }));
+        expectFinished((await client.waitForTurnTerminal(sourceChatId, source.turnId, {
+          afterIndex: sourceCursor, timeoutMs: LIVE_TURN_TIMEOUT_MS,
+        })).type);
+        // A fork-run hands the forked chat its first turn off the reply's lock. The probe holds the
+        // wide prompt mid-write, so agy has a session Garcon has not been told about yet.
+        const hold = join(executionDirs.home, 'agy-hold-prompt');
+        await writeFile(hold, '');
+        const cursor = client.markEvents();
+        let stopped: ReturnType<typeof readScriptedLedgerRows> = [];
+        try {
+          const fork = await client.forkRunChat({
+            sourceChatId, chatId, command: 'x'.repeat(600_000),
+            clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(),
+            permissionMode: 'default', thinkingMode: 'none', allowHandoffFork: true,
+          });
+          const writing = await antigravityObservation(fixture, 'prompt-writing', LIVE_TURN_TIMEOUT_MS);
+          expect(writing.rows.map(row => row.kind)).toEqual(['user-input', 'provider-row', 'user-input', 'notice']);
+          expect((await client.stopChat({ chatId, clientRequestId: crypto.randomUUID() })).outcome).toBe('interrupt-requested');
+          expect(await client.waitForTurnTerminal(chatId, fork.turnId, {
+            afterIndex: cursor, timeoutMs: LIVE_TURN_TIMEOUT_MS,
+          })).toMatchObject({ type: 'agent-run-finished', outcome: 'interrupted' });
+          stopped = readScriptedLedgerRows(path);
+          expect(stopped.map(row => row.kind)).toEqual(['user-input', 'provider-row', 'user-input', 'notice', 'run-ended']);
+          expect(storedValue(stopped.at(-1)!)).toMatchObject({ origin: 'core', outcome: 'interrupted' });
+        } finally { await rm(hold, { force: true }); }
+
+        const next = await client.runChat(scriptedAntigravityRunRequest({ chatId, command: RESUME }));
+        expectFinished((await client.waitForTurnTerminal(chatId, next.turnId, {
+          afterIndex: cursor, timeoutMs: LIVE_TURN_TIMEOUT_MS,
+        })).type);
+        // The interrupted start published no session fact before or after the terminal. The next turn
+        // opens a new session whose fact precedes its output.
+        const final = readScriptedLedgerRows(path);
+        expect(final.slice(0, stopped.length)).toEqual(stopped);
+        expect(final.slice(stopped.length).map(row => row.kind)).toEqual(['user-input', 'session', 'provider-row', 'run-ended']);
+        expect(await antigravityAgentSessionId(fixture, chatId))
+          .toBe((storedValue(final[stopped.length + 1]!) as { agentSessionId: string }).agentSessionId);
+        // The interrupted start never handed agy its prompt.
+        expect((await antigravityObservations(fixture)).map(entry => entry.method)).toEqual([
+          'source-start', 'initialize', 'session/new', 'session/prompt',
+          'source-start', 'initialize', 'session/new', 'prompt-writing',
+          'source-start', 'initialize', 'session/new', 'session/prompt',
+        ]);
+        environment.model.assertSettled();
+      }, antigravityLedgerProbeOptions(environment));
+    } finally { environment.dispose(); }
   }, TIMEOUT_MS);
 });
