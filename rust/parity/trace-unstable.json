@@ -14,6 +14,13 @@
     "reason": "Both original recordings captured nine chat-activity-updated frames on socket 1. All three original held-socket samples emitted the tenth frame (activityStatus null) after the normal close point, matching Rust."
   },
   {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/pi-scripted-interrupt.test.ts",
+    "test": "scripted Pi interrupt lifecycle > stops an active tool turn and preserves the stopped transcript shape",
+    "path": "$.broadcasts",
+    "reason": "Of six original samples on controller-dials, two captured 14 chat-activity-updated frames on socket 1 and four captured 15."
+  },
+  {
     "lane": "worker-dials",
     "suite": "integration-tests/tests/server/pi-scripted-interrupt.test.ts",
     "test": "scripted Pi interrupt lifecycle > stops an active tool turn and preserves the stopped transcript shape",
