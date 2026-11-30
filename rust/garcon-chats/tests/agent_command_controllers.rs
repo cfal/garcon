@@ -1,6 +1,6 @@
 use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
+    cell::{Cell, OnceCell, RefCell},
+    rc::{Rc, Weak},
     time::Duration,
 };
 
@@ -13,7 +13,8 @@ use garcon_base::{
 use garcon_chats::{
     agent_child_turn_replies::{ChildTurnReceipt, ChildTurnTerminals},
     agent_command_composition::{
-        AgentCommandComposition, AgentCommandCompositionOptions, AgentTicketCommands,
+        AgentCommandComposition, AgentCommandCompositionOptions, AgentCommandLedgerNotices,
+        AgentTicketCommands,
     },
     agent_command_replies::{
         AgentCommandContext, AgentCommandControl, AgentCommandNotice, AgentCommandNotices,
@@ -48,6 +49,7 @@ use garcon_contract::{
     agents::AgentCatalog,
     chat_id::{ChatId, parse_chat_id},
     chat_parentage::{ChatLineage, ChatLineageKind},
+    chat_types::{AssistantMessage, ChatMessage},
     error_codes::ErrorCode,
     garcon_agent_result::AgentPreambleRejectionReason,
     garcon_command_results::parse_garcon_command_result,
@@ -65,11 +67,17 @@ use garcon_contract::{
     },
     start_selection::{ResolvedModelSelection, ResolvedStartSelection, StartSelectionError},
 };
+use garcon_interface::producer::{AgentProducedRow, AgentProducerEvent};
 use garcon_js::{ManualClock, OptionalNullable, performance_now_ms};
 use garcon_ledger::{
     contracts::{TranscriptViewId, transcript_view_id},
     garcon_command_publication::{AgentCommandSource as CommittedSource, GarconCommandDispatch},
+    service::{
+        TranscriptCommitEvent, TranscriptCommitWork, TranscriptLedgerService,
+        TranscriptLedgerServiceOptions,
+    },
     sqlite_operations::LedgerResult,
+    store::{InitializeViewInput, TranscriptLedgerStore, TranscriptLedgerStoreOptions},
 };
 use serde_json::{Value, json};
 use tokio::{
@@ -160,6 +168,13 @@ impl Fixture {
     }
 
     fn messages(self: &Rc<Self>) -> Rc<InterAgentMessageController> {
+        self.messages_with_notices(self.clone())
+    }
+
+    fn messages_with_notices(
+        self: &Rc<Self>,
+        notices: Rc<dyn AgentCommandNotices>,
+    ) -> Rc<InterAgentMessageController> {
         let fixture = self.clone();
         let features = self.clone();
         let diagnostics = self.clone();
@@ -170,7 +185,7 @@ impl Fixture {
             }),
             adoption: self.clone(),
             execution: self.clone(),
-            notices: self.clone(),
+            notices,
             chat_mutation_lock: self.lock.clone(),
             is_enabled: Rc::new(move || !features.messages_disabled.get()),
             on_disposition: None,
@@ -317,6 +332,132 @@ async fn next_message_offer(offers: &mut mpsc::UnboundedReceiver<String>) -> Str
         .await
         .expect("target reached its provider offer")
         .expect("offer observer remains registered")
+}
+
+async fn ready_message_commit_ordinals(
+    target: &str,
+    adoption_fails: bool,
+    discard: bool,
+) -> Vec<u64> {
+    let root = tempfile::tempdir().unwrap();
+    let store = Rc::new(
+        TranscriptLedgerStore::new(
+            root.path().to_str().unwrap(),
+            TranscriptLedgerStoreOptions::default(),
+        )
+        .unwrap(),
+    );
+    for chat in [SOURCE, TARGET] {
+        store
+            .initialize_current_view(
+                chat,
+                InitializeViewInput {
+                    view_id: Some(transcript_view_id(VIEW).unwrap()),
+                    content_start_ordinal: 1,
+                    rows: &[],
+                },
+            )
+            .unwrap();
+    }
+    let controller = Rc::new(OnceCell::<Weak<InterAgentMessageController>>::new());
+    let receiver = controller.clone();
+    let service = Rc::new(TranscriptLedgerService::new(
+        store.clone(),
+        TranscriptLedgerServiceOptions {
+            command_sink: Some(Rc::new(move |event| {
+                let GarconCommandDispatch::InterAgentMessage {
+                    source_chat_id,
+                    source_view_id,
+                    request_at,
+                    recipients,
+                    hide_sender,
+                    body,
+                } = event
+                else {
+                    panic!("expected an inter-agent message request");
+                };
+                let messages = receiver.get().unwrap().upgrade().unwrap();
+                messages.request(InterAgentMessageRequest {
+                    source_chat_id: source_chat_id.into(),
+                    source_view_id: source_view_id.clone(),
+                    request_at: request_at.into(),
+                    recipients: recipients.to_vec(),
+                    hide_sender,
+                    body: body.into(),
+                });
+                if discard {
+                    messages.discard_source(source_chat_id);
+                }
+                Ok(())
+            })),
+            ..Default::default()
+        },
+    ));
+    let fixture = Rc::new(Fixture::default());
+    fixture.target_adoption_failure.set(adoption_fails);
+    let messages = fixture.messages_with_notices(Rc::new(AgentCommandLedgerNotices {
+        service: service.clone(),
+        store,
+    }));
+    assert!(controller.set(Rc::downgrade(&messages)).is_ok());
+
+    let ordinals = Rc::new(RefCell::new(Vec::new()));
+    let published = ordinals.clone();
+    let _subscription = service.subscribe(Rc::new(move |event| {
+        if let TranscriptCommitEvent::Rows { chat_id, rows, .. } = event.as_ref()
+            && chat_id == SOURCE
+        {
+            published
+                .borrow_mut()
+                .extend(rows.iter().map(|row| row.ordinal));
+        }
+        TranscriptCommitWork::Complete(Ok(()))
+    }));
+    let lease = service.open_producer(SOURCE, "fixture-provider").unwrap();
+    service.begin_run(SOURCE, Some("fixture-run")).unwrap();
+    lease.sink().publish(AgentProducerEvent::Rows {
+        rows: vec![AgentProducedRow {
+            message: ChatMessage::Assistant(AssistantMessage {
+                timestamp: AT.into(),
+                content: format!("<garcon-send-message to=\"{target}\" hide-sender=\"false\">\nfixture\n</garcon-send-message>"),
+                questions: None,
+            }),
+            provider_meta: None,
+        }],
+    }).unwrap();
+    fixture.settle_messages().await;
+    service.drain_commit_notifications().await;
+    ordinals.take()
+}
+
+#[tokio::test]
+async fn notifies_the_triggering_commit_before_immediately_settled_message_outcomes() {
+    LocalSet::new()
+        .run_until(async {
+            let mut observed = Vec::new();
+            for (target, adoption_fails) in [
+                (TARGET, false),
+                (SOURCE, false),
+                (OTHER, false),
+                (TARGET, true),
+            ] {
+                observed.push(ready_message_commit_ordinals(target, adoption_fails, false).await);
+            }
+            assert_eq!(observed, [vec![1, 2], vec![1, 2], vec![1, 2], vec![1, 2]]);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn discarding_the_source_immediately_after_request_suppresses_the_message_outcome() {
+    LocalSet::new()
+        .run_until(async {
+            assert_eq!(
+                ready_message_commit_ordinals(SOURCE, false, true).await,
+                [1]
+            );
+        })
+        .await;
 }
 
 #[tokio::test(start_paused = true)]

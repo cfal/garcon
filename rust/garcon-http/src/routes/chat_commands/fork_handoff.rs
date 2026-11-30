@@ -59,7 +59,9 @@ pub fn create_fork_handoff_routes(commands: ForkHandoffRoutes) -> RouteMap<Route
                 let signal = body.cancellation().clone();
                 let request = Request::from_parts(parts, &mut body);
                 let (value, raw_command) = match command {
-                    Command::Continue => read_json_body_with(request, parse_launch_body).await?,
+                    Command::ForkRun | Command::Continue => {
+                        read_json_body_with(request, parse_launch_body).await?
+                    }
                     _ => (read_json_body(request).await?, None),
                 };
                 let result = async {
@@ -84,7 +86,7 @@ pub fn create_fork_handoff_routes(commands: ForkHandoffRoutes) -> RouteMap<Route
                             body.disable_idle_timeout();
                             validate_attachments(&mut input.images)?;
                             context.assert_current()?;
-                            accepted(commands.fork.submit_fork_run(input).await?)
+                            accepted(commands.fork.submit_fork_run(input, raw_command).await?)
                         }
                         Command::Continue => {
                             let mut input = parse_self_handoff_run_command_request(&value)

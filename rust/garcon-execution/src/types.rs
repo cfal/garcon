@@ -549,6 +549,7 @@ pub struct AcceptedQueueEntrySteerOutcome {
 pub struct AcceptedQueueSteerCreate {
     pub command: AcceptedExecutionCommand<String>,
     pub content: String,
+    pub raw_content: Option<String>,
     pub client_message_id: String,
     pub transcript_view_id: String,
     pub settlement: Rc<dyn CommandSettlementPort>,

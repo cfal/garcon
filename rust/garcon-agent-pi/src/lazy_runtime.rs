@@ -12,7 +12,10 @@ use garcon_agents_common::{
     execution::runtime_events::{RuntimeSteerRequest, RuntimeSteerTarget},
     shared::shared_probe::{InFlightProbes, SharedProbe, shared_probe},
 };
-use garcon_base::errors::{NamedError, abort_error_with_message};
+use garcon_base::{
+    errors::{NamedError, abort_error_with_message},
+    event_loop::microtask_hop,
+};
 use garcon_interface::{
     execution::AgentRunningSession, resources::ExecutorResult, services::AgentSteerResult,
 };
@@ -230,8 +233,8 @@ impl LazyPiRuntime {
     async fn get_runtime(&self) -> ExecutorResult<Rc<dyn PiRuntime>> {
         let runtime = self.state.runtime.borrow().clone();
         if let Some(runtime) = runtime {
-            // The original awaits the cached runtime before checking cancellation.
-            tokio::task::yield_now().await;
+            // Keep the cached promise's cancellation window before dispatch.
+            microtask_hop().await;
             return Ok(runtime);
         }
         let state = self.state.clone();
