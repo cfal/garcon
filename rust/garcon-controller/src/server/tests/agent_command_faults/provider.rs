@@ -80,6 +80,7 @@ pub(in crate::server::tests) struct Local {
     integrations: Vec<Rc<AgentIntegration>>,
     base: String,
     project_delay: Rc<Cell<std::time::Duration>>,
+    file_mention_failure: Rc<Cell<Option<&'static str>>>,
     project_inspect: Option<Rc<dyn Fn()>>,
     files: Option<Rc<dyn ExecutionFilesService>>,
     ticket_default: Rc<RefCell<Option<Rc<TicketDefault>>>>,
@@ -95,6 +96,7 @@ impl Local {
             integrations: vec![Self::integration_for(provider, agent)],
             base,
             project_delay: provider.project_delay.clone(),
+            file_mention_failure: provider.file_mention_failure.clone(),
             project_inspect: None,
             files: None,
             ticket_default: provider.ticket_default.clone(),
@@ -246,6 +248,7 @@ impl ExecutionRuntimeApi for Local {
     ) -> ExecutorResult<Rc<dyn ExecutionProjectService>> {
         Ok(Rc::new(Project {
             delay: self.project_delay.take(),
+            file_mention_failure: self.file_mention_failure.clone(),
             before_inspect: self.project_inspect.clone(),
             ticket_default: self.ticket_default.borrow().clone(),
         }))
@@ -301,6 +304,7 @@ type TicketDefault =
 
 struct Project {
     delay: std::time::Duration,
+    file_mention_failure: Rc<Cell<Option<&'static str>>>,
     before_inspect: Option<Rc<dyn Fn()>>,
     ticket_default: Option<Rc<TicketDefault>>,
 }
@@ -342,6 +346,9 @@ impl ExecutionProjectService for Project {
         request: ResolveFileMentionsRequest,
         _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<String> {
+        if let Some(message) = self.file_mention_failure.take() {
+            return Err(message.into());
+        }
         Ok(request.command)
     }
 }
@@ -353,6 +360,7 @@ pub(in crate::server::tests) struct Provider {
     pub(super) validated_endpoints: RefCell<Vec<(AgentEndpointSelection, Option<f64>)>>,
     agent_id: OnceCell<String>,
     pub(super) project_delay: Rc<Cell<std::time::Duration>>,
+    pub(super) file_mention_failure: Rc<Cell<Option<&'static str>>>,
     pub(super) ticket_default: Rc<RefCell<Option<Rc<TicketDefault>>>>,
     pub(super) request_permission: Cell<bool>,
     pub(super) decisions: RefCell<Vec<AgentPermissionRespondRequest>>,

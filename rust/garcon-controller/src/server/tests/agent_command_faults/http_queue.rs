@@ -205,6 +205,66 @@ async fn queue_mutations_return_normalized_authoritative_state() {
 }
 
 #[tokio::test]
+async fn tlv5_l04_03_queue_removal_publishes_only_after_the_input_commits() {
+    with_pause(async |f, entry, paused| {
+        const MESSAGE: &str = "message-first";
+        assert!(
+            f.store
+                .find_submission_row(CHAT, &f.view, MESSAGE)
+                .unwrap()
+                .is_none()
+        );
+        let dequeued = Rc::new(Cell::new(false));
+        let _dequeue = f.execution().on_execution_control_updated({
+            let store = f.store.clone();
+            let view = f.view.clone();
+            let dequeued = dequeued.clone();
+            let entry = entry.clone();
+            move |chat, event| {
+                if chat == CHAT
+                    && event
+                        .recently_dispatched
+                        .iter()
+                        .any(|receipt| receipt.entry_id == entry)
+                {
+                    assert!(event.entries.iter().all(|candidate| candidate.id != entry));
+                    assert!(store.find_submission_row(CHAT, &view, MESSAGE)?.is_some());
+                    dequeued.set(true);
+                }
+                Ok(())
+            }
+        });
+        f.provider.before_resume.set(Some(Box::new({
+            let dequeued = dequeued.clone();
+            move |request| {
+                assert!(
+                    dequeued.get(),
+                    "provider launch preceded dequeue publication"
+                );
+                assert_eq!(request.prompt, "Synthetic first");
+            }
+        })));
+        let (invoked, release) = hold_provider(f);
+        let (status, _, body) = f
+            .http(
+                "POST",
+                "queue/resume",
+                json!({
+                    "chatId": CHAT, "pauseId": paused["queue"]["pause"]["id"],
+                }),
+            )
+            .await;
+        assert_eq!(status, 200, "{body}");
+        timeout(WAIT, invoked).await.unwrap().unwrap();
+        let current = control(f).await;
+        assert_eq!(current["queue"]["entries"], json!([]));
+        assert_eq!(current["queue"]["recentlyDispatched"][0]["entryId"], entry);
+        release.send(()).unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn put_queue_entries_move_rejects_a_source_that_started_processing() {
     with_pause(async |f, source, paused| {
         let target = enqueue(f, "second").await;

@@ -10,6 +10,7 @@ mod http_start;
 mod http_steer;
 mod project_path_publication;
 pub(super) mod provider;
+mod resend_restart;
 mod scheduled_start;
 mod tickets;
 mod transcript_publication;
