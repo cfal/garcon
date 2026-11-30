@@ -2,9 +2,10 @@
 
 use std::collections::{BTreeMap, HashSet};
 use std::error::Error;
-use std::future::Future;
+use std::future::{Future, poll_fn};
 
 use garcon_base::errors::error_metadata;
+use garcon_base::event_loop::microtask_hop;
 use garcon_contract::chat_modes::PermissionMode;
 use garcon_contract::chat_types::ToolUseChatMessage;
 use garcon_js::json::Opaque;
@@ -216,4 +217,43 @@ pub fn unless_settled(
             () = deadline => on_timeout(),
         }
     })
+}
+
+/// Awaits a call as the original awaits the promise it returns: the call's own
+/// synchronous part runs on its first poll, and a call already settled still
+/// continues from a microtask.
+pub(super) async fn await_microtask<F: Future>(work: F) -> F::Output {
+    tokio::pin!(work);
+    let mut first_poll = true;
+    let (value, ready_inline) = poll_fn(|cx| {
+        let first = std::mem::replace(&mut first_poll, false);
+        work.as_mut().poll(cx).map(|value| (value, first))
+    })
+    .await;
+    if ready_inline {
+        microtask_hop().await;
+    }
+    value
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::task::Poll;
+
+    #[tokio::test]
+    async fn a_pending_await_cannot_be_polled_twice_inline() {
+        let mut yielded = false;
+        let work = poll_fn(|cx| {
+            if std::mem::replace(&mut yielded, true) {
+                Poll::Ready(7)
+            } else {
+                cx.waker().wake_by_ref();
+                Poll::Pending
+            }
+        });
+        let mut awaited = std::pin::pin!(await_microtask(work));
+        assert!(futures::poll!(&mut awaited).is_pending());
+        assert_eq!(futures::poll!(&mut awaited), Poll::Ready(7));
+    }
 }

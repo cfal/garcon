@@ -15,6 +15,25 @@ use crate::server::{Controller, SHUTDOWN_TIMEOUT};
 
 const CHAT: &str = "1787000000000001";
 
+#[tokio::test]
+async fn quiesce_closes_metadata_before_a_held_repair_can_resume() {
+    LocalSet::new()
+        .run_until(async {
+            let (_root, _, _, mut controller) = start_with_chats(&[CHAT]).await;
+            let surface = controller.resources.chats.take().unwrap();
+            let metadata = surface.metadata_for_test();
+            let mut repair = std::pin::pin!(metadata.repair());
+            assert!(futures::poll!(&mut repair).is_pending());
+            let quiesced = surface.quiesce_execution();
+            let mut late_repair = std::pin::pin!(metadata.repair());
+            assert!(futures::poll!(&mut late_repair).is_ready());
+            repair.await;
+            surface.dispose(quiesced).await.unwrap();
+            controller.shutdown().await.unwrap();
+        })
+        .await;
+}
+
 fn share_publication() -> SharePublication {
     SharePublication {
         chat_id: CHAT.into(),
@@ -219,8 +238,8 @@ async fn shutdown_revokes_the_share_of_a_chat_deleted_during_the_drain() {
                 held.await.unwrap();
                 ownership.delete(CHAT).await.unwrap();
             });
-            let reserved = surface.quiesce_execution();
-            let mut dispose = Box::pin(surface.dispose(reserved));
+            let quiesced = surface.quiesce_execution();
+            let mut dispose = Box::pin(surface.dispose(quiesced));
             tokio::select! {
                 biased;
                 _ = &mut dispose => panic!("shutdown did not wait for the deletion"),

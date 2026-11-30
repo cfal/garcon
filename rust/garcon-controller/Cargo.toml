@@ -11,6 +11,7 @@ workspace = true
 
 [dependencies]
 async-trait.workspace = true
+futures.workspace = true
 garcon-base.workspace = true
 garcon-chats = { path = "../garcon-chats" }
 garcon-contract.workspace = true
@@ -32,7 +33,6 @@ url.workspace = true
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
-futures.workspace = true
 garcon-cases.workspace = true
 garcon-http = { workspace = true, features = ["test-support"] }
 garcon-ledger = { workspace = true, features = ["test-support"] }

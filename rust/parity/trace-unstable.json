@@ -620,5 +620,19 @@
     "test": "[TLV5-PREAMBLE.03-CODEX-SCRIPTED-01] [TLV5-PREAMBLE.04-CODEX-SCRIPTED-01] applies selected preambles once and restores the receipt on native Reload",
     "path": "$.broadcasts",
     "reason": "Across six original runs of this unchanged test, one received a second null activity frame at socket 1 index 40 after Reload and five ended at index 39."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-permissions.test.ts",
+    "test": "scripted OpenCode permissions > keeps a pending question inert after restart and rejects its stale control",
+    "path": "$.broadcasts",
+    "reason": "Of nine original recordings on controller-dials, one captured executors-changed with worker bulk ready on the replacement socket after controller restart, and eight did not."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-compaction.test.ts",
+    "test": "OpenCode V1 automatic compaction against a scripted model > [TLV5-OPENCODE.01-SCRIPTED-01] [TLV5-OPENCODE.01-SCRIPTED-05] threshold compaction shows a boundary and pins native markers",
+    "path": "$.broadcasts",
+    "reason": "Of nine original recordings on controller-dials, one captured executors-changed with worker bulk ready on the replacement socket after controller restart, and eight did not."
   }
 ]

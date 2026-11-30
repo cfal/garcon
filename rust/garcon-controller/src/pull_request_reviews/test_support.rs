@@ -563,6 +563,8 @@ pub(super) struct Commands {
     pub stops: RefCell<Vec<Stop>>,
     pub stop_once: RefCell<VecDeque<StopAnswer>>,
     pub before_start: RefCell<Option<BeforeStart>>,
+    pub start_gate: RefCell<Option<Rc<Gate>>>,
+    pub name_gate: RefCell<Option<Rc<Gate>>>,
     keys: RefCell<HashMap<String, String>>,
 }
 
@@ -621,6 +623,10 @@ impl ReviewCommands for Commands {
     }
 
     async fn submit_start(&self, input: ScheduledReviewStart) -> ExecutorResult<Option<String>> {
+        let gate = self.start_gate.borrow_mut().take();
+        if let Some(gate) = gate {
+            gate.enter().await;
+        }
         let turn = format!("turn-{}", input.chat_id);
         let key = command_ledger_key("chat-start", &input.chat_id, &input.client_request_id);
         let ledger = self.ledger.borrow().clone().expect("a ledger is bound");
@@ -663,6 +669,10 @@ impl ReviewCommands for Commands {
     }
 
     async fn set_chat_name(&self, _: &str, _: &str) -> ExecutorResult<()> {
+        let gate = self.name_gate.borrow_mut().take();
+        if let Some(gate) = gate {
+            gate.enter().await;
+        }
         Ok(())
     }
 }
@@ -746,6 +756,11 @@ impl Gate {
         self.started.notified().await;
     }
 
+    pub async fn enter(&self) {
+        self.started.notify_one();
+        self.released.notified().await;
+    }
+
     pub fn release(&self) {
         self.released.notify_one();
     }
@@ -780,8 +795,7 @@ impl Archive {
             move |_| {
                 let waiting = waiting.clone();
                 Box::pin(async move {
-                    waiting.started.notify_one();
-                    waiting.released.notified().await;
+                    waiting.enter().await;
                     match failure {
                         Some(message) => Err(message.into()),
                         None => Ok(()),

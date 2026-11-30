@@ -35,9 +35,12 @@ export function isUnstableOriginal(entry: TraceExclusion): entry is TraceExclusi
   return 'test' in entry && entry.path === '$.broadcasts';
 }
 
+export function isSuiteTracePath(path: string): boolean {
+  return /^\$\.(?:broadcasts|broadcastOrder|receiveOrder)(?:[.\[]|$)/.test(path);
+}
+
 export function broadcastExclusions(entries: readonly TraceExclusion[]): TraceExclusion[] {
-  return entries.filter(entry => !('test' in entry) || isUnstableOriginal(entry)
-    || entry.path !== undefined && /^\$\.broadcast(?:s|Order)(?:\.|\[)/.test(entry.path));
+  return entries.filter(entry => !('test' in entry) || entry.path !== undefined && isSuiteTracePath(entry.path));
 }
 
 export async function readTraceExclusions(repoRoot: string, lane: Lane): Promise<TraceExclusion[]> {

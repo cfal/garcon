@@ -4,6 +4,7 @@ use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use garcon_base::{
     errors::{ErrorInput, error_message},
+    event_loop::microtask_hop,
     executor_disconnect::as_agent_call_error,
     log::{Logger, create_logger},
     tracked_tasks::TrackedTasks,
@@ -204,7 +205,7 @@ impl PullRequestReviewPoster {
         let sha = sha.to_owned();
         // A dropped HTTP reply cannot free a posting slot while GitHub may still receive the mutation.
         self.tasks
-            .spawn_local(async move {
+            .spawn_started(async move {
                 let poster = posting.poster.clone();
                 let mut creating = false;
                 let result = match poster
@@ -214,6 +215,7 @@ impl PullRequestReviewPoster {
                     Ok(()) => Ok(()),
                     Err(error) => poster.record_failure(&run, creating, error.as_ref()),
                 };
+                microtask_hop().await;
                 drop(posting);
                 result
             })

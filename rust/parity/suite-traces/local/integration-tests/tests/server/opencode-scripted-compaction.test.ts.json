@@ -1,4 +1,699 @@
 {
+  "OpenCode V1 automatic compaction against a scripted model > [TLV5-L07.09-OPENCODE-SCRIPTED-01] [TLV5-L11.03-OPENCODE-SCRIPTED-02] an uncompactable session fails visibly on its owning operation while a peer is held": {
+    "broadcastOrder": {
+      "1": {
+        "{{chatId1}}": [
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          }
+        ],
+        "{{chatId2}}": [
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-failed"
+          }
+        ]
+      }
+    },
+    "broadcasts": {
+      "[\"{{chatId1}}\",\"agent-run-finished\"]": {
+        "1": [
+          {
+            "chatId": "{{chatId1}}",
+            "clientRequestId": "{{uuid}}",
+            "exitCode": 0,
+            "outcome": "finished",
+            "turnId": "{{uuid}}",
+            "type": "agent-run-finished"
+          }
+        ]
+      },
+      "[\"{{chatId1}}\",\"chat-activity-updated\"]": {
+        "1": [
+          {
+            "activityStatus": "working",
+            "chatId": "{{chatId1}}",
+            "type": "chat-activity-updated"
+          },
+          {
+            "activityStatus": "working",
+            "chatId": "{{chatId1}}",
+            "type": "chat-activity-updated"
+          },
+          {
+            "activityStatus": "working",
+            "chatId": "{{chatId1}}",
+            "type": "chat-activity-updated"
+          },
+          {
+            "activityStatus": "complete",
+            "chatId": "{{chatId1}}",
+            "type": "chat-activity-updated"
+          },
+          {
+            "activityStatus": "complete",
+            "chatId": "{{chatId1}}",
+            "type": "chat-activity-updated"
+          }
+        ]
+      },
+      "[\"{{chatId1}}\",\"chat-list-refresh-requested\"]": {
+        "1": [
+          {
+            "chatId": "{{chatId1}}",
+            "reason": "chat-added",
+            "type": "chat-list-refresh-requested"
+          }
+        ]
+      },
+      "[\"{{chatId1}}\",\"chat-messages\"]": {
+        "1": [
+          {
+            "chatId": "{{chatId1}}",
+            "firstOrdinal": 1,
+            "lastOrdinal": 1,
+            "messages": [
+              {
+                "message": {
+                  "content": "SCRIPTED_OPENCODE_COMPACTION_UNCOMPACTABLE_PEER_PROMPT_{{marker}}",
+                  "metadata": {
+                    "clientMessageId": "{{uuid}}"
+                  },
+                  "timestamp": "{{timestamp}}",
+                  "type": "user-message"
+                },
+                "ordinal": 1
+              }
+            ],
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}",
+            "type": "chat-messages"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "firstOrdinal": 2,
+            "lastOrdinal": 2,
+            "messages": [],
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}",
+            "type": "chat-messages"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "firstOrdinal": 3,
+            "lastOrdinal": 3,
+            "messages": [
+              {
+                "message": {
+                  "content": "SCRIPTED_OPENCODE_COMPACTION_UNCOMPACTABLE_PEER_REPLY_{{marker}}",
+                  "timestamp": "{{timestamp}}",
+                  "type": "assistant-message"
+                },
+                "ordinal": 3
+              }
+            ],
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}",
+            "type": "chat-messages"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "firstOrdinal": 4,
+            "lastOrdinal": 4,
+            "messages": [],
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}",
+            "turnId": "{{uuid}}",
+            "type": "chat-messages"
+          }
+        ]
+      },
+      "[\"{{chatId1}}\",\"chat-processing-updated\"]": {
+        "1": [
+          {
+            "chatId": "{{chatId1}}",
+            "phase": "running",
+            "type": "chat-processing-updated"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "phase": "running",
+            "type": "chat-processing-updated"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "phase": null,
+            "type": "chat-processing-updated"
+          }
+        ]
+      },
+      "[\"{{chatId1}}\",\"chat-session-created\"]": {
+        "1": [
+          {
+            "chatId": "{{chatId1}}",
+            "type": "chat-session-created"
+          }
+        ]
+      },
+      "[\"{{chatId2}}\",\"agent-run-failed\"]": {
+        "1": [
+          {
+            "chatId": "{{chatId2}}",
+            "clientRequestId": "{{uuid}}",
+            "error": "Session too large to compact - context exceeds model limit even after stripping media",
+            "turnId": "{{uuid}}",
+            "type": "agent-run-failed"
+          }
+        ]
+      },
+      "[\"{{chatId2}}\",\"chat-activity-updated\"]": {
+        "1": [
+          {
+            "activityStatus": "working",
+            "chatId": "{{chatId2}}",
+            "type": "chat-activity-updated"
+          },
+          {
+            "activityStatus": "working",
+            "chatId": "{{chatId2}}",
+            "type": "chat-activity-updated"
+          },
+          {
+            "activityStatus": "working",
+            "chatId": "{{chatId2}}",
+            "type": "chat-activity-updated"
+          },
+          {
+            "activityStatus": "error",
+            "chatId": "{{chatId2}}",
+            "type": "chat-activity-updated"
+          },
+          {
+            "activityStatus": "error",
+            "chatId": "{{chatId2}}",
+            "type": "chat-activity-updated"
+          }
+        ]
+      },
+      "[\"{{chatId2}}\",\"chat-list-refresh-requested\"]": {
+        "1": [
+          {
+            "chatId": "{{chatId2}}",
+            "reason": "chat-added",
+            "type": "chat-list-refresh-requested"
+          }
+        ]
+      },
+      "[\"{{chatId2}}\",\"chat-messages\"]": {
+        "1": [
+          {
+            "chatId": "{{chatId2}}",
+            "firstOrdinal": 1,
+            "lastOrdinal": 1,
+            "messages": [
+              {
+                "message": {
+                  "content": "SCRIPTED_OPENCODE_COMPACTION_UNCOMPACTABLE_PROMPT_{{marker}}",
+                  "metadata": {
+                    "clientMessageId": "{{uuid}}"
+                  },
+                  "timestamp": "{{timestamp}}",
+                  "type": "user-message"
+                },
+                "ordinal": 1
+              }
+            ],
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}",
+            "type": "chat-messages"
+          },
+          {
+            "chatId": "{{chatId2}}",
+            "firstOrdinal": 2,
+            "lastOrdinal": 2,
+            "messages": [],
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}",
+            "type": "chat-messages"
+          },
+          {
+            "chatId": "{{chatId2}}",
+            "firstOrdinal": 3,
+            "lastOrdinal": 3,
+            "messages": [
+              {
+                "message": {
+                  "content": "Session too large to compact - context exceeds model limit even after stripping media",
+                  "timestamp": "{{timestamp}}",
+                  "type": "error"
+                },
+                "ordinal": 3
+              }
+            ],
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}",
+            "type": "chat-messages"
+          },
+          {
+            "chatId": "{{chatId2}}",
+            "firstOrdinal": 4,
+            "lastOrdinal": 4,
+            "messages": [],
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}",
+            "turnId": "{{uuid}}",
+            "type": "chat-messages"
+          }
+        ]
+      },
+      "[\"{{chatId2}}\",\"chat-processing-updated\"]": {
+        "1": [
+          {
+            "chatId": "{{chatId2}}",
+            "phase": "running",
+            "type": "chat-processing-updated"
+          },
+          {
+            "chatId": "{{chatId2}}",
+            "phase": "running",
+            "type": "chat-processing-updated"
+          },
+          {
+            "chatId": "{{chatId2}}",
+            "phase": null,
+            "type": "chat-processing-updated"
+          }
+        ]
+      },
+      "[\"{{chatId2}}\",\"chat-session-created\"]": {
+        "1": [
+          {
+            "chatId": "{{chatId2}}",
+            "type": "chat-session-created"
+          }
+        ]
+      },
+      "[null,\"api-providers-invalidated\"]": {
+        "1": [
+          {
+            "type": "api-providers-invalidated"
+          },
+          {
+            "type": "api-providers-invalidated"
+          },
+          {
+            "type": "api-providers-invalidated"
+          },
+          {
+            "type": "api-providers-invalidated"
+          },
+          {
+            "type": "api-providers-invalidated"
+          },
+          {
+            "type": "api-providers-invalidated"
+          }
+        ]
+      },
+      "[null,\"settings-changed\"]": {
+        "1": [
+          {
+            "settings": {
+              "executionDefaults": {
+                "byAgent": {},
+                "global": {
+                  "agentSettingsById": {},
+                  "permissionMode": "default",
+                  "thinkingMode": "none"
+                }
+              },
+              "features": {
+                "agentCommands": {
+                  "chatIdDiscovery": true,
+                  "enabled": true,
+                  "resumeAgent": true,
+                  "schedule": true,
+                  "sendMessage": true,
+                  "startAgent": true,
+                  "tickets": true
+                },
+                "transcriptSearch": {
+                  "enabled": false
+                }
+              },
+              "paths": {
+                "browseStartPath": "",
+                "pinnedProjectPaths": [],
+                "recentProjectPaths": []
+              },
+              "pinnedChatIds": [],
+              "projectBasePath": "{{fixture1}}/project",
+              "recentAgentSettings": [],
+              "telegram": {
+                "botFirstName": null,
+                "botTokenAvailable": false,
+                "botUsername": null,
+                "linkUrl": null,
+                "pendingLink": false,
+                "recipientDisplayName": null,
+                "recipientLinked": false,
+                "recipientUsername": null
+              },
+              "ui": {
+                "chatTitle": {
+                  "enabled": false
+                }
+              },
+              "uiEffective": {
+                "agentSwitchCompaction": {
+                  "agentId": "claude",
+                  "apiProviderId": null,
+                  "contextWindowTokens": 500000,
+                  "enabled": false,
+                  "executorId": "local",
+                  "model": "haiku",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "auto",
+                  "thinkingMode": "none"
+                },
+                "chatTitle": {
+                  "agentId": "claude",
+                  "apiProviderId": null,
+                  "enabled": false,
+                  "executorId": "local",
+                  "model": "haiku",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "manual",
+                  "thinkingMode": "none"
+                },
+                "commitMessage": {
+                  "agentId": "claude",
+                  "apiProviderId": null,
+                  "executorId": "local",
+                  "model": "haiku",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "auto",
+                  "thinkingMode": "none"
+                },
+                "promptRefinement": {
+                  "agentId": "claude",
+                  "apiProviderId": null,
+                  "executorId": "local",
+                  "model": "haiku",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "auto",
+                  "thinkingMode": "none"
+                }
+              },
+              "version": 1
+            },
+            "type": "settings-changed"
+          },
+          {
+            "settings": {
+              "executionDefaults": {
+                "byAgent": {
+                  "opencode": {
+                    "agentSettingsById": {
+                      "opencode": {
+                        "ownerId": "opencode",
+                        "schemaVersion": 1,
+                        "values": {}
+                      }
+                    },
+                    "permissionMode": "bypassPermissions",
+                    "thinkingMode": "none"
+                  }
+                },
+                "global": {
+                  "agentSettingsById": {},
+                  "permissionMode": "default",
+                  "thinkingMode": "none"
+                }
+              },
+              "features": {
+                "agentCommands": {
+                  "chatIdDiscovery": true,
+                  "enabled": true,
+                  "resumeAgent": true,
+                  "schedule": true,
+                  "sendMessage": true,
+                  "startAgent": true,
+                  "tickets": true
+                },
+                "transcriptSearch": {
+                  "enabled": false
+                }
+              },
+              "paths": {
+                "browseStartPath": "",
+                "pinnedProjectPaths": [],
+                "recentProjectPaths": [
+                  "{{fixture1}}/project"
+                ]
+              },
+              "pinnedChatIds": [],
+              "projectBasePath": "{{fixture1}}/project",
+              "recentAgentSettings": [
+                {
+                  "agentId": "opencode",
+                  "apiProviderId": null,
+                  "model": "garcon-fake/fake-model",
+                  "modelEndpointId": null,
+                  "modelProtocol": null
+                }
+              ],
+              "telegram": {
+                "botFirstName": null,
+                "botTokenAvailable": false,
+                "botUsername": null,
+                "linkUrl": null,
+                "pendingLink": false,
+                "recipientDisplayName": null,
+                "recipientLinked": false,
+                "recipientUsername": null
+              },
+              "ui": {
+                "chatTitle": {
+                  "enabled": false
+                }
+              },
+              "uiEffective": {
+                "agentSwitchCompaction": {
+                  "agentId": "claude",
+                  "apiProviderId": null,
+                  "contextWindowTokens": 500000,
+                  "enabled": false,
+                  "executorId": "local",
+                  "model": "haiku",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "auto",
+                  "thinkingMode": "none"
+                },
+                "chatTitle": {
+                  "agentId": "claude",
+                  "apiProviderId": null,
+                  "enabled": false,
+                  "executorId": "local",
+                  "model": "haiku",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "manual",
+                  "thinkingMode": "none"
+                },
+                "commitMessage": {
+                  "agentId": "claude",
+                  "apiProviderId": null,
+                  "executorId": "local",
+                  "model": "haiku",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "auto",
+                  "thinkingMode": "none"
+                },
+                "promptRefinement": {
+                  "agentId": "claude",
+                  "apiProviderId": null,
+                  "executorId": "local",
+                  "model": "haiku",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "auto",
+                  "thinkingMode": "none"
+                }
+              },
+              "version": 2
+            },
+            "type": "settings-changed"
+          },
+          {
+            "settings": {
+              "executionDefaults": {
+                "byAgent": {
+                  "opencode": {
+                    "agentSettingsById": {
+                      "opencode": {
+                        "ownerId": "opencode",
+                        "schemaVersion": 1,
+                        "values": {}
+                      }
+                    },
+                    "permissionMode": "bypassPermissions",
+                    "thinkingMode": "none"
+                  }
+                },
+                "global": {
+                  "agentSettingsById": {},
+                  "permissionMode": "default",
+                  "thinkingMode": "none"
+                }
+              },
+              "features": {
+                "agentCommands": {
+                  "chatIdDiscovery": true,
+                  "enabled": true,
+                  "resumeAgent": true,
+                  "schedule": true,
+                  "sendMessage": true,
+                  "startAgent": true,
+                  "tickets": true
+                },
+                "transcriptSearch": {
+                  "enabled": false
+                }
+              },
+              "paths": {
+                "browseStartPath": "",
+                "pinnedProjectPaths": [],
+                "recentProjectPaths": [
+                  "{{fixture1}}/project"
+                ]
+              },
+              "pinnedChatIds": [],
+              "projectBasePath": "{{fixture1}}/project",
+              "recentAgentSettings": [
+                {
+                  "agentId": "opencode",
+                  "apiProviderId": null,
+                  "model": "garcon-fake/fake-model",
+                  "modelEndpointId": null,
+                  "modelProtocol": null
+                }
+              ],
+              "telegram": {
+                "botFirstName": null,
+                "botTokenAvailable": false,
+                "botUsername": null,
+                "linkUrl": null,
+                "pendingLink": false,
+                "recipientDisplayName": null,
+                "recipientLinked": false,
+                "recipientUsername": null
+              },
+              "ui": {
+                "chatTitle": {
+                  "enabled": false
+                }
+              },
+              "uiEffective": {
+                "agentSwitchCompaction": {
+                  "agentId": "claude",
+                  "apiProviderId": null,
+                  "contextWindowTokens": 500000,
+                  "enabled": false,
+                  "executorId": "local",
+                  "model": "haiku",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "auto",
+                  "thinkingMode": "none"
+                },
+                "chatTitle": {
+                  "agentId": "claude",
+                  "apiProviderId": null,
+                  "enabled": false,
+                  "executorId": "local",
+                  "model": "haiku",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "manual",
+                  "thinkingMode": "none"
+                },
+                "commitMessage": {
+                  "agentId": "claude",
+                  "apiProviderId": null,
+                  "executorId": "local",
+                  "model": "haiku",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "auto",
+                  "thinkingMode": "none"
+                },
+                "promptRefinement": {
+                  "agentId": "claude",
+                  "apiProviderId": null,
+                  "executorId": "local",
+                  "model": "haiku",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "auto",
+                  "thinkingMode": "none"
+                }
+              },
+              "version": 3
+            },
+            "type": "settings-changed"
+          }
+        ]
+      }
+    }
+  },
   "OpenCode V1 automatic compaction against a scripted model > [TLV5-OPENCODE.01-SCRIPTED-01] [TLV5-OPENCODE.01-SCRIPTED-05] threshold compaction shows a boundary and pins native markers": {
     "broadcastOrder": {
       "1": {
@@ -1212,418 +1907,6 @@
             "phase": null,
             "type": "chat-processing-updated"
           },
-          {
-            "chatId": "{{chatId1}}",
-            "phase": "running",
-            "type": "chat-processing-updated"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "phase": "running",
-            "type": "chat-processing-updated"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "phase": null,
-            "type": "chat-processing-updated"
-          }
-        ]
-      },
-      "[\"{{chatId1}}\",\"chat-session-created\"]": {
-        "1": [
-          {
-            "chatId": "{{chatId1}}",
-            "type": "chat-session-created"
-          }
-        ]
-      },
-      "[null,\"api-providers-invalidated\"]": {
-        "1": [
-          {
-            "type": "api-providers-invalidated"
-          },
-          {
-            "type": "api-providers-invalidated"
-          },
-          {
-            "type": "api-providers-invalidated"
-          },
-          {
-            "type": "api-providers-invalidated"
-          },
-          {
-            "type": "api-providers-invalidated"
-          },
-          {
-            "type": "api-providers-invalidated"
-          }
-        ]
-      },
-      "[null,\"settings-changed\"]": {
-        "1": [
-          {
-            "settings": {
-              "executionDefaults": {
-                "byAgent": {},
-                "global": {
-                  "agentSettingsById": {},
-                  "permissionMode": "default",
-                  "thinkingMode": "none"
-                }
-              },
-              "features": {
-                "agentCommands": {
-                  "chatIdDiscovery": true,
-                  "enabled": true,
-                  "resumeAgent": true,
-                  "schedule": true,
-                  "sendMessage": true,
-                  "startAgent": true,
-                  "tickets": true
-                },
-                "transcriptSearch": {
-                  "enabled": false
-                }
-              },
-              "paths": {
-                "browseStartPath": "",
-                "pinnedProjectPaths": [],
-                "recentProjectPaths": []
-              },
-              "pinnedChatIds": [],
-              "projectBasePath": "{{fixture1}}/project",
-              "recentAgentSettings": [],
-              "telegram": {
-                "botFirstName": null,
-                "botTokenAvailable": false,
-                "botUsername": null,
-                "linkUrl": null,
-                "pendingLink": false,
-                "recipientDisplayName": null,
-                "recipientLinked": false,
-                "recipientUsername": null
-              },
-              "ui": {
-                "chatTitle": {
-                  "enabled": false
-                }
-              },
-              "uiEffective": {
-                "agentSwitchCompaction": {
-                  "agentId": "claude",
-                  "apiProviderId": null,
-                  "contextWindowTokens": 500000,
-                  "enabled": false,
-                  "executorId": "local",
-                  "model": "haiku",
-                  "modelEndpointId": null,
-                  "modelProtocol": null,
-                  "source": "auto",
-                  "thinkingMode": "none"
-                },
-                "chatTitle": {
-                  "agentId": "claude",
-                  "apiProviderId": null,
-                  "enabled": false,
-                  "executorId": "local",
-                  "model": "haiku",
-                  "modelEndpointId": null,
-                  "modelProtocol": null,
-                  "source": "manual",
-                  "thinkingMode": "none"
-                },
-                "commitMessage": {
-                  "agentId": "claude",
-                  "apiProviderId": null,
-                  "executorId": "local",
-                  "model": "haiku",
-                  "modelEndpointId": null,
-                  "modelProtocol": null,
-                  "source": "auto",
-                  "thinkingMode": "none"
-                },
-                "promptRefinement": {
-                  "agentId": "claude",
-                  "apiProviderId": null,
-                  "executorId": "local",
-                  "model": "haiku",
-                  "modelEndpointId": null,
-                  "modelProtocol": null,
-                  "source": "auto",
-                  "thinkingMode": "none"
-                }
-              },
-              "version": 1
-            },
-            "type": "settings-changed"
-          },
-          {
-            "settings": {
-              "executionDefaults": {
-                "byAgent": {
-                  "opencode": {
-                    "agentSettingsById": {
-                      "opencode": {
-                        "ownerId": "opencode",
-                        "schemaVersion": 1,
-                        "values": {}
-                      }
-                    },
-                    "permissionMode": "bypassPermissions",
-                    "thinkingMode": "none"
-                  }
-                },
-                "global": {
-                  "agentSettingsById": {},
-                  "permissionMode": "default",
-                  "thinkingMode": "none"
-                }
-              },
-              "features": {
-                "agentCommands": {
-                  "chatIdDiscovery": true,
-                  "enabled": true,
-                  "resumeAgent": true,
-                  "schedule": true,
-                  "sendMessage": true,
-                  "startAgent": true,
-                  "tickets": true
-                },
-                "transcriptSearch": {
-                  "enabled": false
-                }
-              },
-              "paths": {
-                "browseStartPath": "",
-                "pinnedProjectPaths": [],
-                "recentProjectPaths": [
-                  "{{fixture1}}/project"
-                ]
-              },
-              "pinnedChatIds": [],
-              "projectBasePath": "{{fixture1}}/project",
-              "recentAgentSettings": [
-                {
-                  "agentId": "opencode",
-                  "apiProviderId": null,
-                  "model": "garcon-fake/fake-model",
-                  "modelEndpointId": null,
-                  "modelProtocol": null
-                }
-              ],
-              "telegram": {
-                "botFirstName": null,
-                "botTokenAvailable": false,
-                "botUsername": null,
-                "linkUrl": null,
-                "pendingLink": false,
-                "recipientDisplayName": null,
-                "recipientLinked": false,
-                "recipientUsername": null
-              },
-              "ui": {
-                "chatTitle": {
-                  "enabled": false
-                }
-              },
-              "uiEffective": {
-                "agentSwitchCompaction": {
-                  "agentId": "claude",
-                  "apiProviderId": null,
-                  "contextWindowTokens": 500000,
-                  "enabled": false,
-                  "executorId": "local",
-                  "model": "haiku",
-                  "modelEndpointId": null,
-                  "modelProtocol": null,
-                  "source": "auto",
-                  "thinkingMode": "none"
-                },
-                "chatTitle": {
-                  "agentId": "claude",
-                  "apiProviderId": null,
-                  "enabled": false,
-                  "executorId": "local",
-                  "model": "haiku",
-                  "modelEndpointId": null,
-                  "modelProtocol": null,
-                  "source": "manual",
-                  "thinkingMode": "none"
-                },
-                "commitMessage": {
-                  "agentId": "claude",
-                  "apiProviderId": null,
-                  "executorId": "local",
-                  "model": "haiku",
-                  "modelEndpointId": null,
-                  "modelProtocol": null,
-                  "source": "auto",
-                  "thinkingMode": "none"
-                },
-                "promptRefinement": {
-                  "agentId": "claude",
-                  "apiProviderId": null,
-                  "executorId": "local",
-                  "model": "haiku",
-                  "modelEndpointId": null,
-                  "modelProtocol": null,
-                  "source": "auto",
-                  "thinkingMode": "none"
-                }
-              },
-              "version": 2
-            },
-            "type": "settings-changed"
-          }
-        ]
-      }
-    }
-  },
-  "OpenCode V1 automatic compaction against a scripted model > an uncompactable session fails visibly on its owning operation": {
-    "broadcastOrder": {
-      "1": {
-        "{{chatId1}}": [
-          {
-            "type": "chat-processing-updated"
-          },
-          {
-            "type": "chat-messages"
-          },
-          {
-            "type": "chat-messages"
-          },
-          {
-            "type": "chat-processing-updated"
-          },
-          {
-            "type": "chat-messages"
-          },
-          {
-            "type": "chat-messages"
-          },
-          {
-            "type": "chat-processing-updated"
-          },
-          {
-            "type": "agent-run-failed"
-          }
-        ]
-      }
-    },
-    "broadcasts": {
-      "[\"{{chatId1}}\",\"agent-run-failed\"]": {
-        "1": [
-          {
-            "chatId": "{{chatId1}}",
-            "clientRequestId": "{{uuid}}",
-            "error": "Session too large to compact - context exceeds model limit even after stripping media",
-            "turnId": "{{uuid}}",
-            "type": "agent-run-failed"
-          }
-        ]
-      },
-      "[\"{{chatId1}}\",\"chat-activity-updated\"]": {
-        "1": [
-          {
-            "activityStatus": "working",
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
-          },
-          {
-            "activityStatus": "working",
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
-          },
-          {
-            "activityStatus": "working",
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
-          },
-          {
-            "activityStatus": "error",
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
-          },
-          {
-            "activityStatus": "error",
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
-          }
-        ]
-      },
-      "[\"{{chatId1}}\",\"chat-list-refresh-requested\"]": {
-        "1": [
-          {
-            "chatId": "{{chatId1}}",
-            "reason": "chat-added",
-            "type": "chat-list-refresh-requested"
-          }
-        ]
-      },
-      "[\"{{chatId1}}\",\"chat-messages\"]": {
-        "1": [
-          {
-            "chatId": "{{chatId1}}",
-            "firstOrdinal": 1,
-            "lastOrdinal": 1,
-            "messages": [
-              {
-                "message": {
-                  "content": "SCRIPTED_OPENCODE_COMPACTION_UNCOMPACTABLE_PROMPT_{{marker}}",
-                  "metadata": {
-                    "clientMessageId": "{{uuid}}"
-                  },
-                  "timestamp": "{{timestamp}}",
-                  "type": "user-message"
-                },
-                "ordinal": 1
-              }
-            ],
-            "resendCandidates": [],
-            "transcriptViewId": "{{uuid}}",
-            "type": "chat-messages"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "firstOrdinal": 2,
-            "lastOrdinal": 2,
-            "messages": [],
-            "resendCandidates": [],
-            "transcriptViewId": "{{uuid}}",
-            "type": "chat-messages"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "firstOrdinal": 3,
-            "lastOrdinal": 3,
-            "messages": [
-              {
-                "message": {
-                  "content": "Session too large to compact - context exceeds model limit even after stripping media",
-                  "timestamp": "{{timestamp}}",
-                  "type": "error"
-                },
-                "ordinal": 3
-              }
-            ],
-            "resendCandidates": [],
-            "transcriptViewId": "{{uuid}}",
-            "type": "chat-messages"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "firstOrdinal": 4,
-            "lastOrdinal": 4,
-            "messages": [],
-            "resendCandidates": [],
-            "transcriptViewId": "{{uuid}}",
-            "turnId": "{{uuid}}",
-            "type": "chat-messages"
-          }
-        ]
-      },
-      "[\"{{chatId1}}\",\"chat-processing-updated\"]": {
-        "1": [
           {
             "chatId": "{{chatId1}}",
             "phase": "running",

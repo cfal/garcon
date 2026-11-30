@@ -83,11 +83,10 @@ impl ControllerResources {
         if let Some(features) = &mut self.features {
             features.stop();
         }
-        let reserved = self
+        let quiesced = self
             .chats
             .as_ref()
-            .map(StartedChatSurface::quiesce_execution)
-            .unwrap_or_default();
+            .map(StartedChatSurface::quiesce_execution);
         if let Some(providers) = &self.providers {
             providers.stop_observing();
             closed!("provider observers");
@@ -152,10 +151,10 @@ impl ControllerResources {
             "catalog drain",
             catalogs.drain()
         ));
-        let (chats_result, boards) = match self.chats.take() {
-            Some(chats) => {
+        let (chats_result, boards) = match self.chats.take().zip(quiesced) {
+            Some((chats, quiesced)) => {
                 let boards = chats.boards.clone();
-                let result = chats.dispose(reserved).await;
+                let result = chats.dispose(quiesced).await;
                 closed!("chats");
                 (result, Some(boards))
             }

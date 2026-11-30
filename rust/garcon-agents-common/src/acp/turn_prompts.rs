@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use futures::FutureExt;
 use futures::future::{LocalBoxFuture, Shared};
+use garcon_base::event_loop::spawn_started;
 use garcon_interface::resources::ExecutorResult;
 use garcon_interface::services::{
     AgentSteerFailureOutcome, AgentSteerRejectionReason, AgentSteerResult,
@@ -19,7 +20,7 @@ use tokio::task::{JoinHandle, spawn_local};
 use super::errors::{as_rpc_error, boxed, plain_error, shared_error};
 use super::policy::AcpSteeringProtocol;
 use super::protocol::AcpSessionPromptResult;
-use super::runtime_helpers::humanize_error;
+use super::runtime_helpers::{await_microtask, humanize_error};
 use super::timers::delay;
 use super::transport::{AcpReply, ReplyCallback, SentCallback};
 
@@ -164,8 +165,9 @@ impl AcpTurnPrompts {
         };
         let (complete, completed) = oneshot::channel();
         // Dropping the result does not release the reservation while delivery is pending.
-        spawn_local(async move {
-            let result = delivered.await;
+        // The delivery starts here, as the original calls it before its first await.
+        spawn_started(async move {
+            let result = await_microtask(delivered).await;
             drop(guard);
             let _ = complete.send(result);
         });

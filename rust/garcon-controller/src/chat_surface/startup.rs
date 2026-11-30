@@ -11,6 +11,7 @@ use async_trait::async_trait;
 use garcon_base::{
     KeyedLock,
     errors::abort_error,
+    event_loop::spawn_started,
     event_loop_stalls::ActivityTracker,
     log::{Logger, create_agent_logger},
     subscription::Subscription,
@@ -160,6 +161,11 @@ pub(crate) struct StartedChatSurface {
     order_tasks: TaskTracker,
     startup_tasks: TaskTracker,
     logger: Rc<dyn Logger>,
+}
+
+pub(crate) struct QuiescedChatSurface {
+    reserved: Vec<String>,
+    metadata_closed: tokio::task::JoinHandle<()>,
 }
 
 pub(crate) async fn start_chat_surface(
@@ -815,19 +821,29 @@ impl StartedChatSurface {
         )
     }
 
-    pub(crate) fn quiesce_execution(&self) -> Vec<String> {
+    pub(crate) fn quiesce_execution(&self) -> QuiescedChatSurface {
         self.agent_commands.shutdown();
         self.order_tasks.close();
         self.startup_tasks.close();
         self.carryover.quiesce();
+        let metadata = self.metadata.clone();
+        let metadata_closed = spawn_started(async move { metadata.close().await });
         let reserved = self.execution.runtime.coordinator.begin_shutdown();
         self.execution.runtime.manager.quiesce();
         self.execution.handoffs.shutdown();
-        reserved
+        QuiescedChatSurface {
+            reserved,
+            metadata_closed,
+        }
     }
 
     pub(crate) fn registry(&self) -> Rc<ChatRegistry> {
         self.chats.clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn metadata_for_test(&self) -> Rc<MetadataIndex> {
+        self.metadata.clone()
     }
 
     #[cfg(test)]
@@ -888,9 +904,11 @@ impl StartedChatSurface {
         move || artifacts.share_test_handles()
     }
 
-    pub(crate) async fn dispose(mut self, reserved: Vec<String>) -> ExecutorResult<()> {
-        let metadata = self.metadata.clone();
-        let metadata_closed = tokio::task::spawn_local(async move { metadata.close().await });
+    pub(crate) async fn dispose(mut self, quiesced: QuiescedChatSurface) -> ExecutorResult<()> {
+        let QuiescedChatSurface {
+            reserved,
+            metadata_closed,
+        } = quiesced;
         self.reader.close();
         let mut error = None;
         record_error(

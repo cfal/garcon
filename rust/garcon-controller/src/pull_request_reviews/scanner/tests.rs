@@ -488,6 +488,56 @@ async fn archival_started(gate: &Gate) {
 }
 
 #[tokio::test]
+async fn captures_the_scan_revision_before_the_caller_edits_a_run() {
+    on_local_set(async {
+        let fixture = Fixture::new();
+        let HeldScan {
+            scanning,
+            pending,
+            reads,
+        } = first_list_held(&fixture, list(vec![scan_pull(HEAD)]));
+        scanning.start();
+        fixture.edit(|run| run.payload.message = Some("Changed after scan admission".into()));
+        pending.release(scoped(list(vec![scan_pull(NEXT_HEAD)])));
+        until(|| reads.get() == 2 || fixture.head(REPOSITORY).as_deref() == Some(NEXT_HEAD)).await;
+        assert_eq!(
+            reads.get(),
+            2,
+            "the first result must be discarded and read again"
+        );
+        assert_eq!(fixture.head(REPOSITORY).as_deref(), Some(HEAD));
+        scanning.stop();
+        scanning.deps.tasks.close();
+        scanning.deps.tasks.wait().await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn enters_the_first_archive_before_maintenance_returns() {
+    on_local_set(async {
+        let fixture = Fixture::new();
+        fixture.second_run();
+        fixture
+            .store
+            .record_scan(REPOSITORY, &scan(Some(&fixture.at())), Some(&[]))
+            .unwrap();
+        let held = fixture.archive.gated(None);
+        let scanning = fixture.scanner(unused());
+        scanning.state.borrow_mut().timer = Some(tokio_util::sync::CancellationToken::new());
+        scanning.request_maintenance(REPOSITORY, fixture.at());
+        assert_eq!(*fixture.archive.calls.borrow(), [CHAT]);
+        assert!(!fixture.current_run(RUN).unwrap().payload.chat_archived);
+        scanning.stop();
+        held.release();
+        scanning.deps.tasks.close();
+        scanning.deps.tasks.wait().await;
+        assert_eq!(*fixture.archive.calls.borrow(), [CHAT]);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn discards_a_pending_old_head_list_when_a_review_settles_during_the_read() {
     on_local_set(async {
         let fixture = Fixture::new();

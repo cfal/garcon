@@ -4,6 +4,7 @@ use std::future::Future;
 use std::rc::Rc;
 
 use garcon_base::domain_error::DomainError;
+use garcon_base::event_loop::microtask_hop;
 use garcon_base::log::{Logger, ScopedLogger, create_logger};
 use garcon_contract::auth::{
     AuthSessionResponse, AuthUser, parse_change_password_request, parse_change_username_request,
@@ -252,7 +253,10 @@ impl AuthService {
             self.changing.set(true);
         }
         let _changing = Changing(&self.changing);
-        let value = read.await?;
+        let value = read.await;
+        // Bun keeps the credential guard across even a synchronous rejection from the reader.
+        microtask_hop().await;
+        let value = value?;
         let (current_password, replacement) = match operation {
             CredentialOperation::Username => {
                 let input = parse_change_username_request(&value)?;
