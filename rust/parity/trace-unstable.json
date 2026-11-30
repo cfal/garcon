@@ -761,5 +761,26 @@
     "test": "ledger clear removes Shell history from search",
     "path": "$.broadcasts",
     "reason": "Eight of nine passing original samples emit 10 search-status frames on socket 1; one emits 16 as the seed turn's ingest queue drains between ledger commits. Six extra original samples and three native release samples have the same initial rebuilding resync payload (0/0 chats and no queued jobs or active chat); every native status payload occurs in the original."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/self-handoff.test.ts",
+    "test": "self handoff > allocates distinct names for a concurrent fork and handoff from different sources",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/2 vs 3). Run 1 vs 3, socket 1 index 43: chat-list-refresh-requested for chat 4 (chat-added) vs chat-title-updated for chat 3 (changed span [43,45) vs [43,45); 59/59 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/self-handoff.test.ts",
+    "test": "self handoff > allocates distinct names for a concurrent fork and handoff from different sources",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1 vs 2/3). Run 1 vs 2/3, socket 1 index 43: chat-title-updated for chat 3 vs chat-list-refresh-requested for chat 4 (chat-added) (changed span [43,45) vs [43,45); 59/59 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/self-handoff.test.ts",
+    "test": "self handoff > allocates distinct names for a concurrent fork and handoff from different sources",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/3 vs 2). Run 1 vs 2, socket 1 index 43: chat-title-updated for chat 3 vs chat-list-refresh-requested for chat 4 (chat-added) (changed span [43,45) vs [43,45); 59/59 total)."
   }
 ]
