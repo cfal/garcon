@@ -84,14 +84,6 @@
         "note": "Duplicate processing/activity publication: the two held stacks end on identical null/complete payloads; Bun's post-terminal empty drain repeats both. Pending the distinct-consecutive-value projection."
       },
       {
-        "suite": "integration-tests/tests/server/claude-codex-handoff.test.ts",
-        "test": "carries history once across Claude to Codex to Claude and drains the destination queue",
-        "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"agent-run-failed\\\"]\"]",
-        "expected": "(absent)",
-        "actual": "{\"1\":[{\"chatId\":\"{{chatId1}}\",\"error\":\"Producer binding has closed\",\"turnId\":\"{{uuid}}\",\"clientRequestId\":\"{{uuid}}\",\"type\":\"agent-run-failed\"}]}",
-        "note": "closed by 1696f653d/69394634b/20fb8e5bd, pending merge"
-      },
-      {
         "suite": "integration-tests/tests/server/pi-long-history.test.ts",
         "test": "reloads a long Pi active path and retains compaction edits while serving other requests",
         "path": "$.chatOrder.reload[\"1\"][\"{{requestOnSocket1-4}}\"]",
