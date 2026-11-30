@@ -32,6 +32,23 @@ const BULK_WRITE_BYTES: usize = 2 * 1024 * 1024;
 const BULK_DELETE_ROWS: usize = 2000;
 static LOGGER: LazyLock<ScopedLogger> = LazyLock::new(|| create_logger("ledger:staging"));
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StagingWriteContext<'a> {
+    chat_id: &'a str,
+    view_id: &'a TranscriptViewId,
+    first_ordinal: u64,
+    rows: usize,
+    payload_code_units: usize,
+}
+
+impl StagingWriteContext<'_> {
+    fn record_encoded_row(&mut self, payload_json: &str) {
+        self.payload_code_units += utf16::len(payload_json);
+        self.rows += 1;
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct StagingViews {
     active: RefCell<IndexMap<String, HashSet<String>>>,
@@ -164,16 +181,6 @@ impl StagingViews {
         drafts: &[LedgerRowDraft],
         generation: u64,
     ) -> LedgerResult<()> {
-        #[derive(Serialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Context<'a> {
-            chat_id: &'a str,
-            view_id: &'a TranscriptViewId,
-            first_ordinal: u64,
-            rows: usize,
-            payload_code_units: usize,
-        }
-
         let mut client_message_ids = HashSet::new();
         let mut index = 0;
         while index < drafts.len() {
@@ -182,7 +189,7 @@ impl StagingViews {
             }
             self.assert_generation(chat_id, generation)?;
             let first_ordinal = index as u64 + 1;
-            let context = Context {
+            let context = StagingWriteContext {
                 chat_id,
                 view_id,
                 first_ordinal,
@@ -202,8 +209,7 @@ impl StagingViews {
                         && context.payload_code_units < BULK_WRITE_BYTES
                     {
                         let encoded = encode_draft(&drafts[index], &mut client_message_ids)?;
-                        context.payload_code_units += utf16::len(&encoded.encoded.payload_json);
-                        context.rows += 1;
+                        context.record_encoded_row(&encoded.encoded.payload_json);
                         batch.push(encoded);
                         index += 1;
                     }
@@ -348,13 +354,40 @@ impl StagingViews {
 
 #[cfg(test)]
 mod tests {
+    use rusqlite::Connection;
+    use serde_json::json;
+
     use super::*;
     use crate::{
         contracts::{LedgerNoticeDetail, LedgerRowData, transcript_view_id},
         store::{InitializeViewInput, StageViewInput, TranscriptLedgerStoreOptions},
     };
-    use rusqlite::Connection;
-    use serde_json::json;
+
+    #[test]
+    fn staging_batch_diagnostics_count_each_encoded_row_and_its_utf16_units() {
+        let view_id = transcript_view_id("staging").unwrap();
+        let mut context = StagingWriteContext {
+            chat_id: "synthetic",
+            view_id: &view_id,
+            first_ordinal: 501,
+            rows: 0,
+            payload_code_units: 0,
+        };
+        let mut message_ids = HashSet::new();
+        let empty_draft = notice(String::new());
+        let unicode_draft = notice("\u{754c}\u{1f600}".into());
+        let empty = encode_draft(&empty_draft, &mut message_ids).unwrap();
+        let unicode = encode_draft(&unicode_draft, &mut message_ids).unwrap();
+        let overhead = empty.encoded.payload_json.len();
+
+        for row in [empty, unicode] {
+            context.record_encoded_row(&row.encoded.payload_json);
+        }
+        let report = garcon_js::json::to_value(&context).unwrap();
+        assert_eq!(report["firstOrdinal"], 501);
+        assert_eq!(report["rows"], 2);
+        assert_eq!(report["payloadCodeUnits"], 2 * overhead + 3);
+    }
 
     fn notice(message: String) -> LedgerRowDraft {
         LedgerRowDraft {

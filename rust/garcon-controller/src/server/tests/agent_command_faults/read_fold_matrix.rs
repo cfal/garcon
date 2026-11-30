@@ -16,6 +16,13 @@ const RUN: &str = "synthetic-fold-run";
 const CANCELLED: &str = "11111111-1111-4111-8111-111111111111";
 const RESOLVED: &str = "22222222-2222-4222-8222-222222222222";
 const EXPIRED: &str = "33333333-3333-4333-8333-333333333333";
+const PERMISSION_ROWS: [(usize, &str, &str); 5] = [
+    (7, "permission-request", CANCELLED),
+    (8, "permission-cancelled", CANCELLED),
+    (9, "permission-request", RESOLVED),
+    (10, "permission-resolved", RESOLVED),
+    (11, "permission-expired", EXPIRED),
+];
 const INPUT: &str = "foldmarker synthetic prompt";
 const ANSWER: &str = "foldmarker synthetic reply";
 const LATE: &str = "foldmarker late synthetic reply";
@@ -204,9 +211,51 @@ async fn assert_frame(f: &Fixture, browser: &mut Browser, ordinal: usize, kind: 
         assert_eq!(messages[0]["ordinal"], ordinal);
         assert_eq!(messages[0]["message"]["type"], kind, "{frame}");
     }
+    if let Some(&(_, kind, occurrence)) = PERMISSION_ROWS
+        .iter()
+        .find(|(index, _, _)| *index == ordinal)
+    {
+        assert_permission_message(&messages[0]["message"], kind, occurrence);
+    }
+    garcon_js::json::drop_value(frame);
 }
 
-async fn assert_search_matrix(f: &Fixture, browser: &mut Browser) {
+fn assert_permission_message(message: &Value, kind: &str, occurrence: &str) {
+    assert_eq!(message["type"], kind);
+    assert_eq!(message["permissionOccurrenceId"], occurrence);
+    assert!(message.get("incarnation").is_none());
+    assert!(message.get("requestId").is_none());
+}
+
+async fn assert_http_permission_matrix(f: &Fixture) {
+    let (status, _, body) = request_response_at(
+        &f.controller,
+        "GET",
+        &format!("/fixture/api/v1/chats/messages?chatId={CHAT}"),
+        "",
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let body: Value = garcon_js::json::from_str(&body).unwrap();
+    assert_eq!(body["transcriptViewId"], f.view.as_str());
+    let permissions = body["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| {
+            row["message"]["type"]
+                .as_str()
+                .is_some_and(|kind| kind.starts_with("permission-"))
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(permissions.len(), PERMISSION_ROWS.len(), "{body}");
+    for (row, (ordinal, kind, occurrence)) in permissions.into_iter().zip(PERMISSION_ROWS) {
+        assert_eq!(row["ordinal"], ordinal);
+        assert_permission_message(&row["message"], kind, occurrence);
+    }
+}
+
+pub(super) async fn enable_search_and_wait_for_the_index(f: &Fixture, browser: &mut Browser) {
     let (status, _, body) = request_response_at(
         &f.controller,
         "PUT",
@@ -221,10 +270,13 @@ async fn assert_search_matrix(f: &Fixture, browser: &mut Browser) {
         assert_ne!(status["phase"], "failed", "{frame}");
         assert_eq!(status["chats"]["failed"], 0, "{frame}");
         if status["phase"] == "ready" && status["chats"]["indexed"] == 1 {
-            break;
+            return;
         }
     }
+}
 
+async fn assert_search_matrix(f: &Fixture, browser: &mut Browser) {
+    enable_search_and_wait_for_the_index(f, browser).await;
     let (status, _, body) = f
         .http(
             "POST",
@@ -253,6 +305,49 @@ async fn assert_search_matrix(f: &Fixture, browser: &mut Browser) {
     assert_eq!(snippets, [(1, "user"), (2, "assistant"), (14, "assistant")]);
 }
 
+#[test]
+fn search_indexes_a_depth_limit_row_with_a_bounded_projection_on_a_small_stack() {
+    std::thread::Builder::new().stack_size(1024 * 1024).spawn(|| {
+        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(
+            LocalSet::new().run_until(async {
+                let f = Fixture::open(false).await;
+                timeout(WAIT, async {
+                    let mut browser = Browser::connect(&f.controller).await;
+                    browser.send(json!({"type":"ws-ping","clientRequestId":"search-attach","sentAt":0})).await;
+                    assert_eq!(browser.next_matching(&["ws-pong"]).await["clientRequestId"], "search-attach");
+
+                    let depth = garcon_js::json::MAX_JSON_DEPTH - 3;
+                    let wire = format!(
+                        r#"{{"type":"tool-result","timestamp":"{AT}","toolId":"synthetic-tool","content":{{"output":"shallowsentinel","deep":{}"depthsentinel"{}}}}}"#,
+                        r#"{"nested":"#.repeat(depth), "}".repeat(depth),
+                    );
+                    let message = parse_chat_message(&garcon_js::json::Opaque::parse(&wire).unwrap())
+                        .unwrap().unwrap();
+                    let lease = f.ledger.open_producer(CHAT, AGENT).unwrap();
+                    lease.sink().publish(AgentProducerEvent::Rows {
+                        rows: vec![AgentProducedRow { message, provider_meta: None }],
+                    }).unwrap();
+                    lease.close().unwrap();
+                    assert_frame(&f, &mut browser, 1, Some("tool-result")).await;
+
+                    enable_search_and_wait_for_the_index(&f, &mut browser).await;
+                    let (status, _, found) = f.http(
+                        "POST","search",json!({"query":"shallowsentinel","chatIds":[CHAT]}),
+                    ).await;
+                    assert_eq!(status, 200, "{found}");
+                    assert_eq!(found["results"][0]["snippets"][0]["ordinal"], 1);
+                    let (status, _, hidden) = f.http(
+                        "POST","search",json!({"query":"depthsentinel","chatIds":[CHAT]}),
+                    ).await;
+                    assert_eq!(status, 200, "{hidden}");
+                    assert_eq!(hidden["results"], json!([]));
+                }).await.unwrap();
+                f.close().await;
+            })
+        );
+    }).unwrap().join().unwrap();
+}
+
 #[tokio::test]
 async fn tlv5_l01_02_projects_every_row_kind_through_live_broadcast_preview_and_search() {
     LocalSet::new()
@@ -268,6 +363,7 @@ async fn tlv5_l01_02_projects_every_row_kind_through_live_broadcast_preview_and_
                     "read-fold-attach"
                 );
                 assert_live_matrix(&f, &mut browser).await;
+                assert_http_permission_matrix(&f).await;
                 assert_search_matrix(&f, &mut browser).await;
             })
             .await

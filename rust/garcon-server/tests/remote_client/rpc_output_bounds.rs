@@ -252,6 +252,68 @@ fn install_history(
     source
 }
 
+remote_fault_test! {
+async fn producer_and_history_envelopes_carry_a_depth_limit_transcript_row() {
+    use garcon_contract::tool_result_message::ToolResultMessage;
+    use garcon_interface::producer::AgentProducedRow;
+    use garcon_js::json::{MAX_JSON_DEPTH, Opaque};
+    use garcon_ledger::contracts::LedgerRowData;
+    use remote_faults::turns::{Turns, start_options};
+
+    in_both_directions_with_provider(
+        |scope, integration| {
+            (NativeProvider::install(scope.clone(), integration), install_history(scope, integration))
+        },
+        async |fixture, (native, source)| {
+            let depth = MAX_JSON_DEPTH - 2;
+            let input = format!(
+                "{}\"synthetic link leaf\"{}",
+                r#"{"nested":"#.repeat(depth), "}".repeat(depth),
+            );
+            let message = ChatMessage::ToolResult(ToolResultMessage::new(
+                "2026-01-01T00:00:00.000Z".into(), "synthetic-tool".into(),
+                Opaque::parse(&input).unwrap(), false, None,
+            ));
+            let check_leaf = |message: &ChatMessage| {
+                let ChatMessage::ToolResult(result) = message else { panic!("expected tool result"); };
+                let mut node = result.content.as_value();
+                for _ in 0..depth {
+                    node = &node["nested"];
+                }
+                assert_eq!(node, "synthetic link leaf");
+            };
+
+            let turns = Turns::new(fixture).await;
+            turns.start(start_options()).await.unwrap();
+            native.publish(0, AgentRuntimeEvent::Rows {
+                rows: vec![AgentProducedRow { message: message.clone(), provider_meta: None }],
+            });
+            native.end(0, turns.run_id());
+            turns.wait_for_ends(1).await;
+            let committed = turns.rows();
+            let row = committed.iter().find_map(|row| match row {
+                LedgerRowData::ProviderRow { message } => Some(message),
+                _ => None,
+            }).expect("the depth-limit publication committed");
+            check_leaf(row);
+            turns.drain_commits().await;
+
+            source.rows.replace(Some(vec![AgentImportedTranscriptRow { message, provider_meta: None }]));
+            let integration = fixture.integration().await;
+            let history = integration.native_history_import.as_ref().unwrap();
+            let mut pages = history.load(
+                AgentHistoryImportRequest { chat: chat(&fixture.project), signal: CancellationToken::new() },
+                None,
+            );
+            let result = pages.next().await.unwrap().unwrap();
+            let [row] = result.as_slice() else { panic!("expected one imported row"); };
+            check_leaf(&row.message);
+            assert!(pages.next().await.is_none());
+        }
+    ).await;
+}
+}
+
 // Mirrors server/remote/__tests__/resource-lifecycle.test.ts.
 remote_fault_test! {
 async fn cancelling_history_reaches_and_closes_the_worker_reader() {

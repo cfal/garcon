@@ -5,6 +5,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 
 use bytes::Bytes;
+use garcon_base::event_loop_stalls::ActivityTracker;
 use garcon_base::log::{Logger, ScopedLogger, create_logger};
 use garcon_contract::terminal::parse_terminal_stream_client_message;
 use garcon_contract::ws_events::{
@@ -34,6 +35,7 @@ pub(super) struct PrimaryHandler {
     unported_log: Option<PathBuf>,
     chat_services: Option<BrowserChatServices>,
     terminal_streams: Option<TerminalStreams>,
+    activities: Option<Rc<ActivityTracker>>,
     logger: ScopedLogger,
     chat_logger: Rc<dyn Logger>,
 }
@@ -50,6 +52,7 @@ impl PrimaryHandler {
             unported_log,
             chat_services: None,
             terminal_streams: None,
+            activities: None,
             logger: create_logger("ws:primary"),
             chat_logger: Rc::new(create_logger(CHAT_LOG_SCOPE)),
         }
@@ -62,6 +65,11 @@ impl PrimaryHandler {
 
     pub(super) fn with_terminal_streams(mut self, terminals: TerminalStreams) -> Self {
         self.terminal_streams = Some(terminals);
+        self
+    }
+
+    pub(super) fn with_activity_tracker(mut self, activities: Rc<ActivityTracker>) -> Self {
+        self.activities = Some(activities);
         self
     }
 
@@ -199,6 +207,29 @@ impl PrimaryHandler {
             }
         }
     }
+
+    async fn handle_raw(&self, peer: &Rc<PrimaryPeer>, raw: &Value) -> Option<Reply> {
+        if let Some(terminals) = &self.terminal_streams
+            && is_terminal_stream_client_message_type(&raw["type"])
+        {
+            terminals
+                .message(peer, parse_terminal_stream_client_message(raw))
+                .await;
+            return None;
+        }
+        self.reply_raw(raw, Some(peer)).await
+    }
+}
+
+fn activity_message_type(raw: &Value) -> &str {
+    raw["type"]
+        .as_str()
+        .filter(|name| {
+            matches!(name.as_bytes(), [first, rest @ ..] if first.is_ascii_lowercase()
+                && rest.len() < 64
+                && rest.iter().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || *byte == b'-'))
+        })
+        .unwrap_or("unknown")
 }
 
 #[async_trait::async_trait(?Send)]
@@ -206,15 +237,14 @@ impl PrimaryRequests for PrimaryHandler {
     async fn message(&self, peer: &Rc<PrimaryPeer>, bytes: Bytes) {
         let reply = match json::parse(&String::from_utf8_lossy(&bytes)) {
             Ok(raw) => {
-                if let Some(terminals) = &self.terminal_streams
-                    && is_terminal_stream_client_message_type(&raw["type"])
-                {
-                    terminals
-                        .message(peer, parse_terminal_stream_client_message(&raw))
-                        .await;
-                    return;
+                let handle = self.handle_raw(peer, &raw);
+                if let Some(activities) = &self.activities {
+                    activities
+                        .with_activity(&format!("ws {}", activity_message_type(&raw)), handle)
+                        .await
+                } else {
+                    handle.await
                 }
-                self.reply_raw(&raw, Some(peer)).await
             }
             Err(_) => Some(Reply::fault("Malformed JSON")),
         };
@@ -410,6 +440,18 @@ mod tests {
     use crate::ws::{ChatSessionState, ChatSubscriptions};
     use garcon_js::ManualClock;
     use serde_json::json;
+
+    #[test]
+    fn stall_labels_only_include_protocol_shaped_message_types() {
+        assert_eq!(
+            activity_message_type(&json!({"type": "ws-ping"})),
+            "ws-ping"
+        );
+        for name in ["", "secret/path", "  path", "UPPERCASE", &"a".repeat(65)] {
+            assert_eq!(activity_message_type(&json!({"type": name})), "unknown");
+        }
+        assert_eq!(activity_message_type(&json!([])), "unknown");
+    }
 
     #[test]
     fn uses_bounded_replay_pages_without_the_temporary_slow_replay_watchdog() {

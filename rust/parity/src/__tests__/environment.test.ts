@@ -19,13 +19,29 @@ afterEach(async () => {
   await Promise.all(started.splice(0).map((server) => server.stop()));
 });
 
+async function fixtureModelEndpoint(server: StartedServer): Promise<{ baseUrl: string; apiKey: string }> {
+  const stored = JSON.parse(await readFile(join(server.dirs.configDir, 'api-providers.json'), 'utf8')) as {
+    apiProviders: [{ endpoints: [{ baseUrl: string; apiKey: string }] }];
+  };
+  return stored.apiProviders[0].endpoints[0];
+}
+
+function requestModel(baseUrl: string): Promise<Response> {
+  return fetch(`${baseUrl}/chat/completions`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      model: 'synthetic', stream: true,
+      messages: [{ role: 'user', content: 'Synthetic prompt' }],
+    }),
+    signal: AbortSignal.timeout(1_000),
+  });
+}
+
 describe('startServer', () => {
   test('observes a request to the credential-free model fixture without releasing its response', async () => {
     const server = await start({ account: 'none', modelFixture: 'openai-sse' });
-    const stored = JSON.parse(await readFile(join(server.dirs.configDir, 'api-providers.json'), 'utf8')) as {
-      apiProviders: [{ endpoints: [{ baseUrl: string; apiKey: string }] }];
-    };
-    const endpoint = stored.apiProviders[0].endpoints[0];
+    const endpoint = await fixtureModelEndpoint(server);
     expect(endpoint.apiKey).toBe('');
     expect(new URL(endpoint.baseUrl).hostname).toBe('127.0.0.1');
     if (!server.waitForModelRequest || !server.releaseModelResponse) throw new Error('Missing held model turn');
@@ -34,15 +50,7 @@ describe('startServer', () => {
     const observed = server.waitForModelRequest().then(() => { requested = true; });
     await new Promise<void>((resolve) => setImmediate(resolve));
     expect(requested).toBeFalse();
-    const response = fetch(`${endpoint.baseUrl}/chat/completions`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model: 'synthetic', stream: true,
-        messages: [{ role: 'user', content: 'Synthetic prompt' }],
-      }),
-      signal: AbortSignal.timeout(1_000),
-    }).then((reply) => {
+    const response = requestModel(endpoint.baseUrl).then((reply) => {
       responded = true;
       return reply;
     });
@@ -52,6 +60,30 @@ describe('startServer', () => {
     const reply = await response;
     expect(reply.status).toBe(200);
     expect(await reply.text()).toContain('Synthetic assistant reply');
+  });
+
+  test('keeps the next model response held after a restart', async () => {
+    const server = await start({ account: 'none', modelFixture: 'openai-sse-ledger' });
+    const { baseUrl } = await fixtureModelEndpoint(server);
+    if (!server.releaseModelResponse) throw new Error('Missing initial held model turn');
+    const first = requestModel(baseUrl);
+    server.releaseModelResponse();
+    expect(await (await first).text()).toContain('Synthetic assistant reply');
+
+    const restarted = await server.restart();
+    started.push(restarted);
+    if (!restarted.waitForModelRequest || !restarted.releaseModelResponse) {
+      throw new Error('Missing successor held model turn');
+    }
+    let received = false;
+    const successor = requestModel(baseUrl).then((reply) => {
+      received = true;
+      return reply;
+    });
+    await restarted.waitForModelRequest();
+    expect(received).toBeFalse();
+    restarted.releaseModelResponse();
+    expect(await (await successor).text()).toContain('Successor reply');
   });
 
   test('seeds the same Git objects, with fake gh only in the GH fixture', async () => {

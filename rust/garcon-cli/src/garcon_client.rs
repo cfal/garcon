@@ -667,16 +667,16 @@ impl GarconClient {
                 Some(REQUEST_TIMEOUT),
             )
             .await?;
-        Ok(
-            parse_chat_history_response(request, &value).map_err(|error| {
-                CliError::new(
-                    phase,
-                    "server returned an invalid transcript page",
-                    CliExitCode::ConnectionFailure,
-                )
-                .with_cause(error)
-            })?,
-        )
+        let history = parse_chat_history_response(request, &value);
+        json::drop_value(value);
+        Ok(history.map_err(|error| {
+            CliError::new(
+                phase,
+                "server returned an invalid transcript page",
+                CliExitCode::ConnectionFailure,
+            )
+            .with_cause(error)
+        })?)
     }
 
     pub async fn get_transcript_export(
@@ -1469,7 +1469,7 @@ impl GarconClient {
             () = &mut expired => return Err(unreadable().into()),
             text = text_body(response) => text.map_err(|error| GarconTransportError(unreadable().0.with_cause(error)))?,
         };
-        let value: Value = json::from_str(&text).unwrap_or(Value::Null);
+        let value: Value = json::from_str_in_transcript_envelope(&text).unwrap_or(Value::Null);
         if !(200..300).contains(&status) {
             let error_code = value.get("errorCode").and_then(Value::as_str);
             let response_error = value.get("error").and_then(Value::as_str);
