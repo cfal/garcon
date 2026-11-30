@@ -14,6 +14,20 @@
     "reason": "The two original recordings produced 14 versus 17 transcript-search-status broadcasts on socket 1 after startup projection, during the pending-handoff recovery."
   },
   {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/repeated-agent-handoff.test.ts",
+    "test": "repeated agent handoff lifecycle > [TLV5-HANDOFF.05-SERVER-01] recovers one pending handoff while another chat remains fenced",
+    "path": "$.broadcasts",
+    "reason": "The two original recordings produced 14 versus 16 transcript-search-status broadcasts on socket 1 during the pending-handoff recovery."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/repeated-agent-handoff.test.ts",
+    "test": "repeated agent handoff lifecycle > [TLV5-HANDOFF.05-SERVER-01] recovers one pending handoff while another chat remains fenced",
+    "path": "$.broadcasts",
+    "reason": "The two original recordings produced 16 versus 14 transcript-search-status broadcasts on socket 1 during the pending-handoff recovery."
+  },
+  {
     "lane": "local",
     "suite": "integration-tests/tests/server/native-transcript-reload.test.ts",
     "test": "native transcript reload > [TLV5-L08.04-SERVER-01] [TLV5-L09.05-SERVER-01] keeps drift transient until explicit native Reload",

@@ -248,6 +248,21 @@ test('keeps the CLI grant mutation but omits one bulk-ready snapshot with that g
   expect(excluded.startupExecutorBulkReady).toBe(1);
 });
 
+test('an executor mutation without a socket does not close the first socket startup window', () => {
+  const mutation: TraceRecord = {
+    test: 'startup', order: 0, stream: 'http', value: {
+      request: { method: 'PATCH', path: '/api/v1/executors/{{uuid}}' }, status: 200,
+      requestBody: { kind: 'json', value: { allowControllerCli: true } },
+    },
+  };
+  const ready = executorChange(1, 1, 'controller-connects', 'Integration worker', true);
+  const excluded: ExcludedFrames = { startupSearchStatus: 0 };
+  expect(groupTrace([mutation, ready, { ...ready, order: 2 }], true, excluded, 'controller-dials')).toEqual({
+    startup: { broadcasts: { [bulkReady]: { 1: [ready.value] } }, broadcastOrder: {} },
+  });
+  expect(excluded.startupExecutorBulkReady).toBe(1);
+});
+
 test.each(['local', 'worker-dials'] as const)('projects only index-zero metadata repair refreshes after restart on %s', lane => {
   const group = RESTART_METADATA_REFRESH.group;
   const refresh = (order: number, socket: number, afterControllerRestart?: true, reason = 'metadata-repaired'): TraceRecord => ({
