@@ -195,6 +195,70 @@ async fn queues_a_dispatch_failure_behind_a_notice_that_has_not_dispatched_yet()
 }
 
 #[tokio::test]
+async fn queued_launch_refusal_enqueues_the_committed_failure_before_drain_cleanup() {
+    LocalSet::new()
+        .run_until(async {
+            let workspace = tempfile::tempdir().unwrap();
+            let fixture = Fixture::build(
+                workspace.path(),
+                |_, _| FixturePorts {
+                    reject_queue_launch: true,
+                    ..Default::default()
+                },
+                |coordinator, _| Rc::new(CoordinatorReservations(coordinator.clone())),
+            )
+            .await;
+            fixture.initialize_empty_view();
+            let _producer = fixture.ledger.open_producer(CHAT, "shell").unwrap();
+            let _terminal_commit = fixture.coordinator.subscribe_run_ended_committed(fixture.ledger.as_ref());
+            let (entered, dispatched) = oneshot::channel();
+            let (release, held) = oneshot::channel::<()>();
+            let gate = RefCell::new(Some((entered, held)));
+            let _hold_terminal_enqueue = fixture.agents.subscribe_transcript_commits(Rc::new(move |event| {
+                if matches!(event.as_ref(), TranscriptCommitEvent::RunEnded { .. }) {
+                    let (entered, held) = gate.take().unwrap();
+                    entered.send(()).unwrap();
+                    ListenerWork::Pending(async move {
+                        held.await?;
+                        Ok(())
+                    }.boxed_local())
+                } else {
+                    ListenerWork::Synchronous(Ok(()))
+                }
+            }));
+            fixture.coordinator.create_chat_queue_entry(CHAT, "Synthetic queued input".into(), None).await.unwrap();
+            fixture.wiring.wait_for_idle().await.unwrap();
+            fixture.events.borrow_mut().clear();
+
+            let mut drain = Box::pin(fixture.coordinator.trigger_drain(CHAT));
+            timeout(WAIT, async {
+                tokio::select! {
+                    biased;
+                    result = &mut drain => panic!("drain released before terminal enqueue: {result:?}"),
+                    result = dispatched => result.unwrap(),
+                }
+            }).await.unwrap();
+            fixture.wiring.wait_for_idle().await.unwrap();
+            assert!(!fixture.events.borrow().iter().any(|event| matches!(event, ServerWsMessage::ChatProcessingUpdated(_))));
+            assert!(matches!(fixture.events.borrow().last(), Some(ServerWsMessage::ChatActivityUpdated(activity))
+                if activity.activity_status == Some(garcon_contract::chat_activity::ChatActivityStatus::Working)));
+
+            release.send(()).unwrap();
+            timeout(WAIT, drain).await.unwrap().unwrap();
+            fixture.ledger.drain_commit_notifications().await;
+            fixture.wiring.wait_for_idle().await.unwrap();
+            let order = fixture.events.borrow().iter().filter_map(|event| match event {
+                ServerWsMessage::ChatMessages(_) => Some("rows"),
+                ServerWsMessage::ChatProcessingUpdated(update) if update.phase.is_none() => Some("idle"),
+                ServerWsMessage::AgentRunFailed(_) => Some("failed"),
+                _ => None,
+            }).collect::<Vec<_>>();
+            assert_eq!(order, ["rows", "rows", "idle", "failed", "idle"]);
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn queues_a_settlement_failure_behind_a_notice_that_has_not_dispatched_yet() {
     LocalSet::new()
         .run_until(async {
@@ -618,6 +682,98 @@ async fn terminal_processing_includes_a_control_turn_waiting_for_retirement() {
                 ]
             );
 
+            fixture
+                .coordinator
+                .release_direct_turn(&successor)
+                .await
+                .unwrap();
+            fixture.wiring.wait_for_idle().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn terminal_projects_idle_before_a_successor_arrives_from_io() {
+    use std::{io::Write, pin::pin};
+    use tokio::{io::AsyncReadExt, net::TcpListener};
+
+    LocalSet::new()
+        .run_until(async {
+            let workspace = tempfile::tempdir().unwrap();
+            let fixture = Fixture::open_with_coordinator_reservations(workspace.path()).await;
+            let identity = TurnIdentity {
+                turn_id: Some(TURN.into()),
+                client_request_id: None,
+            };
+            fixture
+                .coordinator
+                .reserve_direct_turn(CHAT, &identity)
+                .unwrap();
+            fixture.wiring.wait_for_idle().await.unwrap();
+            fixture.events.borrow_mut().clear();
+
+            let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+            let peer =
+                RefCell::new(std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap());
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let (armed, waiting) = oneshot::channel();
+            let successor = tokio::task::spawn_local({
+                let coordinator = fixture.coordinator.clone();
+                async move {
+                    let mut byte = [0];
+                    let mut read = pin!(socket.read_exact(&mut byte));
+                    assert!(futures::poll!(&mut read).is_pending());
+                    armed.send(()).unwrap();
+                    read.await.unwrap();
+                    coordinator
+                        .reserve_direct_turn(
+                            CHAT,
+                            &TurnIdentity {
+                                turn_id: Some("later-io-turn".into()),
+                                client_request_id: None,
+                            },
+                        )
+                        .unwrap()
+                }
+            });
+            waiting.await.unwrap();
+            let _retired = fixture.coordinator.on_turn_settled(move |_, turn| {
+                if turn.turn_id.as_deref() == Some(TURN) {
+                    peer.borrow_mut().write_all(b"x")?;
+                }
+                Ok(())
+            });
+            let turn = TurnEventMetadata {
+                turn_id: identity.turn_id,
+                ..Default::default()
+            };
+            let ListenerWork::Pending(terminal) = fixture.wiring.agent_terminal(
+                fixture.coordinator.clone(),
+                CHAT,
+                Some(&turn),
+                Terminal::Finished(0, AgentRunCompletionOutcome::Finished),
+                fixture.clock.clone(),
+            ) else {
+                panic!("terminal settlement must be queued")
+            };
+            timeout(WAIT, terminal).await.unwrap().unwrap();
+            let successor = timeout(WAIT, successor).await.unwrap().unwrap();
+            fixture.wiring.wait_for_idle().await.unwrap();
+
+            let order: Vec<_> = fixture
+                .events
+                .borrow()
+                .iter()
+                .filter_map(|event| match event {
+                    ServerWsMessage::ChatProcessingUpdated(event) if event.phase.is_none() => {
+                        Some("idle")
+                    }
+                    ServerWsMessage::ChatProcessingUpdated(_) => Some("running"),
+                    ServerWsMessage::AgentRunFinished(_) => Some("finished"),
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(order, ["idle", "finished", "running"]);
             fixture
                 .coordinator
                 .release_direct_turn(&successor)

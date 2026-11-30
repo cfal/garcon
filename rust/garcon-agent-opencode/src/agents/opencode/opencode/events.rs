@@ -573,18 +573,19 @@ impl OpenCodeRuntime {
         self: Rc<Self>,
         input: ConfirmEventDeliveryInput,
     ) -> LocalBoxFuture<'static, ExecutorResult<()>> {
+        let marker = format!("garcon-event-stream-readiness-{}", (self.new_id)());
+        // Registers before the stream consumes another buffered event.
+        let mut delivery = (input.wait_for_event)(
+            Rc::new({
+                let marker = marker.clone();
+                move |event| {
+                    event.kind == "tui.toast.show"
+                        && event.property("message").as_str() == Some(marker.as_str())
+                }
+            }),
+            Some(input.signal.clone()),
+        );
         async move {
-            let marker = format!("garcon-event-stream-readiness-{}", (self.new_id)());
-            let mut delivery = (input.wait_for_event)(
-                Rc::new({
-                    let marker = marker.clone();
-                    move |event| {
-                        event.kind == "tui.toast.show"
-                            && event.property("message").as_str() == Some(marker.as_str())
-                    }
-                }),
-                Some(input.signal.clone()),
-            );
             let scope = OpenCodeRequestScope {
                 directory: input.directory,
             };

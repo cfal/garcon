@@ -60,6 +60,7 @@ impl SelfHandoffCommands {
     pub async fn submit(
         self: &Rc<Self>,
         input: SelfHandoffRunCommandRequest,
+        raw_command: Option<String>,
     ) -> ExecutionOperationResult<ForkRunCommandResponse> {
         assert_content(&input.command, input.images.as_deref())?;
         if input.source_chat_id == input.chat_id {
@@ -75,7 +76,7 @@ impl SelfHandoffCommands {
         self.session
             .support
             .with_chat_mutation_locks(&keys, move |deadline| async move {
-                this.submit_locked(input, deadline).await
+                this.submit_locked(input, raw_command, deadline).await
             })
             .await
     }
@@ -83,6 +84,7 @@ impl SelfHandoffCommands {
     async fn submit_locked(
         &self,
         input: SelfHandoffRunCommandRequest,
+        raw_command: Option<String>,
         deadline: f64,
     ) -> ExecutionOperationResult<ForkRunCommandResponse> {
         let session = &self.session;
@@ -179,6 +181,7 @@ impl SelfHandoffCommands {
                     client_message_id: client_message.into(),
                     options: RunAgentTurnOptions {
                         images: input.images,
+                        raw_command,
                         command_type: Some(TurnCommandType::ForkRun),
                         ..Default::default()
                     },

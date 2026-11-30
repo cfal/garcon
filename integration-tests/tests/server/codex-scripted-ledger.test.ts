@@ -5,7 +5,7 @@ import { fileURLToPath } from 'node:url';
 import type { CommandAcceptedResponse, CompactCommandRequest } from '../../../common/chat-command-contracts.js';
 import type { PreamblesMutationResponse, PreamblesSnapshot } from '../../../common/preambles.js';
 import {
-  type CodexLedgerObservation, type CodexStoredRow, codexLedgerPath, codexRowValue as value, readCodexLedger,
+  type CodexLedgerObservation, type CodexStoredRow, codexLedgerPath, codexRowValue as value, readCodexLedger, readCodexLedgerViewId,
 } from '../../support/codex-ledger-probe.js';
 import { withTimeout } from '../../support/deferred.js';
 import { codexAssistantMessage, codexExecCommandCall } from '../../support/fake-codex-model.js';
@@ -66,13 +66,14 @@ function probe(environment: ScriptedCodexTestEnvironment) {
   };
 }
 
-function assertCommittedInput(rows: CodexStoredRow[], id: string, content: string, steer: boolean): void {
+function assertCommittedInput(rows: CodexStoredRow[], id: string, content: string, steer: boolean): CodexStoredRow {
   const matches = rows.filter(row => row.clientMessageId === id);
   expect(matches).toHaveLength(1);
   expect(matches[0]!.kind).toBe('user-input');
   expect(value(matches[0]!)).toMatchObject({
     clientMessageId: id, message: { type: 'user-message', content }, steer,
   });
+  return matches[0]!;
 }
 
 test('[TLV5-L04.01-CODEX-SCRIPTED-01] [TLV5-L05.01-CODEX-SCRIPTED-01] [TLV5-L06.02-CODEX-SCRIPTED-01] commits Codex input before dispatch and orders session, tool, reply, and terminal rows', async () => {
@@ -348,9 +349,24 @@ test('[TLV5-L04.02-CODEX-SCRIPTED-01] commits exact steer input before deliverin
           afterIndex: cursor, timeoutMs: LIVE_TURN_TIMEOUT_MS,
         })).type);
         const final = readCodexLedger(path);
-        assertCommittedInput(final, request.clientMessageId, STEER_INPUT, true);
+        const input = assertCommittedInput(final, request.clientMessageId, STEER_INPUT, true);
         expect(final.filter(row => row.kind === 'run-ended')).toHaveLength(1);
-        expect(final.filter(row => row.kind === 'provider-row').map(row => value(row).content)).toContain(STEER_REPLY);
+        const responses = final.filter(row => row.ordinal > input.ordinal && row.kind === 'provider-row'
+          && value(row).type === 'assistant-message');
+        expect(responses).toHaveLength(1);
+        const page = await fixture.client.getMessages(chatId);
+        const address = { chatId, transcriptViewId: readCodexLedgerViewId(path), ordinal: responses[0]!.ordinal };
+        expect(page.chatId).toBe(address.chatId);
+        expect(page.transcriptViewId).toBe(address.transcriptViewId);
+        const served = page.messages.filter(row => row.ordinal === address.ordinal);
+        expect(served).toMatchObject([{ message: { type: 'assistant-message', content: STEER_REPLY } }]);
+        expect(value(responses[0]!)).toMatchObject({ type: 'assistant-message', content: STEER_REPLY });
+        expect(fixture.client.eventsSince(cursor).flatMap(event =>
+          event.type === 'chat-messages' && event.chatId === address.chatId
+            ? event.messages.filter(row => row.ordinal > input.ordinal && row.message.type === 'assistant-message')
+              .map(row => ({ chatId: event.chatId, transcriptViewId: event.transcriptViewId, ...row }))
+            : [],
+        )).toEqual([{ ...address, message: served[0]!.message }]);
         environment.model.assertSettled();
       } finally {
         firstHeld.release();
