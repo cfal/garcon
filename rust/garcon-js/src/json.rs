@@ -36,11 +36,11 @@ use crate::js::{Number as JsNumber, array_index, sort_object_keys};
 /// recursive `Value` destruction on the smallest production thread stacks.
 pub const MAX_JSON_DEPTH: usize = 3_072;
 
-/// A stored row starts with one payload object. A producer frame wraps its
-/// message or metadata in five containers: frame, notification, event, rows,
-/// and row. This is also the depth of a transcript page in a forwarded CLI
-/// RPC result (frame, dispatch reply, page, messages, and entry).
-pub const TRANSCRIPT_ENVELOPE_DEPTH_MARGIN: usize = 5 - 1;
+/// The deepest envelope is a reverse-CLI snapshot result: frame, dispatch
+/// reply, snapshot, transcript page, messages, and entry. The row already
+/// counts its own payload object.
+const REVERSE_CLI_SNAPSHOT_OUTER_CONTAINERS: usize = 6;
+pub const TRANSCRIPT_ENVELOPE_DEPTH_MARGIN: usize = REVERSE_CLI_SNAPSHOT_OUTER_CONTAINERS - 1;
 pub const MAX_TRANSCRIPT_ENVELOPE_DEPTH: usize = MAX_JSON_DEPTH + TRANSCRIPT_ENVELOPE_DEPTH_MARGIN;
 
 const SERDE_DEFAULT_DEPTH: usize = 128;
@@ -807,6 +807,66 @@ mod tests {
                     let outside = deep_document(MAX_TRANSCRIPT_ENVELOPE_DEPTH + 1, open, close);
                     assert!(parse_transcript_envelope(&outside).is_err());
                 }
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    #[test]
+    fn transcript_row_envelope_inventory_fits_the_budget_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(1024 * 1024)
+            .spawn(|| {
+                let content = deep_document(MAX_JSON_DEPTH - 2, "[", "]");
+                let message = format!(
+                    r#"{{"type":"tool-result","timestamp":"2026-01-01T00:00:00.000Z","toolId":"synthetic-tool","content":{content},"isError":false}}"#
+                );
+                let stored = format!(r#"{{"providerMeta":null,"value":{message}}}"#);
+                assert_eq!(nesting_depth(stored.as_bytes(), MAX_JSON_DEPTH).unwrap(), MAX_JSON_DEPTH);
+                drop(from_str::<Opaque>(&stored).unwrap());
+
+                // Only fields on the row's ancestry affect the depth. Export,
+                // handoff artifacts and search return text projections, not rows.
+                let entry = format!(r#"{{"ordinal":1,"message":{message}}}"#);
+                let page = format!(r#"{{"messages":[{entry}]}}"#);
+                let snapshot = format!(r#"{{"transcript":{page}}}"#);
+                let cli_result = |body: &str| {
+                    format!(r#"{{"type":"result","id":"synthetic","value":{{"status":200,"body":{body}}}}}"#)
+                };
+                let document = r#"{"document":"synthetic render of the stored row"}"#;
+                let search = r#"{"results":[{"snippets":[{"ordinal":1,"text":"synthetic indexed match"}]}]}"#;
+                let envelopes = [
+                    ("HTTP messages", page.clone()),
+                    ("HTTP combined messages", page.clone()),
+                    ("HTTP snapshot", snapshot.clone()),
+                    ("WebSocket live batch", format!(r#"{{"type":"chat-messages","messages":[{entry}]}}"#)),
+                    ("WebSocket replay batch", format!(r#"{{"type":"chat-subscribed","messages":[{entry}]}}"#)),
+                    ("WebSocket reload reply", format!(r#"{{"type":"chat-reloaded","messages":[{entry}]}}"#)),
+                    ("producer notification", format!(r#"{{"type":"producer","notification":{{"event":{{"type":"rows","rows":[{{"message":{message}}}]}}}}}}"#)),
+                    ("history.next result", format!(r#"{{"type":"result","value":{{"done":false,"rows":[{{"message":{message}}}]}}}}"#)),
+                    ("reverse CLI messages result", cli_result(&page)),
+                    ("reverse CLI snapshot result", cli_result(&snapshot)),
+                    ("HTTP search", search.to_owned()),
+                    ("reverse CLI search result", cli_result(search)),
+                    ("share message line", message.clone()),
+                    ("legacy share document", format!(r#"{{"messages":[{message}]}}"#)),
+                    ("HTTP public share page", format!(r#"{{"snapshot":{{"messages":[{message}]}}}}"#)),
+                    ("HTTP export", document.to_owned()),
+                    ("reverse CLI export result", cli_result(document)),
+                    ("reverse CLI handoff artifact result", cli_result(document)),
+                ];
+                let mut deepest = ("stored row", MAX_JSON_DEPTH);
+                for (name, wire) in envelopes {
+                    let depth = nesting_depth(wire.as_bytes(), usize::MAX).unwrap();
+                    if depth > deepest.1 {
+                        deepest = (name, depth);
+                    }
+                    let decoded: Opaque = from_str_in_transcript_envelope(&wire)
+                        .unwrap_or_else(|error| panic!("{name}: depth {depth}: {error}"));
+                    assert_eq!(to_string(&decoded).unwrap(), wire, "{name}");
+                }
+                assert_eq!(deepest, ("reverse CLI snapshot result", MAX_TRANSCRIPT_ENVELOPE_DEPTH));
             })
             .unwrap()
             .join()
