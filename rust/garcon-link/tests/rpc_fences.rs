@@ -27,6 +27,7 @@ use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::{LocalSet, yield_now};
 use tokio::time::{Instant, timeout};
+use tokio_util::sync::CancellationToken;
 
 /// An in-memory socket: it records every frame and hands each one to the joined session,
 /// unless the test holds the frames to answer them itself.
@@ -1445,8 +1446,11 @@ async fn an_acknowledgement_releases_only_a_retained_reply_of_the_acknowledging_
 async fn a_terminal_failure_is_retryable_on_the_wire_from_status_500() {
     LocalSet::new()
         .run_until(async {
+            // Retryable starts at 500 exactly.
             for (code, status, retryable) in [
+                (TerminalErrorCode::TERMINAL_UNAVAILABLE, 500, true),
                 (TerminalErrorCode::TERMINAL_UNAVAILABLE, 503, true),
+                (TerminalErrorCode::TERMINAL_NOT_FOUND, 499, false),
                 (TerminalErrorCode::TERMINAL_NOT_FOUND, 404, false),
             ] {
                 let (caller, handler) = joined(
@@ -1762,6 +1766,75 @@ async fn disposing_the_journal_forgets_every_reply_and_receipt() {
                     states(&later, &[("after", executor.as_str(), 2)]),
                     [("after".to_owned(), "unknown".to_owned())]
                 );
+            }
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reply_already_waiting_does_not_win_over_an_earlier_cancellation() {
+    const CANCELLED: &str = "The request was cancelled after it was sent to the executor.";
+    LocalSet::new()
+        .run_until(async {
+            for retained in [false, true] {
+                let (caller, _handler) = joined(
+                    RpcLane::Primary,
+                    ExecutorRpcContinuity::default(),
+                    ExecutorRpcContinuity::default(),
+                    SessionTransportOptions::default(),
+                );
+                let signal = CancellationToken::new();
+                let (late_sent, mut late_received) = mpsc::unbounded_channel();
+                let on_late_result = retained.then(|| {
+                    Rc::new(
+                        move |value: Option<Opaque>| -> futures::future::LocalBoxFuture<
+                            'static,
+                            Result<(), SessionError>,
+                        > {
+                            late_sent.send(value).unwrap();
+                            Box::pin(async { Ok(()) })
+                        },
+                    ) as garcon_link::rpc::LateResultHandler
+                });
+                let pending = call(
+                    &caller.rpc,
+                    "executor.describe",
+                    Value::Null,
+                    RpcCallOptions {
+                        timeout: RpcTimeout::None,
+                        signal: Some(signal.clone()),
+                        on_late_result,
+                        ..RpcCallOptions::default()
+                    },
+                );
+                tokio::pin!(pending);
+                let id = caller.latest_id();
+
+                // The reply was read from the socket before the caller cancels, and it is handled
+                // before the call's cancellation watcher gets a turn, as a reader that was
+                // woken first would handle it.
+                signal.cancel();
+                caller
+                    .connection
+                    .receive(json!({"type":"result","id":id,"value":"late"}).to_string());
+                settled().await;
+
+                assert_outcome(
+                    within(&mut pending).await,
+                    AgentDeliveryOutcome::Unknown,
+                    CANCELLED,
+                );
+                assert_frame(&caller.frames()[1], json!({"type":"cancel","id":id}));
+                if retained {
+                    let late = within(late_received.recv()).await.unwrap().unwrap();
+                    assert_eq!(
+                        late.as_value(),
+                        "late",
+                        "the reply is a retained late result"
+                    );
+                } else {
+                    assert!(late_received.try_recv().is_err());
+                }
             }
         })
         .await;

@@ -11,7 +11,7 @@ use async_trait::async_trait;
 use garcon_base::{
     domain_error::as_domain_error,
     errors::{ErrorInput, error_message},
-    event_loop::EventLoopSteps,
+    event_loop::{EventLoopSteps, microtask_hop},
     executor_disconnect::as_agent_call_error,
     log::{Logger, create_logger},
     tracked_tasks::TrackedTasks,
@@ -180,9 +180,9 @@ impl PullRequestReviewScanner {
             Err(error) => return warn("Pull request review scan stopped.", error.as_ref()),
         };
         let now = self.deps.clock.now_ms();
-        let mut state = self.state.borrow_mut();
-        repositories.sort_by_key(|repository| !state.forced.contains(&repository.id));
+        repositories.sort_by_key(|repository| !self.state.borrow().forced.contains(&repository.id));
         for repository in repositories {
+            let mut state = self.state.borrow_mut();
             if state.scanning.len() >= MAX_CONCURRENT_SCANS {
                 break;
             }
@@ -202,11 +202,13 @@ impl PullRequestReviewScanner {
             state
                 .last_attempt
                 .insert(repository.id.clone(), self.deps.clock.now_ms());
+            drop(state);
             let scanner = self.clone();
-            self.deps.tasks.spawn_local(async move {
+            self.deps.tasks.spawn_started(async move {
                 if let Err(error) = scanner.scan(&repository).await {
                     warn("Pull request review scan stopped.", error.as_ref());
                 }
+                microtask_hop().await;
                 scanner.state.borrow_mut().scanning.remove(&repository.id);
                 scanner.scan_due();
             });
@@ -444,14 +446,17 @@ impl PullRequestReviewScanner {
         if !state.maintaining.insert(id.to_owned()) {
             return;
         }
+        drop(state);
         let (scanner, id) = (self.clone(), id.to_owned());
-        self.deps.tasks.spawn_local(async move {
+        self.deps.tasks.spawn_started(async move {
             while scanner.running() {
                 let before = scanner.state.borrow_mut().maintenance_requested.remove(&id);
                 let Some(before) = before else {
                     break;
                 };
-                if let Err(error) = scanner.maintain_closed(&id, &before).await {
+                let result = scanner.maintain_closed(&id, &before).await;
+                microtask_hop().await;
+                if let Err(error) = result {
                     warn("Review history maintenance failed.", error.as_ref());
                     break;
                 }
@@ -532,7 +537,9 @@ impl PullRequestReviewScanner {
         if !store.is_run_pending_archival(run, chat)? {
             return Ok(());
         }
-        self.deps.archive.archive_chat(chat).await?;
+        let archived = self.deps.archive.archive_chat(chat).await;
+        microtask_hop().await;
+        archived?;
         if !self.running() || !store.available() {
             return Ok(());
         }

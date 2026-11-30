@@ -244,7 +244,20 @@ function differing(samples: (Json | undefined)[], path = '$'): Difference | null
 
 function withoutGroups(sample: Json | undefined, groups: ReadonlySet<string>): Json | undefined {
   if (!isObject(sample) || !isObject(sample.broadcasts) || !groups.size) return sample;
-  const projected = { ...sample, broadcasts: Object.fromEntries(Object.entries(sample.broadcasts).filter(([key]) => !groups.has(key))) };
+  const projected: Record<string, Json> = {
+    ...sample, broadcasts: Object.fromEntries(Object.entries(sample.broadcasts).filter(([key]) => !groups.has(key))),
+  };
+  if (isObject(sample.receiveOrder)) {
+    projected.receiveOrder = Object.fromEntries(Object.entries(sample.receiveOrder).flatMap<[string, Json]>(([socket, events]) => {
+      if (!Array.isArray(events)) return [[socket, events]];
+      const retained = events.filter(event => {
+        if (!Array.isArray(event)) return true;
+        const [chat, type] = event;
+        return (chat !== null && typeof chat !== 'string') || typeof type !== 'string' || !groups.has(traceGroup(chat, type));
+      });
+      return retained.length ? [[socket, retained]] : [];
+    }));
+  }
   if (!isObject(sample.broadcastOrder)) return projected;
   const broadcastOrder = Object.fromEntries(Object.entries(sample.broadcastOrder).flatMap<[string, Json]>(([socket, chats]) => {
     if (!isObject(chats)) return [[socket, chats]];

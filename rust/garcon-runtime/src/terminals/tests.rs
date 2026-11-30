@@ -5,7 +5,6 @@ use std::future::Future;
 use std::rc::Rc;
 use std::time::Duration;
 
-use async_trait::async_trait;
 use garcon_contract::terminal::{
     TERMINAL_MAX_INPUT_BYTES, TerminalAttachIntent, TerminalCreateRequest,
     TerminalErrorCode as Code, TerminalMetadata, TerminalProcessStatus as Process,
@@ -28,6 +27,8 @@ use tokio::task::LocalSet;
 use tokio::time::{sleep, timeout};
 use tokio_util::sync::CancellationToken;
 
+#[cfg(unix)]
+use super::pty::REAL_PTY;
 use super::pty::{PtyCommand, PtyControl, PtyEvent, SpawnedPty};
 use super::runtime::{TerminalRuntime, TerminalService};
 use super::terminal_manager::{TerminalManager, TerminalManagerOptions};
@@ -65,7 +66,7 @@ impl Peer {
     }
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum Op {
     Write(String),
     Resize(u16, u16),
@@ -73,24 +74,46 @@ enum Op {
 
 #[derive(Default)]
 struct FakePty {
+    /// Written so far.
     operations: RefCell<Vec<Op>>,
+    /// Handed over so far, whether or not the writer has reached it.
+    handed: RefCell<Vec<Op>>,
+    holding: RefCell<Vec<Op>>,
+    /// The writer thread makes no progress, as it does not while the shell reads nothing.
+    hold: Cell<bool>,
     kills: Cell<usize>,
     fail_next_write: Cell<bool>,
 }
 
-#[async_trait(?Send)]
-impl PtyControl for FakePty {
-    async fn write(&self, data: String) -> ExecutorResult<()> {
-        if self.fail_next_write.replace(false) {
-            return Err("synthetic PTY write failure".into());
+impl FakePty {
+    fn hand(&self, operation: Op) -> ExecutorResult<()> {
+        self.handed.borrow_mut().push(operation.clone());
+        if self.hold.get() {
+            self.holding.borrow_mut().push(operation);
+        } else {
+            self.operations.borrow_mut().push(operation);
         }
-        self.operations.borrow_mut().push(Op::Write(data));
         Ok(())
     }
 
-    async fn resize(&self, cols: u16, rows: u16) -> ExecutorResult<()> {
-        self.operations.borrow_mut().push(Op::Resize(cols, rows));
-        Ok(())
+    /// The writer thread writes on: what it holds reaches the terminal, in order.
+    fn flush(&self) {
+        for operation in self.holding.borrow_mut().drain(..) {
+            self.operations.borrow_mut().push(operation);
+        }
+    }
+}
+
+impl PtyControl for FakePty {
+    fn write(&self, data: String) -> ExecutorResult<()> {
+        if self.fail_next_write.replace(false) {
+            return Err("synthetic PTY write failure".into());
+        }
+        self.hand(Op::Write(data))
+    }
+
+    fn resize(&self, cols: u16, rows: u16) -> ExecutorResult<()> {
+        self.hand(Op::Resize(cols, rows))
     }
 
     fn kill(&self) {
@@ -183,6 +206,17 @@ fn error_code<T: std::fmt::Debug>(outcome: ExecutorResult<T>) -> Code {
 
 async fn run<T>(future: impl Future<Output = T>) -> T {
     LocalSet::new().run_until(future).await
+}
+
+// `until` for a wait whose failure needs to say what it was waiting for.
+async fn awaited(what: &str, mut condition: impl FnMut() -> bool) {
+    timeout(Duration::from_secs(5), async {
+        while !condition() {
+            sleep(Duration::from_millis(1)).await;
+        }
+    })
+    .await
+    .unwrap_or_else(|_| panic!("timed out waiting for {what}"));
 }
 
 async fn until(mut condition: impl FnMut() -> bool) {
@@ -776,6 +810,7 @@ async fn real_shell_keeps_its_state_across_disconnect_and_drains_output_before_e
         let mut options = TerminalManagerOptions::new(temp.path().to_str().unwrap().to_owned());
         options.user_shell = Some("/bin/sh".into());
         let runtime = TerminalRuntime::new(options);
+        let _real = REAL_PTY.acquire().await.unwrap();
         let initial = runtime.service("local").unwrap();
         let created = initial.create(alice(), create_request("shell", Some(runtime.id())), None)
             .await.unwrap().terminal;
@@ -856,6 +891,67 @@ async fn terminate_ends_the_terminal_before_its_caller_continues() {
     .await;
 }
 
+#[tokio::test]
+async fn operations_handed_over_before_a_detach_a_takeover_or_a_terminate_are_all_written() {
+    run(async {
+        for change in ["detach", "takeover", "terminate"] {
+            let (_temp, options, spawns) = options();
+            let manager = TerminalManager::new(options);
+            let id = create(&manager, "one").await.terminal_id;
+            let peer = Rc::new(Peer::default());
+            manager
+                .attach(&alice(), peer.clone(), attach_request(&id, "one", None))
+                .unwrap();
+            let pty = spawns.borrow()[0].pty.clone();
+            // The shell reads nothing, so the PTY's writer thread holds what it was handed.
+            pty.hold.set(true);
+            for input in ["first", "second", "third"] {
+                manager
+                    .input(alice(), peer.clone(), &id, input.into())
+                    .unwrap();
+            }
+            until(|| pty.handed.borrow().len() == 3).await;
+            assert!(pty.operations.borrow().is_empty(), "{change}");
+
+            match change {
+                "detach" => {
+                    manager.detach_peer(&alice(), &(peer.clone() as Rc<dyn TerminalPeer>));
+                }
+                "takeover" => {
+                    let next = Rc::new(Peer::default());
+                    let mut takeover = attach_request(&id, "other", None);
+                    takeover.intent = TerminalAttachIntent::Takeover;
+                    manager.attach(&alice(), next, takeover).unwrap();
+                }
+                _ => {
+                    manager
+                        .terminate(alice(), id.clone(), "stop".into())
+                        .await
+                        .unwrap();
+                }
+            }
+            // Nothing handed over before the change is lost, and nothing queued after it is
+            // handed over at all.
+            assert!(
+                manager.input(alice(), peer, &id, "late".into()).is_err(),
+                "{change}: a queued input after the change"
+            );
+            pty.flush();
+            assert_eq!(
+                &*pty.operations.borrow(),
+                &[
+                    Op::Write("first".into()),
+                    Op::Write("second".into()),
+                    Op::Write("third".into())
+                ],
+                "{change}"
+            );
+            assert_eq!(pty.handed.borrow().len(), 3, "{change}");
+        }
+    })
+    .await;
+}
+
 /// Reads its scripted values once, in order, and a fixed value afterwards.
 struct ScriptedClock {
     next: RefCell<VecDeque<i64>>,
@@ -915,6 +1011,169 @@ async fn an_authority_that_expires_as_it_subscribes_is_detached_inline() {
             peer.take().is_empty(),
             "the expired subscription is detached before any turn passes"
         );
+        runtime.shutdown();
+    })
+    .await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn input_queued_before_a_detach_is_written_while_an_earlier_write_waits_for_the_shell() {
+    fn text(peer: &Peer) -> String {
+        peer.events
+            .borrow()
+            .iter()
+            .filter_map(|message| match message {
+                Message::TerminalOutput { data, .. } => Some(data.as_str()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    run(async {
+        let _real = REAL_PTY.acquire().await.unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let mut options = TerminalManagerOptions::new(temp.path().to_str().unwrap().to_owned());
+        options.user_shell = Some("/bin/sh".into());
+        let runtime = TerminalRuntime::new(options);
+        let service = runtime.service("local").unwrap();
+        let created = service
+            .create(alice(), create_request("shell", Some(runtime.id())), None)
+            .await
+            .unwrap()
+            .terminal;
+        let id = &created.terminal_id;
+        let peer = Rc::new(Peer::default());
+        service
+            .attach(
+                alice(),
+                peer.clone(),
+                attach_request(id, "client", Some(&epoch(&service).await)),
+            )
+            .await
+            .unwrap();
+        // The shell reads nothing else until the release file exists, so what is typed next
+        // waits in the PTY. It prints the tail of the first line it then reads.
+        let command = concat!(
+            "stty -echo -icanon; printf 'RE%sDY\\n' A; ",
+            "while [ ! -e release ]; do sleep 0.01; done; ",
+            "IFS= read -r line; printf '%s' \"$line\" | tail -c 8; printf '\\n'; exit 0\n",
+        );
+        service
+            .input(alice(), peer.clone(), id.clone(), command.into())
+            .await
+            .unwrap();
+        awaited("the shell to start", || text(&peer).contains("READY\r\n")).await;
+        peer.events.borrow_mut().clear();
+        // Four times the terminal's input buffer, so the first write waits on the shell.
+        for _ in 0..4 {
+            service
+                .input(alice(), peer.clone(), id.clone(), "x".repeat(4096))
+                .await
+                .unwrap();
+        }
+        // The first write is still waiting on the shell when the detach arrives, from a later
+        // turn: the last line is queued now, and the drain hands it over before that turn.
+        sleep(Duration::from_millis(300)).await;
+        service
+            .input(alice(), peer.clone(), id.clone(), "after\n".into())
+            .await
+            .unwrap();
+        tokio::task::yield_now().await;
+        let sequence =
+            service.list(alice(), None).await.unwrap().terminals[0].latest_output_sequence;
+        service.disconnect();
+        let observer = Rc::new(Peer::default());
+        let mut request = attach_request(id, "observer", Some(&epoch(&service).await));
+        request.after_sequence = sequence;
+        service
+            .attach(alice(), observer.clone(), request)
+            .await
+            .unwrap();
+        assert!(matches!(
+            observer.take().as_slice(),
+            [Message::TerminalAttached { .. }]
+        ));
+        tokio::fs::write(temp.path().join("release"), b"")
+            .await
+            .unwrap();
+        awaited("the shell to read its input", || {
+            text(&observer).contains("\r\n")
+        })
+        .await;
+        assert_eq!(
+            text(&observer),
+            "xxxafter\r\n",
+            "everything queued before the detach reaches the shell"
+        );
+        runtime.shutdown();
+    })
+    .await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn the_writer_thread_leaves_with_its_terminal_across_repeated_create_and_terminate() {
+    fn threads_named(name: &str) -> usize {
+        std::fs::read_dir("/proc/self/task")
+            .map(|tasks| {
+                tasks
+                    .flatten()
+                    .filter(|task| {
+                        std::fs::read_to_string(task.path().join("comm"))
+                            .is_ok_and(|comm| comm.trim() == name)
+                    })
+                    .count()
+            })
+            .unwrap_or(0)
+    }
+
+    run(async {
+        let _real = REAL_PTY.acquire().await.unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let mut options = TerminalManagerOptions::new(temp.path().to_str().unwrap().to_owned());
+        options.user_shell = Some("/bin/sh".into());
+        let runtime = TerminalRuntime::new(options);
+        let service = runtime.service("local").unwrap();
+        let threads = || {
+            (
+                threads_named("garcon-pty-send"),
+                threads_named("garcon-pty"),
+            )
+        };
+        let before = threads();
+        for round in 0..20 {
+            let created = service
+                .create(
+                    alice(),
+                    create_request(&format!("shell-{round}"), Some(runtime.id())),
+                    None,
+                )
+                .await
+                .unwrap()
+                .terminal;
+            let id = &created.terminal_id;
+            let peer = Rc::new(Peer::default());
+            let epoch = epoch(&service).await;
+            service
+                .attach(
+                    alice(),
+                    peer.clone(),
+                    attach_request(id, "client", Some(&epoch)),
+                )
+                .await
+                .unwrap();
+            service
+                .input(alice(), peer.clone(), id.clone(), "echo\r".into())
+                .await
+                .unwrap();
+            service
+                .terminate(alice(), id.clone(), format!("stop-{round}"), None)
+                .await
+                .unwrap();
+        }
+        // Other tests may have closed real terminals meanwhile, so only growth would be a leak.
+        until(|| threads().0 <= before.0 && threads().1 <= before.1).await;
         runtime.shutdown();
     })
     .await;

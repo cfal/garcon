@@ -1,6 +1,11 @@
 use std::{rc::Rc, time::Duration};
 
-use garcon_base::{keyed_lock::KeyedLock, log::Logger};
+use futures::{StreamExt, stream::FuturesUnordered};
+use garcon_base::{
+    event_loop::{microtask_hop, spawn_started},
+    keyed_lock::KeyedLock,
+    log::Logger,
+};
 use garcon_chats::{
     carryover::compaction::CarryOverCompaction, native_activity::OperationalNotice,
 };
@@ -10,6 +15,7 @@ use garcon_execution::{
 };
 use garcon_interface::resources::ExecutorResult;
 use indexmap::IndexSet;
+use tokio_util::task::AbortOnDropHandle;
 
 use crate::{
     carryover_launch_context::CarryoverLaunchContext,
@@ -94,20 +100,22 @@ where
         return Ok(());
     }
     let count = chats.len();
-    let mut tasks = tokio::task::JoinSet::new();
+    let mut tasks = FuturesUnordered::new();
     for chat in chats {
         let work = abort(chat.clone());
         let logger = logger.clone();
-        tasks.spawn_local(async move {
-            if let Err(error) = work.await {
+        tasks.push(AbortOnDropHandle::new(spawn_started(async move {
+            let outcome = work.await;
+            microtask_hop().await;
+            if let Err(error) = outcome {
                 logger.warn(&format!(
                     "server: abort during shutdown failed for {chat}: {error}"
                 ));
             }
-        });
+        })));
     }
     let waited = tokio::time::timeout(timeout, async {
-        while let Some(result) = tasks.join_next().await {
+        while let Some(result) = tasks.next().await {
             if let Err(error) = result {
                 logger.warn(&format!("server: shutdown abort task failed: {error}"));
             }
@@ -115,7 +123,10 @@ where
     })
     .await;
     if waited.is_err() {
-        tasks.shutdown().await;
+        for task in &tasks {
+            task.abort();
+        }
+        while tasks.next().await.is_some() {}
         return Err(
             format!("server: shutdown abort wait timed out after {count} session(s)").into(),
         );
@@ -166,7 +177,7 @@ mod tests {
             .run_until(async {
                 let log: Rc<dyn Logger> = Rc::new(Warnings::default());
                 let release = Rc::new(Notify::new());
-                let entered = Rc::new(Notify::new());
+                let entered = Rc::new(RefCell::new(Vec::new()));
                 let completed = Rc::new(RefCell::new(IndexSet::new()));
                 let future = wait_for_session_aborts(
                     ["chat-1".into(), "chat-2".into()].into(),
@@ -176,8 +187,8 @@ mod tests {
                         let (release, entered, completed) =
                             (release.clone(), entered.clone(), completed.clone());
                         async move {
+                            entered.borrow_mut().push(chat.clone());
                             if chat == "chat-2" {
-                                entered.notify_one();
                                 release.notified().await;
                             }
                             completed.borrow_mut().insert(chat);
@@ -186,10 +197,8 @@ mod tests {
                     },
                 );
                 tokio::pin!(future);
-                tokio::select! {
-                    result = &mut future => panic!("returned before the second abort: {result:?}"),
-                    () = entered.notified() => {},
-                }
+                assert!(futures::poll!(&mut future).is_pending());
+                assert_eq!(*entered.borrow(), ["chat-1", "chat-2"]);
                 assert!(!completed.borrow().contains("chat-2"));
                 release.notify_one();
                 future.await.unwrap();

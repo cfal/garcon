@@ -6,6 +6,7 @@ use std::rc::{Rc, Weak};
 
 use futures::FutureExt;
 use futures::future::LocalBoxFuture;
+use garcon_base::event_loop::spawn_started;
 use garcon_contract::chat_modes::PermissionMode;
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
 use garcon_interface::execution::{AgentExecutionAdmission, AgentRunningSession};
@@ -16,7 +17,7 @@ use garcon_js::clock::{Clock, SystemClock};
 use indexmap::IndexMap;
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
-use tokio::task::{JoinHandle, spawn_local};
+use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use crate::execution::admission::assert_execution_open;
@@ -38,7 +39,7 @@ use super::policy::{
 };
 use super::protocol::garcon_initialize_params;
 use super::reconnect_policy::reconnect_acp_session;
-use super::runtime_helpers::{humanize_error, unless_settled};
+use super::runtime_helpers::{await_microtask, humanize_error, unless_settled};
 use super::runtime_session::{
     AcpAgentRuntimeSession, AcpRuntimeSessionIdentity, PendingPermissionRequest,
     RuntimeSessionState, SessionRef, TurnRef, TurnSettled, new_runtime_session,
@@ -175,7 +176,8 @@ impl AcpAgentRuntime {
                 }
             });
             let turn = self.run_prompt(Rc::clone(&session), execution, prompt, Some(activated))?;
-            spawn_local(async move {
+            // The prompt is configured here, as the original enters `runPrompt` before it waits.
+            spawn_started(async move {
                 let outcome = turn.await;
                 if let Some(start) = start.take() {
                     let _ = start.send(outcome.and_then(|()| {
@@ -439,7 +441,7 @@ impl AcpAgentRuntime {
                 if let Some(rejection) = runtime.steer_rejection(&session, &turn) {
                     return Ok(rejection);
                 }
-                (request.prepare_delivery)().await?;
+                await_microtask((request.prepare_delivery)()).await?;
                 if let Some(rejection) = runtime.steer_rejection(&session, &turn) {
                     return Ok(rejection);
                 }
@@ -961,7 +963,8 @@ struct RuntimeSignal {
 impl RuntimeSignal {
     fn new(reasons: SignalReasons) -> Self {
         let token = reasons.lifetime.child_token();
-        let forward = spawn_local({
+        // Polled here, so an admission or release already cancelled cancels the token now.
+        let forward = spawn_started({
             let token = token.clone();
             let admission = reasons
                 .admission

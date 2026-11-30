@@ -16,5 +16,7 @@ pub mod native_session;
 pub mod settings;
 pub mod shared;
 pub mod spawn_failure;
+#[cfg(any(test, feature = "test-support"))]
+pub mod test_support;
 pub mod usage;
 pub mod which;

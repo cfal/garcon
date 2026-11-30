@@ -10,7 +10,9 @@ use std::{cell::Cell, rc::Rc};
 use async_trait::async_trait;
 use futures::future::LocalBoxFuture;
 use garcon_base::{
-    domain_error::DomainError, event_loop::spawn_started, interactive_deadline::read_before,
+    domain_error::DomainError,
+    event_loop::{microtask_hop, spawn_started},
+    interactive_deadline::read_before,
     log::Logger,
 };
 use garcon_chats::{
@@ -204,7 +206,9 @@ impl StartCommands {
         deadline: f64,
     ) -> ExecutionOperationResult<StartChatResponse> {
         let id = input.chat_id.clone();
-        if let Some(record) = self.replay_start(&input, None).await? {
+        let replay = self.replay_start(&input, None).await;
+        microtask_hop().await;
+        if let Some(record) = replay? {
             return self.response(id, record, CommandStatus::Duplicate).await;
         }
         let input = self.normalize_start(input, deadline, None).await?;
@@ -217,15 +221,17 @@ impl StartCommands {
         input: &ChatStartInput,
         snapshot: Option<&delegated::StartSnapshot>,
     ) -> ExecutionOperationResult<Option<CommandLedgerRecord>> {
-        let Some(existing) = self
+        let existing = self
             .ledger
             .get_record(&command_ledger_key(
                 "chat-start",
                 &input.chat_id,
                 &input.client_request_id,
             ))
-            .await
-        else {
+            .await;
+        // The ledger read is ready, but Bun suspends here under the chat lock.
+        microtask_hop().await;
+        let Some(existing) = existing else {
             return Ok(None);
         };
         let effective = effective_executor_id(input.executor_id.as_deref());

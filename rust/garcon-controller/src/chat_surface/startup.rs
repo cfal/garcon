@@ -11,6 +11,7 @@ use async_trait::async_trait;
 use garcon_base::{
     KeyedLock,
     errors::abort_error,
+    event_loop::spawn_started,
     event_loop_stalls::ActivityTracker,
     log::{Logger, create_agent_logger},
     subscription::Subscription,
@@ -160,6 +161,11 @@ pub(crate) struct StartedChatSurface {
     order_tasks: TaskTracker,
     startup_tasks: TaskTracker,
     logger: Rc<dyn Logger>,
+}
+
+pub(crate) struct QuiescedChatSurface {
+    reserved: Vec<String>,
+    metadata_closed: tokio::task::JoinHandle<()>,
 }
 
 pub(crate) async fn start_chat_surface(
@@ -815,19 +821,30 @@ impl StartedChatSurface {
         )
     }
 
-    pub(crate) fn quiesce_execution(&self) -> Vec<String> {
+    pub(crate) fn quiesce_execution(&self) -> QuiescedChatSurface {
         self.agent_commands.shutdown();
         self.order_tasks.close();
         self.startup_tasks.close();
         self.carryover.quiesce();
+        let metadata = self.metadata.clone();
+        let metadata_closed = spawn_started(async move { metadata.close().await });
         let reserved = self.execution.runtime.coordinator.begin_shutdown();
         self.execution.runtime.manager.quiesce();
         self.execution.handoffs.shutdown();
-        reserved
+        self.reader.close();
+        QuiescedChatSurface {
+            reserved,
+            metadata_closed,
+        }
     }
 
     pub(crate) fn registry(&self) -> Rc<ChatRegistry> {
         self.chats.clone()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn metadata_for_test(&self) -> Rc<MetadataIndex> {
+        self.metadata.clone()
     }
 
     #[cfg(test)]
@@ -888,22 +905,22 @@ impl StartedChatSurface {
         move || artifacts.share_test_handles()
     }
 
-    pub(crate) async fn dispose(mut self, reserved: Vec<String>) -> ExecutorResult<()> {
-        let metadata = self.metadata.clone();
-        let metadata_closed = tokio::task::spawn_local(async move { metadata.close().await });
-        self.reader.close();
+    pub(crate) async fn abort_for_shutdown(
+        &self,
+        quiesced: &mut QuiescedChatSurface,
+    ) -> ExecutorResult<()> {
+        abort_execution_on_shutdown(
+            &self.execution.runtime,
+            std::mem::take(&mut quiesced.reserved),
+            SHUTDOWN_TIMEOUT,
+            &self.logger,
+        )
+        .await
+    }
+
+    pub(crate) async fn dispose(mut self, quiesced: QuiescedChatSurface) -> ExecutorResult<()> {
+        let metadata_closed = quiesced.metadata_closed;
         let mut error = None;
-        record_error(
-            &mut error,
-            abort_execution_on_shutdown(
-                &self.execution.runtime,
-                reserved,
-                SHUTDOWN_TIMEOUT,
-                &self.logger,
-            )
-            .await,
-            self.logger.as_ref(),
-        );
         let drained = BackgroundDrain {
             commands: Box::pin(self.drain_command_producers()),
             recovery: Box::pin(self.drain_recovery()),

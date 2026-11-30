@@ -5,9 +5,9 @@ import { parseArgs } from 'node:util';
 import { pinnedBunVersion } from './bun-version.js';
 import { readKnownDifferences } from './known-differences.js';
 import { parseLane, type Lane } from './suite-lanes.js';
-import { compareNamedTrace, loadSuiteTraces, traceContext } from './suite-trace-check.js';
-import { parseStack, runSuite, selectSuites, suiteEnvironment } from './suites-cli.js';
-import { RESTART_METADATA_REFRESH, STARTUP_SEARCH_STATUS, broadcastExclusions, isUnstableOriginal, readTraceExclusions, traceGroup } from './trace-unstable.js';
+import { compareNamedTrace, loadSuiteTraces, originalOnlyTraceStatus, originalOnlyTraceTitles, traceContext } from './suite-trace-check.js';
+import { originalOnlyByFile, parseStack, runSuite, selectSuites, suiteEnvironment } from './suites-cli.js';
+import { RESTART_METADATA_REFRESH, STARTUP_SEARCH_STATUS, broadcastExclusions, isSuiteTracePath, isUnstableOriginal, readTraceExclusions, traceGroup } from './trace-unstable.js';
 import { STARTUP_EXECUTOR_BULK_READY, compareTraces, formatTraceDifferences, mergeTraces, readTraces, writeTraces, type ExcludedFrames, type Traces } from './traces.js';
 
 export const TRACES_USAGE = `  bun rust/parity/cli.ts traces record --suite <test file>... --out <dir> [--runs <N>] [--broadcasts-only] [--lane <lane>]
@@ -168,6 +168,14 @@ async function replay(repoRoot: string, args: string[]): Promise<number> {
   }
   const expected = fixtures?.goldens.get(suite)?.[name];
   if (!fixtures || !expected) throw new Error(`No golden trace in ${lane} for ${suite} > ${name}.`);
+  if (stack[0] === 'rust') {
+    const declarations = (await originalOnlyByFile(repoRoot, [file])).get(file) ?? [];
+    const counterpart = originalOnlyTraceTitles(Object.keys(fixtures.goldens.get(suite)!), declarations).get(name);
+    if (counterpart !== undefined) {
+      console.log(`${suite} > ${name}: ${originalOnlyTraceStatus(counterpart)}`);
+      return 2;
+    }
+  }
   const directory = await mkdtemp(join(tmpdir(), 'garcon-replay-trace-'));
   try {
     const env = { ...suiteEnvironment(repoRoot, lane, stack), GARCON_TEST_TRACE_DIR: directory };
@@ -209,7 +217,7 @@ export async function tracesCli(args: string[], repoRoot: string): Promise<numbe
         throw new Error('No golden traces found');
       }
       const { total, problems, excludedBroadcasts, excludedTests, excludedPaths, unstableOriginal } = compareTraces(expected, actual,
-        broadcastsOnly ? known.filter(entry => entry.path.startsWith('$.broadcast')) : known,
+        broadcastsOnly ? known.filter(entry => isSuiteTracePath(entry.path)) : known,
         exclusions);
       console.log(`Matched ${total - problems.length}/${total} traced tests`);
       for (const entry of unstableOriginal) console.log(`UNSTABLE ORIGINAL ${lane} ${entry.suite} > ${entry.test}: ${entry.reason}`);
