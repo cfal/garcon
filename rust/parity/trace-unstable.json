@@ -648,5 +648,26 @@
     "test": "a queue resumed while its executor reconnects holds its turn until the executor is ready (remote-executor-dials)",
     "path": "$.broadcasts",
     "reason": "2 orders in three original samples (runs 1/2 vs 3). Run 1 vs 3, socket 1 index 37: chat-processing-updated for chat 1 (running) vs executors-changed (changed span [37,40) vs [37,40); 46/46 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/shell-schedules.test.ts",
+    "test": "literal schedules preserve selection across edits and restart (in-process)",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 2 index 25: scheduled-prompts-invalidated (executed) vs chat-processing-updated for chat 4 (running) (changed span [25,57) vs [25,57); 71/71 total). Run 1 vs 3, socket 2 index 25: scheduled-prompts-invalidated (executed) vs chat-processing-updated for chat 3 (running) (changed span [25,57) vs [25,57); 71/71 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/shell-schedules.test.ts",
+    "test": "literal schedules preserve selection across edits and restart (remote-controller-dials)",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 51: settings-changed vs chat-messages for chat 3 (2,2) (changed span [51,59) vs [51,59); 94/94 total); socket 2 index 24: scheduled-prompts-invalidated (executed) vs chat-processing-updated for chat 3 (running) (changed span [24,43) vs [24,43); 71/71 total). Run 1 vs 3, socket 2 index 26: chat-processing-updated for chat 3 (running) vs chat-processing-updated for chat 4 (running) (changed span [26,58) vs [26,58); 71/71 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/shell-schedules.test.ts",
+    "test": "literal schedules preserve selection across edits and restart (remote-executor-dials)",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 2 index 24: scheduled-prompts-invalidated (executed) vs chat-processing-updated for chat 3 (running) (changed span [24,58) vs [24,58); 71/71 total). Run 1 vs 3, socket 2 index 24: scheduled-prompts-invalidated (executed) vs chat-processing-updated for chat 3 (running) (changed span [24,63) vs [24,63); 71/71 total)."
   }
 ]
