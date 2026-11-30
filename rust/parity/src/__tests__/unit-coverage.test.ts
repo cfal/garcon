@@ -226,6 +226,11 @@ test('requires a partial status for a known coverage gap and tallies partial dec
     for (const coverage of [
       'Missing: malformed arguments.', 'Has a replay. Partial coverage of writes.',
       'Not traced to a Rust test: a declined write.', 'The nearest test uses a successful write.',
+      'Not every original cancellation permutation is represented.', 'Not all original repairs are isolated.',
+      'The original cases are not all named.', 'The captured calls do not cover every original title.',
+      'No exact counterpart for a successful read after a held SQLite lock is released.',
+      'The original mutation assertion has no exact Rust counterpart.',
+      'Direct service arguments are not pinned.', 'The original fallback matrix is not exercised together.',
     ]) {
       for (const status of ['tests', 'recording', 'suite']) {
         expect(parseCoverageTable(header + row(file, 2, status, coverage)).problems).toEqual([

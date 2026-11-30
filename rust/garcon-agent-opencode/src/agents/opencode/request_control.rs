@@ -7,6 +7,7 @@ use std::task::Poll;
 
 use futures::future::pending;
 use garcon_base::errors::{DiagnosticError, ErrorMetadata};
+use garcon_base::event_loop::microtask_hop;
 use garcon_js::{number_to_string, timer_delay};
 use tokio::task::JoinError;
 
@@ -36,6 +37,22 @@ impl DiagnosticError for OpenCodeTimeoutError {
 }
 
 type Operation<T, E> = Pin<Box<dyn Future<Output = Result<Result<T, E>, JoinError>>>>;
+
+/// Awaits `operation` as the original awaits a promise: a value that is ready on
+/// the first poll is returned one microtask later, not inside the caller's poll.
+pub(super) async fn await_promise<F: Future>(operation: F) -> F::Output {
+    let mut operation = std::pin::pin!(operation);
+    let mut first_poll = true;
+    let (result, immediately_ready) = std::future::poll_fn(|cx| {
+        let first = std::mem::take(&mut first_poll);
+        operation.as_mut().poll(cx).map(|result| (result, first))
+    })
+    .await;
+    if immediately_ready {
+        microtask_hop().await;
+    }
+    result
+}
 
 /// Runs `operation` under a signal that aborts with the timeout error once
 /// `timeout_ms` have passed and with the caller's reason when `caller_signal`

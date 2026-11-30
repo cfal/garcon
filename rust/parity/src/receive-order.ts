@@ -2,6 +2,10 @@ import { isObject, type Json } from './wildcard.js';
 
 export type ReceiveEvent = [chat: string | null, type: string, ...discriminators: Json[]];
 
+export const replyTypes = new Set([
+  'chat-subscribed', 'chat-reload-progress', 'chat-reloaded', 'client-request-error', 'reconnect-state', 'ws-pong',
+]);
+
 const fields: Readonly<Record<string, readonly string[]>> = {
   'agent-run-finished': ['outcome'],
   'chat-activity-updated': ['activityStatus'],

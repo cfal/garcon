@@ -77,7 +77,7 @@ test.each(['local', 'controller-dials'] as const)('classifies whole original tra
       const result = compareSuiteTrace(suite, fixtures!, after, role);
       expect(result).toEqual({
         total: 1, problems: [], excludedBroadcasts: 0, excludedTests: 0, excludedPaths: 1,
-        unstableOriginal: [excluded], notCompared: [],
+        unstableOriginal: [excluded], notCompared: [], receiveOrder: [], freeFrameCounts: [], republications: [],
       });
       expect(trackTraceRegressions(result, suite, fixtures!, role).open).toEqual([]);
     }
@@ -191,7 +191,9 @@ test('strict receive order shares group exclusions with both broadcast streams',
   expect(compareSuiteTrace(suite, fixtures, candidate, 'original'))
     .toMatchObject({ total: 1, excludedBroadcasts: 2, problems: [] });
   const reordered = new Map([[suite, trace(settings, payload)]]);
-  expect(compareSuiteTrace(suite, fixtures, reordered, 'original').problems[0]?.difference.path).toContain('$.receiveOrder');
+  expect(compareSuiteTrace(suite, fixtures, reordered, 'original')).toMatchObject({
+    problems: [], receiveOrder: [{ kind: 'accepted interleaving', difference: { path: expect.stringContaining('$.receiveOrder') } }],
+  });
 });
 
 test('loads exclusions and exact known differences for receive-order paths', async () => {
@@ -218,8 +220,8 @@ test('loads exclusions and exact known differences for receive-order paths', asy
     expect(fixtures?.known.map(entry => entry.path)).toEqual([approved]);
     expect(compareSuiteTrace(suite, fixtures!, sample('different', 'complete'), 'original').problems).toEqual([]);
     const changed = sample('different', 'working');
-    expect(compareSuiteTrace(suite, fixtures!, changed, 'original').problems[0]?.difference.path).toBe(approved);
-    expect(compareSuiteTrace(suite, fixtures!, changed, 'rust').problems).toEqual([]);
+    expect(compareSuiteTrace(suite, fixtures!, changed, 'original').receiveOrder[0]?.difference.path).toBe(approved);
+    expect(compareSuiteTrace(suite, fixtures!, changed, 'rust')).toMatchObject({ problems: [], receiveOrder: [] });
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -237,10 +239,10 @@ test('keeps each socket order while ignoring their relative arrival order', () =
   const reversed = trace([[1, row], [2, end], [2, row], [1, end]]);
   const fixtures = { goldens: original, known: [], exclusions: [] };
   expect(compareSuiteTrace(suite, fixtures, interleaved, 'rust').problems).toEqual([]);
-  expect(compareSuiteTrace(suite, fixtures, reversed, 'rust').problems[0]?.difference.path).toContain('broadcastOrder["2"]');
+  expect(compareSuiteTrace(suite, fixtures, reversed, 'rust').problems[0]?.difference.path).toContain('chatOrder.turnRows["2"]');
 });
 
-test('opts into interleaving across chats, global broadcasts, and correlated replies on each socket', () => {
+test('reports cross-chat and global reordering without accepting a missing reply', () => {
   const suite = 'integration-tests/tests/server/synthetic.test.ts';
   const testName = 'receive order';
   const trace = (records: Omit<TraceRecord, 'test' | 'order'>[]) => new Map([[suite, groupTrace(
@@ -274,13 +276,19 @@ test('opts into interleaving across chats, global broadcasts, and correlated rep
   for (const changed of [
     trace([running, activity, socketTwo, settings, created, reply, idle]),
     trace([running, activity, socketTwo, created, reply, settings, idle]),
-    trace([running, activity, socketTwo, created, settings, idle]),
   ]) {
-    expect(compareSuiteTrace(suite, { ...fixtures, goldens: legacy }, changed, 'rust').problems).toEqual([]);
-    expect(compareSuiteTrace(suite, fixtures, changed, 'rust').problems[0]?.difference.path).toContain('receiveOrder["1"]');
+    expect(compareSuiteTrace(suite, { ...fixtures, goldens: legacy }, changed, 'rust')).toMatchObject({ problems: [], receiveOrder: [] });
+    expect(compareSuiteTrace(suite, fixtures, changed, 'rust')).toMatchObject({ problems: [], receiveOrder: [{
+      kind: 'accepted interleaving', difference: { path: expect.stringContaining('receiveOrder["1"]') },
+    }] });
   }
+  const missingReply = trace([running, activity, socketTwo, created, settings, idle]);
+  expect(compareSuiteTrace(suite, fixtures, missingReply, 'rust')).toMatchObject({
+    problems: [{ difference: { path: expect.stringContaining('$.replyPayloads') } }],
+    receiveOrder: [{ kind: 'contract also differs' }],
+  });
   expect(compareSuiteTrace(suite, fixtures, legacy, 'rust').problems[0]?.difference)
-    .toMatchObject({ path: '$.receiveOrder', kind: 'missing' });
+    .toMatchObject({ path: '$.chatOrder', kind: 'missing' });
 });
 
 test('a named replay accepts the suite known differences and reports stale ones', () => {
@@ -296,10 +304,10 @@ test('a named replay accepts the suite known differences and reports stale ones'
   const fixtures = { goldens: golden, known, exclusions: [] };
   const original = golden.get(suite)![testName]!;
   const candidate = native.get(suite)![testName]!;
-  expect(compareNamedTrace({ ...fixtures, known: [] }, suite, testName, original, candidate)?.difference.path).toBe(path);
-  expect(compareNamedTrace(fixtures, suite, testName, original, candidate)).toBeUndefined();
-  expect(compareNamedTrace(fixtures, suite, testName, original, candidate, 'original')?.difference.path).toBe(path);
-  expect(compareNamedTrace(fixtures, suite, testName, original, original)?.difference.actual).toBe('matches the original recording');
+  expect(compareNamedTrace({ ...fixtures, known: [] }, suite, testName, original, candidate).problems[0]?.difference.path).toBe(path);
+  expect(compareNamedTrace(fixtures, suite, testName, original, candidate).problems).toEqual([]);
+  expect(compareNamedTrace(fixtures, suite, testName, original, candidate, 'original').problems[0]?.difference.path).toBe(path);
+  expect(compareNamedTrace(fixtures, suite, testName, original, original).problems[0]?.difference.actual).toBe('matches the original recording');
 });
 
 test('a named replay does not require unselected known cases in the same suite', () => {
@@ -311,7 +319,7 @@ test('a named replay does not require unselected known cases in the same suite',
     suite, case: unselected, path: '$.broadcasts.phase', result: 'idle', reason: 'Synthetic known difference.',
   }]);
   const fixtures = { goldens: new Map([[suite, { [selected]: original, [unselected]: original }]]), known, exclusions: [] };
-  expect(compareNamedTrace(fixtures, suite, selected, original, original)).toBeUndefined();
+  expect(compareNamedTrace(fixtures, suite, selected, original, original).problems).toEqual([]);
 
   const onlySelected = new Map([[suite, { [selected]: original }]]);
   const full = compareSuiteTrace(suite, { ...fixtures, goldens: onlySelected }, onlySelected, 'rust');

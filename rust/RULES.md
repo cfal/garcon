@@ -225,15 +225,19 @@ the user corrects how a port behaves, the correction is added under
   and `RefCell`, not `Arc<Mutex<_>>`. Never hold a `RefCell` borrow across an
   `.await`; the workspace denies `clippy::await_holding_refcell_ref`.
 - A function that is synchronous in the original is not `async` in the port,
-  so it cannot yield. A function that awaits yields at the same points. Do not
-  add an await inside a section the original runs to completion, and do not
-  remove a deliberate yield (`await Promise.resolve()`, `queueMicrotask`,
-  `setTimeout(..., 0)`, `EventLoopSteps`) without the manager's review.
+  so it cannot yield. Do not split a section that must run to completion for
+  correctness, or remove a deliberate yield used for fairness or bounded work
+  (`EventLoopSteps`) merely because the awaited work is ready.
 - An inline poll (`now_or_never`, `poll_once`, `spawn_started`, or its tracked
-  variant) must stop at the original's first `await`, including inside a
-  future it awaits. If the Rust operand can be ready, keep the boundary with
-  `microtask_hop`; a ready Rust await otherwise runs the continuation inside
-  the caller. Remove a hop only after checking the call chain for inline polls.
+  variant) preserves the original's first `await`, including inside an
+  awaited future, where a caller or client depends on it under
+  [ADR-033](DECISIONS.md#adr-033-match-contract-order-not-scheduler-order).
+  Match client-dependent per-chat order, payloads, statuses and required
+  delivery, without loss or changes to data. If a ready Rust operand would
+  cross a required boundary in the caller's poll, keep it with `microtask_hop`
+  or an equivalent explicit boundary. Check the call chain before removing
+  an existing hop. Elsewhere prefer the simplest correct form; do not add
+  hops to reproduce independent interleavings.
 - A contract that the original expresses as an interface with async methods
   and that is used through a reference to the interface is a trait with
   `#[async_trait(?Send)]`, held as `Rc<dyn Trait>`.
@@ -242,7 +246,9 @@ the user corrects how a port behaves, the correction is added under
   `garcon-base`). `signal.throw_if_aborted()` returns that reason; a
   `CancellationToken` alone carries no reason. Do not put a reason on the
   wire where the original transports only cancellation.
-- `KeyedPromiseLock` is `garcon_base::KeyedLock`: first in, first out per key.
+- `KeyedPromiseLock` is `garcon_base::KeyedLock`: first in, first out among
+  waiters per key. The port need not make concurrent requests reach the lock
+  in the same order as Bun.
 - Listener sets are called synchronously in registration order, and a
   listener that fails is handled as the original handles it.
 - `Promise.all` starts its operations in argument order and reports the first

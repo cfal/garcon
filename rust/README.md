@@ -827,13 +827,21 @@ bun rust/parity/cli.ts suites --lanes controller-dials,worker-dials --require-tr
 whole-test unstable-original declaration before starting tests. The projection
 retains each socket's broadcast payloads and its per-chat order of row,
 processing, and terminal events, without HTTP bodies or direct reply payloads.
-A golden with `receiveOrder` also checks the complete sequence of broadcast
-and correlated reply types on each socket, with chat identity and selected
-protocol fields such as processing phase. This sequence includes raw terminal
-frame boundaries but respects broadcast group exclusions and the startup
-omissions below. Path exclusions and known differences can name a
-`$.receiveOrder` path. Frames arriving on different sockets may interleave
-freely. The normal record command does not opt titles into `receiveOrder`.
+A golden with `chatOrder` gates the independent order tracks under ADR-033
+instead of the legacy mixed per-chat order. The tracks distinguish transcript
+and turn rows, processing, view replacement, transient revisions, lifecycle,
+reload requests, terminal attachments, and same-type last-write updates.
+The comparer still checks payloads, including `replyPayloads` where recorded.
+Order-free frames may reorder; counts for coalesced frames and settings
+capture suffixes are reported separately from payload failures.
+
+`receiveOrder` records the complete per-socket sequence of broadcast and
+correlated reply types with chat identity and selected protocol fields. It is
+informational: the report calls a reorder `accepted interleaving` only when
+the payload and `chatOrder` checks pass. A legacy golden without that proof
+produces an unclassified observation instead. All projections respect group
+exclusions and the startup omissions below. The normal record command does
+not opt titles into the additional projections.
 
 The projection leaves out the startup search status frame: the first
 `transcript-search-status` a socket receives, when it carries the empty v1

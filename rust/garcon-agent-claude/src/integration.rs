@@ -32,6 +32,7 @@ use garcon_agents_common::{
 };
 use garcon_base::{
     errors::{ErrorInput, has_node_error_code},
+    event_loop::microtask_hop,
     executor_disconnect::as_agent_integration_error,
 };
 use garcon_contract::{
@@ -574,13 +575,15 @@ struct ClaudeSingleQuery {
 #[async_trait(?Send)]
 impl AgentSingleQuery for ClaudeSingleQuery {
     async fn run(&self, request: AgentSingleQueryRequest) -> ExecutorResult<String> {
-        let endpoint = resolve_agent_endpoint_with_abort_signal(
+        let resolved = resolve_agent_endpoint_with_abort_signal(
             self.api_providers.as_ref(),
             request.endpoint.clone(),
             &request.signal,
         )
-        .await?;
-        let endpoint = endpoint
+        .await;
+        // The original yields on endpoint resolution even without an endpoint.
+        microtask_hop().await;
+        let endpoint = resolved?
             .as_ref()
             .map(|endpoint| build_claude_endpoint_runtime(endpoint)?.ok_or_else(invalid_endpoint))
             .transpose()?;

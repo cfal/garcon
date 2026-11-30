@@ -1,5 +1,8 @@
 //! Ports `server-agents/pi/src/agents/pi/pi-rpc-client.ts`.
 
+#[cfg(test)]
+mod tests;
+
 use std::cell::{Cell, RefCell};
 use std::future::Future;
 use std::io::ErrorKind;
@@ -360,9 +363,11 @@ async fn write_lines(
             let id = line.id;
             let command = request.command.clone();
             let state = state.clone();
+            // The original arms the timer as the write settles, not when the callback first runs.
+            let timer = tokio::time::sleep(Duration::from_millis(timeout_ms));
             request.timer = Some(
                 tokio::task::spawn_local(async move {
-                    tokio::time::sleep(Duration::from_millis(timeout_ms)).await;
+                    timer.await;
                     state.fail(
                         &id,
                         format!("Pi {command} response timed out after {timeout_ms}ms"),

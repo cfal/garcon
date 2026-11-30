@@ -15,6 +15,7 @@ use garcon_agents_common::{
     execution::runtime_events::{AgentRuntimeEvent, AgentRuntimeOperation, ProviderRunOutcome},
     which::which,
 };
+use garcon_base::event_loop::spawn_started;
 use garcon_interface::{
     host::AgentLogger,
     producer::{AgentFinalResponse, AgentRunFailureDetail},
@@ -42,7 +43,7 @@ use super::{
     opencode_auth::OpenCodeAuthRuntime,
     operation_routes::OpenCodeOperationRoutes,
     permissions::{OpenCodeDecisionController, OpenCodeDecisionControllerOptions},
-    request_control::{OpenCodeTimeoutError, with_abortable_timeout},
+    request_control::{OpenCodeTimeoutError, await_promise, with_abortable_timeout},
     runtime_options::{
         NormalizedOpenCodeRuntimeOptions, OpenCodeRuntimeOptions,
         normalize_open_code_runtime_options,
@@ -393,14 +394,13 @@ impl OpenCodeRuntime {
         .shared();
         self.shutdown.replace(Some(shutdown.clone()));
         let runtime = self.clone();
-        spawn_local(async move {
-            runtime
-                .endpoint
-                .wait_for_protected_native_work(
-                    runtime.options.shutdown_native_fork_grace_ms,
-                    || runtime.pending_session_deletions.borrow().len(),
-                )
-                .await;
+        // Start the grace period before returning without closing an idle instance inline.
+        spawn_started(async move {
+            await_promise(runtime.endpoint.wait_for_protected_native_work(
+                runtime.options.shutdown_native_fork_grace_ms,
+                || runtime.pending_session_deletions.borrow().len(),
+            ))
+            .await;
             runtime.close_instance();
             if let Some(startup) = startup {
                 let _ = startup.await;
@@ -677,7 +677,7 @@ impl OpenCodeRuntime {
         .shared();
         self.startup.replace(Some(startup.clone()));
         let runtime = self.clone();
-        spawn_local(async move {
+        spawn_started(async move {
             let result = runtime.start_instance(&signal).await;
             if let Err(failure) = &result {
                 let reason = failure.to_string();
@@ -776,7 +776,7 @@ impl OpenCodeRuntime {
         };
         self.endpoint.request_started();
         let _lease = RequestLease(&self.endpoint);
-        let result = with_abortable_timeout(
+        let result = await_promise(with_abortable_timeout(
             move |signal| async move {
                 request
                     .client
@@ -786,7 +786,7 @@ impl OpenCodeRuntime {
             timeout,
             request.label,
             request.control.signal.as_ref(),
-        )
+        ))
         .await;
         if let Err(failure) = &result
             && error_of::<OpenCodeTimeoutError>(failure.as_ref()).is_some()

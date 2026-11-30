@@ -95,6 +95,69 @@ fn request(
 }
 
 #[tokio::test]
+async fn starts_steer_preparation_before_the_caller_can_continue() {
+    LocalSet::new()
+        .run_until(async {
+            timeout(Duration::from_secs(20), async {
+                let root = tempfile::tempdir().unwrap();
+                let host = conformance_host("amp", root.path()).unwrap();
+                let runtime = AmpCliRuntime::new(
+                    config(root.path()),
+                    host.logger,
+                    Rc::new(ManualClock::new(0)),
+                    DEFAULT_TIMINGS,
+                );
+                let terminal = Rc::new(Notify::new());
+                let events = Rc::new(RefCell::new(Vec::new()));
+                runtime
+                    .start_session(request(root.path(), "hold", events, terminal.clone()))
+                    .await
+                    .unwrap();
+                let prepared = Rc::new(Cell::new(false));
+                let release = Rc::new(Notify::new());
+                let steer = runtime.steer(RuntimeSteerRequest {
+                    question_reply: None,
+                    chat_id: "synthetic-chat".to_owned(),
+                    project_path: root.path().to_str().unwrap().to_owned(),
+                    agent_session_id: ID.to_owned(),
+                    native_session: None,
+                    target: Some(runtime.capture_steer_target(ID).unwrap()),
+                    input: "continue".to_owned(),
+                    client_message_id: "held-steer".to_owned(),
+                    prepare_delivery: Rc::new({
+                        let prepared = prepared.clone();
+                        let release = release.clone();
+                        move || {
+                            let prepared = prepared.clone();
+                            let release = release.clone();
+                            async move {
+                                prepared.set(true);
+                                release.notified().await;
+                                Ok(())
+                            }
+                            .boxed_local()
+                        }
+                    }),
+                });
+                tokio::pin!(steer);
+                assert!(futures::poll!(&mut steer).is_pending());
+                assert!(
+                    prepared.get(),
+                    "preparation must start on the caller's poll"
+                );
+
+                release.notify_one();
+                assert_eq!(steer.await.unwrap(), AgentSteerResult::Accepted);
+                terminal.notified().await;
+                runtime.shutdown();
+            })
+            .await
+            .unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn publishes_amp_web_inputs_suppresses_local_echoes_and_acknowledges_steering() {
     LocalSet::new().run_until(async {
         timeout(Duration::from_secs(10), async {

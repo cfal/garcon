@@ -85,12 +85,13 @@ impl HttpControllerCliRoutes {
         } else {
             Bytes::from(garcon_js::json::to_vec(&request.body)?)
         };
+        // The original builds its Request from a string, whose text resolves in a later microtask.
         let http = Request::builder()
             .method(method.clone())
             .uri(url.as_str())
             .header(ACCEPT, "application/json")
             .header(CONTENT_TYPE, "application/json")
-            .body(RequestBody::buffered(body, signal))?;
+            .body(RequestBody::deferred(body, signal))?;
         let pathname = url.path().to_owned();
         match invoke_raw_route(route, http, url, context).await {
             Err(error) if error.is::<UnportedRequest>() => Ok(mark_unported(
@@ -161,6 +162,7 @@ mod tests {
 
     use crate::{
         http_route_types::{RouteMetadata, ServerPrincipal},
+        json_route::read_json_body,
         routes::tickets::create_ticket_routes,
     };
 
@@ -343,5 +345,45 @@ mod tests {
                 assert_eq!(object["error"], "title must be well-formed Unicode text.");
             }
         }
+    }
+
+    #[tokio::test]
+    async fn delegated_body_is_read_in_a_later_microtask() {
+        let reads = Rc::new(Cell::new(0));
+        let route = Route::new(RouteMetadata::default(), {
+            let reads = reads.clone();
+            move |request, _, _| {
+                let reads = reads.clone();
+                async move {
+                    let body = read_json_body(request).await?;
+                    assert_eq!(body["a"], "one");
+                    reads.set(reads.get() + 1);
+                    Ok::<_, Box<dyn Error>>(http::Response::new(Some(Bytes::from_static(b"{}"))))
+                }
+            }
+        });
+        let router = HttpControllerCliRoutes::new(
+            &RouteMap::from([("/api/v1/chats/rows".into(), [(Method::POST, route)].into())]),
+            None,
+        );
+        let mut dispatch = std::pin::pin!(router.dispatch(
+            request(
+                "POST /api/v1/chats/rows",
+                json!([]),
+                json!({"a": "one"}),
+                None
+            ),
+            None,
+            context(),
+            CancellationToken::new(),
+        ));
+        let pending = futures::poll!(dispatch.as_mut()).is_pending();
+        assert_eq!(reads.get(), 0, "the handler read the delegated body inline");
+        assert!(
+            pending,
+            "a deferred body settled inside the handler's first read"
+        );
+        dispatch.await.unwrap();
+        assert_eq!(reads.get(), 1);
     }
 }

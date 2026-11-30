@@ -665,15 +665,15 @@ fn fences_agent_actions_synchronously_and_stops_handoff_recovery_before_shutdown
     );
 
     let cleanup = source_at("garcon-controller/src/server/cleanup.rs");
-    let before_drain = cleanup
-        .split_once("let scheduled = self.scheduled.take()")
-        .unwrap()
-        .1
-        .split_once("drain!(\"browser socket drain\"")
-        .unwrap()
-        .0;
-    assert!(before_drain.contains("StartedChatSurface::quiesce_execution"));
-    assert!(!before_drain.contains(".await"));
+    let prefix = cleanup.split_once("let quiesced = {").unwrap().1;
+    let before_abort = prefix.split_once("abort_for_shutdown(").unwrap().0;
+    assert!(before_abort.contains("StartedChatSurface::quiesce_execution"));
+    assert!(!before_abort.contains(".await"));
+    // The abort phase is the first suspension and precedes every drain.
+    assert!(
+        prefix.find("abort_for_shutdown(").unwrap()
+            < prefix.find("drain!(\"browser socket drain\"").unwrap()
+    );
 
     let surface = source_at("garcon-controller/src/chat_surface/startup.rs");
     let quiesce = surface

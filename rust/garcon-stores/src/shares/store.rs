@@ -12,6 +12,7 @@ use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use garcon_base::{
     KeyedLock,
     domain_error::DomainError,
+    event_loop::microtask_hop,
     json_file_store::{JsonFileStore, JsonWriteOptions, WriteFileError},
     log::{Logger, ScopedLogger, create_logger},
     stored_json::parse_stored_json,
@@ -502,6 +503,8 @@ impl ShareStore {
                     self.state.borrow().available()?;
                     let token = self.state.borrow().chats.get(chat_id).cloned();
                     let Some(token) = token else {
+                        // The original awaits even an empty revocation before releasing the chat lock.
+                        microtask_hop().await;
                         return Ok(false);
                     };
                     self.commit(|index| {

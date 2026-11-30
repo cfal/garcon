@@ -5,6 +5,7 @@ use std::{cell::RefCell, collections::HashSet, error::Error, rc::Rc};
 use futures::future::try_join_all;
 use garcon_base::{
     errors::{ErrorInput, error_metadata},
+    event_loop::{microtask_hop, spawn_started},
     executor_disconnect::as_agent_call_error,
     keyed_lock::LockAborted,
     log::{Logger, ScopedLogger, create_logger},
@@ -362,7 +363,7 @@ impl AgentCatalogService {
                 .contains(&agent_id)
                 .then_some(RequireNativeDiscovery);
             // Like Promise.all, an early failure does not cancel the other catalog reads.
-            let task = tokio::task::spawn_local(async move {
+            let task = spawn_started(async move {
                 owner
                     .get_agent_catalog_entry(
                         &agent_id,
@@ -376,11 +377,9 @@ impl AgentCatalogService {
             });
             async move { task.await? }
         });
-        let entries: Vec<_> = try_join_all(operations)
-            .await?
-            .into_iter()
-            .flatten()
-            .collect();
+        let entries = try_join_all(operations).await;
+        microtask_hop().await;
+        let entries: Vec<_> = entries?.into_iter().flatten().collect();
         let mut priorities = HashSet::new();
         for entry in &entries {
             if let Some(generation) = &entry.generation {
@@ -412,7 +411,7 @@ impl AgentCatalogService {
             .map(|signal| signal.token.clone())
             .unwrap_or_default();
         let strict = query.strict || query.require_native_discovery.is_some();
-        match integration
+        let snapshot = integration
             .catalog()
             .snapshot(AgentCatalogRequest {
                 strict,
@@ -421,8 +420,9 @@ impl AgentCatalogService {
                 timeout_ms: query.timeout_ms,
                 dispatch_deadline: query.dispatch_deadline,
             })
-            .await
-        {
+            .await;
+        microtask_hop().await;
+        match snapshot {
             Ok(snapshot) => {
                 let key = (effective_executor_id(query.executor_id), agent_id.into());
                 if snapshot.requires_strict_model_discovery {

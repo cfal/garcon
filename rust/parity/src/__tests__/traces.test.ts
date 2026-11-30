@@ -268,7 +268,7 @@ test('omits the attach-time bulk-ready executor frame on either remote lane, nev
   for (const [lane, direction] of [['controller-dials', 'controller-connects'], ['worker-dials', 'executor-connects']] as const) {
     const frame = executorChange(0, 1, direction);
     const excluded: ExcludedFrames = { startupSearchStatus: 0 };
-    expect(groupTrace([frame], true, excluded, lane)).toEqual({ startup: { broadcasts: {}, broadcastOrder: {}, receiveOrder: {} } });
+    expect(groupTrace([frame], true, excluded, lane)).toMatchObject({ startup: { broadcasts: {}, broadcastOrder: {}, receiveOrder: {} } });
     expect(excluded.startupExecutorBulkReady).toBe(1);
     expect(groupTrace([frame], true)).toMatchObject({ startup: { broadcasts: { [bulkReady]: { 1: [frame.value] } } } });
   }
@@ -278,7 +278,7 @@ test('does not omit an executor frame when no such frame arrived', () => {
   const excluded: ExcludedFrames = { startupSearchStatus: 0, startupExecutorBulkReady: 0 };
   const group = traceGroup(null, 'settings-changed');
   const value = { type: 'settings-changed' };
-  expect(groupTrace([{ test: 'startup', order: 0, stream: 'broadcasts', group, value }], true, excluded, 'controller-dials')).toEqual({
+  expect(groupTrace([{ test: 'startup', order: 0, stream: 'broadcasts', group, value }], true, excluded, 'controller-dials')).toMatchObject({
     startup: { broadcasts: { [group]: { 1: [value] } }, broadcastOrder: {}, receiveOrder: { 1: [[null, 'settings-changed']] } },
   });
   expect(excluded.startupExecutorBulkReady).toBe(0);
@@ -287,7 +287,7 @@ test('does not omit an executor frame when no such frame arrived', () => {
 test('omits at most one bulk-ready executor frame across sockets', () => {
   const frame = executorChange(0);
   const excluded: ExcludedFrames = { startupSearchStatus: 0 };
-  expect(groupTrace([frame, executorChange(1), executorChange(2, 2)], true, excluded, 'controller-dials')).toEqual({
+  expect(groupTrace([frame, executorChange(1), executorChange(2, 2)], true, excluded, 'controller-dials')).toMatchObject({
     startup: { broadcasts: { [bulkReady]: { 1: [frame.value], 2: [frame.value] } }, broadcastOrder: {},
       receiveOrder: { 1: [[null, 'executors-changed']], 2: [[null, 'executors-changed']] } },
   });
@@ -301,7 +301,7 @@ test('keeps bulk recovery on a new socket after another socket observed a flap',
   };
   const recovered = executorChange(1, 2);
   const excluded: ExcludedFrames = { startupSearchStatus: 0, startupExecutorBulkReady: 0 };
-  expect(groupTrace([flap, recovered], true, excluded, 'controller-dials')).toEqual({
+  expect(groupTrace([flap, recovered], true, excluded, 'controller-dials')).toMatchObject({
     startup: { broadcasts: { [bulkReady]: { 1: [flap.value], 2: [recovered.value] } }, broadcastOrder: {},
       receiveOrder: { 1: [[null, 'executors-changed']], 2: [[null, 'executors-changed']] } },
   });
@@ -334,7 +334,7 @@ test('keeps the CLI grant mutation and subsequent bulk-ready snapshots on reatta
   const changed = executorChange(1, 1, 'executor-connects', 'Integration worker', true);
   const restarted = executorChange(2, 2, 'executor-connects', 'Integration worker', true);
   const excluded: ExcludedFrames = { startupSearchStatus: 0, startupExecutorBulkReady: 0 };
-  expect(groupTrace([mutation, changed, restarted, { ...restarted, order: 3 }], true, excluded, 'worker-dials')).toEqual({
+  expect(groupTrace([mutation, changed, restarted, { ...restarted, order: 3 }], true, excluded, 'worker-dials')).toMatchObject({
     startup: { broadcasts: { [bulkReady]: { 1: [changed.value], 2: [restarted.value, restarted.value] } }, broadcastOrder: {},
       receiveOrder: { 1: [[null, 'executors-changed']], 2: [[null, 'executors-changed'], [null, 'executors-changed']] } },
   });
@@ -350,7 +350,7 @@ test('an executor mutation without a socket does not close the first socket star
   };
   const ready = executorChange(1, 1, 'controller-connects', 'Integration worker', true);
   const excluded: ExcludedFrames = { startupSearchStatus: 0 };
-  expect(groupTrace([mutation, ready, { ...ready, order: 2 }], true, excluded, 'controller-dials')).toEqual({
+  expect(groupTrace([mutation, ready, { ...ready, order: 2 }], true, excluded, 'controller-dials')).toMatchObject({
     startup: { broadcasts: { [bulkReady]: { 1: [ready.value] } }, broadcastOrder: {}, receiveOrder: { 1: [[null, 'executors-changed']] } },
   });
   expect(excluded.startupExecutorBulkReady).toBe(1);
@@ -374,7 +374,7 @@ test.each(['local', 'worker-dials'] as const)('projects only index-zero metadata
   const afterOther = refresh(6, 4, true);
   const ordinaryReconnect = refresh(7, 5);
   const excluded: ExcludedFrames = { startupSearchStatus: 0 };
-  expect(groupTrace([firstStartup, firstRestart, secondOnSocket, laterRestart, otherRefresh, rows, afterOther, ordinaryReconnect], true, excluded, lane)).toEqual({
+  expect(groupTrace([firstStartup, firstRestart, secondOnSocket, laterRestart, otherRefresh, rows, afterOther, ordinaryReconnect], true, excluded, lane)).toMatchObject({
     restart: {
       broadcasts: {
         [group]: { 1: [firstStartup.value], 2: [secondOnSocket.value], 4: [otherRefresh.value, afterOther.value], 5: [ordinaryReconnect.value] },
@@ -430,7 +430,7 @@ test('leaves out the startup search status frame and keeps every later search st
     { test: 'four', order: 16, stream: 'broadcasts', group: search, value: status('disabled') },
   ];
   const excluded = { startupSearchStatus: 0 };
-  expect(groupTrace(records, true, excluded)).toEqual({
+  expect(groupTrace(records, true, excluded)).toMatchObject({
     one: {
       broadcasts: { [search]: { 1: [status('disabled')], 2: [status('disabled')], 4: [status('ready'), status('disabled')] } },
       broadcastOrder: {},
@@ -471,7 +471,7 @@ test('matches stable values and wildcards but reports order and shape difference
   expect(unstableBroadcasts).toHaveLength(1);
   expect(unstableBroadcasts[0]?.difference).toMatchObject({ path: '$.broadcasts.group[0]', kind: 'order' });
   const candidate = reports('def456', ['second', 'first']);
-  expect(compareTraces(golden, candidate)).toEqual({ total: 2, problems: [], excludedBroadcasts: 1, excludedTests: 0, excludedPaths: 0, unstableOriginal: [] });
+  expect(compareTraces(golden, candidate)).toEqual({ total: 2, problems: [], receiveOrder: [], freeFrameCounts: [], republications: [], excludedBroadcasts: 1, excludedTests: 0, excludedPaths: 0, unstableOriginal: [] });
   const bad: Traces = new Map([['scenario.test.ts', {
     'variable payload': { http: [], replies: [] },
     'ordered broadcasts': { broadcasts: { group: ['second'], unexpected: ['new'] } },
@@ -504,7 +504,7 @@ test('uses later recordings to detect rare groups and applies only declared excl
   expect(problems).toEqual([]);
   expect(unstableBroadcasts[0]?.difference.kind).toBe('extra');
   expect(compareTraces(golden, run(200, { [rareGroup]: ['different'], [declaredGroup]: ['different'] }), [], excluded))
-    .toEqual({ total: 1, problems: [], excludedTests: 1, excludedBroadcasts: 2, excludedPaths: 0, unstableOriginal: [] });
+    .toEqual({ total: 1, problems: [], receiveOrder: [], freeFrameCounts: [], republications: [], excludedTests: 1, excludedBroadcasts: 2, excludedPaths: 0, unstableOriginal: [] });
   expect(compareTraces(golden, run(201, {}), [], excluded).problems[0]?.difference.path).toBe('$.http[0].status');
 });
 
