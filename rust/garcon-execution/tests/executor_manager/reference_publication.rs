@@ -20,6 +20,9 @@ use super::{ID, fixture};
 
 const CHAT: &str = "1767225600000001";
 
+#[path = "reference_publication/boundaries.rs"]
+mod boundaries;
+
 #[derive(Clone, Copy)]
 enum Outcome {
     Confirmed,
