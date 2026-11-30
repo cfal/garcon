@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import type { TranscriptSearchStatusResponse } from '../../../common/chat-search.js';
 import type { ClearChatRequest } from '../../../common/chat-clear.js';
 import { isRecord } from '../../../common/json.js';
+import type { SettingsChangedMessage } from '../../../common/ws-events.js';
 import { TRANSCRIPT_SEARCH_SCHEMA_VERSION } from '../../../server-agents/common/src/search/schema.js';
 import {
   SEARCH_CORPUS_TIER_S,
@@ -225,19 +226,24 @@ describe('transcript search v9 availability', () => {
       expect(indexed.states.map(({ chat_id }) => chat_id)).toEqual([...corpus.denseChatIds].sort());
       expect(indexed.chunks.some(({ chat_id }) => chat_id === absent)).toBe(true);
 
-      await fixture.restartGarcon({ beforeStart: async () => {
-        const path = join(fixture.dirs.workspace, 'chats.json');
-        const registry: unknown = JSON.parse(await readFile(path, 'utf8'));
-        if (!isRecord(registry) || !isRecord(registry.sessions) || !Object.hasOwn(registry.sessions, absent)) {
-          throw new Error('The fixture registry does not contain the chat to remove.');
-        }
-        delete registry.sessions[absent];
-        // Leaves a genuinely indexed orphan without using the live delete notification.
-        await writeFile(path, `${JSON.stringify(registry)}\n`);
-        expect(readIndexedState(derivedPath)).toEqual(indexed);
-      } });
-
-      await fixture.client.waitForSearchPhase(['ready'], { timeoutMs: 10_000 });
+      await fixture.restartGarcon({
+        beforeStart: async () => {
+          const path = join(fixture.dirs.workspace, 'chats.json');
+          const registry: unknown = JSON.parse(await readFile(path, 'utf8'));
+          if (!isRecord(registry) || !isRecord(registry.sessions) || !Object.hasOwn(registry.sessions, absent)) {
+            throw new Error('The fixture registry does not contain the chat to remove.');
+          }
+          delete registry.sessions[absent];
+          // Leaves a genuinely indexed orphan without using the live delete notification.
+          await writeFile(path, `${JSON.stringify(registry)}\n`);
+          expect(readIndexedState(derivedPath)).toEqual(indexed);
+        },
+        // The startup prune runs in the background. Attach the browser after
+        // it finishes so the trace starts at the same search state on both stacks.
+        beforeConnect: async (replacement) => {
+          await replacement.waitForSearchPhase(['ready'], { timeoutMs: 10_000 });
+        },
+      });
       expect((await fixture.client.listChats()).sessions.map(({ id }) => id).sort()).toEqual(survivors);
       expect(readIndexedState(derivedPath)).toEqual({
         states: indexed.states.filter(({ chat_id }) => chat_id !== absent),
@@ -245,13 +251,20 @@ describe('transcript search v9 availability', () => {
       });
       const found = await fixture.client.searchChats(query);
       expect(found.results.map(({ chatId }) => chatId).sort()).toEqual(survivors);
-    });
+    }, { executorReadiness: 'primary-and-bulk' });
   }, 60_000);
 
   test('[TLV5-SEARCH.03-SERVER-01] builds, searches, restarts idempotently, and prunes', async () => {
     await withIntegrationFixture('transcript-search-v9-availability', async (fixture) => {
       const corpus = await createSearchCorpusChats(fixture, SEARCH_CORPUS_TIER_S);
-      await fixture.client.updateSettings({ features: { transcriptSearch: { enabled: true } } });
+      const { client } = fixture;
+      const afterIndex = client.markEvents();
+      const { settings } = await client.updateSettings({ features: { transcriptSearch: { enabled: true } } });
+      // The settings snapshot broadcasts independently of the HTTP response.
+      await client.waitForEvent((event): event is SettingsChangedMessage =>
+        event.type === 'settings-changed' && event.settings.version === settings.version
+          && event.settings.features.transcriptSearch.enabled,
+      'transcript search enabled settings snapshot', { afterIndex });
       await fixture.restartGarcon({
         beforeStart: async () => {
           await bulkAppendCorpusRows(fixture.dirs.workspace, corpus, SEARCH_CORPUS_TIER_S);
@@ -298,7 +311,7 @@ describe('transcript search v9 availability', () => {
         'transcript-ledgers',
         deletedChatId,
       )))).toMatchObject({ code: 'ENOENT' });
-    });
+    }, { executorReadiness: 'primary-and-bulk' });
   }, 120_000);
 
   test('[TLV5-SEARCH.10-SERVER-01] discards v7/v8 files and recreates corrupt current index files', async () => {

@@ -152,6 +152,13 @@ pub trait QueueDispatchCallbacks {
         &self,
         chat_id: &str,
     ) -> ExecutionOperationResult<()>;
+    async fn wait_for_terminal_enqueue(
+        &self,
+        _chat_id: &str,
+        _run_id: &str,
+    ) -> ExecutionOperationResult<()> {
+        Ok(())
+    }
     fn publish_turn_failed(
         &self,
         chat_id: &str,
@@ -482,6 +489,7 @@ impl QueueDrainer {
             return Ok(true);
         }
         if attempt.has_terminal_commit() {
+            self.wait_for_terminal_enqueue(chat_id, attempt).await?;
             return Ok(false);
         }
         let message = error.to_string();
@@ -499,6 +507,7 @@ impl QueueDrainer {
             return Ok(true);
         }
         if attempt.has_terminal_commit() {
+            self.wait_for_terminal_enqueue(chat_id, attempt).await?;
             return Ok(false);
         }
         if let DequeuedTurnInput::User { entry } = input {
@@ -518,6 +527,22 @@ impl QueueDrainer {
             callbacks.retire_attempt(chat_id, attempt)?;
         }
         Ok(matches!(input, DequeuedTurnInput::Control { .. }))
+    }
+
+    async fn wait_for_terminal_enqueue(
+        &self,
+        chat_id: &str,
+        attempt: &QueueExecutionAttempt,
+    ) -> ExecutionOperationResult<()> {
+        if let Some(run) = attempt.identity().turn_id.as_deref() {
+            // Drain cleanup publishes a phase of its own. It must follow the
+            // committed terminal, not just the transcript row that carries it.
+            self.deps
+                .callbacks
+                .wait_for_terminal_enqueue(chat_id, run)
+                .await?;
+        }
+        Ok(())
     }
 
     async fn run_provider(
