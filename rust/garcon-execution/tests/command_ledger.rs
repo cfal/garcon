@@ -18,6 +18,9 @@ use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
+#[path = "support/command_ledger_titles.rs"]
+mod command_ledger_titles;
+
 fn typed<T: DeserializeOwned>(value: &Value) -> Result<T, CaseError> {
     serde_json::from_value(value.clone())
         .map_err(|error| CaseError::undeliverable(error.to_string()))
@@ -409,7 +412,7 @@ async fn does_not_attach_a_pre_schedule_retry_waiter_to_the_replacement_turn() {
 }
 
 #[tokio::test]
-async fn defers_public_completion_until_deletion_resolves() {
+async fn keeps_terminal_turns_private_until_chat_deletion_is_committed() {
     for confirmed in [false, true] {
         let ledger = ledger(CommandLedgerOptions::default());
         let first = accept(&ledger, "first").await;
@@ -420,17 +423,20 @@ async fn defers_public_completion_until_deletion_resolves() {
             .await
             .unwrap();
         ledger
+            .mark_public_terminal("chat", "first", None)
+            .await
+            .unwrap();
+        ledger
             .mark_public_terminal("chat", "first", Some(InterruptionReason::ChatDeleted))
             .await
             .unwrap();
-        assert!(
-            ledger
-                .get_turn_record("chat", "first")
-                .await
-                .unwrap()
-                .public_terminal_at()
-                .is_none()
+        let private = ledger.get_turn_record("chat", "first").await.unwrap();
+        assert!(private.public_terminal_at().is_none());
+        assert_eq!(
+            private.interruption_reason(),
+            Some(&InterruptionReason::ChatDeleted)
         );
+        assert_eq!(private.status, CommandLedgerStatus::Finished);
         let expected = if confirmed {
             ledger.mark_chat_interrupted("chat").await.unwrap();
             InterruptionReason::ChatDeleted
@@ -438,15 +444,10 @@ async fn defers_public_completion_until_deletion_resolves() {
             ledger.cancel_chat_deletion("chat").await.unwrap();
             InterruptionReason::UserStop
         };
-        assert_eq!(
-            waiter
-                .finish()
-                .await
-                .unwrap()
-                .unwrap()
-                .interruption_reason(),
-            Some(&expected)
-        );
+        let published = waiter.finish().await.unwrap().unwrap();
+        assert_eq!(published.interruption_reason(), Some(&expected));
+        assert_eq!(published.status, CommandLedgerStatus::Finished);
+        assert!(published.public_terminal_at().is_some());
     }
 }
 
@@ -512,7 +513,7 @@ async fn published_receipt_keeps_its_result_and_terminal_when_late_notifications
 }
 
 #[tokio::test]
-async fn result_retention_pressure_keeps_unpublished_and_empty_finals() {
+async fn bounds_aggregate_result_memory_while_every_retained_turn_is_still_pending() {
     let ledger = ledger(CommandLedgerOptions {
         total_turn_result_byte_limit: Some(4.0),
         ..Default::default()
@@ -567,7 +568,7 @@ async fn result_retention_pressure_keeps_unpublished_and_empty_finals() {
 }
 
 #[tokio::test]
-async fn rolling_back_a_deletion_only_changes_its_unpublished_receipts() {
+async fn publishes_an_acknowledged_stop_as_user_stop_when_deletion_is_rolled_back() {
     let ledger = ledger(CommandLedgerOptions::default());
     accept(&ledger, "published").await;
     let published = ledger
@@ -596,6 +597,7 @@ async fn rolling_back_a_deletion_only_changes_its_unpublished_receipts() {
     ledger.cancel_chat_deletion("chat").await.unwrap();
 
     let resumed = ledger.get_turn_record("chat", "pending").await.unwrap();
+    assert_eq!(resumed.status, CommandLedgerStatus::Finished);
     assert_eq!(
         resumed.interruption_reason(),
         Some(&InterruptionReason::UserStop)
@@ -652,10 +654,10 @@ async fn a_clock_outside_the_date_range_reports_a_range_error() {
 }
 
 #[tokio::test]
-async fn bounds_retained_steering_identities_and_gets_the_error_through_erasure() {
+async fn bounds_retained_steering_identities_without_evicting_known_outcomes() {
     let ledger = ledger(CommandLedgerOptions {
         record_limit: Some(0.0),
-        steer_identity_limit: Some(1.0),
+        steer_identity_limit: Some(2.0),
         ..Default::default()
     });
     let first = input("steer", "first", None);
@@ -663,16 +665,30 @@ async fn bounds_retained_steering_identities_and_gets_the_error_through_erasure(
         panic!("expected the first steer");
     };
     ledger
-        .settle_terminal(&record.key, CommandTerminalStatus::Finished, [])
+        .settle_terminal(
+            &record.key,
+            CommandTerminalStatus::Finished,
+            [Change::TurnId(Some("turn".into()))],
+        )
         .await
         .unwrap();
-    assert!(matches!(
-        ledger.accept(&first).await.unwrap(),
-        LedgerAcceptResult::Duplicate { .. }
-    ));
+    let second = input("steer", "second", None);
+    let LedgerAcceptResult::Accepted { record } = ledger.accept(&second).await.unwrap() else {
+        panic!("second steer expected");
+    };
+    ledger
+        .settle_terminal(
+            &record.key,
+            CommandTerminalStatus::Failed,
+            [Change::Detail(Detail::ErrorCode(Some(
+                "STEER_TURN_UNAVAILABLE".into(),
+            )))],
+        )
+        .await
+        .unwrap();
     let error: Box<dyn std::error::Error> = Box::new(
         ledger
-            .accept(&input("steer", "second", None))
+            .accept(&input("steer", "third", None))
             .await
             .unwrap_err(),
     );
@@ -682,6 +698,32 @@ async fn bounds_retained_steering_identities_and_gets_the_error_through_erasure(
     assert_eq!(
         diagnostic.diagnostic_metadata().name,
         "SteerIdentityCapacityError"
+    );
+    let LedgerAcceptResult::Duplicate { record } = ledger.accept(&first).await.unwrap() else {
+        panic!("first steer must survive capacity");
+    };
+    assert_eq!(record.status, CommandLedgerStatus::Finished);
+    assert_eq!(record.turn_id.as_deref(), Some("turn"));
+    assert!(matches!(
+        ledger
+            .accept(&input("agent-run", "first", None))
+            .await
+            .unwrap(),
+        LedgerAcceptResult::Conflict { .. }
+    ));
+    assert!(matches!(
+        ledger
+            .accept(&input("agent-run", "fourth", None))
+            .await
+            .unwrap(),
+        LedgerAcceptResult::Accepted { .. }
+    ));
+    assert!(
+        ledger
+            .observe(&input("steer", "unseen", None))
+            .await
+            .unwrap()
+            .is_none()
     );
 }
 
