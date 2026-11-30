@@ -22,9 +22,9 @@ use garcon_js::json::{Opaque, is_truthy, stringify};
 use garcon_js::{number_to_string, trim};
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncReadExt};
-use tokio::sync::oneshot;
+use tokio::sync::{Notify, oneshot};
 use tokio::task::{JoinHandle, spawn_local};
-use tokio::time::{sleep, timeout};
+use tokio::time::sleep;
 
 use super::errors::{AcpRpcError, boxed, plain_error, shared, shared_error};
 use super::protocol::{AcpJsonRpcId, AcpJsonRpcMessage};
@@ -178,6 +178,8 @@ struct TransportInner {
     listeners: Listeners,
     stdout_lines: RefCell<LineBuffer>,
     stderr_lines: RefCell<LineBuffer>,
+    /// Wakes the exit drain each time the transport disconnects.
+    disconnected: Notify,
 }
 
 /// A JSON-RPC connection to one agent process over its standard streams.
@@ -207,6 +209,7 @@ impl AcpTransport {
             listeners: Listeners::default(),
             stdout_lines: RefCell::new(LineBuffer::new()),
             stderr_lines: RefCell::new(LineBuffer::new()),
+            disconnected: Notify::new(),
         });
         // INFALLIBLE: the handle is set once, before anyone else holds the transport.
         assert!(inner.me.set(Rc::downgrade(&inner)).is_ok());
@@ -525,6 +528,7 @@ impl TransportInner {
         drop(self.take_held_output());
         self.reject_all_pending(&error);
         self.state.borrow_mut().process = None;
+        self.disconnected.notify_one();
     }
 
     fn close_with_error(&self, error: Rc<dyn Error>, signal: AcpSignal) {
@@ -776,14 +780,29 @@ impl TransportInner {
                 }
             };
             // Tokio may deliver child exit before waking the reader for
-            // buffered bytes and EOF. A descendant can keep stdout open.
-            let connected = transport
-                .upgrade()
-                .is_some_and(|inner| inner.is_process(generation));
-            if let Some(mut stdout) = stdout
-                && (!connected || timeout(STDOUT_EXIT_DRAIN_LIMIT, &mut stdout).await.is_err())
-            {
-                stdout.abort();
+            // buffered bytes and EOF. A descendant can keep stdout open. The
+            // drain ends at EOF, at its limit, or as soon as the transport
+            // closes, so nothing a descendant writes after that is consumed.
+            if let Some(mut stdout) = stdout {
+                let cap =
+                    tokio::time::sleep_until(tokio::time::Instant::now() + STDOUT_EXIT_DRAIN_LIMIT);
+                tokio::pin!(cap);
+                let drained = loop {
+                    let Some(inner) = transport
+                        .upgrade()
+                        .filter(|inner| inner.is_process(generation))
+                    else {
+                        break false;
+                    };
+                    tokio::select! {
+                        _ = &mut stdout => break true,
+                        _ = &mut cap => break false,
+                        _ = inner.disconnected.notified() => {}
+                    }
+                };
+                if !drained {
+                    stdout.abort();
+                }
             }
             let Some(inner) = transport.upgrade() else {
                 return;

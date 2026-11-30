@@ -738,6 +738,51 @@ setInterval(() => {}, 10000);
         assert!(control.kills().is_empty());
     }
 
+    /// Closing the transport while a descendant still holds the exited child's
+    /// stdout ends the drain at once. Nothing written after that is consumed.
+    pub(super) async fn ends_the_exit_drain_as_soon_as_the_transport_closes() {
+        let (process, control) = FakeAcpProcess::create();
+        let transport = transport_for(process, 1000.0);
+        transport
+            .connect(&spec("agent", &[], BTreeMap::new()))
+            .unwrap();
+        let exit = Rc::new(Deferred::new());
+        let _exit = transport.on_exit({
+            let exit = Rc::clone(&exit);
+            move |code| exit.resolve(code)
+        });
+        let diagnostics = Rc::new(RefCell::new(Vec::new()));
+        let _stderr = transport.on_stderr({
+            let diagnostics = Rc::clone(&diagnostics);
+            move |line| diagnostics.borrow_mut().push(line.to_owned())
+        });
+        let reader_dropped = control.when_stdout_reader_drops();
+        let pending = transport.request("slow", None, AcpRequestOptions::default());
+        let before_exit = tokio::time::Instant::now();
+        control.exit(7);
+        // A descendant still owns stdout, so the exit watcher is draining it.
+        sleep(STDOUT_EXIT_DRAIN_LIMIT / 2).await;
+        assert!(transport.is_connected());
+        transport.close();
+        control.write_stdout(b"not a protocol line\n");
+
+        let (reply, code, dropped) = tokio::join!(
+            within(pending),
+            within(exit.shared()),
+            timeout(LIMIT, reader_dropped),
+        );
+        assert_eq!(reply.unwrap_err().to_string(), "ACP transport closed");
+        assert_eq!(code.unwrap(), 7);
+        dropped
+            .expect("stdout reader was not cancelled at the close")
+            .unwrap();
+        assert_eq!(before_exit.elapsed(), STDOUT_EXIT_DRAIN_LIMIT / 2);
+        settle().await;
+        assert!(diagnostics.borrow().is_empty());
+        assert_eq!(control.kills(), [AcpSignal::Sigterm]);
+        assert!(!transport.is_connected());
+    }
+
     pub(super) async fn reconnect_discards_the_previous_processs_partial_line() {
         let (first, previous) = FakeAcpProcess::create();
         let (second, current) = FakeAcpProcess::create();
@@ -1224,6 +1269,7 @@ local_tests! {
         lets_a_request_opt_out_of_the_transport_timeout,
         rejects_pending_requests_when_closed,
         rejects_pending_requests_when_the_process_exits,
+        ends_the_exit_drain_as_soon_as_the_transport_closes,
         reconnect_discards_the_previous_processs_partial_line,
         tells_a_listener_attached_after_the_process_exited_about_the_exit,
         writes_notifications_without_an_id,
