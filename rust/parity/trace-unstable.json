@@ -37,6 +37,34 @@
   {
     "lane": "local",
     "suite": "integration-tests/tests/server/claude-scripted-interrupt.test.ts",
+    "test": "scripted Claude interrupt lifecycle > [TLV5-L07.03-CLAUDE-SCRIPTED-01] fences a held Claude reply at the applicable Reload boundary",
+    "path": "$.broadcasts",
+    "reason": "Eight original full-file runs on Local captured 15 activity frames on socket 1 seven times and 14 once, differing by one null chat-activity-updated after Stop."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/claude-scripted-interrupt.test.ts",
+    "test": "scripted Claude interrupt lifecycle > [TLV5-A01-CLAUDE-SCRIPTED-01] reconciles persisted Claude output withheld at a controller crash only on Reload",
+    "path": "$.broadcasts",
+    "reason": "All six original runs delivered two native-transcript-drift notices on socket 2. Three runs also captured executors-changed with worker bulk ready on the replacement socket after controller restart, and three did not."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/claude-scripted-interrupt.test.ts",
+    "test": "scripted Claude interrupt lifecycle > [TLV5-A01-CLAUDE-SCRIPTED-01] reconciles persisted Claude output withheld at a controller crash only on Reload",
+    "path": "$.broadcasts",
+    "reason": "All six original runs delivered two native-transcript-drift notices on socket 2. One run also captured executors-changed with worker bulk ready on the replacement socket after controller restart, and five did not."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/claude-scripted-interrupt.test.ts",
+    "test": "scripted Claude interrupt lifecycle > interrupts an active command and sends its queued successor exactly once",
+    "path": "$.broadcasts",
+    "reason": "One of eight original runs delivered chat-messages at socket 1, chat 1 order index 12. The other seven had chat-processing-updated for the successor entering running at that index."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/claude-scripted-interrupt.test.ts",
     "test": "scripted Claude interrupt lifecycle > interrupts an active command and sends its queued successor exactly once",
     "path": "$.broadcasts",
     "reason": "Independent original recordings differed at socket 1, chat 1 order index 12: chat-processing-updated in one and chat-messages in the other."
