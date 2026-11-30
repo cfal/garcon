@@ -796,11 +796,11 @@ bun rust/parity/cli.ts suites --lanes controller-dials,worker-dials --require-tr
   --left original,original,original --right rust,rust,original "${suites[@]}"
 ```
 
-`--require-traces` checks every selected lane and file for a golden before
-starting tests. The projection retains each socket's broadcast payloads and
-its per-chat order of row, processing, and terminal events, without HTTP
-bodies or direct replies. Frames arriving on different sockets may
-interleave freely.
+`--require-traces` checks every selected lane and file for a golden or a
+whole-test unstable-original declaration before starting tests. The projection
+retains each socket's broadcast payloads and its per-chat order of row,
+processing, and terminal events, without HTTP bodies or direct replies.
+Frames arriving on different sockets may interleave freely.
 
 The projection leaves out the startup search status frame: the first
 `transcript-search-status` a socket receives, when it carries the empty v1
@@ -811,6 +811,12 @@ it to a test socket. `STARTUP_SEARCH_STATUS` in `src/trace-unstable.ts`
 records the reason and the tests that pin the publication itself. Every later
 search status frame stays compared in order. Recording, `traces compare` and
 the suite report count the frames left out on each side.
+
+On sockets opened by the fixture after a controller restart, the projection
+also leaves out the first list refresh if it is the workspace-wide
+`chat-list-refresh-requested` with reason `metadata-repaired`. A socket that
+attaches after repair has no stale list to refresh. Other list refreshes
+stay compared. Reports count the omissions and cite the publication tests.
 
 A missing trace or different broadcast fails the suite comparison, except for
 traces in [the open trace regression list](parity/suite-trace-regressions.json).
@@ -841,8 +847,10 @@ Recordings use two sequential runs with the pinned Bun and the original
 controller and worker; use `--runs <N>` to sample more. Review every printed
 wildcard. `rust/parity/trace-unstable.json` declares original nondeterminism by
 lane, suite and either full test name or normalized chat ID (or `null`) and
-event type. A declaration without `lane` applies only to Local. A test
-declaration with a `path` excludes only that JSON path, not the whole test.
+event type. A declaration without `lane` applies only to Local. A test declared
+at the broadcast root (`"path": "$.broadcasts"`) requires an explicit lane and
+is reported as unstable-original, with no golden or parity result. Other test
+declarations with a `path` exclude only that JSON path.
 Declarations include a reason and are counted separately. HTTP and
 reply structure and order otherwise block recording on change. Broadcast
 groups that disagree across recording runs are also reported and saved as

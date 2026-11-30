@@ -22,6 +22,12 @@ export function remoteBackendsForTrace(env = process.env): readonly Exclude<Exec
   return !traced || traced === 'in-process' ? ['remote-controller-dials', 'remote-executor-dials'] : [traced];
 }
 
+export function backendsForTrace<const T extends ExecutionBackend>(choices: readonly T[], env = process.env): readonly T[] {
+  if (!env.GARCON_TEST_TRACE_DIR) return choices;
+  const selected = executionBackend(env.GARCON_TEST_EXECUTION_BACKEND ?? 'in-process');
+  return choices.filter(backend => backend === selected);
+}
+
 export function executorLaunch(repoRoot: string): { command: string[]; environment: Record<string, string> } {
   const worker = process.env.GARCON_TEST_WORKER ?? 'original';
   if (worker === 'original') return { command: [process.execPath, 'server/main.ts', 'executor'], environment: {} };

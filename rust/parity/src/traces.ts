@@ -2,7 +2,7 @@ import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { compareWithKnown, missingKnownCase, type KnownDifference } from './known-differences.js';
 import type { Lane } from './suite-lanes.js';
-import { STARTUP_SEARCH_STATUS, traceGroup, type TraceExclusion } from './trace-unstable.js';
+import { RESTART_METADATA_REFRESH, STARTUP_SEARCH_STATUS, isUnstableOriginal, traceGroup, type TraceExclusion } from './trace-unstable.js';
 import { childPath, firstDifference, isObject, mergeRecordings, wildcardPaths, type Difference, type Json } from './wildcard.js';
 import type { TraceRecord } from './trace-sink.js';
 
@@ -16,6 +16,7 @@ const causalEvents = new Set(['chat-messages', 'chat-processing-updated', 'chat-
 export interface ExcludedFrames {
   startupSearchStatus: number;
   startupExecutorBulkReady?: number;
+  restartMetadataRefresh?: number;
 }
 
 export const STARTUP_EXECUTOR_BULK_READY = {
@@ -76,15 +77,27 @@ export function groupTrace(records: TraceRecord[], broadcastsOnly = false, exclu
   const executorStartup = new Map<string, { seen: Set<string>; closed: Set<string>; cliGrant: boolean }>();
   const tests = new Map<string, Streams | BroadcastStreams>();
   const searchSockets = new Map<string, { received: Set<string>; changed: Set<string> }>();
+  const restartRefreshSockets = new Map<string, Set<string>>();
   const socketsOf = (test: string) => {
     const sockets = searchSockets.get(test) ?? { received: new Set<string>(), changed: new Set<string>() };
     searchSockets.set(test, sockets);
     return sockets;
   };
-  for (const { test, stream, group, socket, value } of records.sort((a, b) => a.order - b.order)) {
+  for (const { test, stream, group, socket, afterControllerRestart, value } of records.sort((a, b) => a.order - b.order)) {
     const streams = tests.get(test) ?? (broadcastsOnly ? { broadcasts: {}, broadcastOrder: {} } : { http: [], replies: [], broadcasts: {} });
     tests.set(test, streams);
     const socketId = String(socket ?? 1);
+    if (stream === 'broadcasts' && group === RESTART_METADATA_REFRESH.group) {
+      const received = restartRefreshSockets.get(test) ?? new Set<string>();
+      restartRefreshSockets.set(test, received);
+      const first = !received.has(socketId);
+      received.add(socketId);
+      if (first && afterControllerRestart && isObject(value) && Object.keys(value).length === 3
+        && value.type === 'chat-list-refresh-requested' && value.chatId === null && value.reason === 'metadata-repaired') {
+        if (excluded) excluded.restartMetadataRefresh = (excluded.restartMetadataRefresh ?? 0) + 1;
+        continue;
+      }
+    }
     if (stream === 'broadcasts' && group === STARTUP_SEARCH_STATUS.group) {
       const sockets = socketsOf(test);
       const first = !sockets.received.has(socketId);
@@ -243,18 +256,20 @@ function withoutPaths(sample: Json | undefined, paths: ReadonlySet<string> | und
 
 function suiteExclusions(exclusions: readonly TraceExclusion[], suite: string) {
   const tests = new Map<string, string>();
+  const unstableOriginal = new Map<string, string>();
   const groups = new Map<string, string>();
   const paths = new Map<string, Set<string>>();
   for (const entry of exclusions) {
     if (entry.suite !== suite) continue;
-    if ('test' in entry && entry.path !== undefined) {
+    if (isUnstableOriginal(entry)) unstableOriginal.set(entry.test, entry.reason);
+    else if ('test' in entry && entry.path !== undefined) {
       const omitted = paths.get(entry.test) ?? new Set<string>();
       omitted.add(entry.path);
       paths.set(entry.test, omitted);
     } else if ('test' in entry) tests.set(entry.test, entry.reason);
     else groups.set(traceGroup(entry.chat, entry.type), entry.reason);
   }
-  return { tests, groups, paths };
+  return { tests, unstableOriginal, groups, paths };
 }
 
 function stableStreams(
@@ -302,7 +317,7 @@ export function mergeTraces(runs: [Traces, Traces, ...Traces[]], exclusions: rea
     const sampleTests = runs.map((run) => run.get(suite) ?? {});
     const tests = new Map<string, Json>();
     for (const test of [...new Set(sampleTests.flatMap((sample) => Object.keys(sample)))].sort()) {
-      if (declarations.tests.has(test)) continue;
+      if (declarations.tests.has(test) || declarations.unstableOriginal.has(test)) continue;
       const paths = declarations.paths.get(test);
       const samples = sampleTests.map((sample) => withoutPaths(Object.hasOwn(sample, test) ? sample[test] : undefined, paths));
       const streams = stableStreams(samples, declarations.groups, (difference) => unstableBroadcasts.push({ suite, test, difference }));
@@ -337,8 +352,10 @@ export function compareTraces(expected: Traces, actual: Traces, known: readonly 
   excludedBroadcasts: number;
   excludedTests: number;
   excludedPaths: number;
+  unstableOriginal: { suite: string; test: string; reason: string }[];
 } {
   const problems: TraceDifference[] = [];
+  const unstableOriginal: { suite: string; test: string; reason: string }[] = [];
   let total = 0;
   let excludedBroadcasts = 0;
   let excludedTests = 0;
@@ -348,12 +365,13 @@ export function compareTraces(expected: Traces, actual: Traces, known: readonly 
     const after = actual.get(suite) ?? {};
     const approvals = known.filter((entry) => entry.scope === 'suite' && entry.name === suite);
     const declarations = suiteExclusions(exclusions, suite);
+    for (const [test, reason] of declarations.unstableOriginal) unstableOriginal.push({ suite, test, reason });
     excludedTests += declarations.tests.size;
     excludedBroadcasts += declarations.groups.size;
     for (const paths of declarations.paths.values()) excludedPaths += paths.size;
     const names = new Set(keys(before, after));
     for (const test of names) {
-      if (declarations.tests.has(test)) continue;
+      if (declarations.tests.has(test) || declarations.unstableOriginal.has(test)) continue;
       total += 1;
       let expectedTest = Object.hasOwn(before, test) ? before[test] : undefined;
       const groups = new Set(declarations.groups.keys());
@@ -376,13 +394,13 @@ export function compareTraces(expected: Traces, actual: Traces, known: readonly 
       if (difference) problems.push({ suite, test, difference });
     }
     for (const entry of approvals) {
-      if (names.has(entry.case) || declarations.tests.has(entry.case)) continue;
+      if (names.has(entry.case) || declarations.tests.has(entry.case) || declarations.unstableOriginal.has(entry.case)) continue;
       names.add(entry.case);
       total += 1;
       problems.push({ suite, test: entry.case, difference: missingKnownCase(entry) });
     }
   }
-  return { total, problems, excludedBroadcasts, excludedTests, excludedPaths };
+  return { total, problems, excludedBroadcasts, excludedTests, excludedPaths, unstableOriginal };
 }
 
 export function formatTraceDifferences(problems: TraceDifference[], label = 'FAIL'): string {

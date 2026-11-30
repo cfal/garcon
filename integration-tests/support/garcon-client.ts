@@ -216,6 +216,7 @@ export interface GarconTestClientOptions {
   executorId?: string;
   authToken?: string | null;
   createWebSocket?: (url: string, protocols: string[]) => GarconWebSocket;
+  traceAfterControllerRestart?: boolean;
   redactSensitiveDiagnostics?: boolean;
   requestTimeoutMs?: number;
 }
@@ -359,7 +360,7 @@ export class GarconTestClient {
 
   static async connect(baseUrl: string, options: GarconTestClientOptions = {}): Promise<GarconTestClient> {
     const client = new GarconTestClient(baseUrl, options);
-    await client.reconnect();
+    await client.#connectSocket(options.traceAfterControllerRestart);
     return client;
   }
 
@@ -412,11 +413,15 @@ export class GarconTestClient {
   }
 
   async reconnect(): Promise<void> {
+    await this.#connectSocket();
+  }
+
+  async #connectSocket(afterControllerRestart?: boolean): Promise<void> {
     await this.#waitForReceives();
     this.assertProtocolHealthy();
     if (this.#socket && this.#socket.readyState === WEB_SOCKET_OPEN) return;
     const wsUrl = this.#baseUrl.replace(/^http/, 'ws') + '/ws';
-    this.#trace?.reconnect();
+    this.#trace?.reconnect(afterControllerRestart);
     const socket = this.#createWebSocket(wsUrl, webSocketProtocolsForAuth(this.#authToken));
     this.#socket = socket;
     const opened = new Deferred<void>();

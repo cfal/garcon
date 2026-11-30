@@ -3,31 +3,15 @@
     "lane": "worker-dials",
     "suite": "integration-tests/tests/server/executor-scripted-steer-reconnect.test.ts",
     "test": "a steer queued before the turn can take it reaches that turn across a link outage (remote-executor-dials)",
+    "path": "$.broadcasts",
     "reason": "Two original Bun 1.4.3 recordings observed six versus seven executors-changed frames on socket 1 after projecting attach-time frames. The live outage and recovery sequence is not reproducible; the test has no golden for this lane."
   },
   {
-    "suite": "integration-tests/tests/server/fork-run.test.ts",
-    "test": "fork-run lifecycle > atomically forks provider context, runs once, and survives restart",
-    "path": "$.broadcasts[\"[null,\\\"chat-list-refresh-requested\\\"]\"]",
-    "reason": "Across three Bun 1.4.3 per-socket recordings on 90669c3ff, the replacement socket received one metadata-repaired refresh in one sample and no refresh in another. Startup repair races socket attachment."
-  },
-  {
-    "suite": "integration-tests/tests/server/claude-scripted-permissions.test.ts",
-    "test": "scripted Claude permissions > [TLV5-PERM.07-CLAUDE-SCRIPTED-01] keeps permission history inert after a server restart",
-    "path": "$.broadcasts[\"[null,\\\"chat-list-refresh-requested\\\"]\"]",
-    "reason": "Original recordings before holding the search timer showed the metadata-repaired refresh racing replacement socket attachment."
-  },
-  {
-    "suite": "integration-tests/tests/server/claude-scripted-permissions.test.ts",
-    "test": "scripted Claude permissions > keeps bypass after a restart and explains the removal check Claude Code still raises",
-    "path": "$.broadcasts[\"[null,\\\"chat-list-refresh-requested\\\"]\"]",
-    "reason": "Original recordings before holding the search timer showed the metadata-repaired refresh racing replacement socket attachment."
-  },
-  {
-    "suite": "integration-tests/tests/server/reconnect-transcript.test.ts",
-    "test": "reconnect and transcript stability > [TLV5-REPLAY.03-SERVER-01] replays fifty thousand mixed rows in bounded fixed-watermark pages",
-    "path": "$.broadcasts[\"[null,\\\"chat-list-refresh-requested\\\"]\"]",
-    "reason": "In original runs, startup metadata repair raced browser attachment. The only observed frame was the metadata-repaired list refresh; chat-scoped row and lifecycle order is still compared."
+    "lane": "local",
+    "suite": "integration-tests/tests/server/repeated-agent-handoff.test.ts",
+    "test": "repeated agent handoff lifecycle > [TLV5-HANDOFF.05-SERVER-01] recovers one pending handoff while another chat remains fenced",
+    "path": "$.broadcasts",
+    "reason": "The two original recordings produced 14 versus 17 transcript-search-status broadcasts on socket 1 after startup projection, during the pending-handoff recovery."
   },
   {
     "suite": "integration-tests/tests/server/chat-boards.test.ts",
