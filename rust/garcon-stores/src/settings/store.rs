@@ -7,7 +7,7 @@ use std::rc::Rc;
 
 use garcon_base::{
     errors::NamedError,
-    event_loop::spawn_started,
+    event_loop::{microtask_hop, spawn_started},
     json_file_store::{JsonFileStore, JsonWriteOptions, WriteFileError},
     keyed_lock::KeyedLock,
     listener_set::ListenerSet,
@@ -253,7 +253,10 @@ impl SettingsStore {
             .run_exclusive(
                 WRITE_LOCK,
                 || async {
-                    self.confirm_pending().await?;
+                    let confirmed = self.confirm_pending().await;
+                    // A clean confirmation is ready in Rust, but Bun awaits it under this lock.
+                    microtask_hop().await;
+                    confirmed?;
                     let mut next = (*self.snapshot()).clone();
                     let (result, notifications) = match change(&mut next)? {
                         Mutation::Unchanged(result) => return Ok(result),

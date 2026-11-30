@@ -8,7 +8,7 @@ use std::rc::Rc;
 
 use garcon_base::{
     domain_error::DomainError,
-    event_loop::spawn_started,
+    event_loop::{microtask_hop, spawn_started},
     json_file_store::{JsonFileStore, sync_directory},
     keyed_lock::KeyedLock,
     listener_set::ListenerSet,
@@ -329,6 +329,8 @@ impl ApiProviderAssignmentStore {
                         let mut state = before.clone();
                         mutate(&mut state);
                         if state == before {
+                            // The original awaits a no-op save while still holding the lease.
+                            microtask_hop().await;
                             return Ok(());
                         }
                         state.revision += 1;

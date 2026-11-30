@@ -96,12 +96,22 @@ async fn a_polled_catalog_request_keeps_its_place_ahead_of_a_later_settings_save
             let mut catalog = pin!(store.add_saved_search(saved_search_fixture()));
             let replacement = json!({"ui": {}, "paths": {}, "chatNames": {}});
             let mut later_save = pin!(store.save_settings(&replacement));
+            let mut entered = pin!(writer.started.notified());
             poll_fn(|cx| {
                 assert!(catalog.as_mut().poll(cx).is_pending());
+                assert!(
+                    entered.as_mut().poll(cx).is_pending(),
+                    "the ready durability check must not start a write inline"
+                );
                 assert!(later_save.as_mut().poll(cx).is_pending());
+                assert!(
+                    entered.as_mut().poll(cx).is_pending(),
+                    "the later settings save overtook the earlier catalog request"
+                );
                 Poll::Ready(())
             })
             .await;
+            entered.await;
             assert_eq!(
                 writer.held_search.borrow().as_deref(),
                 Some("fixture"),
