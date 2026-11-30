@@ -19,6 +19,7 @@ import { claudeText, claudeToolUse } from '../../support/fake-claude-model.js';
 import { cliRuntimeFile, type RuntimeSelection } from '../../../common/cli-runtime-paths.js';
 import { cliEnvironment } from '../../support/cli-environment.js';
 import { throwingRejectionOf } from '../../support/promise-assertions.js';
+import { backendsForTrace } from '../../support/execution-backend.js';
 
 const CLI = cliCommand().map(shellQuote).join(' ');
 const INSPECT_CHILD_ENV = `printf 'child-env:%s:%s:%s:%s:%s:%s:%s:end\\n' "$GARCON_CONFIG_DIR" "$GARCON_RUNTIME" "\${GARCON_CLI_RUNTIME-unset}" "\${GARCON_WORKSPACE-unset}" "\${GARCON_WORKSPACE_DIR-unset}" "\${GARCON_CONTROLLER_URL:+present}" "\${GARCON_AGENT_EXECUTOR_CONFIG:+present}"`;
@@ -78,7 +79,7 @@ async function shellCommand(client: GarconTestClient, terminalId: string, attach
   return output;
 }
 
-test.skipIf(process.platform === 'win32')('Local PTY and provider inherit the resolved controller discovery environment', async () => {
+test.skipIf(process.platform === 'win32' || !backendsForTrace(['in-process']).length)('Local PTY and provider inherit the resolved controller discovery environment', async () => {
   const root = await mkdtemp(join(tmpdir(), 'garcon-child-env-'));
   const configDir = join(root, 'config');
   const provider = join(root, 'pi');
@@ -115,7 +116,7 @@ test.skipIf(process.platform === 'win32')('Local PTY and provider inherit the re
   }
 }, 30_000);
 
-for (const backend of ['remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const backend of backendsForTrace(['remote-controller-dials', 'remote-executor-dials'])) {
   test.skipIf(process.platform === 'win32')(`worker PTY and provider inherit the resolved executor discovery environment (${backend})`, async () => {
     const executorEnvironment: Record<string, string> = {
       GARCON_TERMINAL_SHELL: '/bin/sh', GARCON_CONFIG_DIR: '/ignored', GARCON_RUNTIME: 'controller',
@@ -234,7 +235,7 @@ for (const backend of ['remote-controller-dials', 'remote-executor-dials'] as co
   }, 90_000);
 }
 
-test.each([true, false])('shared-root roles select by start time while children and retry prefixes retain their origin: named=%s', async (named) => {
+test.each(backendsForTrace(['remote-controller-dials']).length ? [true, false] : [])('shared-root roles select by start time while children and retry prefixes retain their origin: named=%s', async (named) => {
   await withIntegrationFixture('cli-controller-child-context', async (fixture) => {
     await fixture.client.patch(`/api/v1/executors/${fixture.client.executorId}`, { allowControllerCli: true });
     const warnings: string[] = [];
@@ -274,7 +275,7 @@ test.each([true, false])('shared-root roles select by start time while children 
     ...(named ? { namedWorkspace: 'controller-child-context' } : {}), serverEnvironment: { GARCON_TERMINAL_SHELL: '/bin/sh' } });
 }, 30_000);
 
-test('a real permission-approved Claude tool inherits worker CLI discovery and calls back over the same channel', async () => {
+test.skipIf(!backendsForTrace(['remote-executor-dials']).length)('a real permission-approved Claude tool inherits worker CLI discovery and calls back over the same channel', async () => {
   const environment = await startScriptedClaudeTestEnvironment();
   try {
     await withIntegrationFixture('execution-cli-provider', async (fixture) => {
@@ -307,7 +308,7 @@ test('a real permission-approved Claude tool inherits worker CLI discovery and c
   } finally { environment.dispose(); }
 }, 120_000);
 
-test('a missing worker runtime file keeps execution and terminals available without falling back to Local CLI', async () => {
+test.skipIf(!backendsForTrace(['remote-controller-dials']).length)('a missing worker runtime file keeps execution and terminals available without falling back to Local CLI', async () => {
   await withIntegrationFixture('execution-cli-unavailable', async (fixture) => {
     const client = fixture.client;
     const executorId = client.executorId;
