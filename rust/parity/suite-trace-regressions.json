@@ -30,11 +30,10 @@
       {
         "suite": "integration-tests/tests/server/anthropic-provider-failures.test.ts",
         "test": "Anthropic provider failures > reports protocol failures without fabricating assistant turns and recovers",
-        "path": "$.chatOrder.processing[\"1\"][\"{{chatId2}}\"][1].detail",
-        "expected": "\"running\"",
-        "actual": "null",
-        "intermittent": true,
-        "note": "duplicate processing publication"
+        "path": "$.chatOrder.processing[\"1\"][\"{{chatId2}}\"]",
+        "expected": "6 items",
+        "actual": "7 items: [{\"type\":\"chat-processing-updated\",\"chat\":\"{{chatId2}}\",\"detail\":\"running\"},{\"type\":\"chat-processing-updated\",\"chat\":...",
+        "note": "duplicate processing publication: a second idle phase after agent-run-failed"
       },
       {
         "suite": "integration-tests/tests/server/openai-responses-chat-lifecycle.test.ts",
@@ -50,11 +49,11 @@
       {
         "suite": "integration-tests/tests/server/anthropic-provider-failures.test.ts",
         "test": "Anthropic provider failures > reports protocol failures without fabricating assistant turns and recovers",
-        "path": "$.chatOrder.processing[\"1\"][\"{{chatId2}}\"][1].detail",
-        "expected": "\"running\"",
-        "actual": "null",
+        "path": "$.chatOrder.processing[\"1\"][\"{{chatId2}}\"]",
+        "expected": "6 items",
+        "actual": "7 items: [{\"type\":\"chat-processing-updated\",\"chat\":\"{{chatId2}}\",\"detail\":\"running\"},{\"type\":\"chat-processing-updated\",\"chat\":...",
         "intermittent": true,
-        "note": "duplicate processing publication"
+        "note": "duplicate processing publication: a second idle phase after agent-run-failed"
       },
       {
         "suite": "integration-tests/tests/server/openai-responses-chat-lifecycle.test.ts",
