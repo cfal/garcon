@@ -20,3 +20,25 @@ needs a second rerun stops the push.
   gate. No flips in 20 loaded runs each with the hop, the old yield, and the
   original. Raw and projected samples: `~/tmp/agent-pi/pi-microtask-load`.
   A recurrence goes to research as a wiring-order defect.
+
+- 2026-11-30: `pi-long-history.test.ts`, "reloads a long Pi active path and
+  retains compaction edits while serving other requests", timed out waiting for
+  `chat-reload` on both controller-dials and worker-dials in a broad gate on a
+  machine at load 8 to 9. The timeout did not recur in 18 focused runs: three
+  per lane on each of `04c921e55`, that head plus only `f081f951f`, and the
+  exact eager-probe combination `9e8e7fbfc1129`. The focused runs did not
+  attribute the broad-gate failure to the Pi hops or the eager probe.
+
+- 2026-11-30 follow-up: unchanged `2e12c8c69` exceeded the 10 s reload deadline
+  staging 30,002 rows in all three debug runs on controller-dials. Release
+  passed all three ordinary-load runs (1.405 to 1.458 s) and all three runs
+  with one CPU busy loop per core (3.417 to 3.978 s). The earlier 18 focused
+  runs also used release. Compare large-transcript suites on release binaries,
+  not debug builds. Under CPU load, release still logged two controller stalls
+  during `ws chat-reload` and `ws ws-ping` (406 and 321 ms); ordinary-load
+  release runs logged no stalls of 250 ms or more. The original passed all
+  three runs with the same CPU load (2.406 to 3.581 s) without a logged stall
+  of 250 ms or more.
+  With four busy loops on four cores, the instrumented release runs replied in 3.358/3.240/4.503 s and logged stalls of 276/none/449 ms; the original replied in 3.581/2.406/2.579 s with no stalls of 250 ms or more.
+  Maxima per run on roughly 1 MiB replies, in ms (JSON decode / typed decode / to first row yield / cumulative runnable wait): 29.8/38.9/23.9/187.9; 30.3/26.9/25.3/97.6; 62.3/21.0/18.3/358.0.
+  No measured phase used more than 16.8 ms of CPU; runnable wait concentrated between prefetched reply decode and typed consumption. The 500 ms ping ceiling failed once in three saturated native runs and never on the original.
