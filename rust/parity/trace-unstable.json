@@ -844,5 +844,12 @@
     "test": "scripted Codex shutdown > flushes the completed rollout tail before an immediate restart",
     "path": "$.broadcasts",
     "reason": "2 orders in three original samples (runs 1 vs 2/3). Run 1 vs 2/3, socket 1 index 7: chat-processing-updated for chat 1 (running) vs settings-changed (changed span [7,10) vs [7,10); 25/25 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/codex-scripted-fork-while-running.test.ts",
+    "test": "scripted Codex fork while running > forks streamed ledger points and rejects only a replaced view",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/3 vs 2). Run 1 vs 2, socket 1 index 7: settings-changed vs chat-processing-updated for chat 1 (running) (changed span [7,10) vs [7,10); 38/38 total)."
   }
 ]
