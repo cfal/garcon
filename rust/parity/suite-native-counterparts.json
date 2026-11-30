@@ -1,4 +1,5 @@
 {
+  "tests/server/async-question-admission-interleavings.test.ts": "rust/garcon-execution/tests/execution_delivery/async_question_admission.rs",
   "tests/server/claude-scripted-steering-protocol.test.ts": "rust/garcon-agent-claude/src/cli_protocol/tests/scripted_steering.rs",
   "tests/server/cli-runtime-startup.test.ts": "rust/garcon-controller/tests/controller_only/cli_runtime_startup.rs",
   "tests/server/codex-history-api.test.ts": "rust/garcon-agent-codex/tests/app_server_client/pinned.rs",
