@@ -38,9 +38,15 @@ where
     }
     let lock = MUTATIONS.with(Rc::clone);
     let signal = git_operation_signal();
+    #[cfg(all(test, unix))]
+    let probe = super::tests::repository_lock_probe::reached_lock();
     lock.run_exclusive(
         &key,
         || {
+            #[cfg(all(test, unix))]
+            if let Some(probe) = probe {
+                probe.set(true);
+            }
             HELD_REPOSITORY.scope(key.clone(), async move {
                 let result = operation().await;
                 settle_git_processes().await;

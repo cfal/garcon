@@ -24,6 +24,69 @@ use garcon_ledger::{
 use serde::Serialize;
 use serde_json::{Value, json};
 
+#[test]
+fn ledger_codec_writes_and_decodes_depth_limit_notice_and_provider_metadata() {
+    use garcon_js::json;
+    use garcon_ledger::contracts::LedgerNoticeDetail;
+
+    std::thread::Builder::new()
+        .stack_size(1024 * 1024)
+        .spawn(|| {
+            let at = "2026-01-01T00:00:00.000Z";
+            let nested = |levels, leaf| {
+                format!(
+                    "{}\"{leaf}\"{}",
+                    r#"{"nested":"#.repeat(levels),
+                    "}".repeat(levels)
+                )
+            };
+            let meta = nested(json::MAX_JSON_DEPTH - 1, "synthetic native anchor");
+            let detail = nested(json::MAX_JSON_DEPTH - 2, "synthetic notice leaf");
+            let encoded = encode_ledger_draft(&LedgerRowDraft {
+                at: at.into(),
+                provider_meta: Some(json::Opaque::parse(&meta).unwrap()),
+                data: LedgerRowData::Notice {
+                    message: "Synthetic notice".into(),
+                    detail: LedgerNoticeDetail::Other(json::Opaque::parse(&detail).unwrap()),
+                },
+            })
+            .unwrap();
+            let row = decode_stored_ledger_row(&StoredLedgerRow {
+                view_id: "synthetic-view".into(),
+                ordinal: Number(1.0),
+                kind: "notice".into(),
+                at: at.into(),
+                client_message_id: encoded.client_message_id,
+                payload_json: encoded.payload_json,
+            })
+            .unwrap();
+            let LedgerRowData::Notice {
+                detail: LedgerNoticeDetail::Other(decoded),
+                ..
+            } = row.data
+            else {
+                panic!("expected a free-form notice");
+            };
+            assert_eq!(json::stringify(&decoded), detail);
+            assert_eq!(json::stringify(&row.provider_meta.unwrap()), meta);
+
+            let too_deep = nested(json::MAX_JSON_DEPTH, "one level beyond the stored row");
+            let error = encode_ledger_draft(&LedgerRowDraft {
+                at: at.into(),
+                provider_meta: Some(json::Opaque::parse(&too_deep).unwrap()),
+                data: LedgerRowData::Notice {
+                    message: "Synthetic notice".into(),
+                    detail: LedgerNoticeDetail::Other(json::Opaque::parse("{}").unwrap()),
+                },
+            })
+            .unwrap_err();
+            assert!(error.to_string().contains("recursion limit exceeded"));
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
 fn serialized(value: impl Serialize) -> Result<Value, CaseError> {
     let bytes =
         serde_json::to_vec(&value).map_err(|error| CaseError::undeliverable(error.to_string()))?;

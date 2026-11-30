@@ -120,6 +120,10 @@ loopback model with a fixed SSE response. A receipt step with
 for up to ten seconds so later steps see committed output.
 `server.modelFixture: "openai-sse-git"` uses the same loopback server with
 fixed commit-message and Git-name replies.
+`server.modelFixture: "openai-sse-ledger"` holds each fixed reply until its
+receipt step releases it, including for turns after restart. The
+`server.transcriptFixture: "claude-drift"` seed gives a chat a committed
+ledger row and a newer synthetic row that exists only in Claude native history.
 
 ```bash
 bun run parity:record        # run the original twice per scenario, write golden/
@@ -177,8 +181,9 @@ What is compared, per case:
   not expose. A refused upgrade has no close record: the code and reason a
   client reports for one are the client's own (Bun 1.4.3 says 1002, 1.4.5 says
   1006), not the server's. Unsolicited broadcasts are not recorded, because
-  their timing is outside the step's control; they need scenarios with a
-  deterministic trigger.
+  their timing is outside the step's control. A WebSocket step with
+  `activateChat` opens the socket before issuing the activation GET, then
+  captures the HTTP response and the operational notice for that chat.
 - Values that belong to one server start (temporary paths, port, session
   token) become placeholders such as `{{projectDir}}`. Timestamps, UUIDs, and
   JWTs become `{{timestamp}}`, `{{uuid}}`, and `{{jwt}}`, so their presence and
@@ -238,6 +243,11 @@ disk and was loaded again. The stop comes right after the previous step, so
 a deferred save has only the shutdown to flush it. Scenarios restart for
 settings, chat order, archive and tags, tickets, schedules, provider profiles
 and assignments, saved searches, folders, boards, and canvases.
+
+On `GET /api/v1/chats/details`, `waitForChatMetadata: true` waits for
+the selected chat's non-null activity in the public list, then captures the
+full details response once. It is for seeded chats with known activity when
+the details check is about durable state, not about startup repair timing.
 
 An HTTP step can append `rawHeaders`, an ordered array of `[name, value]` pairs,
 to its regular `headers`. Unlike Fetch, this writes each pair as a separate
@@ -796,11 +806,11 @@ bun rust/parity/cli.ts suites --lanes controller-dials,worker-dials --require-tr
   --left original,original,original --right rust,rust,original "${suites[@]}"
 ```
 
-`--require-traces` checks every selected lane and file for a golden before
-starting tests. The projection retains each socket's broadcast payloads and
-its per-chat order of row, processing, and terminal events, without HTTP
-bodies or direct replies. Frames arriving on different sockets may
-interleave freely.
+`--require-traces` checks every selected lane and file for a golden or a
+whole-test unstable-original declaration before starting tests. The projection
+retains each socket's broadcast payloads and its per-chat order of row,
+processing, and terminal events, without HTTP bodies or direct replies.
+Frames arriving on different sockets may interleave freely.
 
 The projection leaves out the startup search status frame: the first
 `transcript-search-status` a socket receives, when it carries the empty v1
@@ -811,6 +821,12 @@ it to a test socket. `STARTUP_SEARCH_STATUS` in `src/trace-unstable.ts`
 records the reason and the tests that pin the publication itself. Every later
 search status frame stays compared in order. Recording, `traces compare` and
 the suite report count the frames left out on each side.
+
+On sockets opened by the fixture after a controller restart, the projection
+also leaves out the first list refresh if it is the workspace-wide
+`chat-list-refresh-requested` with reason `metadata-repaired`. A socket that
+attaches after repair has no stale list to refresh. Other list refreshes
+stay compared. Reports count the omissions and cite the publication tests.
 
 A missing trace or different broadcast fails the suite comparison, except for
 traces in [the open trace regression list](parity/suite-trace-regressions.json).
@@ -841,8 +857,10 @@ Recordings use two sequential runs with the pinned Bun and the original
 controller and worker; use `--runs <N>` to sample more. Review every printed
 wildcard. `rust/parity/trace-unstable.json` declares original nondeterminism by
 lane, suite and either full test name or normalized chat ID (or `null`) and
-event type. A declaration without `lane` applies only to Local. A test
-declaration with a `path` excludes only that JSON path, not the whole test.
+event type. A declaration without `lane` applies only to Local. A test declared
+at the broadcast root (`"path": "$.broadcasts"`) requires an explicit lane and
+is reported as unstable-original, with no golden or parity result. Other test
+declarations with a `path` exclude only that JSON path.
 Declarations include a reason and are counted separately. HTTP and
 reply structure and order otherwise block recording on change. Broadcast
 groups that disagree across recording runs are also reported and saved as

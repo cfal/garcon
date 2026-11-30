@@ -112,8 +112,7 @@ pub fn decode_legacy_share_snapshot(token: &str, data: &Value) -> Option<SharedC
             .as_array()
             .into_iter()
             .flatten()
-            .cloned()
-            .map(Into::into)
+            .map(json::Opaque::from_ref)
             .collect(),
     })
 }

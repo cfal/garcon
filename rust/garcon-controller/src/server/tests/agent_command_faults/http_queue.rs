@@ -1,3 +1,4 @@
+use super::transcript_publication::Browser;
 use super::*;
 
 async fn with_pause(check: impl AsyncFnOnce(&Fixture, String, &Value)) {
@@ -59,6 +60,76 @@ pub(super) async fn control(f: &Fixture) -> Value {
         .await;
     assert_eq!(status, 200, "{body}");
     body["control"].clone()
+}
+
+#[tokio::test]
+async fn tlv5_l06_05_commits_the_prior_terminal_before_dispatching_a_queued_successor() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::open(true).await;
+            timeout(WAIT, async {
+                let mut browser = Browser::connect(&f.controller).await;
+                browser
+                    .send(json!({"type":"ws-ping","clientRequestId":"queue-attach","sentAt":0}))
+                    .await;
+                assert_eq!(
+                    browser.next_matching(&["ws-pong"]).await["clientRequestId"],
+                    "queue-attach"
+                );
+                let (prior, release) = start_held_run(&f).await;
+                enqueue(&f, "successor").await;
+                let prior_input = browser.next_matching(&["chat-messages"]).await;
+                assert_eq!(
+                    prior_input["messages"][0]["message"]["content"],
+                    "Synthetic setup prompt"
+                );
+
+                let (reached_successor, at_dispatch) = oneshot::channel();
+                let store = f.store.clone();
+                f.provider.before_resume.set(Some(Box::new(move |request| {
+                    reached_successor
+                        .send((
+                            request.context.run_id.clone(),
+                            store.current_rows(CHAT).unwrap(),
+                        ))
+                        .unwrap();
+                })));
+                release.send(()).unwrap();
+                let (successor, rows) = at_dispatch.await.unwrap();
+                assert_ne!(prior, successor);
+                let [session, input, terminal, queued] = rows.as_slice() else {
+                    panic!("unexpected ledger at successor dispatch: {rows:?}");
+                };
+                assert!(matches!(&session.data, LedgerRowData::Session { .. }));
+                assert!(matches!(&input.data, LedgerRowData::UserInput { detail }
+                if detail.message.content == "Synthetic setup prompt"));
+                assert!(matches!(
+                    &terminal.data,
+                    LedgerRowData::RunEnded {
+                        outcome: RunOutcome::Finished,
+                        ..
+                    }
+                ));
+                assert!(matches!(&queued.data, LedgerRowData::UserInput { detail }
+                if detail.message.content == "Synthetic successor"));
+
+                let prior_terminal = browser.next_matching(&["chat-messages"]).await;
+                assert_eq!(prior_terminal["turnId"], prior);
+                assert_eq!(prior_terminal["lastOrdinal"], terminal.ordinal);
+                let queued_input = browser.next_matching(&["chat-messages"]).await;
+                assert_eq!(queued_input["lastOrdinal"], queued.ordinal);
+                assert_eq!(
+                    queued_input["messages"][0]["message"]["content"],
+                    "Synthetic successor"
+                );
+                let next_terminal = browser.next_matching(&["chat-messages"]).await;
+                assert_eq!(next_terminal["turnId"], successor);
+            })
+            .await
+            .unwrap();
+            f.close().await;
+        })
+        .await;
 }
 
 fn move_input(source: &str, target: &str, key: &str) -> Value {

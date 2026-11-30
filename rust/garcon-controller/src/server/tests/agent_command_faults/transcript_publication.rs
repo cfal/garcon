@@ -62,7 +62,7 @@ impl Browser {
         };
         let mut payload = vec![0; length];
         self.0.read_exact(&mut payload).await.unwrap();
-        garcon_js::json::from_slice(&payload).unwrap()
+        garcon_js::json::from_slice_in_transcript_envelope(&payload).unwrap()
     }
 
     pub(super) async fn next_matching(&mut self, types: &[&str]) -> Value {
@@ -87,7 +87,9 @@ impl Browser {
 
 #[tokio::test]
 async fn broadcasts_cli_rows_and_provider_errors_without_updating_the_preview() {
-    use garcon_contract::cli_presentation::{CliBodyDisclosure, CliPresentation, CliRowFormat};
+    use garcon_contract::cli_presentation::{
+        CliBodyDisclosure, CliCustomStyle, CliPresentation, CliRowFormat,
+    };
     use garcon_ledger::service::AppendChatRowInput;
 
     LocalSet::new()
@@ -117,6 +119,15 @@ async fn broadcasts_cli_rows_and_provider_errors_without_updating_the_preview() 
                     ("info", CliPresentation::Info),
                     ("notice", CliPresentation::Notice),
                     ("error", CliPresentation::Error),
+                    (
+                        "custom",
+                        CliPresentation::Custom {
+                            custom_style: CliCustomStyle {
+                                light_accent: "#123456".into(),
+                                dark_accent: "#abcdef".into(),
+                            },
+                        },
+                    ),
                 ]
                 .into_iter()
                 .enumerate()
@@ -142,7 +153,7 @@ async fn broadcasts_cli_rows_and_provider_errors_without_updating_the_preview() 
                     assert_eq!(frame["messages"][0]["message"]["type"], "cli-row");
                     assert_eq!(
                         frame["messages"][0]["message"]["presentation"],
-                        json!({"style":style})
+                        serde_json::to_value(&presentation).unwrap()
                     );
                     assert_eq!(metadata.get_chat_metadata(&chat), Some(baseline.clone()));
                 }
@@ -159,7 +170,7 @@ async fn broadcasts_cli_rows_and_provider_errors_without_updating_the_preview() 
                     .unwrap();
                 producer.close().unwrap();
                 let frame = browser.next_matching(&["chat-messages"]).await;
-                assert_eq!(frame["messages"][0]["ordinal"], 5);
+                assert_eq!(frame["messages"][0]["ordinal"], 6);
                 assert_eq!(frame["messages"][0]["message"]["type"], "error");
                 assert_eq!(metadata.get_chat_metadata(&chat), Some(baseline));
             })

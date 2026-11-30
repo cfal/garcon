@@ -8,14 +8,19 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use futures::{StreamExt, stream};
 use garcon_contract::server_runtime::{CLI_SERVER_INSTANCE_HEADER, RuntimeEndpoint};
-use garcon_execution::remote_client::cli_dispatcher::{
-    CliRouteResponse, ControllerCliRoutes, DelegatedCliContext,
+use garcon_execution::{
+    command_ledger::{CommandLedger, CommandTerminalStatus, LedgerAcceptInput, LedgerAcceptResult},
+    remote_client::cli_dispatcher::{CliRouteResponse, ControllerCliRoutes, DelegatedCliContext},
 };
 use garcon_http::{
     compose_routes::RouteMap,
     controller_cli_routes::HttpControllerCliRoutes,
-    http_route_types::{Route, RouteMetadata},
+    http_route_types::{HttpRouteContext, Route, RouteBody, RouteMetadata},
+    listener::RequestBody,
+    routes::agent_turn_receipt::create_agent_turn_receipt_routes,
 };
+use garcon_interface::producer::AgentFinalResponse;
+use garcon_js::{ManualClock, json::Opaque};
 use garcon_link::{
     cli_protocol::{CLI_REPLY_BYTES, CliHttpRequest, cli_request_bytes},
     rpc_lane::RpcLane,
@@ -24,7 +29,7 @@ use http_body_util::{BodyExt, Full};
 use hyper::{Method, Request, client::conn::http1};
 use hyper_util::rt::TokioIo;
 use remote_faults::cli::{CONTROLLER, bind_dispatcher, gateway};
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::net::TcpStream;
 
 const CHUNK: usize = 64 * 1024;
@@ -127,6 +132,70 @@ async fn request_with_body(
     drop(sender);
     driver.await.unwrap().unwrap();
     (status, garcon_js::json::from_slice(&bytes).unwrap())
+}
+
+remote_fault_test! {
+async fn forwarded_receipts_fit_escaped_output_without_losing_success() {
+    const PATH: &str = "/api/v1/chats/turn-receipt";
+    const CHAT: &str = "chat-1";
+    const ENDING: &str = "retained ending";
+    let ledger = Rc::new(CommandLedger::new(Default::default(), Rc::new(ManualClock::new(1_000))).unwrap());
+    let mut turns = Vec::new();
+    for (index, character) in ["x", "\0", "\u{1f600}"].into_iter().enumerate() {
+        let turn = format!("turn-{index}");
+        let input = LedgerAcceptInput {
+            command_type: "agent-run".into(),
+            chat_id: CHAT.into(),
+            client_request_id: format!("request-{index}"),
+            payload: Opaque::from_value(json!({})),
+            turn_id: Some(turn.clone()),
+            entry_id: None,
+        };
+        let LedgerAcceptResult::Accepted { record } = ledger.accept(&input).await.unwrap() else {
+            panic!("expected a new turn receipt");
+        };
+        let text = character.repeat(64 * 1024) + ENDING;
+        ledger.set_turn_result(CHAT, &turn, Some(&AgentFinalResponse::Text { text: text.clone() }))
+            .await.unwrap();
+        ledger.settle_terminal(&record.key, CommandTerminalStatus::Finished, []).await.unwrap();
+        ledger.mark_public_terminal(CHAT, &turn, None).await.unwrap();
+        turns.push((format!("{PATH}?chatId={CHAT}&turnId={turn}"), text));
+    }
+    let routes = create_agent_turn_receipt_routes(ledger);
+    let Route::Ported { handler: direct, .. } = &routes[PATH][&Method::GET] else {
+        panic!("expected the native receipt handler");
+    };
+    let adapter = HttpControllerCliRoutes::new(&routes, None);
+    remote_faults::in_both_directions_with_reverse_requests(
+        bind_dispatcher(Rc::new(adapter)),
+        async |fixture| {
+            let endpoint = gateway(fixture).await;
+            for (path, original) in &turns {
+                let (status, forwarded) = request_with_body(&endpoint, Method::GET, path, Bytes::new()).await;
+                assert_eq!(status, 200, "{path}: {forwarded}");
+                assert_eq!(forwarded["state"], "completed");
+                assert_eq!(forwarded["output"]["availability"], "available");
+                assert_eq!(forwarded["output"]["completeness"], "best-effort");
+                let truncated = forwarded["output"]["text"].as_str().unwrap();
+                assert!(truncated.starts_with("[CLI output truncated;"));
+                assert!(truncated.ends_with(ENDING));
+                assert!(!truncated.contains('\u{fffd}'));
+
+                let url = url::Url::parse(&format!("http://localhost{path}")).unwrap();
+                let request = Request::get(url.as_str())
+                    .body(RequestBody::empty_for_test(Default::default())).unwrap();
+                let direct = direct(
+                    request, url,
+                    HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
+                ).await.unwrap();
+                assert_eq!(direct.status(), 200);
+                let RouteBody::Buffered(Some(bytes)) = direct.body() else { panic!("expected a directly read receipt"); };
+                let direct: Value = garcon_js::json::from_slice(bytes.as_ref()).unwrap();
+                assert_eq!(direct["output"]["text"].as_str(), Some(original.as_str()));
+            }
+        },
+    ).await;
+}
 }
 
 remote_fault_test! {

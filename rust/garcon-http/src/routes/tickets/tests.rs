@@ -27,6 +27,8 @@ use super::*;
 
 #[path = "tests/mutation_routes.rs"]
 mod mutation_routes;
+#[path = "tests/project_routes.rs"]
+mod project_routes;
 
 fn runtime(path: &Path) -> Rc<TicketRuntime> {
     Rc::new(initialize_tickets(
@@ -70,15 +72,11 @@ async fn call(
     (parts.status, body)
 }
 
-async fn post_chunks(runtime: &Rc<TicketRuntime>, chunks: &[&[u8]], end: bool) -> (u16, Value) {
-    let listener = Listener::bind(
-        "0.0.0.0",
-        0,
-        2 * garcon_contract::tickets::TICKET_LIMITS.request_bytes,
-        0,
-    )
-    .await
-    .unwrap();
+async fn ticket_upload_listener(
+    runtime: &Rc<TicketRuntime>,
+    body_limit: usize,
+) -> (SocketAddr, CancellationToken, tokio::task::JoinHandle<()>) {
+    let listener = Listener::bind("0.0.0.0", 0, body_limit, 0).await.unwrap();
     let address = SocketAddr::from(([127, 0, 0, 1], listener.local_addr().unwrap().port()));
     let path = "/api/v1/tickets/mutate";
     let route = create_ticket_routes(runtime)[path][&Method::POST].clone();
@@ -105,21 +103,18 @@ async fn post_chunks(runtime: &Rc<TicketRuntime>, chunks: &[&[u8]], end: bool) -
         },
         shutdown.clone(),
     ));
-    let mut socket = TcpStream::connect(address).await.unwrap();
-    socket.write_all(b"POST /api/v1/tickets/mutate HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n").await.unwrap();
-    for chunk in chunks {
-        socket
-            .write_all(format!("{:x}\r\n", chunk.len()).as_bytes())
-            .await
-            .unwrap();
-        socket.write_all(chunk).await.unwrap();
-        socket.write_all(b"\r\n").await.unwrap();
-    }
-    if end {
-        socket.write_all(b"0\r\n\r\n").await.unwrap();
-    }
-    let read = tokio::time::timeout(Duration::from_secs(3), async {
-        let mut socket = BufReader::new(&mut socket);
+    (address, shutdown, serving)
+}
+
+async fn write_chunk(socket: &mut BufReader<TcpStream>, payload: &[u8]) {
+    let mut chunk = format!("{:x}\r\n", payload.len()).into_bytes();
+    chunk.extend_from_slice(payload);
+    chunk.extend_from_slice(b"\r\n");
+    socket.write_all(&chunk).await.unwrap();
+}
+
+async fn read_ticket_reply(socket: &mut BufReader<TcpStream>) -> (u16, Value) {
+    let (head, body) = tokio::time::timeout(Duration::from_secs(3), async {
         let mut head = String::new();
         loop {
             let start = head.len();
@@ -138,16 +133,32 @@ async fn post_chunks(runtime: &Rc<TicketRuntime>, chunks: &[&[u8]], end: bool) -
         socket.read_exact(&mut body).await.unwrap();
         (head, body)
     })
-    .await;
-    drop(socket);
-    shutdown.cancel();
-    serving.await.unwrap();
-    let (head, body) = read.expect("ticket route replies before the client finishes its request");
+    .await
+    .expect("ticket route replies before the client finishes its request");
     assert!(head.contains("\r\ncache-control: no-store"), "{head}");
     (
         head.split_whitespace().nth(1).unwrap().parse().unwrap(),
         garcon_js::json::from_slice(&body).unwrap(),
     )
+}
+
+async fn post_chunks(runtime: &Rc<TicketRuntime>, chunks: &[&[u8]]) -> (u16, Value) {
+    let (address, shutdown, serving) = ticket_upload_listener(
+        runtime,
+        2 * garcon_contract::tickets::TICKET_LIMITS.request_bytes,
+    )
+    .await;
+    let mut socket = BufReader::new(TcpStream::connect(address).await.unwrap());
+    socket.write_all(b"POST /api/v1/tickets/mutate HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n").await.unwrap();
+    for chunk in chunks {
+        write_chunk(&mut socket, chunk).await;
+    }
+    socket.write_all(b"0\r\n\r\n").await.unwrap();
+    let result = read_ticket_reply(&mut socket).await;
+    drop(socket);
+    shutdown.cancel();
+    serving.await.unwrap();
+    result
 }
 
 #[tokio::test]
@@ -174,9 +185,39 @@ async fn bounds_streamed_bodies_without_trusting_content_length_and_cancels_exce
                 "TICKET_REQUEST_TOO_LARGE"
             );
 
-            let (status, body) = post_chunks(&runtime, &[&vec![b'x'; limit], b"x"], false).await;
+            let chunk_size = limit / 4;
+            let body_limit = limit + 2 * chunk_size;
+            let (address, shutdown, serving) = ticket_upload_listener(&runtime, body_limit).await;
+            let mut socket = BufReader::new(TcpStream::connect(address).await.unwrap());
+            socket.write_all(b"POST /api/v1/tickets/mutate HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nTransfer-Encoding: chunked\r\n\r\n").await.unwrap();
+            let chunk = vec![b'x'; chunk_size];
+            for _ in 0..4 {
+                write_chunk(&mut socket, &chunk).await;
+            }
+            assert!(
+                tokio::time::timeout(Duration::from_millis(50), socket.fill_buf()).await.is_err(),
+                "the ticket limit is inclusive and the request has not ended",
+            );
+            write_chunk(&mut socket, &chunk).await;
+            let (status, body) = read_ticket_reply(&mut socket).await;
             assert_eq!(status, 413);
             assert_eq!(body["errorCode"], "TICKET_REQUEST_TOO_LARGE");
+
+            // Keep the upload open after the application reply. The transport cap,
+            // not EOF or the idle timer, ends the discard on the first excess byte.
+            write_chunk(&mut socket, &chunk).await;
+            assert!(
+                tokio::time::timeout(Duration::from_millis(50), socket.fill_buf()).await.is_err(),
+                "the listener permits discarding up to the body cap",
+            );
+            write_chunk(&mut socket, b"x").await;
+            let tail = tokio::time::timeout(Duration::from_secs(3), socket.fill_buf())
+                .await
+                .expect("the body cap closes the unfinished request")
+                .unwrap();
+            assert!(tail.is_empty());
+            shutdown.cancel();
+            serving.await.unwrap();
             assert!(
                 runtime
                     .service()
@@ -473,7 +514,7 @@ async fn decodes_utf8_across_streamed_chunk_boundaries_before_validating_json() 
             }))
             .unwrap();
             let chunks: Vec<_> = payload.chunks(1).collect();
-            let (status, body) = post_chunks(&runtime, &chunks, true).await;
+            let (status, body) = post_chunks(&runtime, &chunks).await;
             assert_eq!(status, 201);
             assert_eq!(body["ticket"]["title"], title);
             assert_eq!(

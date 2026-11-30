@@ -294,6 +294,80 @@ async fn tlv5_fork_05_removes_the_seeded_child_when_activation_fails() {
     .await;
 }
 
+#[tokio::test]
+async fn tlv5_chat_row_03_forks_conversation_without_cli_rows_or_provider_errors() {
+    use garcon_contract::cli_presentation::{
+        CliBodyDisclosure, CliCustomStyle, CliPresentation, CliRowFormat,
+    };
+    use garcon_ledger::service::AppendChatRowInput;
+
+    with_source(async |f| {
+        f.publish("Synthetic answer before audit rows");
+        for (id, presentation) in [
+            ("info", CliPresentation::Info),
+            ("notice", CliPresentation::Notice),
+            ("error", CliPresentation::Error),
+            (
+                "custom",
+                CliPresentation::Custom {
+                    custom_style: CliCustomStyle {
+                        light_accent: "#123456".into(),
+                        dark_accent: "#abcdef".into(),
+                    },
+                },
+            ),
+        ] {
+            f.ledger
+                .append_chat_row(
+                    CHAT,
+                    AppendChatRowInput {
+                        view_id: &f.view,
+                        client_message_id: id,
+                        presentation: &presentation,
+                        format: CliRowFormat::Plain,
+                        disclosure: CliBodyDisclosure::Expanded,
+                        title: None,
+                        content: "Synthetic audit content",
+                    },
+                )
+                .unwrap();
+        }
+        let producer = f.ledger.open_producer(CHAT, AGENT).unwrap();
+        producer
+            .sink()
+            .publish(AgentProducerEvent::Rows {
+                rows: vec![AgentProducedRow {
+                    message: message("error", AT, "Synthetic provider failure"),
+                    provider_meta: None,
+                }],
+            })
+            .unwrap();
+        producer.close().unwrap();
+        f.publish("Synthetic answer after audit rows");
+        let source = f.store.current_rows(CHAT).unwrap();
+        assert_eq!(source.len(), 7);
+
+        let (status, _, body) = f.http("POST", "fork", fork_body()).await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(body["chat"]["lineage"]["ordinal"], 7);
+        let frozen = f.store.current_rows(TARGET).unwrap();
+        assert_eq!(
+            frozen.iter().map(|row| &row.data).collect::<Vec<_>>(),
+            [&source[0].data, &source[6].data]
+        );
+        assert_eq!(
+            f.store
+                .current_view(TARGET)
+                .unwrap()
+                .unwrap()
+                .content_start_ordinal,
+            3
+        );
+        assert_eq!(f.store.current_rows(CHAT).unwrap(), source);
+    })
+    .await;
+}
+
 async fn with_forking(delay: Duration, check: impl AsyncFnOnce(&Fixture)) {
     LocalSet::new()
         .run_until(async {
@@ -315,6 +389,69 @@ fn fork_run_body() -> Value {
     json!({"sourceChatId":CHAT,"chatId":TARGET,"clientRequestId":"fork-run-request",
         "clientMessageId":"fork-run-message","command":"Continue the synthetic fork",
     })
+}
+
+#[tokio::test]
+async fn tlv5_l01_02_fork_looks_up_the_last_conversational_provider_anchor_within_the_cursor() {
+    use garcon_ledger::service::TranscriptNoticeInput;
+
+    with_forking(Duration::ZERO, async |f| {
+        let producer = f.ledger.open_producer(CHAT, AGENT).unwrap();
+        let anchor = json!({"nativeMessageId":"synthetic-anchor"});
+        producer
+            .sink()
+            .publish(AgentProducerEvent::Rows {
+                rows: vec![
+                    AgentProducedRow {
+                        message: message("assistant-message", AT, "Synthetic anchor"),
+                        provider_meta: Some(anchor.clone().into()),
+                    },
+                    AgentProducedRow {
+                        message: message("error", AT, "Synthetic provider failure"),
+                        provider_meta: Some(json!({"nativeMessageId":"synthetic-error"}).into()),
+                    },
+                ],
+            })
+            .unwrap();
+        producer.close().unwrap();
+        let selected = f
+            .ledger
+            .append_notice(
+                CHAT,
+                &f.view,
+                TranscriptNoticeInput {
+                    title: None,
+                    content: "Synthetic presentation notice",
+                    detail: None,
+                    at: Some(AT),
+                },
+            )
+            .unwrap();
+        f.publish("Synthetic answer beyond the cursor");
+        let source = f.store.current_rows(CHAT).unwrap();
+        assert_eq!(source.last().unwrap().ordinal, selected.ordinal + 1);
+
+        let (status, _, body) = f
+            .http(
+                "POST",
+                "fork",
+                json!({"sourceChatId":CHAT,"chatId":TARGET,"transcriptViewId":f.view.as_str(),
+                    "upToOrdinal":selected.ordinal,"allowHandoffFork":true}),
+            )
+            .await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(body["chat"]["lineage"]["ordinal"], selected.ordinal);
+        let calls = f.provider.forks.borrow();
+        let [request] = calls.as_slice() else {
+            panic!("expected one native fork attempt, got {}", calls.len());
+        };
+        assert_eq!(
+            request.provider_meta.as_ref().map(|meta| meta.as_value()),
+            Some(&anchor)
+        );
+        assert_eq!(f.store.current_rows(CHAT).unwrap(), source);
+    })
+    .await;
 }
 
 async fn assert_malformed_consent(f: &Fixture, suffix: &str, mut input: Value) {

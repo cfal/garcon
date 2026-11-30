@@ -50,6 +50,11 @@ export const reviewedAfterPublication: Readonly<Record<string, string>> = {
     'Adds a test module to rust/garcon-contract/src/user_message_presentation.rs; no wire type or encoding changes.',
 };
 
+export function recordedDeclaration(commit: string): string {
+  const reason = reviewedAfterPublication[commit];
+  return reason ? `Protocol-Unchanged: ${reason}` : '';
+}
+
 export function requiresProtocolReview(file: string, rust = true): boolean {
   return sharedWireFiles.has(file)
     || file === 'server-agents/interface/src/errors.ts'
@@ -103,10 +108,12 @@ if (import.meta.main) {
       files: git('diff-tree', '--no-commit-id', '--name-only', '-r', commit).split('\n'),
       before: revision(`${commit}^`, rust),
       after: revision(commit, rust),
-      message: git('show', '-s', '--format=%B', commit),
+      // A recorded declaration stands in for the missing trailer only; the
+      // other checks, such as a decreasing revision, still apply to the commit.
+      message: [git('show', '-s', '--format=%B', commit), recordedDeclaration(commit)].join('\n'),
       rust,
     });
-    if (problem && !reviewedAfterPublication[commit]) throw new Error(`${commit}: ${problem}`);
+    if (problem) throw new Error(`${commit}: ${problem}`);
   }
   console.log(`Protocol review checked ${commits.length} commit(s).`);
 }

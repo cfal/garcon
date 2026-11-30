@@ -454,10 +454,31 @@ async fn keeps_all_cli_row_styles_and_provider_errors_out_of_conversational_fold
         VIEW,
         &[user_input(AT, "pending", pending, false)],
     );
-    for (style, format, title) in [
-        ("info", CliRowFormat::Plain, "Synthetic info"),
-        ("notice", CliRowFormat::Markdown, "Synthetic notice"),
-        ("error", CliRowFormat::Plain, "Synthetic failure"),
+    for (style, presentation, format, title) in [
+        (
+            "info",
+            json!({"style":"info"}),
+            CliRowFormat::Plain,
+            "Synthetic info",
+        ),
+        (
+            "notice",
+            json!({"style":"notice"}),
+            CliRowFormat::Markdown,
+            "Synthetic notice",
+        ),
+        (
+            "error",
+            json!({"style":"error"}),
+            CliRowFormat::Plain,
+            "Synthetic failure",
+        ),
+        (
+            "custom",
+            json!({"style":"custom", "customStyle":{"lightAccent":"#123456", "darkAccent":"#abcdef"}}),
+            CliRowFormat::Markdown,
+            "Synthetic custom",
+        ),
     ] {
         assert!(
             store
@@ -469,7 +490,7 @@ async fn keeps_all_cli_row_styles_and_provider_errors_out_of_conversational_fold
                         message: style,
                         detail: &LedgerCliRowNoticeDetail {
                             client_message_id: format!("synthetic-{style}"),
-                            presentation: json!({"style":style}).into(),
+                            presentation: presentation.into(),
                             format,
                             disclosure: CliBodyDisclosure::Expanded,
                             title: Some(title.into()),
@@ -501,7 +522,7 @@ async fn keeps_all_cli_row_styles_and_provider_errors_out_of_conversational_fold
             .provider_watermark
             .unwrap()
             .ordinal,
-        5
+        6
     );
     let rendered =
         garcon_js::json::to_value(&ledger_rows_to_transcript_messages(CHAT, &rows)).unwrap();
@@ -521,8 +542,15 @@ async fn keeps_all_cli_row_styles_and_provider_errors_out_of_conversational_fold
             (2, "cli-row", "info"),
             (3, "cli-row", "notice"),
             (4, "cli-row", "error"),
-            (5, "error", "Synthetic provider error")
+            (5, "cli-row", "custom"),
+            (6, "error", "Synthetic provider error")
         ]
+    );
+    assert_eq!(
+        rendered[4]["message"]["presentation"],
+        json!({
+            "style":"custom", "customStyle":{"lightAccent":"#123456", "darkAccent":"#abcdef"},
+        })
     );
     assert_eq!(
         conversation(

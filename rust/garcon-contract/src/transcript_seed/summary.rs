@@ -335,7 +335,7 @@ fn summarize_todos(todos: Option<&[TodoItem]>) -> String {
 
 fn json_text(value: &(impl Serialize + ?Sized)) -> String {
     // INFALLIBLE: strings and opaque JSON always serialize to JSON text.
-    serde_json::to_string(value).expect("the value is JSON")
+    garcon_js::json::to_string(value).expect("the value is JSON")
 }
 
 fn enum_text(value: &impl Serialize) -> String {

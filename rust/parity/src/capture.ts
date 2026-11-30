@@ -61,10 +61,11 @@ export interface CapturedExchange {
 }
 
 export interface CapturedSocket {
-  request: { path: string; auth: RequestAuth; protocols: string[] };
+  request: { path: string; auth: RequestAuth; protocols: string[]; activateChat?: string };
   opened: boolean;
   protocol: string;
   frames: Json[];
+  activation?: Pick<CapturedExchange, 'status' | 'headers' | 'body'> | { error: string };
   // How the server closed a connection it had accepted. Null for a refused
   // upgrade: the client makes up a close code and reason for one, so they are
   // not the server's behavior.
@@ -299,6 +300,8 @@ async function captureWebSocket(server: StartedServer, step: WebSocketStep, plac
     const terminal = parseTerminalStreamClientMessage(message);
     return terminal?.attachmentId ? [terminal.attachmentId] : [];
   }));
+  const activeChat = step.activateChat === undefined ? undefined : expandPlaceholders(step.activateChat, placeholders.values);
+  let activation: Promise<NonNullable<CapturedSocket['activation']>> | undefined;
   let opened = false;
   let close: CapturedSocket['close'] = null;
   const quietMs = step.quietMs ?? DEFAULT_QUIET_MS;
@@ -317,10 +320,20 @@ async function captureWebSocket(server: StartedServer, step: WebSocketStep, plac
     const deadline = setTimeout(finish, 15_000);
     socket.onopen = () => {
       opened = true;
+      if (activeChat !== undefined) {
+        const path = `/api/v1/chats/messages?chatId=${encodeURIComponent(activeChat)}&purpose=activation`;
+        activation = captureHttp(server, { method: 'GET', path, auth }, placeholders, AbortSignal.timeout(15_000)).then(
+          ({ status, headers, body }) => ({ status, headers, body }),
+          (error: unknown) => {
+            finish();
+            return { error: error instanceof Error ? error.message : String(error) };
+          },
+        );
+      }
       for (const message of messages) {
         socket.send(expandPlaceholders(JSON.stringify(message), placeholders.values));
       }
-      armQuietTimer();
+      if (activeChat === undefined) armQuietTimer();
     };
     socket.onmessage = (event) => {
       const frame = parseFrame(event.data);
@@ -330,7 +343,9 @@ async function captureWebSocket(server: StartedServer, step: WebSocketStep, plac
       const matchedTerminal = terminal?.attachmentId !== undefined && attachmentIds.has(terminal.attachmentId);
       const uncorrelatedUnportedFault = requestId === undefined && isObject(frame)
         && frame.type === 'ws-fault' && isUnportedFrame(frame);
-      if (!matched && !matchedTerminal && !uncorrelatedUnportedFault) return;
+      const driftNotice = activeChat !== undefined && isObject(frame)
+        && frame.type === 'chat-operational-notice' && frame.chatId === activeChat;
+      if (!matched && !matchedTerminal && !uncorrelatedUnportedFault && !driftNotice) return;
       frames.push(frame);
       if (step.frames !== undefined && frames.length >= step.frames) {
         finish();
@@ -344,16 +359,41 @@ async function captureWebSocket(server: StartedServer, step: WebSocketStep, plac
     };
   });
   const protocol = socket.protocol;
+  const observedClose = close;
   if (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING) socket.close(1000);
   const refusal = opened ? { refusal: null } : await captureRefusal(url, protocols);
   return {
-    request: { path: step.path, auth, protocols: step.protocols ?? ['(default)'] },
+    request: { path: step.path, auth, protocols: step.protocols ?? ['(default)'],
+      ...(step.activateChat !== undefined ? { activateChat: step.activateChat } : {}) },
     opened,
     protocol,
     frames: step.frames !== undefined ? frames.slice(0, step.frames) : frames,
-    close: opened ? close : null,
+    ...(activation !== undefined ? { activation: await activation } : {}),
+    close: opened ? observedClose : null,
     ...refusal,
   };
+}
+
+async function waitForChatMetadata(server: StartedServer, step: HttpStep, placeholders: Placeholders): Promise<void> {
+  const chatId = new URL(requestUrl(server, step, placeholders)).searchParams.get('chatId');
+  if (!chatId) throw new Error('Waiting for chat metadata requires a chat ID');
+  const list: HttpStep = { method: 'GET', path: '/api/v1/chats', auth: step.auth ?? 'token' };
+  const signal = AbortSignal.timeout(10_000);
+  // Startup repair can broadcast before the test connects. The refreshed list
+  // retains a positive signal: lastActivityAt is null until metadata is valid.
+  while (!signal.aborted) {
+    const capture = await captureHttp(server, list, placeholders, signal);
+    if (capture.status !== 200 || capture.body.kind !== 'json'
+      || !isObject(capture.body.value) || !Array.isArray(capture.body.value.sessions)) {
+      throw new Error('The chat list could not be read while waiting for metadata repair');
+    }
+    const ready = capture.body.value.sessions.some((chat) => isObject(chat) && chat.id === chatId
+      && isObject(chat.activity) && typeof chat.activity.lastActivityAt === 'string'
+      && chat.activity.lastActivityAt.length > 0);
+    if (ready) return;
+    await Bun.sleep(25);
+  }
+  throw new Error(`Chat ${chatId} metadata did not become available after startup repair`);
 }
 
 export async function captureStep(server: StartedServer, step: ScenarioStep, placeholders: Placeholders): Promise<Capture> {
@@ -362,6 +402,7 @@ export async function captureStep(server: StartedServer, step: ScenarioStep, pla
       if (!server.waitForModelRequest) throw new Error('No held model turn to wait for');
       await server.waitForModelRequest();
     }
+    if (step.http.waitForChatMetadata) await waitForChatMetadata(server, step.http, placeholders);
     if (!step.http.waitForTurnReceipt) return captureHttp(server, step.http, placeholders);
     server.releaseModelResponse?.();
     const signal = AbortSignal.timeout(10_000);

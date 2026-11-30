@@ -1,8 +1,5 @@
 use garcon_contract::{chat_types::ToolUseChatMessage, chat_view::TranscriptMessage};
-use garcon_js::{
-    json::{self, Opaque},
-    number_to_string, utf16,
-};
+use garcon_js::{json, number_to_string, utf16};
 use serde_json::Value;
 
 use crate::terminal_output::{terminal_body, terminal_line};
@@ -12,7 +9,7 @@ const DATA_URL_OMISSION: &str = "[data URL omitted from text output]";
 const TRUNCATION_MARKER: &str = "... [truncated; use read --json for the complete bounded value or export for the complete transcript]";
 
 pub fn format_transcript_message(entry: &TranscriptMessage) -> Result<String, serde_json::Error> {
-    let mut wire: Value = json::from_slice(&serde_json::to_vec(&entry.message)?)?;
+    let mut wire = json::to_value(&entry.message)?;
     let message = wire.as_object_mut().ok_or_else(|| {
         serde_json::Error::io(std::io::Error::other("transcript message is not an object"))
     })?;
@@ -34,7 +31,9 @@ pub fn format_transcript_message(entry: &TranscriptMessage) -> Result<String, se
     } else {
         let mut payload = Value::Object(std::mem::take(message));
         redact_data_urls(&mut payload);
-        serde_json::to_string_pretty(&Opaque::from(payload))?
+        let formatted = json::stringify_pretty(&payload);
+        json::drop_value(payload);
+        formatted
     };
     if images > 0 {
         content.push_str(&format!(
@@ -68,6 +67,7 @@ pub fn format_transcript_message(entry: &TranscriptMessage) -> Result<String, se
         "[{}] {timestamp} {kind}{label}{title}",
         number_to_string(entry.ordinal.0)
     ));
+    json::drop_value(wire);
     Ok(format!(
         "{summary}\n{}",
         terminal_body(&truncate_transcript_text(&content))
@@ -77,15 +77,15 @@ pub fn format_transcript_message(entry: &TranscriptMessage) -> Result<String, se
 pub fn format_permission_requested_tool(
     tool: &ToolUseChatMessage,
 ) -> Result<String, serde_json::Error> {
-    let mut wire: Value = json::from_slice(&serde_json::to_vec(tool)?)?;
+    let mut wire = json::to_value(tool)?;
     if let Some(wire) = wire.as_object_mut() {
         wire.shift_remove("type");
         wire.shift_remove("timestamp");
     }
     redact_data_urls(&mut wire);
-    Ok(terminal_body(&truncate_transcript_text(
-        &serde_json::to_string_pretty(&Opaque::from(wire))?,
-    )))
+    let formatted = json::stringify_pretty(&wire);
+    json::drop_value(wire);
+    Ok(terminal_body(&truncate_transcript_text(&formatted)))
 }
 
 fn redact_data_url(value: &str) -> &str {
@@ -97,11 +97,14 @@ fn redact_data_url(value: &str) -> &str {
 }
 
 fn redact_data_urls(value: &mut Value) {
-    match value {
-        Value::String(text) if text.starts_with("data:") => *text = DATA_URL_OMISSION.into(),
-        Value::Array(items) => items.iter_mut().for_each(redact_data_urls),
-        Value::Object(items) => items.values_mut().for_each(redact_data_urls),
-        _ => {}
+    let mut pending = vec![value];
+    while let Some(value) = pending.pop() {
+        match value {
+            Value::String(text) if text.starts_with("data:") => *text = DATA_URL_OMISSION.into(),
+            Value::Array(items) => pending.extend(items),
+            Value::Object(items) => pending.extend(items.values_mut()),
+            _ => {}
+        }
     }
 }
 
@@ -116,4 +119,46 @@ fn truncate_transcript_text(content: &str) -> String {
             .collect::<Vec<_>>(),
     );
     prefix + TRUNCATION_MARKER
+}
+
+#[cfg(test)]
+mod tests {
+    use garcon_contract::chat_types::parse_chat_message;
+
+    use super::*;
+
+    #[test]
+    fn formats_and_redacts_a_depth_limit_tool_message_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(1024 * 1024)
+            .spawn(|| {
+                let depth = json::MAX_JSON_DEPTH - 2;
+                let input = format!(
+                    r#"{{"type":"write-stdin-tool-use","toolId":"synthetic-tool","timestamp":"2026-01-01T00:00:00.000Z","input":{}"data:image/png;base64,synthetic"{}}}"#,
+                    r#"{"nested":"#.repeat(depth),
+                    "}".repeat(depth),
+                );
+                let message = parse_chat_message(&json::parse(&input).unwrap())
+                    .unwrap()
+                    .unwrap();
+                let display = format_transcript_message(&TranscriptMessage {
+                    ordinal: garcon_js::Number(1.0),
+                    message,
+                })
+                .unwrap();
+                assert!(display.contains("write-stdin-tool-use"));
+                assert!(display.contains(TRUNCATION_MARKER));
+
+                let mut value = json::parse(&input).unwrap();
+                redact_data_urls(&mut value);
+                let mut leaf = &value["input"];
+                for _ in 0..depth {
+                    leaf = &leaf["nested"];
+                }
+                assert_eq!(leaf, DATA_URL_OMISSION);
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
 }

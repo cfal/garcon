@@ -15,19 +15,19 @@ use garcon_interface::{
     native_history::AgentImportedTranscriptRow,
     resources::ExecutorResult,
 };
-use garcon_js::json::{Opaque, from_slice};
+use garcon_js::json::{Opaque, from_slice_in_transcript_envelope, to_vec};
 use garcon_link::message_session::SessionError;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 pub(crate) fn encode(value: impl Serialize) -> ExecutorResult<Opaque> {
-    Ok(from_slice(&garcon_js::json::to_vec(&value)?)?)
+    Ok(from_slice_in_transcript_envelope(&to_vec(&value)?)?)
 }
 
 pub(crate) fn decode<T: DeserializeOwned>(value: Option<&Opaque>) -> ExecutorResult<T> {
     match value {
         // Integral JavaScript numbers in Opaque serialize without a decimal point.
-        Some(value) => Ok(from_slice(&garcon_js::json::to_vec(value)?)?),
+        Some(value) => Ok(from_slice_in_transcript_envelope(&to_vec(value)?)?),
         None => Ok(T::deserialize(Value::Null)?),
     }
 }

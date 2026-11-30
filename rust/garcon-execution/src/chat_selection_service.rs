@@ -47,6 +47,9 @@ use tokio_util::task::TaskTracker;
 
 use crate::types::ExecutionOperationResult;
 
+#[cfg(test)]
+mod tests;
+
 pub struct ChatPreambleSelectionUpdateOutcome {
     pub status: PreambleSelectionUpdateStatus,
     pub mutation_revision: u64,

@@ -8,6 +8,7 @@ import { tcpLinkProxy } from '../../../server/remote/__tests__/tcp-link-proxy.js
 import { userContents } from '../../support/chat-assertions.js';
 import { ClaudeSessionStartGate } from '../../support/claude-session-start-gate.js';
 import { withTimeout } from '../../support/deferred.js';
+import { remoteBackendsForTrace } from '../../support/execution-backend.js';
 import { waitForExecutorReconnect } from '../../support/executor-link.js';
 import { claudeText } from '../../support/fake-claude-model.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
@@ -15,7 +16,7 @@ import { expectFinished } from '../../support/live-agent.js';
 import { liveClaudeStartRequest } from '../../support/live-claude.js';
 import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
 
-for (const executionBackend of ['remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const executionBackend of remoteBackendsForTrace()) {
   test(`a steer queued before the turn can take it reaches that turn across a link outage (${executionBackend})`, async () => {
     const environment = await startScriptedClaudeTestEnvironment();
     const gate = new ClaudeSessionStartGate();
@@ -98,5 +99,5 @@ for (const executionBackend of ['remote-controller-dials', 'remote-executor-dial
 }
 
 function marker(label: string): string {
-  return `EXECUTOR_STEER_RECONNECT_${label}_${crypto.randomUUID()}`;
+  return `SCRIPTED_CLAUDE_EXECUTOR_STEER_RECONNECT_${label}_${crypto.randomUUID().replaceAll('-', '')}`;
 }

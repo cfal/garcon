@@ -19,6 +19,9 @@ use crate::{
 
 use super::*;
 
+mod workspace_generation;
+mod workspace_patch;
+
 #[derive(Default)]
 struct Host {
     validation_calls: Cell<usize>,

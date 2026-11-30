@@ -2343,4 +2343,19 @@ mod tests {
             assert_eq!(error.to_string(), "Synthetic invalid input");
         }
     }
+
+    #[tokio::test]
+    async fn shared_task_waiters_keep_a_crate_specific_diagnostic() {
+        let task = TrackedTask::<()>::new();
+        task.done.send_replace(Some(Err(Rc::new(Box::new(
+            crate::command_ledger::CommandLedgerError::InvalidTime(
+                garcon_js::clock::InvalidTimeValue,
+            ),
+        )))));
+        let error = task.wait().await.unwrap_err();
+        let ErrorInput::Diagnostic(diagnostic) = execution_error_input(error.as_ref()) else {
+            panic!("shared task error metadata was erased");
+        };
+        assert_eq!(diagnostic.diagnostic_metadata().name, "RangeError");
+    }
 }

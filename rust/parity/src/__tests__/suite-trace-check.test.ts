@@ -3,8 +3,9 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseKnownDifferences } from '../known-differences.js';
-import { compareNamedTrace, compareSuiteTrace, loadSuiteTraces, traceContext, trackTraceRegressions } from '../suite-trace-check.js';
+import { compareNamedTrace, compareSuiteTrace, hasSuiteTrace, loadSuiteTraces, traceContext, trackTraceRegressions } from '../suite-trace-check.js';
 import type { TraceRecord } from '../trace-sink.js';
+import { broadcastExclusions, readTraceExclusions } from '../trace-unstable.js';
 import { groupTrace, mergeTraces, writeTraces } from '../traces.js';
 
 test('loads lane goldens and detects omitted or reordered browser broadcasts', async () => {
@@ -37,6 +38,52 @@ test('loads lane goldens and detects omitted or reordered browser broadcasts', a
     expect(compareSuiteTrace(suite, workerDials!, sample([1, 3]), 'rust').problems).toHaveLength(1);
     expect(compareSuiteTrace(suite, traces!, new Map(), 'rust').problems).toHaveLength(1);
     expect(compareSuiteTrace(suite, traces!, sample([2, 1]), 'rust').problems[0]?.difference.path).toContain('ordinal');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test.each(['local', 'controller-dials'] as const)('classifies whole original traces and projects only named paths on %s', async lane => {
+  const root = await mkdtemp(join(tmpdir(), 'garcon-unstable-original-'));
+  const suite = 'integration-tests/tests/server/scenario.test.ts';
+  const frozen = 'path exclusion';
+  const unsteady = 'whole original trace';
+  const values = (omitted: number, kept: number) => ({ broadcasts: { omitted, kept } });
+  const before = new Map([[suite, { [unsteady]: values(1, 1), [frozen]: values(1, 1) }]]);
+  const after = new Map([[suite, { [unsteady]: values(2, 2), [frozen]: values(2, 1) }]]);
+  const otherLane = lane === 'local' ? 'controller-dials' : 'local';
+  const excluded = { suite, test: unsteady, reason: 'Synthetic original trace varies.' };
+  const goldenDir = join(root, 'rust/parity/suite-traces', lane);
+  try {
+    await writeTraces(goldenDir, before);
+    await writeFile(join(root, 'rust/parity/trace-unstable.json'), JSON.stringify([
+      { ...excluded, lane, path: '$.broadcasts' },
+      { suite, lane, test: frozen, path: '$.broadcasts.omitted', reason: 'Only this path varies.' },
+    ]));
+    await writeFile(join(root, 'rust/parity/known-differences.json'), '[]');
+    await writeFile(join(root, 'rust/parity/suite-trace-regressions.json'), '{"lanes":{}}');
+    expect(await readTraceExclusions(root, otherLane)).toEqual([]);
+    await expect(loadSuiteTraces(root, lane)).rejects.toThrow('Unstable original trace still has a golden');
+    const declarations = broadcastExclusions(await readTraceExclusions(root, lane));
+    const { golden, problems, noise } = mergeTraces([before, after], declarations);
+    expect(problems).toEqual([]);
+    expect(noise).toEqual([]);
+    expect(golden.get(suite)).toEqual({ [frozen]: { broadcasts: { kept: 1 } } });
+    await writeTraces(goldenDir, golden);
+    const fixtures = await loadSuiteTraces(root, lane);
+    expect(hasSuiteTrace(fixtures, suite)).toBe(true);
+    for (const role of ['original', 'rust'] as const) {
+      const result = compareSuiteTrace(suite, fixtures!, after, role);
+      expect(result).toEqual({
+        total: 1, problems: [], excludedBroadcasts: 0, excludedTests: 0, excludedPaths: 1,
+        unstableOriginal: [excluded],
+      });
+      expect(trackTraceRegressions(result, suite, fixtures!, role).open).toEqual([]);
+    }
+    const changed = new Map([[suite, { [frozen]: values(2, 2) }]]);
+    expect(compareSuiteTrace(suite, fixtures!, changed, 'rust').problems[0]?.difference.path).toBe('$.broadcasts.kept');
+    await writeFile(join(root, 'rust/parity/trace-unstable.json'), JSON.stringify([{ ...excluded, path: '$.broadcasts' }]));
+    await expect(readTraceExclusions(root, lane)).rejects.toThrow('requires an explicit lane');
   } finally {
     await rm(root, { recursive: true, force: true });
   }
