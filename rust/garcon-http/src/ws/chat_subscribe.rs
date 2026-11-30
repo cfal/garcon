@@ -93,27 +93,29 @@ impl ChatSubscriptions for ChatSubscribeHandler {
         }
         .await;
         result.map_err(|error| {
-            let (code, ordinarily_retryable) = match error.downcast_ref::<LedgerError>() {
-                Some(LedgerError::StaleView { .. }) => {
-                    (ClientRequestErrorCode::StaleTranscriptView, false)
-                }
-                Some(LedgerError::InvalidReplayRequest(_)) => {
-                    (ClientRequestErrorCode::RequestValidationFailed, false)
-                }
-                _ => (
-                    ClientRequestErrorCode::HistoryLoadFailed,
-                    !error.is::<TranscriptReplayFrameLimitError>(),
-                ),
-            };
-            let retryable = as_domain_error(error.as_ref())
-                .map_or(ordinarily_retryable, |domain| domain.retryable);
-            let mut message = error.to_string();
-            if message.is_empty() {
-                message = "Failed to replay chat messages".into();
-            }
+            let (code, message, retryable) = replay_failure(error.as_ref());
             request_error(code, message, retryable)
         })
     }
+}
+
+fn replay_failure(error: &(dyn Error + 'static)) -> (ClientRequestErrorCode, String, bool) {
+    let (code, ordinarily_retryable) = match error.downcast_ref::<LedgerError>() {
+        Some(LedgerError::StaleView { .. }) => (ClientRequestErrorCode::StaleTranscriptView, false),
+        Some(LedgerError::InvalidReplayRequest(_)) => {
+            (ClientRequestErrorCode::RequestValidationFailed, false)
+        }
+        _ => (
+            ClientRequestErrorCode::HistoryLoadFailed,
+            !error.is::<TranscriptReplayFrameLimitError>(),
+        ),
+    };
+    let retryable = as_domain_error(error).map_or(ordinarily_retryable, |domain| domain.retryable);
+    let mut message = error.to_string();
+    if message.is_empty() {
+        message = "Failed to replay chat messages".into();
+    }
+    (code, message, retryable)
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -297,5 +299,22 @@ mod tests {
         assert!(body["messages"].as_array().unwrap().is_empty());
         assert_eq!(body["nextAfterOrdinal"], 4);
         assert_eq!(body["hasMore"], true);
+    }
+
+    #[test]
+    fn reports_a_fenced_replay_with_a_fixed_non_retryable_error() {
+        let error = garcon_base::domain_error::TranscriptHistoryUnavailableError::new(
+            "LEDGER_FENCED",
+            false,
+            Some("/synthetic-private/ledger.sqlite".into()),
+        );
+        assert_eq!(
+            replay_failure(&error),
+            (
+                ClientRequestErrorCode::HistoryLoadFailed,
+                "The transcript ledger is unavailable".into(),
+                false,
+            ),
+        );
     }
 }
