@@ -1,5 +1,5 @@
 use futures::future::LocalBoxFuture;
-use garcon_base::executor_disconnect::as_agent_call_error;
+use garcon_base::{domain_error::as_domain_error, executor_disconnect::as_agent_call_error};
 use garcon_chats::carryover::{
     context::CreateCarriedContextInput,
     outcome::{CarryOverNotice, CarryOverOutcome},
@@ -48,6 +48,8 @@ struct Peer {
     effects: Effects,
     binding: RefCell<Option<AgentProducerBinding>>,
     listener: RefCell<Option<Rc<NotificationListener>>>,
+    launch_entered: tokio::sync::Notify,
+    release_launch: tokio::sync::Notify,
 }
 
 type NotificationListener = dyn Fn(AgentProducerNotification) -> ExecutorResult<()>;
@@ -105,7 +107,12 @@ impl AgentExecutionV5 for Peer {
         request: AgentStartRequestV5,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<AgentExecutionHandle> {
-        self.launch("start", request.context, &request.prompt, None, options)
+        let result = self.launch("start", request.context, &request.prompt, None, options);
+        if self.scenario == "launch-interrupted" {
+            self.launch_entered.notify_one();
+            self.release_launch.notified().await;
+        }
+        result
     }
     async fn resume(
         &self,
@@ -122,9 +129,14 @@ impl AgentExecutionV5 for Peer {
     }
     async fn abort(
         &self,
-        _: AgentExecutionHandle,
+        handle: AgentExecutionHandle,
         _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<bool> {
+        if self.scenario == "launch-interrupted" {
+            self.effects
+                .borrow_mut()
+                .push(json!(["abort", handle.id, handle.scope.executor_id]));
+        }
         Ok(true)
     }
     async fn running_sessions(
@@ -357,6 +369,8 @@ async fn trace(scenario: &str) -> Value {
         effects: effects.clone(),
         binding: RefCell::default(),
         listener: RefCell::default(),
+        launch_entered: tokio::sync::Notify::new(),
+        release_launch: tokio::sync::Notify::new(),
     });
     let admission_signal = CancellationToken::new();
     let setup = Rc::new(Setup {
@@ -430,10 +444,26 @@ async fn trace(scenario: &str) -> Value {
             Rc::new(|_, _| vec![]),
         )),
         context: setup,
-        max_sessions: 50.0,
+        max_sessions: if scenario == "session-limit" {
+            1.0
+        } else {
+            50.0
+        },
         logger,
         new_id: Rc::new(|| "synthetic-reference".into()),
     });
+    let launch = || {
+        runner.run_agent_turn(
+            CHAT,
+            "synthetic prompt",
+            RunAgentTurnOptions {
+                client_request_id: Some("synthetic-request".into()),
+                turn_id: Some("synthetic-turn".into()),
+                model: (!omitted_resume_options).then(|| "override".into()),
+                ..Default::default()
+            },
+        )
+    };
     let result = if compact {
         runner
             .compact_session(
@@ -446,20 +476,74 @@ async fn trace(scenario: &str) -> Value {
                 },
             )
             .await
+    } else if scenario == "launch-interrupted" {
+        let (result, ()) = tokio::join!(launch(), async {
+            peer.launch_entered.notified().await;
+            assert_eq!(registry.get_running_chat_ids_snapshot(), [CHAT]);
+            assert_eq!(registry.get_running_session_count(), 1);
+            assert!(registry.runtime_sessions().abort_session(CHAT).unwrap());
+            peer.release_launch.notify_one();
+        });
+        tokio::task::yield_now().await;
+        assert!(registry.get_running_chat_ids_snapshot().is_empty());
+        let effects = effects.borrow();
+        let aborts: Vec<_> = effects
+            .iter()
+            .filter(|effect| effect[0] == "abort")
+            .collect();
+        assert_eq!(aborts, [&json!(["abort", "handle", REMOTE])]);
+        result
     } else {
-        runner
-            .run_agent_turn(
-                CHAT,
-                "synthetic prompt",
-                RunAgentTurnOptions {
-                    client_request_id: Some("synthetic-request".into()),
-                    turn_id: Some("synthetic-turn".into()),
-                    model: (!omitted_resume_options).then(|| "override".into()),
-                    ..Default::default()
-                },
-            )
-            .await
+        launch().await
     };
+    if matches!(scenario, "running-handle" | "session-limit") {
+        assert!(result.is_ok());
+        assert_eq!(registry.get_running_chat_ids_snapshot(), [CHAT]);
+        assert_eq!(registry.get_running_session_count(), 1);
+        if scenario == "session-limit" {
+            let error = runner
+                .run_agent_turn(
+                    CHAT,
+                    "second prompt",
+                    RunAgentTurnOptions {
+                        client_request_id: Some("another-request".into()),
+                        turn_id: Some("another-turn".into()),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap_err();
+            let error = as_domain_error(error.as_ref()).unwrap();
+            assert_eq!(error.code.as_str(), "SESSION_LIMIT");
+            assert_eq!(error.status, 429);
+            assert!(error.retryable);
+            assert_eq!(
+                effects
+                    .borrow()
+                    .iter()
+                    .filter(|effect| effect[0] == "start")
+                    .count(),
+                1
+            );
+        } else {
+            let listener = peer.listener.borrow().clone().unwrap();
+            listener(AgentProducerNotification {
+                binding: peer.binding.borrow().clone().unwrap(),
+                event: AgentProducerNotificationEvent::Provider(
+                    garcon_interface::producer::AgentProducerEvent::RunEnded {
+                        run_id: "synthetic-turn".into(),
+                        outcome: garcon_interface::producer::AgentRunOutcome::Finished {
+                            final_response: None,
+                        },
+                        working_directory: None,
+                    },
+                ),
+            })
+            .unwrap();
+            assert!(registry.get_running_chat_ids_snapshot().is_empty());
+            assert_eq!(registry.get_running_session_count(), 0);
+        }
+    }
     if scenario == "launch-reconciled" {
         let listener = peer.listener.borrow().clone().unwrap();
         listener(AgentProducerNotification {
@@ -508,6 +592,31 @@ fn registered_turn_runner_matches_bun() {
         env!("CARGO_MANIFEST_DIR"),
         "/tests/cases/registered-turn-runner"
     ));
+}
+
+#[tokio::test]
+async fn tracks_only_live_core_owned_execution_handles() {
+    LocalSet::new().run_until(trace("running-handle")).await;
+}
+
+#[tokio::test]
+async fn aborts_the_eventual_handle_when_interruption_wins_during_launch() {
+    let result = LocalSet::new()
+        .run_until(async {
+            tokio::time::timeout(
+                std::time::Duration::from_secs(5),
+                trace("launch-interrupted"),
+            )
+            .await
+            .expect("start did not reach the provider")
+        })
+        .await;
+    assert!(result["error"].is_null(), "{result}");
+}
+
+#[tokio::test]
+async fn reports_the_concurrent_session_cap_with_a_typed_domain_error() {
+    LocalSet::new().run_until(trace("session-limit")).await;
 }
 
 #[tokio::test]
