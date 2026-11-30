@@ -5,7 +5,7 @@ import { NATIVE_TRANSCRIPT_DRIFT_NOTICE } from '../../../server/controller/ledge
 import { expectedCarriedInput } from '../../support/carried-context.js';
 import { assistantContents, userContents } from '../../support/chat-assertions.js';
 import { withTimeout } from '../../support/deferred.js';
-import type { ExecutionBackend } from '../../support/execution-backend.js';
+import { remoteLaneBackends, type ExecutionBackend } from '../../support/execution-backend.js';
 import { chatCompletionsText, chatCompletionsToolUse } from '../../support/fake-chat-completions-model.js';
 import { GarconApiError } from '../../support/garcon-client.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
@@ -90,7 +90,7 @@ function replaceNativeOpenCodeReply(native: OpenCodeNativeSession, before: strin
 }
 
 describe.skipIf(process.platform !== 'linux')('OpenCode scripted ledger', () => {
-  for (const backend of ['remote-controller-dials', 'remote-executor-dials'] as const) {
+  for (const backend of remoteLaneBackends()) {
     test(`[TLV5-L07.04-OPENCODE-SCRIPTED-01] routes equal replies on one worker stream by native session (${backend})`, async () => {
       await withLedgerFixture(`opencode-shared-stream-${backend}`, async (fixture, { model }) => {
         const { client } = fixture;

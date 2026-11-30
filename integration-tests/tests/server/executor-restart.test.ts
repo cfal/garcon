@@ -148,6 +148,6 @@ for (const backend of backendsForTrace(['remote-controller-dials', 'remote-execu
       expect(countUserContent(settled.messages, followup)).toBe(1);
       expect(settled.messages.find(({ ordinal }) => ordinal === before.messages[0]?.ordinal)).toEqual(before.messages[0]);
       expect(fixture.fakeProviders.openAi.requests()).toHaveLength(2);
-    }, { executionBackend: backend });
+    }, { executionBackend: backend, executorReadiness: 'primary-and-bulk' });
   }, 30_000);
 }

@@ -10,14 +10,19 @@ controller, search, or browser diagnostics and waits have been audited here.
 | [Native adoption](../src/adoption.rs#L374), [original adoption](../../../server/controller/ledger/adoption.ts#L153) | Source failure reports chat, provider, phase and diagnostic code/name, not the provider message or native source contents. A listener failure uses a fixed notification-failure code. [The adoption storage test](storage/adoption.rs#L444) injects a source failure and verifies the warning metadata. |
 | [Native permission projection](../src/presentation.rs#L57) | The omitted-request warning includes only chat, view and ordinal. [The projection test](../src/presentation.rs#L246) asserts the exact warning for a malformed requested tool. |
 | [Native slow writes](../src/write_timings.rs#L137), [original slow writes](../../../server/controller/ledger/write-timings.ts#L40) | The staging context contains only chat, view, first ordinal, row count and UTF-16 payload length; promotions carry chat and view only. Neither logger gets rows from those callers. The native test feeds a private notice through the real staging context and compares the complete emitted diagnostic at the threshold. |
-| [Native storage](../src/store.rs#L686), [original storage](../../../server/controller/ledger/store.ts#L939) | Failed eviction and passive checkpoint warnings contain the chat and storage error. They have no row input, but pass through raw storage errors; they do not guarantee a code-only diagnostic. |
-| [Native discard](../src/staging_views/state.rs#L274), [original discard](../../../server/controller/ledger/staging-views.ts#L139) | Reports the chat and storage error, never the staged row. An abandoned generation is not a cleanup warning. Raw storage error formatting is not independently audited for privacy. |
-| [Native deletion](../src/store/cleanup.rs#L116), [original deletion](../../../server/controller/ledger/store.ts#L884) | The retry warning carries a filesystem error, no transcript input. It lacks a structured chat/error field set on both stacks. |
+| [Native storage](../src/store.rs#L686), [original storage](../../../server/controller/ledger/store.ts#L939) | Failed eviction and passive checkpoint warnings contain the chat and storage error. Neither warning echoes the seeded private row in the paired probe. It uses an actual open SQLite statement and authorizer refusal on Rust, and Bun method faults at the same operations; raw storage error text is not guaranteed code-only. |
+| [Native discard](../src/staging_views/state.rs#L284), [original discard](../../../server/controller/ledger/staging-views.ts#L139) | An actual SQLite trigger refuses staging-row deletion on both stacks. Both warn once and preserve the staged row without printing its body; Bun also logs the trigger's raw text from the fence cause, which Rust omits. An abandoned generation is not a cleanup warning. |
+| [Native deletion](../src/store/cleanup.rs#L123), [original deletion](../../../server/controller/ledger/store.ts#L884) | A deterministic overlong path at the filesystem boundary reaches the retry warning. Bun logs the path as well as the OS error; Rust logs only the OS error. The warning does not read transcript bodies and lacks a structured chat/error field set. |
+| [Native generic history error](../../garcon-http/src/routes/transcript_history_error.rs#L80), [original generic history error](../../../server/controller/routes/transcript-history-error.ts#L21) | A synthetic unexpected failure passed to the route error boundary is echoed by both the history and generic HTTP loggers. Both public 500 replies omit its text. This is a shared forwarding gap, not proof that ordinary fenced reads leak. |
 
 The fence projection separately uses [cause name and code](storage/error_diagnostics.rs#L17).
-The raw storage errors and deletion context above are not credited as a
-complete typed-warning proof. The shared handoff/provider warning gaps are
-tracked in the [CTS map](cts-coverage.md).
+The [paired storage probe](../src/store/close_tests/diagnostic_tests.rs)
+executes the [Bun oracle](oracles/storage-warning-privacy.ts). The
+[native generic history probe](../../garcon-http/src/routes/transcript_history_error.rs)
+exercises the same route error boundary. The two operator-visible log content
+differences are pending in [known differences](../../parity/known-differences.md#release-and-transport-behavior).
+The raw errors above are not credited as a complete typed-warning proof;
+the shared generic history and handoff warning gaps remain in the [CTS map](cts-coverage.md).
 
 ## Readiness (TLV5-OBS.04)
 
@@ -76,10 +81,11 @@ inventories remain out of scope for this ledger sample.
 
 ## Search workload evidence (TLV5-SEARCH.10, TLV5-TEST.08)
 
-| Unmodified gate | Original | Strict native | Limits |
+| Gate | Original | Strict native | Limits |
 | --- | --- | --- | --- |
-| [Production-shape cold start](../../../integration-tests/tests/search-gate/transcript-search-v9-scale-gate.test.ts#L194), source `afa3884ec4f` | 1/1, 206 assertions; 60.60 s wall; 213588 KiB peak RSS | 1/1, 206 assertions; 59.47 s wall; 194036 KiB peak RSS | Bun 1.4.3 and a fresh native release build. Private fixture roots, 32 GiB address space, 4096 descriptors, 2 GiB per file, 700 CPU seconds per process and a 940 s outer wall limit; no exclusive CPU reservation. Load at launch was 1.03 and 0.57. Both exited zero and left no fixture directories. |
-| [Near-cap mounted compact prefix](../../../integration-tests/tests/search-gate/transcript-search-v9-scale-gate.test.ts#L675), suite `e082558df` and native release `5ec25939680` | 1/1; 50.41 s wall; 207424 KiB peak RSS | 1/1; 56.80 s wall; 219732 KiB peak RSS | Two-CPU affinity, 32 GiB address space, 1024 descriptors, 2 GiB per file, 300/315 CPU seconds and 330 s outer wall. Both exited zero with no artifacts. Not an exclusive CPU reservation or a mounted browser deadline. |
+| [Production-shape cold start](../../../integration-tests/tests/search-gate/transcript-search-v9-scale-gate.test.ts#L195), source `afa3884ec4f` | 1/1, 206 assertions; 60.60 s wall; 213588 KiB peak RSS | 1/1, 206 assertions; 59.47 s wall; 194036 KiB peak RSS | Bun 1.4.3 and a fresh native release build. Private fixture roots, 32 GiB address space, 4096 descriptors, 2 GiB per file, 700 CPU seconds per process and a 940 s outer wall limit; no exclusive CPU reservation. Load at launch was 1.03 and 0.57. Both exited zero and left no fixture directories. |
+| [Near-cap mounted compact prefix, HTTP only](../../../integration-tests/tests/search-gate/transcript-search-v9-scale-gate.test.ts#L720), suite `e082558df` and native release `5ec25939680` | 1/1; 50.41 s wall; 207424 KiB peak RSS | 1/1; 56.80 s wall; 219732 KiB peak RSS | Two-CPU affinity, 32 GiB address space, 1024 descriptors, 2 GiB per file, 300/315 CPU seconds and 330 s outer wall. Both exited zero with no artifacts. Not an exclusive CPU reservation. |
+| [Near-cap mounted prefix with shared-client revalidation](../../../integration-tests/tests/search-gate/transcript-search-v9-scale-gate.test.ts#L720), native release rebuilt at base `1312687f0c8` | 1/1, 33.79 s test duration | 1/1, 36.09 s test duration | Bun 1.4.3; both Local under two-CPU affinity, 32 GiB address space, 1024 descriptors, 2 GiB per file, 300 CPU seconds and 330 s outer wall. Private temporary roots had no residue. Both revalidations sent one authenticated request carrying the client abort signal, parsed the mounted response and committed 500 one-snippet results in under 4.5 s. No browser scheduling claim. |
 | [Tier M endurance](../../../integration-tests/tests/search-gate/transcript-search-v9-endurance.test.ts#L20), suite `e082558df` and native release `5ec25939680` | 1/1, 202 assertions; 941.24 s wall; 206416 KiB peak RSS | 1/1, 202 assertions; 942.04 s wall; 127980 KiB peak RSS | Both run the full 15-minute churn, settle backlog without worker restarts and reopen with identical state stamps and chunk IDs. One stack at a time, private roots and 1024 descriptors; no CPU or address-space reservation. |
 
 Cold start retained the existing query, startup, restart and resource
@@ -87,7 +93,7 @@ thresholds. The earlier shared-machine sample failed the converged p50
 threshold on both stacks (180.5 ms original, 161.5 ms Rust; start loads
 4.79 and 4.74). That observation remains separate from the successful
 bounded run. Peak RSS here is the runner's process measurement, not a
-sum over child processes. The unchanged in-process Bun prefix and client
-gates (GATE-04/05) passed 2/2 with 58 assertions. They exercise the shared
-store against the Bun service, not the same 4.5 s deadline through native
-HTTP. The full heavyweight isolation policy also remains open.
+sum over child processes. The in-process Bun prefix and client gates
+(GATE-04/05) passed 2/2 with 58 assertions before sharing the client oracle
+with GATE-07. GATE-05 passed again after the extraction. The full heavyweight
+isolation policy remains open.
