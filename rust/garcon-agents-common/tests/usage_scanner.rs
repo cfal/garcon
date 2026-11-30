@@ -18,10 +18,10 @@ use garcon_agents_common::usage::{
     },
 };
 use garcon_base::{
-    abort_signal::AbortSignal,
     errors::{NamedError, SharedDiagnosticError},
     event_loop::EventLoopSteps,
 };
+use garcon_interface::abort_signal::AbortSignal;
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{
     Number,

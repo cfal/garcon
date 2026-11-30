@@ -1,8 +1,9 @@
 //! Ports `server-agents/common/src/execution/resolve-endpoint.ts`.
 
-use garcon_base::{abort_signal::AbortSignal, executor_disconnect::ExecutorSessionLostError};
+use garcon_base::executor_disconnect::ExecutorSessionLostError;
 use garcon_contract::agent_execution::AgentEndpointSelection;
 use garcon_interface::{
+    abort_signal::AbortSignal,
     errors::{AgentCallError, AgentDeliveryOutcome, AgentIntegrationErrorCode},
     execution::AgentExecutionAdmission,
     host::{AgentApiProviderReader, AgentResolveCredentialRequest},

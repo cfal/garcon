@@ -8,10 +8,10 @@ use std::path::Path;
 
 use garcon_base::executor_disconnect::as_agent_integration_error;
 use garcon_base::{
-    abort_signal::AbortSignal,
     errors::{ErrorInput, share_error},
     event_loop::microtask_hop,
 };
+use garcon_interface::abort_signal::AbortSignal;
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
 use garcon_interface::resources::ExecutorResult;
 use garcon_interface::services::AgentSingleQueryRequest;

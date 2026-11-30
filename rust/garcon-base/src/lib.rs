@@ -2,7 +2,6 @@
 //!
 //! Ports `server/common/`, one module per TypeScript file.
 
-pub mod abort_signal;
 pub mod abortable_wait;
 pub mod bounded_text_stream;
 pub mod chat_board_error;
@@ -28,7 +27,6 @@ pub mod portable_path;
 pub mod private_file;
 #[cfg(all(unix, feature = "test-support"))]
 pub mod process_test_gate;
-pub mod provider_discovery;
 pub mod reference_retention;
 pub mod runtime_proof;
 pub mod server_runtime;

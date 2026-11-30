@@ -1,7 +1,6 @@
 use std::{cell::Cell, time::Duration};
 
 use garcon_base::{
-    abort_signal::AbortSignal,
     errors::{NamedError, SharedDiagnosticError},
     subscription::Subscription,
 };
@@ -11,6 +10,7 @@ use garcon_contract::git::{
     GitComparisonToEndpoint, GitReviewFileSummary, GitWorkbenchSnapshotOptions,
     GitWorkbenchSnapshotReady, GitWorkbenchSnapshotResponse,
 };
+use garcon_interface::abort_signal::AbortSignal;
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::OptionalNullable;
 use tokio::{fs, sync::oneshot, time::timeout};

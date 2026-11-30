@@ -1140,6 +1140,7 @@ dependencies = [
  "garcon-contract",
  "garcon-interface",
  "garcon-js",
+ "garcon-outbound",
  "indexmap",
  "serde",
  "serde_json",

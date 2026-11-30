@@ -15,9 +15,9 @@ use garcon_agents_common::{
         with_single_query_control,
     },
 };
-use garcon_base::abort_signal::AbortSignal;
 use garcon_contract::chat_modes::ThinkingMode;
 use garcon_interface::{
+    abort_signal::AbortSignal,
     errors::{AgentIntegrationError, AgentIntegrationErrorCode as Code},
     resources::ExecutorResult,
     services::{AgentSingleQuery, AgentSingleQueryRequest},

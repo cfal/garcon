@@ -37,12 +37,12 @@ use garcon_agents_common::{
     spawn_failure::spawn_failure,
 };
 use garcon_base::{
-    abort_signal::AbortSignal,
     errors::abort_error,
     event_loop::{microtask_hop, spawn_started},
 };
 use garcon_contract::chat_types::{ChatMessage, UserMessage};
 use garcon_interface::{
+    abort_signal::AbortSignal,
     execution::AgentRunningSession,
     host::AgentLogger,
     native_message_source::NativeSourced,
