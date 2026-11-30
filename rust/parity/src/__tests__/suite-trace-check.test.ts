@@ -77,7 +77,7 @@ test.each(['local', 'controller-dials'] as const)('classifies whole original tra
       const result = compareSuiteTrace(suite, fixtures!, after, role);
       expect(result).toEqual({
         total: 1, problems: [], excludedBroadcasts: 0, excludedTests: 0, excludedPaths: 1,
-        unstableOriginal: [excluded], notCompared: [], receiveOrder: [], freeFrameCounts: [],
+        unstableOriginal: [excluded], notCompared: [], receiveOrder: [], freeFrameCounts: [], republications: [],
       });
       expect(trackTraceRegressions(result, suite, fixtures!, role).open).toEqual([]);
     }
