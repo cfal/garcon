@@ -17,6 +17,13 @@
         "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-messages\\\"]\"][\"1\"][4].resendCandidates",
         "expected": "0 items",
         "actual": "1 items: [{\"ordinal\":5,\"content\":\"Synthetic blocked resume\",\"attachmentNames\":[]}]"
+      },
+      {
+        "suite": "integration-tests/tests/server/executor-restart.test.ts",
+        "test": "controller restart keeps native work alive without replay or overlapping turns (remote-controller-dials)",
+        "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-activity-updated\\\"]\"][\"2\"][2].activityStatus",
+        "expected": "\"error\"",
+        "actual": "\"working\""
       }
     ],
     "worker-dials": [
@@ -26,6 +33,13 @@
         "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-messages\\\"]\"][\"1\"][4].resendCandidates",
         "expected": "0 items",
         "actual": "1 items: [{\"ordinal\":5,\"content\":\"Synthetic blocked resume\",\"attachmentNames\":[]}]"
+      },
+      {
+        "suite": "integration-tests/tests/server/executor-restart.test.ts",
+        "test": "controller restart keeps native work alive without replay or overlapping turns (remote-executor-dials)",
+        "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-activity-updated\\\"]\"][\"2\"][2].activityStatus",
+        "expected": "\"error\"",
+        "actual": "\"working\""
       }
     ]
   }
