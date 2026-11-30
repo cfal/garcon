@@ -3,6 +3,13 @@
   "lanes": {
     "local": [
       {
+        "suite": "integration-tests/tests/server/queue-lifecycle.test.ts",
+        "test": "queue lifecycle > interrupts and sends without assigning a false failure to the successor",
+        "path": "$.receiveOrder[\"1\"][25][1]",
+        "expected": "\"chat-processing-updated\"",
+        "actual": "\"chat-execution-control-updated\""
+      },
+      {
         "suite": "integration-tests/tests/server/inter-agent-messaging.test.ts",
         "test": "inter-agent messaging > drops queued control input on restart without redispatching durable request evidence",
         "path": "$.receiveOrder[\"1\"][33][0]",
