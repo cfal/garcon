@@ -195,7 +195,7 @@ for (const driverFactory of sacsScriptedDriverFactories) {
           ]);
           expectAddressedRows(transcript.transcriptViewId, transcript.messages);
           const rows = readRows(fixture, chatId, firstView);
-          expect(rows.slice(0, firstRows.length)).toEqual(firstRows);
+          expect(rows.slice(0, firstRows.length)).toEqual([...firstRows]);
           const secondOrder = observedOrder(rows.slice(firstRows.length));
           expect(secondOrder.map(({ value }) => value)).toEqual([secondPrompt, secondReply, 'finished']);
           const publicConversationOrdinals = transcript.messages
