@@ -1,12 +1,13 @@
 use std::collections::HashSet;
 
-use garcon_js::{Number, utf16};
+use garcon_js::utf16;
 use rusqlite::{Connection, params};
+use serde_json::Value;
 
 use crate::{
     codec::{
-        EncodedLedgerDraft, StoredLedgerRow, decode_ledger_row, decode_stored_ledger_row,
-        encode_ledger_draft,
+        EncodedLedgerDraft, StoredLedgerRow, decode_stored_ledger_row, encode_draft_for_staging,
+        materialize_staged_row,
     },
     contracts::{LedgerRow, LedgerRowDraft, TranscriptViewId},
     errors::LedgerError,
@@ -22,6 +23,7 @@ const BULK_READ_BYTES: usize = 4 * 1024 * 1024;
 pub struct EncodedDraft<'a> {
     pub draft: &'a LedgerRowDraft,
     pub encoded: EncodedLedgerDraft,
+    user_input: Option<Value>,
 }
 
 pub fn encode_drafts(drafts: &[LedgerRowDraft]) -> LedgerResult<Vec<EncodedDraft<'_>>> {
@@ -36,7 +38,7 @@ fn encode_draft<'a>(
     draft: &'a LedgerRowDraft,
     client_message_ids: &mut HashSet<String>,
 ) -> LedgerResult<EncodedDraft<'a>> {
-    let encoded = encode_ledger_draft(draft)?;
+    let (encoded, user_input) = encode_draft_for_staging(draft)?;
     if let Some(id) = &encoded.client_message_id
         && !id.is_empty()
         && !client_message_ids.insert(id.clone())
@@ -46,7 +48,11 @@ fn encode_draft<'a>(
         )
         .into());
     }
-    Ok(EncodedDraft { draft, encoded })
+    Ok(EncodedDraft {
+        draft,
+        encoded,
+        user_input,
+    })
 }
 
 pub fn materialize_rows(
@@ -57,14 +63,13 @@ pub fn materialize_rows(
     rows.iter()
         .enumerate()
         .map(|(index, row)| {
-            decode_ledger_row(&StoredLedgerRow {
-                view_id: view_id.as_str().into(),
-                ordinal: Number((first_ordinal + index as u64) as f64),
-                kind: row.draft.data.kind().into(),
-                at: row.draft.at.clone(),
-                client_message_id: row.encoded.client_message_id.clone(),
-                payload_json: row.encoded.payload_json.clone(),
-            })
+            materialize_staged_row(
+                view_id,
+                first_ordinal + index as u64,
+                row.draft,
+                &row.encoded,
+                row.user_input.as_ref(),
+            )
             .map_err(as_error)
         })
         .collect()
@@ -176,4 +181,93 @@ pub fn read_bounded_stored_page(
         rows,
         exhausted: true,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        codec::decode_ledger_row, contracts::LedgerRowData, input_submission::input_detail,
+    };
+    use garcon_contract::{
+        agent_execution::{AgentAttachment, AgentAttachmentKind},
+        chat_message_coercion::ChatImage,
+        chat_types::UserMessage,
+    };
+    use garcon_js::{Number, json};
+
+    #[test]
+    fn staged_attachment_preserves_stored_bytes_and_semantic_validation() {
+        let at = "2026-01-01T00:00:00.000Z";
+        let mut data = "data:image/png;base64,".to_owned();
+        data.push_str(&"YWJj".repeat(1024 * 1024));
+        let name = "\\ud800\".png".to_owned();
+        let mime_type = "image/png".to_owned();
+        let detail = input_detail(
+            UserMessage {
+                timestamp: at.into(),
+                content: "synthetic".into(),
+                images: Some(vec![ChatImage {
+                    data: data.clone(),
+                    name: name.clone(),
+                    mime_type: None,
+                }]),
+                metadata: None,
+                presentation: None,
+            },
+            vec![AgentAttachment {
+                kind: AgentAttachmentKind::Image,
+                data,
+                name: Some(name),
+                mime_type,
+            }],
+            Some("client".into()),
+            false,
+        );
+        let view = TranscriptViewId("view".into());
+        for (detail, at) in [
+            (detail.clone(), at),
+            (detail.clone(), ""),
+            (
+                {
+                    let mut detail = detail;
+                    detail.attachments[0].data.clear();
+                    detail
+                },
+                at,
+            ),
+        ] {
+            let expected_payload = json::stable_stringify(&serde_json::json!({
+                "providerMeta": null,
+                "value": json::to_value(&detail).unwrap(),
+            }));
+            let drafts = [LedgerRowDraft {
+                at: at.into(),
+                provider_meta: None,
+                data: LedgerRowData::UserInput { detail },
+            }];
+            let encoded = encode_drafts(&drafts).unwrap();
+            assert!(encoded[0].user_input.is_some());
+            assert_eq!(encoded[0].encoded.payload_json, expected_payload);
+            let persisted = decode_ledger_row(&StoredLedgerRow {
+                view_id: view.as_str().into(),
+                ordinal: Number(1.0),
+                kind: "user-input".into(),
+                at: at.into(),
+                client_message_id: Some("client".into()),
+                payload_json: expected_payload,
+            });
+            match persisted {
+                Ok(expected) => {
+                    assert_eq!(materialize_rows(&view, &encoded, 1).unwrap(), [expected])
+                }
+                Err(expected) => assert_eq!(
+                    materialize_rows(&view, &encoded, 1)
+                        .unwrap_err()
+                        .to_string(),
+                    expected.to_string()
+                ),
+            }
+        }
+    }
 }

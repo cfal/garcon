@@ -24,6 +24,7 @@ use std::borrow::Cow;
 use std::io::{self, Write};
 use std::ops::Deref;
 
+use memchr::{memchr, memchr2, memmem};
 use serde::de::DeserializeOwned;
 use serde::ser::{SerializeMap, SerializeSeq};
 use serde::{Deserialize, Serialize, Serializer};
@@ -134,22 +135,34 @@ pub fn check_depth(bytes: &[u8]) -> Result<(), serde_json::Error> {
 fn nesting_depth(bytes: &[u8], limit: usize) -> Result<usize, serde_json::Error> {
     let mut depth = 0_usize;
     let mut max_depth = 0;
-    let mut in_string = false;
-    let mut bytes = bytes.iter().copied();
-    while let Some(byte) = bytes.next() {
+    let mut index = 0;
+    'document: while let Some(&byte) = bytes.get(index) {
+        index += 1;
         match byte {
-            b'"' => in_string = !in_string,
-            b'\\' if in_string => {
-                bytes.next();
+            b'"' => {
+                loop {
+                    let Some(offset) = bytes
+                        .get(index..)
+                        .and_then(|tail| memchr2(b'"', b'\\', tail))
+                    else {
+                        // Unterminated strings are left for serde to report.
+                        break 'document;
+                    };
+                    index += offset + 1;
+                    if bytes[index - 1] == b'"' {
+                        break;
+                    }
+                    index += 1;
+                }
             }
-            b'[' | b'{' if !in_string => {
+            b'[' | b'{' => {
                 depth += 1;
                 if depth > limit {
                     return Err(serde::de::Error::custom("recursion limit exceeded"));
                 }
                 max_depth = max_depth.max(depth);
             }
-            b']' | b'}' if !in_string => depth = depth.saturating_sub(1),
+            b']' | b'}' => depth = depth.saturating_sub(1),
             _ => {}
         }
     }
@@ -275,6 +288,7 @@ fn replace_lone_surrogates(input: &[u8], replacement: SurrogateReplacement) -> C
                 if let Some((quote, start)) = opening_quote.take()
                     && valid
                     && !is_object_key(&input[end..])
+                    && input[start + 1..end - 1].iter().all(|&byte| byte >= 0x20)
                 {
                     output.truncate(quote);
                     match replacement {
@@ -340,7 +354,7 @@ enum SurrogateEvent {
 }
 
 fn unpaired_surrogate_events(input: &[u8]) -> impl Iterator<Item = SurrogateEvent> + '_ {
-    let mut index = if input.windows(2).any(|window| window == b"\\u") {
+    let mut index = if memmem::find(input, b"\\u").is_some() {
         0
     } else {
         input.len()
@@ -349,26 +363,21 @@ fn unpaired_surrogate_events(input: &[u8]) -> impl Iterator<Item = SurrogateEven
     let mut has_unpaired = false;
     let mut valid = true;
     std::iter::from_fn(move || {
-        while let Some(&byte) = input.get(index) {
+        while let Some(tail) = input.get(index..) {
             let Some(opening) = string_start else {
-                if byte == b'"' {
-                    string_start = Some(index);
-                    valid = true;
-                }
+                index += memchr(b'"', tail)?;
+                string_start = Some(index);
+                valid = true;
                 index += 1;
                 continue;
             };
-            if byte == b'"' {
+            index += memchr2(b'"', b'\\', tail)?;
+            if input[index] == b'"' {
                 string_start = None;
                 index += 1;
                 if std::mem::take(&mut has_unpaired) {
                     return Some(SurrogateEvent::StringEnd { end: index, valid });
                 }
-                continue;
-            }
-            if byte != b'\\' {
-                valid &= byte >= 0x20;
-                index += 1;
                 continue;
             }
             let start = index;
@@ -980,6 +989,27 @@ mod tests {
         let leaf = r#""escaped\"[{\\"#.to_owned() + &"[".repeat(MAX_JSON_DEPTH) + "\"";
         let input = "[".repeat(MAX_JSON_DEPTH) + &leaf + &"]".repeat(MAX_JSON_DEPTH);
         assert_eq!(stringify(&parse(&input).unwrap()), input);
+    }
+
+    #[test]
+    fn scans_past_large_string_spans_without_losing_escape_parity() {
+        let span = "A".repeat(4 * 1024 * 1024);
+        let input = format!(
+            r#"{{"image":"{span}","escaped":"\\ud800\"[","paired":"\ud83d\ude80","bad":"\ud800"}}"#
+        );
+        let (value, flags) =
+            parse_with_unpaired_surrogate_fields(&input, ["escaped", "paired", "bad"]).unwrap();
+        assert_eq!(value["image"], span);
+        assert_eq!(value["escaped"], "\\ud800\"[");
+        assert_eq!(value["paired"], "\u{1f680}");
+        assert_eq!(value["bad"], "\u{fffd}");
+        assert_eq!(flags, [false, false, true]);
+
+        let malformed = format!("{{\"bad\":\"{span}\n\\ud800\"}}");
+        let normal_error = parse(&malformed).unwrap_err();
+        let marker_error =
+            parse_replacing_unpaired_surrogate_values(&malformed, false).unwrap_err();
+        assert_eq!(normal_error.to_string(), marker_error.to_string());
     }
 
     #[test]
