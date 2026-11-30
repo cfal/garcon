@@ -634,5 +634,54 @@
     "test": "OpenCode V1 automatic compaction against a scripted model > [TLV5-OPENCODE.01-SCRIPTED-01] [TLV5-OPENCODE.01-SCRIPTED-05] threshold compaction shows a boundary and pins native markers",
     "path": "$.broadcasts",
     "reason": "Of nine original recordings on controller-dials, one captured executors-changed with worker bulk ready on the replacement socket after controller restart, and eight did not."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/chat-clear.test.ts",
+    "test": "Clear removes inherited fork history and Reload restores only the bound native session",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1 vs 2/3). Run 1 vs 2/3, socket 1 index 30: chat-processing-updated for chat 2 (running) vs chat-activity-updated for chat 2 (null) (changed span [30,30) vs [30,31); 97/98 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/chat-clear.test.ts",
+    "test": "cold Clear previews never substitute a later input when bounded reconstruction is unavailable",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1 vs 2/3). Run 1 vs 2/3, socket 1 index 28: chat-activity-updated for chat 1 (null) vs chat-processing-updated for chat 1 (running) (changed span [28,29) vs [28,28); 45/44 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/chat-clear.test.ts",
+    "test": "Clear removes inherited fork history and Reload restores only the bound native session",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/3 vs 2). Run 1 vs 2, socket 1 index 30: chat-processing-updated for chat 2 (running) vs chat-activity-updated for chat 2 (null) (changed span [30,30) vs [30,31); 97/98 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/chat-clear.test.ts",
+    "test": "ledger clear removes Shell history from search",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 22: settings-changed vs transcript-search-status (ready) (changed span [22,50) vs [22,49); 51/50 total). Run 1 vs 3, socket 1 index 22: settings-changed vs transcript-search-status (ready) (changed span [22,30) vs [22,28); 51/49 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/chat-clear.test.ts",
+    "test": "Clear before a note keeps its suffix and native Reload restores all notes",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 2 index 7: (end) vs chat-activity-updated for chat 1 (null) (changed span [7,7) vs [7,8); 7/8 total). Run 1 vs 3, socket 1 index 54: chat-activity-updated for chat 1 (complete) vs (end) (changed span [54,55) vs [54,54); 55/54 total); socket 2 index 7: (end) vs chat-activity-updated for chat 1 (null) (changed span [7,7) vs [7,8); 7/8 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/chat-clear.test.ts",
+    "test": "Clear removes inherited fork history and Reload restores only the bound native session",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/2 vs 3). Run 1 vs 3, socket 1 index 30: chat-activity-updated for chat 2 (null) vs chat-processing-updated for chat 2 (running) (changed span [30,31) vs [30,30); 98/97 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/chat-clear.test.ts",
+    "test": "ledger clear removes Shell history from search",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1 vs 2/3). Run 1 vs 2/3, socket 1 index 29: chat-messages for chat 1 (4,4) vs transcript-search-status (rebuilding) (changed span [29,43) vs [29,43); 51/51 total)."
   }
 ]
