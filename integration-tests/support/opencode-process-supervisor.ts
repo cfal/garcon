@@ -6,7 +6,6 @@
 // PIDs it created.
 
 import { createServer, request as httpRequest, type Server } from 'node:http';
-import { createServer as createTcpServer } from 'node:net';
 import { readdirSync, readFileSync } from 'node:fs';
 import { access, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -381,19 +380,6 @@ function parseServeArguments(argv: string[]): { hostname: string; port: number }
   return { hostname, port };
 }
 
-async function freePort(): Promise<number> {
-  const server = createTcpServer();
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => resolve());
-  });
-  const address = server.address();
-  const port = typeof address === 'object' && address ? address.port : 0;
-  await new Promise<void>((resolve) => server.close(() => resolve()));
-  if (!port) throw new Error('Failed to reserve an OpenCode backend port.');
-  return port;
-}
-
 async function waitForProviderStartGate(
   path: string | undefined,
   isStopping: () => boolean,
@@ -614,7 +600,6 @@ export async function runOpenCodeProcessSupervisor(argv: string[]): Promise<numb
       await writeState();
     } else {
       const serve = parseServeArguments(argv);
-      const backendPort = await freePort();
       await waitForProviderStartGate(
         process.env.GARCON_TEST_OPENCODE_START_GATE,
         () => stopping,
@@ -623,12 +608,14 @@ export async function runOpenCodeProcessSupervisor(argv: string[]): Promise<numb
         await shutdownPromise;
         return exitCode;
       }
+      // Port 0 lets the OS assign the backend's port; the readiness line carries it.
+      // A port reserved and released here could be taken before the backend binds.
       const backend = Bun.spawn([
         setsidBinary,
         binary,
         'serve',
         `--hostname=${serve.hostname}`,
-        `--port=${backendPort}`,
+        '--port=0',
       ], {
         env: childEnv,
         stdin: 'ignore',
@@ -641,7 +628,7 @@ export async function runOpenCodeProcessSupervisor(argv: string[]): Promise<numb
         await shutdownPromise;
         return exitCode;
       }
-      const backendUrl = await waitForBackendReady(backend, backendPort);
+      const backendUrl = await waitForBackendReady(backend);
       if (stopping) {
         await shutdownPromise;
         return exitCode;
@@ -691,10 +678,7 @@ export async function runOpenCodeProcessSupervisor(argv: string[]): Promise<numb
   return exitCode;
 }
 
-export function waitForBackendReady(
-  backend: BackendReadinessProcess,
-  port: number,
-): Promise<string> {
+export function waitForBackendReady(backend: BackendReadinessProcess): Promise<string> {
   return new Promise<string>((resolve, reject) => {
     let output = '';
     let pendingLine = '';
@@ -727,7 +711,7 @@ export function waitForBackendReady(
       }
     };
     timeout = setTimeout(() => {
-      fail(new Error(`Pinned OpenCode backend never listened on port ${port}.\n${output}`));
+      fail(new Error(`Pinned OpenCode backend never listened.\n${output}`));
     }, 15_000);
     timeout.unref();
     void backend.exited.then((code) => {
