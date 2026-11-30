@@ -901,3 +901,49 @@ async fn closes_an_incompatible_sdk_instance_before_rejecting_startup() {
         })
         .await;
 }
+
+#[tokio::test(start_paused = true)]
+async fn starts_again_on_a_later_operation_after_an_executable_refusal() {
+    LocalSet::new()
+        .run_until(async {
+            // Availability is checked while the executable is installed and startup
+            // finds it gone. The original keeps that refusal for every later operation.
+            let lookups = Rc::new(Cell::new(0));
+            let clock = Rc::new(ManualClock::new(1_000));
+            let runtime = OpenCodeRuntime::new(OpenCodeRuntimeOptions {
+                clock: Some(clock.clone()),
+                unavailable_retry_ms: Some(1_000.0),
+                find_executable: Some(Rc::new({
+                    let lookups = lookups.clone();
+                    move || {
+                        let installed = lookups.get() == 0;
+                        lookups.set(lookups.get() + 1);
+                        installed
+                    }
+                })),
+                ..Default::default()
+            });
+            assert!(runtime.is_available());
+
+            let failure = runtime.get_client().await.err().unwrap();
+            assert_eq!(
+                failure.to_string(),
+                "opencode executable not found in $PATH"
+            );
+            let cooling = runtime.get_client().await.err().unwrap();
+            assert_eq!(
+                cooling.to_string(),
+                "OpenCode is temporarily unavailable: opencode executable not found in $PATH. Retry in 1s."
+            );
+
+            clock.advance(1_000);
+            let again = runtime.get_client().await.err().unwrap();
+            assert_eq!(
+                again.to_string(),
+                "opencode executable not found in $PATH"
+            );
+            assert_eq!(lookups.get(), 3, "the next operation starts again");
+            runtime.shutdown().await;
+        })
+        .await;
+}

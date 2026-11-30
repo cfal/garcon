@@ -66,7 +66,7 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
         expect(await Bun.file(join(fixture.executionDirs.project, name)).exists()).toBe(false);
       }
       expect(fixture.fakeProviders.openAi.requests()).toHaveLength(0);
-    }, { executionBackend });
+    }, { executionBackend, executorReadiness: 'primary-and-bulk' });
   }, 90_000);
 }
 
