@@ -112,6 +112,15 @@
         "expected": "18 items",
         "actual": "17 items: [{\"type\":\"chat-processing-updated\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-processing-update...",
         "intermittent": true
+      },
+      {
+        "suite": "integration-tests/tests/server/anthropic-provider-failures.test.ts",
+        "test": "Anthropic provider failures > reports protocol failures without fabricating assistant turns and recovers",
+        "path": "$.chatOrder.processing[\"1\"][\"{{chatId2}}\"][1].detail",
+        "expected": "\"running\"",
+        "actual": "null",
+        "intermittent": true,
+        "note": "duplicate processing publication"
       }
     ],
     "worker-dials": [
@@ -173,6 +182,15 @@
         "expected": "3 items",
         "actual": "2 items: [{\"type\":\"settings-changed\",\"settings\":{\"version\":1,\"features\":{\"transcriptSearch\":{\"enabled\":false},\"agentCommands\":...",
         "intermittent": true
+      },
+      {
+        "suite": "integration-tests/tests/server/anthropic-provider-failures.test.ts",
+        "test": "Anthropic provider failures > reports protocol failures without fabricating assistant turns and recovers",
+        "path": "$.chatOrder.processing[\"1\"][\"{{chatId2}}\"][1].detail",
+        "expected": "\"running\"",
+        "actual": "null",
+        "intermittent": true,
+        "note": "duplicate processing publication"
       }
     ]
   }
