@@ -5,7 +5,7 @@ use crate::{remote_fault_test, support::remote_faults};
 use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use futures::poll;
-use garcon_base::{executor_disconnect::as_agent_call_error, subscription::Subscription};
+use garcon_base::executor_disconnect::as_agent_call_error;
 use garcon_contract::{
     gh::GetPullRequestRequest,
     git::{
@@ -34,10 +34,14 @@ use garcon_interface::{
 use garcon_js::performance_now_ms;
 use garcon_link::rpc::{ExecutorRpc, RpcTimeout};
 use remote_faults::{
-    Fixture, cancelled, in_both_directions, in_both_directions_with_reverse_requests,
+    Fixture, FrozenTime, cancelled, in_both_directions, in_both_directions_with_reverse_requests,
 };
 use serde_json::json;
-use tokio::{fs, process::Command, sync::mpsc};
+use tokio::{
+    fs,
+    process::Command,
+    time::{Instant, advance},
+};
 use tokio_util::sync::CancellationToken;
 
 #[cfg(unix)]
@@ -292,22 +296,28 @@ async fn git_and_gh_read_deadlines_stay_typed_but_an_admitted_mutation_is_uncert
         signal.cancel();
         git_error(read.await.unwrap_err().as_ref(), Code::GIT_TIMEOUT);
         late.release();
-        let mut read = Box::pin(git.get_status(target, timeout(300.0)));
-        assert!(poll!(&mut read).is_pending());
-        let late = status.recv().await.unwrap();
-        git_error(read.await.unwrap_err().as_ref(), Code::GIT_TIMEOUT);
-        late.release();
-        let mut gh_status = fixture.from_worker.hold("result", "gh.getStatus");
-        let mut read = Box::pin(gh.get_status(timeout(500.0)));
-        assert!(poll!(&mut read).is_pending());
-        let late = gh_status.recv().await.unwrap();
-        git_error(read.await.unwrap_err().as_ref(), Code::GIT_TIMEOUT);
-        late.release();
+        {
+            let _time = FrozenTime::new();
+            let mut read = Box::pin(git.get_status(target, timeout(300.0)));
+            assert!(poll!(&mut read).is_pending());
+            let late = status.recv().await.unwrap();
+            advance(Duration::from_millis(301)).await;
+            git_error(read.await.unwrap_err().as_ref(), Code::GIT_TIMEOUT);
+            late.release();
+            let mut gh_status = fixture.from_worker.hold("result", "gh.getStatus");
+            let mut read = Box::pin(gh.get_status(timeout(500.0)));
+            assert!(poll!(&mut read).is_pending());
+            let late = gh_status.recv().await.unwrap();
+            advance(Duration::from_millis(501)).await;
+            git_error(read.await.unwrap_err().as_ref(), Code::GIT_TIMEOUT);
+            late.release();
+        }
         git_command_with_change(fixture).await;
         let mut requests = fixture
             .from_controller
             .observe("request", "git.commitIndex");
         let mut replies = fixture.from_worker.hold("result", "git.commitIndex");
+        let _time = FrozenTime::new();
         let mut commit = Box::pin(git.commit_index(
             CommitIndexOptions {
                 project_path: fixture.project.clone(),
@@ -317,6 +327,7 @@ async fn git_and_gh_read_deadlines_stay_typed_but_an_admitted_mutation_is_uncert
         ));
         assert!(poll!(&mut commit).is_pending());
         let late = replies.recv().await.unwrap();
+        advance(Duration::from_millis(501)).await;
         git_error(
             commit.await.unwrap_err().as_ref(),
             Code::GIT_MUTATION_OUTCOME_UNKNOWN,
@@ -824,6 +835,7 @@ async fn lost_commit_confirmation_never_replays_the_completed_commit() {
             .from_controller
             .observe("request", "git.commitIndex");
         let mut replies = fixture.from_worker.hold("result", "git.commitIndex");
+        let _time = FrozenTime::new();
         let mut committing = Box::pin(remote.commit_index(
             CommitIndexOptions {
                 project_path: fixture.project.clone(),
@@ -835,6 +847,7 @@ async fn lost_commit_confirmation_never_replays_the_completed_commit() {
         let held = replies.recv().await.unwrap();
         assert_eq!(requests.recv().await.unwrap().session.id, held.session.id);
         fixture.controller.dispose().await;
+        advance(Duration::from_millis(2_001)).await;
         git_error(
             committing.await.unwrap_err().as_ref(),
             Code::GIT_MUTATION_OUTCOME_UNKNOWN,
@@ -1051,20 +1064,21 @@ async fn git_and_gh_dispatch_deadlines_reach_rpc_and_bound_acquiring_a_replaceme
         let git = fixture.client.get_git_service(None).await.unwrap();
         let gh = fixture.client.get_gh_service(None).await.unwrap();
         calls.borrow_mut().clear();
-        let deadline = performance_now_ms() + 1_000.0;
-        let options = Some(ExecutorCallOptions {
-            timeout_ms: Some(2_000.0),
-            dispatch_deadline: Some(deadline),
-            ..Default::default()
-        });
-        git.get_quick_summary(target.clone(), options.clone())
-            .await
-            .unwrap();
-        git.get_branches(target.clone(), options.clone())
-            .await
-            .unwrap();
-        gh.get_status(options).await.unwrap();
         {
+            let _time = FrozenTime::new();
+            let expected_deadline = Instant::now() + Duration::from_secs(1);
+            let options = Some(ExecutorCallOptions {
+                timeout_ms: Some(2_000.0),
+                dispatch_deadline: Some(performance_now_ms() + 1_000.0),
+                ..Default::default()
+            });
+            git.get_quick_summary(target.clone(), options.clone())
+                .await
+                .unwrap();
+            git.get_branches(target.clone(), options.clone())
+                .await
+                .unwrap();
+            gh.get_status(options).await.unwrap();
             let sent = calls.borrow();
             assert_eq!(sent.len(), 3);
             for ((method, deadline, budget), expected) in
@@ -1072,44 +1086,44 @@ async fn git_and_gh_dispatch_deadlines_reach_rpc_and_bound_acquiring_a_replaceme
                     .zip(["git.getQuickSummary", "git.getBranches", "gh.getStatus"])
             {
                 assert_eq!(method, expected);
-                assert!(deadline.is_some());
-                assert!(matches!(budget, RpcTimeout::Milliseconds(1..=2_000)));
+                assert_eq!(*deadline, Some(expected_deadline));
+                assert!(matches!(budget, RpcTimeout::Milliseconds(2_000)));
             }
         }
-        let (send, mut status) = mpsc::unbounded_channel();
-        let _subscription = Subscription::new(fixture.client.on_availability_changed(Rc::new(
-            move |state| {
-                send.send(state).unwrap();
-            },
-        )));
-        fixture.worker_link.dispose().await;
-        assert_eq!(
-            status.recv().await.unwrap(),
-            ExecutorAvailability::Reconnecting
-        );
-        let started = tokio::time::Instant::now();
-        let options = Some(ExecutorCallOptions {
-            timeout_ms: Some(2_000.0),
-            dispatch_deadline: Some(performance_now_ms() + 50.0),
-            ..Default::default()
-        });
-        let (summary, branches, gh) = tokio::join!(
-            git.get_quick_summary(target.clone(), options.clone()),
-            git.get_branches(target.clone(), options.clone()),
-            gh.get_status(options)
-        );
-        for error in [summary.unwrap_err(), branches.unwrap_err(), gh.unwrap_err()] {
-            definite(error.as_ref(), "The executor did not reconnect in time.");
+        let (old, description) = fixture.hold_primary_replacement().await;
+        {
+            let _time = FrozenTime::new();
+            let options = Some(ExecutorCallOptions {
+                timeout_ms: Some(2_000.0),
+                dispatch_deadline: Some(performance_now_ms() + 50.0),
+                ..Default::default()
+            });
+            let mut pending = Box::pin(async {
+                tokio::join!(
+                    git.get_quick_summary(target.clone(), options.clone()),
+                    git.get_branches(target.clone(), options.clone()),
+                    gh.get_status(options)
+                )
+            });
+            assert!(poll!(&mut pending).is_pending());
+            advance(Duration::from_millis(51)).await;
+            let (summary, branches, gh) = pending.await;
+            for error in [summary.unwrap_err(), branches.unwrap_err(), gh.unwrap_err()] {
+                definite(error.as_ref(), "The executor did not reconnect in time.");
+            }
+            let signal = CancellationToken::new();
+            let mut call = Box::pin(git.get_branches(target, cancelled(&signal)));
+            assert!(poll!(&mut call).is_pending());
+            signal.cancel();
+            definite(
+                call.await.unwrap_err().as_ref(),
+                "The request was cancelled while the executor reconnected.",
+            );
+            assert_eq!(calls.borrow().len(), 3);
         }
-        assert!(started.elapsed() < Duration::from_secs(1));
-        let signal = CancellationToken::new();
-        let mut call = Box::pin(git.get_branches(target, cancelled(&signal)));
-        assert!(poll!(&mut call).is_pending());
-        signal.cancel();
-        definite(
-            call.await.unwrap_err().as_ref(),
-            "The request was cancelled while the executor reconnected.",
-        );
+        description.release();
+        fixture.ready_after(Some(&old)).await;
+        fixture.round_trip().await;
         assert_eq!(calls.borrow().len(), 3);
     })
     .await;

@@ -5,7 +5,7 @@ use crate::{
     support::remote_faults::{self, turns},
 };
 
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, rc::Rc, time::Duration};
 
 use futures::poll;
 use garcon_agents_common::execution::runtime_events::{
@@ -31,12 +31,15 @@ use garcon_interface::{
 use garcon_js::{json::parse, performance_now_ms};
 use garcon_ledger::contracts::{LedgerRowData, RunOrigin, RunOutcome};
 use remote_faults::{
-    Fixture, NativeProvider, assert_unknown, assistant_row, cancelled, context, in_both_directions,
-    in_both_directions_with_grace, in_both_directions_with_provider,
+    Fixture, FrozenTime, NativeProvider, assert_unknown, assistant_row, cancelled, context,
+    in_both_directions, in_both_directions_with_grace, in_both_directions_with_provider,
     in_both_directions_with_reverse_requests, start,
 };
 use serde_json::json;
-use tokio::sync::{mpsc, oneshot};
+use tokio::{
+    sync::{mpsc, oneshot},
+    time::advance,
+};
 use tokio_util::sync::CancellationToken;
 use turns::{Admission, Turns, start_options};
 
@@ -156,13 +159,16 @@ async fn a_start_still_waiting_for_the_executor_at_its_dispatch_deadline_fails_b
     in_both_directions(async |fixture| {
         let turns = Turns::new(fixture).await;
         let (old, description) = hold_reconnect(fixture).await;
-        let error = turns
-            .start(StartSessionOptions {
+        let error = {
+            let _time = FrozenTime::new();
+            let mut launch = Box::pin(turns.start(StartSessionOptions {
                 dispatch_deadline: Some(performance_now_ms() + 200.0),
                 ..start_options()
-            })
-            .await
-            .unwrap_err();
+            }));
+            assert!(poll!(&mut launch).is_pending());
+            advance(Duration::from_millis(201)).await;
+            launch.await.unwrap_err()
+        };
         let error = as_agent_call_error(error.as_ref()).unwrap();
         assert_eq!(error.outcome, AgentDeliveryOutcome::NotDispatched);
         assert_eq!(error.to_string(), "The executor did not reconnect in time.");
@@ -186,6 +192,7 @@ async fn a_start_whose_executor_reconnects_before_its_dispatch_deadline_runs_onc
     in_both_directions(async |fixture| {
         let turns = Turns::new(fixture).await;
         let (_, description) = hold_reconnect(fixture).await;
+        let _time = FrozenTime::new();
         let mut launch = Box::pin(turns.start(StartSessionOptions {
             dispatch_deadline: Some(performance_now_ms() + 10_000.0),
             ..start_options()
@@ -944,12 +951,11 @@ async fn a_start_waiting_for_reconnect_respects_its_dispatch_deadline() {
             let description = setup.recv().await.unwrap();
             drop(setup);
 
+            let time = FrozenTime::new();
             let mut launch = Box::pin(integration.execution.start(
                 start(ctx),
                 Some(ExecutorCallOptions {
-                    dispatch_deadline: Some(
-                        performance_now_ms() + if before_deadline { 10_000.0 } else { 50.0 },
-                    ),
+                    dispatch_deadline: Some(performance_now_ms() + 50.0),
                     ..Default::default()
                 }),
             ));
@@ -960,6 +966,7 @@ async fn a_start_waiting_for_reconnect_respects_its_dispatch_deadline() {
                 let handle = launch.await.unwrap();
                 assert!(integration.execution.abort(handle, None).await.unwrap());
             } else {
+                advance(Duration::from_millis(51)).await;
                 let error = launch.await.unwrap_err();
                 assert_eq!(
                     as_agent_call_error(error.as_ref()).unwrap().outcome,
@@ -967,6 +974,7 @@ async fn a_start_waiting_for_reconnect_respects_its_dispatch_deadline() {
                 );
                 description.release();
             }
+            drop(time);
             fixture.ready_after(Some(&session.id)).await;
             assert_eq!(
                 fixture.provider.launches.get(),
