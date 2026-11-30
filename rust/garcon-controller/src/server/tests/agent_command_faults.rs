@@ -9,6 +9,7 @@ mod http_runs;
 mod http_settings;
 mod http_start;
 mod http_steer;
+mod ledger_boundary_matrix;
 mod ledger_conformance;
 mod project_path_publication;
 pub(super) mod provider;
