@@ -2,7 +2,7 @@
 
 use std::{error::Error, rc::Rc};
 
-use garcon_base::http_error::json_error;
+use garcon_base::{http_body::MalformedJsonError, http_error::json_error};
 use garcon_contract::{
     scheduled_prompt_render::{
         RenderScheduledPromptResponse, parse_render_scheduled_prompt_request,
@@ -19,7 +19,7 @@ use garcon_execution::scheduled_prompts::scheduler::{
 };
 use garcon_js::{
     Clock, is_safe_integer,
-    json::{as_number, is_truthy},
+    json::{as_number, is_truthy, parse_with_unpaired_surrogate_sources},
     trim,
 };
 use garcon_stores::scheduled_prompts::store::ScheduledPromptDomainError;
@@ -30,7 +30,7 @@ use crate::{
     compose_routes::RouteMap,
     http_route::route_error,
     http_route_types::{Route, RouteResult},
-    json_route::{json_response, read_json_body, unknown_error_response},
+    json_route::{json_response, read_json_body, read_json_body_with, unknown_error_response},
 };
 
 const VALIDATION_FAILED: &str = "SCHEDULED_PROMPT_VALIDATION_FAILED";
@@ -113,6 +113,27 @@ enum ScheduledPromptRoute {
     ScheduleIn,
 }
 
+fn parse_schedule_edit_body(text: &str) -> Result<Value, MalformedJsonError> {
+    if text.is_empty() {
+        return Ok(Value::Object(Default::default()));
+    }
+    let (mut body, [name, title]) = parse_with_unpaired_surrogate_sources(
+        text,
+        [
+            &["scheduledPrompt", "name"],
+            &["scheduledPrompt", "target", "chatTitleTemplate"],
+        ],
+    )
+    .map_err(|_| MalformedJsonError)?;
+    if name.is_some() {
+        body["scheduledPrompt"]["name"] = Value::Bool(false);
+    }
+    if title.is_some() {
+        body["scheduledPrompt"]["target"]["chatTitleTemplate"] = Value::Bool(false);
+    }
+    Ok(body)
+}
+
 pub fn create_scheduled_prompt_routes(
     scheduled_prompts: &Rc<ScheduledPromptScheduler>,
 ) -> RouteMap<Route> {
@@ -159,7 +180,12 @@ pub fn create_scheduled_prompt_routes(
         let route = Route::new(Default::default(), move |request, _, _| {
             let scheduler = Rc::clone(&scheduler);
             async move {
-                let body = read_json_body(request).await?;
+                let body = match action {
+                    ScheduledPromptRoute::Create | ScheduledPromptRoute::Update => {
+                        read_json_body_with(request, parse_schedule_edit_body).await?
+                    }
+                    _ => read_json_body(request).await?,
+                };
                 // The original lets an admitted write settle after a client disconnects.
                 let writing = Rc::clone(&scheduler);
                 scheduler
@@ -281,6 +307,7 @@ mod tests {
         project_resolution::{ProjectResolution, ProjectUnavailableReason},
         scheduled_prompts::{
             NewChatScheduledPromptTarget, ScheduledPrompt, ScheduledPromptExecutionSelection,
+            ScheduledPromptTarget,
         },
     };
     use garcon_execution::scheduled_prompts::{
@@ -486,6 +513,46 @@ mod tests {
             "target": {"type":"existing-chat","chatId":"123","busyBehavior":"queue"},
             "prompt": "Continue the work",
         })
+    }
+
+    #[test]
+    fn schedule_edit_rejects_only_the_ill_formed_name_or_title() {
+        use garcon_contract::scheduled_prompts::normalize_scheduled_prompt_definition_input;
+
+        let edit = |name: &str, title: &str| {
+            let text = format!(
+                r#"{{"scheduledPrompt":{{
+                    "schedule":{{"type":"once","runAtUtc":"{FIRST}"}},
+                    "name":{name},
+                    "target":{{"type":"new-chat","agentId":"synthetic","projectPath":"/synthetic",
+                        "model":"synthetic","apiProviderId":null,"modelEndpointId":null,"modelProtocol":null,
+                        "permissionMode":"default","thinkingMode":"none","agentSettingsById":{{}},
+                        "preambleChoice":{{"mode":"defaults"}},"chatTitleTemplate":{title}}},
+                    "prompt":"Continue the work"
+                }},"unrelated":"\ud800"}}"#,
+            );
+            let body = parse_schedule_edit_body(&text).unwrap();
+            normalize_scheduled_prompt_definition_input(&body["scheduledPrompt"])
+        };
+        for (name, title) in [
+            (r#""Invalid name \ud800""#, r#""Title""#),
+            (r#""Name""#, r#""Invalid title \udc00""#),
+        ] {
+            assert!(edit(name, title).is_none());
+        }
+        let accepted = edit(
+            r#""overwritten \ud800","name":"Replacement \ufffd""#,
+            r#""Title \ufffd""#,
+        )
+        .unwrap();
+        assert_eq!(accepted.name.as_deref(), Some("Replacement \u{fffd}"));
+        let ScheduledPromptTarget::NewChat(target) = accepted.target else {
+            panic!("expected a new-chat target");
+        };
+        assert_eq!(
+            target.chat_title_template.as_deref(),
+            Some("Title \u{fffd}")
+        );
     }
 
     // Sends a request the way the listener hands one to a route.

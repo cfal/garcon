@@ -1,0 +1,79 @@
+{
+  "name": "validator-surrogates",
+  "description": "Lone escapes in scheduled prompt metadata and ticket-refinement inputs retain the original field validation and error ordering.",
+  "server": {
+    "files": {
+      "workspace/workspace-version.json": "{\"version\":10}",
+      "workspace/api-provider-assignments.json": "{\"version\":1,\"revision\":0,\"assignments\":{}}"
+    }
+  },
+  "steps": [
+    {
+      "name": "reject-schedule-name",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/scheduled-prompts",
+        "json": {
+          "expectedRevision": 0,
+          "scheduledPrompt": {
+            "name": "Invalid \ud800 name",
+            "schedule": { "type": "once", "runAtUtc": "2999-01-01T00:00:00.000Z" },
+            "target": { "type": "new-chat", "agentId": "claude", "projectPath": "{{projectDir}}", "model": "opus", "apiProviderId": null, "modelEndpointId": null, "modelProtocol": null, "permissionMode": "default", "thinkingMode": "none", "agentSettingsById": {}, "preambleChoice": { "mode": "defaults" } },
+            "prompt": "Synthetic scheduled input"
+          }
+        }
+      }
+    },
+    {
+      "name": "schedule-revision-after-name",
+      "http": { "method": "GET", "path": "/api/v1/scheduled-prompts" }
+    },
+    {
+      "name": "reject-schedule-chat-title",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/scheduled-prompts",
+        "json": {
+          "expectedRevision": "{{schedule-revision-after-name.body.revision}}",
+          "scheduledPrompt": {
+            "schedule": { "type": "once", "runAtUtc": "2999-01-01T00:00:00.000Z" },
+            "target": { "type": "new-chat", "agentId": "claude", "projectPath": "{{projectDir}}", "model": "opus", "apiProviderId": null, "modelEndpointId": null, "modelProtocol": null, "permissionMode": "default", "thinkingMode": "none", "agentSettingsById": {}, "preambleChoice": { "mode": "defaults" }, "chatTitleTemplate": "Invalid \udc00 title" },
+            "prompt": "Synthetic scheduled input"
+          }
+        }
+      }
+    },
+    {
+      "name": "reject-ticket-description-draft",
+      "http": { "method": "POST", "path": "/api/v1/prompts/refine", "json": { "draft": "Invalid \ud800 draft", "target": "ticket-description" } }
+    },
+    {
+      "name": "reject-ticket-comment-draft",
+      "http": { "method": "POST", "path": "/api/v1/prompts/refine", "json": { "draft": "Invalid \udc00 draft", "target": "ticket-comment" } }
+    },
+    {
+      "name": "no-scheduled-prompt-write",
+      "http": { "method": "GET", "path": "/api/v1/scheduled-prompts" }
+    },
+    {
+      "name": "accept-genuine-replacement-name-and-title",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/scheduled-prompts",
+        "json": {
+          "expectedRevision": 0,
+          "scheduledPrompt": {
+            "name": "Keep \ufffd name",
+            "schedule": { "type": "once", "runAtUtc": "2999-01-01T00:00:00.000Z" },
+            "target": { "type": "new-chat", "agentId": "claude", "projectPath": "{{projectDir}}", "model": "opus", "apiProviderId": null, "modelEndpointId": null, "modelProtocol": null, "permissionMode": "default", "thinkingMode": "none", "agentSettingsById": {}, "preambleChoice": { "mode": "defaults" }, "chatTitleTemplate": "Keep \ufffd title" },
+            "prompt": "Synthetic scheduled input"
+          }
+        }
+      }
+    },
+    {
+      "name": "accept-genuine-replacement-draft-as-input",
+      "http": { "method": "POST", "path": "/api/v1/prompts/refine", "json": { "draft": "Keep \ufffd draft", "target": "ticket-description" } }
+    }
+  ]
+}

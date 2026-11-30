@@ -90,6 +90,12 @@ the user corrects how a port behaves, the correction is added under
   and a genuine U+FFFD still passes. A boundary replacement must never turn
   an input the original refuses into a stored file. A new route of this kind
   goes to the manager first.
+  Shell has the same exception before execution. The controller retains a
+  lone escape in the literal command's JSON token and sends it in the existing
+  launch prompt field; Local and workers reject it at Shell admission. Do not
+  send a separate surrogate flag on the executor link.
+  Keep the original refusal for scheduled-prompt names and title templates,
+  ticket refinement drafts, and validated text in embedded command JSON.
 - Prototype lookups (standing decision, 2026-11-28, ADR-028). Where the
   original indexes a plain object with an untrusted key and so returns an
   inherited member (`table["__proto__"]`, `"constructor"`, `"toString"`),

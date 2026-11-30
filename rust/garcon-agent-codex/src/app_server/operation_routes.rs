@@ -280,6 +280,72 @@ mod tests {
     }
 
     #[test]
+    fn tlv5_l07_05_logs_only_routing_fields_for_unowned_rows_permissions_and_terminals() {
+        use garcon_contract::chat_types::AssistantMessage;
+
+        let logger = Logger::default();
+        let foreign = codex_operation(
+            "other-chat",
+            "foreign-run",
+            Rc::new(|_| panic!("unowned events must not reach another chat")),
+        );
+        for operation in [None, Some(foreign.as_ref())] {
+            publish_rows(
+                &logger,
+                "target",
+                vec![NativeSourced::new(ChatMessage::Assistant(
+                    AssistantMessage {
+                        timestamp: "2026-02-21T10:00:00.000Z".into(),
+                        content: "Synthetic private reply".into(),
+                        questions: None,
+                    },
+                ))],
+                operation,
+            );
+            publish_permission_requested(
+                &logger,
+                "target",
+                PermissionRequestMessage {
+                    timestamp: "2026-02-21T10:00:00.000Z".into(),
+                    permission_occurrence_id: "permission".into(),
+                    requested_tool: ToolUseChatMessage::Bash {
+                        timestamp: "2026-02-21T10:00:00.000Z".into(),
+                        tool_id: "tool".into(),
+                        command: "printf synthetic-private".into(),
+                        description: None,
+                    },
+                    reason: None,
+                },
+                Rc::new(Decision("permission")),
+                operation,
+            )
+            .unwrap();
+            publish_failed(
+                &logger,
+                "target",
+                "Synthetic private failure".into(),
+                operation,
+            );
+        }
+        let warnings = logger.0.borrow();
+        assert_eq!(warnings.len(), 6);
+        for ((message, fields), (run, event)) in warnings.iter().zip(
+            [None, Some("foreign-run")]
+                .into_iter()
+                .flat_map(|run| ["rows", "permission", "run-ended"].map(|event| (run, event))),
+        ) {
+            assert_eq!(
+                message,
+                "Dropped a Codex provider event with no owning operation"
+            );
+            assert_eq!(fields.len(), 3);
+            assert_eq!(fields["chatId"].as_str(), Some("target"));
+            assert_eq!(fields["runId"].as_value(), &json!(run));
+            assert_eq!(fields["eventType"].as_str(), Some(event));
+        }
+    }
+
+    #[test]
     fn rejects_a_permission_response_from_another_occurrence_before_publication() {
         let occurrence = PermissionRequestMessage {
             timestamp: "at".into(),

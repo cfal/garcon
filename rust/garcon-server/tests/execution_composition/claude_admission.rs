@@ -170,6 +170,7 @@ async fn cancelled_receipt(cause: &str, undelivered_read: bool) -> Value {
         },
         prompt: "synthetic prompt".into(),
         prompt_had_unpaired_surrogate: false,
+        raw_prompt: None,
         attachments: vec![],
         carried_context: None,
     };

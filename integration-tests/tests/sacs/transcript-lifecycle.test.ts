@@ -174,6 +174,9 @@ for (const driverFactory of sacsScriptedDriverFactories) {
           expect((await fixture.client.waitForTurnTerminal(chatId, first.turnId)).type)
             .toBe('agent-run-finished');
           const firstView = (await fixture.client.getMessages(chatId)).transcriptViewId;
+          const firstRows = readRows(fixture, chatId, firstView);
+          const firstOrder = observedOrder(firstRows);
+          expect(firstOrder.map(({ value }) => value)).toEqual([firstPrompt, firstReply, 'finished']);
 
           const second = await fixture.client.runChat(activeDriver.runRequest(fixture, {
             chatId,
@@ -191,6 +194,16 @@ for (const driverFactory of sacsScriptedDriverFactories) {
             secondReply,
           ]);
           expectAddressedRows(transcript.transcriptViewId, transcript.messages);
+          const rows = readRows(fixture, chatId, firstView);
+          expect(rows.slice(0, firstRows.length)).toEqual([...firstRows]);
+          const secondOrder = observedOrder(rows.slice(firstRows.length));
+          expect(secondOrder.map(({ value }) => value)).toEqual([secondPrompt, secondReply, 'finished']);
+          const publicConversationOrdinals = transcript.messages
+            .filter(({ message }) => message.type === 'user-message' || message.type === 'assistant-message')
+            .map(({ ordinal }) => ordinal);
+          expect(publicConversationOrdinals).toEqual(
+            [...firstOrder, ...secondOrder].filter(({ kind }) => kind !== 'run-ended').map(({ ordinal }) => ordinal),
+          );
           activeDriver.assertSettled(fixture);
         } finally {
           activeDriver.reset();
@@ -404,4 +417,23 @@ function readRows(
   } finally {
     store.close();
   }
+}
+
+type OrderedFact = { ordinal: number; kind: 'user-input' | 'provider-row' | 'run-ended'; value: string };
+
+function observedOrder(rows: readonly LedgerRow[]): OrderedFact[] {
+  return rows.flatMap<OrderedFact>(row => {
+    switch (row.kind) {
+      case 'user-input':
+        return [{ ordinal: row.ordinal, kind: row.kind, value: row.detail.message.content }];
+      case 'provider-row':
+        return row.message.type === 'assistant-message'
+          ? [{ ordinal: row.ordinal, kind: row.kind, value: row.message.content }] : [];
+      case 'run-ended':
+        expect(row.origin).toBe('provider');
+        return [{ ordinal: row.ordinal, kind: row.kind, value: row.outcome }];
+      default:
+        return [];
+    }
+  });
 }

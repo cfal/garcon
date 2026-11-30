@@ -73,9 +73,20 @@ where
     B: Body,
     B::Data: bytes::Buf,
 {
+    parse_json_body_with(request, parse_text).await
+}
+
+pub async fn parse_json_body_with<B, T>(
+    request: Request<B>,
+    parse: impl FnOnce(&str) -> Result<T, MalformedJsonError>,
+) -> Result<T, JsonBodyError<B::Error>>
+where
+    B: Body,
+    B::Data: bytes::Buf,
+{
     let content_type = fetch_header_value(request.headers(), &http::header::CONTENT_TYPE);
     if !content_type.as_deref().is_some_and(is_json_content_type) {
-        return Ok(Value::Object(Default::default()));
+        return Ok(parse("")?);
     }
     let body = request
         .into_body()
@@ -84,7 +95,7 @@ where
         .map_err(JsonBodyError::Read)?
         .to_bytes();
     let body = body.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&body);
-    Ok(parse_text(&String::from_utf8_lossy(body))?)
+    Ok(parse(&String::from_utf8_lossy(body))?)
 }
 
 pub fn get_token_from_request<B>(request: &Request<B>) -> Option<String> {

@@ -70,18 +70,23 @@ fn prompt_surrogate_fact_is_not_sent_or_read_over_the_wire() {
 
     start.prompt_had_unpaired_surrogate = true;
     resume.prompt_had_unpaired_surrogate = true;
+    start.raw_prompt = Some(r#""\ud800""#.into());
+    resume.raw_prompt = Some(r#""\ud800""#.into());
     assert_eq!(serde_json::to_string(&start).unwrap(), lines[0]);
     assert_eq!(serde_json::to_string(&resume).unwrap(), lines[1]);
 
     let with_claim = |wire: &str| {
         let mut value: serde_json::Value = from_str(wire).unwrap();
         value["promptHadUnpairedSurrogate"] = true.into();
+        value["rawPrompt"] = r#""\ud800""#.into();
         serde_json::to_string(&value).unwrap()
     };
     let start: AgentStartRequestV5 = from_str(&with_claim(&lines[0])).unwrap();
     let resume: AgentResumeRequestV5 = from_str(&with_claim(&lines[1])).unwrap();
     assert!(!start.prompt_had_unpaired_surrogate);
     assert!(!resume.prompt_had_unpaired_surrogate);
+    assert!(start.raw_prompt.is_none());
+    assert!(resume.raw_prompt.is_none());
 }
 
 #[test]

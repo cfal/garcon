@@ -114,6 +114,10 @@ for await (const line of input) {
       write({ id, result: {} });
       break;
     case 'thread/start':
+      if (mode === 'start-refusal') {
+        write({ id, error: { code: -32603, message: 'Synthetic thread start refusal' } });
+        break;
+      }
       write({ id, result: { thread: { id: 'thread', path: nativePath }, model: params.model, serviceTier: null } });
       break;
     case 'thread/resume':
