@@ -16,6 +16,7 @@ import { liveCodexRunRequest, liveCodexStartRequest } from '../../support/live-c
 import { waitForPersistedChat, waitForPersistedNativeSession } from '../../support/persisted-chat.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 import { type ScriptedCodexTestEnvironment, startScriptedCodexTestEnvironment } from '../../support/scripted-codex.js';
+import { startAndObserveStartupPreferences } from '../../support/startup-preferences-barrier.js';
 
 const FIRST_INPUT = 'Synthetic initial Codex ledger input';
 const RESUME_INPUT = 'Synthetic resumed Codex ledger input';
@@ -80,7 +81,7 @@ test('[TLV5-L04.01-CODEX-SCRIPTED-01] [TLV5-L05.01-CODEX-SCRIPTED-01] [TLV5-L06.
   const environment = await startScriptedCodexTestEnvironment();
   const tap = probe(environment);
   try {
-    environment.model.scriptTurn([codexExecCommandCall('cts_tool', COMMAND)]);
+    const initial = environment.model.scriptHeldTurn([codexExecCommandCall('cts_tool', COMMAND)]);
     environment.model.scriptTurn([codexAssistantMessage(FIRST_REPLY)]);
     environment.model.scriptTurn([codexAssistantMessage(RESUME_REPLY)]);
     await withIntegrationFixture('codex-ledger-start', async (fixture) => {
@@ -91,7 +92,8 @@ test('[TLV5-L04.01-CODEX-SCRIPTED-01] [TLV5-L05.01-CODEX-SCRIPTED-01] [TLV5-L06.
         chatId, projectPath: fixture.dirs.project, command: FIRST_INPUT, permissionMode: 'bypassPermissions',
       });
       const firstCursor = fixture.client.markEvents();
-      const first = await fixture.client.startChat(start);
+      const first = await startAndObserveStartupPreferences(fixture.client, start);
+      initial.release();
       expectFinished((await fixture.client.waitForTurnTerminal(chatId, first.turnId!, {
         afterIndex: firstCursor, timeoutMs: LIVE_TURN_TIMEOUT_MS,
       })).type);
@@ -143,7 +145,7 @@ test('[TLV5-A01-CODEX-SCRIPTED-01] restores accepted input without inventing hel
       const chatId = fixture.newChatId();
       const path = codexLedgerPath(fixture.dirs.workspace, chatId);
       const start = liveCodexStartRequest({ chatId, projectPath: fixture.dirs.project, command: FIRST_INPUT });
-      await fixture.client.startChat(start);
+      await startAndObserveStartupPreferences(fixture.client, start);
       await withTimeout(held.requested, LIVE_TURN_TIMEOUT_MS, () => 'The pinned Codex stream was not held.');
       await waitForPersistedNativeSession({ directories: fixture.dirs, chatId, agentId: 'codex' });
       const before = readCodexLedger(path);
@@ -173,9 +175,12 @@ test('[TLV5-L10.02-CODEX-SCRIPTED-01] reloads only the bound Codex thread withou
       const ledger = codexLedgerPath(fixture.dirs.workspace, chatId);
       await tap.setLedger(ledger);
       const sourceCursor = fixture.client.markEvents();
-      const source = await fixture.client.startDirectChat({
-        chatId, projectPath: fixture.dirs.project, content: 'Synthetic frozen prefix input', agent: fixture.directAgents.openAi,
-      });
+      const sourceInput = 'Synthetic frozen prefix input';
+      const sourceOutput = fixture.fakeProviders.openAi.holdNext({ lastUserText: sourceInput });
+      const source = await startAndObserveStartupPreferences(fixture.client, fixture.client.directStartRequest({
+        chatId, projectPath: fixture.dirs.project, content: sourceInput, agent: fixture.directAgents.openAi,
+      }));
+      sourceOutput.releaseEcho();
       expectFinished((await fixture.client.waitForTurnTerminal(chatId, source.turnId!, {
         afterIndex: sourceCursor, timeoutMs: LIVE_TURN_TIMEOUT_MS,
       })).type);
@@ -320,7 +325,7 @@ test('[TLV5-PREAMBLE.03-CODEX-SCRIPTED-01] [TLV5-PREAMBLE.04-CODEX-SCRIPTED-01] 
 test('[TLV5-L04.02-CODEX-SCRIPTED-01] commits exact steer input before delivering it to Codex', async () => {
   const environment = await startScriptedCodexTestEnvironment();
   const tap = probe(environment);
-  environment.model.scriptTurn([codexExecCommandCall('cts_tool', COMMAND)]);
+  const initial = environment.model.scriptHeldTurn([codexExecCommandCall('cts_tool', COMMAND)]);
   const firstHeld = environment.model.scriptHeldStreamTurn([codexAssistantMessage(FIRST_REPLY)]);
   const steerHeld = environment.model.scriptHeldTurn([codexAssistantMessage(STEER_REPLY)]);
   try {
@@ -330,9 +335,10 @@ test('[TLV5-L04.02-CODEX-SCRIPTED-01] commits exact steer input before deliverin
       await tap.setLedger(path);
       const cursor = fixture.client.markEvents();
       try {
-        const first = await fixture.client.startChat(liveCodexStartRequest({
+        const first = await startAndObserveStartupPreferences(fixture.client, liveCodexStartRequest({
           chatId, projectPath: fixture.dirs.project, command: FIRST_INPUT, permissionMode: 'bypassPermissions',
         }));
+        initial.release();
         await withTimeout(firstHeld.requested, LIVE_TURN_TIMEOUT_MS, () => 'Codex did not request the held response.');
         const request = {
           chatId, clientMessageId: crypto.randomUUID(), clientRequestId: crypto.randomUUID(), content: STEER_INPUT,
@@ -382,7 +388,7 @@ test('[TLV5-L11.03-CODEX-SCRIPTED-01] commits a Codex error only to its owning o
   const environment = await startScriptedCodexTestEnvironment();
   const held = environment.model.scriptHeldTurn([codexAssistantMessage(FIRST_REPLY)]);
   const failure = 'Synthetic Codex deployment is unavailable.';
-  environment.model.scriptFault({ kind: 'stream-error', code: 'model_not_found', message: failure });
+  const failedOutput = environment.model.scriptHeldTurn({ kind: 'stream-error', code: 'model_not_found', message: failure });
   environment.model.scriptTurn([codexAssistantMessage(RESUME_REPLY)]);
   environment.model.scriptTurn([codexAssistantMessage('Synthetic Codex compaction summary')]);
   try {
@@ -392,16 +398,17 @@ test('[TLV5-L11.03-CODEX-SCRIPTED-01] commits a Codex error only to its owning o
       const activePath = codexLedgerPath(fixture.dirs.workspace, activeId);
       const failedPath = codexLedgerPath(fixture.dirs.workspace, failedId);
       const cursor = fixture.client.markEvents();
-      const active = await fixture.client.startChat(liveCodexStartRequest({
+      const active = await startAndObserveStartupPreferences(fixture.client, liveCodexStartRequest({
         chatId: activeId, projectPath: fixture.dirs.project, command: FIRST_INPUT,
       }));
       try {
         await withTimeout(held.requested, LIVE_TURN_TIMEOUT_MS, () => 'The first Codex chat did not reach the model.');
         const activeRows = readCodexLedger(activePath);
         expect(activeRows.some(row => row.kind === 'run-ended')).toBe(false);
-        const failed = await fixture.client.startChat(liveCodexStartRequest({
+        const failed = await startAndObserveStartupPreferences(fixture.client, liveCodexStartRequest({
           chatId: failedId, projectPath: fixture.dirs.project, command: 'Synthetic failing Codex input',
         }));
+        failedOutput.release();
         const terminal = await fixture.client.waitForTurnTerminal(failedId, failed.turnId!, {
           afterIndex: cursor, timeoutMs: LIVE_TURN_TIMEOUT_MS,
         });
@@ -469,7 +476,7 @@ test('[TLV5-L07.07-CODEX-SCRIPTED-01] keeps the established Codex source when an
       await tap.setLedger(path);
       const cursor = fixture.client.markEvents();
       try {
-        const first = await fixture.client.startChat(liveCodexStartRequest({
+        const first = await startAndObserveStartupPreferences(fixture.client, liveCodexStartRequest({
           chatId: established, projectPath: fixture.dirs.project, command: FIRST_INPUT,
         }));
         await withTimeout(held.requested, LIVE_TURN_TIMEOUT_MS, () => 'The established Codex source did not reach its model.');
@@ -518,9 +525,11 @@ test('[TLV5-PERM.01-CODEX-SCRIPTED-02] [TLV5-PERM.02-CODEX-SCRIPTED-01] [TLV5-PE
   const serverEnvironment = { ...environment.serverEnvironment };
   const protocol = createLiveCodexProtocolProbe(serverEnvironment);
   try {
-    for (const label of ['first', 'second', 'stopped', 'skipped']) {
+    const labels = ['first', 'second', 'stopped', 'skipped'] as const;
+    const releaseInitialApproval = new Map<(typeof labels)[number], () => void>();
+    for (const label of labels) {
       const prompt = `Synthetic ${label} Codex approval`;
-      environment.model.scriptTurnMatching(`${label} native approval`, request => request.lastUserText === prompt, [{
+      const approval = environment.model.scriptHeldTurnMatching(`${label} native approval`, request => request.lastUserText === prompt, [{
         type: 'function_call', name: 'request_user_input', call_id: `cts_${label}_approval`,
         arguments: JSON.stringify({ questions: [{
           id: 'mode', header: 'Mode', question: `Which mode for ${label}?`,
@@ -530,6 +539,7 @@ test('[TLV5-PERM.01-CODEX-SCRIPTED-02] [TLV5-PERM.02-CODEX-SCRIPTED-01] [TLV5-PE
           ],
         }] }),
       }]);
+      releaseInitialApproval.set(label, approval.release);
       if (label === 'stopped') continue;
       environment.model.scriptTurnMatching(`${label} approval response`, request => request.lastUserText === prompt, request => {
         expect(request.functionCallOutputs).toContainEqual({
@@ -546,9 +556,10 @@ test('[TLV5-PERM.01-CODEX-SCRIPTED-02] [TLV5-PERM.02-CODEX-SCRIPTED-01] [TLV5-PE
       async function openApproval(label: 'first' | 'second' | 'stopped' | 'skipped') {
         const chatId = fixture.newChatId();
         const cursor = fixture.client.markEvents();
-        const turn = await fixture.client.startChat(liveCodexStartRequest({
+        const turn = await startAndObserveStartupPreferences(fixture.client, liveCodexStartRequest({
           chatId, projectPath: fixture.dirs.project, command: `Synthetic ${label} Codex approval`,
         }));
+        releaseInitialApproval.get(label)!();
         const permission = await fixture.client.waitForTransientPermission(chatId, () => true, {
           afterIndex: cursor, timeoutMs: LIVE_TURN_TIMEOUT_MS,
         });

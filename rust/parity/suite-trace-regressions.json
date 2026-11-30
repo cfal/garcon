@@ -87,6 +87,13 @@
         "path": "$.receiveOrder[\"1\"][17]",
         "expected": "2 items",
         "actual": "4 items: [\"{{chatId1}}\",\"chat-messages\",3,3]"
+      },
+      {
+        "suite": "integration-tests/tests/server/codex-scripted-ledger.test.ts",
+        "test": "[TLV5-L10.02-CODEX-SCRIPTED-01] reloads only the bound Codex thread without duplicating the frozen prefix",
+        "path": "$.receiveOrder[\"1\"][47][1]",
+        "expected": "\"chat-reload-progress\"",
+        "actual": "\"chat-activity-updated\""
       }
     ],
     "worker-dials": [
@@ -133,13 +140,6 @@
         "actual": "{\"2\":[{\"executors\":[{\"id\":\"local\",\"label\":\"Local\",\"kind\":\"local\",\"enabled\":true,\"direction\":null,\"allowControllerCli\"..."
       },
       {
-        "suite": "integration-tests/tests/server/codex-scripted-ledger.test.ts",
-        "test": "[TLV5-L10.02-CODEX-SCRIPTED-01] reloads only the bound Codex thread without duplicating the frozen prefix",
-        "path": "$.receiveOrder[\"1\"][47][1]",
-        "expected": "\"chat-reload-progress\"",
-        "actual": "\"chat-activity-updated\""
-      },
-      {
         "suite": "integration-tests/tests/server/transcript-write-fence-isolation.test.ts",
         "test": "transcript write-fence isolation > releases execution after a provider-row write fails during a turn",
         "path": "$.broadcasts[\"[null,\\\"settings-changed\\\"]\"][\"1\"]",
@@ -152,6 +152,13 @@
         "path": "$.broadcasts[\"[null,\\\"settings-changed\\\"]\"][\"1\"]",
         "expected": "3 items",
         "actual": "2 items: [{\"type\":\"settings-changed\",\"settings\":{\"version\":1,\"features\":{\"transcriptSearch\":{\"enabled\":false},\"agentCommands\":..."
+      },
+      {
+        "suite": "integration-tests/tests/server/codex-scripted-ledger.test.ts",
+        "test": "[TLV5-L10.02-CODEX-SCRIPTED-01] reloads only the bound Codex thread without duplicating the frozen prefix",
+        "path": "$.receiveOrder[\"1\"][47][1]",
+        "expected": "\"chat-reload-progress\"",
+        "actual": "\"chat-activity-updated\""
       }
     ]
   }
