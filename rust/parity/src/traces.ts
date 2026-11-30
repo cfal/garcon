@@ -337,32 +337,32 @@ export function staleGolden(trace: Json | undefined): { found: number | null } |
   return { found: isObject(trace) && typeof trace.projection === 'number' ? trace.projection : null };
 }
 
-// Adds the order projections to a merged legacy golden from its first sample. The original's own order
-// differs between samples for a title that stays legacy only, since no one sequence is then its contract.
+// Adds the order projections to a merged legacy golden. As with the legacy streams, a value the original's
+// own runs disagree on becomes a wildcard. A title keeps only the legacy streams when its frames or their
+// order differ between runs, since no one sequence is then its contract.
 export function strictGolden(samples: readonly Traces[], merged: Traces): { golden: Traces; unstable: TraceDifference[] } {
-  const [first, ...rest] = samples;
+  const [first] = samples;
   const golden: Traces = new Map();
   const unstable: TraceDifference[] = [];
   for (const [suite, tests] of merged) {
     const recorded: Tests = {};
     for (const [test, legacy] of Object.entries(tests)) {
       const sample = first?.get(suite)?.[test];
-      if (!isObject(legacy) || !isObject(sample) || !isObject(sample.chatOrder) || !isObject(sample.receiveOrder)) {
+      const traces = samples.map(run => run.get(suite)?.[test]);
+      const complete = isObject(legacy) && traces.every(trace => isObject(trace) && isObject(trace.chatOrder) && isObject(trace.receiveOrder));
+      if (!complete || !isObject(sample)) {
         recorded[test] = legacy;
         continue;
       }
-      const orderOf = (run: Traces): Json | undefined => {
-        const trace = run.get(suite)?.[test];
-        return isObject(trace) ? trace.chatOrder : undefined;
-      };
-      const difference = differing(samples.map(orderOf));
+      const fieldOf = (field: string): Json[] => traces.map(trace => isObject(trace) ? trace[field] ?? null : null);
+      const difference = differing(fieldOf('chatOrder'));
       if (difference) {
         unstable.push({ suite, test, difference });
         recorded[test] = legacy;
         continue;
       }
-      recorded[test] = { projection: PROJECTION_VERSION, ...legacy, chatOrder: sample.chatOrder, receiveOrder: sample.receiveOrder,
-        replyPayloads: sample.replyPayloads };
+      recorded[test] = { projection: PROJECTION_VERSION, ...legacy, chatOrder: mergeSamples(fieldOf('chatOrder')),
+        receiveOrder: sample.receiveOrder, replyPayloads: mergeSamples(fieldOf('replyPayloads')) };
     }
     golden.set(suite, recorded);
   }

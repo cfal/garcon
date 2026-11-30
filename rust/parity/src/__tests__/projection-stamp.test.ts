@@ -51,6 +51,25 @@ test('the projection stamps its traces, and only a strict golden carries the sta
   }
 });
 
+test('a strict golden wildcards a value the original varies between runs, but not a moved frame', () => {
+  const titled = (name: string) => capture(created, { type: 'chat-title-updated', chatId: chat, title: name }, rows, end);
+  const runs = [titled('GENERATED_TITLE_572d5b7f'), titled('GENERATED_TITLE_4979b8c8'), titled('GENERATED_TITLE_51afdafe')];
+  const recorded = strictGolden(runs, mergeTraces(runs as [Traces, Traces, Traces]).golden);
+  expect(recorded.unstable).toEqual([]);
+  const golden = traceOf(recorded.golden);
+  expect(golden.chatOrder).toMatchObject({ 'chat-title-updated': { 1: { [chat]: [{ type: 'chat-title-updated', chat, detail: '[..base64url:24]' }] } } });
+  expect(golden.broadcasts).toMatchObject({ [JSON.stringify([chat, 'chat-title-updated'])]: { 1: [{ title: '[..base64url:24]' }] } });
+  expect(compareTraces(recorded.golden, titled('GENERATED_TITLE_544f7c18'))).toMatchObject({ total: 1, problems: [], stale: [] });
+  expect(compareTraces(recorded.golden, titled('GENERATED_TITLE_short')).problems[0]?.difference.path)
+    .toBe('$.chatOrder["chat-title-updated"]["1"]["{{chatId1}}"][0].detail');
+  // The session creation and the run end trade places between runs, which the legacy order does not
+  // record, so no one contract order is the original's.
+  const moved = [capture(rows, created, end), capture(rows, end, created)];
+  const unstable = strictGolden(moved, mergeTraces(moved as [Traces, Traces]).golden);
+  expect(unstable.unstable.map(entry => entry.test)).toEqual([title]);
+  expect(traceOf(unstable.golden)).not.toHaveProperty('chatOrder');
+});
+
 test('a golden recorded by an older projection is re-recorded instead of compared', async () => {
   const native = capture(rows, end);
   const unstamped = capture(rows, end);
