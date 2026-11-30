@@ -13,6 +13,11 @@ const terminals = new Set([
 ]);
 const detachingErrors = new Set(['terminal-unavailable', 'terminal-backpressure', 'terminal-auth-expired']);
 
+// Names the projection a strict golden was recorded with; every golden recorded before the stamp is older.
+// Bump it whenever the projection changes what such a golden holds, because the comparer refuses an older
+// stamp instead of comparing a native capture against tracks the golden never had.
+export const PROJECTION_VERSION = 2;
+
 export function orderFreeFrame(type: string): boolean {
   return type.endsWith('-invalidated') || [
     'chat-execution-control-updated', 'chat-list-refresh-requested', 'chat-read-updated-v1', 'chat-subscribed', 'settings-changed',

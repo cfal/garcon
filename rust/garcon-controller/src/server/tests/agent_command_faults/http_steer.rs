@@ -113,6 +113,58 @@ async fn post_steer_queues_a_steer_the_active_turn_cannot_take_yet() {
 }
 
 #[tokio::test]
+async fn queued_steer_retries_into_the_run_before_its_immediate_terminal() {
+    LocalSet::new()
+        .run_until(async {
+            let provider = Rc::new(Provider::default());
+            provider.steering_enabled.set(true);
+            let (held, run) = oneshot::channel();
+            provider.held_terminal.set(Some(held));
+            let f = Fixture::open_using(true, provider.clone()).await;
+            let (status, _, response) = f.http("POST", "run", json!({
+                "chatId": CHAT, "transcriptViewId": f.view.as_str(),
+                "clientRequestId": "queue-steer-owner", "clientMessageId": "queue-steer-prompt",
+                "command": "Synthetic active turn",
+            })).await;
+            assert_eq!(status, 202, "{response}");
+            let turn_id = response["turnId"].as_str().unwrap();
+            let run = timeout(WAIT, run).await.unwrap().unwrap();
+            let mut input = inline(&f);
+            input["whenTurnUnavailable"] = json!("queue");
+            let (status, _, reply) = f.http("POST", "steer", input).await;
+            assert_eq!(status, 202, "{reply}");
+            assert_eq!(reply["delivery"], "queued");
+            timeout(WAIT, f.execution().wait_for_dispatches())
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(provider.steers.borrow().is_empty());
+
+            provider.steer_available.set(true);
+            run.steerable().unwrap();
+            // Only the notification's synchronous prefix can register a pass before this wait.
+            timeout(WAIT, f.execution().wait_for_dispatches())
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(f.ledger.active_run_id(CHAT).as_deref(), Some(turn_id));
+            run.finish().unwrap();
+            assert_eq!(
+                provider
+                    .steers
+                    .borrow()
+                    .iter()
+                    .map(|steer| steer.input.as_str())
+                    .collect::<Vec<_>>(),
+                ["Synthetic steering input"],
+                "the queued steer must reach this run before its terminal",
+            );
+            f.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn post_queue_entries_steer_consumes_the_authoritative_queue_head_idempotently() {
     with_active_turn(true, async |f, turn| {
         let entry = enqueue(f, "head").await;

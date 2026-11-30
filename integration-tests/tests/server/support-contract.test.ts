@@ -670,7 +670,8 @@ describe('integration support contracts', () => {
       exited: new Promise<number>(() => undefined),
     } satisfies BackendReadinessProcess;
 
-    expect(await waitForBackendReady(backend, 43123)).toBe('http://127.0.0.1:43123');
+    // The OS-assigned port is known only from the readiness line.
+    expect(await waitForBackendReady(backend)).toBe('http://127.0.0.1:43123');
   });
 
   test('does not spawn a provider when shutdown lands inside startup', async () => {

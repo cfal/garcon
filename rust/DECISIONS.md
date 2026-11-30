@@ -761,11 +761,14 @@ received for that chat tells the client nothing: the client's state is the
 latest value. The original emits such frames depending on timing (an empty
 drain after a late queued-steer consumption, a session-created refresh racing
 the terminal), so their presence is not part of the contract. The comparison
-gates the sequence of distinct consecutive values per socket and chat on these
-two tracks and reports dropped re-publications as information. The same holds
-for `chat-reload-progress`: both implementations send each phase change once
-and then repeat the latest phase and row count every second as a heartbeat, so
-only consecutive progress frames with the same phase and counts are collapsed.
+gates the sequence of distinct values per socket and chat on these two tracks
+and reports dropped re-publications as information. A processing frame repeats
+the last processing frame of that chat even when a run end lies between them;
+the frames that remain keep their positions against the run ends. The same
+holds for `chat-reload-progress`: both implementations send each phase change
+once and then repeat the latest phase and row count every second as a
+heartbeat, so only consecutive progress frames with the same phase and counts
+are collapsed.
 A changed value, a missing phase, and progress after the reply still fail.
 Order-free frames follow the same rule: a frame whose whole payload, revision
 included, equals the previous frame of its type for that chat on that socket
@@ -777,6 +780,15 @@ progress for 250 ms, so the number of pulses varies with timing. A pulse
 whose payloads equal the pulse before it is dropped and counted. The first
 occurrence of each payload, a payload that appears on one side only, the
 final payload, and same-type order stay exact.
+
+Projection stamp. A strict golden names the projection that recorded it in
+`projection`. The comparer refuses a golden with an older or missing stamp and
+reports `stale-golden` for that suite and lane. That is neither a match nor a
+difference: the file is listed for re-recording, because a native capture
+projected later carries tracks the golden never had. `traces record --strict`
+writes stamped goldens, and `GARCON_PARITY_RAW_TRACES` keeps each recorded and
+compared sample's raw capture under a directory so a golden can be projected
+again without a new run.
 
 The JavaScript-ordered executor will not be built. The architecture report
 *Scoping Report: JavaScript-Ordered Current-Thread Executor in `garcon-base`*

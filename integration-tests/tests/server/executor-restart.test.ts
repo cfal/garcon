@@ -5,6 +5,7 @@ import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { assistantContents, countUserContent } from '../../support/chat-assertions.js';
 import { GarconWsRequestError } from '../../support/garcon-client.js';
 import { backendsForTrace } from '../../support/execution-backend.js';
+import { waitForBulk } from '../../support/executor-bulk-fixture.js';
 
 for (const backend of backendsForTrace(['remote-controller-dials', 'remote-executor-dials'])) {
   test(`worker loss settles other chats after one terminal write fails (${backend})`, async () => {
@@ -32,6 +33,8 @@ for (const backend of backendsForTrace(['remote-controller-dials', 'remote-execu
       await healthyAbort;
       expect(await fixture.client.waitForTurnTerminal(healthyChat, healthy.turnId)).toMatchObject({ type: 'agent-run-failed' });
       await fixture.client.waitForProcessing(healthyChat, false);
+      // The replacement worker publishes bulk readiness after primary readiness; observe it before requesting a snapshot.
+      await waitForBulk(fixture);
       expect((await fixture.client.reconnectState([])).processing).toEqual({ outcome: 'snapshot', chats: [] });
       expect(fixture.fakeProviders.openAi.requests()).toHaveLength(2);
       const followup = await fixture.client.runDirectChat({ chatId: healthyChat, content: 'Synthetic followup', agent: fixture.directAgents.openAi });
@@ -57,6 +60,7 @@ for (const backend of backendsForTrace(['remote-controller-dials', 'remote-execu
       const after = await fixture.client.getMessages(chatId);
       expect(after.transcriptViewId).toBe(before.transcriptViewId);
       expect(fixture.fakeProviders.openAi.requests()).toHaveLength(requestCount);
+      await waitForBulk(fixture);
       expect((await fixture.client.reconnectState([])).processing).toEqual({ outcome: 'snapshot', chats: [] });
       const terminals = fixture.client.eventRecords().filter(({ parsed }) => parsed.type === 'agent-run-failed' && parsed.chatId === chatId);
       expect(terminals).toHaveLength(1);

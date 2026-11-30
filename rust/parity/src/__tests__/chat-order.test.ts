@@ -309,6 +309,18 @@ test('compares distinct consecutive processing and activity values, not re-publi
     .problems).toEqual([]);
   expect(contract(capture(activity('working'), activity('complete')), capture(activity('working'), activity('error')))
     .problems[0]?.difference.path).toStartWith('$.chatOrder["chat-activity-updated"]');
+  // The last value is the client's, so a run end between a value and its repeat does not keep the repeat.
+  const failed = frame('chat-a', 'agent-run-failed', { turnId: 'failed-turn' });
+  const rows = frame('chat-a', 'chat-messages', { turnId: 'failed-turn', firstOrdinal: 1, lastOrdinal: 1, messages: [{ ordinal: 1 }] });
+  const track = '$.chatOrder.processing["1"]["chat-a"]';
+  const payloads = `$.broadcasts[${JSON.stringify(traceGroup('chat-a', 'chat-processing-updated'))}]["1"]`;
+  const across = contract(capture(rows, phase('running'), phase(null), failed, phase(null), phase('running')),
+    capture(rows, phase('running'), phase('running'), phase(null), failed, phase('running')));
+  expect(across.problems).toEqual([]);
+  expect(across.republications).toMatchObject([{ path: track, expected: 1, actual: 1 }, { path: payloads, expected: 1, actual: 1 }]);
+  expect(across.receiveOrder).toMatchObject([{ kind: 'accepted interleaving' }]);
+  expect(contract(capture(rows, phase('running'), failed, phase(null)), capture(rows, phase('running'), phase(null), failed))
+    .problems[0]?.difference).toMatchObject({ path: track + '[1].detail', kind: 'type' });
   expect(contract(capture(phase('running'), phase('running')), capture(phase('running'), phase('stopping'))).problems[0]?.difference.path)
     .toStartWith('$.chatOrder.processing');
 

@@ -6,13 +6,13 @@ import { backendsForTrace, remoteBackendsForTrace } from '../../../../integratio
 import { junitTestIdentity, parseJunit } from '../../compare-junit.js';
 import originalOnlyTests from '../../suite-original-only.json';
 import { PIN } from '../bun-version.js';
-import { STARTUP_EXECUTOR_BULK_READY, compareTraces, formatTraceDifferences, groupTrace, mergeTraces, readTraces, writeTraces, type ExcludedFrames, type Traces } from '../traces.js';
+import { compareTraces, formatTraceDifferences, groupTrace, mergeTraces, readTraces, writeTraces, type ExcludedFrames, type Traces } from '../traces.js';
 import { contractHeaders } from '../capture.js';
 import { runSuite, suitesCli } from '../suites-cli.js';
 import { originalOnlyTitle, type OriginalOnlyTest } from '../suite-outcomes.js';
 import type { TraceRecord } from '../trace-sink.js';
 import { namedTracePattern, tracesCli } from '../traces-cli.js';
-import { RESTART_METADATA_REFRESH, STARTUP_SEARCH_STATUS, traceGroup } from '../trace-unstable.js';
+import { RESTART_METADATA_REFRESH, traceGroup } from '../trace-unstable.js';
 import type { Json } from '../wildcard.js';
 
 test('selects one explicit reconnect direction only for a traced remote run', () => {
@@ -250,113 +250,33 @@ test('orders HTTP and replies separately from arrival within each chat and event
   });
 });
 
-const bulkReady = STARTUP_EXECUTOR_BULK_READY.group;
-
-function executorChange(order: number, socket = 1, direction = 'controller-connects', label = 'Integration worker', cliGrant = false): TraceRecord {
-  return {
-    test: 'startup', order, socket, stream: 'broadcasts', group: bulkReady,
+test('keeps the first bulk-ready snapshot when a socket receives it', () => {
+  const group = traceGroup(null, 'executors-changed');
+  const ready: TraceRecord = {
+    test: 'startup', order: 0, socket: 1, stream: 'broadcasts', group,
     value: { type: 'executors-changed', executors: [
       { id: 'local', kind: 'local', bulk: null },
-      { id: '{{uuid}}', kind: 'remote', label, direction, enabled: true,
-        allowControllerCli: cliGrant, allowExecutorManagement: false, availability: 'ready', lastError: null,
-        bulk: { availability: 'ready', lastError: null } },
+      { id: '{{uuid}}', kind: 'remote', label: 'Integration worker', direction: 'controller-connects',
+        enabled: true, allowControllerCli: false, allowExecutorManagement: false,
+        availability: 'ready', lastError: null, bulk: { availability: 'ready', lastError: null } },
     ] },
   };
-}
-
-test('omits the attach-time bulk-ready executor frame on either remote lane, never on Local', () => {
-  for (const [lane, direction] of [['controller-dials', 'controller-connects'], ['worker-dials', 'executor-connects']] as const) {
-    const frame = executorChange(0, 1, direction);
-    const excluded: ExcludedFrames = { startupSearchStatus: 0 };
-    expect(groupTrace([frame], true, excluded, lane)).toMatchObject({ startup: { broadcasts: {}, broadcastOrder: {}, receiveOrder: {} } });
-    expect(excluded.startupExecutorBulkReady).toBe(1);
-    expect(groupTrace([frame], true)).toMatchObject({ startup: { broadcasts: { [bulkReady]: { 1: [frame.value] } } } });
-  }
-});
-
-test('does not omit an executor frame when no such frame arrived', () => {
-  const excluded: ExcludedFrames = { startupSearchStatus: 0, startupExecutorBulkReady: 0 };
-  const group = traceGroup(null, 'settings-changed');
-  const value = { type: 'settings-changed' };
-  expect(groupTrace([{ test: 'startup', order: 0, stream: 'broadcasts', group, value }], true, excluded, 'controller-dials')).toMatchObject({
-    startup: { broadcasts: { [group]: { 1: [value] } }, broadcastOrder: {}, receiveOrder: { 1: [[null, 'settings-changed']] } },
+  const excluded: ExcludedFrames = { restartMetadataRefresh: 0 };
+  const startup = groupTrace([ready], true, excluded);
+  expect(startup).toMatchObject({
+    startup: { broadcasts: { [group]: { 1: [ready.value] } }, receiveOrder: { 1: [[null, 'executors-changed']] } },
   });
-  expect(excluded.startupExecutorBulkReady).toBe(0);
-});
-
-test('omits at most one bulk-ready executor frame across sockets', () => {
-  const frame = executorChange(0);
-  const excluded: ExcludedFrames = { startupSearchStatus: 0 };
-  expect(groupTrace([frame, executorChange(1), executorChange(2, 2)], true, excluded, 'controller-dials')).toMatchObject({
-    startup: { broadcasts: { [bulkReady]: { 1: [frame.value], 2: [frame.value] } }, broadcastOrder: {},
-      receiveOrder: { 1: [[null, 'executors-changed']], 2: [[null, 'executors-changed']] } },
-  });
-  expect(excluded.startupExecutorBulkReady).toBe(1);
-});
-
-test('keeps bulk recovery on a new socket after another socket observed a flap', () => {
-  const flap: TraceRecord = {
-    test: 'startup', order: 0, socket: 1, stream: 'broadcasts', group: bulkReady,
-    value: { type: 'executors-changed', executors: [{ id: '{{uuid}}', bulk: { availability: 'offline' } }] },
+  expect(excluded.restartMetadataRefresh).toBe(0);
+  const other: TraceRecord = {
+    test: 'startup', order: 1, socket: 1, stream: 'broadcasts', group: traceGroup(null, 'settings-changed'),
+    value: { type: 'settings-changed' },
   };
-  const recovered = executorChange(1, 2);
-  const excluded: ExcludedFrames = { startupSearchStatus: 0, startupExecutorBulkReady: 0 };
-  expect(groupTrace([flap, recovered], true, excluded, 'controller-dials')).toMatchObject({
-    startup: { broadcasts: { [bulkReady]: { 1: [flap.value], 2: [recovered.value] } }, broadcastOrder: {},
-      receiveOrder: { 1: [[null, 'executors-changed']], 2: [[null, 'executors-changed']] } },
-  });
-  expect(excluded.startupExecutorBulkReady).toBe(0);
+  const expected = new Map([['suite', groupTrace([ready, other], true)]]);
+  const missing = new Map([['suite', groupTrace([other], true)]]);
+  expect(compareTraces(expected, missing).problems).toHaveLength(1);
 });
 
-test('keeps different executor payloads and later executor frames', () => {
-  const other = executorChange(0, 1, 'controller-connects', 'Renamed worker');
-  const ready = executorChange(1);
-  const chat = '1234567890123456';
-  const chatFrame: TraceRecord = {
-    test: 'startup', order: 2, socket: 2, stream: 'broadcasts', group: traceGroup(chat, 'chat-messages'),
-    value: { type: 'chat-messages', chatId: chat },
-  };
-  const late = executorChange(3, 2);
-  const excluded: ExcludedFrames = { startupSearchStatus: 0, startupExecutorBulkReady: 0 };
-  expect(groupTrace([other, ready, chatFrame, late], true, excluded, 'controller-dials')).toMatchObject({
-    startup: { broadcasts: { [bulkReady]: { 1: [other.value, ready.value], 2: [late.value] } } },
-  });
-  expect(excluded.startupExecutorBulkReady).toBe(0);
-});
-
-test('keeps the CLI grant mutation and subsequent bulk-ready snapshots on reattach', () => {
-  const mutation: TraceRecord = {
-    test: 'startup', order: 0, socket: 1, stream: 'http', value: {
-      request: { method: 'PATCH', path: '/api/v1/executors/{{uuid}}' }, status: 200,
-      requestBody: { kind: 'json', value: { allowControllerCli: true } },
-    },
-  };
-  const changed = executorChange(1, 1, 'executor-connects', 'Integration worker', true);
-  const restarted = executorChange(2, 2, 'executor-connects', 'Integration worker', true);
-  const excluded: ExcludedFrames = { startupSearchStatus: 0, startupExecutorBulkReady: 0 };
-  expect(groupTrace([mutation, changed, restarted, { ...restarted, order: 3 }], true, excluded, 'worker-dials')).toMatchObject({
-    startup: { broadcasts: { [bulkReady]: { 1: [changed.value], 2: [restarted.value, restarted.value] } }, broadcastOrder: {},
-      receiveOrder: { 1: [[null, 'executors-changed']], 2: [[null, 'executors-changed'], [null, 'executors-changed']] } },
-  });
-  expect(excluded.startupExecutorBulkReady).toBe(0);
-});
-
-test('an executor mutation without a socket does not close the first socket startup window', () => {
-  const mutation: TraceRecord = {
-    test: 'startup', order: 0, stream: 'http', value: {
-      request: { method: 'PATCH', path: '/api/v1/executors/{{uuid}}' }, status: 200,
-      requestBody: { kind: 'json', value: { allowControllerCli: true } },
-    },
-  };
-  const ready = executorChange(1, 1, 'controller-connects', 'Integration worker', true);
-  const excluded: ExcludedFrames = { startupSearchStatus: 0 };
-  expect(groupTrace([mutation, ready, { ...ready, order: 2 }], true, excluded, 'controller-dials')).toMatchObject({
-    startup: { broadcasts: { [bulkReady]: { 1: [ready.value] } }, broadcastOrder: {}, receiveOrder: { 1: [[null, 'executors-changed']] } },
-  });
-  expect(excluded.startupExecutorBulkReady).toBe(1);
-});
-
-test.each(['local', 'worker-dials'] as const)('projects only index-zero metadata repair refreshes after restart on %s', lane => {
+test('projects only the first workspace metadata repair refresh on a controller replacement socket', () => {
   const group = RESTART_METADATA_REFRESH.group;
   const refresh = (order: number, socket: number, afterControllerRestart?: true, reason = 'metadata-repaired'): TraceRecord => ({
     test: 'restart', order, socket, stream: 'broadcasts', group, afterControllerRestart,
@@ -373,8 +293,8 @@ test.each(['local', 'worker-dials'] as const)('projects only index-zero metadata
   const otherRefresh = refresh(4, 4, true, 'other');
   const afterOther = refresh(6, 4, true);
   const ordinaryReconnect = refresh(7, 5);
-  const excluded: ExcludedFrames = { startupSearchStatus: 0 };
-  expect(groupTrace([firstStartup, firstRestart, secondOnSocket, laterRestart, otherRefresh, rows, afterOther, ordinaryReconnect], true, excluded, lane)).toMatchObject({
+  const excluded: ExcludedFrames = { restartMetadataRefresh: 0 };
+  expect(groupTrace([firstStartup, firstRestart, secondOnSocket, laterRestart, otherRefresh, rows, afterOther, ordinaryReconnect], true, excluded)).toMatchObject({
     restart: {
       broadcasts: {
         [group]: { 1: [firstStartup.value], 2: [secondOnSocket.value], 4: [otherRefresh.value, afterOther.value], 5: [ordinaryReconnect.value] },
@@ -390,72 +310,36 @@ test.each(['local', 'worker-dials'] as const)('projects only index-zero metadata
     },
   });
   expect(excluded.restartMetadataRefresh).toBe(2);
+  const observed = new Map([['suite', groupTrace([firstRestart, rows], true)]]);
+  const afterRefresh = new Map([['suite', groupTrace([rows], true)]]);
+  expect(compareTraces(observed, afterRefresh).problems).toEqual([]);
 });
 
-test('leaves out the startup search status frame and keeps every later search status in order', () => {
-  const search = STARTUP_SEARCH_STATUS.group;
-  const chat = traceGroup('1234567890123456', 'chat-messages');
-  const status = (phase: string, total = 0): Json => ({
-    type: 'transcript-search-status', status: {
-      version: 1, phase, chats: { total, indexed: 0, pending: 0, failed: 0, unindexed: 0 },
+test('keeps the initial disabled snapshot and subsequent search broadcasts', () => {
+  const group = traceGroup(null, 'transcript-search-status');
+  const frame = (order: number, phase: 'disabled' | 'ready'): TraceRecord => ({
+    test: 'startup', order, socket: 1, stream: 'broadcasts', group,
+    value: { type: 'transcript-search-status', status: {
+      version: 1, phase, chats: { total: 0, indexed: 0, pending: 0, failed: 0, unindexed: 0 },
       queuedJobs: 0, backlogRows: 0, resync: null, activeChat: null, lastErrorCode: null, updatedAt: '{{timestamp}}',
-    },
-  });
-  const exchange = (path: string, features?: Json): Json => ({
-    request: { method: features ? 'PUT' : 'GET', path }, status: 200, headers: {},
-    ...(features ? { requestBody: { kind: 'json', value: { features } } } : {}),
-  });
-  const disable = exchange('/api/v1/app/settings', { transcriptSearch: { enabled: false } });
-  const records: TraceRecord[] = [
-    { test: 'one', order: 0, stream: 'broadcasts', group: search, socket: 1, value: status('disabled') },
-    { test: 'one', order: 1, stream: 'http', socket: 1, value: disable },
-    { test: 'one', order: 2, stream: 'broadcasts', group: search, socket: 1, value: status('disabled') },
-    // A late socket whose first status answers its own settings update keeps that status.
-    { test: 'one', order: 3, stream: 'http', socket: 2, value: disable },
-    { test: 'one', order: 4, stream: 'broadcasts', group: search, socket: 2, value: status('disabled') },
-    // An unrelated settings update and a search read publish nothing, so the next status is the startup frame.
-    { test: 'one', order: 5, stream: 'http', socket: 3, value: exchange('/api/v1/app/settings', { agentCommands: {} }) },
-    { test: 'one', order: 6, stream: 'http', socket: 3, value: exchange('/api/v1/chats/search/status') },
-    { test: 'one', order: 7, stream: 'broadcasts', group: search, socket: 3, value: status('disabled') },
-    { test: 'one', order: 8, stream: 'broadcasts', group: search, socket: 4, value: status('ready') },
-    { test: 'one', order: 9, stream: 'broadcasts', group: search, socket: 4, value: status('disabled') },
-    { test: 'two', order: 10, stream: 'broadcasts', group: search, socket: 1, value: status('disabled') },
-    { test: 'two', order: 11, stream: 'broadcasts', group: chat, socket: 1, value: { type: 'chat-messages' } },
-    { test: 'two', order: 12, stream: 'broadcasts', group: search, socket: 2, value: status('disabled', 1) },
-    { test: 'two', order: 13, stream: 'broadcasts', group: search, socket: 2, value: status('disabled') },
-    { test: 'three', order: 14, stream: 'broadcasts', group: search, value: status('disabled') },
-    { test: 'four', order: 15, stream: 'http', value: {
-      request: { method: 'POST', path: '/api/v1/chats/search/rebuild' }, status: 200,
     } },
-    { test: 'four', order: 16, stream: 'broadcasts', group: search, value: status('disabled') },
-  ];
-  const excluded = { startupSearchStatus: 0 };
-  expect(groupTrace(records, true, excluded)).toMatchObject({
-    one: {
-      broadcasts: { [search]: { 1: [status('disabled')], 2: [status('disabled')], 4: [status('ready'), status('disabled')] } },
-      broadcastOrder: {},
-      receiveOrder: {
-        1: [[null, 'transcript-search-status', 'disabled']],
-        2: [[null, 'transcript-search-status', 'disabled']],
-        4: [[null, 'transcript-search-status', 'ready'], [null, 'transcript-search-status', 'disabled']],
-      },
-    },
-    two: {
-      broadcasts: { [chat]: { 1: [{ type: 'chat-messages' }] }, [search]: { 2: [status('disabled', 1), status('disabled')] } },
-      broadcastOrder: { 1: { 1234567890123456: [{ type: 'chat-messages' }] } },
-      receiveOrder: {
-        1: [['1234567890123456', 'chat-messages', null, null]],
-        2: [[null, 'transcript-search-status', 'disabled'], [null, 'transcript-search-status', 'disabled']],
-      },
-    },
-    three: { broadcasts: {}, broadcastOrder: {}, receiveOrder: {} },
-    four: { broadcasts: { [search]: { 1: [status('disabled')] } }, broadcastOrder: {},
-      receiveOrder: { 1: [[null, 'transcript-search-status', 'disabled']] } },
   });
-  expect(excluded.startupSearchStatus).toBe(4);
-  const full = groupTrace(records) as Record<string, { http: Json[]; broadcasts: Record<string, Json[]> }>;
-  expect(full.one?.broadcasts[search]).toEqual([status('disabled'), status('disabled'), status('ready'), status('disabled')]);
-  expect(full.one?.http).toHaveLength(4);
+  const initial = frame(0, 'disabled');
+  const ready = frame(1, 'ready');
+  const disabled = frame(2, 'disabled');
+  expect(groupTrace([initial, ready, disabled], true)).toMatchObject({
+    startup: {
+      broadcasts: { [group]: { 1: [initial.value, ready.value, disabled.value] } },
+      receiveOrder: { 1: [
+        [null, 'transcript-search-status', 'disabled'],
+        [null, 'transcript-search-status', 'ready'],
+        [null, 'transcript-search-status', 'disabled'],
+      ] },
+    },
+  });
+  const expected = new Map([['suite', groupTrace([initial, ready, disabled], true)]]);
+  const missing = new Map([['suite', groupTrace([ready, disabled], true)]]);
+  expect(compareTraces(expected, missing).problems).toHaveLength(1);
 });
 
 test('matches stable values and wildcards but reports order and shape differences', () => {
@@ -471,7 +355,7 @@ test('matches stable values and wildcards but reports order and shape difference
   expect(unstableBroadcasts).toHaveLength(1);
   expect(unstableBroadcasts[0]?.difference).toMatchObject({ path: '$.broadcasts.group[0]', kind: 'order' });
   const candidate = reports('def456', ['second', 'first']);
-  expect(compareTraces(golden, candidate)).toEqual({ total: 2, problems: [], receiveOrder: [], freeFrameCounts: [], republications: [], excludedBroadcasts: 1, excludedTests: 0, excludedPaths: 0, unstableOriginal: [] });
+  expect(compareTraces(golden, candidate)).toEqual({ total: 2, problems: [], receiveOrder: [], freeFrameCounts: [], republications: [], stale: [], excludedBroadcasts: 1, excludedTests: 0, excludedPaths: 0, unstableOriginal: [] });
   const bad: Traces = new Map([['scenario.test.ts', {
     'variable payload': { http: [], replies: [] },
     'ordered broadcasts': { broadcasts: { group: ['second'], unexpected: ['new'] } },
@@ -504,7 +388,7 @@ test('uses later recordings to detect rare groups and applies only declared excl
   expect(problems).toEqual([]);
   expect(unstableBroadcasts[0]?.difference.kind).toBe('extra');
   expect(compareTraces(golden, run(200, { [rareGroup]: ['different'], [declaredGroup]: ['different'] }), [], excluded))
-    .toEqual({ total: 1, problems: [], receiveOrder: [], freeFrameCounts: [], republications: [], excludedTests: 1, excludedBroadcasts: 2, excludedPaths: 0, unstableOriginal: [] });
+    .toEqual({ total: 1, problems: [], receiveOrder: [], freeFrameCounts: [], republications: [], stale: [], excludedTests: 1, excludedBroadcasts: 2, excludedPaths: 0, unstableOriginal: [] });
   expect(compareTraces(golden, run(201, {}), [], excluded).problems[0]?.difference.path).toBe('$.http[0].status');
 });
 

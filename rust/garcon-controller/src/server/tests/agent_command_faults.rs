@@ -410,6 +410,76 @@ async fn preserves_committed_failure(interrupt: bool) {
 }
 
 #[tokio::test]
+async fn delegated_startup_notice_uses_the_committed_failure_without_its_diagnostic() {
+    const DIAGNOSTIC: &str = "Synthetic compaction diagnostic";
+    const NOTICE: &str = "Agent startup failed. The chat and task have been retained.";
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::open(false).await;
+            let mut browser = transcript_publication::Browser::connect(&fixture.controller).await;
+            let (entered, child) = oneshot::channel();
+            fixture
+                .provider
+                .before_start
+                .set(Some(Box::new(move |request| {
+                    entered.send(request.context.chat_id.clone()).unwrap();
+                    Err(garcon_base::domain_error::DomainError::new(
+                        garcon_contract::error_codes::ErrorCode::CARRYOVER_COMPACTION_FAILED,
+                        DIAGNOSTIC,
+                        422,
+                        false,
+                    )
+                    .into())
+                })));
+            fixture.publish(START);
+            let chat = timeout(WAIT, child).await.unwrap().unwrap();
+            timeout(WAIT, fixture.execution().wait_for_dispatches())
+                .await
+                .unwrap()
+                .unwrap();
+            fixture
+                .ledger
+                .capture_after_commit_dispatch(&chat, || ())
+                .await;
+            let rows = fixture.store.current_rows(&chat).unwrap();
+            assert!(rows.iter().any(|row| matches!(&row.data,
+                LedgerRowData::RunEnded { error: Some(error), .. }
+                if error.message.as_deref() == Some(DIAGNOSTIC)
+            )));
+            assert!(rows.iter().any(|row| matches!(&row.data,
+                LedgerRowData::Notice { message, .. }
+                if message == NOTICE
+            )));
+            let notice_preceded_terminal = timeout(WAIT, async {
+                let mut observed = false;
+                loop {
+                    let event = browser
+                        .next_matching(&["chat-messages", "agent-run-failed"])
+                        .await;
+                    if event["chatId"] != chat {
+                        continue;
+                    }
+                    if event["type"] == "agent-run-failed" {
+                        return observed;
+                    }
+                    observed |= event["messages"].as_array().unwrap().iter().any(|row| {
+                        row["message"]["detail"]["phase"] == "failed"
+                            && row["message"]["content"] == NOTICE
+                    });
+                }
+            })
+            .await
+            .unwrap();
+            assert!(
+                notice_preceded_terminal,
+                "the failure notice must precede the terminal frame"
+            );
+            fixture.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn stop_active_turn_preserves_startup_failure_committed_before_notification() {
     LocalSet::new()
         .run_until(preserves_committed_failure(false))

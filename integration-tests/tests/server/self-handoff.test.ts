@@ -6,7 +6,6 @@
 import { describe, expect, test } from 'bun:test';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ChatListEntry } from '../../../common/chat-list.js';
 import type { ChatLineage } from '../../../common/chat-parentage.js';
 import type { ForkRunCommandResponse } from '../../../common/chat-command-contracts.js';
 import { CURRENT_WORKSPACE_VERSION } from '../../../server/controller/migrations/index.js';
@@ -14,6 +13,7 @@ import { messagesOfType, userContents } from '../../support/chat-assertions.js';
 import { expectedCarriedInput } from '../../support/carried-context.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
+import { startAndObserveStartupPreferences } from '../../support/startup-preferences-barrier.js';
 
 describe('self handoff', () => {
   test('continues in a new chat carrying the source history', async () => {
@@ -34,7 +34,7 @@ describe('self handoff', () => {
       const sourceAnchor = await client.getMessages(sourceChatId);
 
       const held = fixture.fakeProviders.openAi.holdNext({ model: agent.provider.model });
-      const response = await client.post<{ chat: ChatListEntry }>(
+      const response = await client.post<ForkRunCommandResponse>(
         '/api/v1/chats/handoff-run',
         {
           clientRequestId: crypto.randomUUID(),
@@ -64,6 +64,7 @@ describe('self handoff', () => {
         carriedInput,
       ]);
       expect(held.releaseText('echo:continue the work')).toBeTrue();
+      await client.waitForTurnTerminal(targetChatId, response.turnId);
 
       const chats = (await client.listChats()).sessions;
       const source = chats.find((chat) => chat.id === sourceChatId);
@@ -211,12 +212,14 @@ describe('self handoff', () => {
         [sourceChatId, 'source request'],
         [otherChatId, 'unrelated chat'],
       ] as const) {
-        const started = await client.startDirectChat({
+        const held = fixture.fakeProviders.openAi.holdNext({ lastUserText: content });
+        const started = await startAndObserveStartupPreferences(client, client.directStartRequest({
           chatId,
           content,
           projectPath: fixture.dirs.project,
           agent,
-        });
+        }));
+        held.releaseEcho();
         expect((await client.waitForTurnTerminal(chatId, started.turnId)).type)
           .toBe('agent-run-finished');
       }

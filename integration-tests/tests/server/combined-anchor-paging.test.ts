@@ -23,7 +23,7 @@ async function read(fixture: IntegrationFixture, request: TranscriptAnchorReques
 
 test('combined HTTP history partitions both directions, preserves raw reads, and fixes W under live append', async () => {
   await withIntegrationFixture('combined-anchor-paging', async fixture => {
-    const { chatId, transcriptViewId, head, schemaVersion } = await seedCombinedAnchorHistory(fixture);
+    const { chatId, transcriptViewId, head, schemaVersion } = await seedCombinedAnchorHistory(fixture, { observeStartupPreferences: true });
     expect(schemaVersion).toBe(3);
     const initial = await read(fixture, { chatId, direction: 'backward', anchorsRemaining: 2, purpose: 'activation' });
     expect(initial.pageStatus).toBe('complete');
@@ -98,12 +98,12 @@ test('combined HTTP history partitions both directions, preserves raw reads, and
     });
     expect(stale.status).toBe(409);
     expect(await stale.json()).toMatchObject({ errorCode: 'STALE_TRANSCRIPT_VIEW' });
-  });
+  }, { executorReadiness: 'primary-and-bulk' });
 }, 120_000);
 
 test('same-view tail loss rejects an old watermark without fencing fresh reads or new commits', async () => {
   await withIntegrationFixture('combined-anchor-tail-loss', async fixture => {
-    const { chatId, transcriptViewId, head } = await seedCombinedAnchorHistory(fixture);
+    const { chatId, transcriptViewId, head } = await seedCombinedAnchorHistory(fixture, { observeStartupPreferences: true });
     const initial = await read(fixture, { chatId, direction: 'backward', anchorsRemaining: 1 });
     expect(initial.pageStatus).toBe('complete');
     const continuation: TranscriptAnchorRequest = { chatId, transcriptViewId, direction: 'backward',
@@ -128,16 +128,16 @@ test('same-view tail loss rejects an old watermark without fencing fresh reads o
     await fixture.client.waitForTurnTerminal(chatId, turn.turnId);
     const appended = await read(fixture, { chatId, transcriptViewId, direction: 'forward', cursorOrdinal: lowerHead, anchorsRemaining: 100 });
     expect(appended.messages[0]).toMatchObject({ ordinal: lowerHead + 1, message: { type: 'user-message', content: marker } });
-  });
+  }, { executorReadiness: 'primary-and-bulk' });
 }, 120_000);
 
 test('combined HTTP history returns full payloads exceeding one MiB in one response', async () => {
   await withIntegrationFixture('combined-anchor-large-payload', async fixture => {
-    const { chatId, promptOrdinal, head } = await seedCombinedAnchorHistory(fixture, { toolPayloadSize: 2048 });
+    const { chatId, promptOrdinal, head } = await seedCombinedAnchorHistory(fixture, { toolPayloadSize: 2048, observeStartupPreferences: true });
     const page = await read(fixture, { chatId, direction: 'backward', anchorsRemaining: 2 });
     expect(page.startOrdinal).toBeLessThanOrEqual(promptOrdinal);
     expect(page.endOrdinal).toBe(head + 1);
     expect(Buffer.byteLength(JSON.stringify(page))).toBeGreaterThan(1024 * 1024);
     expect(page.messages.filter(entry => entry.message.type === 'bash-tool-use')).toHaveLength(585);
-  });
+  }, { executorReadiness: 'primary-and-bulk' });
 }, 120_000);
