@@ -4,6 +4,7 @@ import { access, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { AgentCatalogEntry } from '../../../common/agents.js';
+import type { TransientFeedRow } from '../../../common/chat-transient-feed.js';
 import type { PrimaryWsServerMessage as ServerWsMessage } from '../../../common/ws-protocol.js';
 import { assistantContents } from '../../support/chat-assertions.js';
 import type { IntegrationFixture } from '../../support/integration-fixture.js';
@@ -88,7 +89,6 @@ describe('Codex producer routing', () => {
           fixture,
           join(controlDirectory, `${controlName}.response.json`),
           chatId,
-          staleCommand,
           replacementCursor,
         );
         expect(outcome).toEqual({
@@ -149,12 +149,10 @@ describe('Codex producer routing', () => {
       }));
       const first = await fixture.client.waitForTransientPermission(
         chatId,
-        (row) => JSON.stringify(row.message).includes(firstCommand),
+        undefined,
         { afterIndex: firstCursor },
       );
-      if (first.message.type !== 'permission-request') {
-        throw new Error('The first reused Codex approval was not published.');
-      }
+      await expectPermissionAt(fixture, chatId, first, firstCommand);
       const serverInstanceId = (await fixture.client.getChatSnapshot(chatId, 0))
         .transientFeed.serverInstanceId;
       const firstDecision = await fixture.client.sendPermissionDecision({
@@ -182,12 +180,10 @@ describe('Codex producer routing', () => {
       }));
       const second = await fixture.client.waitForTransientPermission(
         chatId,
-        (row) => JSON.stringify(row.message).includes(secondCommand),
+        undefined,
         { afterIndex: secondCursor },
       );
-      if (second.message.type !== 'permission-request') {
-        throw new Error('The second reused Codex approval was not published.');
-      }
+      await expectPermissionAt(fixture, chatId, second, secondCommand);
       expect(first.permissionOccurrenceId).toMatch(PERMISSION_OCCURRENCE_UUID);
       expect(second.permissionOccurrenceId).toMatch(PERMISSION_OCCURRENCE_UUID);
       expect(first.permissionOccurrenceId).not.toBe(String(nativeRequestId));
@@ -297,6 +293,10 @@ describe('Codex producer routing', () => {
       const replacementCursor = fixture.client.markEvents();
       const replacement = await fixture.client.runChat(runRequest(codex, chatId, replacementPrompt));
       await waitForAssistant(fixture, chatId, `codex-live2-${replacementPrompt}`);
+      const before = await fixture.client.getMessages(chatId);
+      const feedBefore = (await fixture.client.getChatSnapshot(chatId, 0)).transientFeed;
+      await waitForPublishedOrdinal(fixture, before, before.pageNewestOrdinal, replacementCursor);
+      const appendCursor = fixture.client.markEvents();
 
       const staleContent = `stale-content-${randomUUID()}`;
       const currentContent = `current-content-${randomUUID()}`;
@@ -322,8 +322,7 @@ describe('Codex producer routing', () => {
           fixture,
           join(controlDirectory, `${acknowledgementControl}.response.json`),
           chatId,
-          acknowledgementCommand,
-          replacementCursor,
+          appendCursor,
         )).toEqual({
           kind: 'denied',
           response: { result: { decision: 'decline' }, error: null },
@@ -334,14 +333,8 @@ describe('Codex producer routing', () => {
           content: currentContent,
         }));
         await waitForPath(join(controlDirectory, `${currentControl}.sent`));
-        await waitForAssistant(fixture, chatId, currentContent);
-
-        const snapshot = await fixture.client.getChatSnapshot(chatId, 100);
-        expect(JSON.stringify(snapshot.transientFeed.rows)).not.toContain(staleContent);
-        expect(JSON.stringify((await fixture.client.getMessages(chatId)).messages))
-          .not.toContain(staleContent);
-        expect(JSON.stringify(fixture.client.eventsSince(replacementCursor)))
-          .not.toContain(staleContent);
+        await expectOneAssistantAppend(fixture, before, appendCursor, currentContent);
+        expect((await fixture.client.getChatSnapshot(chatId, 0)).transientFeed).toEqual(feedBefore);
       } finally {
         await writeFile(turnReleasePath, 'release');
         await fixture.client.waitForTurnTerminal(chatId, replacement.turnId, {
@@ -385,8 +378,8 @@ describe('Codex producer routing', () => {
       await fixture.client.waitForProcessing(staleChatId, false, { afterIndex: stopCursor });
       const staleViewId = (await fixture.client.getMessages(staleChatId)).transcriptViewId;
       await reloadFromNativeHistory(fixture, staleChatId);
-      expect((await fixture.client.getMessages(staleChatId)).transcriptViewId)
-        .not.toBe(staleViewId);
+      const staleBefore = await fixture.client.getMessages(staleChatId);
+      expect(staleBefore.transcriptViewId).not.toBe(staleViewId);
 
       const liveChatId = fixture.newChatId();
       const livePrompt = `live-chat-${randomUUID()}`;
@@ -397,6 +390,9 @@ describe('Codex producer routing', () => {
       await waitForAssistant(fixture, liveChatId, `codex-live2-${livePrompt}`);
       const liveThreadId = await agentSessionId(fixture, liveChatId);
       expect(liveThreadId).not.toBe(staleThreadId);
+      const liveBefore = await fixture.client.getMessages(liveChatId);
+      await waitForPublishedOrdinal(fixture, liveBefore, liveBefore.pageNewestOrdinal, liveCursor);
+      const appendCursor = fixture.client.markEvents();
 
       const dropLogCursor = fixture.executionLogs.length;
       const staleContent = `cross-chat-stale-${randomUUID()}`;
@@ -422,8 +418,7 @@ describe('Codex producer routing', () => {
         fixture,
         join(controlDirectory, `${barrierControl}.response.json`),
         staleChatId,
-        barrierCommand,
-        liveCursor,
+        appendCursor,
       )).toEqual({
         kind: 'denied',
         response: {
@@ -443,14 +438,9 @@ describe('Codex producer routing', () => {
         content: liveContent,
       }));
       await waitForPath(join(controlDirectory, `${liveControl}.sent`));
-      await waitForAssistant(fixture, liveChatId, liveContent);
-
-      expect(JSON.stringify((await fixture.client.getMessages(staleChatId)).messages))
-        .not.toContain(staleContent);
-      expect(JSON.stringify((await fixture.client.getMessages(liveChatId)).messages))
-        .not.toContain(staleContent);
-      expect(assistantContents((await fixture.client.getMessages(liveChatId)).messages)
-        .filter((content) => content === liveContent)).toHaveLength(1);
+      await expectOneAssistantAppend(fixture, liveBefore, appendCursor, liveContent);
+      expect(await fixture.client.getMessages(staleChatId)).toEqual(staleBefore);
+      expect(liveRows(fixture, staleChatId, appendCursor)).toEqual([]);
 
       const dropLogLines = fixture.executionLogs.slice(dropLogCursor);
       const dropLogs = dropLogLines.join('\n');
@@ -549,11 +539,68 @@ async function waitForAssistant(
   throw new Error(`Timed out waiting for ${content}. Observed: ${JSON.stringify(observed)}`);
 }
 
+async function expectPermissionAt(
+  fixture: IntegrationFixture,
+  chatId: string,
+  permission: TransientFeedRow,
+  command: string,
+): Promise<void> {
+  const page = await fixture.client.getMessages(chatId);
+  expect(page.chatId).toBe(chatId);
+  expect(page.transcriptViewId).toBe(permission.transcript.transcriptViewId);
+  expect(page.messages.find(row => row.ordinal === permission.transcript.afterOrdinal))
+    .toMatchObject({ message: {
+      type: 'permission-request', permissionOccurrenceId: permission.permissionOccurrenceId,
+      requestedTool: { type: 'bash-tool-use', command },
+    } });
+}
+
+function liveRows(fixture: IntegrationFixture, chatId: string, cursor: number) {
+  return fixture.client.eventsSince(cursor).flatMap(event =>
+    event.type === 'chat-messages' && event.chatId === chatId
+      ? event.messages.map(row => ({ chatId, transcriptViewId: event.transcriptViewId, ...row }))
+      : [],
+  );
+}
+
+async function waitForPublishedOrdinal(
+  fixture: IntegrationFixture,
+  { chatId, transcriptViewId }: { chatId: string; transcriptViewId: string },
+  ordinal: number,
+  cursor: number,
+): Promise<void> {
+  await fixture.client.waitForEvent(
+    (event): event is Extract<ServerWsMessage, { type: 'chat-messages' }> =>
+      event.type === 'chat-messages' && event.chatId === chatId && event.transcriptViewId === transcriptViewId
+      && event.messages.some(row => row.ordinal === ordinal),
+    `${chatId}/${transcriptViewId}/${ordinal}`,
+    { afterIndex: cursor },
+  );
+}
+
+async function expectOneAssistantAppend(
+  fixture: IntegrationFixture,
+  before: Awaited<ReturnType<IntegrationFixture['client']['getMessages']>>,
+  cursor: number,
+  content: string,
+): Promise<void> {
+  const { chatId, transcriptViewId, lastOrdinal } = before;
+  const ordinal = lastOrdinal + 1;
+  await waitForPublishedOrdinal(fixture, before, ordinal, cursor);
+  const page = await fixture.client.getMessages(chatId);
+  expect({ chatId: page.chatId, transcriptViewId: page.transcriptViewId, lastOrdinal: page.lastOrdinal })
+    .toEqual({ chatId, transcriptViewId, lastOrdinal: ordinal });
+  expect(page.messages.slice(0, -1)).toEqual(before.messages);
+  const last = page.messages.at(-1);
+  if (!last) throw new Error('The assistant append is missing from the served page.');
+  expect(last).toMatchObject({ ordinal, message: { type: 'assistant-message', content } });
+  expect(liveRows(fixture, chatId, cursor)).toEqual([{ chatId, transcriptViewId, ...last }]);
+}
+
 async function waitForApprovalOutcome(
   fixture: IntegrationFixture,
   responsePath: string,
   chatId: string,
-  command: string,
   eventCursor: number,
 ): Promise<
   | { kind: 'denied'; response: unknown }
@@ -573,12 +620,11 @@ async function waitForApprovalOutcome(
       candidate.type === 'chat-transient-feed-mutation'
       && candidate.chatId === chatId
       && candidate.mutation.kind === 'upsert'
-      && JSON.stringify(candidate.mutation.row.message).includes(command)
     ));
     if (event) return { kind: 'misrouted', event };
     await Bun.sleep(10);
   }
-  throw new Error(`Codex did not deny or publish the controlled approval: ${command}`);
+  throw new Error(`Codex did not deny or publish a permission for ${chatId}: ${responsePath}`);
 }
 
 async function waitForPath(path: string): Promise<void> {

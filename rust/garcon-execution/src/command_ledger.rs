@@ -778,7 +778,6 @@ impl CommandLedger {
                 (turn_id, record.interruption_reason().copied())
             };
             self.mark_public_terminal(chat_id, &turn_id, reason).await?;
-            tokio::task::yield_now().await;
         }
     }
 
@@ -797,7 +796,6 @@ impl CommandLedger {
             if let Some(turn_id) = turn_id {
                 self.mark_public_terminal(chat_id, &turn_id, Some(InterruptionReason::ChatDeleted))
                     .await?;
-                tokio::task::yield_now().await;
             }
         }
     }
@@ -1058,7 +1056,7 @@ impl LedgerState {
     }
 
     fn next_record(&self, cursor: &mut u64) -> Option<LiveRecord> {
-        // Map iteration sees new insertions after an await, but skips removed records.
+        // Publication can trim records, so resume by insertion ordinal rather than index.
         let i = self
             .records
             .as_slice()

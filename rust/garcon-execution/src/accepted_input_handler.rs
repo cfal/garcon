@@ -963,8 +963,6 @@ impl AcceptedInputHandler {
             let duplicate =
                 self.coordinator
                     .has_matching_input(chat, &input.content, &admission)?;
-            // The original explicitly resolves the matching check through a promise.
-            tokio::task::yield_now().await;
             self.coordinator.checkpoint(&reservation)?;
             if duplicate {
                 input
@@ -989,8 +987,6 @@ impl AcceptedInputHandler {
                 )
                 .await?;
             } else {
-                // The original awaits Promise.resolve even when preparation is absent.
-                tokio::task::yield_now().await;
                 self.coordinator.checkpoint(&reservation)?;
             }
             let prepared = (self.performance_now)();

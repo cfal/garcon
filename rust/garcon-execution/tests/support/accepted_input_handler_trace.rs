@@ -38,12 +38,14 @@ struct HandlerFake {
     tasks: RefCell<Vec<LocalExecutionFuture<'static>>>,
     owner: ExecutionOwnership,
     now: Cell<f64>,
+    on_effect: Box<dyn Fn(&str)>,
 }
 
 impl HandlerFake {
     fn record(&self, label: &str, mut fields: Vec<Value>) -> ExecutionOperationResult<()> {
         fields.insert(0, json!(label));
         self.effects.borrow_mut().push(Value::Array(fields));
+        (self.on_effect)(label);
         if let Some(error) = self.spec["fail"].get(label) {
             return Err(decode_error(error));
         }
@@ -537,12 +539,17 @@ fn dispatch(fake: &Rc<HandlerFake>) -> DirectDispatch {
 }
 
 pub async fn trace(spec: &Value) -> Value {
+    trace_with_effects(spec, |_| {}).await
+}
+
+async fn trace_with_effects(spec: &Value, on_effect: impl Fn(&str) + 'static) -> Value {
     let fake = Rc::new(HandlerFake {
         spec: spec.clone(),
         effects: RefCell::default(),
         tasks: RefCell::default(),
         owner: ExecutionOwnership::new(|| "reservation".into()),
         now: Cell::new(spec["start"].as_f64().unwrap_or(19_000.0)),
+        on_effect: Box::new(on_effect),
     });
     let clock = fake.clone();
     let sequence = Cell::new(0);
@@ -693,6 +700,62 @@ fn effect_names(trace: &Value) -> Vec<&str> {
         .iter()
         .map(|effect| effect[0].as_str().unwrap())
         .collect()
+}
+
+async fn assert_admission_precedes_later_io(trigger: &'static str, next: &'static str) {
+    use std::{io::Write, pin::pin};
+    use tokio::{io::AsyncReadExt, net::TcpListener, sync::oneshot, task::LocalSet};
+
+    LocalSet::new()
+        .run_until(async move {
+            let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+            let peer = std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let order = Rc::new(RefCell::new(Vec::new()));
+            let (armed, waiting) = oneshot::channel();
+            let reader = tokio::task::spawn_local({
+                let order = order.clone();
+                async move {
+                    let mut byte = [0];
+                    let mut read = pin!(socket.read_exact(&mut byte));
+                    assert!(futures::poll!(&mut read).is_pending());
+                    armed.send(()).unwrap();
+                    read.await.unwrap();
+                    order.borrow_mut().push("later I/O");
+                }
+            });
+            waiting.await.unwrap();
+
+            let admission = tokio::task::spawn_local({
+                let order = order.clone();
+                let mut_peer = RefCell::new(peer);
+                async move {
+                    let result = trace_with_effects(&json!({"mode":"schedule"}), move |effect| {
+                        if effect == trigger {
+                            mut_peer.borrow_mut().write_all(b"x").unwrap();
+                        } else if effect == next {
+                            order.borrow_mut().push(next);
+                        }
+                    })
+                    .await;
+                    assert_eq!(result["result"], "scheduled");
+                }
+            });
+            admission.await.unwrap();
+            reader.await.unwrap();
+            assert_eq!(*order.borrow(), [next, "later I/O"]);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn matching_input_check_continues_to_control_read_before_later_io() {
+    assert_admission_precedes_later_io("match", "read").await;
+}
+
+#[tokio::test]
+async fn absent_preparation_continues_to_project_admission_before_later_io() {
+    assert_admission_precedes_later_io("read", "project").await;
 }
 
 #[tokio::test]

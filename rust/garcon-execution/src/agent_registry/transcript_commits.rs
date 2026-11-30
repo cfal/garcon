@@ -42,9 +42,9 @@ impl AgentRegistry {
         self.transcript_listeners.subscribe_unique(listener)
     }
 
-    /// The Stop outcome is published first; its final phase follows the
-    /// interrupted turn's lifecycle enqueue, not the browser fanout itself.
-    pub async fn wait_for_interrupted_terminal_enqueue(
+    /// Processing invalidations that follow a failed or interrupted turn wait
+    /// for its lifecycle enqueue, not the browser fanout itself.
+    pub async fn wait_for_terminal_enqueue(
         self: &Rc<Self>,
         ledger: &TranscriptLedgerService,
         chat_id: &str,
@@ -99,7 +99,7 @@ impl AgentRegistry {
                 if matches!(
                     row.data,
                     LedgerRowData::RunEnded {
-                        outcome: RunOutcome::Interrupted,
+                        outcome: RunOutcome::Interrupted | RunOutcome::Failed,
                         ..
                     }
                 ) {

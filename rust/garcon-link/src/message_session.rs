@@ -841,6 +841,162 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn terminal_offers_admit_a_frame_that_reaches_the_half_queue_limit_exactly() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let observed = Rc::new(Observations::default());
+                let peer = observed.session((Some(8), Some(100), Some(100)));
+                let socket = Rc::new(TestSocket::default());
+                let _connection = peer.attach(socket.clone()).unwrap();
+                peer.send("x".repeat(49)).unwrap();
+                socket.writable.set(true);
+                assert!(
+                    peer.try_send("t".into()),
+                    "49 queued bytes and one more fill the half"
+                );
+                socket.writable.set(false);
+                peer.send("x".repeat(50)).unwrap();
+                socket.writable.set(true);
+                assert!(
+                    !peer.try_send("t".into()),
+                    "one byte beyond the half stays for RPC traffic"
+                );
+                assert_eq!(peer.queued_bytes(), 50);
+                assert!(peer.connected());
+                assert!(observed.failed.borrow().is_empty());
+                peer.close(None);
+            })
+            .await;
+    }
+
+    /// Reports a lost connection while `send` still returns `Ok`, as the session socket
+    /// frames do when the encrypted socket rejects the write.
+    struct LosingSocket {
+        connection: RefCell<Option<Rc<MessageSessionAttachment>>>,
+    }
+
+    impl SessionSocket for LosingSocket {
+        fn send(&self, _: String) -> Result<(), SessionError> {
+            self.connection.borrow().as_ref().unwrap().disconnected();
+            Ok(())
+        }
+
+        fn close(&self) {}
+    }
+
+    #[tokio::test]
+    async fn offers_report_failure_when_the_connection_is_lost_during_their_write() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                // A budget-keeping primary session with no socket attached yet.
+                let fresh = |budget: &Rc<MessageQueueBudget>| {
+                    MessageSession::new(MessageSessionOptions {
+                        deliver: Rc::new(|_| Ok(())),
+                        failed: Rc::new(|_| {}),
+                        availability_changed: None,
+                        max_queued_bytes: None,
+                        max_queued_frames: None,
+                        max_frame_bytes: None,
+                        budget: Some(Rc::clone(budget)),
+                        lane: RpcLane::Primary,
+                    })
+                    .unwrap()
+                };
+                for try_send in [false, true] {
+                    let budget = Rc::new(MessageQueueBudget::default());
+                    let peer = fresh(&budget);
+                    let socket = Rc::new(LosingSocket {
+                        connection: RefCell::default(),
+                    });
+                    let connection = peer.attach(socket.clone()).unwrap();
+                    *socket.connection.borrow_mut() = Some(Rc::new(connection));
+                    let offered = if try_send {
+                        peer.try_send("terminal output".to_owned())
+                    } else {
+                        peer.offer("producer".to_owned())
+                    };
+                    assert!(!offered, "try_send: {try_send}");
+                    assert!(!peer.connected(), "try_send: {try_send}");
+                    assert_eq!((peer.queued_frames(), peer.queued_bytes()), (0, 0));
+                    assert_eq!(budget.queued_bytes(), 0);
+                }
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn bulk_controls_stop_exactly_at_their_frame_and_session_limits() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                // A control frame of a chosen serialized size.
+                let control_of = |bytes: usize| {
+                    let empty = BulkConnectionControl::new(BulkControlType::Prepare, String::new());
+                    let overhead = serde_json::to_vec(&empty).unwrap().len();
+                    BulkConnectionControl::new(
+                        BulkControlType::Prepare,
+                        "x".repeat(bytes - overhead),
+                    )
+                };
+
+                // The frame limit itself passes; one byte more is refused before any reservation.
+                let budget = Rc::new(MessageQueueBudget::new(MessageQueueLimits {
+                    bytes: BULK_CONTROL_BYTES * 4,
+                    control_bytes: BULK_CONTROL_BYTES * 2,
+                    ..MessageQueueLimits::default()
+                }));
+                let (primary, socket) = session(&budget, RpcLane::Primary, true);
+                assert!(
+                    primary.offer_bulk_control(&control_of(BULK_CONTROL_BYTES)),
+                    "a frame of exactly the limit passes"
+                );
+                assert!(!primary.offer_bulk_control(&control_of(BULK_CONTROL_BYTES + 1)));
+                assert_eq!(socket.sent.borrow().len(), 1, "only the fitting frame left");
+                assert_eq!(
+                    budget.queued_messages(),
+                    0,
+                    "nothing was reserved for the refusal"
+                );
+                assert!(primary.connected());
+
+                // Queued bytes and the control may fill the session exactly.
+                for (queued, frames, control_bytes, accepted) in
+                    [(40, 1, 60, true), (40, 1, 61, false), (20, 2, 40, false)]
+                {
+                    let budget = Rc::new(MessageQueueBudget::default());
+                    let peer = MessageSession::new(MessageSessionOptions {
+                        deliver: Rc::new(|_| Ok(())),
+                        failed: Rc::new(|_| {}),
+                        availability_changed: None,
+                        max_queued_bytes: Some(100),
+                        max_queued_frames: Some(2),
+                        max_frame_bytes: None,
+                        budget: Some(Rc::clone(&budget)),
+                        lane: RpcLane::Primary,
+                    })
+                    .unwrap();
+                    let _connection = peer.attach(Rc::new(TestSocket::default())).unwrap();
+                    for _ in 0..frames {
+                        peer.send("x".repeat(queued / frames)).unwrap();
+                    }
+                    assert_eq!(peer.queued_bytes(), queued);
+                    assert_eq!(
+                        peer.offer_bulk_control(&control_of(control_bytes)),
+                        accepted,
+                        "{queued} queued bytes, {frames} frames, {control_bytes} control bytes"
+                    );
+                    assert_eq!(budget.queued_messages(), frames + usize::from(accepted));
+                    assert_eq!(
+                        peer.queued_bytes(),
+                        queued + if accepted { control_bytes } else { 0 }
+                    );
+                    assert!(peer.connected());
+                    peer.close(None);
+                }
+            })
+            .await;
+    }
+
+    #[tokio::test]
     async fn disconnect_clears_the_queue_once_and_never_accepts_a_replacement_socket() {
         tokio::task::LocalSet::new()
             .run_until(async {

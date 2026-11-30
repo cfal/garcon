@@ -2,14 +2,14 @@
 
 Build: `native`
 
-Passed: 13324/13324 cases
-Matched natively: 13324/13324 cases
-Matched via fallback: 0/13324 cases
-Unported: 0/13324 cases
-Blocked by an unported step: 0/13324 cases
-After an unported write: 0/13324 cases
-Mismatching: 0/13324 cases
-Disk snapshots matched: 121/121 scenarios
+Passed: 13365/13365 cases
+Matched natively: 13365/13365 cases
+Matched via fallback: 0/13365 cases
+Unported: 0/13365 cases
+Blocked by an unported step: 0/13365 cases
+After an unported write: 0/13365 cases
+Mismatching: 0/13365 cases
+Disk snapshots matched: 125/125 scenarios
 
 ## Scenarios
 
@@ -19,6 +19,7 @@ Disk snapshots matched: 121/121 scenarios
 | agent-start-cli-exits-amp-factory | 5/5 | 5/5 | 0 | 0 | 0 | 0 |
 | agent-start-cli-exits-antigravity-cursor | 5/5 | 5/5 | 0 | 0 | 0 | 0 |
 | agent-start-cli-exits-codex-opencode | 5/5 | 5/5 | 0 | 0 | 0 | 0 |
+| agent-start-cli-exits-pi | 3/3 | 3/3 | 0 | 0 | 0 | 0 |
 | agent-start-missing-cli-amp-factory | 5/5 | 5/5 | 0 | 0 | 0 | 0 |
 | agent-start-missing-cli-antigravity-cursor | 5/5 | 5/5 | 0 | 0 | 0 | 0 |
 | agent-start-missing-cli-codex-opencode-pi | 7/7 | 7/7 | 0 | 0 | 0 | 0 |
@@ -116,6 +117,9 @@ Disk snapshots matched: 121/121 scenarios
 | shared-representations | 12/12 | 12/12 | 0 | 0 | 0 | 0 |
 | shares-export | 33/33 | 33/33 | 0 | 0 | 0 | 0 |
 | shell-command-surrogate | 4/4 | 4/4 | 0 | 0 | 0 | 0 |
+| shell-queue-surrogates | 18/18 | 18/18 | 0 | 0 | 0 | 0 |
+| shell-reload-frozen-prefix | 15/15 | 15/15 | 0 | 0 | 0 | 0 |
+| shell-scheduled-surrogates | 5/5 | 5/5 | 0 | 0 | 0 | 0 |
 | snippets-count-limit | 50/50 | 50/50 | 0 | 0 | 0 | 0 |
 | snippets-seeded | 216/216 | 216/216 | 0 | 0 | 0 | 0 |
 | snippets-size-limits | 31/31 | 31/31 | 0 | 0 | 0 | 0 |

@@ -1,0 +1,11 @@
+{
+  "module": "rust/garcon-http/tests/support/json-boundary-oracle.ts",
+  "tests": [],
+  "inputs": "rust/garcon-http/tests/inputs/json-boundary.jsonl",
+  "guards": [],
+  "jsonArguments": [],
+  "bunVersion": "1.4.3",
+  "notCaptured": [],
+  "cases": 2339,
+  "sha256": "761cd4d14aa0e9375102623072c94579ba86cd179d54653d9d0ff1fc908c38e3"
+}

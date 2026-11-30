@@ -52,7 +52,7 @@ export function registerCodexReadlineMarker(marker: string): void {
   if (CODEX_READLINE_MARKER.test(marker)) currentTraceTest()?.readlineMarkers.add(marker);
 }
 
-function traceNormalization(test: TraceTest, value: Json, origin: string, token: string | null, now: Date): Normalization {
+function traceNormalization(test: TraceTest, value: Json, origin: string, token: string | null, now: Date, fixtureDay?: string): Normalization {
   const text = JSON.stringify(value);
   const carried = new Map<string, string>([[origin, '{{origin}}']]);
   if (token) carried.set(token, '{{token}}');
@@ -71,7 +71,9 @@ function traceNormalization(test: TraceTest, value: Json, origin: string, token:
   for (const [marker, label] of text.matchAll(SCRIPTED_MARKER)) carried.set(marker, `${label}_${traceId(test.ids, 'marker', marker)}`);
   for (const [marker, label] of text.matchAll(LEGACY_SCRIPTED_MARKER)) carried.set(marker, `${label}_{{marker}}`);
   const localDay = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((part) => String(part).padStart(2, '0')).join('-');
-  const days = [...new Set([now.toISOString().slice(0, 10), localDay])].map((day) => [day, '{{today}}'] as const);
+  const observedDays = new Set([now.toISOString().slice(0, 10), localDay]);
+  if (fixtureDay) observedDays.add(fixtureDay);
+  const days = [...observedDays].map((day) => [day, '{{today}}'] as const);
   return { carried: [...carried].sort(([left], [right]) => right.length - left.length), days, fixtureAliases: [...test.fixtureAliases.values()] };
 }
 
@@ -98,6 +100,7 @@ function normalizeTerminalBroadcast(test: TraceTest, raw: Json, normalized: Json
 
 export class ClientTrace {
   readonly #requestTests = new Map<string, TraceTest>();
+  readonly #fixtureDate?: Intl.DateTimeFormat;
   #socketTest: TraceTest | undefined;
   #socket = Symbol();
   #afterControllerRestart = false;
@@ -107,7 +110,14 @@ export class ClientTrace {
     private readonly origin: string,
     private readonly token: string | null,
     private readonly redact: (value: Json) => Json,
-  ) {}
+    fixtureTimeZone?: string,
+  ) {
+    if (fixtureTimeZone) {
+      this.#fixtureDate = new Intl.DateTimeFormat('en-CA', {
+        timeZone: fixtureTimeZone, year: 'numeric', month: '2-digit', day: '2-digit',
+      });
+    }
+  }
 
   async http(url: URL, init: RequestInit, headers: Headers, send: (init: RequestInit) => Promise<Response>): Promise<Response> {
     const test = currentTraceTest();
@@ -136,7 +146,8 @@ export class ClientTrace {
         headers: contractHeaders(result.headers),
       };
       test.writes[order] = () => {
-        const extra = traceNormalization(test, { ...payload, requestBody, body, query: [...url.searchParams.values()] }, this.origin, this.token, now);
+        const extra = traceNormalization(test, { ...payload, requestBody, body, query: [...url.searchParams.values()] },
+          this.origin, this.token, now, this.#fixtureDate?.format(now));
         write(this.directory, test, {
           order,
           stream: 'http',
@@ -184,7 +195,7 @@ export class ClientTrace {
     const socket = this.#socketId(test);
     const afterControllerRestart = this.#afterControllerRestart;
     test.writes[order] = () => {
-      const extra = traceNormalization(test, raw, this.origin, this.token, now);
+      const extra = traceNormalization(test, raw, this.origin, this.token, now, this.#fixtureDate?.format(now));
       const value = normalizeValue(raw, extra);
       if (!replyTest && test.suite === OPENCODE_PERMISSIONS_SUITE) aliasOpenCodePermissionIds(value, test.ids);
       if (!replyTest && test.readlineMarkers.size) aliasCodexReadlineEchoes(value, test.readlineMarkers, test.ids);
