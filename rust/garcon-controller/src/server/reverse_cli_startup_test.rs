@@ -104,6 +104,7 @@ async fn reverse_cli_answers_while_the_controller_is_binding_its_listener() {
                 config,
                 async |_| Ok(Rc::new(UnavailableLocalExecutor) as Rc<dyn ExecutionRuntimeApi>),
                 ControllerResources::default(),
+                Rc::new(garcon_base::log::create_logger("server")),
                 async move |config, runtime, logger| {
                     entered.send(()).unwrap();
                     release.await.unwrap();

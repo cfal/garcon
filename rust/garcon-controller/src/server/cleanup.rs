@@ -1,6 +1,6 @@
 use std::{error::Error, future::Future, rc::Rc};
 
-use garcon_base::{log::Logger, subscription::Subscription};
+use garcon_base::{event_loop_stalls::ActivityTracker, log::Logger, subscription::Subscription};
 use garcon_http::{routes::auth::AuthRoutes, ws::ExecutorSockets};
 use garcon_stores::{
     chat_canvas::store::CanvasStore, executors::config_store::ExecutorConfigStore,
@@ -23,6 +23,8 @@ pub(super) struct RunningListener {
 /// Owns each resource as soon as it opens, before the next startup step can fail.
 #[derive(Default)]
 pub(super) struct ControllerResources {
+    pub activities: Rc<ActivityTracker>,
+    pub event_loop_reporting: Option<Subscription>,
     pub auth_routes: Option<Rc<AuthRoutes>>,
     pub providers: Option<ProviderConfiguration>,
     pub executors: Option<Rc<ExecutorConfigStore>>,
@@ -70,6 +72,7 @@ impl ControllerResources {
 
         // Stops the timers before the first await. What they left running is drained
         // once the listener has stopped adding work.
+        drop(self.event_loop_reporting.take());
         let scheduled = self.scheduled.take();
         if let Some(scheduled) = &scheduled {
             scheduled.stop();

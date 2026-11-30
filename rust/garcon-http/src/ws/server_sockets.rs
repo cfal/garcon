@@ -9,6 +9,7 @@ use std::task::Poll;
 use std::time::Duration;
 
 use bytes::Bytes;
+use garcon_base::event_loop_stalls::ActivityTracker;
 use garcon_base::log::{Logger, ScopedLogger, create_logger};
 use garcon_base::subscription::Subscription;
 use garcon_js::{Clock, Number};
@@ -127,6 +128,10 @@ impl BrowserSockets {
         )
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "binds the primary browser socket services"
+    )]
     pub fn new_with_chat_services(
         options: BrowserSocketOptions,
         auth: Rc<AuthService>,
@@ -135,6 +140,7 @@ impl BrowserSockets {
         unported_log: Option<PathBuf>,
         chat: BrowserChatServices,
         terminals: Rc<TerminalController>,
+        activities: Rc<ActivityTracker>,
     ) -> Result<Rc<Self>, Box<dyn Error>> {
         Self::with_handler(
             options,
@@ -142,7 +148,8 @@ impl BrowserSockets {
             Rc::new(
                 PrimaryHandler::new(instance_id, clock.clone(), unported_log)
                     .with_chat_services(chat)
-                    .with_terminal_streams(TerminalStreams::new(terminals, clock)),
+                    .with_terminal_streams(TerminalStreams::new(terminals, clock))
+                    .with_activity_tracker(activities),
             ),
         )
     }

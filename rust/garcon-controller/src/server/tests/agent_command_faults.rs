@@ -6,7 +6,7 @@ mod http_runs;
 mod http_settings;
 mod http_start;
 mod http_steer;
-mod provider;
+pub(super) mod provider;
 mod transcript_publication;
 
 use std::{

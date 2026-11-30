@@ -74,14 +74,15 @@ pub(super) const AGENT: &str = "test";
 pub(super) const MODEL: &str = "synthetic-model";
 const INSTANCE: &str = "command-fixture";
 
-pub(super) struct Local {
+pub(in crate::server::tests) struct Local {
     integrations: Vec<Rc<AgentIntegration>>,
     base: String,
     project_delay: Rc<Cell<std::time::Duration>>,
+    project_inspect: Option<Rc<dyn Fn()>>,
 }
 
 impl Local {
-    pub(super) fn new(base: String, provider: &Rc<Provider>) -> Self {
+    pub(in crate::server::tests) fn new(base: String, provider: &Rc<Provider>) -> Self {
         Self::for_agent(base, provider, AGENT)
     }
 
@@ -90,6 +91,7 @@ impl Local {
             integrations: vec![Self::integration_for(provider, agent)],
             base,
             project_delay: provider.project_delay.clone(),
+            project_inspect: None,
         }
     }
 
@@ -177,6 +179,11 @@ impl Local {
         };
         Rc::new(integration)
     }
+
+    pub(in crate::server::tests) fn with_project_inspect(mut self, inspect: Rc<dyn Fn()>) -> Self {
+        self.project_inspect = Some(inspect);
+        self
+    }
 }
 
 #[async_trait(?Send)]
@@ -226,7 +233,10 @@ impl ExecutionRuntimeApi for Local {
         &self,
         _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<Rc<dyn ExecutionProjectService>> {
-        Ok(Rc::new(Project(self.project_delay.take())))
+        Ok(Rc::new(Project {
+            delay: self.project_delay.take(),
+            before_inspect: self.project_inspect.clone(),
+        }))
     }
 
     async fn discover_api_provider_models(
@@ -269,7 +279,10 @@ impl ExecutionRuntimeApi for Local {
     }
 }
 
-struct Project(std::time::Duration);
+struct Project {
+    delay: std::time::Duration,
+    before_inspect: Option<Rc<dyn Fn()>>,
+}
 
 #[async_trait(?Send)]
 impl ExecutionProjectService for Project {
@@ -286,8 +299,11 @@ impl ExecutionProjectService for Project {
         request: ExecutionProjectInspectRequest,
         _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<ExecutionProjectInspectResponse> {
-        if !self.0.is_zero() {
-            tokio::time::sleep(self.0).await;
+        if !self.delay.is_zero() {
+            tokio::time::sleep(self.delay).await;
+        }
+        if let Some(before_inspect) = &self.before_inspect {
+            before_inspect();
         }
         Ok(ExecutionProjectInspectResponse {
             resolution: ProjectResolution::Available {
@@ -307,7 +323,7 @@ impl ExecutionProjectService for Project {
 }
 
 #[derive(Default)]
-pub(super) struct Provider {
+pub(in crate::server::tests) struct Provider {
     pub(super) endpoint_fixture: Cell<bool>,
     pub(super) validated_endpoints: RefCell<Vec<AgentEndpointSelection>>,
     agent_id: OnceCell<String>,

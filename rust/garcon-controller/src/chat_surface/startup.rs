@@ -107,6 +107,7 @@ pub(crate) struct ChatSurfaceOptions<'a> {
     pub(crate) max_sessions: f64,
     pub(crate) providers: &'a ProviderConfiguration,
     pub(crate) logger: Rc<dyn Logger>,
+    pub(crate) activities: Rc<ActivityTracker>,
     pub(crate) clock: Rc<dyn Clock>,
     pub(crate) bind_browser: Box<BindBrowser>,
 }
@@ -132,7 +133,6 @@ pub(crate) struct StartedChatSurface {
     pub(crate) boards: Rc<ChatBoardService>,
     pub(crate) execution: ExecutionHandles,
     pub(crate) parents: Rc<ChatParentMutationService>,
-    pub(crate) activities: Rc<ActivityTracker>,
     pub(crate) preamble_selection: Rc<ChatPreambleSelectionService>,
     chats: Rc<ChatRegistry>,
     pub(crate) ownership: Rc<AgentOwnershipJournal>,
@@ -173,6 +173,7 @@ pub(crate) async fn start_chat_surface(
         max_sessions,
         providers,
         logger,
+        activities,
         clock,
         bind_browser,
     } = options;
@@ -245,6 +246,7 @@ pub(crate) async fn start_chat_surface(
             instance_id: instance_id.clone(),
             clock: clock.clone(),
             logger: logger.clone(),
+            activities: activities.clone(),
             events: events.clone(),
             command_sink: agent_commands.sink(),
         },
@@ -342,7 +344,6 @@ pub(crate) async fn start_chat_surface(
     }
     .compose();
     let terminals = TerminalController::new(execution.manager.clone());
-    let activities = Rc::new(ActivityTracker::new(performance_now_ms));
     let bound = async {
         let surface = surface?;
         let routes = compose_routes([
@@ -588,7 +589,6 @@ pub(crate) async fn start_chat_surface(
         boards,
         execution,
         parents,
-        activities,
         preamble_selection,
         chats,
         ownership: opened.ownership,
@@ -622,6 +622,7 @@ struct OpenChatStores<'a> {
     instance_id: String,
     clock: Rc<dyn Clock>,
     logger: Rc<dyn Logger>,
+    activities: Rc<ActivityTracker>,
     events: Rc<ChatSurfaceEvents>,
     command_sink: Rc<GarconCommandSink>,
 }
@@ -637,6 +638,7 @@ async fn open_chat_stores(
         instance_id,
         clock,
         logger,
+        activities,
         events,
         command_sink,
     } = options;
@@ -671,6 +673,7 @@ async fn open_chat_stores(
             })),
             ..Default::default()
         },
+        activities,
     )
     .await?;
     let ownership = match AgentOwnershipJournal::open(
