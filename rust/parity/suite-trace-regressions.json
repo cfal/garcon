@@ -36,6 +36,13 @@
         "path": "$.receiveOrder[\"1\"][162]",
         "expected": "4 items",
         "actual": "3 items: [\"{{chatId2}}\",\"chat-processing-updated\",null]"
+      },
+      {
+        "suite": "integration-tests/tests/server/garcon-child-results.test.ts",
+        "test": "delegated snapshot turns and results > reports user-stop for the exact delegated child turn",
+        "path": "$.receiveOrder[\"1\"][32]",
+        "expected": "3 items",
+        "actual": "4 items: [\"{{chatId2}}\",\"chat-messages\",3,3]"
       }
     ],
     "controller-dials": [
@@ -66,6 +73,20 @@
         "path": "$.broadcastOrder[\"1\"][\"{{chatId2}}\"][6].type",
         "expected": "\"chat-messages\"",
         "actual": "\"chat-processing-updated\""
+      },
+      {
+        "suite": "integration-tests/tests/server/garcon-child-results.test.ts",
+        "test": "delegated snapshot turns and results > reports chat-deleted for the exact delegated child turn",
+        "path": "$.receiveOrder[\"1\"][17]",
+        "expected": "2 items",
+        "actual": "4 items: [\"{{chatId1}}\",\"chat-messages\",3,3]"
+      },
+      {
+        "suite": "integration-tests/tests/server/garcon-child-results.test.ts",
+        "test": "delegated snapshot turns and results > restart preserves the child but loses its pending callback without replaying either turn",
+        "path": "$.receiveOrder[\"1\"][17]",
+        "expected": "2 items",
+        "actual": "4 items: [\"{{chatId1}}\",\"chat-messages\",3,3]"
       }
     ],
     "worker-dials": [
@@ -100,6 +121,13 @@
       {
         "suite": "integration-tests/tests/server/delegated-start-progress.test.ts",
         "test": "delegated startup progress > preserves committed preparation rows across a crash without replaying startup",
+        "path": "$.broadcasts[\"[null,\\\"executors-changed\\\"]\"]",
+        "expected": "(absent)",
+        "actual": "{\"2\":[{\"executors\":[{\"id\":\"local\",\"label\":\"Local\",\"kind\":\"local\",\"enabled\":true,\"direction\":null,\"allowControllerCli\"..."
+      },
+      {
+        "suite": "integration-tests/tests/server/garcon-child-results.test.ts",
+        "test": "delegated snapshot turns and results > restart preserves the child but loses its pending callback without replaying either turn",
         "path": "$.broadcasts[\"[null,\\\"executors-changed\\\"]\"]",
         "expected": "(absent)",
         "actual": "{\"2\":[{\"executors\":[{\"id\":\"local\",\"label\":\"Local\",\"kind\":\"local\",\"enabled\":true,\"direction\":null,\"allowControllerCli\"..."
