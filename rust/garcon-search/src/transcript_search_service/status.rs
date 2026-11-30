@@ -3,7 +3,11 @@ use std::{
     time::Duration,
 };
 
-use garcon_base::{listener_set::ListenerSet, subscription::Subscription};
+use garcon_base::{
+    event_loop::{microtask_hop, spawn_started},
+    listener_set::ListenerSet,
+    subscription::Subscription,
+};
 use garcon_contract::chat_search::{
     TranscriptSearchChatCounts, TranscriptSearchPhase, TranscriptSearchResync,
     TranscriptSearchStatusV1,
@@ -236,7 +240,7 @@ impl TranscriptSearchService {
         if refresh {
             let service = self.clone();
             let life = self.lifecycle_token();
-            tokio::task::spawn_local(async move {
+            spawn_started(async move {
                 service.refresh_status(&life).await;
             });
         } else {
@@ -267,7 +271,11 @@ impl TranscriptSearchService {
                         if !self.closed.get() { self.note_status(); }
                         return;
                     }
-                    reply = self.request_indexer(IndexerRequest::StatusSnapshot) => reply,
+                    reply = async {
+                        let reply = self.request_indexer(IndexerRequest::StatusSnapshot).await;
+                        microtask_hop().await;
+                        reply
+                    } => reply,
                 };
                 let Ok(IndexerEvent::Status { counts }) = event else {
                     self.status.borrow_mut().active = false;
