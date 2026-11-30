@@ -83,6 +83,19 @@ mod tests {
     use tokio::{sync::Notify, task::LocalSet, time};
 
     #[tokio::test]
+    async fn defers_first_worker_until_the_caller_continues() {
+        let caller_continued = Cell::new(false);
+        let work = map_with_concurrency_result(&[1], 1.0, |&value, _| {
+            assert!(caller_continued.get(), "worker started in the first poll");
+            std::future::ready(Ok::<_, ()>(value))
+        });
+        let mut work = std::pin::pin!(work);
+        assert!(futures::poll!(&mut work).is_pending());
+        caller_continued.set(true);
+        assert_eq!(work.await.unwrap(), [1]);
+    }
+
+    #[tokio::test]
     async fn observes_a_rejection_alongside_a_simultaneous_success_in_both_variants() {
         let failure = Rc::new("Synthetic failure");
         let work = |&item: &i32| {
