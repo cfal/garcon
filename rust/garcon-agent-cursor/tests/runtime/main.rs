@@ -514,7 +514,7 @@ async fn rejects_permissions_in_noninteractive_cursor_single_query_mode_without_
             thinking_mode: ThinkingMode::None,
             timeout_ms: None,
             endpoint: None,
-            signal: CancellationToken::new(),
+            signal: Default::default(),
             settings: AgentSettingsEnvelope {
                 owner_id: "cursor".into(),
                 schema_version: 1,
@@ -582,7 +582,7 @@ async fn rejects_explicit_generic_one_shot_effort_before_opening_acp_transport()
                 thinking_mode: ThinkingMode::Max,
                 timeout_ms: None,
                 endpoint: None,
-                signal: CancellationToken::new(),
+                signal: Default::default(),
                 settings: AgentSettingsEnvelope {
                     owner_id: "cursor".into(),
                     schema_version: 1,

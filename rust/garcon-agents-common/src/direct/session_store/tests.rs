@@ -123,6 +123,10 @@ impl Fixture {
     async fn create(&self) -> DirectSessionSnapshot {
         self.store.create(user("run-1", "first")).await.unwrap()
     }
+
+    pub(in crate::direct) fn path_for(&self, session: &str) -> std::path::PathBuf {
+        Path::new(&self.file).with_file_name(format!("{session}.jsonl"))
+    }
 }
 
 #[tokio::test]
@@ -153,7 +157,7 @@ async fn creates_a_mode_0600_session_durably_before_publishing_its_path() {
         #[cfg(unix)]
         assert_eq!(fs::metadata(&fixture.file).await.unwrap().permissions().mode() & 0o777, 0o600);
         let (path, bytes) = seen.take().expect("directory was synced before creation returned");
-        assert_eq!(fixture.file, path);
+        assert_eq!(fixture.path_for(ID), Path::new(&path));
         assert_eq!(snapshot.path, path);
         assert_eq!(fs::read(path).await.unwrap(), bytes);
         assert_eq!(serde_json::to_value(&snapshot.header).unwrap(), serde_json::json!({

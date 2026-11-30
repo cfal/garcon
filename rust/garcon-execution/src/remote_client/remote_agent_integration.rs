@@ -649,7 +649,7 @@ impl AgentSingleQuery for RemoteFacetClient {
             return Err(not_dispatched("Single-query timeout is invalid").into());
         }
         let options = Some(ExecutorCallOptions {
-            signal: Some(request.signal.clone()),
+            signal: Some(request.signal.token().clone()),
             timeout_ms: Some(timeout + SINGLE_QUERY_RPC_GRACE_MS),
             dispatch_deadline: None,
         });

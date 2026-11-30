@@ -51,8 +51,8 @@ pub async fn run_single_query(
         )
         .into());
     }
-    let timeout = raw
-        .values
+    let values = &raw.values;
+    let timeout = values
         .get("timeoutMs")
         .map(garcon_js::json::Opaque::as_value);
     with_single_query_control(
@@ -60,8 +60,8 @@ pub async fn run_single_query(
             signal: Some(raw.signal),
             timeout_ms: timeout,
         },
-        |signal| async {
-            let string = |name| raw.values.get(name).and_then(|value| value.as_str());
+        |signal| async move {
+            let string = |name| values.get(name).and_then(|value| value.as_str());
             let cwd = ["cwd", "projectPath"]
                 .into_iter()
                 .filter_map(string)
@@ -71,8 +71,7 @@ pub async fn run_single_query(
                     || std::env::current_dir().map(|path| path.to_string_lossy().into_owned()),
                     Ok,
                 )?;
-            let overrides = raw
-                .values
+            let overrides = values
                 .get("envOverrides")
                 .and_then(|value| value.as_object())
                 .into_iter()
@@ -96,7 +95,7 @@ pub async fn run_single_query(
                 ))?,
                 authenticate_method_id: Some(CURSOR_AUTH_METHOD.into()),
                 prompt,
-                signal,
+                signal: signal.token().clone(),
                 request_timeout_ms: timeout_ms,
                 create_transport,
                 configure: Some(Rc::new(move |client, created| {

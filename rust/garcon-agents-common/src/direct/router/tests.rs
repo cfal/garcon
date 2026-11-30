@@ -38,7 +38,7 @@ async fn rejects_a_different_endpoint_protocol_before_creating_a_runtime() {
                 model: "model".into(),
                 thinking_mode: ThinkingMode::None,
                 timeout_ms: None,
-                signal: CancellationToken::new(),
+                signal: Default::default(),
             },
         )
         .await

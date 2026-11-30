@@ -383,7 +383,7 @@ printf ' synthetic answer \n'
             timeout_ms: Some(Number(5_000.0)),
             settings: integration.settings.defaults().unwrap(),
             endpoint: None,
-            signal: CancellationToken::new(),
+            signal: Default::default(),
         }).await.unwrap();
             assert_eq!(answer, " synthetic answer \n");
         let cwd = fs::read_to_string(root.path().join("query-cwd")).await.unwrap();

@@ -739,7 +739,7 @@ async fn handle_integration(
         "singleQuery.run" => {
             let facet = capability(&integration.single_query)?;
             let mut request: AgentSingleQueryRequest = integration_request(request)?;
-            request.signal = signal;
+            request.signal = garcon_base::abort_signal::AbortSignal::from_token(signal);
             reply(facet.run(request).await)
         }
         "nativeActivity.lastActivity" => reply(

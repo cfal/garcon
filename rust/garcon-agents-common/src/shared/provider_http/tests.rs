@@ -286,7 +286,7 @@ async fn query(kind: &str, base_url: String) -> ExecutorResult<String> {
         model: String::new(),
         thinking_mode: ThinkingMode::Low,
         timeout_ms: Some(3000.0),
-        signal: CancellationToken::new(),
+        signal: Default::default(),
     };
     let prompt = "hello".into();
     match kind {
