@@ -471,7 +471,7 @@ test('matches stable values and wildcards but reports order and shape difference
   expect(unstableBroadcasts).toHaveLength(1);
   expect(unstableBroadcasts[0]?.difference).toMatchObject({ path: '$.broadcasts.group[0]', kind: 'order' });
   const candidate = reports('def456', ['second', 'first']);
-  expect(compareTraces(golden, candidate)).toEqual({ total: 2, problems: [], receiveOrder: [], freeFrameCounts: [], excludedBroadcasts: 1, excludedTests: 0, excludedPaths: 0, unstableOriginal: [] });
+  expect(compareTraces(golden, candidate)).toEqual({ total: 2, problems: [], receiveOrder: [], freeFrameCounts: [], republications: [], excludedBroadcasts: 1, excludedTests: 0, excludedPaths: 0, unstableOriginal: [] });
   const bad: Traces = new Map([['scenario.test.ts', {
     'variable payload': { http: [], replies: [] },
     'ordered broadcasts': { broadcasts: { group: ['second'], unexpected: ['new'] } },
@@ -504,7 +504,7 @@ test('uses later recordings to detect rare groups and applies only declared excl
   expect(problems).toEqual([]);
   expect(unstableBroadcasts[0]?.difference.kind).toBe('extra');
   expect(compareTraces(golden, run(200, { [rareGroup]: ['different'], [declaredGroup]: ['different'] }), [], excluded))
-    .toEqual({ total: 1, problems: [], receiveOrder: [], freeFrameCounts: [], excludedTests: 1, excludedBroadcasts: 2, excludedPaths: 0, unstableOriginal: [] });
+    .toEqual({ total: 1, problems: [], receiveOrder: [], freeFrameCounts: [], republications: [], excludedTests: 1, excludedBroadcasts: 2, excludedPaths: 0, unstableOriginal: [] });
   expect(compareTraces(golden, run(201, {}), [], excluded).problems[0]?.difference.path).toBe('$.http[0].status');
 });
 

@@ -528,17 +528,13 @@ function alignFreePayloads(expected: Json | undefined, actual: Json | undefined,
         const parts = entry.parts.slice(4);
         return { ...entry, parts, path: parts.reduce<string>(childPath, '$') };
       }));
-      const matches = (index: number, peer: Json) => !compareWithKnown(original[index], peer, perFrame[index]!);
-      const aligned = original.map((_, index) => candidate.findIndex(peer => matches(index, peer)));
-      const originalSeen = aligned.map(index => index >= 0);
-      const candidateSeen = candidate.map(frame => original.some((_, index) => matches(index, frame)));
-      // A shared settings prefix can end with either capture. Its unmatched suffix is still reported.
-      const countOnlySuffix = !scoped.length && encoded[1] === 'settings-changed' && (original.length > candidate.length
-        ? candidateSeen.every(Boolean) && originalSeen.slice(0, candidate.length).every(Boolean)
-        : candidate.length > original.length && originalSeen.every(Boolean) && candidateSeen.slice(0, original.length).every(Boolean));
-      if (countOnlySuffix || originalSeen.every(Boolean) && candidateSeen.every(Boolean)) {
-        beforeSockets[socket] = original.filter((_, index) => aligned[index]! >= 0);
-        sockets[socket] = aligned.flatMap(index => index < 0 ? [] : [candidate[index]!]);
+      const canPair = original.map((frame, index) => candidate.map(peer => !compareWithKnown(frame, peer, perFrame[index]!)));
+      const paired = pairing(original.length, candidate.length, (index, peer) => canPair[index]![peer]!);
+      // ADR-033 frees the position of an order-free frame, not its presence or payload: an unpaired frame on
+      // either side stays in place, and the positional comparison reports it.
+      if (paired) {
+        beforeSockets[socket] = original;
+        sockets[socket] = paired.map(peer => candidate[peer]!);
       }
     }
     if (before !== undefined) baseline[group] = beforeSockets;
@@ -547,11 +543,167 @@ function alignFreePayloads(expected: Json | undefined, actual: Json | undefined,
   return [{ ...expected, broadcasts: baseline }, { ...actual, broadcasts }];
 }
 
+// Gives each expected frame its own candidate, or nothing when a frame is missing, repeated or extra.
+function pairing(count: number, peers: number, matches: (index: number, peer: number) => boolean): number[] | undefined {
+  const owner = new Array<number>(peers).fill(-1);
+  const augment = (index: number, visited: Set<number>): boolean => {
+    for (let peer = 0; peer < peers; peer++) {
+      if (visited.has(peer) || !matches(index, peer)) continue;
+      visited.add(peer);
+      if (owner[peer] === -1 || augment(owner[peer]!, visited)) {
+        owner[peer] = index;
+        return true;
+      }
+    }
+    return false;
+  };
+  for (let index = 0; index < count; index++) if (!augment(index, new Set())) return undefined;
+  if (count !== peers) return undefined;
+  const paired = new Array<number>(count);
+  owner.forEach((index, peer) => { paired[index] = peer; });
+  return paired;
+}
+
+export type RepublicationCount = { suite: string; test: string; path: string; expected: number; actual: number };
+
+// ADR-033, re-publication of an unchanged value: these frame types carry the latest value of their track.
+const latestValueFrames = new Map<string, (frame: Json) => string>([
+  ['chat-processing-updated', frame => stableJson([payloadField(frame, 'phase')])],
+  ['chat-activity-updated', frame => stableJson([payloadField(frame, 'activityStatus')])],
+  ['chat-reload-progress', frame => stableJson([payloadField(frame, 'phase'), payloadField(frame, 'rows')])],
+]);
+const payloadField = (value: Json, key: string): Json => isObject(value) ? value[key] ?? null : null;
+const republished = (type: string): boolean => orderFreeFrame(type) || latestValueFrames.has(type);
+
+// A search status is re-published a whole pulse at a time (ADR-033, A3); every other re-publication is one frame.
+function republicationPeriod(path: readonly string[]): number {
+  if (path[0] === 'chatOrder') return path[1] === 'transcript-search-status' ? 2 : 1;
+  if (path[0] !== 'broadcasts' || path.length !== 3) return 1;
+  let encoded: unknown;
+  try { encoded = JSON.parse(path[1]!); } catch { return 1; }
+  return Array.isArray(encoded) && encoded[1] === 'transcript-search-status' ? 2 : 1;
+}
+
+function latestValueKey(value: Json, path: readonly string[]): string | undefined {
+  if (path[0] === 'chatOrder') {
+    if (path[1] === 'transcript-search-status') return isObject(value) ? stableJson([value.detail ?? null]) : undefined;
+    const type = path[1] === 'processing' ? 'chat-processing-updated' : path[1] === 'reload' ? 'chat-reload-progress' : path[1];
+    return isObject(value) && value.type === type ? stableJson([value.detail ?? null]) : undefined;
+  }
+  if (path[0] === 'broadcasts' && path.length === 3) {
+    let encoded: unknown;
+    try { encoded = JSON.parse(path[1]!); } catch { return undefined; }
+    const type = Array.isArray(encoded) && typeof encoded[1] === 'string' ? encoded[1] : undefined;
+    // An order-free frame repeats only when its whole payload repeats, revision included.
+    if (type === 'transcript-search-status' || type !== undefined && orderFreeFrame(type)) return isObject(value) ? stableJson(value) : undefined;
+    return type === undefined ? undefined : latestValueFrames.get(type)?.(value);
+  }
+  return path[0] === 'replyPayloads' && path.length === 3 && isObject(value) && value.type === 'chat-reload-progress'
+    ? latestValueFrames.get('chat-reload-progress')!(value) : undefined;
+}
+
+function withoutRepublications<T>(values: readonly T[], keyOf: (value: T) => string | undefined, period = 1) {
+  const retained: T[] = [];
+  const kept = new Map<number, number>();
+  for (let index = 0; index < values.length;) {
+    const repeats = index + period <= values.length && retained.length >= period && values.slice(index, index + period)
+      .every((value, offset) => {
+        const key = keyOf(value);
+        return key !== undefined && key === keyOf(retained[retained.length - period + offset]!);
+      });
+    if (repeats) {
+      index += period;
+      continue;
+    }
+    kept.set(index, retained.length);
+    retained.push(values[index]!);
+    index += 1;
+  }
+  return { retained, kept, dropped: values.length - retained.length };
+}
+
+// Drops re-publications from the arrays that share a key path on both sides. A re-publication is dropped only
+// next to the frame or pulse it repeats, so a missing or extra transition stays visible.
+function alignLatestValues(
+  before: Json | undefined, after: Json | undefined, path: readonly string[],
+  changes: { path: string[]; kept: Map<number, number>; expected: number; actual: number }[],
+): [Json | undefined, Json | undefined] {
+  if (Array.isArray(before) || Array.isArray(after)) {
+    const period = republicationPeriod(path);
+    const keyOf = (value: Json) => latestValueKey(value, path);
+    const left = Array.isArray(before) ? withoutRepublications(before, keyOf, period) : undefined;
+    const right = Array.isArray(after) ? withoutRepublications(after, keyOf, period) : undefined;
+    if (!left?.dropped && !right?.dropped) return [before, after];
+    changes.push({ path: [...path], kept: left?.kept ?? new Map(), expected: left?.dropped ?? 0, actual: right?.dropped ?? 0 });
+    return [left?.retained ?? before, right?.retained ?? after];
+  }
+  if (!isObject(before) || !isObject(after)) return [before, after];
+  const left = { ...before };
+  const right = { ...after };
+  for (const key of new Set([...Object.keys(left), ...Object.keys(right)])) {
+    const [a, b] = alignLatestValues(left[key], right[key], [...path, key], changes);
+    if (a !== undefined) left[key] = a;
+    if (b !== undefined) right[key] = b;
+  }
+  return [left, right];
+}
+
+function alignRepublications(
+  expected: Json | undefined, actual: Json | undefined, approvals: readonly KnownDifference[],
+  report: (count: Omit<RepublicationCount, 'suite' | 'test'>) => void,
+): [Json | undefined, Json | undefined, readonly KnownDifference[]] {
+  if (!isObject(expected) || !isObject(actual)) return [expected, actual, approvals];
+  const changes: { path: string[]; kept: Map<number, number>; expected: number; actual: number }[] = [];
+  let before = expected;
+  let after = actual;
+  for (const name of ['chatOrder', 'broadcasts', 'replyPayloads']) {
+    const [left, right] = alignLatestValues(expected[name], actual[name], [name], changes);
+    if (left !== undefined) before = { ...before, [name]: left };
+    if (right !== undefined) after = { ...after, [name]: right };
+  }
+  for (const { path, expected: dropped, actual: published } of changes) {
+    report({ path: path.reduce<string>(childPath, '$'), expected: dropped, actual: published });
+  }
+  // Approvals index the expected frames, so they follow the frames that remain.
+  const moved = approvals.flatMap(entry => {
+    const change = changes.find(({ path }) => path.length < entry.parts.length && path.every((part, index) => entry.parts[index] === part));
+    const index = change && entry.parts[change.path.length];
+    if (!change || typeof index !== 'number') return [entry];
+    const kept = change.kept.get(index);
+    if (kept === undefined) return [];
+    const parts = [...entry.parts.slice(0, change.path.length), kept, ...entry.parts.slice(change.path.length + 1)];
+    return [{ ...entry, parts, path: parts.reduce<string>(childPath, '$') }];
+  });
+  return [before, after, moved];
+}
+
+const receiveKey = (event: Json): string | undefined => Array.isArray(event) && typeof event[1] === 'string'
+  && (event[1] === 'transcript-search-status' || republished(event[1])) ? JSON.stringify(event) : undefined;
+
+// Re-published frames change the inventory without changing the contract, so the inventory check leaves them
+// out. A socket receives other frames between them, so each chat and type is collapsed on its own.
+function withoutLatestValues(order: Json | undefined): Json | undefined {
+  if (!isObject(order)) return order;
+  return Object.fromEntries(Object.entries(order).map(([socket, events]) => {
+    if (!Array.isArray(events)) return [socket, events];
+    const groups = new Map<string, Json[]>();
+    for (const event of events) {
+      if (!Array.isArray(event) || receiveKey(event) === undefined) continue;
+      const group = JSON.stringify(event.slice(0, 2));
+      groups.set(group, [...(groups.get(group) ?? []), event]);
+    }
+    const collapsed = [...groups].flatMap(([group, series]) => withoutRepublications(series, receiveKey,
+      JSON.parse(group)[1] === 'transcript-search-status' ? 2 : 1).retained);
+    return [socket, [...events.filter(event => receiveKey(event) === undefined), ...collapsed]];
+  }));
+}
+
 export function compareTraces(expected: Traces, actual: Traces, known: readonly KnownDifference[] = [], exclusions: readonly TraceExclusion[] = []): {
   total: number;
   problems: TraceDifference[];
   receiveOrder: ReceiveOrderObservation[];
   freeFrameCounts: FreeFrameCount[];
+  republications: RepublicationCount[];
   excludedBroadcasts: number;
   excludedTests: number;
   excludedPaths: number;
@@ -561,6 +713,7 @@ export function compareTraces(expected: Traces, actual: Traces, known: readonly 
   const problems: TraceDifference[] = [];
   const receiveOrder: ReceiveOrderObservation[] = [];
   const freeFrameCounts: FreeFrameCount[] = [];
+  const republications: RepublicationCount[] = [];
   const unstableOriginal: { suite: string; test: string; reason: string }[] = [];
   let total = 0;
   let excludedBroadcasts = 0;
@@ -596,7 +749,7 @@ export function compareTraces(expected: Traces, actual: Traces, known: readonly 
       let projectedActual = withoutPaths(withoutGroups(received, groups), paths);
       const contract = isObject(projectedExpected) && Object.hasOwn(projectedExpected, 'chatOrder');
       const replies = isObject(projectedExpected) && Object.hasOwn(projectedExpected, 'replyPayloads');
-      const testApprovals = approvals.filter(entry => entry.case === test);
+      let testApprovals: readonly KnownDifference[] = approvals.filter(entry => entry.case === test);
       let noticeDifference: Difference | null = null;
       if (contract) {
         const beforePayloads = scopedPayloads(projectedExpected);
@@ -607,6 +760,8 @@ export function compareTraces(expected: Traces, actual: Traces, known: readonly 
         }
         projectedExpected = beforePayloads.projected;
         projectedActual = afterPayloads.projected;
+        [projectedExpected, projectedActual, testApprovals] = alignRepublications(projectedExpected, projectedActual, testApprovals,
+          count => republications.push({ suite, test, ...count }));
         [projectedExpected, projectedActual] = alignFreePayloads(projectedExpected, projectedActual, testApprovals,
           count => freeFrameCounts.push({ suite, test, ...count }));
       }
@@ -636,7 +791,8 @@ export function compareTraces(expected: Traces, actual: Traces, known: readonly 
       if (!orderDifference) continue;
       const kind = difference ? 'contract also differs'
         : !contract ? 'chatOrder not recorded'
-        : firstDifference(receiveInventory(original), receiveInventory(candidate)) ? 'frame inventory differs'
+        : firstDifference(receiveInventory(withoutLatestValues(original)), receiveInventory(withoutLatestValues(candidate)))
+          ? 'frame inventory differs'
         : 'accepted interleaving';
       receiveOrder.push({ suite, test, difference: orderDifference, kind });
     }
@@ -647,7 +803,8 @@ export function compareTraces(expected: Traces, actual: Traces, known: readonly 
       problems.push({ suite, test: entry.case, difference: missingKnownCase(entry) });
     }
   }
-  return { total, problems, receiveOrder, freeFrameCounts, excludedBroadcasts, excludedTests, excludedPaths, unstableOriginal };
+  return { total, problems, receiveOrder, freeFrameCounts, republications, excludedBroadcasts, excludedTests, excludedPaths,
+    unstableOriginal };
 }
 
 export function formatReceiveOrderObservation({ kind, difference }: ReceiveOrderObservation): string {

@@ -258,6 +258,9 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
             for (const count of comparison.freeFrameCounts) {
               details.push(`TRACE FREE FRAME COUNT ${lane} ${count.suite} :: ${count.test} (${side}): ${count.group} socket ${count.socket}, expected ${count.expected}, got ${count.actual}`);
             }
+            for (const count of comparison.republications) {
+              details.push(`TRACE RE-PUBLICATION ${lane} ${count.suite} :: ${count.test} (${side}): ${count.path}, expected ${count.expected}, got ${count.actual}`);
+            }
             for (const entry of comparison.unstableOriginal) unstableOriginal.set(entry.test, entry.reason);
             const tracked = trackTraceRegressions(comparison, suite, traces, stack[0]);
             counters.traced += comparison.total;

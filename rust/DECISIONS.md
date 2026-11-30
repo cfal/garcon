@@ -755,6 +755,29 @@ delays without loss, and a non-turn notice's position relative to an
 independent row when the transcript is valid in either order. A lock winner
 does not excuse an incorrect response about the state that actually won.
 
+Re-publication of an unchanged value. A `chat-processing-updated` or
+`chat-activity-updated` frame that repeats the value the same socket last
+received for that chat tells the client nothing: the client's state is the
+latest value. The original emits such frames depending on timing (an empty
+drain after a late queued-steer consumption, a session-created refresh racing
+the terminal), so their presence is not part of the contract. The comparison
+gates the sequence of distinct consecutive values per socket and chat on these
+two tracks and reports dropped re-publications as information. The same holds
+for `chat-reload-progress`: both implementations send each phase change once
+and then repeat the latest phase and row count every second as a heartbeat, so
+only consecutive progress frames with the same phase and counts are collapsed.
+A changed value, a missing phase, and progress after the reply still fail.
+Order-free frames follow the same rule: a frame whose whole payload, revision
+included, equals the previous frame of its type for that chat on that socket
+is a re-publication. A frame that differs in any field is never collapsed,
+and every remaining frame pairs exactly once with a frame on the other side.
+The `transcript-search-status` cadence (A3) repeats a whole pulse at a time:
+both implementations publish phase edges at once and coalesce same-phase
+progress for 250 ms, so the number of pulses varies with timing. A pulse
+whose payloads equal the pulse before it is dropped and counted. The first
+occurrence of each payload, a payload that appears on one side only, the
+final payload, and same-type order stay exact.
+
 The JavaScript-ordered executor will not be built. The architecture report
 *Scoping Report: JavaScript-Ordered Current-Thread Executor in `garcon-base`*
 (`js-ordered-executor-scope.md`, at `1920bb3ec`, 2026-11-30) estimated about
