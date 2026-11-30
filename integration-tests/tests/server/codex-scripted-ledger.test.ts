@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { CommandAcceptedResponse, CompactCommandRequest } from '../../../common/chat-command-contracts.js';
 import type { PreamblesMutationResponse, PreamblesSnapshot } from '../../../common/preambles.js';
+import type { ChatActivityUpdatedMessage } from '../../../common/ws-events.js';
 import {
   type CodexLedgerObservation, type CodexStoredRow, codexLedgerPath, codexRowValue as value, readCodexLedger, readCodexLedgerViewId,
 } from '../../support/codex-ledger-probe.js';
@@ -215,7 +216,19 @@ test('[TLV5-L10.02-CODEX-SCRIPTED-01] reloads only the bound Codex thread withou
         .map(({ kind, payloadJson }) => ({ kind, payloadJson }));
       expect(frozenFacts.map(row => row.kind)).toEqual(['user-input', 'provider-row', 'agent-switch']);
       const observedBefore = (await tap.observed()).length;
+      const reloadCursor = fixture.client.markEvents();
       await reloadUntilNativeContains(fixture, chatId, FIRST_REPLY);
+      const replacementIndex = fixture.client.events().findLastIndex((event, index) =>
+        index >= reloadCursor && event.type === 'chat-transcript-replaced' && event.chatId === chatId);
+      expect(replacementIndex).toBeGreaterThanOrEqual(reloadCursor);
+      // The replacement publishes activity again when its outcome repair settles.
+      await fixture.client.waitForEventCount(
+        (event): event is ChatActivityUpdatedMessage => event.type === 'chat-activity-updated'
+          && event.chatId === chatId && event.activityStatus === null,
+        2,
+        `replacement activity and outcome repair for ${chatId}`,
+        { afterIndex: replacementIndex + 1 },
+      );
       await reloadFromNativeHistory(fixture, chatId);
       const after = await fixture.client.getMessages(chatId);
       expect(after.transcriptViewId).not.toBe(before.transcriptViewId);

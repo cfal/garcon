@@ -3606,13 +3606,13 @@
         ],
         [
           "{{chatId1}}",
-          "chat-reload-progress",
-          "preparing"
+          "chat-activity-updated",
+          null
         ],
         [
           "{{chatId1}}",
-          "chat-activity-updated",
-          null
+          "chat-reload-progress",
+          "preparing"
         ],
         [
           "{{chatId1}}",

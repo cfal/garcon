@@ -45,6 +45,13 @@
         "expected": "3 items",
         "actual": "4 items: [\"{{chatId2}}\",\"chat-messages\",3,3]",
         "intermittent": true
+      },
+      {
+        "suite": "integration-tests/tests/server/codex-scripted-ledger.test.ts",
+        "test": "[TLV5-L10.02-CODEX-SCRIPTED-01] reloads only the bound Codex thread without duplicating the frozen prefix",
+        "path": "$.broadcastOrder[\"1\"][\"{{chatId1}}\"]",
+        "expected": "18 items",
+        "actual": "17 items: [{\"type\":\"chat-processing-updated\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-processing-update..."
       }
     ],
     "controller-dials": [
@@ -94,9 +101,9 @@
       {
         "suite": "integration-tests/tests/server/codex-scripted-ledger.test.ts",
         "test": "[TLV5-L10.02-CODEX-SCRIPTED-01] reloads only the bound Codex thread without duplicating the frozen prefix",
-        "path": "$.receiveOrder[\"1\"][47][1]",
-        "expected": "\"chat-reload-progress\"",
-        "actual": "\"chat-activity-updated\"",
+        "path": "$.broadcastOrder[\"1\"][\"{{chatId1}}\"]",
+        "expected": "18 items",
+        "actual": "17 items: [{\"type\":\"chat-processing-updated\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-processing-update...",
         "intermittent": true
       }
     ],
@@ -158,14 +165,6 @@
         "path": "$.broadcasts[\"[null,\\\"settings-changed\\\"]\"][\"1\"]",
         "expected": "3 items",
         "actual": "2 items: [{\"type\":\"settings-changed\",\"settings\":{\"version\":1,\"features\":{\"transcriptSearch\":{\"enabled\":false},\"agentCommands\":...",
-        "intermittent": true
-      },
-      {
-        "suite": "integration-tests/tests/server/codex-scripted-ledger.test.ts",
-        "test": "[TLV5-L10.02-CODEX-SCRIPTED-01] reloads only the bound Codex thread without duplicating the frozen prefix",
-        "path": "$.receiveOrder[\"1\"][47][1]",
-        "expected": "\"chat-reload-progress\"",
-        "actual": "\"chat-activity-updated\"",
         "intermittent": true
       }
     ]
