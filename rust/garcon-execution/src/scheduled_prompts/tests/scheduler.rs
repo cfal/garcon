@@ -524,6 +524,36 @@ async fn pins_literal_selections_through_creation_editing_and_store_restart() {
 }
 
 #[tokio::test]
+async fn scheduler_create_and_edit_preserve_and_clear_surrogate_metadata() {
+    let f = Fixture::new().await;
+    let mut raw = definition(FIRST);
+    raw["prompt"] = json!("  Shell source \u{fffd}  ");
+    let created = f
+        .scheduler
+        .create_with_raw_prompt(0, &raw, Some(r#""  Shell source \uD801  ""#.into()))
+        .await
+        .unwrap();
+    let id = created.scheduled_prompt.id;
+    assert_eq!(
+        f.store.get(&id).unwrap().raw_prompt.as_deref(),
+        Some(r#""Shell source \ud801""#)
+    );
+    f.scheduler
+        .update_with_raw_prompt(&id, 1, &raw, Some(r#""  Shell source \udc01  ""#.into()))
+        .await
+        .unwrap();
+    assert_eq!(
+        f.store.get(&id).unwrap().raw_prompt.as_deref(),
+        Some(r#""Shell source \udc01""#)
+    );
+    f.scheduler
+        .update_with_raw_prompt(&id, 2, &raw, None)
+        .await
+        .unwrap();
+    assert!(f.store.get(&id).unwrap().raw_prompt.is_none());
+}
+
+#[tokio::test]
 async fn claims_and_registers_the_next_occurrence_before_dispatch() {
     tokio::time::timeout(Duration::from_secs(10), async {
         for interval in [1, 5, 60, 90] {

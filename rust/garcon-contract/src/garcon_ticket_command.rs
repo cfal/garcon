@@ -1,6 +1,8 @@
 //! Ports `common/garcon-ticket-command.ts`.
 
-use garcon_js::json::{from_str, parse_replacing_unpaired_surrogate_values};
+use garcon_js::json::{
+    from_str, parse_replacing_unpaired_surrogate_values, parse_with_unpaired_surrogate_sources,
+};
 use serde::Serialize;
 use serde_json::{Value, json};
 
@@ -92,6 +94,18 @@ pub fn parse_garcon_ticket_command(content: &str) -> Option<GarconTicketCommand>
     let body_json = || {
         if body.is_empty() {
             Some(json!({}))
+        } else if action == List {
+            let (value, sources) = parse_with_unpaired_surrogate_sources(
+                body,
+                [
+                    &["project"],
+                    &["label"],
+                    &["query"],
+                    &["assignee", "ownerKey"],
+                ],
+            )
+            .ok()?;
+            sources.iter().all(Option::is_none).then_some(value)
         } else if read {
             from_str::<Value>(body).ok()
         } else {

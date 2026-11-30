@@ -47,6 +47,15 @@ function expectNoEqualPageWaits(patterns) {
   expect(violations).toEqual([]);
 }
 
+test('[TLV5-OBS.04-CLAUDE-STATIC-01] Pinned Claude suites do not infer native history quiescence from equal pages', () => {
+  expectNoEqualPageWaits([
+    'integration-tests/tests/server/claude-scripted-*.test.ts',
+    'integration-tests/tests/server/{claude-codex-handoff,executor-cli,executor-scripted-*-reconnect,garcon-cli-export,preambles-scripted-boundaries,scripted-*}.test.ts',
+    'integration-tests/tests/chromium/{fork-consent,queued-composer-steer,transcript-virtualization}.test.ts',
+    'integration-tests/support/{scripted-claude,fake-claude-model,claude-session-start-gate,reused-permission-claude-proxy}.ts',
+  ]);
+});
+
 test('[TLV5-OBS.04-CODEX-STATIC-01] Codex suites do not infer native history quiescence from equal pages', () => {
   expectNoEqualPageWaits([
     'integration-tests/tests/server/codex-*.test.ts',

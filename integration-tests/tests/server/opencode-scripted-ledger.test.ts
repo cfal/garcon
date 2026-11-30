@@ -5,7 +5,7 @@ import { NATIVE_TRANSCRIPT_DRIFT_NOTICE } from '../../../server/controller/ledge
 import { expectedCarriedInput } from '../../support/carried-context.js';
 import { assistantContents, userContents } from '../../support/chat-assertions.js';
 import { withTimeout } from '../../support/deferred.js';
-import type { ExecutionBackend } from '../../support/execution-backend.js';
+import { remoteLaneBackends, type ExecutionBackend } from '../../support/execution-backend.js';
 import { chatCompletionsText, chatCompletionsToolUse } from '../../support/fake-chat-completions-model.js';
 import { GarconApiError } from '../../support/garcon-client.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
@@ -90,7 +90,7 @@ function replaceNativeOpenCodeReply(native: OpenCodeNativeSession, before: strin
 }
 
 describe.skipIf(process.platform !== 'linux')('OpenCode scripted ledger', () => {
-  for (const backend of ['remote-controller-dials', 'remote-executor-dials'] as const) {
+  for (const backend of remoteLaneBackends()) {
     test(`[TLV5-L07.04-OPENCODE-SCRIPTED-01] routes equal replies on one worker stream by native session (${backend})`, async () => {
       await withLedgerFixture(`opencode-shared-stream-${backend}`, async (fixture, { model }) => {
         const { client } = fixture;
@@ -659,6 +659,142 @@ describe.skipIf(process.platform !== 'linux')('OpenCode scripted ledger', () => 
       expect((await client.getMessages(peerId)).transcriptViewId).toBe(peerBefore.transcriptViewId);
       expect(model.requests().map(({ sessionIdHeader }) => sessionIdHeader)).toEqual([native.agentSessionId, native.agentSessionId]);
       model.assertSettled();
+    });
+  }, 120_000);
+
+  test('[TLV5-L07.10-OPENCODE-SCRIPTED-01] [TLV5-TEST.07-OPENCODE-SCRIPTED-01] retires repeated OpenCode bindings without replacing the held peer source', async () => {
+    let supervised: Awaited<ReturnType<typeof readExecutionSupervisorStates>> = [];
+    await withLedgerFixture('opencode-retired-bindings', async (fixture, { model }) => {
+      const { client } = fixture;
+      const peerId = fixture.newChatId();
+      const peerInput = 'Synthetic held peer input during binding retirement';
+      const peerReply = 'Synthetic held peer reply after binding retirement';
+      const heldPeer = model.scriptHeldTurn([chatCompletionsText(peerReply)]);
+      try {
+        const cursor = client.markEvents();
+        const peer = await client.startChat(scriptedOpenCodeStartRequest({
+          chatId: peerId, projectPath: fixture.executionDirs.project, command: peerInput,
+        }));
+        const entered = await heldPeer.requested;
+        const peerNative = await openCodeNativeSession(fixture, peerId);
+        expect(entered).toMatchObject({ sessionIdHeader: peerNative.agentSessionId, lastUserText: peerInput });
+        const ledger = transcriptLedgerPath(fixture.dirs.workspace, peerId);
+        const pending = probeTranscriptLedger(ledger);
+        expect(pending.some(({ kind }) => kind === 'run-ended')).toBe(false);
+        const pendingPage = await client.getMessages(peerId);
+        const transport = OpenCodeTransportController.forFixture(fixture);
+        const connection = await transport.activeGlobalConnectionId();
+        const identities = async () => (await readExecutionSupervisorStates(fixture))
+          .map(({ generationId, providerPid, providerStartTimeTicks, status }) =>
+            ({ generationId, providerPid, providerStartTimeTicks, status }));
+        const baseline = await identities();
+        expect(baseline).toEqual([expect.objectContaining({ status: 'running' })]);
+        const assertSameSource = async () => {
+          expect(await identities()).toEqual(baseline);
+          expect(await transport.connections()).toEqual([
+            expect.objectContaining({ id: connection, reset: false, closed: false }),
+          ]);
+        };
+        const sessions = [peerNative.agentSessionId];
+
+        for (let cycle = 0; cycle < 4; cycle += 1) {
+          const chatId = fixture.newChatId();
+          const command = `Synthetic retiring input ${cycle}`;
+          const reply = `Synthetic retiring reply ${cycle}`;
+          const childCursor = client.markEvents();
+          model.scriptTurn([chatCompletionsText(reply)]);
+          const child = await client.startChat(scriptedOpenCodeStartRequest({
+            chatId, projectPath: fixture.executionDirs.project, command,
+          }));
+          await waitForVisibleResponse({ fixture, chatId, turnId: child.turnId, marker: reply, afterIndex: childCursor });
+          const native = await openCodeNativeSession(fixture, chatId);
+          expect(sessions).not.toContain(native.agentSessionId);
+          sessions.push(native.agentSessionId);
+          expect(model.requests().at(-1)).toMatchObject({ sessionIdHeader: native.agentSessionId, lastUserText: command });
+          expect(await client.deleteChat(chatId)).toMatchObject({ success: true });
+          expect((await client.listChats()).sessions.map(({ id }) => id)).toEqual([peerId]);
+          expect(await Bun.file(transcriptLedgerPath(fixture.dirs.workspace, chatId)).exists()).toBe(false);
+          await assertSameSource();
+          expect(probeTranscriptLedger(ledger)).toEqual(pending);
+        }
+
+        heldPeer.release();
+        await waitForVisibleResponse({ fixture, chatId: peerId, turnId: peer.turnId, marker: peerReply, afterIndex: cursor });
+        const settled = probeTranscriptLedger(ledger);
+        expect(settled.slice(0, pending.length)).toEqual(pending);
+        expect(settled.slice(pending.length)).toMatchObject([
+          { kind: 'provider-row', value: { type: 'assistant-message', content: peerReply } },
+          { kind: 'run-ended', value: { outcome: 'finished' } },
+        ]);
+        const recoveryReply = 'Synthetic peer resume reply after retirement';
+        model.scriptTurn([chatCompletionsText(recoveryReply)]);
+        const resumedCursor = client.markEvents();
+        const resumed = await client.runChat(scriptedOpenCodeRunRequest({
+          chatId: peerId, command: 'Synthetic peer resume input after retirement',
+        }));
+        await waitForVisibleResponse({ fixture, chatId: peerId, turnId: resumed.turnId, marker: recoveryReply, afterIndex: resumedCursor });
+        expect((await client.getMessages(peerId)).transcriptViewId).toBe(pendingPage.transcriptViewId);
+        expect(model.requests().map(({ sessionIdHeader }) => sessionIdHeader)).toEqual([...sessions, peerNative.agentSessionId]);
+        await assertSameSource();
+        supervised = await readExecutionSupervisorStates(fixture);
+        model.assertSettled();
+      } finally {
+        heldPeer.release();
+      }
+    });
+    await waitForSupervisorExit(supervised);
+  }, 120_000);
+
+  test('[TLV5-L07.07-OPENCODE-SCRIPTED-02] [TLV5-TEST.02-OPENCODE-SCRIPTED-01] rejects mounted duplicate Start before a second native call', async () => {
+    await withLedgerFixture('opencode-duplicate-start', async (fixture, { model }) => {
+      const { client } = fixture;
+      const chatId = fixture.newChatId();
+      const request = (command: string) => scriptedOpenCodeStartRequest({
+        chatId, projectPath: fixture.executionDirs.project, command,
+      });
+      const command = 'Synthetic first Start held by the OpenCode model';
+      const reply = 'Synthetic original reply after duplicate Start refusal';
+      const hold = model.scriptHeldTurn([chatCompletionsText(reply)]);
+      try {
+        const cursor = client.markEvents();
+        const original = await client.startChat(request(command));
+        const observed = await hold.requested;
+        const native = await openCodeNativeSession(fixture, chatId);
+        expect(observed).toMatchObject({ sessionIdHeader: native.agentSessionId, lastUserText: command });
+        const transport = OpenCodeTransportController.forFixture(fixture);
+        const connection = await transport.activeGlobalConnectionId();
+        const nativeLaunches = async () => (await transport.requests())
+          .filter(({ method, path }) => method === 'POST'
+            && (path === '/session' || /\/session\/[^/]+\/(message|prompt_async)$/.test(path)));
+        const calls = await nativeLaunches();
+        expect(calls.map(({ path }) => path)).toEqual(['/session', `/session/${native.agentSessionId}/message`]);
+        const ledger = transcriptLedgerPath(fixture.dirs.workspace, chatId);
+        const pending = probeTranscriptLedger(ledger);
+        expect(pending.some(({ kind }) => kind === 'run-ended')).toBe(false);
+        const page = await client.getMessages(chatId);
+
+        expect(await rejectionOf(client.startChat(request('Synthetic refused duplicate native launch'))))
+          .toMatchObject({ status: 409, body: { errorCode: 'CHAT_ID_COLLISION', retryable: false } });
+        expect(await nativeLaunches()).toEqual(calls);
+        expect(model.requests()).toHaveLength(1);
+        expect(probeTranscriptLedger(ledger)).toEqual(pending);
+        expect(await client.getMessages(chatId)).toEqual(page);
+        expect(await transport.activeGlobalConnectionId()).toBe(connection);
+
+        hold.release();
+        await waitForVisibleResponse({ fixture, chatId, turnId: original.turnId, marker: reply, afterIndex: cursor });
+        const settled = probeTranscriptLedger(ledger);
+        expect(settled.slice(0, pending.length)).toEqual(pending);
+        expect(settled.slice(pending.length)).toMatchObject([
+          { kind: 'provider-row', value: { type: 'assistant-message', content: reply } },
+          { kind: 'run-ended', value: { outcome: 'finished' } },
+        ]);
+        expect(await nativeLaunches()).toEqual(calls);
+        expect(await openCodeNativeSession(fixture, chatId)).toEqual(native);
+        model.assertSettled();
+      } finally {
+        hold.release();
+      }
     });
   }, 120_000);
 });

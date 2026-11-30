@@ -436,8 +436,12 @@ pub fn compact_command_payload(payload: &Opaque) -> Opaque {
 }
 
 pub fn command_payload_hash(payload: &Opaque) -> String {
+    compacted_payload_hash(&compact_command_payload(payload))
+}
+
+fn compacted_payload_hash(payload: &Opaque) -> String {
     let mut text = String::new();
-    stable_stringify(&compact_command_payload(payload), &mut text);
+    stable_stringify(payload, &mut text);
     sha256(&text)
 }
 
@@ -832,9 +836,9 @@ impl CommandLedger {
             &input.chat_id,
             &input.client_request_id,
         );
-        let payload_hash = command_payload_hash(&input.payload);
         let state = self.state.borrow();
         if let Some(record) = state.record_or_tombstone(&key) {
+            let payload_hash = command_payload_hash(&input.payload);
             return Ok(Some(compare_payload(record, &payload_hash)));
         }
         state.conflicting_identity(input)
@@ -849,7 +853,8 @@ impl CommandLedger {
             &input.chat_id,
             &input.client_request_id,
         );
-        let payload_hash = command_payload_hash(&input.payload);
+        let payload = compact_command_payload(&input.payload);
+        let payload_hash = compacted_payload_hash(&payload);
         let mut state = self.state.borrow_mut();
         if let Some(existing) = state.live_record(&key) {
             let mut record = existing.borrow().clone();
@@ -862,7 +867,7 @@ impl CommandLedger {
                 state.remove_turn_index(&record);
                 state.discard_result(&mut existing.borrow_mut());
                 let now = self.now()?;
-                record.payload = compact_command_payload(&input.payload);
+                record.payload = payload;
                 record.status = CommandLedgerStatus::Accepted;
                 record.accepted_at = now.clone();
                 record.updated_at = now;
@@ -907,7 +912,7 @@ impl CommandLedger {
             chat_id: input.chat_id.clone(),
             client_request_id: input.client_request_id.clone(),
             payload_hash,
-            payload: compact_command_payload(&input.payload),
+            payload,
             status: CommandLedgerStatus::Accepted,
             accepted_at: now.clone(),
             updated_at: now,

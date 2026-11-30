@@ -47,7 +47,7 @@ fn scheduled_start_input(input: ScheduledChatStartInput) -> ChatStartInput {
         thinking_mode: input.thinking_mode,
         agent_settings,
         command: input.command,
-        raw_command: None,
+        raw_command: input.raw_command,
         images: Some(Vec::new()),
         tags: input.tags,
         user_message_presentation: None,
