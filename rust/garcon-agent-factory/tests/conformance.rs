@@ -24,6 +24,7 @@ async fn factory_conforms_to_the_agent_integration_contract() {
             assert!(integration.native_history_import.is_some());
             assert!(integration.legacy_history_import.is_some());
             assert!(integration.single_query.is_some());
+            assert!(integration.forking.is_none());
             assert!(integration.steering.is_none());
         })
         .await;
