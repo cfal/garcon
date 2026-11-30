@@ -1,3 +1,4 @@
+mod commit_history;
 #[cfg(unix)]
 mod literal_selections;
 #[cfg(unix)]
