@@ -78,6 +78,9 @@ use tokio::{
 };
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
+#[path = "agent_command_controllers/schedule_cases.rs"]
+mod schedule_cases;
+
 const SOURCE: &str = "1000000000000001";
 const TARGET: &str = "1000000000000002";
 const OTHER: &str = "1000000000000003";
