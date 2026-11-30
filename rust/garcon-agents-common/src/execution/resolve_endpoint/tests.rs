@@ -68,15 +68,27 @@ async fn distinguishes_an_explicit_key_from_denied_credential_resolution() {
 }
 
 #[tokio::test]
-async fn fails_definitely_when_the_read_was_not_dispatched_or_left_unknown() {
-    for outcome in [
-        AgentDeliveryOutcome::NotDispatched,
-        AgentDeliveryOutcome::Unknown,
-        AgentDeliveryOutcome::Rejected,
-    ] {
+async fn fails_definitely_and_retryably_when_the_credential_read_has_an_unknown_outcome() {
+    assert_reports_retryable_read_failure(AgentDeliveryOutcome::Unknown).await;
+}
+
+#[tokio::test]
+async fn fails_the_same_way_when_the_credential_read_never_reached_the_controller() {
+    assert_reports_retryable_read_failure(AgentDeliveryOutcome::NotDispatched).await;
+}
+
+async fn assert_reports_retryable_read_failure(outcome: AgentDeliveryOutcome) {
+    for lost_session in [false, true] {
         let reader = Reader {
             calls: Cell::new(0),
-            resolve: |_| Err(AgentCallError::new(outcome, "Synthetic credential failure").into()),
+            resolve: |_| {
+                let message = "Synthetic credential failure";
+                if lost_session {
+                    Err(ExecutorSessionLostError::new(outcome, message).into())
+                } else {
+                    Err(AgentCallError::new(outcome, message).into())
+                }
+            },
         };
         let error = resolve_agent_endpoint(&reader, Some(endpoint()), &CancellationToken::new())
             .await
@@ -87,13 +99,69 @@ async fn fails_definitely_when_the_read_was_not_dispatched_or_left_unknown() {
         assert_eq!(error.code, AgentIntegrationErrorCode::UNAVAILABLE);
         assert_eq!(
             error.message,
-            if outcome == AgentDeliveryOutcome::Rejected {
-                "Synthetic credential failure"
-            } else {
-                "Provider credential could not be read from the controller. Try again."
-            }
+            "Provider credential could not be read from the controller. Try again."
         );
+        assert_eq!(reader.calls.get(), 1);
     }
+}
+
+#[tokio::test]
+async fn leaves_a_definitive_credential_read_refusal_unchanged() {
+    let expected = AgentCallError::new(
+        AgentDeliveryOutcome::Rejected,
+        "Synthetic credential failure",
+    );
+    let reader = Reader {
+        calls: Cell::new(0),
+        resolve: |_| Err(expected.clone().into()),
+    };
+    let error = resolve_agent_endpoint(&reader, Some(endpoint()), &CancellationToken::new())
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(error.downcast_ref::<AgentCallError>().unwrap(), &expected);
+    assert_eq!(reader.calls.get(), 1);
+}
+
+struct CancelledAdmission(CancellationToken);
+
+#[async_trait(?Send)]
+impl AgentExecutionAdmission for CancelledAdmission {
+    fn signal(&self) -> &CancellationToken {
+        &self.0
+    }
+
+    fn abort_reason(&self) -> Option<String> {
+        self.0
+            .is_cancelled()
+            .then(|| "Synthetic cancellation".into())
+    }
+
+    async fn mark_started(&self) -> ExecutorResult<()> {
+        panic!("credential lookup does not launch a turn")
+    }
+}
+
+#[tokio::test]
+async fn reports_cancellation_rather_than_a_credential_read_that_the_cancellation_left_unknown() {
+    let reader = Reader {
+        calls: Cell::new(0),
+        resolve: |request: AgentResolveCredentialRequest| {
+            request.signal.cancel();
+            Err(AgentCallError::new(AgentDeliveryOutcome::Unknown, "Lost credential read").into())
+        },
+    };
+    let admission = CancelledAdmission(CancellationToken::new());
+    let error = resolve_agent_endpoint_with_admission(&reader, Some(endpoint()), &admission)
+        .await
+        .err()
+        .unwrap();
+    assert_eq!(
+        diagnostic_error_code(ErrorInput::Error(error.as_ref())),
+        "Error"
+    );
+    assert_eq!(error.to_string(), "Synthetic cancellation");
+    assert_eq!(reader.calls.get(), 1);
 }
 
 #[tokio::test]

@@ -49,16 +49,29 @@ async fn start_local(
 
 #[cfg(test)]
 mod tests {
+    mod api_provider_service;
+    #[cfg(unix)]
+    mod files_identity;
+    #[cfg(unix)]
+    mod git_routing;
+    mod git_workbench;
+    mod public_shares;
     mod validate_start;
 
-    use std::{collections::BTreeMap, path::Path};
+    use std::{collections::BTreeMap, net::SocketAddr, path::Path, time::Duration};
 
     use garcon_controller::{
         config::{ConfigEnvironment, ServerConfig, parse_server_config},
         server::Controller,
     };
     use garcon_interface::execution_runtime::ExecutorAvailability;
-    use tokio::{net::TcpListener, task::LocalSet};
+    use serde_json::Value;
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::{TcpListener, TcpStream},
+        task::LocalSet,
+        time::timeout,
+    };
 
     use super::*;
 
@@ -78,6 +91,34 @@ mod tests {
             },
         )
         .unwrap()
+    }
+
+    async fn get_json(addr: SocketAddr, target: &str, deadline: Duration) -> (u16, Value) {
+        let reply = timeout(deadline, async {
+            let mut socket = TcpStream::connect(addr).await.unwrap();
+            socket
+                .write_all(
+                    format!(
+                        "GET {target} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+                    )
+                    .as_bytes(),
+                )
+                .await
+                .unwrap();
+            let mut reply = String::new();
+            socket.read_to_string(&mut reply).await.unwrap();
+            reply
+        })
+        .await
+        .expect("controller HTTP reply");
+        let (headers, body) = reply.split_once("\r\n\r\n").unwrap();
+        let status = headers
+            .split_ascii_whitespace()
+            .nth(1)
+            .unwrap()
+            .parse()
+            .unwrap();
+        (status, garcon_js::json::from_str(body).unwrap())
     }
 
     #[tokio::test]

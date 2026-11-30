@@ -25,6 +25,19 @@ if (args[0] === 'exec' && args[1] === '--help') {
 const cwd = option('--cwd');
 if (cwd) {
   if (await Bun.file(join(cwd, 'exit-before-reading')).exists()) process.exit(3);
+  if (await Bun.file(join(cwd, 'fence-rejected-write')).exists()) {
+    process.once('SIGTERM', () => { void Bun.write(join(cwd, 'term-seen'), ''); });
+    closeSync(0);
+    while (!(await Bun.file(join(cwd, 'allow-exit')).exists())) await Bun.sleep(5);
+    process.exit(0);
+  }
+  if (await Bun.file(join(cwd, 'block-input')).exists()) {
+    process.once('SIGTERM', () => { void Bun.write(join(cwd, 'term-seen'), ''); });
+    await Bun.write(join(cwd, 'input-blocked'), '');
+    while (!(await Bun.file(join(cwd, 'allow-read')).exists())) await Bun.sleep(5);
+    await Bun.stdin.text();
+    process.exit(0);
+  }
   if (await Bun.file(join(cwd, 'close-prompt-input')).exists()) {
     process.once('SIGTERM', async () => {
       await writeFile(join(cwd, 'closed-prompt-terminated'), '');
@@ -62,6 +75,12 @@ if (id !== 'missing') {
   await writeFile(join(directory, `${id}.jsonl`), JSON.stringify(frame) + '\n');
 }
 const send = (frame: object) => process.stdout.write(JSON.stringify(frame) + '\n');
+if (prompt === 'discovery-timeout') {
+  process.once('SIGTERM', async () => {
+    await writeFile(join(cwd!, 'discovery-terminated'), '');
+    process.exit(0);
+  });
+}
 if (id === 'missing' || prompt === 'collision-rejected') {
   process.once('SIGTERM', async () => {
     await writeFile(join(cwd!, 'unverified-child-terminated'), '');
@@ -69,6 +88,32 @@ if (id === 'missing' || prompt === 'collision-rejected') {
   });
 }
 send({ type: 'system', subtype: 'init', session_id: id });
+if (prompt === 'discovery-drain') {
+  const frame = { type: 'message', role: 'assistant', text: 'queued while discovery is held '.repeat(8192), timestamp };
+  const queued = Buffer.from(JSON.stringify(frame) + '\n' + JSON.stringify({ type: 'completion' }) + '\n');
+  await new Promise<void>((resolve, reject) => process.stdout.write(queued, error => error ? reject(error) : resolve()));
+  await writeFile(join(cwd!, 'discovery-stdout-drained'), '');
+  process.exit(0);
+}
+if (prompt === 'discovery-timeout') await Bun.sleep(30_000);
+if (prompt === 'hold-exit') {
+  await new Promise<void>(resolve => {
+    process.once('SIGTERM', async () => {
+      send({ type: 'completion' });
+      closeSync(1);
+      await Bun.write(join(cwd!, 'term-seen'), '');
+      resolve();
+    });
+    void Bun.write(join(cwd!, 'first-ready'), '');
+  });
+  while (!(await Bun.file(join(cwd!, 'allow-exit')).exists())) await Bun.sleep(5);
+  process.exit(0);
+}
+if (prompt === 'fence-next') {
+  await Bun.write(join(cwd!, 'next-ready'), '');
+  send({ type: 'completion' });
+  process.exit(0);
+}
 if (prompt === 'release-idle' || prompt === 'release-active') {
   process.once('SIGTERM', async () => {
     await writeFile(join(cwd!, `retired-${id}`), '');
@@ -102,6 +147,9 @@ if (prompt === 'first') {
 } else if (prompt === 'factory resume') {
   send({ type: 'message', role: 'assistant', text: 'hidden reasoning</think>factory reply', timestamp });
   send({ type: 'completion', finalText: 'hidden reasoning</think>Final A.\n\nFinal B.' });
+} else if (prompt === 'factory resume then exit') {
+  send({ type: 'message', role: 'assistant', text: output, timestamp });
+  process.exit(7);
 } else {
   send({ type: 'tool_call', toolName: 'LS', id: 'tool', parameters: { path: '.' } });
   send({ type: 'tool_result', id: 'tool', value: { files: ['fixture'] }, isError: false });

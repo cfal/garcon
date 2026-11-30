@@ -1,22 +1,21 @@
 //! Ports `server/controller/usage/usage-service.ts`.
 
-use std::{error::Error, rc::Rc};
+use std::{error::Error, future::pending, rc::Rc, time::Duration};
 
 use futures::future::try_join_all;
+use garcon_base::{
+    abort_signal::AbortSignal,
+    errors::{share_error, timeout_error},
+};
 use garcon_contract::usage::{
     AgentUsageReport, AgentUsageReportStatus, UsageAgentSummary, UsageReadRequest,
     UsageSourceCounts, UsageSourceStatus, UsageSummary, parse_agent_usage_report,
 };
 use garcon_interface::usage_history::{AgentUsageHistory, AgentUsageReadRequest};
 use garcon_js::{Clock, json, to_iso_string, utf16};
-use tokio::task::spawn_local;
-use tokio_util::sync::CancellationToken;
+use tokio::{task::spawn_local, time::sleep};
 
-use crate::{
-    directory::AgentDirectory,
-    generation_limits::{GenerationRequestSignal, create_generation_request_signal},
-    types::ExecutionOperationResult,
-};
+use crate::{directory::AgentDirectory, types::ExecutionOperationResult};
 
 const MAX_FAILURE_MESSAGE_LENGTH: usize = 500;
 
@@ -54,17 +53,40 @@ impl UsageService {
         &self,
         executor_id: &str,
         request: UsageReadRequest,
-        external: Option<&CancellationToken>,
+        external: Option<&AbortSignal>,
         timeout_ms: u64,
     ) -> ExecutionOperationResult<UsageSummary> {
         let sources = self.executors.sources_for(executor_id)?;
-        let signal = create_generation_request_signal(external, timeout_ms);
+        let signal = AbortSignal::new();
+        let caller_aborted = async {
+            if let Some(external) = external {
+                external.token().cancelled().await;
+                external.abort_reason()
+            } else {
+                pending().await
+            }
+        };
+        let abort = async {
+            tokio::select! {
+                biased;
+                reason = caller_aborted => reason,
+                () = sleep(Duration::from_millis(timeout_ms)) => share_error(timeout_error()),
+            }
+        };
         let reports = try_join_all(
             sources
                 .into_iter()
                 .map(|source| read_agent_usage(source, request.clone(), &signal, external)),
-        )
-        .await?;
+        );
+        tokio::pin!(reports);
+        let reports = tokio::select! {
+            biased;
+            reason = abort => {
+                signal.abort(reason);
+                reports.await
+            }
+            result = &mut reports => result,
+        }?;
         let mut pricing_as_of: Option<String> = None;
         let agents = reports
             .into_iter()
@@ -88,11 +110,11 @@ impl UsageService {
 async fn read_agent_usage(
     source: UsageSource,
     request: UsageReadRequest,
-    signal: &GenerationRequestSignal,
-    external: Option<&CancellationToken>,
+    signal: &AbortSignal,
+    external: Option<&AbortSignal>,
 ) -> ExecutionOperationResult<(UsageAgentSummary, Option<String>)> {
     let agent_id = source.agent_id;
-    let read_signal = signal.token().clone();
+    let read_signal = signal.clone();
     let work = spawn_local(async move {
         source
             .history
@@ -104,7 +126,7 @@ async fn read_agent_usage(
     });
     let report: ExecutionOperationResult<AgentUsageReport> = tokio::select! {
         biased;
-        () = signal.token().cancelled() => Err(signal.abort_error()),
+        () = signal.token().cancelled() => Err(signal.abort_reason().into()),
         result = work => match result {
             Ok(Ok(report)) => validate_report(report),
             Ok(Err(error)) => Err(error),
@@ -126,11 +148,11 @@ async fn read_agent_usage(
             },
             Some(report.pricing_as_of),
         )),
-        Err(_) if external.is_some_and(CancellationToken::is_cancelled) => {
-            Err(signal.abort_error())
-        }
         Err(error) => {
-            let message = if signal.token().is_cancelled() {
+            if let Some(reason) = external.and_then(AbortSignal::reason) {
+                return Err(reason.into());
+            }
+            let message = if signal.aborted() {
                 "Reading usage took too long".into()
             } else {
                 error.to_string()

@@ -100,3 +100,120 @@ fn defines_the_ownership_union_in_exactly_one_place() {
         .count();
     assert_eq!(unions, 1);
 }
+
+macro_rules! sources {
+    ($($path:literal),* $(,)?) => {
+        [$(($path, include_str!($path))),*]
+    };
+}
+
+const CHAT_EXECUTION: [(&str, &str); 19] = sources![
+    "../src/accepted_input_handler.rs",
+    "../src/accepted_input_transcript.rs",
+    "../src/chat_execution_control_operations.rs",
+    "../src/chat_execution_control_repository.rs",
+    "../src/chat_execution_control_transitions.rs",
+    "../src/chat_execution_coordinator.rs",
+    "../src/control_input_delivery.rs",
+    "../src/control_state.rs",
+    "../src/execution_attempt.rs",
+    "../src/execution_errors.rs",
+    "../src/execution_ownership.rs",
+    "../src/queue_drainer.rs",
+    "../src/queue_steer_error.rs",
+    "../src/queued_steer_delivery.rs",
+    "../src/steer_input_delivery.rs",
+    "../src/steering_errors.rs",
+    "../src/turn_finalization_tracker.rs",
+    "../src/turn_terminal_settlement.rs",
+    "../src/types.rs",
+];
+
+fn production(source: &str) -> &str {
+    const MARKER: &str = "#[cfg(test)]\nmod ";
+    source
+        .match_indices(MARKER)
+        .find(|(start, _)| {
+            source[start + MARKER.len()..]
+                .lines()
+                .next()
+                .is_some_and(|line| line.ends_with('{'))
+        })
+        .map_or(source, |(start, _)| &source[..start])
+}
+
+fn imports_filesystem(source: &str) -> bool {
+    let compact = source.split_whitespace().collect::<String>();
+    ["std", "tokio"].into_iter().any(|root| {
+        compact.contains(&format!("{root}::fs"))
+            || compact
+                .split(&format!("use{root}::{{"))
+                .skip(1)
+                .any(|group| {
+                    group.split_once(';').is_some_and(|(imports, _)| {
+                        imports
+                            .split(|character: char| {
+                                !character.is_ascii_alphanumeric() && character != '_'
+                            })
+                            .any(|name| name == "fs" || name.starts_with("fsas"))
+                    })
+                })
+    })
+}
+
+#[test]
+fn keeps_filesystem_io_out_of_chat_execution() {
+    for (path, source) in CHAT_EXECUTION {
+        assert!(
+            !imports_filesystem(production(source)),
+            "{path} imports filesystem IO"
+        );
+    }
+}
+
+#[test]
+fn keeps_the_per_chat_execution_lock_inside_the_coordinator() {
+    let mut owners = Vec::new();
+    for (path, source) in CHAT_EXECUTION {
+        let compact = production(source).split_whitespace().collect::<String>();
+        if ["KeyedLock::new(", "KeyedLock::default("]
+            .iter()
+            .any(|ctor| compact.contains(ctor))
+        {
+            owners.push(path);
+        }
+    }
+    // The coordinator constructs the lock; operations and the drainer may use injected locks.
+    assert_eq!(owners, ["../src/chat_execution_coordinator.rs"]);
+}
+
+#[test]
+fn keeps_command_handlers_out_of_reservation_and_stored_receipt_internals() {
+    let handlers = sources![
+        "../src/start_commands.rs",
+        "../src/registered_execution_commands.rs",
+        "../src/queue_commands.rs",
+        "../src/steer_commands.rs",
+        "../src/steer_commands/queued_entry.rs",
+        "../src/session_commands.rs",
+        "../src/session_commands/stop.rs",
+        "../../garcon-http/src/routes/chats.rs",
+    ];
+    for (path, source) in handlers {
+        for symbol in [
+            "reserve_direct",
+            "reserve_direct_turn",
+            "release_direct",
+            "release_direct_turn",
+            "trigger_drain",
+            "applied_commands",
+        ] {
+            assert!(
+                !production(source)
+                    .split(|character: char| !character.is_ascii_alphanumeric() && character != '_')
+                    .any(|word| word == symbol),
+                "{path} reaches execution internals through {symbol}"
+            );
+        }
+    }
+}

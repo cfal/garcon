@@ -41,6 +41,9 @@ use tokio_util::sync::CancellationToken;
 const CUSTOM_MODEL: &str = "custom:Symbolic-0";
 const HOSTED_MODEL: &str = "claude-opus-4-6";
 
+#[path = "runtime/process_exit.rs"]
+mod process_exit;
+
 struct Environment {
     binary: String,
     home: String,
@@ -788,12 +791,17 @@ struct Admission {
     signal: CancellationToken,
     marked: Cell<bool>,
     hold: Option<(Notify, Notify)>,
+    reason: Option<&'static str>,
 }
 
 #[async_trait(?Send)]
 impl AgentExecutionAdmission for Admission {
     fn signal(&self) -> &CancellationToken {
         &self.signal
+    }
+
+    fn abort_reason(&self) -> Option<String> {
+        self.reason.map(str::to_owned)
     }
 
     async fn mark_started(&self) -> ExecutorResult<()> {
@@ -1055,6 +1063,7 @@ async fn overlapping_turns(close_publisher: bool) {
                 }
             }
         });
+        let prior_publisher = Rc::downgrade(&start.execution.operation.publish);
         let id = "overlapping-session";
         runtime
             .run_turn(FactoryResumeRequest {
@@ -1064,6 +1073,7 @@ async fn overlapping_turns(close_publisher: bool) {
             .await
             .unwrap();
         assert_eq!(event_types(&first.borrow()), ["run-ended"]);
+        assert!(prior_publisher.upgrade().is_some());
         closed.set(close_publisher);
 
         let second = Rc::new(RefCell::new(Vec::new()));
@@ -1093,6 +1103,9 @@ async fn overlapping_turns(close_publisher: bool) {
                 .await;
         } else {
             first_row.notified().await;
+        }
+        while prior_publisher.upgrade().is_some() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
         }
         assert!(second.borrow().is_empty());
         assert!(!resumed.is_finished());
@@ -1129,4 +1142,39 @@ async fn overlapping_turns(close_publisher: bool) {
     })
     .await
     .unwrap();
+}
+
+#[tokio::test]
+async fn publishes_output_before_the_process_exit_failure_on_its_own_operation() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let runtime = setup(root.path());
+            let events = Rc::new(RefCell::new(Vec::new()));
+            let prompt = "factory resume then exit";
+            timeout(
+                Duration::from_secs(10),
+                runtime.run_turn(FactoryResumeRequest {
+                    start: request(root.path(), prompt, "synthetic-chat", events.clone()),
+                    agent_session_id: "synthetic".to_owned(),
+                }),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            let events = events.borrow();
+            assert!(matches!(events.as_slice(), [
+                AgentRuntimeEvent::Rows { rows },
+                AgentRuntimeEvent::RunEnded {
+                    run_id,
+                    outcome: ProviderRunOutcome::Failed { error: Some(error) },
+                    ..
+                },
+            ] if matches!(rows.as_slice(), [row] if matches!(&row.message,
+                ChatMessage::Assistant(message) if message.content == "Reply: factory resume then exit"))
+                && run_id == prompt && error.code == "PROVIDER_FAILURE"
+                && error.message.as_deref() == Some("Factory process exited before completion (code 7)")));
+            runtime.shutdown();
+        })
+        .await;
 }

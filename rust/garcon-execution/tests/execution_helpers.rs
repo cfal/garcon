@@ -46,7 +46,7 @@ use garcon_execution::{
 };
 use garcon_interface::{
     errors::{
-        AgentCallError, AgentDeliveryOutcome, AgentIntegrationError,
+        AgentCallError, AgentDeliveryOutcome, AgentIntegrationError, AgentIntegrationErrorCode,
         is_agent_integration_error_code,
     },
     execution::AgentExecutionAdmission,
@@ -55,6 +55,7 @@ use garcon_interface::{
 use garcon_js::{Number, clock::ManualClock, json::Opaque};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
+use tokio_util::sync::CancellationToken;
 
 #[path = "support/accepted_input_handler_trace.rs"]
 mod accepted_input_handler_trace;
@@ -621,6 +622,152 @@ async fn keeps_terminal_ledger_state_pending_until_the_public_barrier() {
     assert_eq!(trace["result"][2]["receipt"]["state"], "pending");
     assert_eq!(trace["result"][4]["receipt"]["state"], "completed");
     assert_eq!(trace["result"][4]["receipt"]["output"]["text"], "draft");
+}
+
+#[tokio::test]
+async fn projects_complete_failed_interrupted_and_expired_results() {
+    let completed = command_settlement_trace(
+        "agent-run",
+        &json!([
+            ["result", {"type":"text","text":"done"}],
+            ["terminal", "finished"],
+            ["publish"],
+            ["project"]
+        ]),
+    )
+    .await;
+    let receipt = &completed["result"][3];
+    assert_eq!(receipt["kind"], "found");
+    assert_eq!(receipt["receipt"]["state"], "completed");
+    assert_eq!(
+        receipt["receipt"]["output"],
+        json!({"availability":"available","completeness":"complete","text":"done"})
+    );
+
+    let failed = command_settlement_trace(
+        "agent-run",
+        &json!([
+            ["settleOperationFailure", {
+                "kind":"domain","code":"CARRYOVER_COMPACTION_FAILED",
+                "message":"provider failed","status":500
+            }],
+            ["publish"],
+            ["project"]
+        ]),
+    )
+    .await;
+    let receipt = &failed["result"][2]["receipt"];
+    assert_eq!(receipt["state"], "failed");
+    assert_eq!(receipt["error"], "provider failed");
+    assert_eq!(receipt["errorCode"], "CARRYOVER_COMPACTION_FAILED");
+    assert_eq!(
+        receipt["output"],
+        json!({"availability":"unavailable","reason":"no-final-response"})
+    );
+
+    let interrupted = command_settlement_trace(
+        "agent-run",
+        &json!([
+            ["terminal", "finished"],
+            ["publish", "user-stop"],
+            ["project"]
+        ]),
+    )
+    .await;
+    assert_eq!(interrupted["result"][2]["receipt"]["state"], "interrupted");
+    assert_eq!(interrupted["result"][2]["receipt"]["reason"], "user-stop");
+
+    let expired = command_settlement_trace(
+        "agent-run",
+        &json!([
+            ["update", {"turnResult":{"availability":"unavailable","reason":"expired"}}],
+            ["project"]
+        ]),
+    )
+    .await;
+    assert_eq!(expired["result"][1], json!({"kind":"expired"}));
+}
+
+async fn project_unavailable_output(reason: &str) -> Value {
+    let trace = command_settlement_trace(
+        "agent-run",
+        &json!([
+            ["update", {
+                "status":"finished","publicTerminalAt":"2026-07-31T12:01:00.000Z",
+                "turnResult":{"availability":"unavailable","reason":reason}
+            }],
+            ["project"]
+        ]),
+    )
+    .await;
+    let receipt = &trace["result"][1];
+    assert_eq!(receipt["kind"], "found");
+    assert_eq!(receipt["receipt"]["state"], "completed");
+    receipt["receipt"]["output"].clone()
+}
+
+#[tokio::test]
+async fn does_not_expose_truncated_output_after_the_per_turn_limit() {
+    assert_eq!(
+        project_unavailable_output("too-large").await,
+        json!({"availability":"unavailable","reason":"too-large"})
+    );
+}
+
+#[tokio::test]
+async fn projects_aggregate_retention_pressure_distinctly() {
+    assert_eq!(
+        project_unavailable_output("retention-pressure").await,
+        json!({"availability":"unavailable","reason":"retention-pressure"})
+    );
+}
+
+#[tokio::test]
+async fn preserves_executor_admission_pressure_on_the_s_receipt() {
+    for command_type in ["chat-start", "agent-run"] {
+        let ledger = Rc::new(
+            CommandLedger::new(
+                CommandLedgerOptions::default(),
+                Rc::new(ManualClock::new(0)),
+            )
+            .unwrap(),
+        );
+        let LedgerAcceptResult::Accepted { record } = ledger
+            .accept(&LedgerAcceptInput {
+                command_type: command_type.into(),
+                chat_id: CHAT.into(),
+                client_request_id: REQUEST.into(),
+                payload: Opaque::from_value(json!({})),
+                turn_id: Some(TURN.into()),
+                entry_id: None,
+            })
+            .await
+            .unwrap()
+        else {
+            panic!("new ledger did not accept {command_type}")
+        };
+        let error = AgentCallError::with_code(
+            AgentDeliveryOutcome::NotDispatched,
+            "Executor is busy",
+            AgentIntegrationErrorCode::EXECUTOR_BUSY,
+        );
+        ChatCommandSettlement::new(ledger.clone())
+            .settle_operation_failure(&command(record.key), &error)
+            .await
+            .unwrap();
+        ledger.mark_public_terminal(CHAT, TURN, None).await.unwrap();
+        let terminal = ledger
+            .wait_for_turn_terminal(CHAT, TURN, &CancellationToken::new(), || "aborted")
+            .await
+            .unwrap()
+            .unwrap();
+        let projected = serialized(project_agent_turn_receipt(&terminal));
+        assert_eq!(projected["receipt"]["state"], "failed", "{command_type}");
+        assert_eq!(
+            projected["receipt"]["errorCode"], "EXECUTOR_BUSY",
+            "{command_type}"
+        );
+    }
 }
 
 #[tokio::test]

@@ -35,7 +35,16 @@ pub use generation::{GitGenerationRoutes, create_git_generation_routes};
 use request_fields::{GitInputError, number_in_range, read_input};
 
 pub fn create_git_routes(executors: Rc<ExecutorManager>, budget_ms: f64) -> RouteMap<Route> {
+    create_git_routes_with(async move |executor_id, signal, call| {
+        dispatch(&executors, executor_id, signal, call, budget_ms).await
+    })
+}
+
+fn create_git_routes_with(
+    dispatch: impl AsyncFn(&str, &CancellationToken, ExecutionGitRequests) -> RouteResult + 'static,
+) -> RouteMap<Route> {
     use GitMethod::*;
+    let dispatch = Rc::new(dispatch);
     [
         ("status", Method::GET, GetStatus),
         ("initial-commit", Method::POST, InitialCommit),
@@ -95,10 +104,10 @@ pub fn create_git_routes(executors: Rc<ExecutorManager>, budget_ms: f64) -> Rout
     ]
     .into_iter()
     .map(|(path, http, method)| {
-        let executors = executors.clone();
+        let dispatch = dispatch.clone();
         let query = http == Method::GET;
         let route = Route::new(Default::default(), move |request, url, _| {
-            let executors = executors.clone();
+            let dispatch = dispatch.clone();
             async move {
                 let signal = request.body().cancellation().clone();
                 let input = match read_input(method, query, request, &url).await {
@@ -106,7 +115,7 @@ pub fn create_git_routes(executors: Rc<ExecutorManager>, budget_ms: f64) -> Rout
                     Err(error) => return error.response(),
                 };
                 match match_request(method, &input.fields) {
-                    Ok(call) => dispatch(&executors, &input.executor_id, &signal, call, budget_ms)
+                    Ok(call) => dispatch(&input.executor_id, &signal, call)
                         .await
                         .or_else(|error| git_route_failure(error.as_ref())),
                     Err(error) => error.response(),
@@ -117,6 +126,11 @@ pub fn create_git_routes(executors: Rc<ExecutorManager>, budget_ms: f64) -> Rout
     })
     .collect()
 }
+
+#[cfg(test)]
+mod comparison_tests;
+#[cfg(test)]
+mod workbench_tests;
 
 fn match_request(
     method: GitMethod,
@@ -306,9 +320,14 @@ async fn dispatch(
         ..Default::default()
     });
     macro_rules! dispatch {
-        ($($variant:ident => $method:ident),+ $(,)?) => {
+        ($($plain:ident => $call:ident),+; $($traced:ident => $trace_call:ident),+ $(,)?) => {
             match call {
-                $(GitRequests::$variant(input) => scoped_json(executor_id, method, service.$method(input, options).await?, started),)+
+                $(GitRequests::$plain(input) => scoped_json(executor_id, method, service.$call(input, options).await?, started, None),)+
+                $(GitRequests::$traced(input) => {
+                    let result = service.$trace_call(input, options).await?;
+                    let trace = review::GitRouteTrace::from(&result.result);
+                    scoped_json(executor_id, method, result, started, Some(trace))
+                },)+
                 _ => Err(GitServiceError::new(GitServiceErrorCode::GIT_INVALID_INPUT, "Invalid Git route operation").into()),
             }
         };
@@ -326,11 +345,10 @@ async fn dispatch(
         MarkConflictResolved => mark_conflict_resolved, GetStashes => get_stashes,
         CreateStash => create_stash, ApplyStash => apply_stash, PopStash => pop_stash,
         DropStash => drop_stash, GetFileHistory => get_file_history, GetBlame => get_blame,
-        GetGraph => get_graph,
+        GetGraph => get_graph, StageSelection => stage_selection, StageHunk => stage_hunk;
         GetHistoryCommits => get_history_commits, GetCommitSnapshot => get_commit_snapshot,
         GetWorkbenchSnapshot => get_workbench_snapshot, GetWorkingTreeFingerprint => get_working_tree_fingerprint,
         GetQuickSummary => get_quick_summary, GetReviewDocumentFileBodies => get_review_document_file_bodies,
-        StageSelection => stage_selection, StageHunk => stage_hunk,
         GetComparisonSnapshot => get_comparison_snapshot, GetComparisonFreshness => get_comparison_freshness,
     )
 }
@@ -340,6 +358,7 @@ fn scoped_json(
     method: GitMethod,
     mut result: ExecutionGitResult<impl Serialize>,
     started: std::time::Instant,
+    trace: Option<review::GitRouteTrace>,
 ) -> RouteResult {
     if result.scope.executor_id != executor_id {
         let code = if is_git_mutation(method) {
@@ -350,8 +369,8 @@ fn scoped_json(
         return Err(GitServiceError::new(code, "Git returned a different executor").into());
     }
     let diagnostics = result.diagnostics.take();
-    if review::traces(method) {
-        return review::trace_response(method, &result, diagnostics, started);
+    if let Some(trace) = trace {
+        return review::trace_response(&result, diagnostics, started, trace);
     }
     Ok(json_response(StatusCode::OK, &result)?)
 }

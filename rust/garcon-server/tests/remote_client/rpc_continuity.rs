@@ -57,7 +57,7 @@ impl AgentSingleQuery for Probe {
         if self.blocked.get() {
             tokio::select! {
                 biased;
-                () = request.signal.cancelled() => {
+                () = request.signal.token().cancelled() => {
                     self.cancelled.set(self.cancelled.get() + 1);
                     self.changed.notify_one();
                     return Err(abort_error());
@@ -89,7 +89,7 @@ async fn query(
             settings: integration.settings.defaults().unwrap(),
             endpoint: None,
             timeout_ms: None,
-            signal,
+            signal: garcon_base::abort_signal::AbortSignal::from_token(signal),
         })
         .await
 }
@@ -352,7 +352,7 @@ async fn disposing_the_executor_settles_a_parked_call_as_unknown_and_a_held_call
 
 remote_fault_test! {
 async fn a_restarted_worker_leaves_a_parked_call_unknown_and_a_held_call_not_dispatched() {
-    in_both_directions_with_provider(Probe::install, async |fixture, probe| {
+    remote_faults::in_both_directions_with_restarts(Probe::install, async |fixture, probe| {
         let integration = fixture.integration().await;
         let old_instance = integration.producers.scope().unwrap().instance_id;
         probe.blocked.set(true);
@@ -366,7 +366,7 @@ async fn a_restarted_worker_leaves_a_parked_call_unknown_and_a_held_call_not_dis
                 .client
                 .on_availability_changed(Rc::new(move |state| did_change.send(state).unwrap())),
         );
-        fixture.worker_link.dispose().await;
+        fixture.stop_worker_for_restart().await;
         assert_eq!(
             changes.recv().await.unwrap(),
             ExecutorAvailability::Reconnecting

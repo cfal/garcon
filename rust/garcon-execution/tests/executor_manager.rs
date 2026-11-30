@@ -64,6 +64,12 @@ type AvailabilityListener = Rc<dyn Fn(ExecutorAvailability)>;
 
 #[path = "executor_manager/availability.rs"]
 mod availability;
+#[path = "executor_manager/durability.rs"]
+mod durability;
+#[path = "executor_manager/provider_discovery.rs"]
+mod provider_discovery;
+#[path = "executor_manager/reference_publication.rs"]
+mod reference_publication;
 #[path = "executor_manager/working_directory.rs"]
 mod working_directory;
 
@@ -71,6 +77,7 @@ struct Runtime {
     id: String,
     info: RefCell<ExecutorInfo>,
     availability: Cell<ExecutorAvailability>,
+    discovery_requests: RefCell<Option<Vec<ApiProviderDiscoveryRequest>>>,
     listener: RefCell<Option<AvailabilityListener>>,
     hold_info: RefCell<Option<oneshot::Receiver<()>>>,
     rpc: RefCell<Option<Rc<ExecutorRpc>>>,
@@ -96,6 +103,7 @@ impl Runtime {
                 },
             }),
             availability: Cell::new(availability),
+            discovery_requests: RefCell::new(None),
             listener: RefCell::default(),
             hold_info: RefCell::default(),
             rpc: RefCell::default(),
@@ -147,10 +155,20 @@ impl ExecutionRuntimeApi for Runtime {
     }
     async fn discover_api_provider_models(
         &self,
-        _: ApiProviderDiscoveryRequest,
-        _: Option<ExecutorCallOptions>,
+        request: ApiProviderDiscoveryRequest,
+        options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<ApiProviderModelDiscoveryResponse> {
-        Err("unexpected discovery request".into())
+        let mut calls = self.discovery_requests.borrow_mut();
+        let Some(calls) = calls.as_mut() else {
+            return Err("unexpected discovery request".into());
+        };
+        assert!(options.is_none());
+        calls.push(request);
+        Ok(ApiProviderModelDiscoveryResponse {
+            success: true,
+            models: Some(vec![]),
+            error: None,
+        })
     }
     async fn get_files_service(
         &self,
@@ -245,6 +263,13 @@ async fn fixture() -> (TempDir, Rc<ExecutorManager>, Rc<Runtime>) {
 }
 
 async fn fixture_with_local(local: Rc<Runtime>) -> (TempDir, Rc<ExecutorManager>, Rc<Runtime>) {
+    fixture_with_logger(local, Rc::new(create_logger("executor-manager-test"))).await
+}
+
+async fn fixture_with_logger(
+    local: Rc<Runtime>,
+    logger: Rc<dyn garcon_base::log::Logger>,
+) -> (TempDir, Rc<ExecutorManager>, Rc<Runtime>) {
     let root = tempfile::tempdir().unwrap();
     let snapshot = json!({"version":1,"executors":[{
         "id":ID,"label":"Synthetic worker","enabled":true,
@@ -272,7 +297,7 @@ async fn fixture_with_local(local: Rc<Runtime>) -> (TempDir, Rc<ExecutorManager>
         config,
         remote_factory: factory.clone(),
         resolve_credential: Rc::new(|_, _, _| Box::pin(async { Ok(None) })),
-        logger: Rc::new(create_logger("executor-manager-test")),
+        logger,
     })
     .await
     .unwrap();
@@ -617,6 +642,85 @@ impl ControllerCliRoutes for NoRoutes {
     async fn invoke(&self, _: CliHttpRequest, _: DelegatedCliContext) -> Option<CliRouteResponse> {
         None
     }
+}
+
+#[tokio::test]
+async fn advertised_url_and_unchanged_connector_edits_stay_available_while_busy() {
+    LocalSet::new()
+        .run_until(tokio::time::timeout(
+            std::time::Duration::from_secs(15),
+            async {
+                let (_root, manager, _runtime) = fixture().await;
+                let controller = manager.inbound_link(ID).unwrap();
+                let address = controller.listen(0, "0.0.0.0", None).await.unwrap();
+                let mut options = WebSocketLinkOptions::new(LinkRole::Worker, SECRET.into());
+                options.no_tls = true;
+                let worker = WebSocketLink::new(options).unwrap();
+                let ready = Rc::new(tokio::sync::Notify::new());
+                let _ready = manager.on_availability_changed(Rc::new({
+                    let ready = ready.clone();
+                    move |id, phase| {
+                        if id == ID && phase == ExecutorAvailability::Ready {
+                            ready.notify_one();
+                        }
+                    }
+                }));
+                worker.dial(&address).unwrap();
+                ready.notified().await;
+                assert!(manager.is_ready(ID));
+                let session = controller.current().unwrap().id.clone();
+                let checks = Rc::new(Cell::new(0));
+                manager.set_guards(ExecutorConfigGuards {
+                    assert_idle: Rc::new({
+                        let checks = checks.clone();
+                        move |id| {
+                            assert_eq!(id, ID);
+                            checks.update(|count| count + 1);
+                            Err(
+                                DomainError::new(ErrorCode::EXECUTOR_IN_USE, "Busy", 409, false)
+                                    .into(),
+                            )
+                        }
+                    }),
+                    ..ExecutorConfigGuards::default()
+                });
+                let url = format!("wss://controller.example/synthetic/{ID}#secret={SECRET}");
+                let connection =
+                    json!({"direction":"executor-connects","connectionUrl":url,"noTls":true});
+                for request in [
+                    json!({"connection":connection}),
+                    json!({"connection":connection,"enabled":true}),
+                ] {
+                    manager.update(ID.into(), request, None).await.unwrap();
+                    assert!(manager.is_ready(ID));
+                    assert!(Rc::ptr_eq(&controller, &manager.inbound_link(ID).unwrap()));
+                    assert_eq!(controller.current().unwrap().id, session);
+                    assert_eq!(
+                        manager.config.connection(ID, None).unwrap().connection_url,
+                        url
+                    );
+                    assert_eq!(checks.get(), 0);
+                }
+                let mut disruptive = connection;
+                disruptive["noTls"] = json!(false);
+                let error = manager
+                    .update(ID.into(), json!({"connection":disruptive}), None)
+                    .await
+                    .err()
+                    .unwrap();
+                assert_eq!(
+                    as_domain_error(error.as_ref()).unwrap().code,
+                    ErrorCode::EXECUTOR_IN_USE
+                );
+                assert_eq!(checks.get(), 1);
+                assert!(manager.is_ready(ID));
+                assert_eq!(controller.current().unwrap().id, session);
+                manager.dispose().await.unwrap();
+                worker.dispose().await;
+            },
+        ))
+        .await
+        .unwrap();
 }
 
 #[tokio::test]

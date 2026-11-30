@@ -215,6 +215,119 @@ fn validates_every_indexer_event_tuple() {
 }
 
 #[test]
+fn validates_typed_reader_events_and_page_bounds() {
+    use garcon_contract::chat_search::{
+        ChatSearchIndexStatus, ChatSearchPage, ChatSearchResult, ChatSearchSnippet,
+    };
+    use garcon_js::Number;
+
+    let identity = WorkerIdentity {
+        epoch: 1,
+        request_id: 1,
+    };
+    assert!(valid_reader_event(&ReaderEvent::Opened, identity));
+    assert!(valid_reader_event(&ReaderEvent::Closed, identity));
+    let hit = ChatSearchResult {
+        chat_id: "chat-0001".into(),
+        transcript_view_id: "view-0001".into(),
+        score: Number::from(1.0),
+        matched_message_count: 1,
+        snippets: vec![ChatSearchSnippet {
+            ordinal: 1,
+            role: ChatSearchSnippetRole::User,
+            timestamp: None,
+            text: "alpha".into(),
+        }],
+    };
+    let sample = SearchIndexResult {
+        mode: ChatSearchResultMode::Page,
+        snippet_limit: 3,
+        results: vec![hit.clone()],
+        page: ChatSearchPage {
+            offset: 0,
+            limit: 20,
+            total: 1,
+            has_more: false,
+            next_offset: None,
+        },
+        index: ChatSearchIndexStatus {
+            indexed_chat_count: 1,
+            pending_chat_count: 0,
+            failed_chat_count: 0,
+            unindexed_chat_count: 0,
+            unsupported_chat_count: 0,
+            results_truncated: false,
+            failed_chats: Vec::new(),
+            failed_chats_omitted_count: 0,
+        },
+    };
+    let valid = |result| valid_reader_event(&ReaderEvent::SearchResult(result), identity);
+    assert!(valid(sample.clone()));
+    for (offset, limit, total, next_offset, result_count, expected) in [
+        (0, 20, 2, Some(1), 1, true),
+        (0, 20, 2, Some(2), 1, false),
+        (0, 20, 3, Some(2), 1, false),
+        (0, 0, 1, None, 1, false),
+        (9_999, 1, 10_001, Some(10_000), 1, false),
+        (2, 20, 1, None, 0, true),
+        (0, 1, 2, Some(1), 2, false),
+    ] {
+        assert_eq!(
+            valid(SearchIndexResult {
+                results: vec![hit.clone(); result_count],
+                page: ChatSearchPage {
+                    offset,
+                    limit,
+                    total,
+                    has_more: next_offset.is_some(),
+                    next_offset,
+                },
+                ..sample.clone()
+            }),
+            expected,
+            "{offset}/{limit}/{total}/{next_offset:?}/{result_count}"
+        );
+    }
+
+    let maximum = ChatSearchResult {
+        chat_id: "c".repeat(256),
+        transcript_view_id: "v".repeat(256),
+        score: Number::from(-f64::MAX),
+        matched_message_count: MAX_SAFE_ORDINAL,
+        snippets: vec![ChatSearchSnippet {
+            ordinal: MAX_SAFE_ORDINAL,
+            role: ChatSearchSnippetRole::Assistant,
+            timestamp: Some("t".repeat(SEARCH_TIMESTAMP_MAX_BYTES)),
+            text: "\0".repeat(CHAT_SEARCH_MAX_SNIPPET_CODE_POINTS),
+        }],
+    };
+    let mut prefix = SearchIndexResult {
+        mode: ChatSearchResultMode::Prefix,
+        snippet_limit: 1,
+        results: vec![maximum.clone(); 500],
+        page: ChatSearchPage {
+            offset: 0,
+            limit: 500,
+            total: 501,
+            has_more: true,
+            next_offset: Some(500),
+        },
+        ..sample
+    };
+    assert!(serde_json::to_vec(&prefix).unwrap().len() < MAX_FRAME_BYTES);
+    assert!(valid(prefix.clone()));
+    prefix.page.total = 1;
+    prefix.page.has_more = false;
+    prefix.page.next_offset = None;
+    prefix.results = vec![maximum.clone()];
+    prefix.results[0].snippets[0].timestamp = Some("t".repeat(SEARCH_TIMESTAMP_MAX_BYTES + 1));
+    assert!(!valid(prefix.clone()));
+    prefix.results = vec![maximum];
+    prefix.results[0].snippets[0].text = "x".repeat(CHAT_SEARCH_MAX_SNIPPET_CODE_POINTS + 1);
+    assert!(!valid(prefix));
+}
+
+#[test]
 fn frame_split_preserves_every_entry_in_order() {
     let input: Vec<_> = (1..=2_001)
         .rev()

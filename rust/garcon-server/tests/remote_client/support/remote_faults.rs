@@ -3,16 +3,11 @@
 pub mod cli;
 mod native_provider;
 mod provider;
+mod restart_listener;
 pub mod turns;
 mod watchdog;
 
-use std::{
-    cell::RefCell,
-    collections::HashMap,
-    rc::Rc,
-    sync::{PoisonError, RwLock},
-    time::Duration,
-};
+use std::{cell::RefCell, collections::HashMap, ffi::OsString, rc::Rc, time::Duration};
 
 use garcon_base::{
     executor_connection_url::create_executor_secret,
@@ -34,7 +29,7 @@ use garcon_interface::{
     execution_runtime::ExecutorAvailability, integration::AgentIntegration,
     resources::AgentResourceScope,
 };
-use garcon_js::json::parse;
+use garcon_js::json::parse_transcript_envelope as parse;
 use garcon_link::{
     link_handshake::LinkRole,
     rpc_lane::RpcLane,
@@ -43,7 +38,7 @@ use garcon_link::{
 };
 use serde_json::Value;
 use tokio::{
-    sync::{Notify, mpsc},
+    sync::{Notify, mpsc, oneshot},
     task::LocalSet,
 };
 
@@ -54,28 +49,40 @@ pub use provider::{
     AGENT, Provider, assert_unknown, cancelled, chat, context, context_for_chat, resume, session,
     start,
 };
+use restart_listener::RestartListener;
 use watchdog::enter;
-pub use watchdog::mark;
+pub use watchdog::{mark, run_guarded};
 
 const ID: &str = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
 // This bounds one dial direction (setup, body, and disposal), not a product deadline.
 pub const LIMIT: Duration = Duration::from_secs(120);
 
-static TEST_EXECUTION: RwLock<()> = RwLock::new(());
-
-pub fn run_shared(name: &'static str, test: impl FnOnce()) {
-    let _admitted = TEST_EXECUTION
-        .read()
-        .unwrap_or_else(PoisonError::into_inner);
-    watchdog::run_guarded(name, test);
+pub struct FrozenTime {
+    _until_drop: oneshot::Sender<()>,
 }
 
-pub fn run_exclusive(name: &'static str, test: impl FnOnce()) {
-    let _admitted = TEST_EXECUTION
-        .write()
-        .unwrap_or_else(PoisonError::into_inner);
-    watchdog::run_guarded(name, test);
+impl FrozenTime {
+    pub fn new() -> Self {
+        tokio::time::pause();
+        let (until_drop, dropped) = oneshot::channel();
+        // Tokio inhibits auto-advance during blocking work, so real I/O can
+        // reach a barrier without spending any of the request's budget.
+        tokio::task::spawn_blocking(move || {
+            let _ = dropped.blocking_recv();
+        });
+        Self {
+            _until_drop: until_drop,
+        }
+    }
 }
+
+impl Drop for FrozenTime {
+    fn drop(&mut self) {
+        tokio::time::resume();
+    }
+}
+
+type ConfigureChildEnvironment = fn(&str, &mut Vec<(OsString, OsString)>);
 
 #[derive(Clone, Copy)]
 pub struct FixtureLimits {
@@ -83,6 +90,8 @@ pub struct FixtureLimits {
     pub timeout: Duration,
     pub reconnect_grace_ms: Option<u64>,
     pub relay: WorkerFixtureRelayOptions,
+    pub configure_child_environment: Option<ConfigureChildEnvironment>,
+    pub restartable_listener: bool,
 }
 
 impl Default for FixtureLimits {
@@ -91,6 +100,8 @@ impl Default for FixtureLimits {
             timeout: Duration::ZERO,
             reconnect_grace_ms: None,
             relay: WorkerFixtureRelayOptions::default(),
+            configure_child_environment: None,
+            restartable_listener: false,
         }
     }
 }
@@ -107,6 +118,7 @@ pub struct Fixture {
     worker: WorkerFixture,
     secret: String,
     listener_address: String,
+    restart_listener: Option<RestartListener>,
     controller_dials: bool,
     _project: tempfile::TempDir,
 }
@@ -167,10 +179,13 @@ impl Fixture {
         let from_worker = Wire::new(&worker_link);
         let mut provider = None;
         let mut data = None;
-        let environment: Vec<_> = ["PATH", "SystemRoot"]
+        let mut environment: Vec<_> = ["PATH", "SystemRoot"]
             .into_iter()
             .filter_map(|name| std::env::var_os(name).map(|value| (name.into(), value)))
             .collect();
+        if let Some(configure) = limits.configure_child_environment {
+            configure(&project, &mut environment);
+        }
         mark("building the worker");
         let worker = WorkerFixture::start(
             worker_link.clone(),
@@ -196,6 +211,12 @@ impl Fixture {
             (&controller, &worker_link)
         };
         let address = listener.listen(0, "0.0.0.0", None).await.unwrap();
+        let (address, restart_listener) = if limits.restartable_listener {
+            let (address, relay) = RestartListener::start(&address).await;
+            (address, Some(relay))
+        } else {
+            (address, None)
+        };
         dialer.dial(&address).unwrap();
         let fixture = Self {
             client,
@@ -209,6 +230,7 @@ impl Fixture {
             worker,
             secret,
             listener_address: address,
+            restart_listener,
             controller_dials,
             _project: temp,
         };
@@ -273,6 +295,19 @@ impl Fixture {
             .unwrap()
     }
 
+    pub async fn hold_primary_replacement(&self) -> (String, Frame) {
+        let old = self.controller.current().unwrap();
+        let mut holding = self.from_worker.hold("result", "executor.describe");
+        old.close(None);
+        let replacement = holding.recv().await.unwrap();
+        assert_ne!(old.id, replacement.session.id);
+        assert_eq!(
+            self.client.availability(),
+            ExecutorAvailability::Reconnecting
+        );
+        (old.id.clone(), replacement)
+    }
+
     pub async fn round_trip(&self) {
         mark("waiting for the primary running-sessions round trip");
         self.integration()
@@ -297,6 +332,14 @@ impl Fixture {
 
     pub fn relay_binding_count(&self) -> usize {
         self.worker.relay_binding_count()
+    }
+
+    pub async fn stop_worker_for_restart(&self) {
+        mark("stopping the old worker before replacement");
+        if self.controller_dials {
+            self.restart_listener.as_ref().unwrap().pause();
+        }
+        self.worker_link.dispose().await;
     }
 
     pub async fn start_replacement_worker(
@@ -330,11 +373,9 @@ impl Fixture {
         )
         .unwrap();
         if self.controller_dials {
-            let port = url::Url::parse(&self.listener_address)
-                .unwrap()
-                .port()
-                .unwrap();
-            link.listen(port, "0.0.0.0", None).await.unwrap();
+            mark("publishing the replacement worker listener through the relay");
+            let address = link.listen(0, "0.0.0.0", None).await.unwrap();
+            self.restart_listener.as_ref().unwrap().point_at(&address);
         } else {
             link.dial(&self.listener_address).unwrap();
         }
@@ -343,6 +384,9 @@ impl Fixture {
 
     pub async fn restart_controller(&self) -> (Rc<dyn ManagedRemoteExecutor>, Rc<WebSocketLink>) {
         mark("disposing the controller link for a restart");
+        if !self.controller_dials {
+            self.restart_listener.as_ref().unwrap().pause();
+        }
         self.controller.dispose().await;
         let mut options = WebSocketLinkOptions::new(LinkRole::Controller, self.secret.clone());
         options.executor_id = Some(ID.into());
@@ -364,11 +408,8 @@ impl Fixture {
         if self.controller_dials {
             link.dial(&self.listener_address).unwrap();
         } else {
-            let port = url::Url::parse(&self.listener_address)
-                .unwrap()
-                .port()
-                .unwrap();
-            link.listen(port, "0.0.0.0", None).await.unwrap();
+            let address = link.listen(0, "0.0.0.0", None).await.unwrap();
+            self.restart_listener.as_ref().unwrap().point_at(&address);
         }
         let changed = Rc::new(Notify::new());
         let _off = Subscription::new(client.on_availability_changed(Rc::new({
@@ -399,6 +440,21 @@ pub async fn in_both_directions_with_provider<T>(
     test: impl AsyncFnMut(&Fixture, T),
 ) {
     in_both_directions_with_grace(None, configure, test).await;
+}
+
+pub async fn in_both_directions_with_restarts<T>(
+    configure: impl FnMut(AgentResourceScope, &mut AgentIntegration) -> T,
+    test: impl AsyncFnMut(&Fixture, T),
+) {
+    in_both_directions_with_limits(
+        FixtureLimits {
+            restartable_listener: true,
+            ..Default::default()
+        },
+        configure,
+        test,
+    )
+    .await;
 }
 
 pub async fn in_both_directions_with_grace<T>(
@@ -625,7 +681,7 @@ pub struct Wire {
 }
 
 impl Wire {
-    fn new(link: &WebSocketLink) -> Self {
+    pub fn new(link: &WebSocketLink) -> Self {
         let rules = Rc::new(RefCell::new(Vec::<Rule>::new()));
         let sessions = Rc::new(RefCell::new(Vec::new()));
         let setup = Rc::new({

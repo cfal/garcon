@@ -105,6 +105,70 @@ async fn patch_execution_settings_normalizes_modes_and_patches_agent_and_registr
 }
 
 #[tokio::test]
+async fn a_permission_reset_waits_for_native_provider_admission() {
+    LocalSet::new()
+        .run_until(async {
+            for saved in [PermissionMode::Default, PermissionMode::ManualBypass] {
+                let f = Fixture::open(true).await;
+                let registry = f.controller.chats().registry();
+                registry
+                    .update_chat(
+                        CHAT,
+                        garcon_chats::store::ChatRegistryPatch {
+                            permission_mode: Some(saved),
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap()
+                    .unwrap();
+                let (admitting, before_started) = oneshot::channel();
+                let (admit, hold_admission) = oneshot::channel();
+                let (admitted, after_started) = oneshot::channel();
+                let (finish, hold_terminal) = oneshot::channel();
+                f.provider
+                    .resume_admission_barrier
+                    .set(Some((admitting, hold_admission)));
+                f.provider
+                    .resume_barrier
+                    .set(Some((admitted, hold_terminal)));
+                let (status, _, reply) = f.http("POST", "run", json!({
+                "chatId":CHAT, "transcriptViewId":f.view.as_str(), "command":"Synthetic input",
+                "clientRequestId":"reset-race", "clientMessageId":"reset-input",
+            })).await;
+                assert_eq!(status, 202, "{reply}");
+                timeout(WAIT, before_started).await.unwrap().unwrap();
+                let reset = || {
+                    f.http(
+                        "PATCH",
+                        "execution-settings",
+                        json!({
+                            "chatId":CHAT, "permissionMode":"default",
+                        }),
+                    )
+                };
+                let (status, _, reply) = reset().await;
+                assert_eq!(status, 409, "{reply}");
+                assert_eq!(reply["errorCode"], "SESSION_BUSY");
+                assert_eq!(reply["retryable"], true);
+                assert_eq!(registry.get_chat(CHAT).unwrap().permission_mode, saved);
+                assert!(f.provider.configuration_applies.borrow().is_empty());
+                admit.send(()).unwrap();
+                timeout(WAIT, after_started).await.unwrap().unwrap();
+                let (status, _, reply) = reset().await;
+                assert_eq!(status, 200, "{reply}");
+                assert_eq!(
+                    registry.get_chat(CHAT).unwrap().permission_mode,
+                    PermissionMode::Default
+                );
+                assert_eq!(f.provider.configuration_applies.borrow().len(), 1);
+                finish.send(()).unwrap();
+                f.close().await;
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn patch_execution_settings_preserves_manual_bypass_mode() {
     with_native_chat(async |f| {
         let (status, _, reply) = f
@@ -200,12 +264,14 @@ async fn patch_model_patches_model_selection_metadata() {
         {
             let validated = f.provider.validated_endpoints.borrow();
             assert_eq!(validated.len(),1);
-            assert_eq!(validated[0].api_provider_id,PROFILE);
-            assert_eq!(validated[0].endpoint_id,ENDPOINT);
-            assert_eq!(validated[0].model,ENDPOINT_MODEL);
+            let (endpoint, deadline) = &validated[0];
+            assert!(deadline.is_some());
+            assert_eq!(endpoint.api_provider_id,PROFILE);
+            assert_eq!(endpoint.endpoint_id,ENDPOINT);
+            assert_eq!(endpoint.model,ENDPOINT_MODEL);
             let applied = f.provider.configuration_applies.borrow();
             assert_eq!(applied.len(),1);
-            assert_eq!(applied[0].configuration.endpoint.as_ref(),Some(&validated[0]));
+            assert_eq!(applied[0].configuration.endpoint.as_ref(),Some(endpoint));
         }
         f.close().await;
     }).await;

@@ -36,28 +36,19 @@ use garcon_interface::{
 use garcon_js::performance_now_ms;
 use garcon_link::rpc::RpcTimeout;
 use remote_faults::{
-    Fixture, Frame, NativeProvider, assert_unknown, assistant_row, cancelled, context,
+    Fixture, FrozenTime, NativeProvider, assert_unknown, assistant_row, cancelled, context,
     in_both_directions, in_both_directions_with_grace, in_both_directions_with_ports,
     in_both_directions_with_provider, in_both_directions_with_reverse_requests, start,
 };
 use tokio::{
     sync::{mpsc, oneshot},
-    time::sleep,
+    time::{Instant, advance},
 };
 use tokio_util::sync::CancellationToken;
 
-async fn hold_replacement(fixture: &Fixture) -> (String, Frame) {
-    let old = fixture.controller.current().unwrap();
-    let mut holding = fixture.from_worker.hold("result", "executor.describe");
-    old.close(None);
-    let replacement = holding.recv().await.unwrap();
-    assert_ne!(old.id, replacement.session.id);
-    assert_eq!(
-        fixture.client.availability(),
-        ExecutorAvailability::Reconnecting
-    );
-    (old.id.clone(), replacement)
-}
+// Allows real redial before the barrier, and stays below link liveness
+// when the remaining time is advanced on the fresh replacement session.
+const LOST_CALL_DEADLINE: Duration = Duration::from_secs(12);
 
 fn inspect(fixture: &Fixture) -> ExecutionProjectInspectRequest {
     ExecutionProjectInspectRequest {
@@ -127,7 +118,7 @@ async fn calls_made_while_the_executor_reconnects_complete_on_the_replacement_se
         async |fixture, native_query| {
             let projects = fixture.client.get_project_service(None).await.unwrap();
             let integration = fixture.integration().await;
-            let (old, description) = hold_replacement(fixture).await;
+            let (old, description) = fixture.hold_primary_replacement().await;
             let mut sent_inspect = fixture
                 .from_controller
                 .observe("request", "projects.inspect");
@@ -147,7 +138,7 @@ async fn calls_made_while_the_executor_reconnects_complete_on_the_replacement_se
                     settings: integration.settings.defaults().unwrap(),
                     endpoint: None,
                     timeout_ms: None,
-                    signal: CancellationToken::new(),
+                    signal: Default::default(),
                 },
             ));
             assert!(poll!(&mut inspected).is_pending());
@@ -181,7 +172,7 @@ async fn a_binding_closed_while_the_executor_reconnects_closes_on_the_replacemen
         let ctx = context(&integration, &fixture.project, "held-close").await;
         let binding = ctx.producer_binding.clone();
         integration.execution.start(start(ctx), None).await.unwrap();
-        let (old, description) = hold_replacement(fixture).await;
+        let (old, description) = fixture.hold_primary_replacement().await;
         let mut sent = fixture
             .from_controller
             .observe("request", "producers.close");
@@ -284,7 +275,7 @@ async fn held_calls_stop_at_their_signal_their_deadline_and_the_reconnect_grace(
         |_, _| (),
         async |fixture, ()| {
             let projects = fixture.client.get_project_service(None).await.unwrap();
-            let (old, description) = hold_replacement(fixture).await;
+            let (old, description) = fixture.hold_primary_replacement().await;
             let mut sent = fixture
                 .from_controller
                 .observe("request", "projects.inspect");
@@ -338,21 +329,23 @@ async fn a_launch_still_waiting_at_its_dispatch_deadline_is_never_sent() {
     in_both_directions(async |fixture| {
         let integration = fixture.integration().await;
         let ctx = context(&integration, &fixture.project, "expired-launch").await;
-        let (old, description) = hold_replacement(fixture).await;
+        let (old, description) = fixture.hold_primary_replacement().await;
         let mut sent = fixture
             .from_controller
             .observe("request", "execution.start");
-        let error = integration
-            .execution
-            .start(
+        let error = {
+            let _time = FrozenTime::new();
+            let mut launch = Box::pin(integration.execution.start(
                 start(ctx),
                 Some(ExecutorCallOptions {
                     dispatch_deadline: Some(performance_now_ms() + 50.0),
                     ..Default::default()
                 }),
-            )
-            .await
-            .unwrap_err();
+            ));
+            assert!(poll!(&mut launch).is_pending());
+            advance(Duration::from_millis(51)).await;
+            launch.await.unwrap_err()
+        };
         not_dispatched(error.as_ref(), "The executor did not reconnect in time.");
         description.release();
         fixture.ready_after(Some(&old)).await;
@@ -369,7 +362,8 @@ async fn a_launch_sent_before_its_dispatch_deadline_is_not_cut_off_at_it() {
     in_both_directions(async |fixture| {
         let integration = fixture.integration().await;
         let ctx = context(&integration, &fixture.project, "past-launch-deadline").await;
-        let (_, description) = hold_replacement(fixture).await;
+        let (_, description) = fixture.hold_primary_replacement().await;
+        let _time = FrozenTime::new();
         let (entered, entry) = oneshot::channel();
         let (release, wait) = oneshot::channel();
         fixture.provider.launch_pause.set(Some((entered, wait)));
@@ -388,10 +382,7 @@ async fn a_launch_sent_before_its_dispatch_deadline_is_not_cut_off_at_it() {
             entered = entry => entered.unwrap(),
         };
         assert!(performance_now_ms() < deadline);
-        sleep(std::time::Duration::from_secs_f64(
-            (deadline - performance_now_ms()).max(0.0) / 1_000.0 + 0.05,
-        ))
-        .await;
+        advance(Duration::from_millis(1_050)).await;
         assert!(poll!(&mut launching).is_pending());
         release.send(()).unwrap();
         launching.await.unwrap();
@@ -405,7 +396,8 @@ remote_fault_test! {
 async fn a_dispatch_deadline_bounds_only_the_wait_for_a_reconnecting_executor() {
     in_both_directions(async |fixture| {
         let projects = fixture.client.get_project_service(None).await.unwrap();
-        let (_, description) = hold_replacement(fixture).await;
+        let (_, description) = fixture.hold_primary_replacement().await;
+        let _time = FrozenTime::new();
         let expired = projects.inspect(
             inspect(fixture),
             Some(ExecutorCallOptions {
@@ -413,13 +405,13 @@ async fn a_dispatch_deadline_bounds_only_the_wait_for_a_reconnecting_executor() 
                 ..Default::default()
             }),
         );
-        let waited = projects.inspect(
+        let mut waited = Box::pin(projects.inspect(
             inspect(fixture),
             Some(ExecutorCallOptions {
                 dispatch_deadline: Some(performance_now_ms() + 50.0),
                 ..Default::default()
             }),
-        );
+        ));
         let mut held = Box::pin(projects.inspect(
             inspect(fixture),
             Some(ExecutorCallOptions {
@@ -428,9 +420,10 @@ async fn a_dispatch_deadline_bounds_only_the_wait_for_a_reconnecting_executor() 
             }),
         ));
         assert!(poll!(&mut held).is_pending());
-        for error in [expired.await.unwrap_err(), waited.await.unwrap_err()] {
-            not_dispatched(error.as_ref(), "The executor did not reconnect in time.");
-        }
+        not_dispatched(expired.await.unwrap_err().as_ref(), "The executor did not reconnect in time.");
+        assert!(poll!(&mut waited).is_pending());
+        advance(Duration::from_millis(51)).await;
+        not_dispatched(waited.await.unwrap_err().as_ref(), "The executor did not reconnect in time.");
         assert!(poll!(&mut held).is_pending());
         description.release();
         held.await.unwrap();
@@ -443,22 +436,20 @@ remote_fault_test! {
 async fn a_read_sent_after_waiting_most_of_its_deadline_for_a_reconnect_still_gets_its_grace_to_answer() {
     in_both_directions(async |fixture| {
         let projects = fixture.client.get_project_service(None).await.unwrap();
-        let (_, description) = hold_replacement(fixture).await;
+        let (_, description) = fixture.hold_primary_replacement().await;
+        let _time = FrozenTime::new();
         let mut held_reply = fixture.from_worker.hold("result", "projects.inspect");
         let deadline = performance_now_ms() + 750.0;
         let mut pending =
             Box::pin(projects.inspect(inspect(fixture), Some(read_before(Some(deadline), None))));
         assert!(poll!(&mut pending).is_pending());
-        sleep(Duration::from_millis(425)).await;
+        advance(Duration::from_millis(425)).await;
         description.release();
         let reply = tokio::select! {
             result = &mut pending => panic!("inspect settled before its reply: {result:?}"),
             reply = held_reply.recv() => reply.unwrap(),
         };
-        sleep(Duration::from_secs_f64(
-            (deadline - performance_now_ms()).max(0.0) / 1_000.0 + 0.05,
-        ))
-        .await;
+        advance(Duration::from_millis(375)).await;
         assert!(performance_now_ms() > deadline);
         assert!(poll!(&mut pending).is_pending());
         reply.release();
@@ -475,18 +466,12 @@ async fn a_sent_call_whose_session_is_lost_stops_waiting_for_a_replacement_at_it
         let projects = fixture.client.get_project_service(None).await.unwrap();
         let mut replies = fixture.from_worker.hold("result", "projects.inspect");
         let mut held_description = fixture.from_worker.hold("result", "executor.describe");
-        let mut held = Box::pin(projects.inspect(
-            inspect(fixture),
-            Some(ExecutorCallOptions {
-                timeout_ms: Some(10_000.0),
-                ..Default::default()
-            }),
-        ));
+        let mut held = Box::pin(projects.inspect(inspect(fixture), None));
+        let expired_at = Instant::now() + LOST_CALL_DEADLINE;
         let mut bounded = Box::pin(projects.inspect(
             inspect(fixture),
             Some(ExecutorCallOptions {
-                timeout_ms: Some(10_000.0),
-                dispatch_deadline: Some(performance_now_ms() + 500.0),
+                dispatch_deadline: Some(performance_now_ms() + LOST_CALL_DEADLINE.as_secs_f64() * 1_000.0),
                 ..Default::default()
             }),
         ));
@@ -497,7 +482,12 @@ async fn a_sent_call_whose_session_is_lost_stops_waiting_for_a_replacement_at_it
         }
         local.close(None);
         let replacement = held_description.recv().await.unwrap();
-        let error = bounded.await.unwrap_err();
+        let error = {
+            let _time = FrozenTime::new();
+            assert!(poll!(&mut bounded).is_pending());
+            advance(expired_at.saturating_duration_since(Instant::now()) + Duration::from_millis(5)).await;
+            bounded.await.unwrap_err()
+        };
         assert_unknown(error.as_ref());
         assert_eq!(
             error.to_string(),
@@ -553,6 +543,7 @@ async fn a_lost_call_stops_at_its_dispatch_deadline_while_the_replacement_sessio
                 settings: integration.settings.defaults().unwrap(),
                 endpoint: None,
             };
+            let expired_at = Instant::now() + LOST_CALL_DEADLINE;
             let mut applying = Box::pin(integration.session_configuration.as_ref().unwrap().apply(
                 "synthetic-session",
                 AgentSessionConfigurationUpdate {
@@ -561,7 +552,7 @@ async fn a_lost_call_stops_at_its_dispatch_deadline_while_the_replacement_sessio
                 },
                 configuration,
                 Some(ExecutorCallOptions {
-                    dispatch_deadline: Some(performance_now_ms() + 650.0),
+                    dispatch_deadline: Some(performance_now_ms() + LOST_CALL_DEADLINE.as_secs_f64() * 1_000.0),
                     ..Default::default()
                 }),
             ));
@@ -572,7 +563,12 @@ async fn a_lost_call_stops_at_its_dispatch_deadline_while_the_replacement_sessio
             assert_ne!(report.session.id, old.session.id);
             assert_eq!(report.body["value"]["states"][0]["state"], "not-received");
             assert_eq!(writes.0.get(), 0);
-            let error = applying.await.unwrap_err();
+            let error = {
+                let _time = FrozenTime::new();
+                assert!(poll!(&mut applying).is_pending());
+                advance(expired_at.saturating_duration_since(Instant::now()) + Duration::from_millis(5)).await;
+                applying.await.unwrap_err()
+            };
             assert_unknown(error.as_ref());
             assert_eq!(
                 error.to_string(),
@@ -654,7 +650,7 @@ async fn a_stop_for_a_launch_whose_call_was_lost_waits_for_the_reconnect_and_can
         let mut launch = Box::pin(integration.execution.start(start(ctx), cancelled(&signal)));
         assert!(poll!(&mut launch).is_pending());
         let admission = entry.await.unwrap();
-        let (old, description) = hold_replacement(fixture).await;
+        let (old, description) = fixture.hold_primary_replacement().await;
         assert_unknown(launch.await.unwrap_err().as_ref());
         signal.cancel();
         assert!(!admission.is_cancelled());

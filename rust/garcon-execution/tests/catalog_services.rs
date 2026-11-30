@@ -1,11 +1,15 @@
-use std::{cell::RefCell, future::pending, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    future::pending,
+    rc::Rc,
+};
 
 use async_trait::async_trait;
 use garcon_base::{
+    abort_signal::AbortSignal,
     domain_error::{DomainError, as_domain_error},
-    errors::ErrorInput,
+    errors::{ErrorInput, abort_error_with_message, share_error},
     http_error::json_error_from_unknown,
-    keyed_lock::LockAborted,
 };
 use garcon_contract::{
     agent_cli_update::AgentCliUpdateStatus,
@@ -29,8 +33,7 @@ use garcon_interface::{
 };
 use garcon_js::{ManualClock, utf16};
 use serde_json::json;
-use tokio::task::LocalSet;
-use tokio_util::sync::CancellationToken;
+use tokio::{sync::oneshot, task::LocalSet};
 
 const REMOTE: &str = "123e4567-e89b-42d3-a456-426614174000";
 
@@ -145,8 +148,10 @@ async fn usage_does_not_return_a_partial_summary_for_a_cancelled_caller() {
                 }),
                 clock: Rc::new(ManualClock::new(0)),
             };
-            let caller = CancellationToken::new();
-            caller.cancel();
+            let caller = AbortSignal::new();
+            caller.abort(share_error(Box::new(abort_error_with_message(
+                "Caller cancelled",
+            ))));
             let error = service
                 .read_summary(REMOTE, window(), Some(&caller), 25)
                 .await
@@ -155,6 +160,7 @@ async fn usage_does_not_return_a_partial_summary_for_a_cancelled_caller() {
                 garcon_base::errors::error_metadata(error.as_ref()).name,
                 "AbortError"
             );
+            assert_eq!(error.to_string(), "Caller cancelled");
         })
         .await;
 }
@@ -300,7 +306,8 @@ impl AgentUsageHistory for Failed {
 }
 
 /// Ends when its own signal fires, as a read that observes cancellation does.
-struct Aborts;
+#[derive(Default)]
+struct Aborts(Cell<Option<oneshot::Sender<AbortSignal>>>);
 
 #[async_trait(?Send)]
 impl AgentUsageHistory for Aborts {
@@ -308,8 +315,12 @@ impl AgentUsageHistory for Aborts {
         &self,
         request: AgentUsageReadRequest,
     ) -> ExecutionOperationResult<AgentUsageReport> {
-        request.signal.unwrap().cancelled().await;
-        Err(LockAborted.into())
+        let signal = request.signal.unwrap();
+        if let Some(entered) = self.0.take() {
+            entered.send(signal.clone()).unwrap();
+        }
+        signal.token().cancelled().await;
+        Err(signal.abort_reason().into())
     }
 }
 
@@ -434,7 +445,7 @@ async fn validates_every_report_including_local_ones_and_bounds_failure_text() {
 async fn bounds_slow_reads_and_reports_them_as_timed_out() {
     LocalSet::new()
         .run_until(async {
-            let service = usage(Rc::new(Sources(vec![source("claude", Aborts)])));
+            let service = usage(Rc::new(Sources(vec![source("claude", Aborts::default())])));
 
             let summary = service
                 .read_summary("local", window(), None, 20)
@@ -482,9 +493,13 @@ async fn answers_on_time_even_when_a_read_ignores_its_signal() {
 async fn propagates_caller_cancellation_and_executor_unavailability() {
     LocalSet::new()
         .run_until(async {
-            let caller = CancellationToken::new();
+            let caller = AbortSignal::new();
+            let (entered, received) = oneshot::channel();
             let pending = tokio::task::spawn_local({
-                let service = usage(Rc::new(Sources(vec![source("claude", Aborts)])));
+                let service = usage(Rc::new(Sources(vec![source(
+                    "claude",
+                    Aborts(Cell::new(Some(entered))),
+                )])));
                 let caller = caller.clone();
                 async move {
                     service
@@ -492,15 +507,18 @@ async fn propagates_caller_cancellation_and_executor_unavailability() {
                         .await
                 }
             });
-            // The read waits on a signal that only the caller fires first.
-            tokio::task::yield_now().await;
+            let signal = received.await.unwrap();
             assert!(!pending.is_finished());
-            caller.cancel();
+            caller.abort(share_error(Box::new(abort_error_with_message(
+                "Caller stopped usage",
+            ))));
             let error = pending.await.unwrap().unwrap_err();
             assert_eq!(
                 garcon_base::errors::error_metadata(error.as_ref()).name,
                 "AbortError"
             );
+            assert_eq!(error.to_string(), "Caller stopped usage");
+            assert_eq!(signal.reason().unwrap().to_string(), "Caller stopped usage");
 
             let error = usage(Rc::new(Offline))
                 .read_summary("offline", window(), None, 5_000)

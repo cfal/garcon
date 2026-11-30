@@ -4,6 +4,7 @@ use garcon_agents_common::shared::{
     single_query_control::{SingleQueryControlOptions, with_single_query_control},
     single_query_input::capture_single_query_input_failure,
 };
+use garcon_base::abort_signal::AbortSignal;
 use garcon_contract::chat_modes::{PermissionMode, ThinkingMode};
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::trim;
@@ -31,7 +32,7 @@ pub struct CodexSingleQueryOptions {
     pub env_overrides: Option<IndexMap<String, String>>,
     pub codex_config: Option<CodexProviderConfig>,
     pub timeout_ms: Option<Value>,
-    pub signal: Option<CancellationToken>,
+    pub signal: Option<AbortSignal>,
 }
 
 pub async fn run_single_query(
@@ -44,9 +45,9 @@ pub async fn run_single_query(
         timeout_ms: timeout_ms.as_ref(),
     };
     with_single_query_control(control, |signal| async move {
-        tokio::task::spawn_local(
-            async move { run_query_in_directory(prompt, options, signal).await },
-        )
+        tokio::task::spawn_local(async move {
+            run_query_in_directory(prompt, options, signal.token().clone()).await
+        })
         .await?
     })
     .await

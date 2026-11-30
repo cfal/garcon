@@ -1,16 +1,58 @@
 // Dispositions for every original unit test file: the Rust tests, recording or
 // suite that covers it, or why none applies. See rust/README.md,
 // "Unit coverage dispositions".
+//
+// Per-title exemptions use "Not applicable: KIND `TITLE` [reason: EVIDENCE]".
+// KIND is exactly "injection-only", "no production caller", "unit stays
+// JavaScript", or "input not representable". The JavaScript reason names
+// "`shipped/asset.mjs`; `original/test.test.js`". An unrepresentable-input
+// reason names the Rust type or signature, then "; " and either
+// a backticked "file.rs::test_name" at the untyped boundary or "no untyped entry".
+// A whole-file "not applicable" row instead describes the reason in prose.
 
-import { existsSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { dirname, isAbsolute, join, normalize } from 'node:path';
 
 export const ORIGINAL_AREAS = ['server', 'server-agents', 'common', 'cli'] as const;
 export const ORIGINAL_TEST_GLOB = '**/__tests__/*.{test,spec}.{js,jsx,mjs,cjs,ts,tsx}';
+const ORIGINAL_TEST_PATHS = ORIGINAL_AREAS.map((area) => new Bun.Glob(`${area}/${ORIGINAL_TEST_GLOB}`));
 export const COVERAGE_TABLE_GLOB = '*/tests/unit-coverage.md';
 export const COVERAGE_COLUMNS = ['Original file', 'Tests', 'Status', 'Coverage'];
-export const COVERAGE_STATUSES = ['tests', 'recording', 'suite', 'not applicable', 'unreviewed'] as const;
+export const COVERAGE_STATUSES = ['tests', 'recording', 'suite', 'partial', 'not applicable', 'unreviewed'] as const;
 export type CoverageStatus = (typeof COVERAGE_STATUSES)[number];
+const COMPLETE_STATUSES = new Set<CoverageStatus>(['tests', 'recording', 'suite']);
+const GAP_LANGUAGE = /(?:^|[.;:]\s+)(?:missing|partial)\b|\b(?:nearest|missing (?:coverage|titles?|interleavings)|partial coverage|not (?:yet )?(?:traced|covered|ported)|as missing or partial)\b|\bare missing\./i;
+const EXEMPTION_MARKER = /\bnot applicable\s*:/i;
+const TITLE_EXEMPTION = /\bnot applicable: (injection-only|no production caller|unit stays JavaScript|input not representable) `([^`]+)` \[reason: ((?:`[^`\r\n]+`|[^`\]\r\n])*)\]/gi;
+const JAVASCRIPT_EVIDENCE = /^`([\w./-]+\.[cm]?js)`; `([\w./-]+)`$/;
+const UNTYPED_ENTRY_TEST = /^`[\w./-]+\.rs::\w+(?:::\w+)*`$/;
+
+function describesUnrepresentableInput(reason: string): boolean {
+  const separator = reason.lastIndexOf('; ');
+  if (separator === -1 || !/[\p{L}\p{N}]/u.test(reason.slice(0, separator))) return false;
+  const entry = reason.slice(separator + 2);
+  return entry === 'no untyped entry' || UNTYPED_ENTRY_TEST.test(entry);
+}
+
+function coverageProse(coverage: string): { prose: string; javascript: { asset: string; test: string }[] } {
+  const javascript: { asset: string; test: string }[] = [];
+  const withoutExemptions = coverage.replace(TITLE_EXEMPTION, (clause, kind: string, title: string, reason: string) => {
+    if (!title.trim() || !/[\p{L}\p{N}]/u.test(reason)) return clause;
+    if (kind.toLowerCase() === 'input not representable' && !describesUnrepresentableInput(reason)) return clause;
+    if (kind.toLowerCase() === 'unit stays javascript') {
+      const paths = JAVASCRIPT_EVIDENCE.exec(reason);
+      if (!paths || !isOriginalTestFile(paths[2])) return clause;
+      javascript.push({ asset: paths[1], test: paths[2] });
+    }
+    return 'exempt title';
+  });
+  // Missing files and partial replies in test names are inputs, not coverage gaps.
+  return { prose: withoutExemptions.replace(/`[^`]*`/g, 'reference'), javascript };
+}
+
+export function admitsCoverageGap(coverage: string): boolean {
+  return GAP_LANGUAGE.test(coverageProse(coverage).prose);
+}
 
 export interface CoverageRow {
   file: string;
@@ -23,6 +65,8 @@ export interface CoverageDomain {
   table: string;
   files: number;
   tests: number;
+  partialFiles: number;
+  partialTests: number;
   unreviewed: number;
   notApplicable: number;
 }
@@ -33,6 +77,8 @@ export interface CoverageReview {
   domains: CoverageDomain[];
   files: number;
   tests: number;
+  partialFiles: number;
+  partialTests: number;
 }
 
 const DECLARATION = /(?:^|[^\w$.])(?:test|it)(?:\.[a-zA-Z]+)*\s*(?:\(|`)/g;
@@ -165,7 +211,7 @@ export function countTests(source: string): number {
 
 export function isOriginalTestFile(file: string): boolean {
   return !file.includes('node_modules/')
-    && ORIGINAL_AREAS.some((area) => new Bun.Glob(`${area}/${ORIGINAL_TEST_GLOB}`).match(file));
+    && ORIGINAL_TEST_PATHS.some((glob) => glob.match(file));
 }
 
 function scan(cwd: string, pattern: string): string[] {
@@ -224,6 +270,13 @@ export function parseCoverageTable(text: string): { rows: (CoverageRow & { line:
       problems.push(`line ${number}: "${file}" is "${status}" without naming what covers it or why it does not apply`);
       return;
     }
+    const { prose } = coverageProse(coverage);
+    if (status !== 'not applicable' && EXEMPTION_MARKER.test(prose)) {
+      problems.push(`line ${number}: "${file}" has an invalid per-title exemption; use "Not applicable: KIND \`TITLE\` [reason: EVIDENCE]"`);
+    }
+    if (COMPLETE_STATUSES.has(status as CoverageStatus) && GAP_LANGUAGE.test(prose)) {
+      problems.push(`line ${number}: "${file}" admits a coverage gap; use "partial" instead of "${status}"`);
+    }
     rows.push({ file, tests: Number(count), status: status as CoverageStatus, coverage, line: number });
   };
   let tables = 0;
@@ -260,12 +313,13 @@ export function reviewUnitCoverage(root: string): CoverageReview {
     counts.set(file, countTests(readFileSync(join(root, file), 'utf8')));
   }
   const problems: string[] = [];
+  const citations = new CoverageCitations(root, counts.keys());
   const domains: CoverageDomain[] = [];
   const rows = new Map<string, { table: string; tests: number }>();
   for (const table of listCoverageTables(root)) {
     const parsed = parseCoverageTable(readFileSync(join(root, table), 'utf8'));
     problems.push(...parsed.problems.map((problem) => `${table}: ${problem}`));
-    const domain: CoverageDomain = { table, files: 0, tests: 0, unreviewed: 0, notApplicable: 0 };
+    const domain: CoverageDomain = { table, files: 0, tests: 0, partialFiles: 0, partialTests: 0, unreviewed: 0, notApplicable: 0 };
     for (const row of parsed.rows) {
       const previous = rows.get(row.file);
       if (previous) {
@@ -282,6 +336,11 @@ export function reviewUnitCoverage(root: string): CoverageReview {
       rows.set(row.file, { table, tests: row.tests });
       domain.files += 1;
       domain.tests += row.tests;
+      problems.push(...citations.check(table, row).map((problem) => `${table}:${row.line}: "${row.file}" ${problem}`));
+      if (row.status === 'partial') {
+        domain.partialFiles += 1;
+        domain.partialTests += row.tests;
+      }
       if (row.status === 'unreviewed') domain.unreviewed += 1;
       if (row.status === 'not applicable') domain.notApplicable += 1;
     }
@@ -295,9 +354,165 @@ export function reviewUnitCoverage(root: string): CoverageReview {
     domains,
     files: counts.size,
     tests: [...counts.values()].reduce((sum, count) => sum + count, 0),
+    partialFiles: domains.reduce((sum, domain) => sum + domain.partialFiles, 0),
+    partialTests: domains.reduce((sum, domain) => sum + domain.partialTests, 0),
   };
 }
 
 function cells(line: string): string[] {
   return line.replace(/^\|/, '').replace(/\|$/, '').split('|').map((cell) => cell.trim());
+}
+
+const DRIVER_FILE = 'integration-tests/tests/sacs/drivers.ts';
+
+const RUST_CITATION = /(?<![\w/.-])([\w./-]+\.rs)(?:::(?:\w+::)*(\w+))?(?![\w/.-])/g;
+const SUITE_CITATION = /(?<![\w/.*-])([\w/.*-]+\.(?:test|spec)\.(?:[cm]?[jt]s|[jt]sx))(?![\w/.*-])/g;
+const RUST_TEST = /((?:^[ \t]*#\[[^\n]*\][ \t]*\r?\n)+)[ \t]*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?fn\s+(\w+)\s*\(|^\s*remote_fault_test!\s*\{\s*(?:#\[exclusive\]\s*)?async fn (\w+)\(/gm;
+const TEST_ATTRIBUTE = /#\[(?:\w+::)*test(?:\(|\])/;
+
+class CoverageCitations {
+  private readonly files = new Map<string, boolean>();
+  private readonly rustSuffixes = new Map<string, string[]>();
+  private readonly suiteFiles: Set<string>;
+  private readonly suiteNames: Set<string>;
+  private readonly wildcardSuites = new Map<string, boolean>();
+  private readonly drivers: Set<string>;
+  private readonly rustTests = new Map<string, Set<string>>();
+
+  constructor(private readonly root: string, originals: Iterable<string>) {
+    for (const path of originals) this.files.set(path, true);
+    this.indexRustPaths();
+    this.suiteFiles = new Set(existsSync(join(root, 'integration-tests'))
+      ? scan(join(root, 'integration-tests'), 'tests/**/*.{test,spec}.{js,jsx,mjs,cjs,ts,tsx}').map((path) => `integration-tests/${path}`)
+      : []);
+    this.suiteNames = new Set();
+    for (const path of this.suiteFiles) {
+      this.files.set(path, true);
+      this.suiteNames.add(path.slice(path.lastIndexOf('/') + 1));
+    }
+    this.drivers = this.readSacsDrivers();
+  }
+
+  private indexRustPaths(): void {
+    const rust = join(this.root, 'rust');
+    if (!existsSync(rust)) return;
+    const glob = new Bun.Glob('**/*.rs');
+    for (const crate of readdirSync(rust, { withFileTypes: true })) {
+      if (!crate.isDirectory() || !crate.name.startsWith('garcon-')) continue;
+      for (const area of ['src', 'tests']) {
+        const directory = join(rust, crate.name, area);
+        if (!existsSync(directory)) continue;
+        for (const path of glob.scanSync({ cwd: directory })) {
+          const file = `rust/${crate.name}/${area}/${path}`;
+          this.files.set(file, true);
+          for (let slash = file.indexOf('/'); slash >= 0; slash = file.indexOf('/', slash + 1)) {
+            const suffix = file.slice(slash + 1);
+            const matches = this.rustSuffixes.get(suffix);
+            if (matches) matches.push(file);
+            else this.rustSuffixes.set(suffix, [file]);
+          }
+        }
+      }
+    }
+  }
+
+  check(table: string, row: CoverageRow): string[] {
+    const problems = new Set<string>();
+    const javascript = EXEMPTION_MARKER.test(row.coverage) ? coverageProse(row.coverage).javascript : [];
+    for (const { asset, test } of javascript) {
+      if (!this.isFile(asset)) problems.add(`cites a nonexistent shipped JavaScript asset: ${asset}`);
+      if (!this.isFile(test)) problems.add(`cites a nonexistent original JavaScript test file: ${test}`);
+    }
+    for (const [citation, path, test] of row.coverage.matchAll(RUST_CITATION)) {
+      const files = this.rustPaths(table, path);
+      if (files.length === 0) problems.add(`cites a nonexistent Rust file: ${path}`);
+      else if (test && !files.some((file) => this.testsIn(file).has(test))) {
+        problems.add(`cites a nonexistent Rust test: ${citation}`);
+      }
+    }
+    for (const [, path] of row.coverage.matchAll(SUITE_CITATION)) {
+      if (!javascript.some(({ test }) => path === test) && !this.hasSuite(path, row.file)) {
+        problems.add(`cites a nonexistent suite file: ${path}`);
+      }
+    }
+    for (const [, id] of row.coverage.matchAll(/\bdrivers?\s+`([\w-]+)`/gi)) {
+      if (!this.drivers.has(id)) problems.add(`cites an unregistered SACS driver: ${id}`);
+    }
+    return [...problems];
+  }
+
+  private isFile(path: string): boolean {
+    const relative = normalize(path);
+    if (relative === '..' || relative.startsWith('../') || isAbsolute(relative)) return false;
+    const known = this.files.get(relative);
+    if (known !== undefined) return known;
+    const exists = statSync(join(this.root, relative), { throwIfNoEntry: false })?.isFile() === true;
+    this.files.set(relative, exists);
+    return exists;
+  }
+
+  private rustPaths(table: string, path: string): readonly string[] {
+    const crate = dirname(dirname(table));
+    if (path.startsWith('rust/') || path.startsWith('garcon-')) {
+      const file = normalize(path.startsWith('rust/') ? path : `rust/${path}`);
+      return this.isFile(file) ? [file] : [];
+    }
+    if (path.startsWith('../')) {
+      const relative = normalize(join(dirname(table), path));
+      return relative.startsWith('rust/') && this.isFile(relative) ? [relative] : [];
+    }
+    const file = normalize(`${crate}/${path}`);
+    if (this.isFile(file)) return [file];
+    // Older rows use paths relative to a module or integration-test directory.
+    const suffix = this.rustSuffixes.get(path) ?? [];
+    const local = suffix.filter((file) => file.startsWith(`${crate}/`));
+    return local.length > 0 ? local : suffix;
+  }
+
+  private testsIn(file: string): Set<string> {
+    let tests = this.rustTests.get(file);
+    if (!tests) {
+      const source = readFileSync(join(this.root, file), 'utf8');
+      tests = new Set();
+      for (const [, attributes, name, faultTest] of source.matchAll(RUST_TEST)) {
+        if (faultTest) tests.add(faultTest);
+        else if (TEST_ATTRIBUTE.test(attributes)) tests.add(name);
+      }
+      this.rustTests.set(file, tests);
+    }
+    return tests;
+  }
+
+  private hasSuite(path: string, original: string): boolean {
+    if (path.startsWith('integration-tests/')) return this.suiteFiles.has(path);
+    if (path.startsWith('tests/')) return this.suiteFiles.has(`integration-tests/${path}`);
+    if (path.includes('/')) return this.isFile(path);
+    if (this.isFile(join(dirname(original), path))) return true; // A neighboring original unit test.
+    if (!path.includes('*')) return this.suiteNames.has(path);
+    const cached = this.wildcardSuites.get(path);
+    if (cached !== undefined) return cached;
+    const pattern = new Bun.Glob(path);
+    for (const name of this.suiteNames) {
+      if (!pattern.match(name)) continue;
+      this.wildcardSuites.set(path, true);
+      return true;
+    }
+    this.wildcardSuites.set(path, false);
+    return false;
+  }
+
+  private readSacsDrivers(): Set<string> {
+    const drivers = new Set<string>();
+    if (!this.isFile(DRIVER_FILE)) return drivers;
+    // Read the registry rather than importing it: loading the suite probes binaries
+    // and filters by host platform, neither of which determines if a citation exists.
+    const source = readFileSync(join(this.root, DRIVER_FILE), 'utf8');
+    const registry = /\ballSacsScriptedDriverFactories[^=]*=\s*\[([\s\S]*?)\n\];/.exec(source)?.[1] ?? '';
+    const bindings = new Set(registry.match(/\w+/g));
+    const declarations = /\bconst (\w+)(?:: SacsDriverFactory)? = (?:\{\s*id:\s*|directDriver\(\s*)'([\w-]+)'/g;
+    for (const [, binding, id] of source.matchAll(declarations)) {
+      if (bindings.has(binding)) drivers.add(id);
+    }
+    return drivers;
+  }
 }

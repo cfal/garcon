@@ -47,6 +47,9 @@ const CHAT: &str = "chat-1";
 const OCCURRENCE: &str = "incarnation-1";
 const REMOTE: &str = "executor-a";
 
+#[path = "runtime_router_control/permissions.rs"]
+mod permissions;
+
 fn wire(value: &impl Serialize) -> Value {
     garcon_js::json::from_str(&serde_json::to_string(value).unwrap()).unwrap()
 }
@@ -86,6 +89,8 @@ struct Ports {
     effects: Effects,
     pending: RefCell<Option<oneshot::Receiver<()>>>,
     claim_done: Rc<Notify>,
+    response_started: Notify,
+    response_scopes: RefCell<Vec<AgentPermissionResponseRef>>,
 }
 
 impl Ports {
@@ -124,6 +129,8 @@ impl AgentPermissions for Ports {
             wire(&request.decision),
             options.and_then(|options| options.dispatch_deadline)
         ]));
+        self.response_started.notify_one();
+        self.response_scopes.borrow_mut().push(request.response);
         let pending = self.pending.borrow_mut().take();
         if let Some(pending) = pending {
             pending.await?;
@@ -137,8 +144,20 @@ impl AgentPermissions for Ports {
                 .into());
             }
             "not-dispatched" => AgentDeliveryOutcome::NotDispatched,
+            "retry"
+                if self
+                    .effects
+                    .borrow()
+                    .iter()
+                    .filter(|event| event[0] == "respond")
+                    .count()
+                    == 1 =>
+            {
+                AgentDeliveryOutcome::NotDispatched
+            }
             "rejected" => AgentDeliveryOutcome::Rejected,
             "unknown" => AgentDeliveryOutcome::Unknown,
+            "untyped-error" => return Err("Interrupted response".into()),
             _ => return Ok(()),
         };
         Err(AgentCallError::new(outcome, "Provider failure").into())
@@ -320,6 +339,8 @@ fn router_options(mode: &str) -> (AgentRuntimeRouterOptions, Rc<Ports>) {
         effects: Rc::default(),
         pending: RefCell::default(),
         claim_done: Rc::default(),
+        response_started: Notify::new(),
+        response_scopes: RefCell::default(),
     });
     let options = AgentRuntimeRouterOptions {
         registry: ports.clone(),

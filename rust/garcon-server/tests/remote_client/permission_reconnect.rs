@@ -633,6 +633,13 @@ async fn expired_reconnect_grace_denies_the_permission_and_fails_the_run_as_disc
         assert!(permission.rows().iter().any(|row| matches!(row,
             LedgerRowData::RunEnded { outcome: RunOutcome::Failed, error: Some(error), .. }
                 if error.code == "OUTCOME_UNKNOWN" && error.message.as_deref().is_some_and(|text| text.contains("Reload from native history")))));
+        let fenced = permission.rows();
+        native.publish(0, AgentRuntimeEvent::Rows {
+            rows: vec![assistant_row("Synthetic output from an expired binding")],
+        });
+        native.end(0, RUN.into());
+        fixture.round_trip().await;
+        assert_eq!(permission.rows(), fenced);
     }).await;
 }
 }

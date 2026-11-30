@@ -68,7 +68,7 @@ impl Entry {
                 ordinal, message, ..
             } => Self::message(
                 *ordinal,
-                wire(serde_json::to_value(projected.unwrap_or(message)))?,
+                wire(garcon_js::json::to_value(projected.unwrap_or(message)))?,
             ),
             TranscriptExportEntry::RunEnded {
                 ordinal,
@@ -156,6 +156,7 @@ impl Entry {
                 .then_some((key, value))
             }));
         }
+        json::drop_value(Value::Object(value));
         Ok(entry)
     }
 
@@ -254,9 +255,11 @@ fn fields<'a>(values: impl IntoIterator<Item = (&'a str, &'a Value)>) -> Vec<Fie
                 Value::String(text) => (text_safe(&redact_data_url(text)).into_owned(), false),
                 Value::Number(_) | Value::Bool(_) => (json::stringify(value), false),
                 value => {
-                    let mut value = value.clone();
+                    let mut value = json::clone_value(value);
                     sanitize(&mut value);
-                    (text_safe(&json::stringify(&value)).into_owned(), true)
+                    let text = text_safe(&json::stringify(&value)).into_owned();
+                    json::drop_value(value);
+                    (text, true)
                 }
             };
             Some(Field {
@@ -269,44 +272,48 @@ fn fields<'a>(values: impl IntoIterator<Item = (&'a str, &'a Value)>) -> Vec<Fie
 }
 
 fn sanitize(value: &mut Value) {
-    match value {
-        Value::String(text) => {
-            if let Cow::Owned(redacted) = redact_data_url(text) {
-                *text = redacted;
-            }
-        }
-        Value::Array(items) => items.iter_mut().for_each(sanitize),
-        Value::Object(record) => {
-            match record.get("type").and_then(Value::as_str) {
-                Some("image") => {
-                    if let Some(Value::String(data)) = record.get_mut("data") {
-                        *data = OMIT_IMAGE.to_owned();
-                    }
-                    if let Some(source) = record.get_mut("source").and_then(Value::as_object_mut)
-                        && source.get("type").and_then(Value::as_str) == Some("base64")
-                        && let Some(Value::String(data)) = source.get_mut("data")
-                    {
-                        *data = OMIT_IMAGE.to_owned();
-                    }
+    let mut pending = vec![value];
+    while let Some(value) = pending.pop() {
+        match value {
+            Value::String(text) => {
+                if let Cow::Owned(redacted) = redact_data_url(text) {
+                    *text = redacted;
                 }
-                Some("resource") => {
-                    if let Some(resource) =
-                        record.get_mut("resource").and_then(Value::as_object_mut)
-                        && resource
-                            .get("mimeType")
-                            .and_then(Value::as_str)
-                            .and_then(|text| text.as_bytes().get(..6))
-                            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"image/"))
-                        && let Some(Value::String(blob)) = resource.get_mut("blob")
-                    {
-                        *blob = OMIT_IMAGE.to_owned();
-                    }
-                }
-                _ => (),
             }
-            record.values_mut().for_each(sanitize);
+            Value::Array(items) => pending.extend(items),
+            Value::Object(record) => {
+                match record.get("type").and_then(Value::as_str) {
+                    Some("image") => {
+                        if let Some(Value::String(data)) = record.get_mut("data") {
+                            *data = OMIT_IMAGE.to_owned();
+                        }
+                        if let Some(source) =
+                            record.get_mut("source").and_then(Value::as_object_mut)
+                            && source.get("type").and_then(Value::as_str) == Some("base64")
+                            && let Some(Value::String(data)) = source.get_mut("data")
+                        {
+                            *data = OMIT_IMAGE.to_owned();
+                        }
+                    }
+                    Some("resource") => {
+                        if let Some(resource) =
+                            record.get_mut("resource").and_then(Value::as_object_mut)
+                            && resource
+                                .get("mimeType")
+                                .and_then(Value::as_str)
+                                .and_then(|text| text.as_bytes().get(..6))
+                                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(b"image/"))
+                            && let Some(Value::String(blob)) = resource.get_mut("blob")
+                        {
+                            *blob = OMIT_IMAGE.to_owned();
+                        }
+                    }
+                    _ => (),
+                }
+                pending.extend(record.values_mut());
+            }
+            _ => (),
         }
-        _ => (),
     }
 }
 

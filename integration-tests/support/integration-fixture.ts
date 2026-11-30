@@ -406,6 +406,7 @@ export class IntegrationFixture {
       executorId: this.#backend.executorId,
       redactSensitiveDiagnostics: this.#redactSensitiveDiagnostics,
       requestTimeoutMs: options.requestTimeoutMs,
+      traceAfterControllerRestart: this.#completedRuns.length > 0,
     });
     try {
       await observer.ping();
@@ -617,6 +618,7 @@ export class IntegrationFixture {
       authToken: this.garcon.authToken,
       executorId: this.#backend.executorId,
       redactSensitiveDiagnostics: this.#redactSensitiveDiagnostics,
+      traceAfterControllerRestart: true,
     });
     this.#clients.set('primary', this.client);
     try {

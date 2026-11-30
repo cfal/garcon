@@ -9,7 +9,7 @@ use garcon_contract::error_codes::ErrorCode;
 use garcon_contract::project_resolution::ProjectResolution;
 use garcon_contract::ticket_validation::{TicketValidationError, ticket_project, ticket_string};
 use garcon_contract::tickets::{TicketErrorCode, TicketProjectDefault, TicketProjectKind};
-use garcon_interface::resources::ExecutorResult;
+use garcon_interface::{abort_signal::AbortSignal, resources::ExecutorResult};
 use garcon_js::path::native;
 use serde_json::Value;
 use tokio::time::{Instant, sleep_until};
@@ -211,7 +211,7 @@ async fn repository_default(
 
 pub async fn resolve_ticket_project_default(
     directory: &str,
-    signal: Option<&CancellationToken>,
+    signal: Option<&AbortSignal>,
     inspect: impl AsyncFn(&str) -> ExecutorResult<ProjectResolution>,
 ) -> ExecutorResult<TicketProjectDefault> {
     resolve_ticket_project_default_with_environment(directory, signal, None, inspect).await
@@ -219,7 +219,7 @@ pub async fn resolve_ticket_project_default(
 
 pub(super) async fn resolve_ticket_project_default_with_environment(
     directory: &str,
-    signal: Option<&CancellationToken>,
+    signal: Option<&AbortSignal>,
     environment: Option<ChildEnvironment>,
     inspect: impl AsyncFn(&str) -> ExecutorResult<ProjectResolution>,
 ) -> ExecutorResult<TicketProjectDefault> {
@@ -237,7 +237,7 @@ pub(super) async fn resolve_ticket_project_default_with_environment(
 
 async fn resolve_with_git(
     directory: &str,
-    signal: Option<&CancellationToken>,
+    signal: Option<&AbortSignal>,
     inspect: impl AsyncFn(&str) -> ExecutorResult<ProjectResolution>,
     git: impl AsyncFn(&str, Vec<String>, GitCommandOptions) -> ExecutorResult<GitCommandResult>,
 ) -> ExecutorResult<TicketProjectDefault> {
@@ -245,12 +245,16 @@ async fn resolve_with_git(
         ticket_string(&Value::String(directory.to_owned()), "directory").map(|_| ())
     })?;
     let deadline = Instant::now() + PROBE_TIMEOUT;
-    let probe_signal = signal.map_or_else(CancellationToken::new, CancellationToken::child_token);
+    let probe_signal = signal.map_or_else(CancellationToken::new, |signal| {
+        signal.token().child_token()
+    });
     let resolving = async {
         let cwd = match canonical(directory, &probe_signal, &inspect).await {
             Ok(cwd) => cwd,
             Err(_) => {
-                check_cancelled(signal)?;
+                if let Some(signal) = signal {
+                    signal.throw_if_aborted()?;
+                }
                 return Err(unavailable().into());
             }
         };
@@ -265,7 +269,9 @@ async fn resolve_with_git(
                 kind: TicketProjectKind::Repository,
             }),
             Err(_) => {
-                check_cancelled(signal)?;
+                if let Some(signal) = signal {
+                    signal.throw_if_aborted()?;
+                }
                 let name = native::basename(&cwd);
                 if name.is_empty() {
                     return Err(unavailable().into());
@@ -391,9 +397,9 @@ mod tests {
         );
         assert!(!failed.message.contains(&spaced));
 
-        let signal = CancellationToken::new();
+        let signal = AbortSignal::new();
         let aborted = resolve_with_git(root(), Some(&signal), inspect, async |_: &str, _, _| {
-            signal.cancel();
+            signal.token().cancel();
             Ok(GitCommandResult {
                 stdout: format!("{}\n", root()),
                 stderr: String::new(),
@@ -579,3 +585,7 @@ mod tests {
             .await;
     }
 }
+
+#[cfg(all(test, unix))]
+#[path = "ticket_project_default/titles.rs"]
+mod titles;

@@ -422,7 +422,7 @@ fn operation_error(error: Box<dyn std::error::Error>) -> TerminalError {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::cell::{Cell, RefCell};
 
     use async_trait::async_trait;
@@ -456,6 +456,8 @@ mod tests {
 
     use super::*;
 
+    mod http;
+
     #[derive(Default)]
     struct Browser {
         owned: RefCell<IndexSet<String>>,
@@ -476,10 +478,13 @@ mod tests {
 
     /// One executor's terminals. A terminal belongs to the principal that
     /// created it and to the attachment that attached to it last.
-    struct Terminals {
+    pub(crate) struct Terminals {
         runtime_id: String,
         entries: RefCell<IndexMap<String, (String, String)>>,
         attaches: Cell<usize>,
+        pub(crate) control_calls: RefCell<Vec<serde_json::Value>>,
+        create_limit: Cell<bool>,
+        pub(crate) fail_detach: Cell<bool>,
     }
 
     fn metadata(id: &str, attachment: &str) -> TerminalMetadata {
@@ -507,6 +512,9 @@ mod tests {
             authority: TerminalAuthority,
             _: Option<ExecutorCallOptions>,
         ) -> ExecutorResult<TerminalListResponse> {
+            self.control_calls
+                .borrow_mut()
+                .push(serde_json::json!(["list", authority]));
             let terminals = self
                 .entries
                 .borrow()
@@ -525,9 +533,20 @@ mod tests {
         async fn create(
             &self,
             authority: TerminalAuthority,
-            _: TerminalCreateRequest,
+            request: TerminalCreateRequest,
             _: Option<ExecutorCallOptions>,
         ) -> ExecutorResult<TerminalCreateResponse> {
+            self.control_calls
+                .borrow_mut()
+                .push(serde_json::json!(["create", authority, request]));
+            if self.create_limit.get() {
+                return Err(TerminalError::with_status(
+                    Code::TERMINAL_LIMIT,
+                    "Limit reached.",
+                    409,
+                )
+                .into());
+            }
             let id = format!("{LOCAL_EXECUTOR_ID}/{}/{}", self.runtime_id, Uuid::new_v4());
             self.entries
                 .borrow_mut()
@@ -540,30 +559,57 @@ mod tests {
 
         async fn rename(
             &self,
-            _: TerminalAuthority,
-            _: String,
-            _: Option<String>,
+            authority: TerminalAuthority,
+            id: String,
+            title: Option<String>,
             _: Option<ExecutorCallOptions>,
         ) -> ExecutorResult<TerminalRenameResponse> {
-            unreachable!("the controller titles do not rename")
+            self.control_calls
+                .borrow_mut()
+                .push(serde_json::json!(["rename", authority, id, title]));
+            self.require_owner(&authority, &id)?;
+            Ok(TerminalRenameResponse {
+                success: true,
+                terminal_id: id,
+                title,
+            })
         }
 
         async fn terminate(
             &self,
-            _: TerminalAuthority,
-            _: String,
-            _: String,
+            authority: TerminalAuthority,
+            id: String,
+            request_id: String,
             _: Option<ExecutorCallOptions>,
         ) -> ExecutorResult<TerminalTerminateResponse> {
-            unreachable!("the controller titles do not terminate")
+            self.control_calls.borrow_mut().push(serde_json::json!([
+                "terminate",
+                authority,
+                id,
+                request_id
+            ]));
+            self.require_owner(&authority, &id)?;
+            self.entries.borrow_mut().shift_remove(&id);
+            Ok(TerminalTerminateResponse {
+                success: true,
+                terminal: Some(metadata(&id, "")),
+                terminal_id: id,
+            })
         }
 
         async fn attach(
             &self,
-            _: TerminalAuthority,
+            authority: TerminalAuthority,
             peer: Rc<dyn TerminalPeer>,
             request: TerminalAttachRequest,
         ) -> ExecutorResult<()> {
+            self.require_owner(&authority, &request.terminal_id)?;
+            self.control_calls.borrow_mut().push(serde_json::json!([
+                "attach",
+                authority,
+                peer.connection_id(),
+                request.terminal_id,
+            ]));
             self.attaches.set(self.attaches.get() + 1);
             self.entries
                 .borrow_mut()
@@ -583,11 +629,19 @@ mod tests {
 
         async fn input(
             &self,
-            _: TerminalAuthority,
+            authority: TerminalAuthority,
             peer: Rc<dyn TerminalPeer>,
             terminal_id: String,
             data: String,
         ) -> ExecutorResult<()> {
+            self.require_owner(&authority, &terminal_id)?;
+            self.control_calls.borrow_mut().push(serde_json::json!([
+                "input",
+                authority,
+                peer.connection_id(),
+                terminal_id,
+                data,
+            ]));
             peer.send_terminal_message(TerminalStreamServerMessage {
                 payload: TerminalStreamServerPayload::TerminalOutput {
                     terminal_id,
@@ -601,16 +655,33 @@ mod tests {
 
         async fn resize(
             &self,
-            _: TerminalAuthority,
-            _: Rc<dyn TerminalPeer>,
-            _: String,
-            _: Number,
-            _: Number,
+            authority: TerminalAuthority,
+            peer: Rc<dyn TerminalPeer>,
+            terminal_id: String,
+            cols: Number,
+            rows: Number,
         ) -> ExecutorResult<()> {
-            unreachable!("the controller titles do not resize")
+            self.require_owner(&authority, &terminal_id)?;
+            self.control_calls.borrow_mut().push(serde_json::json!([
+                "resize",
+                authority,
+                peer.connection_id(),
+                terminal_id,
+                cols,
+                rows,
+            ]));
+            Ok(())
         }
 
-        fn detach_peer(&self, _: TerminalAuthority, peer: Rc<dyn TerminalPeer>) {
+        fn detach_peer(&self, authority: TerminalAuthority, peer: Rc<dyn TerminalPeer>) {
+            if self.fail_detach.get() {
+                panic!("terminal cleanup failed");
+            }
+            self.control_calls.borrow_mut().push(serde_json::json!([
+                "detach",
+                authority,
+                peer.connection_id(),
+            ]));
             for (_, attachment) in self.entries.borrow_mut().values_mut() {
                 if *attachment == peer.connection_id() {
                     attachment.clear();
@@ -619,6 +690,25 @@ mod tests {
         }
 
         fn disconnect(&self) {}
+    }
+
+    impl Terminals {
+        fn require_owner(&self, authority: &TerminalAuthority, id: &str) -> ExecutorResult<()> {
+            if !self
+                .entries
+                .borrow()
+                .get(id)
+                .is_some_and(|(owner, _)| *owner == authority.key)
+            {
+                return Err(TerminalError::with_status(
+                    Code::TERMINAL_NOT_FOUND,
+                    "Terminal not found.",
+                    404,
+                )
+                .into());
+            }
+            Ok(())
+        }
     }
 
     /// The Local executor with the fixture's terminals. A held resolution
@@ -723,6 +813,9 @@ mod tests {
             runtime_id: Uuid::new_v4().to_string(),
             entries: RefCell::default(),
             attaches: Cell::new(0),
+            control_calls: RefCell::default(),
+            create_limit: Cell::new(false),
+            fail_detach: Cell::new(false),
         })
     }
 
@@ -741,6 +834,17 @@ mod tests {
         .await
         .unwrap();
         (root, TerminalController::new(executors))
+    }
+
+    pub(crate) async fn stream_fixture()
+    -> (tempfile::TempDir, Rc<TerminalController>, Rc<Terminals>) {
+        let service = terminals();
+        let (root, controller) = controller(Rc::new(Runtime {
+            service: service.clone(),
+            held: RefCell::default(),
+        }))
+        .await;
+        (root, controller, service)
     }
 
     fn local() -> TerminalAuthority {

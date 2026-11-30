@@ -40,6 +40,21 @@ export const rustWireFiles = new Set([
   ].map(module => `rust/garcon-interface/src/${module}.rs`),
 ]);
 
+// Published commits that touched a wire source without a trailer, each reviewed
+// afterwards. The branch's history is shared and is not rewritten, so the
+// declaration a trailer would have carried is recorded here against the commit.
+export const reviewedAfterPublication: Readonly<Record<string, string>> = {
+  '2c0ea56f5e6c6487871fd3e86cdc63a79be7a12f':
+    'Adds one unit test to rust/garcon-contract/src/git.rs; no wire type, method or encoding changes.',
+  '82cb9bb90e143bfd5bd12314dec41865fb93bfd8':
+    'Adds a test module to rust/garcon-contract/src/user_message_presentation.rs; no wire type or encoding changes.',
+};
+
+export function recordedDeclaration(commit: string): string {
+  const reason = reviewedAfterPublication[commit];
+  return reason ? `Protocol-Unchanged: ${reason}` : '';
+}
+
 export function requiresProtocolReview(file: string, rust = true): boolean {
   return sharedWireFiles.has(file)
     || file === 'server-agents/interface/src/errors.ts'
@@ -93,7 +108,9 @@ if (import.meta.main) {
       files: git('diff-tree', '--no-commit-id', '--name-only', '-r', commit).split('\n'),
       before: revision(`${commit}^`, rust),
       after: revision(commit, rust),
-      message: git('show', '-s', '--format=%B', commit),
+      // A recorded declaration stands in for the missing trailer only; the
+      // other checks, such as a decreasing revision, still apply to the commit.
+      message: [git('show', '-s', '--format=%B', commit), recordedDeclaration(commit)].join('\n'),
       rust,
     });
     if (problem) throw new Error(`${commit}: ${problem}`);

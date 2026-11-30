@@ -43,6 +43,7 @@ pub(crate) struct BrowserTransport<S> {
     socket: Rc<RefCell<ClientWrites<S>>>,
     task: RefCell<Option<Waker>>,
     state: Cell<SocketState>,
+    local_close: Cell<Option<BrowserClose>>,
 }
 
 struct ClientWrites<S> {
@@ -155,6 +156,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> BrowserTransport<S> {
             socket,
             task: RefCell::new(None),
             state: Cell::new(SocketState::Open),
+            local_close: Cell::new(None),
         }))
     }
 
@@ -194,6 +196,10 @@ impl<S: AsyncRead + AsyncWrite + Unpin> BrowserTransport<S> {
 
     pub(crate) fn last_input(&self) -> Instant {
         self.socket.borrow().last_input
+    }
+
+    pub(crate) fn local_close(&self) -> Option<BrowserClose> {
+        self.local_close.get()
     }
 
     pub(crate) async fn finish(&self) {
@@ -271,6 +277,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> PrimaryTransport for BrowserTransport<S>
             self.terminate();
             return;
         }
+        self.local_close.set(Some(close));
         self.state.set(SocketState::Closing);
         self.wake();
     }
@@ -286,6 +293,31 @@ impl<S: AsyncRead + AsyncWrite + Unpin> PrimaryTransport for BrowserTransport<S>
 mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt, duplex};
+
+    #[test]
+    fn distinguishes_closed_dropped_queued_and_delivered_direct_json_sends() {
+        let payload = Bytes::from_static(br#"{"type":"direct"}"#);
+        let (socket, _client) = duplex(1024);
+        let sent = BrowserTransport::new(socket, None, 1024, 1024).unwrap();
+        assert_eq!(sent.send(payload.clone()), SendResult::Sent(payload.len()));
+        sent.close(BrowserClose {
+            code: 1001,
+            reason: "Closing",
+        });
+        assert_eq!(sent.send(payload.clone()), SendResult::Dropped);
+
+        let (socket, _client) = duplex(1);
+        let queued = BrowserTransport::new(socket, None, 1024, 1024).unwrap();
+        assert_eq!(queued.send(payload.clone()), SendResult::Queued);
+        assert!(queued.buffered_amount() > 0);
+
+        let (socket, client) = duplex(1024);
+        drop(client);
+        let dropped = BrowserTransport::new(socket, None, 1024, 1024).unwrap();
+        assert_eq!(dropped.state.get(), SocketState::Open);
+        assert_eq!(dropped.send(payload), SendResult::Dropped);
+        assert_eq!(dropped.state.get(), SocketState::Terminated);
+    }
 
     #[tokio::test]
     async fn counts_only_encoded_bytes_that_the_client_socket_did_not_accept() {

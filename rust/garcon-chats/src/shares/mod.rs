@@ -6,7 +6,9 @@ mod transcript;
 use std::path::Path;
 
 use garcon_base::{
-    errors::DiagnosticError, stored_json::parse_stored_json, task_worker::TaskFailure,
+    errors::DiagnosticError,
+    stored_json::{MalformedStoredJsonError, parse_stored_json},
+    task_worker::TaskFailure,
 };
 use garcon_ledger::{
     codec::{StoredLedgerRow, decode_stored_ledger_row},
@@ -59,7 +61,7 @@ pub(super) fn render_stored_share(
             code: error.diagnostic_metadata().code.map(str::to_owned),
         })?;
         if let Some(message) = ledger_row_to_message(&header.entry.chat_id, &row) {
-            messages.push(serde_json::to_value(message).map_err(failure)?);
+            messages.push(garcon_js::json::to_value(&message).map_err(failure)?);
             frozen += u64::from(row.ordinal < content_start);
         }
     }
@@ -78,7 +80,12 @@ pub(super) fn upgrade_share(
     let text = String::from_utf8_lossy(&bytes);
     let (header, messages) = match format {
         ShareSnapshotFormat::Document => {
-            let data = parse_stored_json(&text, "Share snapshot").map_err(failure)?;
+            let data: garcon_js::json::Opaque =
+                garcon_js::json::from_str_in_transcript_envelope(&text).map_err(|_| {
+                    failure(MalformedStoredJsonError {
+                        subject: "Share snapshot".into(),
+                    })
+                })?;
             let Some(snapshot) = decode_legacy_share_snapshot(token, &data) else {
                 return Ok(None);
             };

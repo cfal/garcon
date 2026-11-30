@@ -120,6 +120,10 @@ loopback model with a fixed SSE response. A receipt step with
 for up to ten seconds so later steps see committed output.
 `server.modelFixture: "openai-sse-git"` uses the same loopback server with
 fixed commit-message and Git-name replies.
+`server.modelFixture: "openai-sse-ledger"` holds each fixed reply until its
+receipt step releases it, including for turns after restart. The
+`server.transcriptFixture: "claude-drift"` seed gives a chat a committed
+ledger row and a newer synthetic row that exists only in Claude native history.
 
 ```bash
 bun run parity:record        # run the original twice per scenario, write golden/
@@ -177,8 +181,9 @@ What is compared, per case:
   not expose. A refused upgrade has no close record: the code and reason a
   client reports for one are the client's own (Bun 1.4.3 says 1002, 1.4.5 says
   1006), not the server's. Unsolicited broadcasts are not recorded, because
-  their timing is outside the step's control; they need scenarios with a
-  deterministic trigger.
+  their timing is outside the step's control. A WebSocket step with
+  `activateChat` opens the socket before issuing the activation GET, then
+  captures the HTTP response and the operational notice for that chat.
 - Values that belong to one server start (temporary paths, port, session
   token) become placeholders such as `{{projectDir}}`. Timestamps, UUIDs, and
   JWTs become `{{timestamp}}`, `{{uuid}}`, and `{{jwt}}`, so their presence and
@@ -199,13 +204,14 @@ left in `config/` and `workspace/`. A response only shows what a route
 answers, and a route can answer every recorded case correctly while writing
 the wrong thing or never flushing. After the last step the harness waits
 1.2 s for deferred writes to land on their own, stops the server with SIGTERM,
-and fails the scenario if the server has to be killed. Every file is recorded
-by its path from the parity root and its mode: a JSON file structurally, other
+and fails the scenario if the server has to be killed. Directories (including
+empty directories) are recorded by path and mode. Files are recorded by path
+from the parity root and by mode: a JSON file structurally, other
 text exactly, a SQLite database by its `user_version`, its schema, and the
 sorted rows of every table, and any other file by its SHA-256. A database is
 read from a copy, together with any write-ahead log beside it, so nothing is
 checkpointed; side-car files are recorded by name. The server runs under a
-fixed umask of 022, so the mode of a file it writes with default permissions
+fixed umask of 022, so the mode of an entry it creates with default permissions
 does not depend on the machine. The placeholders above apply, and on disk:
 
 - An identifier a response made (a UUID or a chat ID) is shown under that
@@ -237,6 +243,11 @@ disk and was loaded again. The stop comes right after the previous step, so
 a deferred save has only the shutdown to flush it. Scenarios restart for
 settings, chat order, archive and tags, tickets, schedules, provider profiles
 and assignments, saved searches, folders, boards, and canvases.
+
+On `GET /api/v1/chats/details`, `waitForChatMetadata: true` waits for
+the selected chat's non-null activity in the public list, then captures the
+full details response once. It is for seeded chats with known activity when
+the details check is about durable state, not about startup repair timing.
 
 An HTTP step can append `rawHeaders`, an ordered array of `[name, value]` pairs,
 to its regular `headers`. Unlike Fetch, this writes each pair as a separate
@@ -493,6 +504,7 @@ ports:
 | server-agents/codex/src/agents/codex/__tests__/usage-format.test.ts | 26 | tests | `tests/usage_format.rs`: `recorded_codex_usage_lines_match`. |
 | server-agents/codex/src/agents/codex/app-server/__tests__/build-user-input.test.js | 7 | recording | `tests/cases/app-server-request-builders` (184 cases). |
 | server-agents/codex/src/agents/codex/app-server/__tests__/paginated-history-source-long.test.js | 1 | suite | `codex-scripted-paginated-history.test.ts`. |
+| <path> | <count> | partial | <existing evidence and the remaining gaps> |
 | <path> | <count> | not applicable | <the reason none of the port applies> |
 | <path> | <count> | unreviewed | |
 
@@ -504,12 +516,30 @@ ports:
   the file, so the row changes with it.
 - `Status` is `tests` (Rust tests), `recording` (a directory under
   `tests/cases`), `suite` (an integration or scripted suite), `not applicable`
-  (with the reason), or `unreviewed`, the state a row starts in.
+  (with the reason), `partial` (where evidence exists but has gaps), or
+  `unreviewed`, the state a row starts in. A row cannot claim complete
+  coverage while describing missing, partial, untraced, or nearest coverage.
 - `Coverage` names the Rust tests, the recording or the suite, and says where a
-  named behavior has no Rust test. A cell cannot contain `|`.
+  named behavior has no Rust test. Use `path.rs::test_name` to name a specific
+  Rust test and a repository-relative path for an integration suite. SACS
+  driver citations use `driver` followed by the backticked registered ID.
+  A cell cannot contain `|`.
 
-The checker runs in about a second and prints the file, test and unreviewed
-counts of every table:
+For a specific title that does not apply, write
+``Not applicable: KIND `TITLE` [reason: EVIDENCE]``. Use exactly one of
+`injection-only`, `no production caller`, `unit stays JavaScript`, or
+`input not representable`.
+Name the original title and give the production evidence. For
+`unit stays JavaScript`, the reason is the backticked shipped asset path,
+then `; `, then the backticked original test file that still covers it.
+For `input not representable`, name the Rust type or signature that excludes
+the input, then `; `, then a backticked `file.rs::test_name` checking the
+untyped entry point or the literal `no untyped entry` when no such entry exists.
+An exempt title is not a coverage gap; any remaining applicable gap still
+requires `partial`. A whole-file `not applicable` row needs a prose reason.
+
+The checker prints the file, test and unreviewed counts of every table,
+including a separate count of partial files and original tests in those files:
 
 ```bash
 bun test ./rust/parity/src/__tests__/unit-coverage.test.ts
@@ -521,8 +551,9 @@ stale, and on a malformed row: the separator and every row need exactly the
 four columns. A new original test file fails it until it has a row; a moved
 test takes its row along. Every table in a file is read, and a row left
 without its header is a problem, so a merge that keeps two copies of a table
-fails. The checker reads the path and the count of a row; what the `Coverage`
-cell claims is the owner's statement.
+fails. The checker resolves cited Rust files, qualified test names, suite files,
+and SACS drivers. Whether those tests pin the claimed behavior is the owner's
+statement.
 
 Rows start in the table of the crate that owns the original's directory. An
 owner may move a row to the table of the crate that actually covers the file.
@@ -783,11 +814,11 @@ bun rust/parity/cli.ts suites --lanes controller-dials,worker-dials --require-tr
   --left original,original,original --right rust,rust,original "${suites[@]}"
 ```
 
-`--require-traces` checks every selected lane and file for a golden before
-starting tests. The projection retains each socket's broadcast payloads and
-its per-chat order of row, processing, and terminal events, without HTTP
-bodies or direct replies. Frames arriving on different sockets may
-interleave freely.
+`--require-traces` checks every selected lane and file for a golden or a
+whole-test unstable-original declaration before starting tests. The projection
+retains each socket's broadcast payloads and its per-chat order of row,
+processing, and terminal events, without HTTP bodies or direct replies.
+Frames arriving on different sockets may interleave freely.
 
 The projection leaves out the startup search status frame: the first
 `transcript-search-status` a socket receives, when it carries the empty v1
@@ -798,6 +829,12 @@ it to a test socket. `STARTUP_SEARCH_STATUS` in `src/trace-unstable.ts`
 records the reason and the tests that pin the publication itself. Every later
 search status frame stays compared in order. Recording, `traces compare` and
 the suite report count the frames left out on each side.
+
+On sockets opened by the fixture after a controller restart, the projection
+also leaves out the first list refresh if it is the workspace-wide
+`chat-list-refresh-requested` with reason `metadata-repaired`. A socket that
+attaches after repair has no stale list to refresh. Other list refreshes
+stay compared. Reports count the omissions and cite the publication tests.
 
 A missing trace or different broadcast fails the suite comparison, except for
 traces in [the open trace regression list](parity/suite-trace-regressions.json).
@@ -828,8 +865,10 @@ Recordings use two sequential runs with the pinned Bun and the original
 controller and worker; use `--runs <N>` to sample more. Review every printed
 wildcard. `rust/parity/trace-unstable.json` declares original nondeterminism by
 lane, suite and either full test name or normalized chat ID (or `null`) and
-event type. A declaration without `lane` applies only to Local. A test
-declaration with a `path` excludes only that JSON path, not the whole test.
+event type. A declaration without `lane` applies only to Local. A test declared
+at the broadcast root (`"path": "$.broadcasts"`) requires an explicit lane and
+is reported as unstable-original, with no golden or parity result. Other test
+declarations with a `path` exclude only that JSON path.
 Declarations include a reason and are counted separately. HTTP and
 reply structure and order otherwise block recording on change. Broadcast
 groups that disagree across recording runs are also reported and saved as

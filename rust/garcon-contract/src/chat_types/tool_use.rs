@@ -480,7 +480,11 @@ fn parse_codex_subagent_details(value: &Value) -> CodexSubagentDetails {
 }
 
 fn opaque_record(value: &Value) -> Opaque {
-    Value::Object(as_record(value).clone()).into()
+    if value.is_object() {
+        Opaque::from_ref(value)
+    } else {
+        Value::Object(serde_json::Map::new()).into()
+    }
 }
 
 fn parse_namespace(value: Option<&Value>) -> OptionalNullable<String> {

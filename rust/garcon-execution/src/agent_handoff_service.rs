@@ -65,6 +65,7 @@ use crate::{
 };
 
 const REQUEST_ATTEMPTS: usize = 3;
+const HANDOFF_SHUTDOWN: &str = "Agent handoff service shut down";
 
 #[cfg(test)]
 mod tests;
@@ -114,7 +115,7 @@ pub struct AgentHandoffService {
     deps: AgentHandoffOptions,
     recoveries: RefCell<HashMap<String, Rc<Recovery>>>,
     attempts: RefCell<HashMap<String, Attempt>>,
-    preparations: RefCell<HashMap<String, Rc<CancellationToken>>>,
+    preparations: RefCell<HashMap<String, Rc<PlanningCancellation>>>,
     shutdown: CancellationToken,
     tasks: TaskTracker,
 }
@@ -147,6 +148,20 @@ struct Recovery {
     stop: CancellationToken,
 }
 
+struct PlanningCancellation {
+    token: CancellationToken,
+    reason: Cell<Option<&'static str>>,
+}
+
+impl PlanningCancellation {
+    fn cancel(&self, reason: &'static str) {
+        if !self.token.is_cancelled() {
+            self.reason.set(Some(reason));
+            self.token.cancel();
+        }
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 #[error("Durable agent-switch boundary conflicts with the pending handoff for {0}")]
 struct HandoffBoundaryCorruption(String);
@@ -164,14 +179,17 @@ impl AgentHandoffService {
     }
 
     pub fn shutdown(&self) {
+        let preparations = std::mem::take(&mut *self.preparations.borrow_mut());
+        for planning in preparations.into_values() {
+            planning.cancel(HANDOFF_SHUTDOWN);
+        }
         self.shutdown.cancel();
-        self.preparations.borrow_mut().clear();
         self.recoveries.borrow_mut().clear();
     }
 
     pub fn cancel_preparation(&self, chat_id: &str) {
-        if let Some(token) = self.preparations.borrow().get(chat_id) {
-            token.cancel();
+        if let Some(planning) = self.preparations.borrow().get(chat_id) {
+            planning.cancel("Turn interrupted by the user");
         }
     }
 
@@ -537,7 +555,7 @@ impl AgentHandoffService {
 
     fn check_shutdown(&self) -> ExecutionOperationResult<()> {
         if self.shutdown.is_cancelled() {
-            return Err("Agent handoff service shut down".into());
+            return Err(HANDOFF_SHUTDOWN.into());
         }
         Ok(())
     }
@@ -663,7 +681,10 @@ impl HandoffPreparation {
             return Err("Transcript changed while the handoff checkpoint was captured".into());
         }
         let outcome = if let Some(command) = input.command.as_deref() {
-            let planning = Rc::new(self.service.shutdown.child_token());
+            let planning = Rc::new(PlanningCancellation {
+                token: self.service.shutdown.child_token(),
+                reason: Cell::new(None),
+            });
             self.service
                 .preparations
                 .borrow_mut()
@@ -671,7 +692,7 @@ impl HandoffPreparation {
             let _retire = PlanningGuard {
                 service: &self.service,
                 chat,
-                token: &planning,
+                planning: &planning,
             };
             let plan = async {
                 let messages = deps
@@ -679,7 +700,7 @@ impl HandoffPreparation {
                     .carryover_messages(
                         chat,
                         &HashSet::new(),
-                        Some(TranscriptReadSignal::new(&planning)),
+                        Some(TranscriptReadSignal::new(&planning.token)),
                     )
                     .await?;
                 deps.carryover
@@ -693,17 +714,17 @@ impl HandoffPreparation {
                             model: target.model.clone(),
                             prompt: Some(command.into()),
                         },
-                        signal: Some(&planning),
+                        signal: Some(&planning.token),
                     })
                     .await
             };
             tokio::pin!(plan);
             let result = tokio::select! {
                 biased;
-                () = context.signal.cancelled() => { planning.cancel(); let _ = plan.await; Err(LockAborted.into()) },
+                () = context.signal.cancelled() => { planning.token.cancel(); let _ = plan.await; Err(LockAborted.into()) },
                 result = &mut plan => result,
             };
-            Some(result?)
+            Some(result.map_err(|error| planning.reason.get().map_or(error, Into::into))?)
         } else {
             None
         };
@@ -795,7 +816,7 @@ impl HandoffPreparation {
 struct PlanningGuard<'a> {
     service: &'a AgentHandoffService,
     chat: &'a str,
-    token: &'a Rc<CancellationToken>,
+    planning: &'a Rc<PlanningCancellation>,
 }
 
 impl Drop for PlanningGuard<'_> {
@@ -803,7 +824,7 @@ impl Drop for PlanningGuard<'_> {
         let mut active = self.service.preparations.borrow_mut();
         if active
             .get(self.chat)
-            .is_some_and(|value| Rc::ptr_eq(value, self.token))
+            .is_some_and(|value| Rc::ptr_eq(value, self.planning))
         {
             active.remove(self.chat);
         }
@@ -823,41 +844,52 @@ fn operation_id(chat: &str, request: &str) -> String {
 }
 
 fn target_hash(handoff: &AgentHandoffRequest) -> Result<String, Box<dyn Error>> {
-    let target = json::parse(&serde_json::to_string(&handoff.target)?)?;
+    let target = json::to_value(&handoff.target)?;
     let mut text = String::new();
     stable_json(&target, &mut text);
     Ok(format!("{:x}", Sha256::digest(text.as_bytes())))
 }
 
 fn stable_json(value: &Value, text: &mut String) {
-    match value {
-        Value::Object(map) => {
-            let mut fields: Vec<_> = map.iter().collect();
-            fields.sort_unstable_by(|(left, _), (right, _)| {
-                left.encode_utf16().cmp(right.encode_utf16())
-            });
-            text.push('{');
-            for (index, (key, item)) in fields.into_iter().enumerate() {
-                if index != 0 {
-                    text.push(',');
+    enum Part<'a> {
+        Value(&'a Value),
+        Key(&'a str),
+        Delimiter(char),
+    }
+
+    let mut pending = vec![Part::Value(value)];
+    while let Some(part) = pending.pop() {
+        match part {
+            Part::Value(Value::Object(map)) => {
+                let mut fields: Vec<_> = map.iter().collect();
+                fields.sort_unstable_by(|(left, _), (right, _)| {
+                    left.encode_utf16().cmp(right.encode_utf16())
+                });
+                text.push('{');
+                pending.push(Part::Delimiter('}'));
+                for (index, (key, item)) in fields.into_iter().enumerate().rev() {
+                    pending.push(Part::Value(item));
+                    pending.push(Part::Delimiter(':'));
+                    pending.push(Part::Key(key));
+                    if index != 0 {
+                        pending.push(Part::Delimiter(','));
+                    }
                 }
-                text.push_str(&json::stringify(&Value::String(key.clone())));
-                text.push(':');
-                stable_json(item, text);
             }
-            text.push('}');
-        }
-        Value::Array(items) => {
-            text.push('[');
-            for (index, item) in items.iter().enumerate() {
-                if index != 0 {
-                    text.push(',');
+            Part::Value(Value::Array(items)) => {
+                text.push('[');
+                pending.push(Part::Delimiter(']'));
+                for (index, item) in items.iter().enumerate().rev() {
+                    pending.push(Part::Value(item));
+                    if index != 0 {
+                        pending.push(Part::Delimiter(','));
+                    }
                 }
-                stable_json(item, text);
             }
-            text.push(']');
+            Part::Value(value) => text.push_str(&json::stringify(value)),
+            Part::Key(key) => text.push_str(&json::stringify(&Value::String(key.into()))),
+            Part::Delimiter(delimiter) => text.push(delimiter),
         }
-        value => text.push_str(&json::stringify(value)),
     }
 }
 

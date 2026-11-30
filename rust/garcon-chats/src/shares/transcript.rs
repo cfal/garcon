@@ -5,10 +5,7 @@ use garcon_contract::{
     share_types::SharedChatSnapshot,
     tool_schedule::{describe_tool_schedule, parse_tool_schedule_request},
 };
-use garcon_js::{
-    json::{self, Opaque},
-    trim,
-};
+use garcon_js::{json, trim};
 use serde_json::Value;
 
 pub fn render_shared_chat_text(
@@ -41,7 +38,7 @@ pub(super) fn append_entry(
 ) -> Result<(), Box<dyn std::error::Error>> {
     let parsed = parse_chat_message(raw)?;
     let (role, timestamp, body) = if let Some(parsed) = parsed {
-        let wire = serde_json::to_value(&parsed)?;
+        let wire = garcon_js::json::to_value(&parsed)?;
         let (role, body) = format_message(&parsed, &wire);
         (role, s(&wire, "timestamp").to_owned(), body)
     } else {
@@ -66,9 +63,7 @@ fn pretty(value: &Value) -> String {
     match value {
         Value::Null => String::new(),
         Value::String(s) => s.clone(),
-        // INFALLIBLE: an opaque JSON value serializes into memory.
-        value => serde_json::to_string_pretty(&Opaque::from_value(value.clone()))
-            .expect("JSON value serializes"),
+        value => json::stringify_pretty(value),
     }
 }
 

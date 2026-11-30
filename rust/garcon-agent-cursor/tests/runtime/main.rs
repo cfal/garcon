@@ -1,5 +1,9 @@
 #![cfg(unix)]
 
+mod auth;
+mod integration;
+mod lifecycle;
+
 use std::{collections::BTreeMap, future::Future, path::PathBuf, rc::Rc, time::Duration};
 
 use garcon_agent_cursor::{
@@ -11,7 +15,8 @@ use garcon_agents_common::{
     acp::{
         agent_runtime::{AcpAgentRuntime, AcpAgentRuntimeOptions},
         runtime_types::{
-            AcpExecutionRequest, AcpProjectPathUpdateRequest, AcpResumeRequest, AcpStartRequest,
+            AcpExecutionRequest, AcpProjectPathUpdateRequest, AcpResumeRequest,
+            AcpSessionSettingsPatch, AcpStartRequest,
         },
     },
     direct::conformance_host::conformance_host,
@@ -25,6 +30,7 @@ use garcon_contract::{
 };
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode as Code},
+    execution::AgentExecutionAdmission,
     host::AgentEnvironmentReader,
     integration::AgentIntegrationClass,
     producer::{AgentProviderPermissionLifecycle, AgentRequestedPermission},
@@ -66,7 +72,7 @@ impl Peer {
         let binary = root.path().join("cursor-agent.ts");
         garcon_cases::fixtures::write_executable(
             &binary,
-            include_bytes!("fixtures/cursor-peer.ts"),
+            include_bytes!("../fixtures/cursor-peer.ts"),
             0o700,
         )
         .unwrap();
@@ -245,7 +251,7 @@ async fn integration_conforms_and_probes_status_and_catalog_through_the_cli() {
 }
 
 #[tokio::test]
-async fn sets_parameterized_model_and_permissions_before_prompting() {
+async fn configures_the_selected_cursor_model_through_acp_config_options_before_prompting() {
     bounded(async {
         let peer = Peer::new();
         let (runtime, send, mut events) = peer.runtime();
@@ -260,10 +266,6 @@ async fn sets_parameterized_model_and_permissions_before_prompting() {
             wait_for_end(&mut events).await,
             ProviderRunOutcome::Finished { .. }
         ));
-        assert_eq!(
-            peer.params("initialize")[0]["clientCapabilities"],
-            json!({"_meta":{"parameterizedModelPicker":true}})
-        );
         let params = peer.params("session/set_config_option");
         assert_eq!(
             params
@@ -285,25 +287,46 @@ async fn sets_parameterized_model_and_permissions_before_prompting() {
             peer.params("session/prompt")[0]["prompt"],
             json!([{"type":"text","text":"Go."}])
         );
+        let frames = peer.frames();
+        let prompt = frames
+            .iter()
+            .position(|frame| frame["method"] == "session/prompt")
+            .unwrap();
+        assert!(frames[prompt]["params"].get("config").is_none());
+        assert!(
+            frames
+                .iter()
+                .enumerate()
+                .all(
+                    |(index, frame)| frame["method"] != "session/set_config_option"
+                        || index < prompt
+                )
+        );
         runtime.shutdown();
     })
     .await;
 }
 
 #[tokio::test]
-async fn failed_setters_and_unoffered_options_do_not_send_a_prompt() {
+async fn fails_before_prompting_when_cursor_reports_a_model_config_mismatch() {
     bounded(async {
         for (setting, detail) in [
             ("wrong-reasoning", "Cursor did not apply requested model gpt-5.5-extra-high. Expected reasoning=extra-high, got medium."),
             ("omit-reasoning", "Cursor model gpt-5.5-extra-high requires reasoning=extra-high, but Cursor only offered none, low, medium, high"),
         ] {
             let peer = Peer::new();
-            let (runtime, send, _) = peer.runtime();
+            let (runtime, send, mut events) = peer.runtime();
             let mut request = peer.request(&send, "Never sent.", "one");
             request.model = "gpt-5.5-extra-high".into();
             request.env_overrides.insert("GARCON_TEST_CURSOR_SETTING".into(), setting.into());
             assert_eq!(runtime.start_session(start(request)).await.err().unwrap().to_string(), detail);
             assert!(peer.params("session/prompt").is_empty());
+            let event = events.recv().await.unwrap();
+            let AgentRuntimeEvent::Rows { rows } = event else { panic!("expected configuration failure row") };
+            assert!(rows.iter().any(|row| {
+                let message = serde_json::to_value(&row.message).unwrap();
+                message["type"] == "error" && message["content"].as_str().is_some_and(|message| message.contains(detail))
+            }));
             runtime.shutdown();
         }
     }).await;
@@ -342,6 +365,10 @@ async fn stop_during_configuration_or_prompt_kills_the_process_without_cancel_rp
         assert_eq!(peer.params("initialize").len(), 3);
         assert_eq!(peer.params("session/load").len(), 1);
         assert!(peer.params("session/cancel").is_empty());
+        assert_eq!(
+            peer.params("session/prompt").last().unwrap()["prompt"],
+            json!([{"type":"text","text":"Next."}])
+        );
         assert!(matches!(
             wait_for_end(&mut events).await,
             ProviderRunOutcome::Finished { .. }
@@ -361,8 +388,15 @@ async fn keeps_question_identity_and_project_path_busy_until_the_answered_turn_s
             chat_id: "chat-1".into(), agent_session_id: Some("cursor-session".into()), previous_project_path: peer.work(),
             next_project_path: peer.work(), native_path: None,
         };
+        let mismatch = runtime.prepare_project_path_update(AcpProjectPathUpdateRequest {
+            chat_id: "other-chat".into(),
+            ..path_change()
+        }).await.unwrap_err();
+        assert_eq!(mismatch.downcast_ref::<AgentIntegrationError>().unwrap().code, Code::SESSION_BUSY);
+        assert_eq!(mismatch.to_string(), "Chat ID mismatch");
         let error = runtime.prepare_project_path_update(path_change()).await.unwrap_err();
         assert_eq!(error.downcast_ref::<AgentIntegrationError>().unwrap().code, Code::SESSION_BUSY);
+        assert_eq!(error.to_string(), "Session cursor-session is already running");
         let decision = loop {
             if let AgentRuntimeEvent::Permission {
                 lifecycle: AgentProviderPermissionLifecycle::Requested(AgentRequestedPermission::Requested { requested_tool, .. }),
@@ -382,19 +416,105 @@ async fn keeps_question_identity_and_project_path_busy_until_the_answered_turn_s
     }).await;
 }
 
+struct CancelledAdmission(CancellationToken, &'static str);
+
+#[async_trait::async_trait(?Send)]
+impl AgentExecutionAdmission for CancelledAdmission {
+    fn signal(&self) -> &CancellationToken {
+        &self.0
+    }
+    fn abort_reason(&self) -> Option<String> {
+        self.0.is_cancelled().then(|| self.1.into())
+    }
+    async fn mark_started(&self) -> ExecutorResult<()> {
+        panic!("cancelled admission must not be activated")
+    }
+}
+
 #[tokio::test]
-async fn isolated_one_shots_set_ask_mode_and_reject_interaction() {
+async fn emits_cursor_create_plan_requests_and_can_reject_them() {
+    bounded(async {
+        let peer = Peer::new();
+        let (runtime, send, mut events) = peer.runtime();
+        runtime.start_session(start(peer.request(&send, "plan", "plan"))).await.unwrap();
+        let decision = loop {
+            if let AgentRuntimeEvent::Permission {
+                lifecycle: AgentProviderPermissionLifecycle::Requested(AgentRequestedPermission::Requested { requested_tool, .. }),
+                decision: Some(decision), ..
+            } = events.recv().await.unwrap() {
+                let row = serde_json::to_value(requested_tool).unwrap();
+                assert_eq!(row["type"], "cursor-create-plan-tool-use");
+                assert_eq!(row["plan"], "Synthetic plan.");
+                break decision;
+            }
+        };
+        decision.respond(PermissionDecisionPayload {
+            allow: false, always_allow: None, response: None,
+        }).await.unwrap();
+        assert!(matches!(wait_for_end(&mut events).await, ProviderRunOutcome::Finished { .. }));
+        let result = peer.frames().into_iter().find(|frame| frame["id"] == "permission-1").unwrap();
+        assert_eq!(result["result"], json!({"outcome":{"outcome":"rejected","reason":"User rejected plan"}}));
+        runtime.shutdown();
+    }).await;
+}
+
+#[tokio::test]
+async fn auto_approves_standard_acp_permission_requests_in_manual_bypass_without_emitting_a_row() {
+    bounded(async {
+        let peer = Peer::new();
+        let (runtime, send, mut events) = peer.runtime();
+        let mut request = peer.request(&send, "permission", "bypass");
+        request.permission_mode = PermissionMode::ManualBypass;
+        runtime.start_session(start(request)).await.unwrap();
+        loop {
+            match events.recv().await.unwrap() {
+                AgentRuntimeEvent::Permission {
+                    lifecycle: AgentProviderPermissionLifecycle::Requested(_),
+                    ..
+                } => {
+                    panic!("an automatic permission must not reach the controller");
+                }
+                AgentRuntimeEvent::RunEnded { outcome, .. } => {
+                    assert!(matches!(outcome, ProviderRunOutcome::Finished { .. }));
+                    break;
+                }
+                _ => (),
+            }
+        }
+        let response = peer
+            .frames()
+            .into_iter()
+            .find(|frame| frame["id"] == "permission-1")
+            .unwrap();
+        assert_eq!(
+            response["result"],
+            json!({"outcome":{"outcome":"selected","optionId":"yes"}})
+        );
+        assert_eq!(
+            peer.frames()
+                .iter()
+                .filter(|frame| frame["id"] == "permission-1")
+                .count(),
+            1
+        );
+        runtime.shutdown();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn rejects_permissions_in_noninteractive_cursor_single_query_mode_without_hanging() {
     bounded(async {
         let peer = Peer::new();
         let integration = peer.integration(None);
         let query = integration.single_query.unwrap();
-        let request = |input: &str, mode| AgentSingleQueryRequest {
+        let request = |input: &str| AgentSingleQueryRequest {
             prompt: input.into(),
-            model: "default".into(),
-            thinking_mode: mode,
+            model: "gpt-5.5-extra-high".into(),
+            thinking_mode: ThinkingMode::None,
             timeout_ms: None,
             endpoint: None,
-            signal: CancellationToken::new(),
+            signal: Default::default(),
             settings: AgentSettingsEnvelope {
                 owner_id: "cursor".into(),
                 schema_version: 1,
@@ -402,43 +522,84 @@ async fn isolated_one_shots_set_ask_mode_and_reject_interaction() {
             },
         };
         assert_eq!(
-            query
-                .run(request("question", ThinkingMode::None))
-                .await
-                .unwrap(),
+            query.run(request("question")).await.unwrap(),
             "Answered: skipped"
         );
         assert_eq!(
-            query
-                .run(request("plan", ThinkingMode::None))
-                .await
-                .unwrap(),
+            query.run(request("plan")).await.unwrap(),
             "Answered: rejected"
         );
         assert_eq!(
-            query
-                .run(request("permission", ThinkingMode::None))
-                .await
-                .unwrap(),
+            query.run(request("permission")).await.unwrap(),
             "Answered: no"
         );
-        let before = peer.frames().len();
+        let options = peer.params("session/set_config_option");
+        assert_eq!(options.len(), 15);
+        for chunk in options.as_chunks::<5>().0 {
+            assert_eq!(
+                chunk
+                    .iter()
+                    .map(|param| (
+                        param["configId"].as_str().unwrap(),
+                        param["value"].as_str().unwrap()
+                    ))
+                    .collect::<Vec<_>>(),
+                [
+                    ("mode", "ask"),
+                    ("model", "gpt-5.5"),
+                    ("context", "1m"),
+                    ("reasoning", "extra-high"),
+                    ("fast", "false")
+                ]
+            );
+        }
+        let prompts = peer.params("session/prompt");
+        assert_eq!(prompts.len(), 3);
+        assert!(prompts.iter().all(|params| params.get("config").is_none()));
+        let responses: Vec<_> = peer
+            .frames()
+            .into_iter()
+            .filter(|frame| frame["id"] == "permission-1")
+            .map(|frame| frame["result"].clone())
+            .collect();
+        assert_eq!(
+            responses[2],
+            json!({"outcome":{"outcome":"selected","optionId":"no"}})
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn rejects_explicit_generic_one_shot_effort_before_opening_acp_transport() {
+    bounded(async {
+        let peer = Peer::new();
+        let query = peer.integration(None).single_query.unwrap();
         let error = query
-            .run(request("unstarted", ThinkingMode::High))
+            .run(AgentSingleQueryRequest {
+                prompt: "hello".into(),
+                model: "default".into(),
+                thinking_mode: ThinkingMode::Max,
+                timeout_ms: None,
+                endpoint: None,
+                signal: Default::default(),
+                settings: AgentSettingsEnvelope {
+                    owner_id: "cursor".into(),
+                    schema_version: 1,
+                    values: json!({}).into(),
+                },
+            })
             .await
             .unwrap_err();
         assert_eq!(
             error.downcast_ref::<AgentIntegrationError>().unwrap().code,
             Code::OPERATION_UNSUPPORTED
         );
-        assert_eq!(peer.frames().len(), before);
-        let ask_modes = peer
-            .params("session/set_config_option")
-            .into_iter()
-            .filter(|p| p["configId"] == "mode")
-            .collect::<Vec<_>>();
-        assert_eq!(ask_modes.len(), 3);
-        assert!(ask_modes.iter().all(|p| p["value"] == "ask"));
+        assert_eq!(
+            error.to_string(),
+            "cursor does not support explicit one-shot effort max."
+        );
+        assert!(peer.frames().is_empty());
     })
     .await;
 }
@@ -611,6 +772,68 @@ async fn one_time_edit_grants_apply_under_accept_edits_but_command_permissions_a
         runtime.shutdown();
     })
     .await;
+}
+
+#[tokio::test]
+async fn honors_a_downgrade_during_cursor_load_only_an_edit_offering_a_one_time_grant_runs_automatically()
+ {
+    bounded(async {
+        let peer = Peer::new();
+        let (runtime, send, mut events) = peer.runtime();
+        let mut request = peer.request(&send, "resume-permissions", "run-1");
+        request.model.clear();
+        request.permission_mode = PermissionMode::ManualBypass;
+        request.env_overrides.insert("GARCON_TEST_CURSOR_SETTING".into(), "hold-load".into());
+        let turn = tokio::task::spawn_local({
+            let runtime = runtime.clone();
+            async move { runtime.run_turn(resume(request)).await }
+        });
+        while peer.params("session/load").is_empty() {
+            sleep(Duration::from_millis(5)).await;
+        }
+        runtime.update_session_settings("cursor-session", AcpSessionSettingsPatch {
+            permission_mode: Some(PermissionMode::AcceptEdits),
+            ..Default::default()
+        });
+        std::fs::write(peer.root.path().join("release-load"), "").unwrap();
+
+        let answers = loop {
+            let answers: Vec<_> = peer.frames().into_iter().filter(|frame| {
+                matches!(frame["id"].as_str(), Some("edit-once" | "command" | "persistent-edit" | "persistent-command"))
+            }).map(|frame| json!([frame["id"], frame["result"]])).collect();
+            if answers.len() >= 3 {
+                break answers;
+            }
+            sleep(Duration::from_millis(5)).await;
+        };
+        assert_eq!(answers, [
+            json!(["edit-once", {"outcome": {"outcome": "selected", "optionId": "once"}}]),
+            json!(["persistent-edit", {"outcome": {"outcome": "cancelled"}}]),
+            json!(["persistent-command", {"outcome": {"outcome": "cancelled"}}]),
+        ]);
+
+        let decision = loop {
+            if let AgentRuntimeEvent::Permission {
+                lifecycle: AgentProviderPermissionLifecycle::Requested(AgentRequestedPermission::Requested { requested_tool, .. }),
+                decision: Some(decision), ..
+            } = events.recv().await.unwrap() {
+                assert_eq!(requested_tool.tool_id(), "command");
+                break decision;
+            }
+        };
+        decision.respond(PermissionDecisionPayload {
+            allow: false,
+            always_allow: None,
+            response: None,
+        }).await.unwrap();
+        turn.await.unwrap().unwrap();
+        while let Ok(event) = events.try_recv() {
+            assert!(!matches!(event, AgentRuntimeEvent::Permission {
+                lifecycle: AgentProviderPermissionLifecycle::Requested(_), ..
+            }));
+        }
+        runtime.shutdown();
+    }).await;
 }
 
 #[tokio::test]

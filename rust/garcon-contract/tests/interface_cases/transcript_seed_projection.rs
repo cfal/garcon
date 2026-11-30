@@ -119,3 +119,51 @@ fn transcript_seed_projection_cases_match() {
     assert_eq!(stats.total, 697);
     assert_eq!(stats.with_wildcards, 0);
 }
+
+fn legacy_seed_fixture(index: usize) -> String {
+    use sha2::{Digest, Sha256};
+
+    // Captured from the unmodified original assertions against b68c2cac's renderer bytes.
+    let fixture: Value = garcon_js::json::from_str(
+        include_str!("../inputs/common/legacy-transcript-seed-fixtures.jsonl")
+            .lines()
+            .nth(index)
+            .unwrap(),
+    )
+    .unwrap();
+    let inputs = fixture["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|input| {
+            let mut input = input.clone();
+            // The JS fixture constructs this class without its required plan.
+            // Neither legacy renderer reads the plan, and both parsers require it.
+            if input["type"] == "exit-plan-mode-tool-use" && input.get("plan").is_none() {
+                input["plan"] = Value::String(String::new());
+            }
+            parse_chat_message(&input)
+                .unwrap()
+                .unwrap_or_else(|| panic!("unrecognized legacy message: {}", input["type"]))
+        })
+        .collect::<Vec<_>>();
+    let rendered = render_transcript_seed(&inputs, None, None);
+    assert_eq!(rendered.len() as u64, fixture["bytes"].as_u64().unwrap());
+    assert_eq!(
+        format!("{:x}", Sha256::digest(rendered.as_bytes())),
+        fixture["sha256"].as_str().unwrap()
+    );
+    rendered
+}
+
+#[test]
+fn renders_every_message_class_exactly_as_the_pre_projection_release_did() {
+    legacy_seed_fixture(0);
+}
+
+#[test]
+fn keeps_the_tools_the_projection_renderer_learned_about_empty_here() {
+    let rendered = legacy_seed_fixture(1);
+    assert!(rendered.contains("Assistant used exec: "));
+    assert!(!rendered.contains("pytest -q tests/"));
+}

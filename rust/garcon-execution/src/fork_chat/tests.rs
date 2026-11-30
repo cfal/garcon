@@ -5,7 +5,10 @@ use garcon_chats::{
     metadata_store::{MetadataIndexOptions, ledger_transcript_source::LedgerMetadataSource},
     store::RegistryEvent,
 };
-use garcon_contract::{chat_id::parse_chat_id, chat_types::parse_chat_message};
+use garcon_contract::{
+    chat_id::parse_chat_id,
+    chat_types::{ChatMessage, parse_chat_message},
+};
 use garcon_interface::resources::AgentResourceScope;
 use garcon_js::clock::ManualClock;
 use garcon_ledger::contracts::transcript_view_id;
@@ -37,6 +40,7 @@ impl OwnershipLedger for FixtureLedger {
 #[derive(Clone, Copy)]
 pub(crate) enum ForkMode {
     Native,
+    DeepNative,
     Unmaterialized,
     CancelAfterFork,
     MissingHistory,
@@ -103,11 +107,71 @@ impl ForkSessions for Sessions {
             )
             .into());
         }
+        if matches!(self.mode, ForkMode::DeepNative) {
+            let depth = garcon_js::json::MAX_JSON_DEPTH - 2;
+            let wire = format!(
+                r#"{{"type":"tool-result","timestamp":"{AT}","toolId":"synthetic-tool","content":{}"child native leaf"{}}}"#,
+                r#"{"nested":"#.repeat(depth),
+                "}".repeat(depth),
+            );
+            let wire = Opaque::parse(&wire)?;
+            let message = parse_chat_message(wire.as_value())?.unwrap();
+            return Ok(Some(vec![LedgerRowDraft {
+                at: AT.into(),
+                provider_meta: None,
+                data: LedgerRowData::ProviderRow { message },
+            }]));
+        }
         Ok(Some(vec![assistant(
             "Reply from the fork",
             "fork-position",
         )]))
     }
+}
+
+#[test]
+fn fork_seeds_a_depth_limit_native_row_on_a_small_stack() {
+    std::thread::Builder::new()
+        .stack_size(1024 * 1024)
+        .spawn(|| {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(LocalSet::new().run_until(async {
+                    let root = tempfile::tempdir().unwrap();
+                    let (service, _, source) =
+                        fixture(root.path(), ForkMode::DeepNative, true).await;
+                    let target = parse_chat_id(&json!(TARGET)).unwrap();
+                    let fork = service
+                        .create(ForkChatInput {
+                            source: &source.entry,
+                            source_chat_id: &source.id,
+                            target_chat_id: &target,
+                            signal: TranscriptReadSignal::new(&CancellationToken::new()),
+                            up_to_ordinal: Some(3),
+                            allow_handoff_fork: false,
+                        })
+                        .await
+                        .unwrap();
+                    let rows = service.ledger.current_rows(TARGET).unwrap();
+                    let LedgerRowData::ProviderRow {
+                        message: ChatMessage::ToolResult(result),
+                    } = &rows.last().unwrap().data
+                    else {
+                        panic!("expected the child native tool result");
+                    };
+                    let mut nested = result.content.as_value();
+                    for _ in 0..(garcon_js::json::MAX_JSON_DEPTH - 2) {
+                        nested = &nested["nested"];
+                    }
+                    assert_eq!(nested, "child native leaf");
+                    fork.rollback().await.unwrap();
+                }));
+        })
+        .unwrap()
+        .join()
+        .unwrap();
 }
 
 fn assistant(content: &str, position: &str) -> LedgerRowDraft {
@@ -514,6 +578,14 @@ async fn tlv5_fork_02_and_04_require_handoff_fork_consent_and_discard_on_cancell
                     }
                     (ForkMode::Unmaterialized, true, Ok(fork)) => {
                         assert!(fork.agent_session_id.is_none());
+                        let child = service.registry.get_chat(TARGET).unwrap();
+                        assert!(child.agent_session_id.is_none());
+                        assert!(child.native_session.is_none());
+                        assert!(child.native_seed_receipt.is_none());
+                        assert_eq!(
+                            *sessions.calls.borrow(),
+                            [json!({"fork":null,"providerMeta":null})]
+                        );
                         assert_eq!(service.ledger.high_watermark(TARGET).unwrap().ordinal, 2);
                     }
                     (ForkMode::CancelAfterFork, false, Err(error)) => {

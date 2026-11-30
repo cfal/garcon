@@ -1,6 +1,6 @@
 //! The process services exposed on one authenticated executor session.
 
-use garcon_base::subscription::Subscription;
+use garcon_base::{abort_signal::AbortSignal, subscription::Subscription};
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
@@ -235,7 +235,13 @@ impl ExecutorRpcServer {
                 reply(
                     self.api
                         .projects
-                        .ticket_project_default_raw(request, options(signal))
+                        .ticket_project_default_raw(
+                            request,
+                            Some(ExecutorCallOptions {
+                                signal: Some(AbortSignal::from_token(signal)),
+                                ..Default::default()
+                            }),
+                        )
                         .await,
                 )
             }
@@ -739,7 +745,7 @@ async fn handle_integration(
         "singleQuery.run" => {
             let facet = capability(&integration.single_query)?;
             let mut request: AgentSingleQueryRequest = integration_request(request)?;
-            request.signal = signal;
+            request.signal = garcon_base::abort_signal::AbortSignal::from_token(signal);
             reply(facet.run(request).await)
         }
         "nativeActivity.lastActivity" => reply(
@@ -793,7 +799,7 @@ async fn handle_integration(
         "usageHistory.read" => {
             let facet = capability(&integration.usage_history)?;
             let mut request: AgentUsageReadRequest = integration_request(request)?;
-            request.signal = Some(signal);
+            request.signal = Some(AbortSignal::from_token(signal));
             reply(facet.read(request).await)
         }
         "cliUpdates.status" => {
@@ -879,7 +885,7 @@ fn decode<T: DeserializeOwned>(request: &Value) -> Result<T, serde_json::Error> 
 
 pub(crate) fn decode_opaque<T: DeserializeOwned>(request: &Opaque) -> Result<T, serde_json::Error> {
     // Opaque keeps JavaScript numbers as doubles; its wire form writes integral fields without ".0".
-    garcon_js::json::from_slice(&serde_json::to_vec(request)?)
+    garcon_js::json::from_slice_in_transcript_envelope(&garcon_js::json::to_vec(request)?)
 }
 
 fn options(signal: CancellationToken) -> Option<ExecutorCallOptions> {
@@ -891,9 +897,10 @@ fn options(signal: CancellationToken) -> Option<ExecutorCallOptions> {
 
 pub(crate) fn reply<T: Serialize>(value: ExecutorResult<T>) -> RpcResult {
     let value = value.map_err(Rc::from)?;
-    let bytes = serde_json::to_vec(&value).map_err(shared_error)?;
+    let bytes = garcon_js::json::to_vec(&value).map_err(shared_error)?;
     Ok(Some(
-        garcon_js::json::from_slice::<Opaque>(&bytes).map_err(shared_error)?,
+        garcon_js::json::from_slice_in_transcript_envelope::<Opaque>(&bytes)
+            .map_err(shared_error)?,
     ))
 }
 

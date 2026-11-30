@@ -249,7 +249,7 @@ impl OpenCodeClient for OpenCodeSdkClient {
         tokio::select! {
             biased;
             () = signal.token().cancelled() => Err(signal.abort_reason().into()),
-            result = decode_response(response) => result,
+            result = decode_response(operation, response) => result,
         }
     }
 
@@ -291,7 +291,10 @@ fn sdk_error(failure: &(dyn Error + 'static)) -> Value {
     json!({ "name": name, "message": error_message(ErrorInput::Error(failure), None) })
 }
 
-async fn decode_response(response: Response) -> ExecutorResult<OpenCodeSdkResult> {
+async fn decode_response(
+    operation: OpenCodeRequest,
+    response: Response,
+) -> ExecutorResult<OpenCodeSdkResult> {
     let status = response.status();
     let content_type = provider_http::content_type(&response);
     if content_type.as_deref() == Some("text/html") {
@@ -324,11 +327,11 @@ async fn decode_response(response: Response) -> ExecutorResult<OpenCodeSdkResult
                         .any(|prefix| media.starts_with(prefix)) =>
             {
                 let bytes = response.bytes().await?;
-                let text = decode_text(&bytes);
-                if text.is_empty() {
-                    empty_object()
+                if operation == OpenCodeRequest::SessionMessages {
+                    // This endpoint can return an entire transcript in one JSON array.
+                    tokio::task::spawn_blocking(move || decode_json_body(&bytes)).await??
                 } else {
-                    garcon_js::json::parse(&text)?
+                    decode_json_body(&bytes)?
                 }
             }
             // Garcon does not inspect a Blob returned in place of a JSON payload.
@@ -350,6 +353,15 @@ async fn decode_response(response: Response) -> ExecutorResult<OpenCodeSdkResult
     Ok(OpenCodeSdkResult::failure(error, status.as_u16()))
 }
 
+fn decode_json_body(bytes: &[u8]) -> Result<Value, serde_json::Error> {
+    let text = decode_text(bytes);
+    if text.is_empty() {
+        Ok(empty_object())
+    } else {
+        garcon_js::json::parse(&text)
+    }
+}
+
 fn decode_text(bytes: &[u8]) -> std::borrow::Cow<'_, str> {
     String::from_utf8_lossy(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes))
 }
@@ -359,7 +371,7 @@ fn empty_object() -> Value {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::{cell::Cell, rc::Rc};
 
     use futures::StreamExt;
@@ -372,7 +384,7 @@ mod tests {
     use super::*;
     use crate::agents::opencode::sse_events::stream_global_events;
 
-    async fn serve_once(
+    pub(in crate::agents::opencode) async fn serve_once(
         status: &str,
         content_type: Option<&str>,
         body: &str,

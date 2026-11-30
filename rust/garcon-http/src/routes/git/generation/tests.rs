@@ -2,7 +2,6 @@ use std::{cell::RefCell, time::Duration};
 
 use garcon_contract::{
     agents::AgentCatalogEntry, executors::LOCAL_EXECUTOR_ID, git_execution::GitExecutorScope,
-    git_name::GIT_NAME_DESCRIPTION_LIMIT,
 };
 use garcon_execution::{
     directory::AgentDirectory,
@@ -39,6 +38,32 @@ const NAME: &str = "/api/v1/git/generate-name";
 
 mod commit_settings;
 mod name;
+
+pub(super) async fn failed_body_read_for_test() -> Box<dyn Error> {
+    let f = Fixture::new(Rc::new(Discovery::default())).await;
+    let mut failures = Vec::new();
+    for path in [COMMIT, NAME] {
+        let url = Url::parse(&format!("http://localhost{path}")).unwrap();
+        let result = invoke_raw_route(
+            &f.routes[path][&Method::POST],
+            Request::post(url.as_str())
+                .header(http::header::CONTENT_TYPE, "application/json")
+                .body(RequestBody::failed(std::io::Error::other("Stream aborted")))
+                .unwrap(),
+            url,
+            HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
+        )
+        .await;
+        let Err(failure) = result else {
+            panic!("{path} swallowed a failed stream");
+        };
+        assert!(failure.is::<std::io::Error>());
+        failures.push(failure);
+    }
+    f.executors.dispose().await.unwrap();
+    assert_eq!(failures[0].to_string(), failures[1].to_string());
+    failures.pop().unwrap()
+}
 
 #[derive(Default)]
 struct Discovery {
@@ -195,19 +220,36 @@ async fn rejects_an_invalid_explicit_effort() {
 }
 
 #[tokio::test]
-async fn rejects_invalid_inputs_and_routing_overrides_before_spending_tokens() {
-    LocalSet::new().run_until(async {
-        let fixture = Fixture::new(Rc::new(Discovery::default())).await;
-        for invalid in [
-            Value::Null, json!({}),
-            json!({"description": "x".repeat(GIT_NAME_DESCRIPTION_LIMIT + 1), "previousName": ""}),
-            json!({"description": "", "previousName": "", "executorId": "local"}),
-        ] {
-            let (status, body) = fixture.post(NAME, invalid, CancellationToken::new()).await;
-            assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-        }
-        fixture.executors.dispose().await.unwrap();
-    }).await;
+async fn body_routed_git_operations_reject_url_targets_before_resolving_any_executor_or_generator()
+{
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::new(Rc::new(Discovery::default())).await;
+            let git = super::super::create_git_routes_with(async |_, _, _| {
+                panic!("unexpected Git dispatch")
+            });
+            for (path, methods) in git.iter().chain(f.routes.iter()) {
+                let Some(route) = methods.get(&Method::POST) else {
+                    continue;
+                };
+                let target = format!("{path}?executorId=00000000-0000-4000-8000-000000000001");
+                let (status, body) = post_route(
+                    route,
+                    &target,
+                    json!({"project":"/project","message":"synthetic commit","files":["file.txt"]}),
+                    CancellationToken::new(),
+                )
+                .await;
+                assert_eq!(status, StatusCode::BAD_REQUEST, "{path}: {body}");
+                assert_eq!(body["errorCode"], "GIT_INVALID_INPUT", "{path}");
+                assert_eq!(
+                    body["error"], "Git body-routed requests do not accept query parameters",
+                    "{path}"
+                );
+            }
+            f.executors.dispose().await.unwrap();
+        })
+        .await;
 }
 
 #[tokio::test]

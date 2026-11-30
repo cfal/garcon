@@ -1,18 +1,16 @@
 //! Ports `server-agents/interface/src/contracts/usage-history.ts`.
 
+use crate::{abort_signal::AbortSignal, resources::ExecutorResult};
 use async_trait::async_trait;
 use garcon_contract::usage::{AgentUsageReport, UsageReadRequest};
 use serde::{Deserialize, Serialize};
-use tokio_util::sync::CancellationToken;
-
-use crate::resources::ExecutorResult;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AgentUsageReadRequest {
     #[serde(flatten)]
     pub request: UsageReadRequest,
     #[serde(skip)]
-    pub signal: Option<CancellationToken>,
+    pub signal: Option<AbortSignal>,
 }
 
 #[async_trait(?Send)]

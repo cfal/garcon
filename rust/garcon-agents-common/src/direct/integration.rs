@@ -29,7 +29,7 @@ use crate::{
     execution::{
         admission::check_signal, producer_adapter::create_agent_producer_adapter,
         project_path_adapter::create_agent_project_path_updates,
-        resolve_endpoint::resolve_agent_endpoint,
+        resolve_endpoint::resolve_agent_endpoint_with_abort_signal,
     },
     lifecycle::integration_lifecycle::{IntegrationLifecycle, IntegrationLifecycleOptions},
     migration::version_1_record_migration::Version1RecordMigration,
@@ -228,7 +228,7 @@ struct SingleQuery<R> {
 #[async_trait(?Send)]
 impl<R: DirectCompatibleRuntime> AgentSingleQuery for SingleQuery<R> {
     async fn run(&self, request: AgentSingleQueryRequest) -> ExecutorResult<String> {
-        let endpoint = resolve_agent_endpoint(
+        let endpoint = resolve_agent_endpoint_with_abort_signal(
             self.api_providers.as_ref(),
             request.endpoint,
             &request.signal,

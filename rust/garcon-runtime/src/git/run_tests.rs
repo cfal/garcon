@@ -4,11 +4,12 @@ use std::future::Future;
 use std::io;
 use std::time::Duration;
 
+use garcon_base::abort_signal::AbortSignal;
 use garcon_base::errors::{DiagnosticError, ErrorInput, diagnostic_error_code};
 use garcon_base::path_boundary::ProjectBoundaryError;
 use garcon_cases::{CaseError, fixtures::write_executable, replay, text};
 use garcon_contract::git_error::{GitServiceError, GitServiceErrorCode};
-use garcon_interface::resources::{ExecutorCallOptions, ExecutorResult};
+use garcon_interface::resources::ExecutorResult;
 use serde_json::json;
 use tempfile::TempDir;
 use tokio::sync::oneshot;
@@ -123,7 +124,7 @@ thread_local! {
     };
 }
 
-fn next_event(event: RunnerEvent) -> oneshot::Receiver<()> {
+pub(super) fn next_event(event: RunnerEvent) -> oneshot::Receiver<()> {
     let (sender, receiver) = oneshot::channel();
     assert!(EXPECTED_EVENT.replace(Some((event, sender))).is_none());
     receiver
@@ -444,17 +445,13 @@ printf '%s\n' "$$" > started.tmp
 mv started.tmp started
 while :; do sleep 1; done"#,
         );
-        let caller = CancellationToken::new();
-        let opts = ExecutorCallOptions {
-            signal: Some(caller.clone()),
-            ..Default::default()
-        };
+        let caller = &AbortSignal::new();
         let git = &git;
-        let result = with_git_operation(git.cwd(), Some(opts), true, |signal| async move {
+        let result = with_git_operation(git.cwd(), Some(caller), None, true, |signal| async move {
             // The operation abandons the command's reply, not its ownership of the process.
             drop(run_git(git.cwd(), args("add"), git.options()));
             git.await_marker("started").await;
-            caller.cancel();
+            caller.token().cancel();
             signal.cancelled().await;
             check_git_cancelled(&signal)?;
             Ok(())
@@ -476,19 +473,64 @@ while :; do sleep 1; done"#,
 }
 
 #[tokio::test]
-async fn cancellation_in_the_dispatch_turn_reports_an_unknown_mutation_outcome() {
+async fn cancelled_native_dispatch_is_uncertain_while_cancelled_lock_acquisition_is_definite() {
     locally(async {
+        use garcon_base::keyed_lock::KeyedLock;
+
+        use super::service_errors::git_service_error;
+
         let git = FakeGit::new("exit 0");
-        let caller = CancellationToken::new();
-        let opts = ExecutorCallOptions {
-            signal: Some(caller.clone()),
-            ..Default::default()
+        let lock = KeyedLock::new();
+        let (entered, entered_rx) = oneshot::channel();
+        let (release, release_rx) = oneshot::channel();
+        let owner = lock.run_exclusive(
+            git.cwd(),
+            || async {
+                entered.send(()).unwrap();
+                release_rx.await.unwrap();
+            },
+            None,
+        );
+        let waiting = async {
+            entered_rx.await.unwrap();
+            let (git, lock) = (&git, &lock);
+            let caller = AbortSignal::new();
+            let result =
+                with_git_operation(git.cwd(), Some(&caller), None, true, |signal| async move {
+                    lock.run_exclusive(
+                        git.cwd(),
+                        || async {
+                            Err::<(), Box<dyn std::error::Error>>(
+                                "cancelled work must not run".into(),
+                            )
+                        },
+                        Some(&signal),
+                    )
+                    .await?
+                });
+            tokio::pin!(result);
+            assert!(futures::poll!(&mut result).is_pending());
+            caller.token().cancel();
+            let failure = git_service_error(result.await.unwrap_err());
+            assert_eq!(
+                failure.downcast_ref::<GitServiceError>().unwrap().code,
+                GitServiceErrorCode::GIT_TIMEOUT
+            );
+            release.send(()).unwrap();
         };
+        let (owner, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(owner, waiting)
+        })
+        .await
+        .unwrap();
+        owner.unwrap();
+
+        let caller = &AbortSignal::new();
         let git = &git;
-        let result = with_git_operation(git.cwd(), Some(opts), true, |signal| async move {
+        let result = with_git_operation(git.cwd(), Some(caller), None, true, |signal| async move {
             drop(run_git(git.cwd(), args("add"), git.options()));
             assert!(git_mutation_dispatched());
-            caller.cancel();
+            caller.token().cancel();
             check_git_cancelled(&signal)?;
             Ok(())
         })
@@ -506,7 +548,7 @@ async fn cancellation_in_the_dispatch_turn_reports_an_unknown_mutation_outcome()
 async fn scoped_diagnostics_truncate_but_drain_and_preserve_prompt_fences() {
     locally(async {
         let git = FakeGit::new(r#"printf '%s %s' "$GIT_TERMINAL_PROMPT" "$GCM_INTERACTIVE""#);
-        with_git_operation(git.cwd(), None, true, |_| async {
+        with_git_operation(git.cwd(), None, None, true, |_| async {
             let mut options = git.options();
             options.max_stdout_bytes = Some(4);
             let result = run_git(git.cwd(), args("add"), options).await?;

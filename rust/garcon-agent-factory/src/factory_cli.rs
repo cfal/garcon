@@ -1,5 +1,12 @@
 //! Ports `server-agents/factory/src/agents/factory/factory-cli.ts`.
 
+#[cfg(all(test, unix))]
+mod tests;
+
+#[cfg(all(test, unix))]
+type TestPathLookup =
+    Rc<dyn Fn(CancellationToken) -> LocalBoxFuture<'static, ExecutorResult<Option<String>>>>;
+
 use std::{
     cell::{Cell, RefCell},
     ffi::{OsStr, OsString},
@@ -27,7 +34,7 @@ use garcon_agents_common::{
         process_exit_fence::{
             DEFAULT_TIMINGS, ProcessExitFence, TerminatingProcess, TerminationTimings,
         },
-        process_input_failure::exit_code_after_input_failure,
+        process_input_failure::{PromptInputExitFailure, exit_code_after_input_failure},
     },
     shared::{
         idle_session_purger::{
@@ -40,6 +47,7 @@ use garcon_agents_common::{
     },
     spawn_failure::spawn_failure,
 };
+use garcon_base::abort_signal::AbortSignal;
 use garcon_contract::{
     agent_execution::AgentAttachment,
     chat_modes::{
@@ -319,7 +327,7 @@ async fn run_factory_exec(
 pub async fn run_single_query(
     prompt: &str,
     options: &Value,
-    signal: Option<CancellationToken>,
+    signal: Option<AbortSignal>,
     config: &FactoryConfig,
     models: &FactoryModelCatalogService,
 ) -> ExecutorResult<String> {
@@ -431,6 +439,8 @@ struct Runtime {
     exits: ProcessExitFence,
     sessions: RefCell<IndexMap<String, Session>>,
     idle_purger: IdleSessionPurger,
+    #[cfg(all(test, unix))]
+    test_path_lookup: RefCell<Option<TestPathLookup>>,
 }
 
 #[derive(Clone)]
@@ -453,6 +463,8 @@ impl FactoryCliRuntime {
             exits: ProcessExitFence::new(options.termination_timings),
             sessions: RefCell::default(),
             idle_purger: IdleSessionPurger::default(),
+            #[cfg(all(test, unix))]
+            test_path_lookup: RefCell::default(),
         }))
     }
 
@@ -739,9 +751,11 @@ impl FactoryCliRuntime {
                     && !signal.is_some_and(CancellationToken::is_cancelled)
                     && let Some(code) = code
                 {
-                    return Err(format!(
-                        "Factory process exited while receiving its prompt (code {code})"
-                    )
+                    return Err(PromptInputExitFailure {
+                        provider: "Factory",
+                        code,
+                        cause: error,
+                    }
                     .into());
                 }
             }
@@ -846,6 +860,34 @@ impl FactoryCliRuntime {
         retire_source(&session, &turn);
     }
 
+    async fn discover_native_path(&self, id: &str) -> ExecutorResult<String> {
+        let home = self.0.config.home_override()?;
+        let signal = CancellationToken::new();
+        let lookup = async {
+            #[cfg(all(test, unix))]
+            {
+                let test_lookup = self.0.test_path_lookup.borrow().clone();
+                if let Some(test_lookup) = test_lookup {
+                    return test_lookup(signal.clone()).await;
+                }
+            }
+            find_factory_session_file_by_session_id(id, home.as_deref(), Some(&signal)).await
+        };
+        let result = match timeout(self.0.native_path_discovery_timeout, lookup).await {
+            Ok(result) => result?,
+            Err(_) => {
+                signal.cancel();
+                return Err(format!(
+                    "Factory timed out locating the JSONL transcript for session {id}"
+                )
+                .into());
+            }
+        };
+        result.ok_or_else(|| {
+            format!("Factory did not create a JSONL transcript path for session {id}").into()
+        })
+    }
+
     async fn route_event(
         &self,
         session: &Session,
@@ -876,25 +918,9 @@ impl FactoryCliRuntime {
                     && !tracker.observed.replace(true)
                 {
                     let result = async {
-                        let home = self.0.config.home_override()?;
-                        let path = timeout(
-                            self.0.native_path_discovery_timeout,
-                            find_factory_session_file_by_session_id(id, home.as_deref(), None),
-                        )
-                        .await
-                        .map_err(|_| {
-                            format!(
-                                "Factory timed out locating the JSONL transcript for session {id}"
-                            )
-                        })??
-                        .ok_or_else(|| {
-                            format!(
-                                "Factory did not create a JSONL transcript path for session {id}"
-                            )
-                        })?;
                         let next = FactoryStartedSession {
                             agent_session_id: id.to_owned(),
-                            native_path: Some(path),
+                            native_path: Some(self.discover_native_path(id).await?),
                         };
                         if let Some(activate) = &tracker.on_activated {
                             activate(&next)?;

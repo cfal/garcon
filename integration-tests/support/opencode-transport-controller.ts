@@ -3,10 +3,11 @@
 // active global connection) and waits on proxy observations; both files are atomic JSON snapshots
 // below the fixture proxy directory. Tests synchronize on observed state, never on guessed sleeps.
 
+import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { IntegrationFixture } from './integration-fixture.js';
 import { openCodePaths } from './scripted-opencode.js';
-import { readJsonFile, writeJsonAtomic } from './opencode-process-supervisor.js';
+import { readJsonFile, writeJsonAtomic, type OpenCodeRequestObservation } from './opencode-process-supervisor.js';
 
 interface TransportDirective {
   seq: number;
@@ -44,7 +45,7 @@ export interface HeldResponseObservation {
 
 interface TransportObservations {
   appliedSeq: number;
-  requests: Array<{ method: string; path: string }>;
+  requests: OpenCodeRequestObservation[];
   connections: GlobalConnectionObservation[];
   responses: HeldResponseObservation[];
 }
@@ -55,9 +56,11 @@ const POLL_INTERVAL_MS = 15;
 export class OpenCodeTransportController {
   readonly #directivesPath: string;
   readonly #observationsPath: string;
+  readonly #proxyDir: string;
   #seq = 0;
 
   private constructor(proxyDir: string) {
+    this.#proxyDir = proxyDir;
     this.#directivesPath = join(proxyDir, 'directives.json');
     this.#observationsPath = join(proxyDir, 'observations.json');
   }
@@ -206,11 +209,16 @@ export class OpenCodeTransportController {
     );
   }
 
-  async requests(): Promise<Array<{ method: string; path: string }>> {
+  async observeDispatchLedger(ledgerPath: string): Promise<void> {
+    await mkdir(this.#proxyDir, { recursive: true });
+    await writeFile(join(this.#proxyDir, 'ledger-address'), ledgerPath);
+  }
+
+  async requests(): Promise<OpenCodeRequestObservation[]> {
     return (await this.#observations())?.requests ?? [];
   }
 
-  async waitForRequest(method: string, pathPrefix: string): Promise<{ method: string; path: string }> {
+  async waitForRequest(method: string, pathPrefix: string): Promise<OpenCodeRequestObservation> {
     return this.#waitForObservation(
       (observations) => observations.requests.find(
         (request) => request.method === method && request.path.startsWith(pathPrefix),

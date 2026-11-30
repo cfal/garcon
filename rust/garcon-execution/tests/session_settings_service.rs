@@ -94,6 +94,7 @@ struct Host {
     validation: Cell<bool>,
     live: Cell<bool>,
     admitted: Cell<bool>,
+    native_turn: Cell<bool>,
     reservation: Cell<bool>,
     control_locked: Cell<bool>,
     late_input: Cell<bool>,
@@ -104,6 +105,7 @@ struct Host {
     save_waiting: Notify,
     wait_for_disk: Notify,
     configurations: RefCell<Vec<(AgentSessionConfigurationUpdate, AgentSessionConfiguration)>>,
+    validations: RefCell<Vec<(AgentSessionConfiguration, Option<ExecutorCallOptions>)>>,
     dispatch_deadlines: RefCell<Vec<f64>>,
 }
 
@@ -143,6 +145,7 @@ impl Host {
             validation: Cell::new(true),
             live: Cell::new(true),
             admitted: Cell::default(),
+            native_turn: Cell::default(),
             reservation: Cell::default(),
             control_locked: Cell::default(),
             late_input: Cell::default(),
@@ -153,6 +156,7 @@ impl Host {
             save_waiting: Notify::new(),
             wait_for_disk: Notify::new(),
             configurations: RefCell::default(),
+            validations: RefCell::default(),
             dispatch_deadlines: RefCell::default(),
         }
     }
@@ -307,7 +311,7 @@ impl SettingsEndpointResolver for Host {
 #[async_trait(?Send)]
 impl SettingsExecutionPort for Host {
     fn owns_execution(&self, _: &str) -> bool {
-        self.reservation.get()
+        self.native_turn.get() || self.reservation.get()
     }
 
     fn reserve_transcript_snapshot(
@@ -361,16 +365,18 @@ impl SettingsExecutionPort for Host {
 impl AgentConfigurationValidation for Host {
     async fn validate(
         &self,
-        _: AgentSessionConfiguration,
+        configuration: AgentSessionConfiguration,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<()> {
         self.effect("validate");
-        if let Some(options) = options {
-            self.dispatch_deadlines
-                .borrow_mut()
-                .push(options.dispatch_deadline.unwrap());
-            assert!(options.timeout_ms.is_some());
+        if let Some(deadline) = options
+            .as_ref()
+            .and_then(|options| options.dispatch_deadline)
+        {
+            self.dispatch_deadlines.borrow_mut().push(deadline);
+            assert!(options.as_ref().unwrap().timeout_ms.is_some());
         }
+        self.validations.borrow_mut().push((configuration, options));
         if self.late_input.get() {
             self.queue(true);
         }
@@ -590,6 +596,48 @@ async fn serializes_queue_admission_with_native_confirmation_and_durable_setting
 }
 
 #[tokio::test]
+async fn a_permission_reset_waits_for_provider_admission_even_when_the_saved_mode_is_default() {
+    LocalSet::new()
+        .run_until(async {
+            for saved in [PermissionMode::Default, PermissionMode::BypassPermissions] {
+                let f = Fixture::new();
+                f.host.saved.borrow_mut().permission_mode = saved;
+                f.host.native_turn.set(true);
+                let reset = || {
+                    f.service.update_session_settings(
+                        CHAT,
+                        AgentSessionSettingsPatch {
+                            permission_mode: Some(PermissionMode::Default),
+                            ..Default::default()
+                        },
+                        None,
+                        None,
+                    )
+                };
+
+                let error = reset().await.unwrap_err();
+                let error = as_domain_error(error.as_ref()).unwrap();
+                assert_eq!(error.code, ErrorCode::SESSION_BUSY);
+                assert_eq!(error.status, 409);
+                assert!(error.retryable);
+                assert!(f.host.configurations.borrow().is_empty());
+                assert_eq!(f.host.saved.borrow().permission_mode, saved);
+
+                f.host.admitted.set(true);
+                assert_eq!(
+                    reset().await.unwrap().permission_mode,
+                    PermissionMode::Default
+                );
+                let configurations = f.host.configurations.borrow();
+                assert_eq!(configurations.len(), 1);
+                assert!(configurations[0].0.permission_mode_explicit);
+                assert_eq!(configurations[0].1.permission_mode, saved);
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn rejects_literal_mode_changes_with_pending_public_or_control_input() {
     for pending_control in [false, true] {
         let fixture = Fixture::new();
@@ -795,4 +843,173 @@ async fn passes_complete_next_and_previous_configurations_before_persistence() {
             .borrow()
             .ends_with(&["apply", "save", "committed"])
     );
+}
+
+#[tokio::test]
+async fn does_not_reserve_unchanged_literal_modes_or_conversational_settings() {
+    let fixture = Fixture::new();
+    fixture.update("other").await.unwrap();
+    fixture.host.literal.set(true);
+    fixture.host.queue(false);
+    let result = fixture.update("other").await.unwrap();
+    assert_eq!(result.model, "other");
+    assert_eq!(fixture.host.control.borrow().entries.len(), 1);
+    let effects = fixture.host.effects.borrow();
+    assert_eq!(
+        effects.iter().filter(|effect| **effect == "save").count(),
+        2
+    );
+    assert!(!effects.contains(&"reserve") && !effects.contains(&"lock-control"));
+}
+
+#[tokio::test]
+async fn preflights_a_new_configuration_without_applying_settings_or_saving_a_chat() {
+    let fixture = Fixture::new();
+    let settings = Settings.defaults().unwrap();
+    fixture
+        .service
+        .validate_configuration(
+            AgentConfigurationInput {
+                model: "next-model".into(),
+                api_provider_id: None,
+                model_endpoint_id: None,
+                agent_settings: settings.clone(),
+                ..configuration_input()
+            },
+            Some(ExecutorCallOptions {
+                timeout_ms: Some(5_000.0),
+                ..Default::default()
+            }),
+        )
+        .await
+        .unwrap();
+    let validations = fixture.host.validations.borrow();
+    assert_eq!(validations.len(), 1);
+    let (configuration, options) = &validations[0];
+    assert_eq!(configuration.model, "next-model");
+    assert_eq!(configuration.permission_mode, PermissionMode::Default);
+    assert_eq!(configuration.thinking_mode, ThinkingMode::None);
+    assert_eq!(configuration.settings, settings);
+    assert!(configuration.endpoint.is_none());
+    let options = options.as_ref().unwrap();
+    assert_eq!(options.timeout_ms, Some(5_000.0));
+    assert!(options.dispatch_deadline.is_none());
+    assert_eq!(
+        *fixture.host.effects.borrow(),
+        ["require", "resolve", "endpoint", "validate"]
+    );
+}
+
+#[tokio::test]
+async fn validates_before_live_changes_or_persistence_with_or_without_a_native_session() {
+    for agent_session_id in [None, Some("native".into())] {
+        let fixture = Fixture::new();
+        fixture.host.saved.borrow_mut().agent_session_id = agent_session_id;
+        fixture.host.failure.set(Some("validate"));
+        assert_eq!(
+            fixture.update("invalid").await.unwrap_err().to_string(),
+            "synthetic failure"
+        );
+        let validated = fixture.host.validations.borrow();
+        assert_eq!(validated.len(), 1);
+        let (configuration, read) = &validated[0];
+        assert_eq!(configuration.model, "invalid");
+        assert_eq!(
+            configuration.permission_mode,
+            PermissionMode::BypassPermissions
+        );
+        assert_eq!(configuration.thinking_mode, ThinkingMode::None);
+        assert_eq!(configuration.settings, Settings.defaults().unwrap());
+        assert!(configuration.endpoint.is_none());
+        assert!(read.as_ref().unwrap().timeout_ms.is_some());
+        assert!(
+            !fixture
+                .host
+                .effects
+                .borrow()
+                .iter()
+                .any(|effect| matches!(*effect, "apply" | "save" | "committed"))
+        );
+    }
+}
+
+#[tokio::test]
+async fn accepts_neutral_and_canonicalizes_stale_inherited_thinking_mode() {
+    for thinking_mode in [Some(ThinkingMode::None), None] {
+        let fixture = Fixture::new();
+        assert_eq!(
+            fixture.host.saved.borrow().thinking_mode,
+            ThinkingMode::High
+        );
+        let result = fixture
+            .service
+            .update_session_settings(
+                CHAT,
+                AgentSessionSettingsPatch {
+                    model: Some("next".into()),
+                    thinking_mode,
+                    ..Default::default()
+                },
+                None,
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(result.thinking_mode, ThinkingMode::None);
+        assert_eq!(result.model, "next");
+        assert!(
+            result.api_provider_id.is_none()
+                && result.model_endpoint_id.is_none()
+                && result.model_protocol.is_none()
+        );
+        assert_eq!(
+            fixture.host.saved.borrow().thinking_mode,
+            ThinkingMode::None
+        );
+    }
+}
+
+#[tokio::test]
+async fn bounds_its_executor_calls_by_one_interactive_deadline() {
+    use garcon_base::interactive_deadline::{SENT_READ_GRACE_MS, interactive_deadline_at};
+    use tokio_util::sync::CancellationToken;
+
+    let before = garcon_js::performance_now_ms();
+    let reads = Rc::new(Cell::new(0));
+    let deadline = interactive_deadline_at(before);
+    let fixture = Fixture::with_deadline({
+        let reads = reads.clone();
+        move || {
+            let prior = reads.get();
+            reads.set(prior + 1);
+            interactive_deadline_at(before + 5_000.0 * f64::from(prior))
+        }
+    });
+    let signal = CancellationToken::new();
+    fixture
+        .service
+        .update_session_settings(
+            CHAT,
+            AgentSessionSettingsPatch {
+                model: Some("next".into()),
+                ..Default::default()
+            },
+            None,
+            Some(signal.clone()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(reads.get(), 1);
+    assert_eq!(
+        *fixture.host.dispatch_deadlines.borrow(),
+        [deadline, deadline]
+    );
+    let after = garcon_js::performance_now_ms();
+    let validations = fixture.host.validations.borrow();
+    let read = validations[0].1.as_ref().unwrap();
+    let range = (deadline + SENT_READ_GRACE_MS - after).ceil()
+        ..=(deadline + SENT_READ_GRACE_MS - before).ceil();
+    assert!(range.contains(&read.timeout_ms.unwrap()));
+    signal.cancel();
+    assert!(read.signal.as_ref().unwrap().is_cancelled());
 }

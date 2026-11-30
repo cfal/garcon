@@ -139,6 +139,7 @@ async fn returns_400_for_typed_malformed_json_errors() {
     let (status, body) = json_reply(&router, buffered_post("/tools/post", b"{}")).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body["error"], "Malformed JSON");
+    assert_eq!(body["success"], false);
 }
 
 #[tokio::test]
@@ -280,4 +281,96 @@ async fn mounts_routes_while_preserving_request_identity_bodies_auth_and_interna
             .status(),
         StatusCode::NOT_FOUND,
     );
+}
+
+#[tokio::test]
+async fn preserves_route_and_method_registration_order_at_mount() {
+    struct CountingAuth {
+        calls: Cell<usize>,
+        fixture: FixtureAuth,
+    }
+
+    impl AuthenticateHttpRequest for CountingAuth {
+        fn authenticate<'a>(
+            &'a self,
+            request: &'a HttpRequest,
+        ) -> RouteFuture<'a, Result<ServerPrincipal, Box<RouteResponse>>> {
+            self.calls.set(self.calls.get() + 1);
+            self.fixture.authenticate(request)
+        }
+    }
+
+    fn handler(label: &'static str, no_auth: bool) -> Route {
+        Route::new(
+            RouteMetadata {
+                no_auth,
+                ..Default::default()
+            },
+            move |_, _, _| async move { Ok(json_response(StatusCode::OK, &label)?) },
+        )
+    }
+
+    for mount in ["", "/tools/garcon"] {
+        let auth = Rc::new(CountingAuth {
+            calls: Cell::new(0),
+            fixture: FixtureAuth,
+        });
+        let mut options = options(Rc::default());
+        options.base_path = mount.into();
+        let router = HttpRouter::from_routes(
+            [
+                (
+                    "/api/public".into(),
+                    [
+                        (Method::POST, handler("public POST", true)),
+                        (Method::GET, handler("public GET", true)),
+                    ]
+                    .into(),
+                ),
+                (
+                    "/api/private".into(),
+                    [(Method::DELETE, handler("private DELETE", false))].into(),
+                ),
+            ]
+            .into(),
+            options,
+            auth.clone(),
+        );
+        let public = format!("{mount}/api/public");
+        let private = format!("{mount}/api/private");
+        let routes = router.table.registrations();
+        assert_eq!(
+            routes.keys().map(String::as_str).collect::<Vec<_>>(),
+            [public.as_str(), private.as_str()]
+        );
+        assert_eq!(
+            routes[&public].keys().collect::<Vec<_>>(),
+            [&Method::POST, &Method::GET]
+        );
+        assert_eq!(
+            routes[&private].keys().collect::<Vec<_>>(),
+            [&Method::DELETE]
+        );
+
+        for (path, method, label) in [
+            (&public, Method::POST, "public POST"),
+            (&public, Method::GET, "public GET"),
+            (&private, Method::DELETE, "private DELETE"),
+        ] {
+            let mut request = buffered_post(path, b"{}");
+            *request.method_mut() = method;
+            assert_eq!(
+                json_reply(&router, request).await,
+                (StatusCode::OK, json!(label))
+            );
+        }
+        if !mount.is_empty() {
+            let mut request = buffered_post(mount, b"{}");
+            *request.method_mut() = Method::GET;
+            let response = router.handle(request, PEER).await;
+            assert_eq!(response.status(), StatusCode::PERMANENT_REDIRECT);
+            assert_eq!(response.headers()["location"], format!("{mount}/"));
+        }
+        assert_eq!(auth.calls.get(), 1);
+    }
 }

@@ -212,7 +212,7 @@ impl HandoffArtifactService {
                     // The response clock is read after fitting, as in the original.
                     // The snapshot slot also bounds the off-core response encoding.
                     Ok(
-                        tokio::task::spawn_blocking(move || serde_json::to_vec(&response))
+                        tokio::task::spawn_blocking(move || garcon_js::json::to_vec(&response))
                             .await??,
                     )
                 },

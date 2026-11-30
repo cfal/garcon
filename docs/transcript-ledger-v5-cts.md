@@ -599,6 +599,16 @@ refill. The raw one-query obligation above does not constrain this producer.
 | TLV5-OBS.03 | Replay warnings, when retained, report only bounded row, byte, and duration thresholds.                               | Unit                               |
 | TLV5-OBS.04 | Provider and release tests wait for explicit required state rather than inferring quiescence from one unchanged poll. | Test architecture review, scripted |
 
+### Remote Producer Continuity
+
+These cases exercise application-layer resumption over real executor links in
+both dial directions. See the [design's testing strategy](transcript-ledger-v5-design.md#17-testing-strategy).
+
+| ID | Obligation | Required evidence |
+| -- | ---------- | ----------------- |
+| TLV5-REMOTE.01 | A lost launch reply recovers the same run and accepts Stop across reconnect. A launch is sent again only after proof of nonreceipt, and never creates a second execution or duplicate publication. | Real-link fault test |
+| TLV5-REMOTE.02 | Producer retention overflow drops the oldest whole row batches, commits one gap before the retained suffix, and preserves session, permission and terminal facts in order. | Real-link fault test |
+
 The stabilization risks retain their plan IDs `TLV5-R01` through
 `TLV5-R15`. They are traceability aliases for defects, not independent
 normative behavior; each maps to the atomic requirements below.

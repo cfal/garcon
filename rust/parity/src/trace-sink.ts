@@ -14,6 +14,7 @@ export interface TraceRecord {
   stream: 'http' | 'replies' | 'broadcasts';
   group?: string;
   socket?: number;
+  afterControllerRestart?: true;
   value: Json;
 }
 
@@ -27,7 +28,7 @@ const FIXTURE_PATH = /(?:\/[^/\s"'\\?&=#]+)*\/garcon-[\w-]+-[a-zA-Z0-9]{6}\b/g;
 const LOOPBACK = /\b(https?|wss?):\/\/(?:127\.0\.0\.1|localhost):(\d+)\b/g;
 const CHAT_ID = /\b\d{16}\b/g;
 const FIXTURE_PROVIDER = /\bintegration_fake_[a-z0-9_]+_[0-9a-f]{6}\b/g;
-const CLAUDE_MARKER = /(SCRIPTED_CLAUDE_[A-Z_]+)_[0-9a-f]{32}\b/g;
+const SCRIPTED_MARKER = /(SCRIPTED_(?:CLAUDE|OPENCODE_COMPACTION)_[A-Z_]+)_[0-9a-f]{32}\b/g;
 const REPLY_TYPES = new Set([
   'chat-subscribed', 'chat-reload-progress', 'chat-reloaded', 'client-request-error', 'reconnect-state', 'ws-pong',
 ]);
@@ -57,7 +58,7 @@ function traceNormalization(test: TraceTest, value: Json, origin: string, token:
     if (Math.abs(Number(id) / 1000 - now.getTime()) < 3_600_000) carried.set(id, dynamicValue(test, 'chatId', id));
   }
   for (const [id] of text.matchAll(FIXTURE_PROVIDER)) carried.set(id, dynamicValue(test, 'providerId', id));
-  for (const [marker, label] of text.matchAll(CLAUDE_MARKER)) carried.set(marker, `${label}_{{marker}}`);
+  for (const [marker, label] of text.matchAll(SCRIPTED_MARKER)) carried.set(marker, `${label}_{{marker}}`);
   const localDay = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map((part) => String(part).padStart(2, '0')).join('-');
   const days = [...new Set([now.toISOString().slice(0, 10), localDay])].map((day) => [day, '{{today}}'] as const);
   return { carried: [...carried].sort(([left], [right]) => right.length - left.length), days };
@@ -71,6 +72,7 @@ export class ClientTrace {
   readonly #requestTests = new Map<string, TraceTest>();
   #socketTest: TraceTest | undefined;
   #socket = Symbol();
+  #afterControllerRestart = false;
 
   constructor(
     private readonly directory: string,
@@ -120,9 +122,10 @@ export class ClientTrace {
     return response;
   }
 
-  reconnect(): void {
+  reconnect(afterControllerRestart = false): void {
     this.#requestTests.clear();
     this.#socket = Symbol();
+    this.#afterControllerRestart = afterControllerRestart;
     this.#socketTest = currentTraceTest();
     if (this.#socketTest) this.#socketId(this.#socketTest);
   }
@@ -151,13 +154,15 @@ export class ClientTrace {
     const chatId = typeof message.chatId === 'string' ? message.chatId : null;
     const type = String(message.type);
     const socket = this.#socketId(test);
+    const afterControllerRestart = this.#afterControllerRestart;
     test.writes[order] = () => {
       const extra = traceNormalization(test, raw, this.origin, this.token, now);
       const value = normalizeValue(raw, extra);
       const normalizedChat = chatId === null ? null : normalizeValue(chatId, extra) as string;
       write(this.directory, test, replyTest
         ? { order, stream: 'replies', value }
-        : { order, stream: 'broadcasts', group: traceGroup(normalizedChat, type), socket, value });
+        : { order, stream: 'broadcasts', group: traceGroup(normalizedChat, type), socket, value,
+            ...(afterControllerRestart ? { afterControllerRestart: true } : {}) });
     };
   }
 }

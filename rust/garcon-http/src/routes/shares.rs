@@ -1,6 +1,8 @@
 //! Share publication, status, revocation and the public JSON snapshot.
 
 mod page;
+#[cfg(test)]
+mod route_tests;
 
 pub use page::{SharedPageOptions, create_shared_page_routes};
 
@@ -330,7 +332,7 @@ fn snapshot_bytes(
         bytes.extend_from_slice(row.as_bytes());
     }
     bytes.extend_from_slice(b"]},\"page\":");
-    serde_json::to_writer(&mut bytes, page)?;
+    garcon_js::json::to_writer(&mut bytes, page)?;
     bytes.push(b'}');
     Ok(bytes)
 }

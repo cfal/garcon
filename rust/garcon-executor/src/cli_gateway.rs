@@ -90,6 +90,11 @@ pub(crate) struct CliGateway {
 }
 
 impl CliGateway {
+    #[cfg(test)]
+    pub(crate) fn abort_accept_loop(&self) {
+        self.task.borrow().as_ref().unwrap().abort();
+    }
+
     pub(crate) async fn start(
         data_dir: &str,
         current_connection: Rc<CurrentConnection>,
@@ -358,8 +363,8 @@ fn request_envelope(
             body,
         },
     };
-    let text = serde_json::to_string(&value).map_err(shared_error)?;
-    let parsed = json::from_str(&text).map_err(shared_error)?;
+    let text = json::to_string(&value).map_err(shared_error)?;
+    let parsed = json::from_str_in_transcript_envelope(&text).map_err(shared_error)?;
     let raw = preserve_raw
         .then(|| RawValue::from_string(text))
         .transpose()
@@ -514,9 +519,7 @@ fn domain_response(error: &DomainError) -> Result<Response<Bytes>, JsonErrorResp
 }
 
 fn json_response(status: StatusCode, value: &impl Serialize) -> GatewayResult<Response<Bytes>> {
-    let mut response = Response::new(Bytes::from(
-        serde_json::to_vec(value).map_err(shared_error)?,
-    ));
+    let mut response = Response::new(Bytes::from(json::to_vec(value).map_err(shared_error)?));
     *response.status_mut() = status;
     response.headers_mut().insert(
         header::CONTENT_TYPE,

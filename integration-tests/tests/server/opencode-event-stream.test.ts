@@ -1,5 +1,6 @@
 import { existsSync } from 'node:fs';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import type { ChatMessagesMessage } from '../../../common/ws-events.js';
 import { chatCompletionsText } from '../../support/fake-chat-completions-model.js';
 import {
   withIntegrationFixture,
@@ -23,6 +24,7 @@ import {
   type ScriptedOpenCodeTestEnvironment,
 } from '../../support/scripted-opencode.js';
 import { droppedTranscriptSinkWarnings } from '../../support/transcript-sink-warnings.js';
+import { probeTranscriptLedger, transcriptLedgerPath } from '../../support/transcript-ledger-probe.js';
 
 // Locks the 119ecb4f transport contracts against the real pinned binary through the
 // supervisor's reverse proxy: readiness waits for the connected frame and a transient event
@@ -173,6 +175,66 @@ describe.skipIf(process.platform !== 'linux')('OpenCode global event stream thro
       expect(paths).toContain('/global/event');
       expect(paths).not.toContain('/event');
       testEnvironment.model.assertSettled();
+    }, withScriptedOpenCode());
+  }, 120_000);
+
+  test('[TLV5-L05.03-OPENCODE-SCRIPTED-01] [TLV5-L07.06-OPENCODE-SCRIPTED-01] commits buffered native output after the Garcon interrupt terminal', async () => {
+    const testEnvironment = requireEnvironment();
+    const lateReply = marker('LATE_OPEN_SINK_REPLY');
+    const peerReply = marker('LATE_OPEN_SINK_PEER_REPLY');
+    const held = testEnvironment.model.scriptHeldTurn([chatCompletionsText(lateReply)]);
+
+    await withIntegrationFixture('opencode-late-open-sink', async (fixture) => {
+      const transport = OpenCodeTransportController.forFixture(fixture);
+      const chatId = fixture.newChatId();
+      const ledger = transcriptLedgerPath(fixture.dirs.workspace, chatId);
+      await fixture.client.startChat(scriptedOpenCodeStartRequest({
+        chatId, projectPath: fixture.dirs.project, command: marker('LATE_OPEN_SINK_PROMPT'),
+      }));
+      await held.requested;
+      if (fixture.client.executorId !== 'local') {
+        await fixture.client.get('/api/v1/models?executorId=local');
+      }
+      const connection = await transport.activeGlobalConnectionId();
+      await transport.holdGlobalStreamThroughMarkers(connection, lateReply, peerReply);
+      held.release();
+      await transport.waitForStartMarkerHeld(connection);
+      const stopCursor = fixture.client.markEvents();
+      expect(await fixture.client.stopChat({ chatId, clientRequestId: crypto.randomUUID() }))
+        .toMatchObject({ outcome: 'interrupt-requested' });
+      await fixture.client.waitForProcessing(chatId, false, { afterIndex: stopCursor });
+      const before = probeTranscriptLedger(ledger);
+      expect(before.filter(({ kind }) => kind === 'run-ended')).toEqual([
+        expect.objectContaining({ value: expect.objectContaining({ outcome: 'interrupted', origin: 'core' }) }),
+      ]);
+      expect(JSON.stringify(before)).not.toContain(lateReply);
+
+      testEnvironment.model.scriptTurn([chatCompletionsText(peerReply)]);
+      const peerId = fixture.newChatId();
+      const peerCursor = fixture.client.markEvents();
+      const peer = await fixture.client.startChat(scriptedOpenCodeStartRequest({
+        chatId: peerId, projectPath: fixture.dirs.project, command: marker('LATE_OPEN_SINK_PEER_PROMPT'),
+      }));
+      await transport.waitForEndMarkerBuffered(connection);
+      await transport.releaseGlobalConnection(connection);
+      await fixture.client.waitForEvent(
+        (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === chatId
+          && event.messages.some(({ message }) => message.type === 'assistant-message' && message.content === lateReply),
+        'OpenCode late row on the interrupted chat',
+        { afterIndex: stopCursor, timeoutMs: LIVE_TURN_TIMEOUT_MS },
+      );
+      await waitForVisibleResponse({ fixture, chatId: peerId, turnId: peer.turnId, marker: peerReply, afterIndex: peerCursor });
+
+      const after = probeTranscriptLedger(ledger);
+      expect(after.slice(0, before.length)).toEqual(before);
+      expect(after.filter(({ kind }) => kind === 'run-ended')).toHaveLength(1);
+      const lateRows = after.slice(before.length).filter(({ value }) => value.content === lateReply);
+      expect(lateRows).toEqual([
+        expect.objectContaining({ kind: 'provider-row', value: expect.objectContaining({ type: 'assistant-message' }) }),
+      ]);
+      expect(lateRows[0]!.ordinal).toBeGreaterThan(before.at(-1)!.ordinal);
+      expect(JSON.stringify(after)).not.toContain(peerReply);
+      expect(JSON.stringify((await fixture.client.getMessages(peerId)).messages)).not.toContain(lateReply);
     }, withScriptedOpenCode());
   }, 120_000);
 

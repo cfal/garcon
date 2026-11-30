@@ -1,3 +1,6 @@
 docs/brand/*.svg text eol=lf
 web/src/lib/assets/favicon.svg text eol=lf
 web/static/icons/*.svg text eol=lf
+
+# Replay manifests hash the recorded bytes, including their line endings.
+rust/**/tests/cases/**/cases.jsonl -text

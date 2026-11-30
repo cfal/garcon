@@ -41,6 +41,9 @@ async fn two_readers_and_four_waiters_bound_admission_and_cancellation_is_lane_l
             assert_eq!(service.query_stats().rejected_busy, 1);
             assert_eq!(service.query_stats().served, 0);
             assert_eq!(service.query_stats().timed_out, 0);
+            assert_eq!(service.query_stats().p50_ms, 0);
+            assert_eq!(service.query_stats().admission_p50_ms, 0);
+            assert_eq!(service.query_stats().total_p50_ms, 0);
 
             admissions[0].cancel();
             executions[1].cancel();

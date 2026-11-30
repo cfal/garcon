@@ -34,6 +34,104 @@ fn filter_keys_follow_their_first_valid_operator() {
 }
 
 #[test]
+fn recovers_original_literal_spelling_from_normalized_browser_tokens() {
+    use chat_search::ChatSearchClauseV1::Literal;
+
+    for query in [
+        "#K\u{130}-123",
+        "\"#K\u{130}-123\"",
+        "\"PR #K\u{130}-123\"",
+        "PR\u{a0}#K\u{130}-123",
+        "foo\"#K\u{130}-123\"",
+        "\"PR #K\u{130}-123",
+        "#K\u{130}-123\"",
+    ] {
+        let browser = browser_query(query);
+        let raw = chat_search::compile_chat_search_query(query, None);
+        assert!(
+            browser
+                .clauses
+                .iter()
+                .filter(|clause| matches!(clause, Literal { .. }))
+                .eq(raw
+                    .clauses
+                    .iter()
+                    .filter(|clause| matches!(clause, Literal { .. }))),
+            "{query}"
+        );
+        assert!(
+            browser.clauses.iter().any(
+                |clause| matches!(clause, Literal { text, .. } if text.contains("#K\u{130}-123"))
+            ),
+            "{query}"
+        );
+    }
+}
+
+fn browser_query(query: &str) -> chat_search::ChatSearchQueryV1 {
+    chat_search::compile_chat_search_query(
+        query,
+        Some(&chat_filter_query::parse_chat_search(query).text_tokens),
+    )
+}
+
+#[test]
+fn retains_supplied_browser_spelling_for_lexical_prefixes() {
+    let query = browser_query("\u{1c90}\u{1c91}\u{1c92}");
+    let spelling = "\u{10d0}\u{10d1}\u{10d2}";
+    assert_eq!(
+        result(query)["clauses"],
+        json!([{
+            "kind": "all-words", "tokens": [{"text": spelling, "normalized": spelling, "match": "prefix"}]
+        }])
+    );
+}
+
+#[test]
+fn recovers_repeated_normalized_tokens_in_their_original_order() {
+    let query = "ABC-123 abc-123";
+    assert_eq!(
+        browser_query(query),
+        chat_search::compile_chat_search_query(query, None)
+    );
+}
+
+#[test]
+fn does_not_recover_literal_spelling_from_metadata_filter_values() {
+    assert_eq!(
+        browser_query("title:\"synthetic #ki\u{307}-123 label\" #K\u{130}-123"),
+        chat_search::compile_chat_search_query("#K\u{130}-123", None),
+    );
+}
+
+#[test]
+fn separates_all_unquoted_whitespace_but_retains_quoted_unicode_whitespace() {
+    let expected = chat_search::compile_chat_search_query("alpha beta", None);
+    for whitespace in [
+        " ", "\t", "\n", "\r\n", "\u{a0}", "\u{2003}", "\u{85}", "\u{feff}",
+    ] {
+        let query = format!("alpha{whitespace}beta");
+        assert_eq!(
+            chat_search::compile_chat_search_query(&query, None),
+            expected,
+            "{query:?}"
+        );
+        assert_eq!(browser_query(&query), expected, "{query:?}");
+    }
+    for whitespace in ["\u{a0}", "\u{85}", "\u{feff}"] {
+        let token = format!("alpha{whitespace}beta");
+        let filter = chat_filter_query::parse_chat_search(&format!("\"{token}\""));
+        assert_eq!(filter.text_tokens, [token]);
+        assert_eq!(
+            chat_filter_query::parse_chat_search(&chat_filter_query::serialize_chat_filter(
+                &filter
+            )),
+            filter
+        );
+    }
+}
+
+#[test]
 fn chat_filter_query_cases_match() {
     use chat_filter_query::*;
 

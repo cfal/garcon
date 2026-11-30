@@ -54,14 +54,14 @@ fn recorded_single_query_control_matches() {
                 let request: AgentSingleQueryRequest = typed(function, args.first())?;
                 let options = single_query_runtime_options(&request);
                 assert!(!options.values.contains_key("signal"));
-                options.signal.cancel();
+                options.signal.token().cancel();
                 let mut recorded = Map::new();
                 for (key, value) in &options.values {
                     recorded.insert(key.clone(), wire(value)?);
                 }
                 recorded.insert(
                     "signal".to_owned(),
-                    json!(if request.signal.is_cancelled() {
+                    json!(if request.signal.aborted() {
                         "the request signal"
                     } else {
                         "another signal"

@@ -17,7 +17,11 @@ use garcon_agents_common::usage::{
         UsageSpeed, parse_timestamp_ms,
     },
 };
-use garcon_base::{event_loop::EventLoopSteps, keyed_lock::LockAborted};
+use garcon_base::{
+    abort_signal::AbortSignal,
+    errors::{NamedError, SharedDiagnosticError},
+    event_loop::EventLoopSteps,
+};
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{
     Number,
@@ -28,7 +32,6 @@ use garcon_js::{
 use serde_json::Value;
 use tempfile::{TempDir, tempdir};
 use tokio::{io::AsyncWriteExt, task::LocalSet};
-use tokio_util::sync::CancellationToken;
 
 type ParseObserver = Rc<dyn Fn(usize)>;
 
@@ -133,6 +136,22 @@ impl Fixture {
         self.scanner(vec![self.root.path().into()], None)
     }
 
+    fn cancelling_scanner(&self) -> (TranscriptUsageScanner<CountingFormat>, AbortSignal) {
+        let signal = AbortSignal::new();
+        let scanner = self.scanner(
+            vec![self.root.path().into()],
+            Some(Rc::new({
+                let signal = signal.clone();
+                move |parsed| {
+                    if parsed == 100 {
+                        signal.abort(cancelled_reason());
+                    }
+                }
+            })),
+        );
+        (scanner, signal)
+    }
+
     fn write(&self, file: &str, content: &str) {
         let path = self.path(file);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -165,13 +184,17 @@ fn usage(scan: TranscriptUsageScan<'_>) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn reports_missing_roots_and_walks_nested_transcripts_only_once() {
+async fn reports_a_missing_root_without_failing() {
     let fixture = Fixture::new();
     let mut scanner = fixture.scanner(vec![fixture.path("missing")], None);
     let missing = scan(&mut scanner).await;
     assert!(!missing.root_found && missing.files.is_empty());
     assert_eq!(missing.unreadable_paths, 0);
+}
 
+#[tokio::test]
+async fn reads_nested_jsonl_transcripts_and_skips_other_files_and_unrelated_lines() {
+    let fixture = Fixture::new();
     fixture.write(
         "project/a.jsonl",
         "{\"model\":\"m1\"}\r\n{\"text\":\"no marker\"}\r\n{\"usage\":5}\r\n",
@@ -190,6 +213,13 @@ async fn reports_missing_roots_and_walks_nested_transcripts_only_once() {
     let result = scan(&mut scanner).await;
     assert!(result.root_found);
     assert_eq!(usage(result), ["m1:5", "m2:7"]);
+    assert!(
+        !fixture
+            .parsed
+            .borrow()
+            .iter()
+            .any(|line| line.contains("no marker"))
+    );
     assert_eq!(fixture.parsed.borrow().len(), 4);
 }
 
@@ -221,7 +251,7 @@ async fn reads_compressed_rollouts_and_prefers_a_plain_copy_while_both_exist() {
 }
 
 #[tokio::test]
-async fn resumes_from_the_last_complete_line_with_context_and_merges_duplicates() {
+async fn keeps_one_record_per_request_within_a_file_across_a_resume() {
     let fixture = Fixture::new();
     fixture.write(
         "a.jsonl",
@@ -251,7 +281,46 @@ async fn resumes_from_the_last_complete_line_with_context_and_merges_duplicates(
 }
 
 #[tokio::test]
-async fn reparses_grown_rewrites_and_truncated_files() {
+async fn resumes_a_grown_file_after_its_last_complete_line_with_the_saved_context() {
+    let fixture = Fixture::new();
+    fixture.write("grow.jsonl", "{\"model\":\"m1\"}\n{\"usage\":1}\n");
+    let mut scanner = fixture.default_scanner();
+    assert_eq!(usage(scan(&mut scanner).await), ["m1:1"]);
+    assert_eq!(fixture.parsed.borrow().len(), 2);
+    fixture.append("grow.jsonl", "{\"usage\":2}\n");
+    fixture.parsed.borrow_mut().clear();
+    assert_eq!(usage(scan(&mut scanner).await), ["m1:1", "m1:2"]);
+    assert_eq!(*fixture.parsed.borrow(), ["{\"usage\":2}"]);
+    fixture.parsed.borrow_mut().clear();
+    assert_eq!(usage(scan(&mut scanner).await), ["m1:1", "m1:2"]);
+    assert!(fixture.parsed.borrow().is_empty());
+}
+
+#[tokio::test]
+async fn counts_a_request_on_an_unterminated_last_line_once() {
+    let fixture = Fixture::new();
+    fixture.write(
+        "partial.jsonl",
+        "{\"model\":\"m1\"}\n{\"usage\":5,\"id\":\"a\"}\n{\"usage\":5,\"id\":\"a\"}",
+    );
+    let mut scanner = fixture.default_scanner();
+    assert_eq!(usage(scan(&mut scanner).await), ["m1:5"]);
+    fixture.append("partial.jsonl", "\n{\"usage\":2,\"id\":\"b\"}");
+    assert_eq!(usage(scan(&mut scanner).await), ["m1:5", "m1:2"]);
+}
+
+#[tokio::test]
+async fn rereads_an_unterminated_last_line_once_it_completes() {
+    let fixture = Fixture::new();
+    fixture.write("tail.jsonl", "{\"model\":\"m1\"}\n{\"usage\":3}");
+    let mut scanner = fixture.default_scanner();
+    assert_eq!(usage(scan(&mut scanner).await), ["m1:3"]);
+    fixture.append("tail.jsonl", "\n{\"usage\":4}\n");
+    assert_eq!(usage(scan(&mut scanner).await), ["m1:3", "m1:4"]);
+}
+
+#[tokio::test]
+async fn reparses_a_rewritten_file_instead_of_resuming_into_unrelated_bytes() {
     let fixture = Fixture::new();
     fixture.write("a.jsonl", "{\"model\":\"m1\"}\n{\"usage\":1}\n");
     let mut scanner = fixture.default_scanner();
@@ -261,12 +330,18 @@ async fn reparses_grown_rewrites_and_truncated_files() {
         "{\"model\":\"m9\"}\n{\"usage\":10}\n{\"usage\":20}\n",
     );
     assert_eq!(usage(scan(&mut scanner).await), ["m9:10", "m9:20"]);
+    OpenOptions::new()
+        .write(true)
+        .open(fixture.path("a.jsonl"))
+        .unwrap()
+        .set_len(0)
+        .unwrap();
     fixture.write("a.jsonl", "{\"model\":\"m3\"}\n{\"usage\":3}\n");
     assert_eq!(usage(scan(&mut scanner).await), ["m3:3"]);
 }
 
 #[tokio::test]
-async fn applies_scan_window_and_retention_and_forgets_deleted_files() {
+async fn skips_files_last_modified_before_the_scan_window_and_forgets_deleted_ones() {
     let fixture = Fixture::new();
     fixture.write("a.jsonl", "{\"model\":\"m1\"}\n{\"usage\":1}\n");
     fixture.write("b.jsonl", "{\"model\":\"m2\"}\n{\"usage\":4,\"at\":\"2026-06-01\"}\n{\"usage\":1,\"at\":\"2026-08-01\"}\n{\"usage\":2}\n");
@@ -284,15 +359,41 @@ async fn applies_scan_window_and_retention_and_forgets_deleted_files() {
         .await
         .unwrap();
     assert_eq!(usage(since), ["m2:1", "m2:2"]);
-    fixture.clock.advance(30 * 86_400_000);
-    fixture.append("b.jsonl", "{\"usage\":3,\"at\":\"2026-11-20\"}\n");
-    assert_eq!(usage(scan(&mut scanner).await), ["m1:1", "m2:2", "m2:3"]);
     fs::remove_file(fixture.path("b.jsonl")).unwrap();
     assert_eq!(usage(scan(&mut scanner).await), ["m1:1"]);
 }
 
 #[tokio::test]
-async fn keeps_timed_malformed_usage_and_skips_only_usage_bearing_oversized_lines() {
+async fn drops_usage_older_than_every_selectable_window_at_parse_time() {
+    let fixture = Fixture::new();
+    fixture.write(
+        "long.jsonl",
+        "{\"model\":\"m1\"}\n{\"usage\":1,\"at\":\"2026-06-01T00:00:00Z\"}\n{\"usage\":2}\n",
+    );
+    assert_eq!(usage(scan(&mut fixture.default_scanner()).await), ["m1:2"]);
+}
+
+#[tokio::test]
+async fn prunes_usage_that_aged_out_of_retention_when_a_cached_file_grows() {
+    let fixture = Fixture::new();
+    fixture.write(
+        "aging.jsonl",
+        "{\"model\":\"m1\"}\n{\"usage\":1,\"at\":\"2026-08-01T00:00:00Z\"}\n{\"usage\":2}\n",
+    );
+    let mut scanner = fixture.default_scanner();
+    assert_eq!(usage(scan(&mut scanner).await), ["m1:1", "m1:2"]);
+    fixture.clock.advance(30 * 86_400_000);
+    fixture.append(
+        "aging.jsonl",
+        "{\"usage\":3,\"at\":\"2026-11-20T00:00:00Z\"}\n",
+    );
+    fixture.parsed.borrow_mut().clear();
+    assert_eq!(usage(scan(&mut scanner).await), ["m1:2", "m1:3"]);
+    assert_eq!(fixture.parsed.borrow().len(), 1);
+}
+
+#[tokio::test]
+async fn keeps_malformed_usage_with_its_time_and_skips_only_usage_bearing_oversized_lines() {
     let fixture = Fixture::new();
     let mut file = fs::File::create(fixture.path("a.jsonl")).unwrap();
     file.write_all(b"{\"model\":\"m1\"}\n{\"usage\":-1,\"at\":\"2026-10-20\"}\n")
@@ -321,46 +422,75 @@ async fn keeps_timed_malformed_usage_and_skips_only_usage_bearing_oversized_line
 }
 
 #[tokio::test]
-async fn cancels_a_resumed_file_without_committing_its_partial_progress() {
+async fn stops_reading_a_file_when_a_scan_is_cancelled_mid_stream() {
     let fixture = Fixture::new();
-    fixture.write("resume.jsonl", "{\"model\":\"m1\"}\n{\"usage\":1}\n");
-    let signal = CancellationToken::new();
-    let mut scanner = fixture.scanner(
-        vec![fixture.root.path().into()],
-        Some(Rc::new({
-            let signal = signal.clone();
-            move |parsed| {
-                if parsed == 100 {
-                    signal.cancel();
-                }
-            }
-        })),
-    );
-    assert_eq!(usage(scan(&mut scanner).await), ["m1:1"]);
+    let lines = 40_000;
     let line = format!("{{\"usage\":1,\"pad\":\"{}\"}}\n", "x".repeat(96));
-    fixture.append("resume.jsonl", &line.repeat(20_000));
-    let aborted = scanner
-        .scan(0, &mut EventLoopSteps::new("usage-test"), Some(&signal))
-        .await;
-    assert!(matches!(aborted, Err(ref error) if error.is::<LockAborted>()));
-    assert!(fixture.parsed.borrow().len() < 10_000);
-    let rejected = scanner
-        .scan(0, &mut EventLoopSteps::new("usage-test"), Some(&signal))
-        .await;
-    assert!(matches!(rejected, Err(ref error) if error.is::<LockAborted>()));
-    assert_eq!(scan(&mut scanner).await.files[0].records.len(), 20_001);
+    fixture.write(
+        "large.jsonl",
+        &format!("{{\"model\":\"m1\"}}\n{}", line.repeat(lines)),
+    );
+    let (mut scanner, signal) = fixture.cancelling_scanner();
+    assert_scan_cancelled(&mut scanner, &signal).await;
+    assert!(fixture.parsed.borrow().len() < lines / 2);
+    assert_eq!(scan(&mut scanner).await.files[0].records.len(), lines);
 }
 
 #[tokio::test]
-async fn yields_between_large_batches_and_reuses_cached_records_on_resume() {
+async fn keeps_the_cached_parse_of_a_file_whose_resume_was_cancelled() {
+    let fixture = Fixture::new();
+    fixture.write("resume.jsonl", "{\"model\":\"m1\"}\n{\"usage\":1}\n");
+    let (mut scanner, signal) = fixture.cancelling_scanner();
+    assert_eq!(usage(scan(&mut scanner).await), ["m1:1"]);
+    let line = format!("{{\"usage\":1,\"pad\":\"{}\"}}\n", "x".repeat(96));
+    fixture.append("resume.jsonl", &line.repeat(20_000));
+    assert_scan_cancelled(&mut scanner, &signal).await;
+    assert!(fixture.parsed.borrow().len() < 10_000);
+    fixture.parsed.borrow_mut().clear();
+    assert_eq!(scan(&mut scanner).await.files[0].records.len(), 20_001);
+    assert_eq!(fixture.parsed.borrow().len(), 20_000);
+}
+
+#[tokio::test]
+async fn stops_at_a_cancelled_scan_and_still_serves_the_next_one() {
+    let fixture = Fixture::new();
+    fixture.write("a.jsonl", "{\"model\":\"m1\"}\n{\"usage\":1}\n");
+    let signal = AbortSignal::new();
+    signal.abort(cancelled_reason());
+    let mut scanner = fixture.default_scanner();
+    assert_scan_cancelled(&mut scanner, &signal).await;
+    assert!(fixture.parsed.borrow().is_empty());
+    assert_eq!(usage(scan(&mut scanner).await), ["m1:1"]);
+}
+
+fn cancelled_reason() -> SharedDiagnosticError {
+    SharedDiagnosticError::from_diagnostic(NamedError {
+        name: "Error".into(),
+        message: "cancelled".into(),
+        code: None,
+    })
+}
+
+async fn assert_scan_cancelled(
+    scanner: &mut TranscriptUsageScanner<CountingFormat>,
+    signal: &AbortSignal,
+) {
+    let result = scanner
+        .scan(0, &mut EventLoopSteps::new("usage-test"), Some(signal))
+        .await;
+    assert!(matches!(result, Err(ref error) if error.to_string() == "cancelled"));
+}
+
+#[tokio::test]
+async fn parses_a_large_transcript_and_resumes_it_without_holding_the_event_loop() {
     LocalSet::new()
         .run_until(async {
+            const LINES: usize = 200_000;
             let fixture = Fixture::new();
             fixture.write("large.jsonl", "{\"model\":\"m1\"}\n");
             let line = format!("{{\"usage\":1,\"pad\":\"{}\"}}\n", "x".repeat(96));
-            fixture.append("large.jsonl", &line.repeat(40_000));
+            fixture.append("large.jsonl", &line.repeat(LINES));
             let clock = Rc::new(Cell::new(0));
-            let witnessed = Rc::new(Cell::new(false));
             let mut scanner = fixture.scanner(
                 vec![fixture.root.path().into()],
                 Some(Rc::new({
@@ -370,34 +500,39 @@ async fn yields_between_large_batches_and_reuses_cached_records_on_resume() {
             );
             let monitor = tokio::task::spawn_local({
                 let clock = clock.clone();
-                let witnessed = witnessed.clone();
                 async move {
-                    while clock.get() < 40_000 {
-                        if clock.get() > 0 {
-                            witnessed.set(true);
-                        }
-                        tokio::time::sleep(Duration::from_millis(1)).await;
+                    let mut longest = 0;
+                    let mut last = 0;
+                    while last < LINES {
+                        tokio::task::yield_now().await;
+                        let next = clock.get();
+                        longest = longest.max(next - last);
+                        last = next;
                     }
+                    longest
                 }
             });
             let mut steps = EventLoopSteps::with_clock("usage-test", {
                 let clock = clock.clone();
-                move || (clock.get() / 100) as f64
+                move || (clock.get() / 25) as f64
             });
             let result = scanner.scan(0, &mut steps, None).await.unwrap();
-            assert_eq!(result.files[0].records.len(), 40_000);
-            assert!(witnessed.get());
-            monitor.await.unwrap();
+            assert_eq!(result.files[0].records.len(), LINES);
+            let longest = monitor.await.unwrap();
+            assert!(longest <= 1_000, "parsed {longest} lines without yielding");
+            let cached_model = result.files[0].records[0].model.as_ptr();
             fixture.parsed.borrow_mut().clear();
             fixture.append("large.jsonl", "{\"usage\":2}\n");
-            assert_eq!(scan(&mut scanner).await.files[0].records.len(), 40_001);
+            let warm = scan(&mut scanner).await;
+            assert_eq!(warm.files[0].records.len(), LINES + 1);
+            assert_eq!(warm.files[0].records[0].model.as_ptr(), cached_model);
             assert_eq!(fixture.parsed.borrow().len(), 1);
         })
         .await;
 }
 
 #[tokio::test]
-async fn reports_a_transcript_moved_away_after_listing_as_unreadable() {
+async fn reports_a_transcript_moved_away_after_listing_as_unreadable_not_as_complete() {
     let fixture = Fixture::new();
     fixture.write("a.jsonl", "{\"model\":\"m1\"}\n{\"usage\":1}\n");
     fixture.write("b.jsonl", "{\"model\":\"m2\"}\n{\"usage\":2}\n");
@@ -420,7 +555,7 @@ async fn reports_a_transcript_moved_away_after_listing_as_unreadable() {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn reports_an_unreadable_root_and_keeps_the_last_parse_of_an_unstatable_file() {
+async fn keeps_the_last_parse_of_a_transcript_that_can_no_longer_be_stat_ed() {
     use std::os::unix::fs::PermissionsExt;
     let fixture = Fixture::new();
     fixture.write("project/a.jsonl", "{\"model\":\"m1\"}\n{\"usage\":4}\n");
@@ -434,9 +569,20 @@ async fn reports_an_unreadable_root_and_keeps_the_last_parse_of_an_unstatable_fi
     mode(&project, 0o755);
     assert_eq!(result.unreadable_paths, 1);
     assert_eq!(usage(result), ["m1:4"]);
-    mode(fixture.root.path(), 0o000);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn reports_an_unreadable_root_as_found_but_unreadable() {
+    use std::os::unix::fs::PermissionsExt;
+    let fixture = Fixture::new();
+    let mut scanner = fixture.default_scanner();
+    let mode = |mode| {
+        fs::set_permissions(fixture.root.path(), fs::Permissions::from_mode(mode)).unwrap();
+    };
+    mode(0o000);
     let result = scan(&mut scanner).await;
-    mode(fixture.root.path(), 0o755);
+    mode(0o755);
     assert!(result.root_found && result.files.is_empty());
     assert_eq!(result.unreadable_paths, 1);
 }

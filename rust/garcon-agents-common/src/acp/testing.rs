@@ -23,10 +23,10 @@ use crate::acp::transport::{
 type Settled<T> = Shared<LocalBoxFuture<'static, Result<T, Rc<io::Error>>>>;
 
 /// What a sink reports for a write the test confirms later.
-pub(crate) type Report = Result<Option<usize>, Rc<io::Error>>;
+pub type Report = Result<Option<usize>, Rc<io::Error>>;
 
 /// A promise the test resolves: `Promise.withResolvers`.
-pub(crate) struct Deferred<T> {
+pub struct Deferred<T> {
     sender: RefCell<Option<oneshot::Sender<T>>>,
     future: Settled<T>,
 }
@@ -38,7 +38,7 @@ impl<T: Clone + 'static> Default for Deferred<T> {
 }
 
 impl<T: Clone + 'static> Deferred<T> {
-    pub(crate) fn new() -> Self {
+    pub fn new() -> Self {
         let (sender, receiver) = oneshot::channel();
         let waiting: LocalBoxFuture<'static, Result<T, Rc<io::Error>>> = Box::pin(async move {
             receiver
@@ -51,20 +51,20 @@ impl<T: Clone + 'static> Deferred<T> {
         }
     }
 
-    pub(crate) fn resolve(&self, value: T) {
+    pub fn resolve(&self, value: T) {
         if let Some(sender) = self.sender.borrow_mut().take() {
             let _ = sender.send(value);
         }
     }
 
-    pub(crate) fn shared(&self) -> Settled<T> {
+    pub fn shared(&self) -> Settled<T> {
         self.future.clone()
     }
 }
 
 impl Deferred<Report> {
     /// The pending report a sink gives for a write the test confirms later.
-    pub(crate) fn report(&self) -> StdinReport {
+    pub fn report(&self) -> StdinReport {
         let report = self.future.clone();
         StdinReport::Pending(Box::pin(async move {
             report
@@ -165,14 +165,14 @@ struct FakeShared {
 }
 
 /// The process, for the transport.
-pub(crate) struct FakeAcpProcess(Rc<FakeShared>);
+pub struct FakeAcpProcess(Rc<FakeShared>);
 
 /// The same process, for the test.
 #[derive(Clone)]
-pub(crate) struct FakeAcpControl(Rc<FakeShared>);
+pub struct FakeAcpControl(Rc<FakeShared>);
 
 impl FakeAcpProcess {
-    pub(crate) fn create() -> (Box<dyn AcpProcess>, FakeAcpControl) {
+    pub fn create() -> (Box<dyn AcpProcess>, FakeAcpControl) {
         let shared = Rc::new(FakeShared {
             stdin: Rc::new(RefCell::new(FakeStdin::default())),
             stdout: Rc::new(RefCell::new(FakePipe::default())),
@@ -227,71 +227,71 @@ impl AcpProcess for FakeAcpProcess {
 impl FakeAcpControl {
     /// Answers each frame's text as the transport writes it; the handler
     /// returns the bytes it reports taking.
-    pub(crate) fn on_write(&self, handler: impl FnMut(&str) -> usize + 'static) {
+    pub fn on_write(&self, handler: impl FnMut(&str) -> usize + 'static) {
         self.0.stdin.borrow_mut().write_handler = Some(Box::new(handler));
     }
 
     /// Makes the next write report this instead: `mockReturnValueOnce`.
-    pub(crate) fn report_next_write(&self, report: StdinReport) {
+    pub fn report_next_write(&self, report: StdinReport) {
         self.0.stdin.borrow_mut().next_write = Some(report);
     }
 
     /// `stdin.flush`: absent, it reports nothing.
-    pub(crate) fn on_flush(&self, flush: impl FnMut() -> StdinReport + 'static) {
+    pub fn on_flush(&self, flush: impl FnMut() -> StdinReport + 'static) {
         self.0.stdin.borrow_mut().flush = Some(Box::new(flush));
     }
 
     /// Every frame the transport wrote to the process's stdin, in order.
-    pub(crate) fn written(&self) -> Vec<String> {
+    pub fn written(&self) -> Vec<String> {
         self.0.stdin.borrow().written.clone()
     }
 
     /// `JSON.stringify(message)` and a newline, as the tests feed a stream.
-    pub(crate) fn write_stdout_line(&self, message: &Value) {
+    pub fn write_stdout_line(&self, message: &Value) {
         let mut line = stringify(message).into_bytes();
         line.push(b'\n');
         self.write_stdout(&line);
     }
 
-    pub(crate) fn write_stdout(&self, bytes: &[u8]) {
+    pub fn write_stdout(&self, bytes: &[u8]) {
         let mut pipe = self.0.stdout.borrow_mut();
         pipe.chunks.push_back(bytes.to_vec());
         pipe.wake();
     }
 
-    pub(crate) fn write_stderr_line(&self, line: &str) {
+    pub fn write_stderr_line(&self, line: &str) {
         self.write_stderr(format!("{line}\n").as_bytes());
     }
 
-    pub(crate) fn write_stderr(&self, bytes: &[u8]) {
+    pub fn write_stderr(&self, bytes: &[u8]) {
         let mut pipe = self.0.stderr.borrow_mut();
         pipe.chunks.push_back(bytes.to_vec());
         pipe.wake();
     }
 
-    pub(crate) fn close_stdout(&self) {
+    pub fn close_stdout(&self) {
         let mut pipe = self.0.stdout.borrow_mut();
         pipe.closed = true;
         pipe.wake();
     }
 
-    pub(crate) fn fail_stdout(&self, message: &str) {
+    pub fn fail_stdout(&self, message: &str) {
         let mut pipe = self.0.stdout.borrow_mut();
         pipe.failure = Some(message.to_owned());
         pipe.wake();
     }
 
     /// Ends the newest process as a crash would.
-    pub(crate) fn exit(&self, code: i32) {
+    pub fn exit(&self, code: i32) {
         self.0.exited.resolve(code);
     }
 
     /// After a kill, the process exits once `gate` settles.
-    pub(crate) fn exit_after_kill(&self, gate: &Deferred<()>) {
+    pub fn exit_after_kill(&self, gate: &Deferred<()>) {
         *self.0.exit_after_kill.borrow_mut() = Some(gate.shared());
     }
 
-    pub(crate) fn kills(&self) -> Vec<AcpSignal> {
+    pub fn kills(&self) -> Vec<AcpSignal> {
         self.0.kills.borrow().clone()
     }
 }

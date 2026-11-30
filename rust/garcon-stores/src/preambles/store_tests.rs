@@ -12,6 +12,8 @@ use tokio::{sync::Notify, task::LocalSet};
 use super::*;
 use crate::preambles::{bundled, setup::initialize_preamble_store};
 
+#[path = "store_tests/persistence.rs"]
+mod persistence;
 #[path = "store_tests/v2.rs"]
 mod v2;
 

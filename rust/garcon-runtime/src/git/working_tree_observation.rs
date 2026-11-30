@@ -357,3 +357,124 @@ pub async fn get_working_tree_fingerprint(
         changed_path_count: Number(observation.changed_path_count as f64),
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use std::rc::Rc;
+
+    use garcon_contract::git::{
+        GitReviewMode, GitWorkbenchSnapshotOptions, GitWorkbenchSnapshotResponse,
+    };
+    use garcon_js::OptionalNullable;
+    use tokio::task::LocalSet;
+
+    use super::*;
+    use crate::git::{
+        diff_engine::DiffEngine, git_fixture::GitFixture,
+        review_diff_batch::GitReviewDiffBatchContext,
+        review_document_registry::GitReviewDocumentRegistry,
+        temporary_index::TemporaryGitIndexEnvironment,
+    };
+
+    async fn ready_fingerprint(path: &str) -> String {
+        let result = get_working_tree_fingerprint(path, None, None)
+            .await
+            .unwrap();
+        let GitWorkingTreeFingerprintResponse::Ready {
+            fingerprint,
+            project,
+            ..
+        } = result
+        else {
+            panic!("expected a ready fingerprint, got {result:?}");
+        };
+        assert_eq!(project, path);
+        fingerprint
+    }
+
+    #[tokio::test]
+    async fn matches_the_ready_snapshot_baseline_for_the_same_workbench_state() {
+        LocalSet::new()
+            .run_until(async {
+                let repo = GitFixture::with_commit().await;
+                let project = repo.path().to_str().unwrap();
+                tokio::fs::write(repo.path().join("a.txt"), "one\nchanged\n")
+                    .await
+                    .unwrap();
+                let snapshot =
+                    DiffEngine::new(Rc::new(GitReviewDocumentRegistry::new(Default::default())))
+                        .get_workbench_snapshot(
+                            &GitWorkbenchSnapshotOptions {
+                                project_path: project.into(),
+                                mode: GitReviewMode::Working,
+                                context: 5,
+                                selected_file: OptionalNullable::ABSENT,
+                                body_candidate_count: None,
+                            },
+                            &GitReviewDiffBatchContext {
+                                trace: None,
+                                signal: None,
+                                metrics: None,
+                                temporary_index: &TemporaryGitIndexEnvironment::default(),
+                            },
+                        )
+                        .await
+                        .unwrap();
+                let GitWorkbenchSnapshotResponse::Ready(snapshot) = snapshot else {
+                    panic!("expected a ready workbench snapshot, got {snapshot:?}");
+                };
+                assert_eq!(
+                    snapshot.workbench_fingerprint,
+                    ready_fingerprint(project).await
+                );
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn changes_for_same_status_edits_untracked_edits_staged_changes_and_head_changes() {
+        LocalSet::new()
+            .run_until(async {
+                let repo = GitFixture::with_commit().await;
+                let root = repo.path();
+                let project = root.to_str().unwrap();
+                let mut before = ready_fingerprint(project).await;
+                for (path, contents) in [
+                    ("a.txt", "one\nfirst modified state\n"),
+                    ("a.txt", "one\nsecond modified state with more bytes\n"),
+                    ("space and\ttab.txt", "new\n"),
+                    ("space and\ttab.txt", "new\nchanged\n"),
+                ] {
+                    tokio::fs::write(root.join(path), contents).await.unwrap();
+                    let after = ready_fingerprint(project).await;
+                    assert_ne!(before, after, "edit of {path:?}: {contents:?}");
+                    before = after;
+                }
+                for args in [
+                    &["add", "a.txt"][..],
+                    &["commit", "-m", "update tracked file"],
+                    &["commit", "--allow-empty", "-m", "head only change"],
+                ] {
+                    repo.run(args).await;
+                    let after = ready_fingerprint(project).await;
+                    assert_ne!(before, after, "after git {args:?}");
+                    before = after;
+                }
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn returns_a_typed_non_repository_fingerprint_response() {
+        LocalSet::new().run_until(async {
+            let repo = GitFixture::empty();
+            let project = repo.path().to_str().unwrap();
+            let result = get_working_tree_fingerprint(project, None, None).await.unwrap();
+            assert!(matches!(
+                result,
+                GitWorkingTreeFingerprintResponse::NotGitRepository { project: result, fingerprint: (), .. }
+                    if result == project
+            ));
+        }).await;
+    }
+}

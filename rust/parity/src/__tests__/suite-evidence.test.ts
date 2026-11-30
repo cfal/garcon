@@ -48,6 +48,7 @@ await Bun.write(process.env.GARCON_TEST_SUITE_LAUNCH_LOG!, 'controller:' + contr
     await mkdir(join(repo, 'rust/parity'), { recursive: true });
     await mkdir(join(repo, '.github/workflows'), { recursive: true });
     await writeFile(join(repo, PIN), `bun-version: ${Bun.version}\n`);
+    await writeFile(join(repo, 'rust/parity/trace-unstable.json'), '[]');
     await writeFile(join(repo, 'rust/parity/suite-trace-regressions.json'), '{"lanes":{}}');
     await writeFile(join(testDir, 'stop.test.ts'), fixture + "test('Stop settles', () => expect(controller).toBe('original'));");
     await writeFile(join(testDir, 'quiet.test.ts'), fixture + "test('Both pass', () => expect(true).toBe(true));");
@@ -103,6 +104,7 @@ test('keeps the first failed evidence intact and appends the passing rerun as a 
     await mkdir(join(repo, 'rust/parity'), { recursive: true });
     await mkdir(join(repo, '.github/workflows'), { recursive: true });
     await writeFile(join(repo, PIN), `bun-version: ${Bun.version}\n`);
+    await writeFile(join(repo, 'rust/parity/trace-unstable.json'), '[]');
     await writeFile(join(repo, 'rust/parity/suite-trace-regressions.json'), '{"lanes":{}}');
     await writeFile(join(repo, 'integration-tests', file), `
 import { expect, test } from 'bun:test';

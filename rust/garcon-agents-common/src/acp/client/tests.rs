@@ -129,21 +129,29 @@ async fn finishes_initialization_without_in_band_authentication_for_an_explicitl
 }
 
 #[tokio::test]
-async fn uses_the_configured_method_when_the_method_list_is_advertised_or_omitted() {
-    LocalSet::new().run_until(async {
-        for (method, initialized) in [
-            ("oauth-personal", json!({"protocolVersion": 1, "authMethods": [{"id": "gemini-api-key"}, {"id": "oauth-personal"}]})),
-            ("cursor_login", json!({"protocolVersion": 1})),
-        ] {
-            handshake(Handshake {
-                configured: method,
-                initialized,
-                authenticate: Some(method),
-                auth_reply: None,
-                error: None,
-            }).await;
-        }
-    }).await;
+async fn uses_the_configured_method_when_the_method_list_is_advertised() {
+    LocalSet::new()
+        .run_until(handshake(Handshake {
+            configured: "oauth-personal",
+            initialized: json!({"protocolVersion": 1, "authMethods": [{"id": "gemini-api-key"}, {"id": "oauth-personal"}]}),
+            authenticate: Some("oauth-personal"),
+            auth_reply: None,
+            error: None,
+        }))
+        .await;
+}
+
+#[tokio::test]
+async fn uses_the_configured_method_when_the_method_list_is_omitted() {
+    LocalSet::new()
+        .run_until(handshake(Handshake {
+            configured: "cursor_login",
+            initialized: json!({"protocolVersion": 1}),
+            authenticate: Some("cursor_login"),
+            auth_reply: None,
+            error: None,
+        }))
+        .await;
 }
 
 #[tokio::test]

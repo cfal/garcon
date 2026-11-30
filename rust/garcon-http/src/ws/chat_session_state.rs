@@ -1,6 +1,10 @@
 //! Processing heartbeat and reconnect control snapshots from `ws/chat.ts`.
 
-use std::{convert::Infallible, rc::Rc};
+use std::{
+    convert::Infallible,
+    panic::{AssertUnwindSafe, catch_unwind},
+    rc::Rc,
+};
 
 use async_trait::async_trait;
 use bytes::Bytes;
@@ -74,8 +78,19 @@ impl ChatSessionStateHandler {
 #[async_trait(?Send)]
 impl ChatSessionState for ChatSessionStateHandler {
     fn processing_snapshot(&self) -> ChatProcessingSnapshotResult {
-        ChatProcessingSnapshotResult::Snapshot {
-            chats: self.processing.snapshot(),
+        // A projection that panics is contained, as the original contains a thrown exception.
+        match catch_unwind(AssertUnwindSafe(|| self.processing.snapshot())) {
+            Ok(chats) => ChatProcessingSnapshotResult::Snapshot { chats },
+            Err(panic) => {
+                let message = panic
+                    .downcast_ref::<String>()
+                    .map(String::as_str)
+                    .or_else(|| panic.downcast_ref::<&str>().copied())
+                    .unwrap_or("Unknown error");
+                create_logger("ws:chat")
+                    .warn(&format!("processing snapshot unavailable: {message}"));
+                ChatProcessingSnapshotResult::Unavailable
+            }
         }
     }
 
@@ -127,7 +142,7 @@ mod tests {
     use std::{cell::Cell, path::Path, process::Command};
 
     use garcon_chats::chat_processing_activity::{RunningChatSource, TurnReservationSource};
-    use garcon_contract::queue_state::QueueEntryKind;
+    use garcon_contract::queue_state::{QueueEntryKind, QueuePause, QueuePauseKind};
     use garcon_execution::{
         control_state::{
             StoredChatExecutionControlState, StoredQueueEntry, StoredQueueEntryStatus,
@@ -162,6 +177,18 @@ mod tests {
         }
     }
 
+    struct BrokenProjection;
+
+    impl RunningChatSource for BrokenProjection {
+        fn is_chat_running(&self, _: &str) -> bool {
+            unreachable!("the projection fails before it asks for a phase")
+        }
+
+        fn get_running_chat_ids_snapshot(&self) -> Vec<String> {
+            panic!("mapping incomplete")
+        }
+    }
+
     struct NoReservations;
 
     impl TurnReservationSource for NoReservations {
@@ -178,6 +205,7 @@ mod tests {
 
     struct ControlReads {
         gates: Option<(mpsc::UnboundedSender<String>, Rc<Semaphore>)>,
+        paused: bool,
     }
 
     #[async_trait(?Send)]
@@ -206,6 +234,21 @@ mod tests {
                 images: vec![],
                 submission: None,
             });
+            if self.paused {
+                control.pause = Some(QueuePause {
+                    id: "pause-manual".into(),
+                    kind: QueuePauseKind::Manual {
+                        paused_at: AT.into(),
+                    },
+                });
+                control.resume_pauses = Some(vec![QueuePause {
+                    id: "pause-hidden".into(),
+                    kind: QueuePauseKind::QueuedTurnFailed {
+                        entry_id: "entry".into(),
+                        paused_at: AT.into(),
+                    },
+                }]);
+            }
             Ok(control)
         }
         fn owns_execution(&self, _: &str) -> bool {
@@ -226,7 +269,7 @@ mod tests {
         workspace: &Path,
         ids: &[String],
         control: ControlReads,
-        running: Rc<Running>,
+        running: Rc<dyn RunningChatSource>,
     ) -> ChatSessionStateHandler {
         let entry = json!({
             "agentId":"shell","agentOwnershipEpoch":"fixture-epoch","agentSettingsById":{},
@@ -260,8 +303,11 @@ mod tests {
         let handler = fixture(
             directory.path(),
             &[SNAPSHOT.into(), UNAVAILABLE.into()],
-            ControlReads { gates: None },
-            Rc::default(),
+            ControlReads {
+                gates: None,
+                paused: false,
+            },
+            Rc::new(Running::default()),
         )
         .await;
         let request = ReconnectStateQueryRequest::new(
@@ -288,6 +334,98 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn preserves_queue_outcomes_when_the_processing_projection_is_unavailable() {
+        let directory = tempfile::tempdir().unwrap();
+        let handler = fixture(
+            directory.path(),
+            &[SNAPSHOT.into(), UNAVAILABLE.into()],
+            ControlReads {
+                gates: None,
+                paused: false,
+            },
+            Rc::new(BrokenProjection),
+        )
+        .await;
+        let request = ReconnectStateQueryRequest::new(
+            Some("request".into()),
+            vec![SNAPSHOT.into(), MISSING.into(), UNAVAILABLE.into()],
+        );
+        let reply = handler.reconnect(&request, INSTANCE).await.unwrap();
+        let reply: Value = garcon_js::json::from_slice(&reply).unwrap();
+        assert_eq!(reply["processing"], json!({"outcome":"unavailable"}));
+        assert_eq!(
+            reply["controlResults"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|control| {
+                    (
+                        control["chatId"].as_str().unwrap(),
+                        control["outcome"].as_str().unwrap(),
+                    )
+                })
+                .collect::<Vec<_>>(),
+            [
+                (SNAPSHOT, "snapshot"),
+                (MISSING, "not-found"),
+                (UNAVAILABLE, "unavailable")
+            ]
+        );
+        assert_eq!(reply["clientRequestId"], "request");
+    }
+
+    #[tokio::test]
+    async fn omits_the_server_only_pause_stack_from_reconnect_execution_control_snapshots() {
+        let directory = tempfile::tempdir().unwrap();
+        let handler = fixture(
+            directory.path(),
+            &[SNAPSHOT.into()],
+            ControlReads {
+                gates: None,
+                paused: true,
+            },
+            Rc::new(Running::default()),
+        )
+        .await;
+        let request =
+            ReconnectStateQueryRequest::new(Some("request".into()), vec![SNAPSHOT.into()]);
+        let reply = handler.reconnect(&request, INSTANCE).await.unwrap();
+        let reply: Value = garcon_js::json::from_slice(&reply).unwrap();
+        let control = &reply["controlResults"][0]["control"];
+        assert_eq!(
+            control["queue"]["pause"],
+            json!({
+                "id":"pause-manual", "kind":"manual", "pausedAt":AT,
+            })
+        );
+        assert!(control.get("resumePauses").is_none());
+        assert!(control["queue"].get("resumePauses").is_none());
+        assert!(!control.to_string().contains("pause-hidden"));
+    }
+
+    #[test]
+    fn unexpected_reconnect_failures_keep_only_explicit_request_correlation() {
+        for (id, expected) in [
+            (
+                Some("request".to_owned()),
+                json!({
+                    "type":"client-request-error", "clientRequestId":"request",
+                    "requestType":"reconnect-state-query", "code":"INTERNAL_ERROR",
+                    "message":"Failed to reconcile reconnect state", "retryable":true,
+                }),
+            ),
+            (
+                None,
+                json!({"type":"ws-fault", "error":"Failed to reconcile reconnect state"}),
+            ),
+        ] {
+            let request = ReconnectStateQueryRequest::new(id, vec![SNAPSHOT.into()]);
+            let reply = reconnect_error(&request, "synthetic registry failure");
+            assert_eq!(serde_json::to_value(reply).unwrap(), expected);
+        }
+    }
+
+    #[tokio::test]
     async fn bounds_control_reads_and_samples_processing_after_they_settle() {
         let directory = tempfile::tempdir().unwrap();
         let ids: Vec<_> = [1, 3, 4, 5, 6, 7, 8, 9, 10]
@@ -301,6 +439,7 @@ mod tests {
             &ids,
             ControlReads {
                 gates: Some((started, release.clone())),
+                paused: false,
             },
             running.clone(),
         )

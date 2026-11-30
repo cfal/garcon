@@ -152,6 +152,33 @@ mod tests {
             .unwrap()
     }
 
+    #[test]
+    fn delegates_non_git_domain_error_to_classifier() {
+        let unknown = std::io::Error::other("random failure");
+        assert_eq!(
+            mapped(unknown.into()),
+            GitServiceError::new(GitServiceErrorCode::GIT_OPERATION_FAILED, "random failure"),
+        );
+
+        let network = std::io::Error::other("Could not resolve hostname example.invalid");
+        assert_eq!(
+            mapped(network.into()),
+            GitServiceError::new(
+                GitServiceErrorCode::GIT_NETWORK,
+                "Could not reach the remote host."
+            ),
+        );
+    }
+
+    #[test]
+    fn maps_service_busy_git_domain_error_to_typed_503() {
+        let error = GitDomainError::new("SERVICE_BUSY", "Try again shortly");
+        let service = mapped(error.into());
+        assert_eq!(service.code, GitServiceErrorCode::GIT_SERVICE_BUSY);
+        assert_eq!(service.status, 503);
+        assert_eq!(service.message, "Try again shortly");
+    }
+
     fn assert_keeps_session_loss(map: impl FnOnce(Box<dyn Error>) -> Box<dyn Error>) {
         let error = Box::new(ExecutorSessionLostError::new(
             AgentDeliveryOutcome::Unknown,
@@ -227,7 +254,7 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn distinguishes_missing_git_on_the_child_path_from_a_missing_working_directory() {
+    async fn bun_missing_executable_errors_remain_distinct_from_missing_paths() {
         use std::io;
         use std::path::PathBuf;
         use std::process::Stdio;
@@ -333,6 +360,7 @@ mod tests {
                     let error = mapped(error);
                     assert_eq!(error.code.as_str(), expected["serviceCode"]);
                     assert_eq!(error.message, expected["serviceMessage"]);
+                    assert_eq!(error.status, if kind.is_some() { 400 } else { 501 });
                 }
             })
             .await;

@@ -33,6 +33,9 @@ use garcon_stores::{
 };
 use serde_json::{Map, Value, json};
 
+#[cfg(test)]
+mod tests;
+
 use crate::search::settings_coordinator::{
     TranscriptSearchSettingsCoordinator, TranscriptSearchSettingsError,
 };

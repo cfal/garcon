@@ -240,7 +240,7 @@ pub fn parse_agent_settings_envelope(value: &Value) -> Option<AgentSettingsEnvel
     Some(AgentSettingsEnvelope {
         owner_id: owner_id.to_owned(),
         schema_version,
-        values: Opaque::from_value(values.clone()),
+        values: Opaque::from_ref(values),
     })
 }
 

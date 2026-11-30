@@ -178,3 +178,6 @@ pub fn resolve_generation_ui_snapshot(
         persisted, context,
     )?))
 }
+
+#[cfg(test)]
+mod tests;
