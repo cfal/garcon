@@ -12,6 +12,8 @@ export interface LiveClaudeProtocolProbe {
   prepareWorkspace(directories: IntegrationDirectories): Promise<void>;
   readInterruptReceipts(): Promise<LiveClaudeInterruptReceipt[]>;
   readContextObservations(): Promise<LiveClaudeContextObservation[]>;
+  waitForAssistantHeld(): Promise<void>;
+  releaseHeldAssistant(): Promise<void>;
   waitForInputStarted(count?: number): Promise<string>;
   waitForInterruptReceipt(count?: number): Promise<LiveClaudeInterruptReceipt>;
   waitForTerminal(
@@ -30,6 +32,7 @@ export type LiveClaudeContextObservation =
 interface LiveClaudeProtocolProbeOptions {
   readonly flagEnvironment?: Record<string, string>;
   readonly invalidateContextUsage?: boolean;
+  readonly holdAssistantContent?: string;
 }
 
 export interface LiveClaudeInterruptReceipt {
@@ -38,7 +41,7 @@ export interface LiveClaudeInterruptReceipt {
 }
 
 interface LiveClaudeProbeEntry {
-  type: 'started' | 'terminal' | 'interrupt-receipt';
+  type: 'started' | 'terminal' | 'interrupt-receipt' | 'assistant-held';
   commandUuid?: string;
   reason?: 'aborted_streaming' | 'aborted_tools';
   userMessageUuid?: string | null;
@@ -89,6 +92,8 @@ export function createLiveClaudeProtocolProbe(
   let terminalReasonPath = '';
   let interruptReceiptPath = '';
   let contextPath = '';
+  let assistantHeldPath = '';
+  let assistantReleasePath = '';
 
   return {
     async prepareWorkspace(directories) {
@@ -97,6 +102,8 @@ export function createLiveClaudeProtocolProbe(
       terminalReasonPath = join(directories.root, 'claude-terminal-results');
       interruptReceiptPath = join(directories.root, 'claude-interrupt-receipts');
       contextPath = join(directories.root, 'claude-context-observations');
+      assistantHeldPath = join(directories.root, 'claude-assistant-held');
+      assistantReleasePath = join(directories.root, 'claude-assistant-release');
       await writeFile(wrapperPath, `#!/usr/bin/env bash
 exec "$GARCON_LIVE_CLAUDE_BUN_BINARY" "$GARCON_LIVE_CLAUDE_FORWARDER" "$@"
 `, { mode: 0o700 });
@@ -111,7 +118,23 @@ exec "$GARCON_LIVE_CLAUDE_BUN_BINARY" "$GARCON_LIVE_CLAUDE_FORWARDER" "$@"
         serverEnvironment.GARCON_LIVE_CLAUDE_FLAG_ENV = JSON.stringify(options.flagEnvironment);
       }
       if (options.invalidateContextUsage) serverEnvironment.GARCON_LIVE_CLAUDE_INVALID_CONTEXT = '1';
+      if (options.holdAssistantContent !== undefined) {
+        serverEnvironment.GARCON_LIVE_CLAUDE_HOLD_ASSISTANT = options.holdAssistantContent;
+        serverEnvironment.GARCON_LIVE_CLAUDE_ASSISTANT_HELD_PATH = assistantHeldPath;
+        serverEnvironment.GARCON_LIVE_CLAUDE_ASSISTANT_RELEASE_PATH = assistantReleasePath;
+      }
       serverEnvironment.CLAUDE_BINARY = wrapperPath;
+    },
+    async waitForAssistantHeld() {
+      await waitForProbeEntry(
+        () => assistantHeldPath,
+        (entry): entry is LiveClaudeProbeEntry => entry.type === 'assistant-held',
+        1,
+        'held assistant output',
+      );
+    },
+    async releaseHeldAssistant() {
+      await writeFile(assistantReleasePath, 'release');
     },
     async readContextObservations() {
       try {

@@ -7,6 +7,8 @@ const terminalReasonPath = requiredEnvironment('GARCON_LIVE_CLAUDE_TERMINAL_REAS
 const interruptReceiptPath = requiredEnvironment('GARCON_LIVE_CLAUDE_INTERRUPT_RECEIPT_PATH');
 const contextPath = process.env.GARCON_LIVE_CLAUDE_CONTEXT_PATH;
 const invalidateContextUsage = process.env.GARCON_LIVE_CLAUDE_INVALID_CONTEXT === '1';
+const heldAssistantContent = process.env.GARCON_LIVE_CLAUDE_HOLD_ASSISTANT;
+const forwardByLine = invalidateContextUsage || heldAssistantContent !== undefined;
 const args = process.argv.slice(2);
 if (process.env.GARCON_LIVE_CLAUDE_FLAG_ENV && !args.includes('--version')) {
   args.push('--settings', JSON.stringify({ env: JSON.parse(process.env.GARCON_LIVE_CLAUDE_FLAG_ENV) }));
@@ -117,19 +119,37 @@ function recordContext(observation: LiveClaudeContextObservation): void {
   if (contextPath) appendFileSync(contextPath, `${JSON.stringify(observation)}\n`);
 }
 
+async function waitForAssistantRelease(line: string): Promise<void> {
+  if (heldAssistantContent === undefined || !line.includes(heldAssistantContent)) return;
+  const frame: unknown = JSON.parse(line);
+  if (!isRecord(frame) || frame.type !== 'assistant' || !isRecord(frame.message)
+    || !Array.isArray(frame.message.content) || !frame.message.content.some((block: unknown) =>
+      isRecord(block) && block.type === 'text' && block.text === heldAssistantContent)) return;
+  appendFileSync(requiredEnvironment('GARCON_LIVE_CLAUDE_ASSISTANT_HELD_PATH'), '{"type":"assistant-held"}\n');
+  // Keeps the original stdout order without blocking the controller's interrupt request on stdin.
+  const release = Bun.file(requiredEnvironment('GARCON_LIVE_CLAUDE_ASSISTANT_RELEASE_PATH'));
+  while (!await release.exists()) await Bun.sleep(20);
+}
+
 for await (const chunk of child.stdout) {
-  if (!invalidateContextUsage) process.stdout.write(chunk);
+  if (!forwardByLine) process.stdout.write(chunk);
   pending += decoder.decode(chunk, { stream: true });
   const lines = pending.split('\n');
   pending = lines.pop() ?? '';
   for (const line of lines) {
     const forwarded = observe(line);
-    if (invalidateContextUsage) process.stdout.write(`${forwarded}\n`);
+    if (forwardByLine) {
+      await waitForAssistantRelease(line);
+      process.stdout.write(`${forwarded}\n`);
+    }
   }
 }
 pending += decoder.decode();
 if (pending) {
   const forwarded = observe(pending);
-  if (invalidateContextUsage) process.stdout.write(forwarded);
+  if (forwardByLine) {
+    await waitForAssistantRelease(pending);
+    process.stdout.write(forwarded);
+  }
 }
 process.exitCode = await child.exited;
