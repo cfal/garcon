@@ -16,6 +16,7 @@ const WEB_BUILD_FIXTURE = 'rust/parity/fixtures/web-build';
 // Shell discovery and project Git commands need these; all other tools are
 // intentionally absent from the server's PATH.
 const SERVER_TOOLS = ['sh', 'bash', 'git'];
+const AGENT_CLI_TOOLS = ['codex', 'opencode', 'pi', 'amp', 'droid', 'agy', 'cursor-agent'];
 const SYSTEM_PATH = '/usr/bin:/bin';
 const FIXTURE_COMMIT_DATE = '2026-01-03T12:00:00Z';
 export const PROJECT_FIXTURES = ['git', 'gh', 'git-empty', 'git-remote'] as const;
@@ -85,6 +86,7 @@ export interface ServerOptions {
   transcriptFixture?: 'claude-drift';
   projectFixture?: ProjectFixture;
   terminalFixture?: 'quiet-shell';
+  agentCliFixture?: 'fail-start';
   modelFixture?: ModelFixture;
   // Defaults to the fixture build; benchmarks serve a real production build.
   webBuildDir?: string;
@@ -327,6 +329,12 @@ export async function startServer(repoRoot: string, build: ServerBuild, options:
   let heldTurns: HeldChatCompletionsTurn[] = [];
   const { path, credentials, fallbackLogPath, fixture } = await (async () => {
     const path = await createToolPath(dirs.root);
+    if (options.agentCliFixture === 'fail-start') {
+      const failure = join(path, 'fail-agent-start');
+      await copyFile(join(repoRoot, 'rust/parity/fixtures/fail-agent-start.sh'), failure);
+      await chmod(failure, 0o700);
+      await Promise.all(AGENT_CLI_TOOLS.map((tool) => symlink(failure, join(path, tool))));
+    }
     // A fixed username keeps recorded responses that echo it comparable.
     const credentials = unprovisioned
       ? { username: 'parity', password: '' }
