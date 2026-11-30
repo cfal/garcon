@@ -6,7 +6,11 @@ mod literal_selections;
 #[cfg(unix)]
 mod network_options;
 mod refs;
+#[cfg(unix)]
+pub(super) mod repository_lock_probe;
 mod review_file_bodies;
+#[cfg(unix)]
+mod selected_file_commit;
 #[cfg(unix)]
 mod untracked_cancellation;
 #[cfg(unix)]
