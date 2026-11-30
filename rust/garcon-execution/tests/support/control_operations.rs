@@ -462,6 +462,32 @@ async fn control_operations_share_the_controller_chat_lock_without_serializing_o
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn ready_control_load_suspends_before_read_return_or_mutation_validation() {
+    let h = Harness::new();
+    let mut read = std::pin::pin!(h.operations.read("chat"));
+    assert!(
+        futures::poll!(read.as_mut()).is_pending(),
+        "a synchronous repository load must not return a snapshot inline"
+    );
+    let mut later = std::pin::pin!(h.lock.run_exclusive("chat:chat", || async {}, None));
+    assert!(
+        futures::poll!(later.as_mut()).is_pending(),
+        "the read must already hold the lock while the load is suspended"
+    );
+    assert_eq!(read.await.unwrap().version, 0);
+    later.await.unwrap();
+
+    let input = create_input("entry", vec![]);
+    let mut write = std::pin::pin!(h.operations.create("chat", &input, None));
+    assert!(
+        futures::poll!(write.as_mut()).is_pending(),
+        "a synchronous repository load must not admit the mutation inline"
+    );
+    assert_eq!(h.ports.repository.load("chat").version, 0);
+    assert_eq!(write.await.unwrap().control.version, 1);
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn queue_mutation_validates_and_commits_before_later_chat_deletion_io() {
     use tokio::{io::AsyncReadExt, net::TcpListener, sync::oneshot, task::LocalSet};
 
