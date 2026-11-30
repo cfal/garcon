@@ -1,6 +1,6 @@
 //! Ports `server-agents/common/src/execution/resolve-endpoint.ts`.
 
-use garcon_base::executor_disconnect::ExecutorSessionLostError;
+use garcon_base::{abort_signal::AbortSignal, executor_disconnect::ExecutorSessionLostError};
 use garcon_contract::agent_execution::AgentEndpointSelection;
 use garcon_interface::{
     errors::{AgentCallError, AgentDeliveryOutcome, AgentIntegrationErrorCode},
@@ -25,6 +25,17 @@ pub async fn resolve_agent_endpoint(
 ) -> ExecutorResult<Option<ResolvedAgentEndpoint>> {
     resolve_endpoint(api_providers, selection, signal, || {
         check_signal(Some(signal))
+    })
+    .await
+}
+
+pub async fn resolve_agent_endpoint_with_abort_signal(
+    api_providers: &dyn AgentApiProviderReader,
+    selection: Option<AgentEndpointSelection>,
+    signal: &AbortSignal,
+) -> ExecutorResult<Option<ResolvedAgentEndpoint>> {
+    resolve_endpoint(api_providers, selection, signal.token(), || {
+        signal.throw_if_aborted()
     })
     .await
 }

@@ -10,7 +10,7 @@ use garcon_agents_common::{
         control_adapters::{RuntimeSteering, create_agent_steering},
         producer_adapter::create_agent_producer_adapter,
         project_path_adapter::create_agent_project_path_updates,
-        resolve_endpoint::resolve_agent_endpoint,
+        resolve_endpoint::resolve_agent_endpoint_with_abort_signal,
         runtime_events::{RuntimeSteerRequest, RuntimeSteerTarget},
     },
     forking::jsonl_forking::{JsonlNativeForkingOptions, create_jsonl_native_forking},
@@ -574,7 +574,7 @@ struct ClaudeSingleQuery {
 #[async_trait(?Send)]
 impl AgentSingleQuery for ClaudeSingleQuery {
     async fn run(&self, request: AgentSingleQueryRequest) -> ExecutorResult<String> {
-        let endpoint = resolve_agent_endpoint(
+        let endpoint = resolve_agent_endpoint_with_abort_signal(
             self.api_providers.as_ref(),
             request.endpoint.clone(),
             &request.signal,

@@ -57,7 +57,7 @@ impl AgentSingleQuery for Probe {
         if self.blocked.get() {
             tokio::select! {
                 biased;
-                () = request.signal.cancelled() => {
+                () = request.signal.token().cancelled() => {
                     self.cancelled.set(self.cancelled.get() + 1);
                     self.changed.notify_one();
                     return Err(abort_error());
@@ -89,7 +89,7 @@ async fn query(
             settings: integration.settings.defaults().unwrap(),
             endpoint: None,
             timeout_ms: None,
-            signal,
+            signal: garcon_base::abort_signal::AbortSignal::from_token(signal),
         })
         .await
 }

@@ -4,10 +4,10 @@ use garcon_agents_common::execution::permission_modes::provider_startup_permissi
 use garcon_agents_common::shared::single_query_control::{
     SingleQueryControlOptions, with_single_query_control,
 };
+use garcon_base::abort_signal::AbortSignal;
 use garcon_interface::{host::AgentLogger, resources::ExecutorResult};
 use indexmap::IndexMap;
 use serde_json::Value;
-use tokio_util::sync::CancellationToken;
 
 use crate::{
     cli_version::ClaudeCliVersionProbe,
@@ -109,7 +109,7 @@ pub struct ClaudeSingleQueryOptions<'a> {
     pub claude_thinking_mode: Option<ClaudeThinkingMode>,
     pub env_overrides: IndexMap<OsString, OsString>,
     pub timeout_ms: Option<&'a Value>,
-    pub signal: Option<CancellationToken>,
+    pub signal: Option<AbortSignal>,
 }
 
 pub async fn run_single_query(
@@ -140,7 +140,7 @@ pub async fn run_single_query(
                 None => std::env::current_dir()?,
             };
             // The caller may stop waiting on timeout, but the process still owns teardown.
-            let _cancel_on_drop = signal.clone().drop_guard();
+            let _cancel_on_drop = signal.token().clone().drop_guard();
             tokio::task::spawn_local(async move {
                 run_claude_single_query_process(ClaudeSingleQueryProcessOptions {
                     binary,
@@ -148,7 +148,7 @@ pub async fn run_single_query(
                     model: options.model.as_deref(),
                     cwd,
                     env_overrides: options.env_overrides,
-                    signal: &signal,
+                    signal: signal.token(),
                     logger: logger.as_ref(),
                 })
                 .await

@@ -20,7 +20,6 @@ use tokio::{
     task::spawn_local,
     time::{Duration, sleep},
 };
-use tokio_util::sync::CancellationToken;
 
 fn query(
     agent: &FakeAntigravityAgent,
@@ -32,7 +31,7 @@ fn query(
         model: None,
         thinking_mode: ThinkingMode::None,
         timeout_ms,
-        signal: CancellationToken::new(),
+        signal: Default::default(),
         create_transport: Some(fake_transport(agent, request_timeout_ms)),
     }
 }
