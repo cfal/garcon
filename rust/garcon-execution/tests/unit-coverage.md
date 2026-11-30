@@ -27,7 +27,7 @@ repository root. `Tests` counts the declarations in the file. A status is
 | server/controller/agents/__tests__/runtime-router-project-path.test.js | 2 | unreviewed |  |
 | server/controller/agents/__tests__/runtime-router-running-sessions.test.js | 3 | unreviewed |  |
 | server/controller/agents/__tests__/runtime-router-seed.test.js | 30 | unreviewed |  |
-| server/controller/agents/__tests__/session-loss-retry.test.ts | 2 | unreviewed |  |
+| server/controller/agents/__tests__/session-loss-retry.test.ts | 2 | tests | `src/session_loss_retry.rs::repeats_a_step_only_after_its_executor_session_was_lost_at_most_three_times` and `src/session_loss_retry.rs::does_not_repeat_other_failures_or_a_cancelled_step`. |
 | server/controller/agents/__tests__/session-settings-service.test.js | 17 | unreviewed |  |
 | server/controller/agents/__tests__/transcript-seed.test.js | 26 | unreviewed |  |
 | server/controller/chat-execution/__tests__/accepted-input-handler.test.js | 28 | recording | [Title inventory](execution-unit-coverage.md#accepted-input) maps the 28 declarations to `acceptedInputHandlerTrace` in `tests/cases/execution-helpers`, including initial settlement before release. |
