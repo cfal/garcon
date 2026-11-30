@@ -438,5 +438,19 @@
     "suite": "integration-tests/tests/server/chat-reorder.test.ts",
     "test": "root and child moves persist single-ID priorities without rewriting delegation",
     "reason": "The session snapshot alternates between complete and null; cause not yet identified."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-permissions.test.ts",
+    "test": "scripted OpenCode permissions > keeps a pending question inert after restart and rejects its stale control",
+    "path": "$.broadcasts",
+    "reason": "Of nine original recordings on controller-dials, one captured executors-changed with worker bulk ready on the replacement socket after controller restart, and eight did not."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-compaction.test.ts",
+    "test": "OpenCode V1 automatic compaction against a scripted model > [TLV5-OPENCODE.01-SCRIPTED-01] [TLV5-OPENCODE.01-SCRIPTED-05] threshold compaction shows a boundary and pins native markers",
+    "path": "$.broadcasts",
+    "reason": "Of nine original recordings on controller-dials, one captured executors-changed with worker bulk ready on the replacement socket after controller restart, and eight did not."
   }
 ]
