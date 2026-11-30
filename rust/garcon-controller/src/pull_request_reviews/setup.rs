@@ -92,6 +92,7 @@ impl PullRequestReviewsRuntime {
         }
     }
 
+    #[cfg(test)]
     pub async fn drain(&self) {
         self.tasks.close();
         self.tasks.wait().await;

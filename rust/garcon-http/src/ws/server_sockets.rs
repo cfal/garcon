@@ -366,12 +366,13 @@ impl BrowserSockets {
         }
     }
 
-    pub async fn shutdown(&self) {
+    /// Closes browser peers immediately; joins their tasks when awaited.
+    pub fn shutdown(&self) -> impl Future<Output = ()> + '_ {
         self.options.shutting_down.set(true);
         self.delivery.close();
         self.pending_upgrades.cancel();
         self.tasks.close();
-        self.tasks.wait().await;
+        self.tasks.wait()
     }
 
     pub fn publish(&self, topic: BroadcastTopic, payload: &Bytes) -> isize {

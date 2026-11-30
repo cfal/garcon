@@ -197,6 +197,7 @@ impl AttentionTracker {
         self.deliveries.close();
     }
 
+    #[cfg(test)]
     pub(crate) async fn drain(&self) {
         self.deliveries.wait().await;
     }
