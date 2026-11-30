@@ -261,6 +261,7 @@ async fn trace(steps: &Value) -> Result<Value, CaseError> {
                 ops.create_steer(
                     chat,
                     &typed::<String>(arg)?,
+                    None,
                     &typed(&step[3])?,
                     &submission(&step[4])?,
                 )
@@ -458,6 +459,32 @@ async fn control_operations_share_the_controller_chat_lock_without_serializing_o
             .borrow()
             .contains(&json!(["project", "held", 99.5]))
     );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn ready_control_load_suspends_before_read_return_or_mutation_validation() {
+    let h = Harness::new();
+    let mut read = std::pin::pin!(h.operations.read("chat"));
+    assert!(
+        futures::poll!(read.as_mut()).is_pending(),
+        "a synchronous repository load must not return a snapshot inline"
+    );
+    let mut later = std::pin::pin!(h.lock.run_exclusive("chat:chat", || async {}, None));
+    assert!(
+        futures::poll!(later.as_mut()).is_pending(),
+        "the read must already hold the lock while the load is suspended"
+    );
+    assert_eq!(read.await.unwrap().version, 0);
+    later.await.unwrap();
+
+    let input = create_input("entry", vec![]);
+    let mut write = std::pin::pin!(h.operations.create("chat", &input, None));
+    assert!(
+        futures::poll!(write.as_mut()).is_pending(),
+        "a synchronous repository load must not admit the mutation inline"
+    );
+    assert_eq!(h.ports.repository.load("chat").version, 0);
+    assert_eq!(write.await.unwrap().control.version, 1);
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -913,11 +940,11 @@ async fn queues_a_steer_ahead_of_queued_turns_and_publishes_it_once() {
         excluded_resend_ordinals: None,
     };
     let first = ops
-        .create_steer("chat", "guidance", &command, &submission)
+        .create_steer("chat", "guidance", None, &command, &submission)
         .await
         .unwrap();
     let duplicate = ops
-        .create_steer("chat", "guidance", &command, &submission)
+        .create_steer("chat", "guidance", None, &command, &submission)
         .await
         .unwrap();
     assert!(!first.duplicate);

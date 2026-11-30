@@ -144,6 +144,7 @@ impl ForkCommands {
     pub async fn submit_fork_run(
         self: &Rc<Self>,
         input: ForkRunCommandRequest,
+        raw_command: Option<String>,
     ) -> ExecutionOperationResult<ForkRunCommandResponse> {
         assert_content(&input.command, input.images.as_deref())?;
         let keys = [input.source_chat_id.clone(), input.chat_id.clone()];
@@ -151,7 +152,8 @@ impl ForkCommands {
         self.session
             .support
             .with_chat_mutation_locks(&keys, move |deadline| async move {
-                this.submit_fork_run_locked(input, deadline).await
+                this.submit_fork_run_locked(input, raw_command, deadline)
+                    .await
             })
             .await
     }
@@ -159,6 +161,7 @@ impl ForkCommands {
     async fn submit_fork_run_locked(
         &self,
         input: ForkRunCommandRequest,
+        raw_command: Option<String>,
         deadline: f64,
     ) -> ExecutionOperationResult<ForkRunCommandResponse> {
         let session = &self.session;
@@ -248,6 +251,7 @@ impl ForkCommands {
             api_provider_id: input.routing.api_provider_id,
             model_endpoint_id: input.routing.model_endpoint_id,
             model_protocol: input.routing.model_protocol,
+            raw_command,
             command_type: Some(TurnCommandType::ForkRun),
             ..Default::default()
         };

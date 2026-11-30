@@ -8,6 +8,7 @@ use async_trait::async_trait;
 use garcon_base::{
     domain_error::DomainError,
     errors::{DiagnosticError, ErrorMetadata},
+    event_loop::microtask_hop,
     log::{Logger, ScopedLogger, create_logger},
 };
 use garcon_contract::{
@@ -136,6 +137,7 @@ pub trait AcceptedInputControls {
         &self,
         chat: &str,
         content: &str,
+        raw_content: Option<&str>,
         command: &QueueCommandIdentity,
         submission: &StoredQueueSubmissionIdentity,
     ) -> ExecutionOperationResult<QueueCommandMutationResult>;
@@ -203,10 +205,19 @@ impl AcceptedInputControls for ChatExecutionControlOperations {
         &self,
         chat: &str,
         content: &str,
+        raw_content: Option<&str>,
         command: &QueueCommandIdentity,
         submission: &StoredQueueSubmissionIdentity,
     ) -> ExecutionOperationResult<QueueCommandMutationResult> {
-        ChatExecutionControlOperations::create_steer(self, chat, content, command, submission).await
+        ChatExecutionControlOperations::create_steer(
+            self,
+            chat,
+            content,
+            raw_content,
+            command,
+            submission,
+        )
+        .await
     }
     async fn mark_steer(
         &self,
@@ -584,6 +595,7 @@ impl AcceptedInputHandler {
                 .create_steer(
                     &command.chat_id,
                     &input.content,
+                    input.raw_content.as_deref(),
                     &queue_identity(&input.command),
                     &StoredQueueSubmissionIdentity {
                         client_message_id: input.client_message_id,
@@ -963,6 +975,9 @@ impl AcceptedInputHandler {
             let duplicate =
                 self.coordinator
                     .has_matching_input(chat, &input.content, &admission)?;
+            // The coordinator first-polls admission inline, but the matching
+            // check's settled promise resumes after the caller's prefix.
+            microtask_hop().await;
             self.coordinator.checkpoint(&reservation)?;
             if duplicate {
                 input
@@ -987,6 +1002,7 @@ impl AcceptedInputHandler {
                 )
                 .await?;
             } else {
+                microtask_hop().await;
                 self.coordinator.checkpoint(&reservation)?;
             }
             let prepared = (self.performance_now)();
