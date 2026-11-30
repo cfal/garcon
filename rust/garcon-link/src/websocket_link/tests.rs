@@ -1869,6 +1869,41 @@ async fn reports_a_peer_that_never_starts_the_encrypted_handshake() {
 }
 
 #[tokio::test]
+async fn aborted_handshakes_release_their_pending_admission_so_later_executors_connect() {
+    LocalSet::new()
+        .run_until(async {
+            let mut config = options(LinkRole::Controller);
+            config.noise_limits = Some(NoiseLimits {
+                handshake_timeout_ms: Some(50),
+                ..NoiseLimits::default()
+            });
+            // At the real limit of 64, a few dozen leaked handshakes would refuse
+            // every executor until a restart.
+            config.socket_admission = Some(Rc::new(ExecutorSocketAdmission::new(4, 2)));
+            let link = WebSocketLink::new(config).unwrap();
+            let worker = WebSocketLink::new(options(LinkRole::Worker)).unwrap();
+            let address = listen(&link).await;
+            let failures = Rc::new(Cell::new(0));
+            let _off = link.on_error(Rc::new({
+                let failures = failures.clone();
+                move |_| failures.set(failures.get() + 1)
+            }));
+            for attempt in 1..=4 {
+                let _aborted = within(connect_async(&address)).await.unwrap().0;
+                eventually(|| failures.get() == attempt).await;
+                eventually(|| link.state.borrow().sockets.is_empty()).await;
+            }
+
+            worker.dial(&address).unwrap();
+            within(link.ready()).await.unwrap();
+            within(worker.ready()).await.unwrap();
+            worker.dispose().await;
+            link.dispose().await;
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn bulk_rejects_stale_grants_peer_identities_versions_and_duplicates_without_retiring_primary()
  {
     LocalSet::new()
