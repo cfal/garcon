@@ -754,7 +754,9 @@ impl AgentHistoryImport for Provider {
             }
             Ok(rows)
         })
-        .chain(stream::iter(trailing_failure.map(|error| Err(error.into()))))
+        .chain(stream::iter(
+            trailing_failure.map(|error| Err(error.into())),
+        ))
         .boxed_local()
     }
 }
