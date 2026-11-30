@@ -29,6 +29,7 @@ futures.workspace = true
 garcon-agent-opencode = { path = "../garcon-agent-opencode" }
 garcon-agents-common = { path = "../garcon-agents-common" }
 garcon-base = { workspace = true, features = ["test-support"] }
+garcon-cases.workspace = true
 garcon-chats = { path = "../garcon-chats" }
 garcon-cli = { path = "../garcon-cli" }
 garcon-contract.workspace = true

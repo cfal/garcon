@@ -88,6 +88,41 @@ mod tests {
     use serde_json::json;
 
     #[test]
+    fn accepts_only_a_bounded_revision_only_websocket_invalidation() {
+        use crate::ws_events::parse_server_ws_message;
+
+        let valid = json!(TicketsInvalidatedMessage::new(3));
+        assert_eq!(json!(parse_server_ws_message(&valid).unwrap()), valid);
+        for revision in [
+            json!(-1),
+            json!(0.5),
+            json!("3"),
+            json!(9_007_199_254_740_992_u64),
+            Value::Null,
+        ] {
+            assert!(
+                parse_server_ws_message(
+                    &json!({"type": "tickets-invalidated", "revision": revision})
+                )
+                .unwrap()
+                .is_none()
+            );
+        }
+        assert!(
+            parse_server_ws_message(
+                &json!({"type": "tickets-invalidated", "revision": 3, "body": "private"})
+            )
+            .unwrap()
+            .is_none()
+        );
+        assert!(
+            parse_server_ws_message(&json!({"type": "tickets-invalidated"}))
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[test]
     fn parses_both_invalidations_with_only_the_revision() {
         for kind in ["tickets-invalidated", "pull-request-reviews-invalidated"] {
             let valid = json!({"type":kind,"revision":3});

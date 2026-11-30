@@ -13,7 +13,11 @@ use futures::poll;
 use garcon_agents_common::shared::single_query_control::{
     SingleQueryControlOptions, with_single_query_control,
 };
-use garcon_base::executor_disconnect::as_agent_call_error;
+use garcon_base::{
+    abort_signal::AbortSignal,
+    errors::{SharedDiagnosticError, abort_error_with_message, error_metadata},
+    executor_disconnect::as_agent_call_error,
+};
 use garcon_contract::chat_modes::ThinkingMode;
 use garcon_execution::executor_manager_ports::BindReverseRequests;
 use garcon_interface::{
@@ -32,7 +36,6 @@ use remote_faults::{
 };
 use serde_json::json;
 use tokio::sync::oneshot;
-use tokio_util::sync::CancellationToken;
 
 type ObservedTimeouts = Rc<RefCell<Vec<(String, RpcTimeout)>>>;
 
@@ -186,6 +189,75 @@ struct Query {
     pause: Cell<Option<QueryPause>>,
 }
 
+#[derive(Default)]
+struct CancelledQuery {
+    started: Cell<Option<oneshot::Sender<()>>>,
+    result: Cell<Option<oneshot::Sender<(String, String)>>>,
+}
+
+#[async_trait(?Send)]
+impl AgentSingleQuery for CancelledQuery {
+    async fn run(&self, request: AgentSingleQueryRequest) -> ExecutorResult<String> {
+        self.started.take().unwrap().send(()).unwrap();
+        request.signal.token().cancelled().await;
+        let error = request.signal.throw_if_aborted().unwrap_err();
+        let metadata = error_metadata(error.as_ref());
+        self.result
+            .take()
+            .unwrap()
+            .send((metadata.name.into(), error.to_string()))
+            .unwrap();
+        Err(error)
+    }
+
+    fn runs_tools_without_permission(&self) -> bool {
+        false
+    }
+}
+
+remote_fault_test! {
+async fn a_remote_single_query_cancels_with_the_workers_default_abort_reason() {
+    let (bind, _) = observe_deadlines();
+    in_both_directions_with_ports(
+        bind,
+        |_, integration| {
+            let query = Rc::new(CancelledQuery::default());
+            integration.single_query = Some(query.clone());
+            query
+        },
+        async |fixture, query| {
+            let integration = fixture.integration().await;
+            let (started, entered) = oneshot::channel();
+            let (result, observed) = oneshot::channel();
+            query.started.set(Some(started));
+            query.result.set(Some(result));
+            let caller = AbortSignal::new();
+            let mut calling = Box::pin(integration.single_query.as_ref().unwrap().run(
+                AgentSingleQueryRequest {
+                    prompt: "synthetic query".into(),
+                    model: "fixture".into(),
+                    thinking_mode: ThinkingMode::None,
+                    settings: integration.settings.defaults().unwrap(),
+                    endpoint: None,
+                    signal: caller.clone(),
+                    timeout_ms: None,
+                },
+            ));
+            tokio::select! {
+                early = &mut calling => panic!("single query settled before the worker entered: {early:?}"),
+                started = entered => started.unwrap(),
+            }
+            caller.abort(SharedDiagnosticError::from_diagnostic(abort_error_with_message("Stopped")));
+            let error = calling.await.unwrap_err();
+            assert_unknown(error.as_ref());
+            assert_eq!(error.to_string(), "The request was cancelled after it was sent to the executor.");
+            assert_eq!(observed.await.unwrap(), ("AbortError".into(), "The operation was aborted.".into()));
+        },
+    )
+    .await;
+}
+}
+
 #[async_trait(?Send)]
 impl AgentSingleQuery for Query {
     async fn run(&self, request: AgentSingleQueryRequest) -> ExecutorResult<String> {
@@ -242,7 +314,7 @@ async fn single_query_preserves_the_provider_result_and_timeout_after_setup() {
                         thinking_mode: ThinkingMode::None,
                         settings: integration.settings.defaults().unwrap(),
                         endpoint: None,
-                        signal: CancellationToken::new(),
+                        signal: Default::default(),
                         timeout_ms: Some(Number(1_000.0)),
                     },
                 ));

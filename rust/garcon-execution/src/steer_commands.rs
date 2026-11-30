@@ -559,21 +559,31 @@ impl SteerCommands {
         turn: Option<&str>,
         result: &ExecutionOperationResult<SteerResponse>,
     ) {
-        let mut details = json!({"chatId":chat,"clientRequestId":request,"integrationId":integration,"turnId":turn,"source":"inline"});
-        let logger = self.options.logger.as_ref();
-        match result {
-            Ok(SteerResponse::Delivered(response)) => {
-                details["turnId"] = json!(response.accepted.turn_id);
-                details["status"] = json!(response.accepted.status);
-                logger.info(&format!("steer accepted {details}"));
-            }
-            Ok(SteerResponse::Queued(response)) => {
-                details["entryId"] = json!(response.entry_id);
-                details["status"] = json!(response.accepted.status);
-                logger.info(&format!("steer queued {details}"));
-            }
-            Err(error) => log_failure(logger, details, error.as_ref()),
-        }
+        let (turn_id, entry_id, outcome) = match result {
+            Ok(SteerResponse::Delivered(response)) => (
+                Some(response.accepted.turn_id.as_str()),
+                None,
+                SteerLogOutcome::Accepted(response.accepted.status),
+            ),
+            Ok(SteerResponse::Queued(response)) => (
+                response.accepted.turn_id.as_deref(),
+                Some(response.entry_id.as_str()),
+                SteerLogOutcome::Queued(response.accepted.status),
+            ),
+            Err(error) => (turn, None, SteerLogOutcome::Failed(error.as_ref())),
+        };
+        log_steer_outcome(
+            self.options.logger.as_ref(),
+            SteerLogContext {
+                chat_id: chat,
+                client_request_id: request,
+                integration_id: integration,
+                turn_id,
+                source: "inline",
+                entry_id,
+            },
+            outcome,
+        );
     }
 }
 
@@ -650,11 +660,53 @@ fn delivered_ack(
     }
 }
 
-fn log_failure(
+struct SteerLogContext<'a> {
+    chat_id: &'a str,
+    client_request_id: &'a str,
+    integration_id: Option<&'a str>,
+    turn_id: Option<&'a str>,
+    source: &'static str,
+    entry_id: Option<&'a str>,
+}
+
+enum SteerLogOutcome<'a> {
+    Accepted(CommandStatus),
+    Queued(CommandStatus),
+    Failed(&'a (dyn std::error::Error + 'static)),
+}
+
+fn log_steer_outcome(
     logger: &dyn Logger,
-    mut details: serde_json::Value,
-    error: &(dyn std::error::Error + 'static),
+    context: SteerLogContext<'_>,
+    outcome: SteerLogOutcome<'_>,
 ) {
+    let mut details = json!({
+        "chatId": context.chat_id,
+        "clientRequestId": context.client_request_id,
+    });
+    for (key, value) in [
+        ("integrationId", context.integration_id),
+        ("turnId", context.turn_id),
+        ("source", Some(context.source)),
+        ("entryId", context.entry_id),
+    ] {
+        if let Some(value) = value.filter(|value| !value.is_empty()) {
+            details[key] = json!(value);
+        }
+    }
+    let error = match outcome {
+        SteerLogOutcome::Accepted(status) => {
+            details["status"] = json!(status);
+            logger.info(&format!("steer accepted {details}"));
+            return;
+        }
+        SteerLogOutcome::Queued(status) => {
+            details["status"] = json!(status);
+            logger.info(&format!("steer queued {details}"));
+            return;
+        }
+        SteerLogOutcome::Failed(error) => error,
+    };
     let code = if let Some(error) = error.downcast_ref::<CommandValidationError>() {
         error.code
     } else {
@@ -681,6 +733,9 @@ fn log_failure(
         logger.warn(&format!("steer rejected {details}"));
     }
 }
+
+#[cfg(test)]
+mod outcome_tests;
 
 fn steer_error_status(code: ErrorCode) -> (ErrorCode, u16) {
     let status = match code {

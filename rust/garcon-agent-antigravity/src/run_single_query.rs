@@ -15,6 +15,7 @@ use garcon_agents_common::{
         with_single_query_control,
     },
 };
+use garcon_base::abort_signal::AbortSignal;
 use garcon_contract::chat_modes::ThinkingMode;
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode as Code},
@@ -22,7 +23,6 @@ use garcon_interface::{
     services::{AgentSingleQuery, AgentSingleQueryRequest},
 };
 use serde_json::{Value, json};
-use tokio_util::sync::CancellationToken;
 
 use crate::{
     antigravity_acp_event_converter::split_executor_error,
@@ -35,7 +35,7 @@ pub struct AntigravitySingleQueryOptions {
     pub model: Option<String>,
     pub thinking_mode: ThinkingMode,
     pub timeout_ms: Option<f64>,
-    pub signal: CancellationToken,
+    pub signal: AbortSignal,
     pub create_transport: Option<Rc<dyn Fn() -> AcpTransport>>,
 }
 
@@ -80,7 +80,7 @@ pub async fn run_antigravity_single_query(
                 initialize: garcon_initialize_params(None)?,
                 authenticate_method_id: Some(config.auth_method()?.into()),
                 prompt,
-                signal,
+                signal: signal.token().clone(),
                 request_timeout_ms: options.timeout_ms,
                 create_transport: options.create_transport,
                 configure: Some(Rc::new(move |client, created| {

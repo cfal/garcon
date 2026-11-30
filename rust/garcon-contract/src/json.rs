@@ -2,8 +2,6 @@
 
 use serde_json::{Map, Value};
 
-use garcon_js::utf16;
-
 /// A JSON primitive: a string, a number, a boolean, or `null`. The values a
 /// JSON document holds are `serde_json::Value`, which is what the port passes
 /// where the original has a `JsonPrimitive`, a `JsonValue`, or `unknown`.
@@ -21,29 +19,7 @@ pub type JsonObject = Map<String, Value>;
 /// for a value JSON cannot serialize; a `Value` is always JSON, so nothing is
 /// thrown here.
 pub fn stable_json_stringify(value: &Value) -> String {
-    garcon_js::json::stringify(&sort_json_value(value))
-}
-
-/// `Object.keys(value).sort()` followed by `Object.fromEntries`: the keys in
-/// code unit order. `stringify` then lists array indexes first, as every
-/// JavaScript object does.
-fn sort_json_value(value: &Value) -> Value {
-    match value {
-        Value::Array(items) => Value::Array(items.iter().map(sort_json_value).collect()),
-        Value::Object(map) => {
-            let mut keys: Vec<String> = map.keys().cloned().collect();
-            keys.sort_by(|left, right| utf16::cmp(left, right));
-            let mut sorted = Map::with_capacity(keys.len());
-            for key in keys {
-                // INFALLIBLE: every key comes from this map.
-                if let Some(item) = map.get(&key) {
-                    sorted.insert(key, sort_json_value(item));
-                }
-            }
-            Value::Object(sorted)
-        }
-        other => other.clone(),
-    }
+    garcon_js::json::stable_stringify(value)
 }
 
 /// Whether `value` is an object and not an array or `null`.

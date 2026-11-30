@@ -404,8 +404,7 @@ pub fn parse_ledger_preamble_selection_changed_notice_detail(
             .as_array()
             .ok_or_else(invalid)?
             .iter()
-            .cloned()
-            .map(Opaque::from_value)
+            .map(Opaque::from_ref)
             .collect(),
     }))
 }
@@ -586,8 +585,7 @@ fn parse_permission_lifecycle(
                 response: decision
                     .get("response")
                     .filter(|value| value.is_object())
-                    .cloned()
-                    .map(|value| PermissionDecisionResponse::Provider(value.into())),
+                    .map(|value| PermissionDecisionResponse::Provider(Opaque::from_ref(value))),
             };
             Resolved {
                 permission_occurrence_id,
@@ -642,7 +640,7 @@ fn record<'a>(value: &'a Value, label: &str) -> Result<&'a Map<String, Value>, L
 
 fn json_object(value: &Value, label: &str) -> Result<Opaque, LedgerCodecError> {
     record(value, label)?;
-    Ok(value.clone().into())
+    Ok(Opaque::from_ref(value))
 }
 
 fn field<'a>(record: &'a Map<String, Value>, key: &str) -> &'a Value {
@@ -687,5 +685,5 @@ fn type_error(message: impl Into<String>) -> LedgerCodecError {
 }
 
 fn serialized_value(value: &impl Serialize) -> Result<Value, LedgerCodecError> {
-    Ok(json::from_slice(&serde_json::to_vec(value)?)?)
+    Ok(json::from_slice(&json::to_vec(value)?)?)
 }

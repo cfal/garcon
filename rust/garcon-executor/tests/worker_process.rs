@@ -22,6 +22,29 @@ use url::Url;
 
 const DEADLINE: Duration = Duration::from_secs(15);
 
+#[tokio::test]
+async fn provider_and_executor_service_children_cannot_inherit_the_consumed_native_controller_credential()
+ {
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path().canonicalize().unwrap();
+    let output = Command::new("bun")
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/oracles/worker-child-environment.ts"
+        ))
+        .arg(env!("CARGO_BIN_EXE_garcon-executor"))
+        .arg(root)
+        .kill_on_drop(true)
+        .output()
+        .await
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
 fn command(root: &Path) -> Command {
     let mut child = Command::new(env!("CARGO_BIN_EXE_garcon-executor"));
     child
@@ -309,7 +332,7 @@ async fn public_worker_loads_tls_files_and_serves_https_without_printing_secrets
 }
 
 #[tokio::test]
-async fn a_stale_runtime_descriptor_that_cannot_be_removed_aborts_before_writing_credentials() {
+async fn failure_to_clear_the_stale_descriptor_aborts_before_listener_credential_initialization() {
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     let data = root.join("executor");
@@ -358,7 +381,7 @@ async fn a_stale_runtime_descriptor_that_cannot_be_removed_aborts_before_writing
 }
 
 #[tokio::test]
-async fn worker_logs_unidentified_connections_without_a_lane_at_powers_of_two() {
+async fn logs_unidentified_connections_without_a_lane_at_powers_of_two_per_kind() {
     tokio::task::LocalSet::new()
         .run_until(async {
             let temp = tempfile::tempdir().unwrap();

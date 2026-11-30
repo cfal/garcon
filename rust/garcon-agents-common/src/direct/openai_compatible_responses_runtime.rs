@@ -21,7 +21,10 @@ use super::openai_compatible_responses_protocol::{
 };
 use super::runtime_types::DirectMessageRole;
 use super::session_store::DirectResponsesCheckpointV1;
-use super::single_query_options::{DirectSingleQueryOptions, direct_single_query_timeout};
+use super::single_query_options::{DirectSingleQueryOptions, until_single_query_done};
+
+#[cfg(test)]
+mod tests;
 
 const STREAM_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
@@ -206,13 +209,11 @@ pub async fn run_open_ai_responses_single_query(
         store: false,
         reasoning: reasoning(options.thinking_mode),
     };
-    Ok(until_done(
-        &options.signal,
-        direct_single_query_timeout(options.timeout_ms),
-        protocol.request(&request),
+    Ok(
+        until_single_query_done(&options, protocol.request(&request))
+            .await?
+            .text,
     )
-    .await?
-    .text)
 }
 
 #[async_trait(?Send)]

@@ -23,6 +23,8 @@ const FIRST: &str = "2030-01-01T09:00:00.000Z";
 const SECOND: &str = "2030-01-01T10:00:00.000Z";
 const REMOTE: &str = "a2b34567-0123-4567-8abc-0123456789ab";
 
+mod titles;
+
 #[derive(Default)]
 struct FakeCron {
     jobs: RefCell<Vec<Rc<FakeJob>>>,
@@ -78,7 +80,9 @@ struct Validation {
     selection: RefCell<ScheduledPromptExecutionSelection>,
     unready: Cell<bool>,
     unknown: Cell<bool>,
+    chat_policy_calls: Cell<usize>,
     preamble_calls: Cell<usize>,
+    reject_preambles: Cell<bool>,
     reject_effort: Cell<bool>,
 }
 
@@ -93,7 +97,9 @@ impl Default for Validation {
             }),
             unready: Cell::default(),
             unknown: Cell::default(),
+            chat_policy_calls: Cell::default(),
             preamble_calls: Cell::default(),
+            reject_preambles: Cell::default(),
             reject_effort: Cell::default(),
         }
     }
@@ -139,6 +145,7 @@ impl ScheduledPromptValidation for Validation {
         Ok(())
     }
     fn chat_execution_policy(&self, _: &str) -> ExecutorResult<AgentExecutionPolicy> {
+        self.chat_policy_calls.set(self.chat_policy_calls.get() + 1);
         Ok(self.policy.get())
     }
     fn execution_policy(&self, _: &str, _: Option<&str>) -> ExecutorResult<AgentExecutionPolicy> {
@@ -151,6 +158,15 @@ impl ScheduledPromptValidation for Validation {
         _: &[String],
     ) -> ExecutorResult<()> {
         self.preamble_calls.set(self.preamble_calls.get() + 1);
+        if self.reject_preambles.get() {
+            return Err(DomainError::new(
+                ErrorCode::PREAMBLE_SELECTION_COMPOSITION_INVALID,
+                "Synthetic preambles exceed the composition limit",
+                422,
+                false,
+            )
+            .into());
+        }
         Ok(())
     }
 }

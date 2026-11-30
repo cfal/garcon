@@ -2,8 +2,123 @@ use super::*;
 use crate::direct::test_runtime::{
     Capture, SESSION_ID, endpoint, execution_request, native_session, router,
 };
+use crate::direct::{openai_compatible_chat_runtime::headers, session_store::tests::Fixture};
 use garcon_contract::chat_modes::ThinkingMode;
-use tokio_util::sync::CancellationToken;
+
+fn family(fixture: &Fixture) -> DirectRuntimeFamilyOptions {
+    DirectRuntimeFamilyOptions {
+        runtime_label: "Synthetic".into(),
+        sessions: fixture.store.clone(),
+    }
+}
+
+#[test]
+fn omits_authorization_for_blank_key_direct_endpoints() {
+    let fixture = Fixture::new();
+    let mut selected = endpoint("openai");
+    selected.credential = Some(String::new());
+    let config = family(&fixture).http(&selected);
+    let headers = headers(config.credential.as_deref()).unwrap();
+    assert_eq!(headers.len(), 1);
+    assert_eq!(headers["content-type"], "application/json");
+    assert!(!headers.contains_key("authorization"));
+}
+
+#[test]
+fn uses_the_resolved_endpoint_credential_without_retaining_provider_records() {
+    let fixture = Fixture::new();
+    let mut selected = endpoint("openai");
+    selected.credential = Some("synthetic-resolved-credential".into());
+    let config = family(&fixture).http(&selected);
+    selected.credential = Some("other-credential".into());
+    assert_eq!(
+        config.credential.as_deref(),
+        Some("synthetic-resolved-credential")
+    );
+    let headers = headers(config.credential.as_deref()).unwrap();
+    assert_eq!(headers.len(), 2);
+    assert_eq!(
+        headers["authorization"],
+        "Bearer synthetic-resolved-credential"
+    );
+    assert_eq!(headers["content-type"], "application/json");
+}
+
+#[test]
+fn uses_the_selected_direct_responses_endpoint() {
+    let fixture = Fixture::new();
+    let mut selected = endpoint("responses-endpoint");
+    selected.selection.base_url = "https://provider.invalid/v1".into();
+    selected.selection.model = "responses-model".into();
+    let config = family(&fixture).responses(&selected);
+    assert_eq!(config.endpoint.base_url, "https://provider.invalid/v1");
+    assert_eq!(config.endpoint.default_model, "responses-model");
+    assert_eq!(config.endpoint_id, "responses-endpoint");
+    assert_eq!(
+        config.endpoint_fingerprint,
+        direct_endpoint_fingerprint(&selected)
+    );
+}
+
+#[test]
+fn changes_checkpoint_compatibility_across_routes_headers_and_credentials() {
+    let configured = || {
+        let mut selected = endpoint("responses");
+        selected
+            .selection
+            .headers
+            .insert("X-Route".into(), "one".into());
+        selected.credential = Some("synthetic-secret-one".into());
+        selected
+    };
+    let original = configured();
+    let mut other_route = configured();
+    other_route.selection.base_url = "https://other.invalid/v1".into();
+    let mut other_header = configured();
+    other_header
+        .selection
+        .headers
+        .insert("X-Route".into(), "two".into());
+    let mut other_credential = configured();
+    other_credential.credential = Some("synthetic-secret-two".into());
+    let fingerprints: std::collections::HashSet<_> =
+        [&original, &other_route, &other_header, &other_credential]
+            .into_iter()
+            .map(direct_endpoint_fingerprint)
+            .collect();
+    assert_eq!(fingerprints.len(), 4);
+    assert!(fingerprints.iter().all(|digest| {
+        digest.len() == 64
+            && digest
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+    }));
+    assert!(
+        fingerprints
+            .iter()
+            .all(|digest| !digest.contains("synthetic-secret"))
+    );
+}
+
+#[test]
+fn uses_the_selected_endpoint_credentials() {
+    let fixture = Fixture::new();
+    let mut selected = endpoint("anthropic");
+    selected.selection.protocol = ApiProtocol::AnthropicMessages;
+    selected.selection.base_url = "https://anthropic-provider.invalid".into();
+    selected.selection.model = "anthropic-model".into();
+    selected.credential = Some("synthetic-anthropic-key".into());
+    let config = family(&fixture).anthropic(&selected);
+    assert_eq!(
+        config.endpoint.credential.as_deref(),
+        Some("synthetic-anthropic-key")
+    );
+    assert_eq!(
+        config.endpoint.base_url,
+        "https://anthropic-provider.invalid"
+    );
+    assert_eq!(config.endpoint.default_model, "anthropic-model");
+}
 
 fn start_request(endpoint: DirectEndpointRuntime) -> DirectStartRequest {
     DirectStartRequest {
@@ -38,7 +153,7 @@ async fn rejects_a_different_endpoint_protocol_before_creating_a_runtime() {
                 model: "model".into(),
                 thinking_mode: ThinkingMode::None,
                 timeout_ms: None,
-                signal: CancellationToken::new(),
+                signal: Default::default(),
             },
         )
         .await

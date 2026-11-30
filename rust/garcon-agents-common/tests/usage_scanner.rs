@@ -17,7 +17,11 @@ use garcon_agents_common::usage::{
         UsageSpeed, parse_timestamp_ms,
     },
 };
-use garcon_base::{event_loop::EventLoopSteps, keyed_lock::LockAborted};
+use garcon_base::{
+    abort_signal::AbortSignal,
+    errors::{NamedError, SharedDiagnosticError},
+    event_loop::EventLoopSteps,
+};
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{
     Number,
@@ -28,7 +32,6 @@ use garcon_js::{
 use serde_json::Value;
 use tempfile::{TempDir, tempdir};
 use tokio::{io::AsyncWriteExt, task::LocalSet};
-use tokio_util::sync::CancellationToken;
 
 type ParseObserver = Rc<dyn Fn(usize)>;
 
@@ -131,6 +134,22 @@ impl Fixture {
 
     fn default_scanner(&self) -> TranscriptUsageScanner<CountingFormat> {
         self.scanner(vec![self.root.path().into()], None)
+    }
+
+    fn cancelling_scanner(&self) -> (TranscriptUsageScanner<CountingFormat>, AbortSignal) {
+        let signal = AbortSignal::new();
+        let scanner = self.scanner(
+            vec![self.root.path().into()],
+            Some(Rc::new({
+                let signal = signal.clone();
+                move |parsed| {
+                    if parsed == 100 {
+                        signal.abort(cancelled_reason());
+                    }
+                }
+            })),
+        );
+        (scanner, signal)
     }
 
     fn write(&self, file: &str, content: &str) {
@@ -403,34 +422,63 @@ async fn keeps_malformed_usage_with_its_time_and_skips_only_usage_bearing_oversi
 }
 
 #[tokio::test]
-async fn cancels_a_resumed_file_without_committing_its_partial_progress() {
+async fn stops_reading_a_file_when_a_scan_is_cancelled_mid_stream() {
+    let fixture = Fixture::new();
+    let lines = 40_000;
+    let line = format!("{{\"usage\":1,\"pad\":\"{}\"}}\n", "x".repeat(96));
+    fixture.write(
+        "large.jsonl",
+        &format!("{{\"model\":\"m1\"}}\n{}", line.repeat(lines)),
+    );
+    let (mut scanner, signal) = fixture.cancelling_scanner();
+    assert_scan_cancelled(&mut scanner, &signal).await;
+    assert!(fixture.parsed.borrow().len() < lines / 2);
+    assert_eq!(scan(&mut scanner).await.files[0].records.len(), lines);
+}
+
+#[tokio::test]
+async fn keeps_the_cached_parse_of_a_file_whose_resume_was_cancelled() {
     let fixture = Fixture::new();
     fixture.write("resume.jsonl", "{\"model\":\"m1\"}\n{\"usage\":1}\n");
-    let signal = CancellationToken::new();
-    let mut scanner = fixture.scanner(
-        vec![fixture.root.path().into()],
-        Some(Rc::new({
-            let signal = signal.clone();
-            move |parsed| {
-                if parsed == 100 {
-                    signal.cancel();
-                }
-            }
-        })),
-    );
+    let (mut scanner, signal) = fixture.cancelling_scanner();
     assert_eq!(usage(scan(&mut scanner).await), ["m1:1"]);
     let line = format!("{{\"usage\":1,\"pad\":\"{}\"}}\n", "x".repeat(96));
     fixture.append("resume.jsonl", &line.repeat(20_000));
-    let aborted = scanner
-        .scan(0, &mut EventLoopSteps::new("usage-test"), Some(&signal))
-        .await;
-    assert!(matches!(aborted, Err(ref error) if error.is::<LockAborted>()));
+    assert_scan_cancelled(&mut scanner, &signal).await;
     assert!(fixture.parsed.borrow().len() < 10_000);
-    let rejected = scanner
-        .scan(0, &mut EventLoopSteps::new("usage-test"), Some(&signal))
-        .await;
-    assert!(matches!(rejected, Err(ref error) if error.is::<LockAborted>()));
+    fixture.parsed.borrow_mut().clear();
     assert_eq!(scan(&mut scanner).await.files[0].records.len(), 20_001);
+    assert_eq!(fixture.parsed.borrow().len(), 20_000);
+}
+
+#[tokio::test]
+async fn stops_at_a_cancelled_scan_and_still_serves_the_next_one() {
+    let fixture = Fixture::new();
+    fixture.write("a.jsonl", "{\"model\":\"m1\"}\n{\"usage\":1}\n");
+    let signal = AbortSignal::new();
+    signal.abort(cancelled_reason());
+    let mut scanner = fixture.default_scanner();
+    assert_scan_cancelled(&mut scanner, &signal).await;
+    assert!(fixture.parsed.borrow().is_empty());
+    assert_eq!(usage(scan(&mut scanner).await), ["m1:1"]);
+}
+
+fn cancelled_reason() -> SharedDiagnosticError {
+    SharedDiagnosticError::from_diagnostic(NamedError {
+        name: "Error".into(),
+        message: "cancelled".into(),
+        code: None,
+    })
+}
+
+async fn assert_scan_cancelled(
+    scanner: &mut TranscriptUsageScanner<CountingFormat>,
+    signal: &AbortSignal,
+) {
+    let result = scanner
+        .scan(0, &mut EventLoopSteps::new("usage-test"), Some(signal))
+        .await;
+    assert!(matches!(result, Err(ref error) if error.to_string() == "cancelled"));
 }
 
 #[tokio::test]

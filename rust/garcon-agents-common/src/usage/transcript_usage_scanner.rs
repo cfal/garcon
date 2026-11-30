@@ -8,9 +8,9 @@ use std::{
 use async_compression::tokio::bufread::ZstdDecoder;
 use futures::{StreamExt, stream};
 use garcon_base::{
+    abort_signal::AbortSignal,
     errors::{ErrorInput, has_node_error_code},
     event_loop::EventLoopSteps,
-    keyed_lock::LockAborted,
 };
 use garcon_contract::usage::USAGE_RETENTION_DAYS;
 use garcon_interface::resources::ExecutorResult;
@@ -24,7 +24,6 @@ use tokio::{
     fs::{self, File},
     io::{AsyncRead, AsyncReadExt, AsyncSeekExt, BufReader, SeekFrom},
 };
-use tokio_util::sync::CancellationToken;
 
 use super::usage_record::{
     MalformedUsage, TranscriptUsageFormat, UsageLine, UsageRecord, merge_usage_copies,
@@ -115,7 +114,7 @@ impl<F: TranscriptUsageFormat> TranscriptUsageScanner<F> {
         &mut self,
         since_ms: i64,
         steps: &mut EventLoopSteps,
-        signal: Option<&CancellationToken>,
+        signal: Option<&AbortSignal>,
     ) -> ExecutorResult<TranscriptUsageScan<'_>> {
         check_abort(signal)?;
         let listing = list_transcripts((self.options.roots)()?, signal).await?;
@@ -211,7 +210,7 @@ async fn read_transcript<F: TranscriptUsageFormat>(
     file: &TranscriptFile,
     cached: Option<&CachedTranscript<F::State>>,
     steps: &mut EventLoopSteps,
-    signal: Option<&CancellationToken>,
+    signal: Option<&AbortSignal>,
 ) -> ExecutorResult<ReadTranscript<F::State>> {
     let mut handle = match File::open(&file.path).await {
         Ok(handle) => handle,
@@ -284,7 +283,7 @@ async fn parse_lines<F: TranscriptUsageFormat>(
     offset: u64,
     mut state: F::State,
     steps: &mut EventLoopSteps,
-    signal: Option<&CancellationToken>,
+    signal: Option<&AbortSignal>,
 ) -> ExecutorResult<ParsedLines<F::State>> {
     let markers: Vec<_> = format
         .line_markers()
@@ -507,7 +506,7 @@ struct TranscriptListing {
 
 async fn list_transcripts(
     roots: Vec<String>,
-    signal: Option<&CancellationToken>,
+    signal: Option<&AbortSignal>,
 ) -> ExecutorResult<TranscriptListing> {
     let mut candidates = HashSet::new();
     let mut listing = TranscriptListing {
@@ -558,7 +557,7 @@ async fn walk(
     depth: usize,
     candidates: &mut HashSet<String>,
     listing: &mut TranscriptListing,
-    signal: Option<&CancellationToken>,
+    signal: Option<&AbortSignal>,
 ) -> ExecutorResult<()> {
     check_abort(signal)?;
     let entries = async {
@@ -621,12 +620,8 @@ fn is_missing(error: &io::Error) -> bool {
     has_node_error_code(ErrorInput::Error(error), "ENOENT")
 }
 
-pub(super) fn check_abort(signal: Option<&CancellationToken>) -> ExecutorResult<()> {
-    if signal.is_some_and(CancellationToken::is_cancelled) {
-        Err(Box::new(LockAborted))
-    } else {
-        Ok(())
-    }
+pub(super) fn check_abort(signal: Option<&AbortSignal>) -> ExecutorResult<()> {
+    signal.map_or(Ok(()), AbortSignal::throw_if_aborted)
 }
 
 async fn read_guard_hash(handle: &mut File, resume_offset: u64) -> io::Result<u32> {

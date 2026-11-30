@@ -1,5 +1,8 @@
 //! Ports `server/runtime/git/status.ts`.
 
+#[cfg(test)]
+mod tests;
+
 use std::io::{self, ErrorKind};
 use std::sync::LazyLock;
 

@@ -18,4 +18,6 @@ pub mod single_query_options;
 pub mod strip_think_blocks;
 
 #[cfg(test)]
+mod test_http;
+#[cfg(test)]
 mod test_runtime;

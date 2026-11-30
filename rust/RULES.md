@@ -132,14 +132,15 @@ the user corrects how a port behaves, the correction is added under
   `serde_json`'s. They replace a lone surrogate escape, which a JavaScript
   string can hold and a Rust `String` cannot, with U+FFFD instead of failing
   the whole document.
-- Two inputs are parse errors at the JSON boundary where the original reads
-  them (`garcon-js/src/json.rs`): a number literal beyond the double range
-  (`1e400`, which the original reads as an infinity and prints as `null`)
-  and nesting deeper than 128 levels. Record such cases and list them in
+- A number beyond the double range (`1e400`, which the original reads as
+  infinity and prints as `null`) is a parse error. Record such cases in
   `known-differences.jsonl` with the reason "number beyond the double range
-  is a parse error at the JSON boundary" or "nesting deeper than 128 levels
-  is a parse error at the JSON boundary"; do not leave the inputs out and do
-  not work around the parser.
+  is a parse error at the JSON boundary".
+- The parser bounds container depth before allocating a recursive value.
+  `garcon_js::json::MAX_JSON_DEPTH` is below Bun 1.4.3's measured
+  40,000-container round-trip limit so Rust worker stacks can drop parsed
+  values safely. Use the shared JSON writers and `Opaque::from_ref` on
+  arbitrary nested transcript, history, and wire payloads.
 - Opaque JSON, a value that came from outside and is written out again (tool
   input, provider payloads, stored rows), is a `garcon_js::json::Opaque`, not
   a bare `serde_json::Value`. `Opaque` reads numbers as JavaScript doubles and
@@ -219,8 +220,11 @@ the user corrects how a port behaves, the correction is added under
 - A contract that the original expresses as an interface with async methods
   and that is used through a reference to the interface is a trait with
   `#[async_trait(?Send)]`, held as `Rc<dyn Trait>`.
-- `AbortSignal` is a `CancellationToken` passed explicitly;
-  `signal.throwIfAborted()` is a check that returns the same error.
+- An abort that can surface its caller's reason uses
+  `garcon_interface::abort_signal::AbortSignal` (also re-exported by
+  `garcon-base`). `signal.throw_if_aborted()` returns that reason; a
+  `CancellationToken` alone carries no reason. Do not put a reason on the
+  wire where the original transports only cancellation.
 - `KeyedPromiseLock` is `garcon_base::KeyedLock`: first in, first out per key.
 - Listener sets are called synchronously in registration order, and a
   listener that fails is handled as the original handles it.
@@ -457,7 +461,8 @@ the user corrects how a port behaves, the correction is added under
 - 2026-11-27, cargo features. `serde_json` features are set once, in
   `[workspace.dependencies]`, and never in a crate: cargo unifies features
   across the workspace, so one crate's feature changes how every crate parses
-  and prints. The set is `preserve_order`, `raw_value`, and `float_roundtrip`;
-  without the last, `serde_json` parses 27.7% of random decimal literals one
-  unit in the last place away from `JSON.parse`. `arbitrary_precision` is
-  never enabled.
+  and prints. The set is `preserve_order`, `raw_value`, `float_roundtrip`,
+  and `unbounded_depth`. Without `float_roundtrip`, `serde_json` parses
+  27.7% of random decimal literals one unit in the last place away from
+  `JSON.parse`. Only the shared parser disables serde's recursion limit,
+  after validating its own bound. `arbitrary_precision` is never enabled.

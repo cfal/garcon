@@ -147,7 +147,7 @@ async fn calls_made_while_the_executor_reconnects_complete_on_the_replacement_se
                     settings: integration.settings.defaults().unwrap(),
                     endpoint: None,
                     timeout_ms: None,
-                    signal: CancellationToken::new(),
+                    signal: Default::default(),
                 },
             ));
             assert!(poll!(&mut inspected).is_pending());

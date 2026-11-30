@@ -3,6 +3,7 @@
 use std::{
     cell::{OnceCell, RefCell},
     collections::{HashMap, hash_map::Entry},
+    error::Error,
     future::Future,
     rc::Rc,
     time::Duration,
@@ -125,36 +126,13 @@ impl ChatReloadHandler {
                     page.has_more,
                 ),
             ),
-            Err(_) if signal.is_cancelled() => send_error(
+            Err(error) => send_reload_failure(
                 peer,
                 &request_id,
                 &chat_id,
-                Code::RequestCancelled,
-                "Reload cancelled".into(),
-                true,
+                signal.is_cancelled(),
+                error.as_ref(),
             ),
-            Err(error) => {
-                let domain = as_domain_error(error.as_ref());
-                let code = if domain.is_some_and(|error| error.code == ErrorCode::CHAT_RUNNING) {
-                    Code::ChatRunning
-                } else {
-                    Code::HistoryLoadFailed
-                };
-                let message = error.to_string();
-                let message = if message.is_empty() {
-                    "Failed to reload chat".into()
-                } else {
-                    message
-                };
-                send_error(
-                    peer,
-                    &request_id,
-                    &chat_id,
-                    code,
-                    message,
-                    domain.is_none_or(|error| error.retryable),
-                );
-            }
         }
         drop(replied);
     }
@@ -206,6 +184,47 @@ impl ChatReloadHandler {
     pub(super) fn cancel(&self, peer: &Rc<PrimaryPeer>, chat_id: &str, request_id: &str) {
         ActiveRequest::cancel(&self.requests, peer, chat_id, request_id);
     }
+}
+
+fn send_reload_failure(
+    peer: &Rc<PrimaryPeer>,
+    request_id: &str,
+    chat_id: &str,
+    cancelled: bool,
+    error: &(dyn Error + 'static),
+) {
+    use ClientRequestErrorCode as Code;
+    if cancelled {
+        send_error(
+            peer,
+            request_id,
+            chat_id,
+            Code::RequestCancelled,
+            "Reload cancelled".into(),
+            true,
+        );
+        return;
+    }
+    let domain = as_domain_error(error);
+    let code = if domain.is_some_and(|error| error.code == ErrorCode::CHAT_RUNNING) {
+        Code::ChatRunning
+    } else {
+        Code::HistoryLoadFailed
+    };
+    let message = error.to_string();
+    let message = if message.is_empty() {
+        "Failed to reload chat".into()
+    } else {
+        message
+    };
+    send_error(
+        peer,
+        request_id,
+        chat_id,
+        code,
+        message,
+        domain.is_none_or(|error| error.retryable),
+    );
 }
 
 struct ActiveReload {
@@ -325,7 +344,7 @@ fn send_error(
 }
 
 fn send(peer: &PrimaryPeer, message: &impl Serialize) {
-    match serde_json::to_vec(message) {
+    match garcon_js::json::to_vec(message) {
         Ok(bytes) => {
             peer.send(bytes.into());
         }
@@ -402,6 +421,79 @@ mod tests {
         assert!(!other.signal.is_cancelled());
         drop(owned);
         assert!(ActiveRequest::begin(&requests, &first, "same-id", "chat").is_some());
+    }
+
+    #[test]
+    fn returns_correlated_retryable_reload_failures_and_cancellation() {
+        let admission = WebSocketAdmissionController::new(1).unwrap();
+        let delivery = PrimarySocketDelivery::new(8192);
+        let (peer, wire) = peer(&admission, &delivery, 1);
+        let running = garcon_base::domain_error::DomainError::new(
+            ErrorCode::CHAT_RUNNING,
+            "Cannot reload running chat: chat",
+            409,
+            true,
+        );
+        let absent = std::io::Error::new(
+            std::io::ErrorKind::NotFound,
+            "native history is not present yet",
+        );
+        for (cancelled, error, code, message) in [
+            (
+                false,
+                &running as &dyn Error,
+                "CHAT_RUNNING",
+                "Cannot reload running chat: chat",
+            ),
+            (
+                false,
+                &absent,
+                "HISTORY_LOAD_FAILED",
+                "native history is not present yet",
+            ),
+            (true, &absent, "REQUEST_CANCELLED", "Reload cancelled"),
+        ] {
+            send_reload_failure(&peer, "request", "chat", cancelled, error);
+            assert_eq!(
+                wire.0.borrow_mut().pop().unwrap(),
+                json!({
+                    "type":"client-request-error", "clientRequestId":"request", "requestType":"chat-reload",
+                    "chatId":"chat", "code":code, "message":message, "retryable":true,
+                })
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn keeps_reloading_when_a_progress_frame_cannot_be_delivered() {
+        let admission = WebSocketAdmissionController::new(1).unwrap();
+        let delivery = PrimarySocketDelivery::new(8192);
+        let (peer, wire) = peer(&admission, &delivery, 1);
+        peer.close(BrowserClose {
+            code: 1001,
+            reason: "closed",
+        });
+        let progress = Progress {
+            latest: RefCell::new(ChatReloadProgress {
+                phase: ChatReloadPhase::Preparing,
+                rows: 0,
+            }),
+            peer,
+            request_id: "request".into(),
+            chat_id: "chat".into(),
+        };
+        let result = progress
+            .wait(async {
+                tokio::task::yield_now().await;
+                progress.update(ChatReloadProgress {
+                    phase: ChatReloadPhase::Reading,
+                    rows: 1,
+                });
+                "replacement"
+            })
+            .await;
+        assert_eq!(result, "replacement");
+        assert!(wire.0.borrow().is_empty());
     }
 
     #[tokio::test(start_paused = true)]

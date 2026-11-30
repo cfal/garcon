@@ -574,7 +574,35 @@ async fn keeps_change_presence_when_optional_diff_totals_fail() {
 }
 
 #[tokio::test]
-async fn skips_diffs_in_a_clean_repository_and_collapses_untracked_directories() {
+async fn reports_tracked_line_totals_and_untracked_presence_without_exact_counts_or_fingerprints() {
+    LocalSet::new()
+        .run_until(async {
+            let repo = GitFixture::with_commit().await;
+            let project = repo.path().to_str().unwrap();
+            for (name, content) in [
+                ("a.txt", "one\ntwo\n"),
+                ("b.txt", "new\nfile\n"),
+                ("c.txt", "loose\nline\n"),
+            ] {
+                tokio::fs::write(repo.path().join(name), content)
+                    .await
+                    .unwrap();
+            }
+            repo.run(&["add", "b.txt"]).await;
+            assert_eq!(
+                serialized(get_quick_summary(project, None, None).await.unwrap()),
+                json!({
+                    "status": "ready", "project": project, "branch": "main",
+                    "hasChanges": true, "hasUntracked": true,
+                    "diffStats": { "additions": 3, "deletions": 0 },
+                })
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn skips_diffs_and_ignores_ignored_files_in_a_clean_repository() {
     LocalSet::new()
         .run_until(async {
             let repo = GitFixture::with_commit().await;
@@ -610,7 +638,16 @@ async fn skips_diffs_in_a_clean_repository_and_collapses_untracked_directories()
                     .iter()
                     .any(|entry| matches!(entry.args[0].as_str(), "diff" | "ls-files"))
             );
-            trace.borrow_mut().clear();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn collapses_deeply_nested_untracked_artifacts_instead_of_enumerating_their_files() {
+    LocalSet::new()
+        .run_until(async {
+            let repo = GitFixture::with_commit().await;
+            let project = repo.path().to_str().unwrap();
             let artifacts = repo.path().join("artifacts/nested/cache");
             tokio::fs::create_dir_all(&artifacts).await.unwrap();
             for index in 0..200 {
@@ -618,6 +655,7 @@ async fn skips_diffs_in_a_clean_repository_and_collapses_untracked_directories()
                     .await
                     .unwrap();
             }
+            let trace = RefCell::new(Vec::new());
             let dirty = serialized(
                 get_quick_summary(project, Some(&trace), None)
                     .await
@@ -629,6 +667,10 @@ async fn skips_diffs_in_a_clean_repository_and_collapses_untracked_directories()
                     dirty["hasUntracked"].as_bool()
                 ),
                 (Some(true), Some(true))
+            );
+            assert_eq!(
+                dirty["diffStats"],
+                json!({ "additions": 0, "deletions": 0 })
             );
             let trace = trace.borrow();
             let status = trace
@@ -643,6 +685,48 @@ async fn skips_diffs_in_a_clean_repository_and_collapses_untracked_directories()
             );
             assert_eq!(status.stdout_bytes, "?? artifacts/\0".len());
             assert!(!trace.iter().any(|entry| entry.args[0] == "diff"));
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn labels_detached_head_with_its_short_hash_or_matching_tag() {
+    LocalSet::new()
+        .run_until(async {
+            let repo = GitFixture::with_commit().await;
+            let project = repo.path().to_str().unwrap();
+            repo.run(&["checkout", "--detach"]).await;
+            let hash = repo.run(&["rev-parse", "--short", "HEAD"]).await;
+            assert_eq!(
+                serialized(get_quick_summary(project, None, None).await.unwrap())["branch"],
+                hash.trim()
+            );
+            repo.run(&["tag", "release"]).await;
+            assert_eq!(
+                serialized(get_quick_summary(project, None, None).await.unwrap())["branch"],
+                "release"
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn reports_binary_changes_even_with_zero_line_totals() {
+    LocalSet::new()
+        .run_until(async {
+            let repo = GitFixture::with_commit().await;
+            let project = repo.path().to_str().unwrap();
+            tokio::fs::write(repo.path().join("binary"), [0, 1, 2])
+                .await
+                .unwrap();
+            repo.run(&["add", "binary"]).await;
+            let summary = serialized(get_quick_summary(project, None, None).await.unwrap());
+            assert_eq!(summary["hasChanges"], true);
+            assert_eq!(summary["hasUntracked"], false);
+            assert_eq!(
+                summary["diffStats"],
+                json!({ "additions": 0, "deletions": 0 })
+            );
         })
         .await;
 }
@@ -664,23 +748,31 @@ async fn preserves_an_unborn_branch_and_includes_staged_additions() {
 }
 
 #[tokio::test]
-async fn returns_typed_non_repository_reads_without_masking_quick_summary_cancellation() {
-    use tokio_util::sync::CancellationToken;
-
+async fn returns_a_typed_non_repository_response() {
     let dir = tempfile::tempdir().unwrap();
     let project = dir.path().to_str().unwrap();
     LocalSet::new()
         .run_until(async {
             assert_eq!(
-                get_quick_summary(project, None, None).await.unwrap(),
-                not_repository_quick_summary(project)
+                serialized(get_quick_summary(project, None, None).await.unwrap()),
+                json!({
+                    "status": "not-git-repository",
+                    "project": project,
+                    "message": "Git is not initialized in this directory.",
+                })
             );
-            assert_eq!(
-                get_working_tree_fingerprint(project, None, None)
-                    .await
-                    .unwrap(),
-                not_repository_fingerprint(project)
-            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn does_not_turn_cancellation_into_a_non_repository_or_optional_stat_result() {
+    use tokio_util::sync::CancellationToken;
+
+    LocalSet::new()
+        .run_until(async {
+            let repo = GitFixture::with_commit().await;
+            let project = repo.path().to_str().unwrap();
             let signal = CancellationToken::new();
             signal.cancel();
             let error = get_quick_summary(project, None, Some(&signal))
@@ -841,7 +933,7 @@ async fn reports_root_mtimes_and_keeps_missing_worktrees_available_to_target_dis
 }
 
 #[tokio::test]
-async fn worktree_creation_does_not_track_a_remote_base_and_removal_keeps_the_branch() {
+async fn does_not_track_a_remote_base_when_creating_a_branch() {
     LocalSet::new()
         .run_until(async {
             let repo = GitFixture::with_commit().await;
