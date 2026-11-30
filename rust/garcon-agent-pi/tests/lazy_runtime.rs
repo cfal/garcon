@@ -178,6 +178,28 @@ fn assert_aborted<T>(result: ExecutorResult<T>) {
 }
 
 #[tokio::test]
+async fn publishes_an_immediately_loaded_runtime_after_the_callers_poll() {
+    LocalSet::new()
+        .run_until(async {
+            let loaded = Rc::new(Runtime::default());
+            let (runtime, loads) = ready(&loaded);
+            runtime.start_purge_timer();
+            let initial = runtime.start_session(start("initial"));
+            tokio::pin!(initial);
+
+            assert!(poll!(&mut initial).is_pending());
+            assert_eq!(loads.get(), 1);
+            assert!(runtime.running_sessions().is_empty());
+            assert!(loaded.calls.borrow().is_empty());
+
+            initial.await.unwrap();
+            assert_eq!(runtime.running_sessions()[0].agent_session_id, "pi-session");
+            assert_eq!(*loaded.calls.borrow(), ["purge", "start:initial"]);
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn releases_loaded_sessions_without_loading_an_unused_runtime() {
     LocalSet::new()
         .run_until(async {
