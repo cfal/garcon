@@ -5,7 +5,7 @@ use crate::{
     support::remote_faults::{self, turns},
 };
 
-use std::{cell::RefCell, rc::Rc};
+use std::{cell::RefCell, rc::Rc, time::Duration};
 
 use async_trait::async_trait;
 use garcon_agents_common::execution::runtime_events::{
@@ -54,11 +54,15 @@ use garcon_ledger::{
     store::{InitializeViewInput, TranscriptLedgerStore},
 };
 use remote_faults::{
-    AGENT, Fixture, NativeProvider, assert_unknown, assistant_row, cancelled, context,
-    in_both_directions_with_grace, in_both_directions_with_provider, start,
+    AGENT, Fixture, FrozenTime, NativeProvider, assert_unknown, assistant_row, cancelled, context,
+    in_both_directions_with_grace, in_both_directions_with_provider,
+    in_both_directions_with_restarts, mark, start,
 };
 use serde_json::json;
-use tokio::sync::{Notify, oneshot};
+use tokio::{
+    sync::{Notify, oneshot},
+    time::{Instant, advance, sleep_until},
+};
 use tokio_util::sync::CancellationToken;
 
 const CHAT: &str = "1783725900000000";
@@ -636,6 +640,83 @@ async fn expired_reconnect_grace_denies_the_permission_and_fails_the_run_as_disc
         let fenced = permission.rows();
         native.publish(0, AgentRuntimeEvent::Rows {
             rows: vec![assistant_row("Synthetic output from an expired binding")],
+        });
+        native.end(0, RUN.into());
+        fixture.round_trip().await;
+        assert_eq!(permission.rows(), fenced);
+    }).await;
+}
+}
+
+remote_fault_test! {
+async fn production_reconnect_grace_keeps_permission_pending_until_three_hours() {
+    in_both_directions_with_restarts(NativeProvider::install, async |fixture, native| {
+        let permission = Permission::pending(fixture, &native, false).await;
+        let initial = permission.rows();
+        let old = fixture.controller.current().unwrap();
+        let worker_session = fixture.worker_link.current().unwrap().id.clone();
+        let worker_closed = Rc::new(Notify::new());
+        let _worker = fixture.worker_link.on_closure(Rc::new({
+            let worker_closed = worker_closed.clone();
+            move |closure| {
+                if closure.session_id == worker_session { worker_closed.notify_one(); }
+            }
+        }));
+        let reconnecting = Rc::new(Notify::new());
+        let offline = Rc::new(Notify::new());
+        let _client = Subscription::new(fixture.client.on_availability_changed(Rc::new({
+            let (reconnecting, offline) = (reconnecting.clone(), offline.clone());
+            move |availability| match availability {
+                ExecutorAvailability::Reconnecting => reconnecting.notify_one(),
+                ExecutorAvailability::Offline => offline.notify_one(),
+                _ => {}
+            }
+        })));
+        let held = fixture.hold_redials();
+        {
+            let _time = FrozenTime::new();
+            let disconnected_at = Instant::now();
+            old.close(None);
+            mark("waiting for both primary disconnect callbacks");
+            tokio::join!(reconnecting.notified(), worker_closed.notified());
+            // Both disconnect callbacks queued their timers on this LocalSet.
+            tokio::task::spawn_local(async {}).await.unwrap();
+
+            let just_before = disconnected_at + Duration::from_secs(3 * 60 * 60 - 1);
+            // Wait for the time driver and queued timer callbacks before inspecting state.
+            tokio::join!(
+                sleep_until(just_before - Duration::from_millis(1)),
+                advance(just_before - Instant::now()),
+            );
+            tokio::task::spawn_local(async {}).await.unwrap();
+            assert!(fixture.controller.current().is_none());
+            assert_eq!(fixture.client.availability(), ExecutorAvailability::Reconnecting);
+            assert!(permission.ledger.is_run_active(CHAT, Some(RUN)));
+            assert!(permission.feed.validate_action(&permission.control).is_ok());
+            assert!(permission.decision.calls.borrow().is_empty());
+            assert_eq!(permission.rows(), initial);
+
+            advance(Duration::from_secs(2)).await;
+            mark("waiting for production grace expiry on controller and worker");
+            tokio::join!(offline.notified(), permission.decision.done.notified());
+            assert_eq!(fixture.client.availability(), ExecutorAvailability::Offline);
+            assert_eq!(fixture.relay_binding_count(), 0);
+            assert_eq!(permission.decision.calls.borrow().as_slice(), [false]);
+            assert_eq!(permission.permissions(), ["permission-requested"]);
+            assert!(!permission.ledger.is_run_active(CHAT, Some(RUN)));
+            let rows = permission.rows();
+            assert!(rows.starts_with(&initial));
+            assert!(matches!(&rows[initial.len()..], [LedgerRowData::RunEnded {
+                outcome: RunOutcome::Failed, error: Some(error), ..
+            }] if error.code == "OUTCOME_UNKNOWN" && error.message.as_deref().is_some_and(|message| message.contains("Reload from native history"))));
+        }
+
+        drop(held);
+        fixture.ready_after(Some(&old.id)).await;
+        permission.assert_retired(permission.answer().await.unwrap_err().as_ref());
+        let fenced = permission.rows();
+        native.publish(0, AgentRuntimeEvent::Rows {
+            rows: vec![assistant_row("Synthetic output after production grace expired")],
         });
         native.end(0, RUN.into());
         fixture.round_trip().await;
