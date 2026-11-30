@@ -106,11 +106,13 @@ fn launch_failures_match_bun() {
         });
     let outcomes: Vec<Outcome> = garcon_js::json::from_str(line.trim()).expect("outcomes");
 
+    assert_eq!(outcomes.len(), oracle.cases.len(), "one reply per launch");
     let mismatches = oracle
         .cases
         .iter()
         .zip(outcomes)
         .filter_map(|(case, outcome)| {
+            assert_eq!(outcome.label, case.label);
             let actual = if outcome.started { None } else { outcome.reply };
             let same = match (&case.expected, &actual) {
                 (None, None) => true,
@@ -169,8 +171,10 @@ fn replay(cases: &Path) {
                         label: case.label.clone(),
                         started: false,
                         reply: Some(Reply {
-                            code: has_node_error_code(ErrorInput::Error(&error), "ENOENT")
-                                .then(|| "ENOENT".to_owned()),
+                            code: ["ENOENT", "EACCES"]
+                                .into_iter()
+                                .find(|code| has_node_error_code(ErrorInput::Error(&error), code))
+                                .map(str::to_owned),
                             message: error.to_string(),
                         }),
                     }

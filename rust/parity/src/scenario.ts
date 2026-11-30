@@ -63,6 +63,7 @@ export interface Scenario {
     transcriptFixture?: 'claude-drift';
     projectFixture?: ProjectFixture;
     terminalFixture?: 'quiet-shell';
+    agentCliFixture?: 'fail-start';
     modelFixture?: ModelFixture;
     // `none` starts the server without a provisioned account.
     account?: 'provisioned' | 'none';
@@ -101,6 +102,9 @@ export function assertScenario(value: unknown, file: string): asserts value is S
   }
   if (scenario.server?.terminalFixture !== undefined && scenario.server.terminalFixture !== 'quiet-shell') {
     throw new Error(`${file}: server.terminalFixture is "quiet-shell"`);
+  }
+  if (scenario.server?.agentCliFixture !== undefined && scenario.server.agentCliFixture !== 'fail-start') {
+    throw new Error(`${file}: server.agentCliFixture is "fail-start"`);
   }
   const modelFixture = scenario.server?.modelFixture;
   if (modelFixture !== undefined && !MODEL_FIXTURES.includes(modelFixture)) {
