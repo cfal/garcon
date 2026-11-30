@@ -15,6 +15,7 @@ use garcon_agents_common::{
         DEFAULT_IDLE_SESSION_MAX_AGE_MS, DEFAULT_IDLE_SESSION_PURGE_INTERVAL_MS, IdleSessionPurger,
     },
 };
+use garcon_base::event_loop::microtask_hop;
 use garcon_contract::{
     chat_modes::{ClaudeThinkingMode, PermissionMode, ThinkingMode},
     chat_types::{AssistantMessage, ChatMessage, CompactionMessage, ErrorMessage},
@@ -457,7 +458,9 @@ impl ClaudeCli {
         let previous = self.register_session(session.clone());
         let version = async {
             if let Some(previous) = previous {
-                self.retire_session(&previous).await?;
+                let retired = self.retire_session(&previous).await;
+                microtask_hop().await;
+                retired?;
             }
             if !self.is_current_session(&session) {
                 return Ok(None);
@@ -465,10 +468,13 @@ impl ClaudeCli {
             if let Some(activate) = on_session_activated {
                 activate();
             }
-            self.version_probe
+            let compatible = self
+                .version_probe
                 .assert_compatible(&(self.executable)()?)
-                .await
-                .map(Some)
+                .await;
+            // A cached compatibility result must not launch a CLI in the caller's poll.
+            microtask_hop().await;
+            compatible.map(Some)
         }
         .await;
         let version = match version {

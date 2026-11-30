@@ -13,6 +13,7 @@ use garcon_agents_common::{
     },
     native_session::path_native_session::{PathNativeSessionCodec, PathNativeSessionValue},
 };
+use garcon_base::event_loop::{microtask_hop, spawn_started};
 use garcon_contract::{
     chat_modes::ClaudeThinkingMode, transcript_seed::receipt_for_carried_context,
 };
@@ -71,7 +72,9 @@ impl AgentRuntimeExecution for ClaudeExecution {
         } = request;
         assert_execution_open(context.admission.as_ref())?;
         resolve_claude_model(&context.model)?;
-        let env_overrides = self.endpoint_environment(&context).await?;
+        let env_overrides = self.endpoint_environment(&context).await;
+        microtask_hop().await;
+        let env_overrides = env_overrides?;
         let agent_session_id = (self.new_session_id)();
         let home_dir = system_home_dir();
         let native_path = create_claude_native_path(
@@ -86,6 +89,7 @@ impl AgentRuntimeExecution for ClaudeExecution {
             },
         )
         .await;
+        microtask_hop().await;
         assert_execution_open(context.admission.as_ref())?;
         let established = AgentEstablishedSession {
             agent_session_id: agent_session_id.clone(),
@@ -137,8 +141,13 @@ impl AgentRuntimeExecution for ClaudeExecution {
         };
         let runtime = self.runtime.clone();
         let logger = self.logger.clone();
+        // Starts the runtime inline while leaving its rejection handler detached.
+        let start = spawn_started({
+            let runtime = runtime.clone();
+            async move { runtime.start_claude_cli_session(request).await }
+        });
         tokio::task::spawn_local(async move {
-            if let Err(error) = runtime.start_claude_cli_session(request).await {
+            if let Ok(Err(error)) = start.await {
                 let message = error.to_string();
                 let fields: IndexMap<String, Opaque> = IndexMap::from([
                     ("chatId".into(), json!(chat_id).into()),
@@ -151,7 +160,9 @@ impl AgentRuntimeExecution for ClaudeExecution {
                 }
             }
         });
-        activation.await??;
+        let activation = activation.await;
+        microtask_hop().await;
+        activation??;
         Ok(established)
     }
 
@@ -727,6 +738,135 @@ mod tests {
         assert_eq!(error.code, "PROVIDER_FAILURE");
         assert_eq!(error.message.as_deref(), Some(expected_message));
         assert!(events.try_recv().is_err());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn start_registers_and_activates_before_yielding_to_other_local_tasks() {
+        use std::{cell::Cell, task::Poll};
+
+        use crate::cli_process_transport::override_subprocess_spawn;
+
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let (mut provider, mut request) = fixture(root.path());
+                // Isolates the dispatch poll from native-path filesystem preparation.
+                request.context.project_path.clear();
+                provider.runtime =
+                    ClaudeCli::new(Rc::new(|| "synthetic-cli".into()), provider.logger.clone());
+                let (exit, exited) = oneshot::channel();
+                let process = RefCell::new(Some(version_process(exited)));
+                let probed = Rc::new(Cell::new(false));
+                let _spawn = override_subprocess_spawn(Rc::new({
+                    let probed = probed.clone();
+                    move |options| {
+                        assert_eq!(options.arguments, ["--version"]);
+                        probed.set(true);
+                        Ok(process.take().unwrap())
+                    }
+                }));
+                let (publish, mut events) = mpsc::unbounded_channel();
+                let mut start = std::pin::pin!(
+                    provider.start(request, Rc::new(move |event| publish.send(event).unwrap()))
+                );
+
+                // No executor environment or filesystem work is pending in this fixture.
+                // The first two suspensions are the original's environment and path awaits.
+                assert!(futures::poll!(start.as_mut()).is_pending());
+                assert!(events.try_recv().is_err());
+                assert!(futures::poll!(start.as_mut()).is_pending());
+                assert!(events.try_recv().is_err());
+                assert!(futures::poll!(start.as_mut()).is_pending());
+                let running = provider.running_sessions();
+                assert_eq!(running.len(), 1, "start has not registered the active turn");
+                assert_eq!(running[0].agent_session_id, "synthetic-native-id");
+                let AgentRuntimeEvent::Session { session } = events.try_recv().unwrap() else {
+                    panic!("start must publish its binding before yielding");
+                };
+                assert!(probed.get(), "compatibility probing has not started");
+                let Poll::Ready(Ok(established)) = futures::poll!(start.as_mut()) else {
+                    panic!("the start caller still waits for activation");
+                };
+                assert_eq!(session, established);
+
+                exit.send(5).unwrap();
+                assert_failed_start(
+                    &mut events,
+                    "synthetic-run",
+                    "Claude CLI version probe exited with code 5",
+                )
+                .await;
+                assert!(provider.running_sessions().is_empty());
+                provider.runtime.shutdown().await;
+            })
+            .await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn start_does_not_launch_inline_after_a_cached_version_check() {
+        use std::cell::Cell;
+
+        use crate::cli_process_transport::override_subprocess_spawn;
+
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let (mut provider, request) = fixture(root.path());
+                provider.runtime =
+                    ClaudeCli::new(Rc::new(|| "synthetic-cli".into()), provider.logger.clone());
+                let (exit, exited) = oneshot::channel();
+                let version = RefCell::new(Some(version_process(exited)));
+                let attempted = Rc::new(Cell::new(false));
+                let _spawn = override_subprocess_spawn(Rc::new({
+                    let attempted = attempted.clone();
+                    move |options| {
+                        if options.arguments == ["--version"] {
+                            return Ok(version.take().unwrap());
+                        }
+                        attempted.set(true);
+                        Err(std::io::Error::other("synthetic session launch refusal"))
+                    }
+                }));
+                exit.send(0).unwrap();
+                provider
+                    .runtime
+                    .version_probe
+                    .assert_compatible(std::ffi::OsStr::new("synthetic-cli"))
+                    .await
+                    .unwrap();
+
+                let activated = Rc::new(Cell::new(false));
+                let mut start = std::pin::pin!(provider.runtime.start_claude_cli_session(
+                    ClaudeStartRequest {
+                        agent_session_id: "synthetic-native-id".into(),
+                        on_session_activated: Some(Rc::new({
+                            let activated = activated.clone();
+                            move || activated.set(true)
+                        })),
+                        execution: execution_fields(
+                            request.context,
+                            request.prompt,
+                            request.attachments,
+                            None,
+                            Rc::new(|_| {}),
+                        ),
+                    }
+                ));
+                let first = futures::poll!(start.as_mut());
+                assert!(activated.get());
+                assert!(!attempted.get(), "a cached version launched the CLI inline");
+                assert!(first.is_pending());
+
+                assert_eq!(
+                    start.await.unwrap_err().to_string(),
+                    "synthetic session launch refusal"
+                );
+                assert!(attempted.get());
+                provider.runtime.shutdown().await;
+            })
+            .await;
     }
 
     #[cfg(unix)]
