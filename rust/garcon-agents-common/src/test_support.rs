@@ -1,0 +1,62 @@
+use std::{
+    sync::mpsc,
+    thread,
+    time::{Duration, Instant},
+};
+
+pub struct TimerGapControl {
+    finish: mpsc::Sender<()>,
+    thread: thread::JoinHandle<Duration>,
+}
+
+impl TimerGapControl {
+    pub async fn start(interval: Duration) -> Self {
+        let (finish, finished) = mpsc::channel::<()>();
+        let (ready, started) = tokio::sync::oneshot::channel();
+        let thread = thread::spawn(move || {
+            let mut worst = Duration::ZERO;
+            ready.send(()).unwrap();
+            loop {
+                let start = Instant::now();
+                if finished.recv_timeout(interval) != Err(mpsc::RecvTimeoutError::Timeout) {
+                    return worst;
+                }
+                worst = worst.max(start.elapsed().saturating_sub(interval));
+            }
+        });
+        started.await.unwrap();
+        Self { finish, thread }
+    }
+
+    pub fn stop(self) -> Duration {
+        drop(self.finish);
+        self.thread.join().unwrap()
+    }
+}
+
+pub fn assert_timer_gap(label: &str, gap: Duration, machine_lateness: Duration, bound: Duration) {
+    assert!(
+        !gap.is_zero(),
+        "{label}: sampled no timer gap during the load"
+    );
+    // An idle thread witnesses scheduler delays the event loop did not cause.
+    let charged = gap.saturating_sub(machine_lateness.saturating_mul(2));
+    eprintln!(
+        "{label}: maximum timer gap {gap:?}; machine lateness {machine_lateness:?}; charged gap {charged:?}"
+    );
+    let cores = thread::available_parallelism().map_or(1, usize::from);
+    let load = std::fs::read_to_string("/proc/loadavg")
+        .ok()
+        .and_then(|text| text.split_whitespace().next()?.parse::<f64>().ok())
+        .unwrap_or(0.0);
+    if load > cores as f64 {
+        eprintln!(
+            "{label}: timer-gap bound not evaluated: machine load {load} exceeds its {cores} cores (gap {gap:?})"
+        );
+        return;
+    }
+    assert!(
+        charged < bound,
+        "{label}: charged gap {charged:?} crossed the {bound:?} bound"
+    );
+}
