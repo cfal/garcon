@@ -1069,6 +1069,58 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn enqueues_executor_removal_cleanup_before_later_listeners_run() {
+        use std::cell::Cell;
+
+        use futures::FutureExt;
+
+        LocalSet::new()
+            .run_until(async {
+                let (_root, _, _, controller) = start_with_chats(&[]).await;
+                let surface = controller.chats();
+                let manager = surface.execution.runtime.manager.clone();
+                let ownership = surface.ownership.clone();
+                let executor = manager
+                    .create(
+                        serde_json::json!({
+                            "direction": "executor-connects", "label": "Fixture", "noTls": true
+                        }),
+                        None,
+                        None,
+                    )
+                    .await
+                    .unwrap();
+                ownership.wait_for_provider_cleanup().await;
+
+                let checked = Rc::new(Cell::new(false));
+                let listener = manager.on_changed(Rc::new({
+                    let checked = checked.clone();
+                    let config = manager.config.clone();
+                    let id = executor.id.clone();
+                    let ownership = ownership.clone();
+                    move || {
+                        if config.list().iter().any(|entry| entry.id == id) || checked.replace(true)
+                        {
+                            return;
+                        }
+                        assert!(
+                            ownership
+                                .wait_for_provider_cleanup()
+                                .now_or_never()
+                                .is_none()
+                        );
+                    }
+                }));
+                manager.remove(executor.id, None).await.unwrap();
+                assert!(checked.get());
+                ownership.wait_for_provider_cleanup().await;
+                drop(listener);
+                controller.shutdown().await.unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test]
     async fn shutdown_waits_for_tracked_startup_work_before_disposing_local() {
         use super::unavailable_local_executor::rollback_fixture::DisposeProbe;
 

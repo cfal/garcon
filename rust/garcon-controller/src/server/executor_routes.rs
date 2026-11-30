@@ -1,6 +1,7 @@
 use std::{cell::RefCell, rc::Rc};
 
 use garcon_base::{
+    event_loop::{microtask_hop, spawn_started},
     log::{Logger, create_logger},
     subscription::Subscription,
 };
@@ -58,10 +59,11 @@ impl ExecutorChanges {
                         ids.clone(),
                         logger.clone(),
                     );
-                    tasks.spawn_local(async move {
+                    spawn_started(tasks.track_future(async move {
                         tokio::join!(
                             async {
                                 if let Err(error) = settings.forget_executor(&removed).await {
+                                    microtask_hop().await;
                                     logger.warn(&format!(
                                         "Could not prune executor preferences: {error}"
                                     ));
@@ -69,6 +71,7 @@ impl ExecutorChanges {
                             },
                             async {
                                 if let Err(error) = assignments.prune(ids).await {
+                                    microtask_hop().await;
                                     logger.warn(&format!(
                                         "Could not prune provider assignments: {error}"
                                     ));
@@ -78,13 +81,14 @@ impl ExecutorChanges {
                                 if let Err(error) =
                                     ownership.retire_removed_executor(&removed).await
                                 {
+                                    microtask_hop().await;
                                     logger.warn(&format!(
                                         "Could not retire removed-executor cleanup: {error}"
                                     ));
                                 }
                             },
                         );
-                    });
+                    }));
                 }
                 if let Some(sockets) = sockets.upgrade() {
                     match serde_json::to_vec(&ExecutorsChangedMessage::new(manager.list_wire())) {
