@@ -191,11 +191,13 @@ fn classify(error: Box<dyn Error>) -> PromptRefinementError {
 
 pub async fn refine_prompt(
     request: &Value,
+    draft_had_unpaired_surrogate: bool,
     services: &GenerationServices,
     external: Option<&AbortSignal>,
 ) -> ExecutionOperationResult<RefinePromptResponse> {
     refine_prompt_with_logger(
         request,
+        draft_had_unpaired_surrogate,
         services,
         external,
         &create_logger("prompt-refinement"),
@@ -205,6 +207,7 @@ pub async fn refine_prompt(
 
 pub async fn refine_prompt_with_logger(
     request: &Value,
+    draft_had_unpaired_surrogate: bool,
     services: &GenerationServices,
     external: Option<&AbortSignal>,
     logger: &dyn Logger,
@@ -222,14 +225,23 @@ pub async fn refine_prompt_with_logger(
         )
         .into());
     }
-    let input = normalize_refine_prompt_request(request).ok_or_else(|| {
-        PromptRefinementError::new(
-            ErrorCode::PROMPT_REFINEMENT_INVALID_REQUEST,
-            "A non-empty draft within the supported size limit is required.",
-            400,
-            false,
-        )
-    })?;
+    let input = normalize_refine_prompt_request(request)
+        .filter(|input| {
+            !draft_had_unpaired_surrogate
+                || !matches!(
+                    input.target,
+                    PromptRefinementTarget::TicketDescription
+                        | PromptRefinementTarget::TicketComment
+                )
+        })
+        .ok_or_else(|| {
+            PromptRefinementError::new(
+                ErrorCode::PROMPT_REFINEMENT_INVALID_REQUEST,
+                "A non-empty draft within the supported size limit is required.",
+                400,
+                false,
+            )
+        })?;
 
     let started = performance_now_ms();
     let signal = create_generation_request_signal(
