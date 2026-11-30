@@ -10,21 +10,19 @@ use rustls::pki_types::CertificateDer;
 use rustls::{ClientConfig, ConfigBuilder, Error, RootCertStore, WantsVerifier};
 use rustls_pki_types::pem::PemObject;
 
-use garcon_base::log::{Logger, create_logger};
-
 pub fn client_config_builder() -> Result<ConfigBuilder<ClientConfig, WantsVerifier>, Error> {
     ClientConfig::builder_with_provider(Arc::new(default_provider()))
         .with_safe_default_protocol_versions()
 }
 
-pub fn verified_client_config() -> Result<ClientConfig, Error> {
+pub fn verified_client_config(warn: impl FnOnce(&str)) -> Result<ClientConfig, Error> {
     static DEFAULT: OnceLock<Arc<RootCertStore>> = OnceLock::new();
     let builder = client_config_builder()?;
-    let roots = DEFAULT.get_or_init(|| Arc::new(default_roots())).clone();
+    let roots = DEFAULT.get_or_init(|| Arc::new(default_roots(warn))).clone();
     Ok(builder.with_root_certificates(roots).with_no_client_auth())
 }
 
-fn default_roots() -> RootCertStore {
+fn default_roots(warn: impl FnOnce(&str)) -> RootCertStore {
     let mut roots = RootCertStore::empty();
     roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
 
@@ -47,7 +45,7 @@ fn default_roots() -> RootCertStore {
     if let Some(extra) = env::var_os("NODE_EXTRA_CA_CERTS").filter(|path| !path.is_empty()) {
         let extra = PathBuf::from(extra);
         if let Err(error) = add_pem_file(&mut roots, &extra) {
-            create_logger("tls-roots").warn(&format!(
+            warn(&format!(
                 "Ignoring extra certificates from {}: {error}",
                 extra.display()
             ));
