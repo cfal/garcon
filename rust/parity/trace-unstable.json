@@ -386,12 +386,6 @@
   },
   {
     "suite": "integration-tests/tests/server/chat-boards.test.ts",
-    "chat": null,
-    "type": "chat-list-refresh-requested",
-    "reason": "The metadata-repaired refresh from server-event-wiring.ts races socket attachment because server.ts starts repairChatMetadata without awaiting it."
-  },
-  {
-    "suite": "integration-tests/tests/server/chat-boards.test.ts",
     "test": "Chat Board server integration > persists ordered boards and transitions tags with typed invalidations",
     "path": "$.http[18].body.value.sessions[0].activityStatus",
     "reason": "The original session snapshot raced: activityStatus was complete in runs 1, 4 and 6 and null in runs 2, 3 and 5 of six Bun 1.4.3 runs."

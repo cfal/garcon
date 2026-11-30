@@ -34,6 +34,17 @@ const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const ARTIFACT_ROOT = join(REPO_ROOT, 'integration-tests', 'artifacts', 'server');
 let chatIdSequence = 0;
 
+async function settleSearchStartup(garcon: GarconProcess, client: GarconTestClient): Promise<void> {
+  const status = await client.waitForSearchPhase(['disabled', 'ready'], { timeoutMs: 60_000 });
+  if (status.phase !== 'disabled') return;
+  // The disabled snapshot does not acknowledge publication. Wait out its 250 ms
+  // coalescer plus margin from the startup banner (search/controller.ts initialize;
+  // server-agents/common/src/search/transcript-search-service.ts #scheduleEmit;
+  // rust/garcon-search/src/transcript_search_service/status.rs schedule_emit).
+  const remaining = garcon.startedAt + 300 - performance.now();
+  if (remaining > 0) await Bun.sleep(remaining);
+}
+
 function directAgent(
   agentId: AgentId,
   provider: ConfiguredTestProvider,
@@ -56,6 +67,8 @@ export interface IntegrationDirectories {
 export interface IntegrationFixtureOptions {
   executionBackend?: ExecutionBackend;
   executorReadiness?: ExecutorReadiness;
+  /** Attaches before startup readiness for tests that observe startup progress. */
+  observeStartupEvents?: boolean;
   interceptExecutorConnection?: (url: URL) => Promise<string>;
   projectRoots?: 'shared' | 'separate';
   sharedConfigRoot?: boolean;
@@ -198,7 +211,8 @@ export class IntegrationFixture {
   readonly dirs: IntegrationDirectories;
   readonly executionDirs: IntegrationDirectories;
   readonly #backend: ExecutionBackendFixture;
-  readonly #executorReadiness?: ExecutorReadiness;
+  readonly #executorReadiness: ExecutorReadiness;
+  readonly #settleSearchStartup: boolean;
   readonly fakeProviders: {
     openAi: FakeOpenAiServer;
     openAiResponses: FakeOpenAiResponsesServer;
@@ -221,7 +235,8 @@ export class IntegrationFixture {
     dirs: IntegrationDirectories;
     executionDirs: IntegrationDirectories;
     backend: ExecutionBackendFixture;
-    executorReadiness?: ExecutorReadiness;
+    executorReadiness: ExecutorReadiness;
+    settleSearchStartup: boolean;
     fakeProviders: IntegrationFixture['fakeProviders'];
     garcon: GarconProcess;
     client: GarconTestClient;
@@ -237,6 +252,7 @@ export class IntegrationFixture {
     this.executionDirs = input.executionDirs;
     this.#backend = input.backend;
     this.#executorReadiness = input.executorReadiness;
+    this.#settleSearchStartup = input.settleSearchStartup;
     this.fakeProviders = input.fakeProviders;
     this.garcon = input.garcon;
     this.client = input.client;
@@ -264,6 +280,8 @@ export class IntegrationFixture {
     };
     await Promise.all(Object.values(dirs).map((directory) => mkdir(directory, { recursive: true })));
     const backendKind = options.executionBackend ?? executionBackend();
+    const executorReadiness = options.executorReadiness ?? (options.observeStartupEvents ? 'primary' : 'primary-and-bulk');
+    const waitForSearchStartup = !options.observeStartupEvents && !!process.env.GARCON_TEST_TRACE_DIR;
     const workerConfigDir = options.sharedConfigRoot ? configDir : join(root, 'worker-config');
     const executionDirs: IntegrationDirectories = backendKind === 'in-process' ? dirs : {
       ...dirs,
@@ -296,7 +314,7 @@ export class IntegrationFixture {
       const executionEnvironment = { ...serverEnvironment, ...options.executorEnvironment };
       const controllerEnvironment = backendKind === 'in-process' ? executionEnvironment : serverEnvironment;
       backend = new ExecutionBackendFixture(backendKind, executionDirs, executionEnvironment, options.interceptExecutorConnection);
-      garcon = await backend.start({
+      const started = await backend.start({
         repoRoot: REPO_ROOT,
         configDir: dirs.config,
         workspaceDir: dirs.workspace,
@@ -305,11 +323,13 @@ export class IntegrationFixture {
         homeDir: dirs.home,
         environment: controllerEnvironment,
         redactEnvironmentValues: options.redactSensitiveDiagnostics,
-      }, options.executorReadiness);
+      }, executorReadiness);
+      garcon = started;
       client = await GarconTestClient.connect(garcon.baseUrl, {
         authToken: garcon.authToken,
         executorId: backend.executorId,
         redactSensitiveDiagnostics: options.redactSensitiveDiagnostics,
+        beforeConnect: waitForSearchStartup ? (client) => settleSearchStartup(started, client) : undefined,
         traceServerTimeZone: controllerEnvironment.TZ,
       });
       await client.ping();
@@ -352,7 +372,8 @@ export class IntegrationFixture {
         dirs,
         executionDirs,
         backend,
-        executorReadiness: options.executorReadiness,
+        executorReadiness,
+        settleSearchStartup: waitForSearchStartup,
         fakeProviders,
         garcon,
         client,
@@ -614,7 +635,7 @@ export class IntegrationFixture {
   }
 
   async #startReplacementGarcon(port?: number, beforeConnect?: GarconTestClientOptions['beforeConnect']): Promise<void> {
-    this.garcon = await this.#backend.start({
+    const started = await this.#backend.start({
       repoRoot: REPO_ROOT,
       configDir: this.dirs.config,
       workspaceDir: this.dirs.workspace,
@@ -625,12 +646,16 @@ export class IntegrationFixture {
       redactEnvironmentValues: this.#redactSensitiveDiagnostics,
       port,
     }, this.#executorReadiness);
-    this.client = await GarconTestClient.connect(this.garcon.baseUrl, {
-      authToken: this.garcon.authToken,
+    this.garcon = started;
+    this.client = await GarconTestClient.connect(started.baseUrl, {
+      authToken: started.authToken,
       executorId: this.#backend.executorId,
       redactSensitiveDiagnostics: this.#redactSensitiveDiagnostics,
       traceAfterControllerRestart: true,
-      beforeConnect,
+      beforeConnect: this.#settleSearchStartup ? async (client) => {
+        await beforeConnect?.(client);
+        await settleSearchStartup(started, client);
+      } : beforeConnect,
       traceServerTimeZone: this.#serverEnvironment.TZ,
     });
     this.#clients.set('primary', this.client);
