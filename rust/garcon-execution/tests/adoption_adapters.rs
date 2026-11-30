@@ -57,6 +57,8 @@ use garcon_ledger::adoption::{
 };
 use serde_json::{Value, json};
 
+#[path = "adoption_adapters/handoff.rs"]
+mod handoff;
 #[path = "adoption_adapters/project_path.rs"]
 mod project_path;
 #[path = "adoption_adapters/registered_input.rs"]

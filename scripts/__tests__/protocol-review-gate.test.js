@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { protocolReviewProblem, protocolRevision, requiresProtocolReview, rustWireFiles, sharedWireFiles } from '../protocol-review-gate.ts';
+import { protocolReviewProblem, protocolRevision, requiresProtocolReview, reviewedAfterPublication, rustWireFiles, sharedWireFiles } from '../protocol-review-gate.ts';
 
 const originalProtocol = 'server/remote/transport/rpc-protocol.ts';
 const rustProtocol = 'rust/garcon-link/src/rpc_protocol.rs';
@@ -115,4 +115,12 @@ test('recognizes protocol, routing, framing and derived interface contracts with
   expect(requiresProtocolReview('common/local-calendar.ts')).toBe(false);
   expect(protocolRevision('export const EXECUTOR_PROTOCOL_REVISION = 44;')).toBe(44);
   expect(() => protocolRevision('const revision = 44')).toThrow();
+});
+
+
+test('a declaration recorded after publication names one full commit and gives a substantive reason', () => {
+  for (const [commit, reason] of Object.entries(reviewedAfterPublication)) {
+    expect(commit).toMatch(/^[0-9a-f]{40}$/);
+    expect(reason.length).toBeGreaterThanOrEqual(40);
+  }
 });
