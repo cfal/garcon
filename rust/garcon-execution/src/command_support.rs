@@ -2,6 +2,7 @@
 
 use std::{future::Future, rc::Rc};
 
+use futures::FutureExt;
 use garcon_base::{interactive_deadline::interactive_deadline_at, keyed_lock::KeyedLock};
 use garcon_chats::store::ChatRegistry;
 use garcon_contract::{
@@ -95,13 +96,16 @@ impl CommandSupport {
         let deadline = interactive_deadline_at((self.now)());
         let lock = self.chat_mutation_lock.clone();
         let keys: Vec<_> = chat_ids.iter().map(|id| format!("chat:{id}")).collect();
+        let mut operation = Box::pin(self.tasks.track_future(async move {
+            let keys: Vec<_> = keys.iter().map(String::as_str).collect();
+            lock.run_exclusive_many(&keys, || work(deadline)).await
+        }));
+        // Enter the FIFO lock on this turn, as KeyedPromiseLock does.
+        if let Some(result) = operation.as_mut().now_or_never() {
+            return result;
+        }
         // The operation keeps the lock through settlement after a request drops.
-        self.tasks
-            .spawn_local(async move {
-                let keys: Vec<_> = keys.iter().map(String::as_str).collect();
-                lock.run_exclusive_many(&keys, || work(deadline)).await
-            })
-            .await?
+        tokio::task::spawn_local(operation).await?
     }
 
     pub fn throw_recorded_execution_failure(

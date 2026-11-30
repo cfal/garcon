@@ -8,28 +8,28 @@ repository root. `Tests` counts the declarations in the file. A status is
 | Original file | Tests | Status | Coverage |
 | --- | ---: | --- | --- |
 | server/controller/agents/__tests__/agent-handoff-service.test.js | 35 | unreviewed |  |
-| server/controller/agents/__tests__/agent-start-selection-service.test.js | 11 | unreviewed |  |
+| server/controller/agents/__tests__/agent-start-selection-service.test.js | 11 | tests | `tests/agent_start_selection.rs` replays selection tuples and inherited canonical model rejection, with direct tests for executor/agent overrides, omitted and invalid route fields, removed providers, untouched input, and owner-bound settings and reasoning fallback. |
 | server/controller/agents/__tests__/agents-run-single-query.test.js | 6 | unreviewed |  |
 | server/controller/agents/__tests__/architecture-boundaries.test.js | 11 | unreviewed |  |
-| server/controller/agents/__tests__/catalog-service.test.js | 1 | unreviewed |  |
-| server/controller/agents/__tests__/event-bus.test.js | 9 | unreviewed |  |
+| server/controller/agents/__tests__/catalog-service.test.js | 1 | recording | `tests/cases/agent-model-catalog`, `catalogServiceTrace#0`: projected capabilities, modes, settings descriptors and defaults, model discovery, and generation metadata. |
+| server/controller/agents/__tests__/event-bus.test.js | 9 | tests | `tests/agent_registry_leaves.rs::agent_registry_leaves_recordings` replays conflict/snapshot isolation, stale terminals, and session publication without a turn despite a failed listener. The three direct tests in `tests/agent_registry_leaves.rs` pin one-shot unpersisted failure, steerable fan-out, successful terminal delivery and clearance, and failed delivery after scheduler settlement despite a failed listener. |
 | server/controller/agents/__tests__/executor-routing.test.ts | 11 | unreviewed |  |
-| server/controller/agents/__tests__/legacy-transcript-seed-bytes.test.js | 2 | unreviewed |  |
-| server/controller/agents/__tests__/model-catalog-cache.test.js | 5 | unreviewed |  |
-| server/controller/agents/__tests__/producer-bindings.test.js | 9 | unreviewed |  |
+| server/controller/agents/__tests__/legacy-transcript-seed-bytes.test.js | 2 | tests | `garcon-contract/tests/interface_cases/transcript_seed_projection.rs::renders_every_message_class_exactly_as_the_pre_projection_release_did` and `garcon-contract/tests/interface_cases/transcript_seed_projection.rs::keeps_the_tools_the_projection_renderer_learned_about_empty_here` pin the original's byte lengths and SHA-256. |
+| server/controller/agents/__tests__/model-catalog-cache.test.js | 5 | tests | `tests/cases/agent-model-catalog` pins TTL reuse, failed lookup eviction, stale rejection, and concurrent waiter identity across clear. Direct tests in `tests/agent_model_catalog.rs` pin rebuilding after clear and stale resolution before any new fetch. |
+| server/controller/agents/__tests__/producer-bindings.test.js | 9 | tests | `tests/producer_bindings.rs::producer_binding_recordings` replays subscription deduplication, isolated publication and sink failures, captured scope, concurrent close, replacement routing, steerable control-only routing, and per-waiter deadline/cancellation. `tests/producer_bindings.rs::does_not_retain_replaced_integrations_after_their_final_binding_closes` pins retired integration release. |
 | server/controller/agents/__tests__/registry-session-cache.test.js | 29 | unreviewed |  |
-| server/controller/agents/__tests__/runtime-router-compact.test.js | 5 | unreviewed |  |
-| server/controller/agents/__tests__/runtime-router-fork.test.js | 10 | unreviewed |  |
+| server/controller/agents/__tests__/runtime-router-compact.test.js | 5 | recording | `tests/cases/runtime-compaction` covers repaired native session before dispatch, cancellation during adoption, exclusive dispatch through the compaction facet without history scan or resume, and unsupported compaction with the `/handoff` alternative. `tests/adoption_adapters/turn_runner.rs::runtime_compaction_matches_bun` also pins the unsupported case's domain code and status. |
+| server/controller/agents/__tests__/runtime-router-fork.test.js | 10 | tests | `tests/adoption_adapters/runtime_fork.rs` pins Local seed/read/discard fencing and replays scope capture, absent execution progress, point identity, unmaterialized outcome, carryover fallback and typed refusals. `src/fork_chat/tests.rs::tlv5_fork_02_and_04_require_handoff_fork_consent_and_discard_on_cancellation` verifies the unmaterialized child starts with no native binding; the registered runner's fresh-start case exercises that route. |
 | server/controller/agents/__tests__/runtime-router-ownership-fence.test.js | 13 | unreviewed |  |
-| server/controller/agents/__tests__/runtime-router-permission-activity.test.ts | 5 | unreviewed |  |
-| server/controller/agents/__tests__/runtime-router-permission-retry.test.js | 2 | unreviewed |  |
-| server/controller/agents/__tests__/runtime-router-permissions.test.js | 6 | unreviewed |  |
-| server/controller/agents/__tests__/runtime-router-project-path.test.js | 2 | unreviewed |  |
-| server/controller/agents/__tests__/runtime-router-running-sessions.test.js | 3 | unreviewed |  |
+| server/controller/agents/__tests__/runtime-router-permission-activity.test.ts | 5 | tests | `tests/runtime_router_control/permissions.rs` uses the ledger and transient feed to pin working versus pending status during the claim, completion, non-dispatch restoration, retirement for all three failure variants, run-end fencing, and subscription release. |
+| server/controller/agents/__tests__/runtime-router-permission-retry.test.js | 2 | tests | `tests/runtime_router_control/permissions.rs` pins exact-capability retry only after definite non-dispatch, and retires rejected, unknown or untyped failures without success rows while retaining later cancellation facts. |
+| server/controller/agents/__tests__/runtime-router-permissions.test.js | 6 | tests | `tests/runtime_router_control/permissions.rs` pins both scoped capabilities and decisions, rejects a nonlive occurrence before dispatch, preserves the live occurrence after a delayed terminal and fences completion after Stop. `tests/cases/runtime-router-control` pins the original claim disposition on non-dispatch, rejection and unknown delivery. |
+| server/controller/agents/__tests__/runtime-router-project-path.test.js | 2 | tests | `tests/adoption_adapters/project_path.rs` pins both titles at the registry boundary: pass the resolved native reference and exact scoped preparation to commit/rollback without mutating storage; reject a stale path before provider dispatch. |
+| server/controller/agents/__tests__/runtime-router-running-sessions.test.js | 3 | tests | `tests/adoption_adapters/turn_runner.rs`: real-ledger running snapshot and terminal clearance, Stop before the captured handle returns, and typed concurrent session cap without a second provider request. |
 | server/controller/agents/__tests__/runtime-router-seed.test.js | 30 | unreviewed |  |
-| server/controller/agents/__tests__/session-loss-retry.test.ts | 2 | unreviewed |  |
+| server/controller/agents/__tests__/session-loss-retry.test.ts | 2 | tests | `src/session_loss_retry.rs::repeats_a_step_only_after_its_executor_session_was_lost_at_most_three_times` and `src/session_loss_retry.rs::does_not_repeat_other_failures_or_a_cancelled_step`. |
 | server/controller/agents/__tests__/session-settings-service.test.js | 17 | unreviewed |  |
-| server/controller/agents/__tests__/transcript-seed.test.js | 26 | unreviewed |  |
+| server/controller/agents/__tests__/transcript-seed.test.js | 26 | tests | All 26 title ports in `garcon-contract/tests/interface_cases/transcript_seed_titles.rs` pin projection, rendering limits, and session-bound seed sanitation and retargeting; the representative v3 fixture pins the original's exact SHA-256. |
 | server/controller/chat-execution/__tests__/accepted-input-handler.test.js | 28 | recording | [Title inventory](execution-unit-coverage.md#accepted-input) maps the 28 declarations to `acceptedInputHandlerTrace` in `tests/cases/execution-helpers`, including initial settlement before release. |
 | server/controller/chat-execution/__tests__/architecture-boundaries.test.js | 3 | unreviewed |  |
 | server/controller/chat-execution/__tests__/chat-execution-control-operations.test.js | 9 | unreviewed |  |
