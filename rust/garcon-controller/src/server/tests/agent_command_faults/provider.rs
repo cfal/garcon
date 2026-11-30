@@ -70,6 +70,8 @@ use serde_json::json;
 use tokio::sync::{Notify, oneshot};
 use tokio_util::sync::CancellationToken;
 
+mod original_event_wiring;
+
 pub(super) const AGENT: &str = "test";
 pub(super) const MODEL: &str = "synthetic-model";
 const INSTANCE: &str = "command-fixture";
