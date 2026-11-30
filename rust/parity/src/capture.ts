@@ -61,10 +61,11 @@ export interface CapturedExchange {
 }
 
 export interface CapturedSocket {
-  request: { path: string; auth: RequestAuth; protocols: string[] };
+  request: { path: string; auth: RequestAuth; protocols: string[]; activateChat?: string };
   opened: boolean;
   protocol: string;
   frames: Json[];
+  activation?: Pick<CapturedExchange, 'status' | 'headers' | 'body'> | { error: string };
   // How the server closed a connection it had accepted. Null for a refused
   // upgrade: the client makes up a close code and reason for one, so they are
   // not the server's behavior.
@@ -299,6 +300,8 @@ async function captureWebSocket(server: StartedServer, step: WebSocketStep, plac
     const terminal = parseTerminalStreamClientMessage(message);
     return terminal?.attachmentId ? [terminal.attachmentId] : [];
   }));
+  const activeChat = step.activateChat === undefined ? undefined : expandPlaceholders(step.activateChat, placeholders.values);
+  let activation: Promise<NonNullable<CapturedSocket['activation']>> | undefined;
   let opened = false;
   let close: CapturedSocket['close'] = null;
   const quietMs = step.quietMs ?? DEFAULT_QUIET_MS;
@@ -317,10 +320,20 @@ async function captureWebSocket(server: StartedServer, step: WebSocketStep, plac
     const deadline = setTimeout(finish, 15_000);
     socket.onopen = () => {
       opened = true;
+      if (activeChat !== undefined) {
+        const path = `/api/v1/chats/messages?chatId=${encodeURIComponent(activeChat)}&purpose=activation`;
+        activation = captureHttp(server, { method: 'GET', path, auth }, placeholders, AbortSignal.timeout(15_000)).then(
+          ({ status, headers, body }) => ({ status, headers, body }),
+          (error: unknown) => {
+            finish();
+            return { error: error instanceof Error ? error.message : String(error) };
+          },
+        );
+      }
       for (const message of messages) {
         socket.send(expandPlaceholders(JSON.stringify(message), placeholders.values));
       }
-      armQuietTimer();
+      if (activeChat === undefined) armQuietTimer();
     };
     socket.onmessage = (event) => {
       const frame = parseFrame(event.data);
@@ -330,7 +343,9 @@ async function captureWebSocket(server: StartedServer, step: WebSocketStep, plac
       const matchedTerminal = terminal?.attachmentId !== undefined && attachmentIds.has(terminal.attachmentId);
       const uncorrelatedUnportedFault = requestId === undefined && isObject(frame)
         && frame.type === 'ws-fault' && isUnportedFrame(frame);
-      if (!matched && !matchedTerminal && !uncorrelatedUnportedFault) return;
+      const driftNotice = activeChat !== undefined && isObject(frame)
+        && frame.type === 'chat-operational-notice' && frame.chatId === activeChat;
+      if (!matched && !matchedTerminal && !uncorrelatedUnportedFault && !driftNotice) return;
       frames.push(frame);
       if (step.frames !== undefined && frames.length >= step.frames) {
         finish();
@@ -347,10 +362,12 @@ async function captureWebSocket(server: StartedServer, step: WebSocketStep, plac
   if (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING) socket.close(1000);
   const refusal = opened ? { refusal: null } : await captureRefusal(url, protocols);
   return {
-    request: { path: step.path, auth, protocols: step.protocols ?? ['(default)'] },
+    request: { path: step.path, auth, protocols: step.protocols ?? ['(default)'],
+      ...(step.activateChat !== undefined ? { activateChat: step.activateChat } : {}) },
     opened,
     protocol,
     frames: step.frames !== undefined ? frames.slice(0, step.frames) : frames,
+    ...(activation !== undefined ? { activation: await activation } : {}),
     close: opened ? close : null,
     ...refusal,
   };

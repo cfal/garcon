@@ -86,6 +86,91 @@ impl Browser {
 }
 
 #[tokio::test]
+async fn broadcasts_cli_rows_and_provider_errors_without_updating_the_preview() {
+    use garcon_contract::cli_presentation::{CliBodyDisclosure, CliPresentation, CliRowFormat};
+    use garcon_ledger::service::AppendChatRowInput;
+
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::open(false).await;
+            timeout(WAIT, async {
+                let mut browser = Browser::connect(&f.controller).await;
+                browser
+                    .send(json!({"type":"ws-ping","clientRequestId":"attach","sentAt":0}))
+                    .await;
+                assert_eq!(
+                    browser.next_matching(&["ws-pong"]).await["clientRequestId"],
+                    "attach"
+                );
+                f.publish("Synthetic preview answer");
+                let first = browser.next_matching(&["chat-messages"]).await;
+                assert_eq!(
+                    first["messages"][0]["message"]["content"],
+                    "Synthetic preview answer"
+                );
+                let chat = ChatId::parse_str(CHAT).unwrap();
+                let metadata = &f.controller.chats().execution.start_commands.metadata;
+                let baseline = metadata.get_chat_metadata(&chat).unwrap();
+                assert_eq!(baseline.last_message, "Synthetic preview answer");
+
+                for (index, (style, presentation)) in [
+                    ("info", CliPresentation::Info),
+                    ("notice", CliPresentation::Notice),
+                    ("error", CliPresentation::Error),
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    f.ledger
+                        .append_chat_row(
+                            CHAT,
+                            AppendChatRowInput {
+                                view_id: &f.view,
+                                client_message_id: style,
+                                presentation: &presentation,
+                                format: CliRowFormat::Plain,
+                                disclosure: CliBodyDisclosure::Expanded,
+                                title: Some("Synthetic CLI heading"),
+                                content: "Synthetic CLI body",
+                            },
+                        )
+                        .unwrap();
+                    let frame = browser.next_matching(&["chat-messages"]).await;
+                    assert_eq!(frame["transcriptViewId"], f.view.as_str());
+                    assert_eq!(frame["messages"].as_array().unwrap().len(), 1);
+                    assert_eq!(frame["messages"][0]["ordinal"], index + 2);
+                    assert_eq!(frame["messages"][0]["message"]["type"], "cli-row");
+                    assert_eq!(
+                        frame["messages"][0]["message"]["presentation"],
+                        json!({"style":style})
+                    );
+                    assert_eq!(metadata.get_chat_metadata(&chat), Some(baseline.clone()));
+                }
+
+                let producer = f.ledger.open_producer(CHAT, AGENT).unwrap();
+                producer
+                    .sink()
+                    .publish(AgentProducerEvent::Rows {
+                        rows: vec![AgentProducedRow {
+                            message: message("error", RESULT_AT, "Synthetic provider error"),
+                            provider_meta: None,
+                        }],
+                    })
+                    .unwrap();
+                producer.close().unwrap();
+                let frame = browser.next_matching(&["chat-messages"]).await;
+                assert_eq!(frame["messages"][0]["ordinal"], 5);
+                assert_eq!(frame["messages"][0]["message"]["type"], "error");
+                assert_eq!(metadata.get_chat_metadata(&chat), Some(baseline));
+            })
+            .await
+            .unwrap();
+            f.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn reload_replies_between_view_replacement_and_activity_on_the_requesting_socket() {
     LocalSet::new()
         .run_until(async {

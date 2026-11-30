@@ -29,7 +29,7 @@ use garcon_interface::{
     },
     producer::AgentEstablishedSession,
     resources::AgentInstanceCallOptions,
-    transcript::AgentNativeSessionRef,
+    transcript::{AgentChatReference, AgentNativeSessionRef},
     versioned_settings::VersionedSettings,
 };
 use garcon_js::{clock::ManualClock, json::from_slice};
@@ -39,6 +39,7 @@ use garcon_ledger::{
         LedgerNoticeDetail, LedgerRowData, LedgerRowDraft, LedgerUserInputDetail, RunOrigin,
         RunOutcome, transcript_view_id,
     },
+    producer_lease::ProducerLease,
     reload::{
         NativeHistoryIntegration, ReloadChatEntry, TranscriptReloadIntegrations,
         TranscriptReloadOptions, TranscriptReloadRegistry, TranscriptReloadService,
@@ -53,6 +54,9 @@ use tokio::{sync::oneshot, task::LocalSet, time::timeout};
 use tokio_util::sync::CancellationToken;
 
 use super::clear::{AdoptExisting, Execution, snapshot, store};
+
+#[path = "reload_cases.rs"]
+mod reload_cases;
 
 const CHAT: &str = "1795856400000000";
 const SOURCE: &str = "11111111-1111-4111-8111-111111111111";
@@ -160,6 +164,7 @@ fn initial_rows() -> Vec<LedgerRowDraft> {
 struct Registry {
     pending: RefCell<Option<PendingPreambleBoundary>>,
     flushes: Cell<usize>,
+    clears: Cell<usize>,
     next_flush: RefCell<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>,
 }
 
@@ -188,6 +193,7 @@ impl TranscriptReloadRegistry<()> for Registry {
         &self,
         id: &str,
     ) -> LedgerResult<Option<ReloadChatEntry<()>>> {
+        self.clears.set(self.clears.get() + 1);
         self.pending.take();
         Ok(self.get_chat(id))
     }
@@ -218,7 +224,11 @@ enum NativeFixture {
 struct History {
     mode: Cell<NativeFixture>,
     loads: Cell<usize>,
+    requests: RefCell<Vec<AgentChatReference>>,
+    chunks: Cell<Option<NativeChunks>>,
 }
+
+type NativeChunks = Vec<LedgerResult<Vec<AgentImportedTranscriptRow>>>;
 
 impl AgentHistoryImport for History {
     fn load(
@@ -227,6 +237,10 @@ impl AgentHistoryImport for History {
         _: Option<AgentInstanceCallOptions>,
     ) -> AgentHistoryStream<'_> {
         self.loads.set(self.loads.get() + 1);
+        self.requests.borrow_mut().push(request.chat.clone());
+        if let Some(chunks) = self.chunks.take() {
+            return Box::pin(stream::iter(chunks));
+        }
         assert_eq!(request.chat.agent_session_id.as_deref(), Some(SESSION));
         assert_eq!(request.chat.native_session, session().native_session);
         assert_eq!(
@@ -290,6 +304,7 @@ struct Fixture {
     history: Rc<History>,
     execution: Rc<Execution>,
     reopened: Rc<Cell<usize>>,
+    reopened_lease: Rc<RefCell<Option<Rc<ProducerLease>>>>,
     mutation_lock: Rc<KeyedLock>,
 }
 
@@ -303,14 +318,21 @@ impl Fixture {
 }
 
 fn fixture(path: &Path, replacement: &str) -> Fixture {
-    let store = store(path, replacement);
+    fixture_with_rows(store(path, replacement), &initial_rows(), 3)
+}
+
+fn fixture_with_rows(
+    store: Rc<TranscriptLedgerStore>,
+    rows: &[LedgerRowDraft],
+    content_start_ordinal: u64,
+) -> Fixture {
     store
         .initialize_current_view(
             CHAT,
             InitializeViewInput {
                 view_id: Some(transcript_view_id(SOURCE).unwrap()),
-                content_start_ordinal: 3,
-                rows: &initial_rows(),
+                content_start_ordinal,
+                rows,
             },
         )
         .unwrap();
@@ -321,12 +343,14 @@ fn fixture(path: &Path, replacement: &str) -> Fixture {
     let registry = Rc::new(Registry {
         pending: RefCell::new(Some(boundary())),
         flushes: Cell::new(0),
+        clears: Cell::new(0),
         next_flush: RefCell::default(),
     });
     let history = Rc::new(History::default());
     let execution = Rc::new(Execution::default());
     let mutation_lock = Rc::new(KeyedLock::new());
     let reopened = Rc::new(Cell::new(0));
+    let reopened_lease = Rc::new(RefCell::new(None));
     let count = reopened.clone();
     let reload = Rc::new(TranscriptReloadService::new(
         TranscriptReloadServiceOptions {
@@ -337,9 +361,10 @@ fn fixture(path: &Path, replacement: &str) -> Fixture {
             execution: execution.clone(),
             reopen_producer: Rc::new({
                 let ledger = ledger.clone();
+                let reopened_lease = reopened_lease.clone();
                 move |id| {
                     count.set(count.get() + 1);
-                    let _ = ledger.open_producer(id, "shell")?;
+                    reopened_lease.replace(Some(ledger.open_producer(id, "shell")?));
                     Ok(())
                 }
             }),
@@ -359,6 +384,7 @@ fn fixture(path: &Path, replacement: &str) -> Fixture {
         history,
         execution,
         reopened,
+        reopened_lease,
         mutation_lock,
     }
 }

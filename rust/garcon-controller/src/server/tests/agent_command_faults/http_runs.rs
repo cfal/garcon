@@ -232,8 +232,90 @@ async fn post_agent_handoff_returns_the_durable_chat_without_a_turn_receipt() {
             let chat = disk.get_chat(CHAT).unwrap();
             assert_eq!(chat.agent_id, "codex");
             assert_ne!(chat.agent_ownership_epoch, "synthetic-epoch");
+            assert_eq!(f.store.high_watermark(CHAT).unwrap().view_id, f.view);
             assert_eq!(target.start_count.get(), 0);
             f.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn tlv5_handoff_03_restart_retains_the_source_after_a_predecision_checkpoint_failure() {
+    LocalSet::new()
+        .run_until(async {
+            let target = Rc::new(Provider::default());
+            let f =
+                Fixture::open_fixture(true, Rc::new(Provider::default()), Some((&target, "codex")))
+                    .await;
+            f.store.checkpoint_for_handoff(CHAT).unwrap();
+            let reader = rusqlite::Connection::open(&f.db).unwrap();
+            reader.execute_batch("BEGIN").unwrap();
+            let count = || {
+                reader
+                    .query_row("SELECT count(*) FROM transcript_rows", [], |row| {
+                        row.get::<_, i64>(0)
+                    })
+                    .unwrap()
+            };
+            assert_eq!(count(), 1);
+            f.publish("Synthetic source output after the reader opened");
+            assert_eq!(count(), 1);
+            let registry = f.controller.chats().registry();
+            let entry = registry.get_chat(CHAT).unwrap();
+            let durable_source =
+                garcon_chats::store::ChatRegistry::open(registry.path().parent().unwrap())
+                    .await
+                    .unwrap()
+                    .get_chat(CHAT)
+                    .unwrap();
+            let rows = f.store.current_rows(CHAT).unwrap();
+            assert_eq!(rows.len(), 2);
+            let journal_path = f
+                ._root
+                .path()
+                .join("workspace/agent-ownership-journal.json");
+            let journal = || match std::fs::read(&journal_path) {
+                Ok(bytes) => Some(bytes),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                Err(error) => panic!("Could not read ownership journal: {error}"),
+            };
+            let journal_before = journal();
+            let (status, _, reply) = f.http("POST", "agent-handoff", json!({
+                "chatId":CHAT, "clientRequestId":"blocked-checkpoint", "handoff":handoff_target(),
+            })).await;
+            assert_eq!(status, 500, "{reply}");
+            assert_eq!(registry.get_chat(CHAT), Some(entry));
+            assert_eq!(f.store.current_rows(CHAT).unwrap(), rows);
+            assert_eq!(journal(), journal_before);
+            reader.execute_batch("ROLLBACK").unwrap();
+            drop(reader);
+
+            let Fixture {
+                controller,
+                _root: root,
+                ..
+            } = f;
+            controller.shutdown().await.unwrap();
+            let mut config = config(root.path());
+            config.auth_disabled = true;
+            let project = root.path().to_str().unwrap().to_owned();
+            config.project_base_path = project.clone();
+            let provider = Rc::new(Provider::default());
+            let local = Local::new(project, &provider).with_agent(&target, "codex");
+            let restarted = Controller::start(config, Rc::new(local)).await.unwrap();
+            let chats = restarted.chats();
+            assert_eq!(chats.registry().get_chat(CHAT), Some(durable_source));
+            assert_eq!(
+                chats
+                    .execution
+                    .start_commands
+                    .transcript_store
+                    .current_rows(CHAT)
+                    .unwrap(),
+                rows
+            );
+            assert_eq!(journal(), journal_before);
+            restarted.shutdown().await.unwrap();
         })
         .await;
 }
