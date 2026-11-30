@@ -139,6 +139,7 @@ export class GarconProcess {
   readonly #stdoutPump: Promise<void>;
   readonly #stderrPump: Promise<void>;
   #baseUrl = '';
+  #startedAt = 0;
   #authToken: string | null = null;
   #controllerPid = 0;
   #credentials: { username: string; password: string } | null = null;
@@ -148,7 +149,7 @@ export class GarconProcess {
 
   private constructor(
     child: GarconChild,
-    ready: Deferred<string>,
+    ready: Deferred<{ baseUrl: string; startedAt: number }>,
     redactedEnvironment: Record<string, string>,
   ) {
     this.#child = child;
@@ -159,7 +160,7 @@ export class GarconProcess {
       if (match) {
         const clientUrl = new URL(match[1]);
         clientUrl.hostname = '127.0.0.1';
-        ready.resolve(clientUrl.href.replace(/\/$/, ''));
+        ready.resolve({ baseUrl: clientUrl.href.replace(/\/$/, ''), startedAt: performance.now() });
       }
     };
     const captureLine = (line: string) => {
@@ -177,7 +178,7 @@ export class GarconProcess {
   }
 
   static async start(options: GarconProcessOptions): Promise<GarconProcess> {
-    const ready = new Deferred<string>();
+    const ready = new Deferred<{ baseUrl: string; startedAt: number }>();
     const launch = controllerLaunch(options.repoRoot);
     const environment = isolatedEnvironment(options.homeDir, {
       ...launch.environment,
@@ -216,11 +217,13 @@ export class GarconProcess {
 
     try {
       await recordSuiteLaunch('controller', launch.controller);
-      instance.#baseUrl = await withTimeout(
+      const started = await withTimeout(
         ready.promise,
         options.startupTimeoutMs ?? 20_000,
         () => `Timed out waiting for Garcon startup.\n${instance.describeLogs()}`,
       );
+      instance.#baseUrl = started.baseUrl;
+      instance.#startedAt = started.startedAt;
       if (credentials) instance.#authToken = await fixtureAuthToken(instance.#baseUrl, credentials);
       instance.#credentials = credentials;
       // Behind the front door the spawned process is not the controller, so
@@ -237,6 +240,10 @@ export class GarconProcess {
 
   get baseUrl(): string {
     return this.#baseUrl;
+  }
+
+  get startedAt(): number {
+    return this.#startedAt;
   }
 
   get authToken(): string | null {

@@ -119,7 +119,7 @@ request in the recording. The exception applies only to the native listener.
 These entries pin `control.queue.entries[0].content` on the listed
 `chat-execution-control-updated` broadcasts and `messages[0].message.content`
 on the retained audit row's `chat-messages` broadcast. Both controllers
-still refuse the queued or scheduled Shell command without running it;
+still refuse the ill-formed Shell command without running it;
 event order and other fields are compared.
 
 | Case | Difference | Who can observe it | Why | Acceptance |
@@ -136,6 +136,12 @@ event order and other fields are compared.
 | [Shell queued schedule, control frame 0](known-differences.json#L43) <!-- ebdf53abe10505c2 --> | Rust emits U+FFFD instead of the lone code unit in the queue entry. | WebSocket clients observing the queue. | Lone surrogate replaced at the JSON boundary. | Standing approval, [RULES: Errors](../RULES.md#errors). |
 | [Shell queued schedule, audit frame 5](known-differences.json#L44) <!-- 4c4cf939d24a572c --> | Rust emits U+FFFD instead of the lone code unit in the retained user message. | WebSocket clients observing the failed turn. | Lone surrogate replaced at the JSON boundary. | Standing approval, [RULES: Errors](../RULES.md#errors). |
 | [Shell new-chat schedule, audit frame 0](known-differences.json#L45) <!-- 0c2590f4fcd7d2b7 --> | Rust emits U+FFFD instead of the lone code unit in the retained user message. | WebSocket clients observing the failed turn. | Lone surrogate replaced at the JSON boundary. | Standing approval, [RULES: Errors](../RULES.md#errors). |
+| [Shell refused start, in-process](known-differences.json#L59) <!-- a3ba4236110c2a4d --> | Rust emits U+FFFD instead of the lone code unit in the retained user message. | WebSocket clients observing the refused turn. | Lone surrogate replaced at the JSON boundary. | Standing approval, [RULES: Errors](../RULES.md#errors). |
+| [Shell refused resume, in-process](known-differences.json#L60) <!-- 892ae80bddc3efbe --> | Rust emits U+FFFD instead of the lone code unit in the retained user message. | WebSocket clients observing the refused turn. | Lone surrogate replaced at the JSON boundary. | Standing approval, [RULES: Errors](../RULES.md#errors). |
+| [Shell refused start, remote-controller-dials](known-differences.json#L61) <!-- c484085494b0677a --> | Rust emits U+FFFD instead of the lone code unit in the retained user message. | WebSocket clients observing the refused turn. | Lone surrogate replaced at the JSON boundary. | Standing approval, [RULES: Errors](../RULES.md#errors). |
+| [Shell refused resume, remote-controller-dials](known-differences.json#L62) <!-- b7e88a487e904ccd --> | Rust emits U+FFFD instead of the lone code unit in the retained user message. | WebSocket clients observing the refused turn. | Lone surrogate replaced at the JSON boundary. | Standing approval, [RULES: Errors](../RULES.md#errors). |
+| [Shell refused start, remote-executor-dials](known-differences.json#L63) <!-- d1826a6071d0919a --> | Rust emits U+FFFD instead of the lone code unit in the retained user message. | WebSocket clients observing the refused turn. | Lone surrogate replaced at the JSON boundary. | Standing approval, [RULES: Errors](../RULES.md#errors). |
+| [Shell refused resume, remote-executor-dials](known-differences.json#L64) <!-- 16745c9dfc574f58 --> | Rust emits U+FFFD instead of the lone code unit in the retained user message. | WebSocket clients observing the refused turn. | Lone surrogate replaced at the JSON boundary. | Standing approval, [RULES: Errors](../RULES.md#errors). |
 
 ## Recorded unit exceptions
 

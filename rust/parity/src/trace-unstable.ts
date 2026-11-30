@@ -9,26 +9,12 @@ export type TraceExclusion = { suite: string; reason: string } & (
 
 export const traceGroup = (chat: string | null, type: string): string => JSON.stringify([chat, type]);
 
-// The server publishes its first search status on a startup timer, so a socket receives that
-// frame only by attaching before the timer fires. No implementation can promise it to a test
-// socket: the projection leaves the frame out on every side, and these tests pin the publication.
-// The original-side check covers the wiring's broadcast of a status, not the startup timer.
-export const STARTUP_SEARCH_STATUS = {
-  group: traceGroup(null, 'transcript-search-status'),
-  reason: 'startup timer versus socket attach',
-  pinnedBy: [
-    'rust/garcon-controller/src/server/tests/search_status.rs: broadcasts_initial_disabled_transcript_search_status_to_browser_sockets',
-    'server/controller/__tests__/server-event-wiring.test.js: [TLV5-SEARCH.09-WS-03] broadcasts workspace transcript search status',
-  ],
-} as const;
-
+// Repair completes with one refetch request, not a durable state transition.
+// See server/controller/server-event-wiring.ts:778 and
+// rust/garcon-http/src/server_event_wiring.rs:287.
 export const RESTART_METADATA_REFRESH = {
   group: traceGroup(null, 'chat-list-refresh-requested'),
-  reason: 'startup metadata repair versus replacement socket attach',
-  pinnedBy: [
-    'rust/garcon-controller/src/server/tests/agent_command_faults/http_runs.rs: handoff_details_expose_ledger_metadata_only_after_startup_repair',
-    'rust/garcon-controller/src/server/tests/agent_command_faults/transcript_publication.rs: invalidates_the_browser_list_once_after_paced_startup_metadata_repair_completes',
-  ],
+  reason: 'startup one-shot refresh a later socket may not observe',
 } as const;
 
 export function isUnstableOriginal(entry: TraceExclusion): entry is TraceExclusion & { test: string; path: '$.broadcasts' } {
