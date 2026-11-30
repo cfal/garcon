@@ -1,6 +1,76 @@
 [
   {
     "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/executor-delete-cleanup.test.ts",
+    "test": "offline native deletion retries after restart (remote-executor-dials)",
+    "path": "$.broadcasts",
+    "reason": "Two original recordings received executors-changed on replacement socket 3, but the independent original comparison did not."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/cross-executor-handoff.test.ts",
+    "test": "same-agent handoff starts fresh on the destination and can leave a deleted source (remote-executor-dials)",
+    "path": "$.broadcasts",
+    "reason": "The original emits the same second idle chat-activity-updated after the test's usual capture boundary when socket 1 is held open for 1.8 seconds."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/executor-cli.test.ts",
+    "test": "CLI gateway preserves targeting, executor authority and a retained shell across restart (remote-controller-dials)",
+    "path": "$.broadcasts",
+    "reason": "The original recordings varied in the shell output timestamp and in the number of executors-changed broadcasts on replacement socket 3."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/executor-cli.test.ts",
+    "test": "a missing worker runtime file keeps execution and terminals available without falling back to Local CLI",
+    "path": "$.broadcasts",
+    "reason": "The original terminal bytes differed on whether the shell echoed the command while stty -echo was taking effect, after exact fixture aliases."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/executor-cli.test.ts",
+    "test": "shared-root roles select by start time while children and retry prefixes retain their origin: named=false",
+    "path": "$.broadcasts",
+    "reason": "Unaliased request and store IDs in the original terminal output differ across the two recordings."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/executor-cli.test.ts",
+    "test": "shared-root roles select by start time while children and retry prefixes retain their origin: named=true",
+    "path": "$.broadcasts",
+    "reason": "Unaliased request and store IDs in the original terminal output differ across the two recordings."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/executor-delete-cleanup.test.ts",
+    "test": "offline native deletion retries on reconnect (remote-executor-dials)",
+    "path": "$.broadcasts",
+    "reason": "The two original recordings produced one versus two settings-changed broadcasts on socket 1."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/cross-executor-handoff.test.ts",
+    "test": "same-agent handoff starts fresh on the destination and can leave a deleted source (remote-controller-dials)",
+    "path": "$.broadcasts",
+    "reason": "The original recordings produced 17 versus 16 chat-activity-updated broadcasts on socket 1."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/executor-cli.test.ts",
+    "test": "CLI gateway preserves targeting, executor authority and a retained shell across restart (remote-executor-dials)",
+    "path": "$.broadcasts",
+    "reason": "The original recordings produced two versus three executors-changed broadcasts on replacement socket 3."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/executor-delete-cleanup.test.ts",
+    "test": "offline native deletion retries after restart (remote-controller-dials)",
+    "path": "$.broadcasts",
+    "reason": "Original recordings disagreed on settings-changed counts on socket 1 and whether replacement socket 3 received executors-changed."
+  },
+  {
+    "lane": "worker-dials",
     "suite": "integration-tests/tests/server/executor-scripted-steer-reconnect.test.ts",
     "test": "a steer queued before the turn can take it reaches that turn across a link outage (remote-executor-dials)",
     "path": "$.broadcasts",
