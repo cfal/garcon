@@ -4,13 +4,16 @@ use futures::future::LocalBoxFuture;
 use garcon_base::{
     domain_error::{DomainError, as_domain_error},
     executor_disconnect::{as_agent_call_error, as_agent_integration_error},
+    interactive_deadline::{
+        INTERACTIVE_EXECUTOR_WAIT_MS, SENT_READ_GRACE_MS, interactive_deadline,
+    },
 };
 use garcon_chats::carryover::{
     context::CreateCarriedContextInput,
     outcome::{CarryOverNotice, CarryOverOutcome},
 };
 use garcon_contract::{
-    agent_execution::AgentEndpointSelection,
+    agent_execution::{AgentAttachment, AgentAttachmentKind, AgentEndpointSelection},
     api_providers::ApiProtocol,
     chat_modes::{PermissionMode, ThinkingMode},
     chat_types::{AssistantMessage, ChatMessage, UserMessage},
@@ -20,16 +23,19 @@ use garcon_contract::{
         PreambleScope, PreambleTagFilter, PreambleTagMatchMode,
     },
     transcript_seed::CarriedContext,
+    user_message_presentation::{UserMessagePresentation, parse_user_message_presentation},
 };
 use garcon_execution::{
     command_ledger::{CommandLedger, CommandLedgerOptions},
     file_mentions_port::ResolveFileMentions,
+    listener_dispatch::ListenerWork,
     runtime_router::{
         LaunchContext, RegisteredTurnRunner, RegisteredTurnRunnerOptions, RuntimeTranscriptLedger,
         SingleQueryOptions, SingleQueryService,
     },
     session_types::{
-        CompactSessionOptions, ContextPreparationPhase, RunAgentTurnOptions, StartSessionOptions,
+        AgentSteerOptions, CompactSessionOptions, ContextPreparationPhase, RunAgentTurnOptions,
+        StartSessionOptions,
     },
     types::{AgentTurnRunnerPort, ExecutionOperationResult},
 };
@@ -46,14 +52,15 @@ use garcon_interface::{
     resources::create_agent_resource_ref,
     services::{
         AgentCompaction, AgentEndpoints, AgentLiteralExecution, AgentSingleQuery,
-        AgentSingleQueryRequest,
+        AgentSingleQueryRequest, AgentSteerRequest, AgentSteerResult, AgentSteerTarget,
+        AgentSteerTargetKind, AgentSteerTargetRequest, AgentSteering,
     },
 };
 use garcon_js::OptionalNullable;
 use garcon_ledger::{
     contracts::{
-        LedgerNoticeDetail, LedgerRowData, LedgerUserInputDetail, RunOrigin, RunOutcome,
-        TranscriptView, TranscriptViewId, transcript_view_id,
+        InputComposition, LedgerNoticeDetail, LedgerRowData, LedgerUserInputDetail, RunOrigin,
+        RunOutcome, TranscriptView, TranscriptViewId, transcript_view_id,
     },
     service::{AppendInput, TranscriptLedgerService, TranscriptNoticeInput},
     sqlite_operations::LedgerResult,
@@ -84,6 +91,8 @@ struct Peer {
 const OTHER_EXECUTOR: &str = "22222222-2222-4222-8222-222222222222";
 const LOCAL_CHAT: &str = "1783725900000201";
 const OTHER_CHAT: &str = "1783725900000202";
+const SEED_DEADLINE: &str = "seed-deadline-direct";
+const SEED_SUMMARY: &str = "Objective\n\n  Preserve this indentation.";
 
 type NotificationListener = dyn Fn(AgentProducerNotification) -> ExecutorResult<()>;
 
@@ -115,6 +124,18 @@ impl Peer {
         let listener = self.listener.borrow().clone().unwrap();
         let binding = self.binding.borrow().clone().unwrap();
         listener(AgentProducerNotification { binding, event }).unwrap();
+    }
+
+    fn options(&self, stage: &str, options: Option<&ExecutorCallOptions>) {
+        if self.scenario == SEED_DEADLINE {
+            let options = options.unwrap();
+            self.effects.borrow_mut().push(json!([
+                stage,
+                options.dispatch_deadline,
+                options.timeout_ms,
+                options.signal.is_some(),
+            ]));
+        }
     }
 
     fn launch(
@@ -173,12 +194,35 @@ impl AgentExecutionV5 for Peer {
                 .borrow_mut()
                 .push(json!(["seed", request.carried_context]));
         }
+        if self.scenario.starts_with("seed-literal-input") {
+            self.effects.borrow_mut().push(json!([
+                "literal-submission",
+                request.context.submission,
+                request.attachments,
+            ]));
+        }
+        self.options("start-options", options.as_ref());
         let binding = request.context.producer_binding.clone();
+        let first_literal =
+            self.scenario == "seed-literal-direct" && request.context.run_id == "synthetic-turn";
         let result = self.launch("start", request.context, &request.prompt, None, options);
-        if matches!(
-            self.scenario.as_str(),
-            "launch-interrupted" | "routing-lost"
-        ) {
+        if self.scenario == "seed-notice-retry"
+            && self
+                .effects
+                .borrow()
+                .iter()
+                .filter(|event| event[0] == "start")
+                .count()
+                == 1
+        {
+            return Err("provider start failed".into());
+        }
+        if first_literal
+            || matches!(
+                self.scenario.as_str(),
+                "launch-interrupted" | "routing-lost"
+            )
+        {
             self.launch_entered.notify_one();
             self.release_launch.notified().await;
         }
@@ -274,9 +318,16 @@ impl AgentEndpoints for Peer {
     async fn validate(
         &self,
         selection: AgentEndpointSelection,
-        _: Option<ExecutorCallOptions>,
+        options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<()> {
-        assert_eq!(selection.endpoint_id, "acme_openai");
+        assert!(matches!(
+            selection.endpoint_id.as_str(),
+            "acme_openai" | "sibling_openai"
+        ));
+        self.options("validate-options", options.as_ref());
+        if self.scenario == SEED_DEADLINE {
+            tokio::time::advance(std::time::Duration::from_secs(5)).await;
+        }
         self.effects
             .borrow_mut()
             .push(json!(["validate", selection.api_provider_id]));
@@ -298,6 +349,45 @@ impl AgentSingleQuery for Peer {
 }
 
 #[async_trait(?Send)]
+impl AgentSteering for Peer {
+    async fn capture_target(
+        &self,
+        request: AgentSteerTargetRequest,
+        options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<Option<AgentSteerTarget>> {
+        assert_eq!(request.expected_run_id, "synthetic-turn");
+        assert_eq!(request.agent_session_id, "native-session");
+        assert_eq!(
+            self.binding.borrow().as_ref(),
+            Some(&request.producer_binding)
+        );
+        self.effects
+            .borrow_mut()
+            .push(json!(["capture-steer", options.unwrap().dispatch_deadline]));
+        Ok(Some(create_agent_resource_ref(
+            self.scope(),
+            AgentSteerTargetKind::SteerTarget,
+            || "steer-target".into(),
+        )))
+    }
+
+    async fn steer(
+        &self,
+        request: AgentSteerRequest,
+        options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<AgentSteerResult> {
+        assert_eq!(request.agent_session_id, "native-session");
+        assert_eq!(request.target.unwrap().id, "steer-target");
+        let options = options.unwrap();
+        assert!(options.timeout_ms.is_none());
+        self.effects
+            .borrow_mut()
+            .push(json!(["steer", request.input, options.dispatch_deadline]));
+        Ok(AgentSteerResult::Accepted)
+    }
+}
+
+#[async_trait(?Send)]
 impl AgentProducers for Peer {
     fn scope(&self) -> ExecutorResult<AgentResourceScope> {
         Ok(self.scope())
@@ -305,8 +395,9 @@ impl AgentProducers for Peer {
     async fn bind(
         &self,
         request: AgentProducerBindRequest,
-        _: Option<ExecutorCallOptions>,
+        options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<()> {
+        self.options("bind-options", options.as_ref());
         self.effects
             .borrow_mut()
             .push(json!(["bind", request.chat_id]));
@@ -456,6 +547,18 @@ fn assistant_rows(content: &str) -> AgentProducerEvent {
     }
 }
 
+fn finish_test_turn(peer: &Peer, run_id: &str) {
+    peer.emit(AgentProducerNotificationEvent::Provider(
+        AgentProducerEvent::RunEnded {
+            run_id: run_id.into(),
+            outcome: AgentRunOutcome::Finished {
+                final_response: None,
+            },
+            working_directory: None,
+        },
+    ));
+}
+
 impl TranscriptViewAdoption for Setup {
     fn ensure<'a>(
         &'a self,
@@ -497,8 +600,9 @@ impl ResolveFileMentions for Setup {
         prompt: &str,
         path: &str,
         executor: Option<&str>,
-        _: ExecutorCallOptions,
+        options: ExecutorCallOptions,
     ) -> ExecutionOperationResult<String> {
+        self.peer.options("file-options", Some(&options));
         self.peer
             .effects
             .borrow_mut()
@@ -519,10 +623,10 @@ impl LaunchContext for Setup {
         input: CreateCarriedContextInput<'_>,
         excluded_ordinals: &[u64],
     ) -> ExecutionOperationResult<CarryOverOutcome> {
-        if self.peer.scenario == "seed-private-start" {
-            assert_eq!(excluded_ordinals, [2]);
-        } else {
-            assert!(excluded_ordinals.is_empty());
+        match self.peer.scenario.as_str() {
+            "seed-private-start" => assert_eq!(excluded_ordinals, [2]),
+            "seed-all-prompt-rows" => assert_eq!(excluded_ordinals, [1, 2]),
+            _ => assert!(excluded_ordinals.is_empty()),
         }
         self.peer.effects.borrow_mut().push(json!([
             "carryover",
@@ -546,7 +650,20 @@ impl LaunchContext for Setup {
                 )
                 .into());
             }
-            "seed-notice-failure" | "seed-final-admission" | "seed-notice" | "seed-stale-view" => {
+            "seed-compacted-summary" => {
+                return Ok(CarryOverOutcome::Compacted {
+                    context: CarriedContext {
+                        prefix: "compacted seed".into(),
+                        summary_truncated: None,
+                    },
+                    summary: SEED_SUMMARY.into(),
+                });
+            }
+            "seed-notice-failure"
+            | "seed-final-admission"
+            | "seed-notice"
+            | "seed-stale-view"
+            | "seed-notice-retry" => {
                 if self.peer.scenario == "seed-final-admission" {
                     self.admission_signal.cancel();
                 }
@@ -611,6 +728,67 @@ impl LaunchContext for Setup {
     }
 }
 
+fn append_seed_input(
+    ledger: &TranscriptLedgerService,
+    id: &str,
+    content: &str,
+    attachments: Vec<AgentAttachment>,
+    presentation: Option<UserMessagePresentation>,
+) -> Rc<InputComposition> {
+    let at = "2026-01-01T00:00:00.000Z";
+    ledger
+        .append_input_and_compose(
+            CHAT,
+            AppendInput {
+                view_id: &transcript_view_id("view-1").unwrap(),
+                detail: &LedgerUserInputDetail {
+                    client_message_id: Some(id.into()),
+                    message: UserMessage {
+                        timestamp: at.into(),
+                        content: content.into(),
+                        images: None,
+                        metadata: None,
+                        presentation,
+                    },
+                    attachments,
+                    steer: false,
+                    preamble_boundary: None,
+                    preamble_prefix_receipt: None,
+                },
+                excluded_ordinals: None,
+                preamble_boundary: None,
+                preambles: &[],
+            },
+        )
+        .unwrap()
+}
+
+fn seed_profile_store(root: &std::path::Path, sibling: bool) {
+    let mut profiles: Value = garcon_js::json::from_slice(include_bytes!(
+        "../../../garcon-stores/tests/fixtures/api-provider-endpoint-resolver.json"
+    ))
+    .unwrap();
+    let mut assigned = vec!["acme"];
+    if sibling {
+        let mut provider = profiles["apiProviders"][0].clone();
+        provider["id"] = json!("acme_sibling");
+        let mut endpoint = provider["endpoints"][0].clone();
+        endpoint["id"] = json!("sibling_openai");
+        provider["endpoints"] = json!([endpoint]);
+        profiles["apiProviders"]
+            .as_array_mut()
+            .unwrap()
+            .push(provider);
+        assigned.push("acme_sibling");
+    }
+    std::fs::write(root.join("api-providers.json"), profiles.to_string()).unwrap();
+    std::fs::write(
+        root.join("api-provider-assignments.json"),
+        json!({"version": 1, "revision": 0, "assignments": {(REMOTE): assigned}}).to_string(),
+    )
+    .unwrap();
+}
+
 async fn trace(scenario: &str) -> Value {
     let root = tempfile::tempdir().unwrap();
     let chats = ChatRegistry::open(root.path()).await.unwrap();
@@ -629,9 +807,18 @@ async fn trace(scenario: &str) -> Value {
     let compact = scenario.starts_with("compact");
     let routed = scenario.starts_with("routing-");
     let revoke_on_bind = scenario.contains("-revoke-on-bind");
+    let coherent = scenario == "seed-coherent-endpoint";
+    let crosses_boundary = scenario == "seed-local-cloud-rejected";
+    let literal_input = scenario.starts_with("seed-literal-input");
+    let composed = literal_input || scenario == "seed-all-prompt-rows";
+    let external_model =
+        revoke_on_bind || coherent || crosses_boundary || scenario == SEED_DEADLINE;
     let omitted_resume_options = scenario == "resume-options-omitted";
     if scenario.starts_with("resume")
-        || matches!(scenario, "seed-private-resume" | "handoff-pending")
+        || matches!(
+            scenario,
+            "seed-private-resume" | "handoff-pending" | "seed-steering"
+        )
         || scenario.starts_with("launch-lost-")
         || omitted_resume_options
         || (compact && scenario != "compact-repair")
@@ -643,23 +830,23 @@ async fn trace(scenario: &str) -> Value {
         entry.entry.permission_mode = PermissionMode::AcceptEdits;
         entry.entry.thinking_mode = ThinkingMode::Medium;
     }
-    if revoke_on_bind {
-        entry.entry.model = "acme-code".into();
+    if external_model {
+        let (model, endpoint, protocol) = if coherent {
+            (
+                "acme-claude",
+                "acme_anthropic",
+                ApiProtocol::AnthropicMessages,
+            )
+        } else if crosses_boundary {
+            ("llama3", "acme_openai_blank", ApiProtocol::OpenAiCompatible)
+        } else {
+            ("acme-code", "acme_openai", ApiProtocol::OpenAiCompatible)
+        };
+        entry.entry.model = model.into();
         entry.entry.api_provider_id = Some("acme".into());
-        entry.entry.model_endpoint_id = Some("acme_openai".into());
-        entry.entry.model_protocol = Some(ApiProtocol::OpenAiCompatible);
-        std::fs::write(
-            root.path().join("api-providers.json"),
-            include_bytes!(
-                "../../../garcon-stores/tests/fixtures/api-provider-endpoint-resolver.json"
-            ),
-        )
-        .unwrap();
-        std::fs::write(
-            root.path().join("api-provider-assignments.json"),
-            json!({"version": 1, "revision": 0, "assignments": {(REMOTE): ["acme"]}}).to_string(),
-        )
-        .unwrap();
+        entry.entry.model_endpoint_id = Some(endpoint.into());
+        entry.entry.model_protocol = Some(protocol);
+        seed_profile_store(root.path(), coherent);
     } else {
         ApiProviderAssignmentStore::initialize_fresh_workspace(root.path())
             .await
@@ -731,6 +918,38 @@ async fn trace(scenario: &str) -> Value {
         }
     }
     let private_preamble = scenario.starts_with("seed-private-");
+    if composed {
+        assert!(append_seed_input(&ledger, "earlier", "Earlier prompt", vec![], None).inserted);
+        let attachments = if scenario == "seed-literal-input-image" {
+            vec![AgentAttachment {
+                kind: AgentAttachmentKind::Image,
+                data: "c3ludGhldGlj".into(),
+                name: Some("example.png".into()),
+                mime_type: "image/png".into(),
+            }]
+        } else {
+            vec![]
+        };
+        let presentation = literal_input.then(|| {
+            parse_user_message_presentation(Some(&json!({
+                "origin":"cli","style":"notice","disclosure":"collapsed",
+            })))
+            .unwrap()
+            .unwrap()
+        });
+        let composition = append_seed_input(
+            &ledger,
+            "composed-latest",
+            if literal_input {
+                "  /bin/cat @notes.txt\n  "
+            } else {
+                "Fresh prompt"
+            },
+            attachments,
+            presentation,
+        );
+        assert_eq!(composition.prompt.len(), 2);
+    }
     if private_preamble {
         let stamp = "2026-01-01T00:00:00.000Z";
         ledger
@@ -794,13 +1013,16 @@ async fn trace(scenario: &str) -> Value {
         let integration = Rc::get_mut(&mut integration).unwrap();
         integration.producers = peer.clone();
         integration.execution = peer.clone();
+        if scenario == "seed-steering" {
+            integration.steering = Some(peer.clone());
+        }
         if routed {
             integration.single_query = Some(peer.clone());
         }
         if compact && scenario != "compact-unsupported" {
             integration.compaction = Some(peer.clone());
         }
-        if revoke_on_bind {
+        if external_model {
             integration.endpoints = Some(peer.clone());
             integration.descriptor.supported_endpoint_protocols =
                 vec![ApiProtocol::OpenAiCompatible];
@@ -817,7 +1039,7 @@ async fn trace(scenario: &str) -> Value {
                 .supported_thinking_modes
                 .push(ThinkingMode::Medium);
         }
-        if scenario == "literal" {
+        if literal_input || matches!(scenario, "literal" | "seed-literal-direct") {
             integration.literal_execution = Some(AgentLiteralExecution {
                 selection_label: "Mode".into(),
                 input_format_by_model: Opaque::from_value(json!({})),
@@ -860,18 +1082,26 @@ async fn trace(scenario: &str) -> Value {
         }),
         logger: logger.clone(),
     }));
-    let _commits =
-        (scenario == "resume-late-after-loss" || scenario.ends_with("-binding-unknown") || routed)
-            .then(|| {
-                let commands = Rc::new(
-                    CommandLedger::new(
-                        CommandLedgerOptions::default(),
-                        Rc::new(garcon_js::SystemClock),
-                    )
-                    .unwrap(),
-                );
-                registry.bind_transcript_commits(&ledger, commands)
-            });
+    let _commits = (scenario == "resume-late-after-loss"
+        || scenario.ends_with("-binding-unknown")
+        || routed
+        || matches!(
+            scenario,
+            "seed-literal-direct"
+                | "seed-notice-retry"
+                | "seed-producer-replacement"
+                | "seed-steerable"
+        ))
+    .then(|| {
+        let commands = Rc::new(
+            CommandLedger::new(
+                CommandLedgerOptions::default(),
+                Rc::new(garcon_js::SystemClock),
+            )
+            .unwrap(),
+        );
+        registry.bind_transcript_commits(&ledger, commands)
+    });
     let access = ApiProviderAccess::new(
         ApiProviderStore::open(path, Rc::new(garcon_js::SystemClock))
             .await
@@ -882,7 +1112,7 @@ async fn trace(scenario: &str) -> Value {
     let endpoints = Rc::new(ApiProviderEndpointResolver::new(
         access,
         Rc::new(move |_, _| {
-            if revoke_on_bind {
+            if external_model {
                 vec![ApiProtocol::OpenAiCompatible]
             } else {
                 vec![]
@@ -932,9 +1162,32 @@ async fn trace(scenario: &str) -> Value {
             "synthetic prompt",
             RunAgentTurnOptions {
                 client_request_id: Some("synthetic-request".into()),
-                client_message_id: private_preamble.then(|| "seed-input".into()),
+                client_message_id: if composed {
+                    Some("composed-latest".into())
+                } else {
+                    private_preamble.then(|| "seed-input".into())
+                },
                 turn_id: Some("synthetic-turn".into()),
-                model: (!omitted_resume_options && !revoke_on_bind).then(|| "override".into()),
+                model: if coherent || crosses_boundary {
+                    Some("acme-code".into())
+                } else {
+                    (!omitted_resume_options
+                        && !external_model
+                        && scenario != "seed-literal-direct")
+                        .then(|| "override".into())
+                },
+                api_provider_id: if coherent {
+                    OptionalNullable::some("acme_sibling".into())
+                } else {
+                    OptionalNullable::ABSENT
+                },
+                model_endpoint_id: if coherent {
+                    OptionalNullable::some("sibling_openai".into())
+                } else if crosses_boundary {
+                    OptionalNullable::some("acme_openai".into())
+                } else {
+                    OptionalNullable::ABSENT
+                },
                 execution_admission: (scenario.starts_with("seed-")
                     || scenario.ends_with("-binding-unknown"))
                 .then(|| admission.clone() as Rc<dyn AgentExecutionAdmission>),
@@ -957,6 +1210,7 @@ async fn trace(scenario: &str) -> Value {
                 .unwrap();
         }
     }
+    let deadline = (scenario == SEED_DEADLINE).then(interactive_deadline);
     let result = if compact {
         runner
             .compact_session(
@@ -976,39 +1230,48 @@ async fn trace(scenario: &str) -> Value {
             "seed-progress" | "seed-stop-during-adoption" | "seed-stopped-before-adoption"
         )
     {
-        runner
-            .start_session(
-                CHAT,
-                "synthetic prompt",
-                StartSessionOptions {
-                    on_context_preparation: Some(Rc::new({
-                        let effects = effects.clone();
-                        move |phase| {
-                            let phase = match phase {
-                                ContextPreparationPhase::CompactingContext => "compacting-context",
-                                ContextPreparationPhase::StartingAgent => "starting-agent",
-                            };
-                            effects.borrow_mut().push(json!([phase]));
-                            Ok(())
-                        }
-                    })),
-                    images: None,
-                    model: None,
-                    permission_mode: None,
-                    thinking_mode: None,
-                    agent_settings: None,
-                    project_path: None,
-                    client_request_id: Some("synthetic-request".into()),
-                    client_message_id: None,
-                    turn_id: Some("synthetic-turn".into()),
-                    command_type: None,
-                    execution_admission: Some(admission.clone()),
-                    api_provider_id: OptionalNullable::ABSENT,
-                    model_endpoint_id: OptionalNullable::ABSENT,
-                    dispatch_deadline: None,
-                },
-            )
-            .await
+        let starting = runner.start_session(
+            CHAT,
+            "synthetic prompt",
+            StartSessionOptions {
+                on_context_preparation: Some(Rc::new({
+                    let effects = effects.clone();
+                    move |phase| {
+                        let phase = match phase {
+                            ContextPreparationPhase::CompactingContext => "compacting-context",
+                            ContextPreparationPhase::StartingAgent => "starting-agent",
+                        };
+                        effects.borrow_mut().push(json!([phase]));
+                        Ok(())
+                    }
+                })),
+                images: None,
+                model: (scenario == "seed-literal-direct").then(|| "shell-mode".into()),
+                permission_mode: None,
+                thinking_mode: None,
+                agent_settings: None,
+                project_path: None,
+                client_request_id: Some("synthetic-request".into()),
+                client_message_id: None,
+                turn_id: Some("synthetic-turn".into()),
+                command_type: None,
+                execution_admission: (scenario != SEED_DEADLINE)
+                    .then(|| admission.clone() as Rc<dyn AgentExecutionAdmission>),
+                api_provider_id: OptionalNullable::ABSENT,
+                model_endpoint_id: OptionalNullable::ABSENT,
+                dispatch_deadline: deadline,
+            },
+        );
+        if scenario == "seed-literal-direct" {
+            let (result, ()) = tokio::join!(starting, async {
+                peer.launch_entered.notified().await;
+                assert_eq!(chats.get_chat(CHAT).unwrap().model, "saved");
+                peer.release_launch.notify_one();
+            });
+            result
+        } else {
+            starting.await
+        }
     } else if scenario == "routing-lost" {
         let (result, ()) = tokio::join!(launch(), async {
             peer.launch_entered.notified().await;
@@ -1112,6 +1375,182 @@ async fn trace(scenario: &str) -> Value {
         assert_eq!(error.status, 409);
         assert!(!assignments.allows(REMOTE, "acme").unwrap());
         assert!(!registry.is_chat_running(CHAT));
+    }
+    if scenario == SEED_DEADLINE {
+        assert!(result.is_ok(), "{result:?}");
+        let options: Vec<_> = effects
+            .borrow()
+            .iter()
+            .filter(|row| row[0].as_str().unwrap().ends_with("-options"))
+            .cloned()
+            .collect();
+        assert_eq!(
+            options,
+            [
+                json!([
+                    "validate-options",
+                    deadline,
+                    INTERACTIVE_EXECUTOR_WAIT_MS + SENT_READ_GRACE_MS,
+                    false
+                ]),
+                json!([
+                    "file-options",
+                    deadline,
+                    INTERACTIVE_EXECUTOR_WAIT_MS - 5_000.0 + SENT_READ_GRACE_MS,
+                    false
+                ]),
+                json!(["bind-options", deadline, null, false]),
+                json!(["start-options", deadline, null, false]),
+            ]
+        );
+    }
+    if coherent {
+        assert!(result.is_ok(), "{result:?}");
+        let entry = chats.get_chat(CHAT).unwrap();
+        assert_eq!(entry.model, "acme-code");
+        assert_eq!(entry.api_provider_id.as_deref(), Some("acme_sibling"));
+        assert_eq!(entry.model_endpoint_id.as_deref(), Some("sibling_openai"));
+        assert_eq!(entry.model_protocol, Some(ApiProtocol::OpenAiCompatible));
+    }
+    if crosses_boundary {
+        assert!(
+            !effects
+                .borrow()
+                .iter()
+                .any(|row| matches!(row[0].as_str(), Some("bind" | "start")))
+        );
+        assert_eq!(chats.get_chat(CHAT).unwrap().model, "llama3");
+    }
+    if scenario == "seed-compacted-summary" {
+        let rows = store.current_rows(CHAT).unwrap();
+        assert!(
+            matches!(&rows[..], [row] if matches!(&row.data, LedgerRowData::Notice {
+            message, detail: LedgerNoticeDetail::Other(detail)
+        } if message == SEED_SUMMARY && detail.as_value() == &json!({"type":"handoff-summary","title":"Handoff summary"})))
+        );
+    }
+    if scenario == "seed-notice-retry" {
+        assert_eq!(
+            result.as_ref().unwrap_err().to_string(),
+            "provider start failed"
+        );
+        ledger.capture_after_commit_dispatch(CHAT, || ()).await;
+        runner
+            .run_agent_turn(
+                CHAT,
+                "retry",
+                RunAgentTurnOptions {
+                    turn_id: Some("retry-turn".into()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+    }
+    if matches!(
+        scenario,
+        "seed-literal-direct" | "seed-producer-replacement"
+    ) {
+        let retired = peer.binding.borrow().clone().unwrap();
+        let before = chats.get_chat(CHAT).unwrap();
+        finish_test_turn(&peer, "synthetic-turn");
+        ledger.capture_after_commit_dispatch(CHAT, || ()).await;
+        if scenario == "seed-producer-replacement" {
+            registry.reopen_transcript_producer(CHAT).unwrap();
+        }
+        runner
+            .run_agent_turn(
+                CHAT,
+                "second input",
+                RunAgentTurnOptions {
+                    turn_id: Some("second-turn".into()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        if scenario == "seed-literal-direct" {
+            assert_eq!(before.model, "saved");
+            assert_eq!(chats.get_chat(CHAT).unwrap().model, "saved");
+        } else {
+            assert_ne!(peer.binding.borrow().as_ref(), Some(&retired));
+            let listener = peer.listener.borrow().clone().unwrap();
+            let before = store.current_rows(CHAT).unwrap();
+            listener(AgentProducerNotification {
+                binding: retired,
+                event: AgentProducerNotificationEvent::Provider(assistant_rows(
+                    "stale binding output",
+                )),
+            })
+            .unwrap();
+            assert_eq!(store.current_rows(CHAT).unwrap(), before);
+        }
+    }
+    if scenario == "seed-steering" {
+        let active = registry.events().get_active_turn(CHAT).unwrap();
+        let deadline = Some(interactive_deadline());
+        let target = runner.capture_steer_target(CHAT, deadline).await.unwrap();
+        let prepared = Cell::new(0);
+        let reply = runner
+            .steer_input(
+                CHAT,
+                "guidance",
+                &AgentSteerOptions {
+                    question_reply: None,
+                    client_request_id: "steer-request".into(),
+                    client_message_id: "steer-message".into(),
+                    transcript_view_id: "view-1".into(),
+                },
+                target.as_ref(),
+                Box::new(|| {
+                    Box::pin(async {
+                        prepared.set(prepared.get() + 1);
+                        Ok(())
+                    })
+                }),
+                deadline,
+            )
+            .await
+            .unwrap();
+        assert_eq!(reply, AgentSteerResult::Accepted);
+        assert_eq!(prepared.get(), 1);
+        let events = effects.borrow();
+        assert_eq!(
+            events[events.len() - 2..],
+            [
+                json!(["capture-steer", deadline]),
+                json!(["steer", "guidance", deadline])
+            ]
+        );
+        let after = registry.events().get_active_turn(CHAT).unwrap();
+        assert_eq!(after.turn_id, active.turn_id);
+        assert_eq!(after.client_request_id, active.client_request_id);
+        assert_eq!(
+            ledger.active_run_id(CHAT).as_deref(),
+            Some("synthetic-turn")
+        );
+    }
+    if scenario == "seed-steerable" {
+        let reported = Rc::new(RefCell::new(Vec::new()));
+        let _off = registry.events().on_run_steerable(Rc::new({
+            let reported = reported.clone();
+            move |chat| {
+                reported.borrow_mut().push(chat.to_owned());
+                ListenerWork::Synchronous(Ok(()))
+            }
+        }));
+        let announce = |run: &str| {
+            peer.emit(AgentProducerNotificationEvent::Control(
+                AgentProducerControlEvent::Steerable { run_id: run.into() },
+            ))
+        };
+        announce("run-elsewhere");
+        announce("synthetic-turn");
+        finish_test_turn(&peer, "synthetic-turn");
+        announce("synthetic-turn");
+        ledger.capture_after_commit_dispatch(CHAT, || ()).await;
+        tokio::task::yield_now().await;
+        assert_eq!(*reported.borrow(), [CHAT]);
     }
     if scenario == "routing-normal" {
         let peers = other_peers.as_ref().unwrap();
@@ -1543,6 +1982,150 @@ fn operations(result: &Value) -> Vec<&str> {
         .iter()
         .map(|effect| effect[0].as_str().unwrap())
         .collect()
+}
+
+#[tokio::test]
+async fn keeps_a_lazy_literal_startup_override_turn_local_while_later_input_uses_the_saved_mode() {
+    let result = LocalSet::new()
+        .run_until(tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            trace("seed-literal-direct"),
+        ))
+        .await
+        .unwrap();
+    assert!(result["error"].is_null(), "{result}");
+    let modes = result["effects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| row[0] == "start")
+        .map(|row| row[2].as_str().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(modes, ["shell-mode", "saved"]);
+    assert!(
+        !operations(&result)
+            .iter()
+            .any(|op| matches!(*op, "files" | "carryover"))
+    );
+}
+
+#[tokio::test]
+async fn preserves_literal_input_and_admitted_attachments_without_conversational_preparation() {
+    LocalSet::new().run_until(async {
+        for scenario in ["seed-literal-input-empty", "seed-literal-input-image"] {
+            let result = trace(scenario).await;
+            assert!(result["error"].is_null(), "{result}");
+            assert!(!operations(&result).iter().any(|op| matches!(*op, "files" | "carryover")));
+            let effects = result["effects"].as_array().unwrap();
+            assert_eq!(effects.iter().find(|row| row[0] == "seed").unwrap()[1], Value::Null);
+            let start = effects.iter().find(|row| row[0] == "start").unwrap();
+            assert_eq!(start[3], "  /bin/cat @notes.txt\n  ");
+            let submission = effects.iter().find(|row| row[0] == "literal-submission").unwrap();
+            assert_eq!(submission[1], json!({
+                "clientMessageId":"composed-latest", "timestamp":"2026-01-01T00:00:00.000Z",
+                "presentation":{"origin":"cli","style":"notice","disclosure":"collapsed"},
+            }));
+            let attachments = if scenario.ends_with("-image") {
+                json!([{"kind":"image","data":"c3ludGhldGlj","name":"example.png","mimeType":"image/png"}])
+            } else { json!([]) };
+            assert_eq!(submission[2], attachments);
+        }
+    }).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn bounds_a_start_by_its_dispatch_deadline() {
+    let result = LocalSet::new().run_until(trace(SEED_DEADLINE)).await;
+    assert!(result["error"].is_null(), "{result}");
+}
+
+#[tokio::test]
+async fn excludes_every_composed_prompt_row_from_fresh_session_carried_context() {
+    let result = LocalSet::new()
+        .run_until(trace("seed-all-prompt-rows"))
+        .await;
+    assert!(result["error"].is_null(), "{result}");
+    let effects = result["effects"].as_array().unwrap();
+    let planned = effects.iter().find(|row| row[0] == "carryover").unwrap();
+    assert_eq!(planned[2], "resolved: Earlier prompt\n\nFresh prompt");
+}
+
+#[tokio::test]
+async fn appends_the_accepted_handoff_summary_immediately_before_provider_start() {
+    let result = LocalSet::new()
+        .run_until(trace("seed-compacted-summary"))
+        .await;
+    assert!(result["error"].is_null(), "{result}");
+    let effects = result["effects"].as_array().unwrap();
+    let notice = effects.iter().find(|row| row[0] == "notice").unwrap();
+    assert_eq!(
+        *notice,
+        json!(["notice", "Handoff summary", SEED_SUMMARY, 1])
+    );
+    let seed = effects.iter().find(|row| row[0] == "seed").unwrap();
+    assert_eq!(seed[1], json!({"prefix":"compacted seed"}));
+    let operations = operations(&result);
+    assert!(
+        operations.iter().position(|op| *op == "notice").unwrap()
+            < operations.iter().position(|op| *op == "start").unwrap()
+    );
+}
+
+#[tokio::test]
+async fn does_not_repeat_an_unchanged_carryover_notice_after_provider_start_fails() {
+    let result = LocalSet::new().run_until(trace("seed-notice-retry")).await;
+    assert_eq!(result["active"], "retry-turn", "{result}");
+    let operations = operations(&result);
+    assert_eq!(operations.iter().filter(|op| **op == "start").count(), 2);
+    assert_eq!(result["rows"], json!(["notice", "run-ended"]));
+}
+
+#[tokio::test]
+async fn persists_one_coherent_endpoint_selection_after_a_lazy_start() {
+    let result = LocalSet::new()
+        .run_until(trace("seed-coherent-endpoint"))
+        .await;
+    assert!(result["error"].is_null(), "{result}");
+    assert_eq!(result["model"], "acme-code");
+    assert!(operations(&result).contains(&"start"));
+}
+
+#[tokio::test]
+async fn rejects_a_local_to_cloud_override_before_provider_dispatch() {
+    let result = LocalSet::new()
+        .run_until(trace("seed-local-cloud-rejected"))
+        .await;
+    assert!(
+        result["error"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Cannot switch from local to cloud model mid-session"),
+        "{result}"
+    );
+    assert!(result["active"].is_null());
+}
+
+#[tokio::test]
+async fn routes_steering_through_its_facet_without_replacing_the_active_run() {
+    let result = LocalSet::new().run_until(trace("seed-steering")).await;
+    assert!(result["error"].is_null(), "{result}");
+    assert_eq!(result["active"], "synthetic-turn");
+}
+
+#[tokio::test]
+async fn reports_only_the_active_run_as_steerable() {
+    let result = LocalSet::new().run_until(trace("seed-steerable")).await;
+    assert!(result["error"].is_null(), "{result}");
+    assert!(result["active"].is_null());
+}
+
+#[tokio::test]
+async fn replaces_the_producer_capability_before_the_next_run() {
+    let result = LocalSet::new()
+        .run_until(trace("seed-producer-replacement"))
+        .await;
+    assert!(result["error"].is_null(), "{result}");
+    assert_eq!(result["active"], "second-turn");
 }
 
 #[tokio::test]
