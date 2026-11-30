@@ -387,6 +387,8 @@ async fn bind_controller(
     )?);
     open_workspace(lease.workspace_dir()).await?;
     let clock: Rc<dyn garcon_js::Clock> = Rc::new(SystemClock);
+    #[cfg(test)]
+    let clock = resources.clock.take().unwrap_or(clock);
     let store = AuthAccountStore::open(&config.config_dir, clock.clone()).await?;
     let auth = Rc::new(AuthService::new(
         store,

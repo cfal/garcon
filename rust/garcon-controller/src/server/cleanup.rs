@@ -37,6 +37,8 @@ pub(super) struct ControllerResources {
     pub tickets: Option<Rc<TicketRuntime>>,
     #[cfg(test)]
     pub closed: Rc<std::cell::RefCell<Vec<&'static str>>>,
+    #[cfg(test)]
+    pub clock: Option<Rc<dyn garcon_js::Clock>>,
 }
 
 impl ControllerResources {

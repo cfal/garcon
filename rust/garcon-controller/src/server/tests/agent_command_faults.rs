@@ -7,6 +7,7 @@ mod http_settings;
 mod http_start;
 mod http_steer;
 mod provider;
+mod scheduled_start;
 mod transcript_publication;
 
 use std::{
