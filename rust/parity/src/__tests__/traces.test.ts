@@ -438,6 +438,16 @@ test('the opt-in client writes one named trace with HTTP, replies and attributed
       ],
       broadcasts: { '["{{chatId2}}","changed"]': [{ type: 'changed', chatId: '{{chatId2}}' }] },
     });
+    expect(traces.get(suite)?.['normalizes only the random suffix of scripted model markers']).toMatchObject({
+      broadcasts: { '[null,"scripted-markers"]': [{
+        markers: [
+          'SCRIPTED_OPENCODE_COMPACTION_PROMPT_{{marker}}',
+          'SCRIPTED_OPENCODE_COMPACTION_SUMMARY_{{marker}}',
+          'SCRIPTED_CLAUDE_ANSWER_{{marker}}',
+          `SCRIPTED_OPENCODE_COMPACTION_PROMPT_${'d'.repeat(31)}`,
+        ],
+      }] },
+    });
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
