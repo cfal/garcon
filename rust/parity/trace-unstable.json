@@ -676,5 +676,47 @@
     "test": "real PTYs preserve identity and jobs through browser/controller replacement (in-process)",
     "path": "$.broadcasts",
     "reason": "2 orders in three original samples (runs 1/2 vs 3). Run 1 vs 3, socket 1 index 11: terminal-output ({{terminalId1}},3) vs terminal-attached ({{terminalId1}},running,attached) (changed span [11,14) vs [11,13); 16/15 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/search-result-navigation.test.ts",
+    "test": "search addresses load old rows across restart and reject replacement views",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 139: chat-messages for chat 1 (114,114) vs transcript-search-status (rebuilding) (changed span [139,139) vs [139,140); 140/141 total). Run 1 vs 3, socket 1 index 131: chat-messages for chat 1 (106,106) vs transcript-search-status (rebuilding) (changed span [131,131) vs [131,132); 140/141 total); socket 2 index 14: transcript-search-status (ready) vs chat-session-deleted for chat 1 (changed span [14,17) vs [14,15); 18/16 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/search-result-navigation.test.ts",
+    "test": "search keeps new response addresses visible after indexing is already enabled",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 142: transcript-search-status (rebuilding) vs transcript-search-status (degraded) (changed span [142,148) vs [142,149); 276/277 total). Run 1 vs 3, socket 1 index 138: chat-messages for chat 1 (113,113) vs transcript-search-status (rebuilding) (changed span [138,196) vs [138,198); 276/278 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/search-result-navigation.test.ts",
+    "test": "search addresses load old rows across restart and reject replacement views",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 67: chat-messages for chat 1 (42,42) vs transcript-search-status (ready) (changed span [67,141) vs [67,143); 141/143 total); socket 2 index 14: chat-session-deleted for chat 1 vs transcript-search-status (ready) (changed span [14,15) vs [14,17); 16/18 total). Run 1 vs 3, socket 1 index 133: transcript-search-status (rebuilding) vs chat-messages for chat 1 (108,108) (changed span [133,138) vs [133,138); 141/141 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/search-result-navigation.test.ts",
+    "test": "search keeps new response addresses visible after indexing is already enabled",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 112: transcript-search-status (ready) vs chat-messages for chat 1 (87,87) (changed span [112,167) vs [112,168); 276/277 total). Run 1 vs 3, socket 1 index 112: transcript-search-status (ready) vs chat-messages for chat 1 (87,87) (changed span [112,166) vs [112,167); 276/277 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/search-result-navigation.test.ts",
+    "test": "search addresses load old rows across restart and reject replacement views",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 127: chat-messages for chat 1 (102,102) vs transcript-search-status (rebuilding) (changed span [127,127) vs [127,128); 140/141 total). Run 1 vs 3, socket 1 index 140: (end) vs transcript-search-status (ready) (changed span [140,140) vs [140,141); 140/141 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/search-result-navigation.test.ts",
+    "test": "search keeps new response addresses visible after indexing is already enabled",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 129: transcript-search-status (rebuilding) vs chat-messages for chat 1 (104,104) (changed span [129,149) vs [129,146); 276/273 total). Run 1 vs 3, socket 1 index 129: transcript-search-status (rebuilding) vs chat-messages for chat 1 (104,104) (changed span [129,149) vs [129,145); 276/272 total)."
   }
 ]
