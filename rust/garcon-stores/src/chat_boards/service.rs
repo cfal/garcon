@@ -4,6 +4,7 @@ use std::{collections::HashSet, future::Future, rc::Rc};
 
 use garcon_base::{
     chat_board_error::ChatBoardDomainError,
+    event_loop::spawn_started,
     log::{Logger, ScopedLogger, create_logger},
 };
 use garcon_contract::{
@@ -148,7 +149,7 @@ impl ChatBoardService {
         Fut: Future<Output = Result<ChatBoardMutationCommit<T>>> + 'static,
     {
         let service = self.clone();
-        self.tasks.spawn_local(async move {
+        spawn_started(self.tasks.track_future(async move {
             match work(service.store.clone()).await {
                 Ok(commit) => {
                     service.emit_invalidation(commit.catalog.revision, reason);
@@ -162,7 +163,7 @@ impl ChatBoardService {
                 }
                 Err(error) => Err(error),
             }
-        }).await?
+        })).await?
     }
 
     fn emit_invalidation(&self, revision: u64, reason: ChatBoardInvalidationReason) {
