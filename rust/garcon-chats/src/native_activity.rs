@@ -571,6 +571,51 @@ mod tests {
         assert!(fixture.service.0.pending.borrow().is_empty());
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn tlv5_test_07_repeated_native_probe_deadlines_release_their_attempts() {
+        let mut f = fixture().await;
+        let tasks = LocalSet::new();
+        let half = PROBE_TIMEOUT / 2;
+        tasks
+            .run_until(async {
+                let current = || Rc::downgrade(f.service.0.pending.borrow().get(CHAT).unwrap());
+                for _ in 0..16 {
+                    f.service.request_activation_check(CHAT);
+                    let mut prior = f.probes.recv().await.unwrap();
+                    let retired = current();
+
+                    tokio::time::advance(half).await;
+                    f.binding.borrow_mut().provider_ordinal += 1;
+                    f.service.request_activation_check(CHAT);
+                    assert!(prior.cancellation.is_cancelled());
+                    let mut successor = f.probes.recv().await.unwrap();
+                    let expired = current();
+                    let due = Instant::now() + PROBE_TIMEOUT;
+                    prior.answer.closed().await;
+                    assert!(retired.upgrade().is_none());
+
+                    tokio::time::advance(half).await;
+                    assert!(!successor.cancellation.is_cancelled());
+                    assert_eq!(f.service.0.pending.borrow().len(), 1);
+
+                    tokio::time::advance(half).await;
+                    tokio::time::timeout(
+                        Duration::from_secs(1),
+                        successor.cancellation.cancelled(),
+                    )
+                    .await
+                    .expect("the current probe must retire at its own deadline");
+                    successor.answer.closed().await;
+                    assert_eq!(Instant::now(), due);
+                    assert!(expired.upgrade().is_none());
+                    assert!(f.service.0.pending.borrow().is_empty());
+                }
+            })
+            .await;
+        tasks.await;
+        assert!(f.notices.borrow().is_empty());
+    }
+
     #[test]
     fn native_session_values_ignore_object_key_order_but_distinguish_negative_zero() {
         let value = garcon_js::json::parse(r#"{"id":"fixture","args":[-0,2]}"#).unwrap();
