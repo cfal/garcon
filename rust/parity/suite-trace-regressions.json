@@ -28,7 +28,8 @@
         "test": "delegated startup progress > retains the accepted child and returns its failed turn when compaction exhausts retries",
         "path": "$.broadcasts[\"[\\\"{{chatId2}}\\\",\\\"chat-messages\\\"]\"][\"1\"][4].messages[0].message.content",
         "expected": "\"Agent startup failed. The chat and task have been retained.\"",
-        "actual": "\"Agent startup failed. The chat and task have been retained. Agent-switch compaction failed after two attempts (Agent... (first difference at offset 59: \" have been retained. Agent-switch compaction failed after tw\"; length 315, expected 59)"
+        "actual": "\"Agent startup failed. The chat and task have been retained. Agent-switch compaction failed after two attempts (Agent... (first difference at offset 59: \" have been retained. Agent-switch compaction failed after tw\"; length 315, expected 59)",
+        "intermittent": true
       },
       {
         "suite": "integration-tests/tests/server/delegated-start-progress.test.ts",
@@ -42,7 +43,15 @@
         "test": "delegated snapshot turns and results > reports user-stop for the exact delegated child turn",
         "path": "$.receiveOrder[\"1\"][32]",
         "expected": "3 items",
-        "actual": "4 items: [\"{{chatId2}}\",\"chat-messages\",3,3]"
+        "actual": "4 items: [\"{{chatId2}}\",\"chat-messages\",3,3]",
+        "intermittent": true
+      },
+      {
+        "suite": "integration-tests/tests/server/codex-scripted-ledger.test.ts",
+        "test": "[TLV5-L10.02-CODEX-SCRIPTED-01] reloads only the bound Codex thread without duplicating the frozen prefix",
+        "path": "$.broadcastOrder[\"1\"][\"{{chatId1}}\"]",
+        "expected": "18 items",
+        "actual": "17 items: [{\"type\":\"chat-processing-updated\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-processing-update..."
       }
     ],
     "controller-dials": [
@@ -63,9 +72,9 @@
       {
         "suite": "integration-tests/tests/server/inter-agent-messaging.test.ts",
         "test": "inter-agent messaging > keeps Stop usable while a message waits for a target turn that cannot be steered",
-        "path": "$.receiveOrder[\"1\"][27]",
-        "expected": "2 items",
-        "actual": "4 items: [\"{{chatId2}}\",\"chat-messages\",3,3]"
+        "path": "$.receiveOrder[\"1\"][44]",
+        "expected": "4 items",
+        "actual": "3 items: [\"{{chatId1}}\",\"chat-processing-updated\",null]"
       },
       {
         "suite": "integration-tests/tests/server/inter-agent-messaging.test.ts",
@@ -77,16 +86,25 @@
       {
         "suite": "integration-tests/tests/server/garcon-child-results.test.ts",
         "test": "delegated snapshot turns and results > reports chat-deleted for the exact delegated child turn",
-        "path": "$.receiveOrder[\"1\"][17]",
+        "path": "$.receiveOrder[\"1\"][36]",
         "expected": "2 items",
-        "actual": "4 items: [\"{{chatId1}}\",\"chat-messages\",3,3]"
+        "actual": "4 items: [\"{{chatId2}}\",\"chat-messages\",5,5]",
+        "intermittent": true
       },
       {
         "suite": "integration-tests/tests/server/garcon-child-results.test.ts",
         "test": "delegated snapshot turns and results > restart preserves the child but loses its pending callback without replaying either turn",
-        "path": "$.receiveOrder[\"1\"][17]",
+        "path": "$.receiveOrder[\"1\"][37]",
         "expected": "2 items",
-        "actual": "4 items: [\"{{chatId1}}\",\"chat-messages\",3,3]"
+        "actual": "4 items: [\"{{chatId2}}\",\"chat-messages\",5,5]"
+      },
+      {
+        "suite": "integration-tests/tests/server/codex-scripted-ledger.test.ts",
+        "test": "[TLV5-L10.02-CODEX-SCRIPTED-01] reloads only the bound Codex thread without duplicating the frozen prefix",
+        "path": "$.broadcastOrder[\"1\"][\"{{chatId1}}\"]",
+        "expected": "18 items",
+        "actual": "17 items: [{\"type\":\"chat-processing-updated\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-processing-update...",
+        "intermittent": true
       }
     ],
     "worker-dials": [
@@ -107,9 +125,9 @@
       {
         "suite": "integration-tests/tests/server/inter-agent-messaging.test.ts",
         "test": "inter-agent messaging > keeps Stop usable while a message waits for a target turn that cannot be steered",
-        "path": "$.receiveOrder[\"1\"][27]",
-        "expected": "2 items",
-        "actual": "4 items: [\"{{chatId2}}\",\"chat-messages\",3,3]"
+        "path": "$.receiveOrder[\"1\"][44]",
+        "expected": "4 items",
+        "actual": "3 items: [\"{{chatId1}}\",\"chat-processing-updated\",null]"
       },
       {
         "suite": "integration-tests/tests/server/inter-agent-messaging.test.ts",
@@ -121,16 +139,33 @@
       {
         "suite": "integration-tests/tests/server/delegated-start-progress.test.ts",
         "test": "delegated startup progress > preserves committed preparation rows across a crash without replaying startup",
-        "path": "$.broadcasts[\"[null,\\\"executors-changed\\\"]\"]",
-        "expected": "(absent)",
-        "actual": "{\"2\":[{\"executors\":[{\"id\":\"local\",\"label\":\"Local\",\"kind\":\"local\",\"enabled\":true,\"direction\":null,\"allowControllerCli\"..."
+        "path": "$.receiveOrder[\"1\"][17]",
+        "expected": "2 items",
+        "actual": "4 items: [\"{{chatId1}}\",\"chat-messages\",3,3]",
+        "intermittent": true
       },
       {
         "suite": "integration-tests/tests/server/garcon-child-results.test.ts",
         "test": "delegated snapshot turns and results > restart preserves the child but loses its pending callback without replaying either turn",
-        "path": "$.broadcasts[\"[null,\\\"executors-changed\\\"]\"]",
-        "expected": "(absent)",
-        "actual": "{\"2\":[{\"executors\":[{\"id\":\"local\",\"label\":\"Local\",\"kind\":\"local\",\"enabled\":true,\"direction\":null,\"allowControllerCli\"..."
+        "path": "$.receiveOrder[\"1\"][37]",
+        "expected": "2 items",
+        "actual": "4 items: [\"{{chatId2}}\",\"chat-messages\",5,5]"
+      },
+      {
+        "suite": "integration-tests/tests/server/transcript-write-fence-isolation.test.ts",
+        "test": "transcript write-fence isolation > releases execution after a provider-row write fails during a turn",
+        "path": "$.broadcasts[\"[null,\\\"settings-changed\\\"]\"][\"1\"]",
+        "expected": "3 items",
+        "actual": "2 items: [{\"type\":\"settings-changed\",\"settings\":{\"version\":1,\"features\":{\"transcriptSearch\":{\"enabled\":false},\"agentCommands\":...",
+        "intermittent": true
+      },
+      {
+        "suite": "integration-tests/tests/server/transcript-write-fence-isolation.test.ts",
+        "test": "transcript write-fence isolation > releases execution after a run-ended write fails during a turn",
+        "path": "$.broadcasts[\"[null,\\\"settings-changed\\\"]\"][\"1\"]",
+        "expected": "3 items",
+        "actual": "2 items: [{\"type\":\"settings-changed\",\"settings\":{\"version\":1,\"features\":{\"transcriptSearch\":{\"enabled\":false},\"agentCommands\":...",
+        "intermittent": true
       }
     ]
   }

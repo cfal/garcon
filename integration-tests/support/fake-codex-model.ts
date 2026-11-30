@@ -8,11 +8,13 @@
 
 export type CodexScriptedItem = Record<string, unknown>;
 
+type CodexScriptedResponse = CodexScriptedItem[] | CodexScriptedFault;
+
 export type CodexScriptedTurn =
-  | CodexScriptedItem[]
+  | CodexScriptedResponse
   | ((
       request: RecordedCodexModelRequest,
-    ) => CodexScriptedItem[] | Promise<CodexScriptedItem[]>);
+    ) => CodexScriptedResponse | Promise<CodexScriptedResponse>);
 
 type CodexScriptedRequestMatcher = (request: RecordedCodexModelRequest) => boolean;
 
@@ -243,7 +245,7 @@ function scriptFailureMessage(error: unknown, request: RecordedCodexModelRequest
 
 export class FakeCodexModel {
   readonly #server: Bun.Server<undefined>;
-  readonly #turns: Array<CodexScriptedTurn | CodexScriptedFault | HeldCodexStream | RoutedCodexScriptedTurn> = [];
+  readonly #turns: Array<CodexScriptedTurn | HeldCodexStream | RoutedCodexScriptedTurn> = [];
   readonly #requests: RecordedCodexModelRequest[] = [];
   readonly #issues: string[] = [];
   readonly #pendingReleases = new Set<() => void>();
@@ -421,7 +423,7 @@ export class FakeCodexModel {
       receivedAt: Date.now(),
     };
     this.#requests.push(recorded);
-    let turn: CodexScriptedTurn | CodexScriptedFault | HeldCodexStream | undefined;
+    let turn: CodexScriptedTurn | HeldCodexStream | undefined;
     try {
       const orderedIndex = this.#turns.findIndex((entry) => !isRoutedTurn(entry));
       const routedIndex = this.#turns.findIndex((entry, index) => (
@@ -447,7 +449,17 @@ export class FakeCodexModel {
       );
       return sseResponse(failedEvents('no scripted turn available'));
     }
-    if (!Array.isArray(turn) && typeof turn !== 'function') {
+    if (typeof turn === 'function') {
+      try {
+        turn = await turn(recorded);
+      } catch (error) {
+        const message = `Scripted Codex callback failed: ${scriptFailureMessage(error, recorded)}`;
+        this.#issues.push(message);
+        // HTTP 500 and unknown Responses error codes are retryable in the pinned Codex.
+        return Response.json({ error: { type: 'invalid_request_error', message } }, { status: 400 });
+      }
+    }
+    if (!Array.isArray(turn)) {
       if (turn.kind === 'held-stream') {
         turn.requested(recorded);
         return heldSseResponse(turnEvents(turn.items, `resp_fake_${recorded.id}`), turn.gate);
@@ -473,20 +485,12 @@ export class FakeCodexModel {
       }
       return sseResponse([{ type: 'response.created', response: {} }]);
     }
-    try {
-      const items = typeof turn === 'function' ? await turn(recorded) : turn;
-      return sseResponse(turnEvents(items, `resp_fake_${recorded.id}`));
-    } catch (error) {
-      const message = `Scripted Codex callback failed: ${scriptFailureMessage(error, recorded)}`;
-      this.#issues.push(message);
-      // HTTP 500 and unknown Responses error codes are retryable in the pinned Codex.
-      return Response.json({ error: { type: 'invalid_request_error', message } }, { status: 400 });
-    }
+    return sseResponse(turnEvents(turn, `resp_fake_${recorded.id}`));
   }
 }
 
 function isRoutedTurn(
-  turn: CodexScriptedTurn | CodexScriptedFault | HeldCodexStream | RoutedCodexScriptedTurn,
+  turn: CodexScriptedTurn | HeldCodexStream | RoutedCodexScriptedTurn,
 ): turn is RoutedCodexScriptedTurn {
   return !Array.isArray(turn)
     && typeof turn === 'object'

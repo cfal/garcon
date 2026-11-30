@@ -553,6 +553,76 @@
   },
   {
     "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/transcript-write-fence-isolation.test.ts",
+    "test": "transcript write-fence isolation > [TLV5-L11.05-SERVER-01] keeps durable history readable after a write failure",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/2 vs 3). Run 1 vs 3, socket 1 index 17: settings-changed vs chat-messages for chat 1 (3,3) (changed span [17,24) vs [17,24); 32/32 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/transcript-write-fence-isolation.test.ts",
+    "test": "transcript write-fence isolation > releases execution after a provider-row write fails during a turn",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/3 vs 2). Run 1 vs 2, socket 1 index 36: settings-changed vs chat-messages for chat 2 (3,3) (changed span [36,37) vs [36,36); 43/42 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/transcript-write-fence-isolation.test.ts",
+    "test": "transcript write-fence isolation > releases execution after a run-ended write fails during a turn",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/3 vs 2). Run 1 vs 2, socket 1 index 37: chat-messages for chat 2 (3,3) vs settings-changed (changed span [37,37) vs [37,38); 43/44 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/transcript-write-fence-isolation.test.ts",
+    "test": "transcript write-fence isolation > [TLV5-L11.05-SERVER-01] keeps durable history readable after a write failure",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1 vs 2/3). Run 1 vs 2/3, socket 1 index 17: chat-messages for chat 1 (3,3) vs settings-changed (changed span [17,24) vs [17,24); 32/32 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/scripted-steering-conformance.test.ts",
+    "test": "Antigravity scripted steering conformance > keeps accepted guidance durable across best-effort stop",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/2 vs 3). Run 1 vs 3, socket 1 index 35: chat-processing-updated for chat 1 (running) vs chat-messages for chat 1 (6,6) (changed span [35,38) vs [35,38); 44/44 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/scripted-steering-conformance.test.ts",
+    "test": "Antigravity scripted steering conformance > uses queue position 1 as same-turn steering input exactly once",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/3 vs 2). Run 1 vs 2, socket 1 index 43: (end) vs settings-changed (changed span [43,43) vs [43,44); 43/44 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/scripted-steering-conformance.test.ts",
+    "test": "OpenCode scripted steering conformance > keeps accepted guidance durable across best-effort stop",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1 vs 2/3). Run 1 vs 2/3, socket 1 index 21: chat-activity-updated for chat 1 (null) vs chat-messages for chat 1 (5,5) (changed span [21,42) vs [21,41); 46/45 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/codex-scripted-ledger.test.ts",
+    "test": "[TLV5-PREAMBLE.03-CODEX-SCRIPTED-01] [TLV5-PREAMBLE.04-CODEX-SCRIPTED-01] applies selected preambles once and restores the receipt on native Reload",
+    "path": "$.broadcasts",
+    "reason": "This unchanged test had a trailing null activity frame at socket 1 index 40 in one of six original runs; five ended at index 39. In the latest three runs, two observed settings-changed before two preamble invalidations at indices 7-9 and one observed it after both."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/codex-scripted-ledger.test.ts",
+    "test": "[TLV5-PREAMBLE.03-CODEX-SCRIPTED-01] [TLV5-PREAMBLE.04-CODEX-SCRIPTED-01] applies selected preambles once and restores the receipt on native Reload",
+    "path": "$.broadcasts",
+    "reason": "Across six original runs of this unchanged test, three received a second null activity frame at socket 1 index 40 after Reload and three ended at index 39."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/codex-scripted-ledger.test.ts",
+    "test": "[TLV5-PREAMBLE.03-CODEX-SCRIPTED-01] [TLV5-PREAMBLE.04-CODEX-SCRIPTED-01] applies selected preambles once and restores the receipt on native Reload",
+    "path": "$.broadcasts",
+    "reason": "Across six original runs of this unchanged test, one received a second null activity frame at socket 1 index 40 after Reload and five ended at index 39."
+  },
+  {
+    "lane": "controller-dials",
     "suite": "integration-tests/tests/server/opencode-scripted-permissions.test.ts",
     "test": "scripted OpenCode permissions > keeps a pending question inert after restart and rejects its stale control",
     "path": "$.broadcasts",
