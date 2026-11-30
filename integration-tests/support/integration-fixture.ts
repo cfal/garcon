@@ -310,6 +310,7 @@ export class IntegrationFixture {
         authToken: garcon.authToken,
         executorId: backend.executorId,
         redactSensitiveDiagnostics: options.redactSensitiveDiagnostics,
+        traceServerTimeZone: controllerEnvironment.TZ,
       });
       await client.ping();
       const openAiProvider = await client.createOpenAiProvider(fakeProviders.openAi.baseUrl);
@@ -412,6 +413,7 @@ export class IntegrationFixture {
       redactSensitiveDiagnostics: this.#redactSensitiveDiagnostics,
       requestTimeoutMs: options.requestTimeoutMs,
       traceAfterControllerRestart: this.#completedRuns.length > 0,
+      traceServerTimeZone: this.#serverEnvironment.TZ,
     });
     try {
       await observer.ping();
@@ -629,6 +631,7 @@ export class IntegrationFixture {
       redactSensitiveDiagnostics: this.#redactSensitiveDiagnostics,
       traceAfterControllerRestart: true,
       beforeConnect,
+      traceServerTimeZone: this.#serverEnvironment.TZ,
     });
     this.#clients.set('primary', this.client);
     try {

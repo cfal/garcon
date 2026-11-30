@@ -453,6 +453,85 @@ async fn keeps_terminal_turns_private_until_chat_deletion_is_committed() {
     }
 }
 
+#[tokio::test(flavor = "current_thread")]
+async fn chat_deletion_publishes_all_receipts_before_later_io_reads_them() {
+    use std::io::Write;
+
+    use tokio::{io::AsyncReadExt, net::TcpListener, sync::oneshot, task::LocalSet};
+
+    let mut observed = Vec::new();
+    for confirmed in [true, false] {
+        let receipts = LocalSet::new()
+            .run_until(async move {
+                let ledger = Rc::new(ledger(CommandLedgerOptions::default()));
+                ledger.begin_chat_deletion("chat");
+                for turn in ["first", "second"] {
+                    accept(&ledger, turn).await;
+                    assert!(
+                        ledger
+                            .mark_public_terminal(
+                                "chat",
+                                turn,
+                                Some(InterruptionReason::ChatDeleted)
+                            )
+                            .await
+                            .unwrap()
+                            .unwrap()
+                            .public_terminal_at()
+                            .is_none()
+                    );
+                }
+
+                let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+                let mut peer =
+                    std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let (armed, waiting) = oneshot::channel();
+                let reader = tokio::task::spawn_local({
+                    let ledger = ledger.clone();
+                    async move {
+                        let mut byte = [0];
+                        let mut read = std::pin::pin!(socket.read_exact(&mut byte));
+                        assert!(futures::poll!(&mut read).is_pending());
+                        armed.send(()).unwrap();
+                        read.await.unwrap();
+                        let mut receipts = Vec::new();
+                        for turn in ["first", "second"] {
+                            let receipt = ledger.get_turn_record("chat", turn).await.unwrap();
+                            receipts.push((
+                                receipt.public_terminal_at().is_some(),
+                                receipt.interruption_reason().copied(),
+                            ));
+                        }
+                        receipts
+                    }
+                });
+                waiting.await.unwrap();
+                tokio::task::spawn_local(async move {
+                    peer.write_all(b"x").unwrap();
+                    if confirmed {
+                        ledger.mark_chat_interrupted("chat").await.unwrap();
+                    } else {
+                        ledger.cancel_chat_deletion("chat").await.unwrap();
+                    }
+                })
+                .await
+                .unwrap();
+
+                reader.await.unwrap()
+            })
+            .await;
+        observed.push(receipts);
+    }
+    assert_eq!(
+        observed,
+        [
+            [(true, Some(InterruptionReason::ChatDeleted)); 2],
+            [(true, Some(InterruptionReason::UserStop)); 2],
+        ],
+    );
+}
+
 #[tokio::test]
 async fn captures_output_before_later_result_retention_pressure_expires_it() {
     let ledger = ledger(CommandLedgerOptions {

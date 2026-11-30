@@ -43,7 +43,6 @@ describe('scripted Codex interrupt lifecycle', () => {
   test('stops an active command and preserves later delivery', async () => {
     if (!environment) throw new Error('Scripted Codex environment was not initialized.');
     const testEnvironment = environment;
-    const stoppedReply = marker('SHOULD_NOT_COMPLETE');
     const recoveryReply = marker('RECOVERY_REPLY');
     const stoppedPrompt = marker('STOPPED_PROMPT');
     const recoveryPrompt = marker('RECOVERY_PROMPT');
@@ -63,8 +62,9 @@ describe('scripted Codex interrupt lifecycle', () => {
       if (!active.turnId) throw new Error('Codex start response omitted its turn id.');
       await waitForFile(join(fixture.dirs.project, startedFile));
       const nativePath = await waitForNativeSessionPath(fixture.dirs, chatId);
-      await appendNativeOnlyTool(nativePath, nativeOnlyTool);
-      expect(JSON.stringify((await fixture.client.getMessages(chatId)).messages)).not.toContain(nativeOnlyTool);
+      const beforeNativeWrite = await fixture.client.getMessages(chatId);
+      const nativeOnlyCallId = await appendNativeOnlyTool(nativePath, nativeOnlyTool);
+      expect(await fixture.client.getMessages(chatId)).toEqual(beforeNativeWrite);
       const ledger = codexLedgerPath(fixture.dirs.workspace, chatId);
       expect(readCodexLedger(ledger).filter(row => row.kind === 'run-ended')).toEqual([]);
 
@@ -94,8 +94,11 @@ describe('scripted Codex interrupt lifecycle', () => {
       expect(codexRowValue(stoppedRows[0]!)).toMatchObject({ outcome: 'interrupted', origin: 'core' });
       expect((await fixture.client.stopChat({ chatId, clientRequestId: crypto.randomUUID() })).outcome).toBe('already-idle');
       expect(readCodexLedger(ledger).filter(row => row.kind === 'run-ended')).toEqual(stoppedRows);
-      expect(assistantContents((await fixture.client.getMessages(chatId)).messages).join('\n'))
-        .not.toContain(stoppedReply);
+      const afterStop = await fixture.client.getMessages(chatId);
+      expect(afterStop.chatId).toBe(chatId);
+      expect(afterStop.transcriptViewId).toBe(beforeNativeWrite.transcriptViewId);
+      expect(afterStop.messages.filter(row => row.message.type === 'assistant-message').map(row => row.ordinal))
+        .toEqual([]);
 
       const recoveryCommandMarker = marker('RECOVERY_COMMAND');
       const recoveryCommand = `printf ${JSON.stringify(recoveryCommandMarker)}`;
@@ -158,8 +161,23 @@ describe('scripted Codex interrupt lifecycle', () => {
           ? addressedRows(event.transcriptViewId, event.messages)
           : [],
       )).toEqual(served);
-      expect(JSON.stringify(fixture.client.eventsSince(stopCursor))).not.toContain(nativeOnlyTool);
-      expect(JSON.stringify(page.messages)).not.toContain(nativeOnlyTool);
+      expect(page.transcriptViewId).toBe(beforeNativeWrite.transcriptViewId);
+      const storedTools = committed.flatMap(row => {
+        if (row.kind !== 'provider-row') return [];
+        const { type, toolId } = codexRowValue(row);
+        return typeof toolId === 'string' && typeof type === 'string'
+          ? [{ address: address(page.transcriptViewId, row.ordinal), type, toolId }] : [];
+      });
+      expect(storedTools.filter(row => row.toolId === nativeOnlyCallId)).toEqual([]);
+      const toolRows = (view: string, rows: Readonly<typeof page.messages>): typeof storedTools => rows.flatMap(({ ordinal, message }) =>
+        'toolId' in message ? [{ address: address(view, ordinal), type: message.type, toolId: message.toolId }] : [],
+      );
+      expect(toolRows(page.transcriptViewId, page.messages)).toEqual(storedTools);
+      const liveTools = fixture.client.eventsSince(stopCursor).flatMap(event =>
+        event.type === 'chat-messages' && event.chatId === chatId
+          ? toolRows(event.transcriptViewId, event.messages) : [],
+      );
+      expect(liveTools).toEqual(storedTools.filter(row => row.address.ordinal > beforeNativeWrite.lastOrdinal));
       const finalTerminals = committed.filter(row => row.kind === 'run-ended');
       expect(finalTerminals).toHaveLength(2);
       expect(finalTerminals[0]).toEqual(stoppedRows[0]);
@@ -281,7 +299,7 @@ async function waitForNativeSessionPath(
   });
 }
 
-async function appendNativeOnlyTool(nativePath: string, markerText: string): Promise<void> {
+async function appendNativeOnlyTool(nativePath: string, markerText: string): Promise<string> {
   const timestamp = new Date().toISOString();
   const callId = `native-only-${crypto.randomUUID()}`;
   await appendFile(nativePath, [
@@ -302,6 +320,7 @@ async function appendNativeOnlyTool(nativePath: string, markerText: string): Pro
     }),
     '',
   ].join('\n'));
+  return callId;
 }
 
 async function rewriteHistoryModeAsLegacy(nativePath: string): Promise<void> {

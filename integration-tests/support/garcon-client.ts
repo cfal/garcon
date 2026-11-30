@@ -218,6 +218,7 @@ export interface GarconTestClientOptions {
   createWebSocket?: (url: string, protocols: string[]) => GarconWebSocket;
   traceAfterControllerRestart?: boolean;
   beforeConnect?: (client: GarconTestClient) => Promise<void>;
+  traceServerTimeZone?: string;
   redactSensitiveDiagnostics?: boolean;
   requestTimeoutMs?: number;
 }
@@ -355,7 +356,8 @@ export class GarconTestClient {
     this.#redactSensitiveDiagnostics = options.redactSensitiveDiagnostics === true;
     this.#requestTimeoutMs = options.requestTimeoutMs ?? REQUEST_TIMEOUT_MS;
     if (traceDirectory && traceTools) {
-      this.#trace = new traceTools.ClientTrace(traceDirectory, new URL(baseUrl).origin, this.#authToken, (value) => redact(value) as Json);
+      this.#trace = new traceTools.ClientTrace(traceDirectory, new URL(baseUrl).origin, this.#authToken,
+        (value) => redact(value) as Json, options.traceServerTimeZone);
     }
   }
 

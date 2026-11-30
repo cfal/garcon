@@ -384,6 +384,48 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_control_needs_room_in_both_control_reserves_at_once() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let budget = MessageQueueBudget::new(MessageQueueLimits {
+                    bytes: 1000,
+                    messages: 4096,
+                    control_bytes: 40,
+                    control_messages: 2,
+                    ..MessageQueueLimits::default()
+                });
+                // Each reserve alone has room; only both together admit a control.
+                let controls = [
+                    budget.reserve_control(20).unwrap(),
+                    budget.reserve_control(20).unwrap(),
+                ];
+                assert_eq!((budget.queued_bytes(), budget.queued_messages()), (40, 2));
+                assert!(!budget.can_admit_control(1), "control bytes are full");
+                assert!(!budget.can_admit_control(0), "control messages are full");
+                controls[0].release();
+                assert!(budget.can_admit_control(20));
+                assert!(!budget.can_admit_control(21));
+                let replacement = budget.reserve_control(20).unwrap();
+                assert!(!budget.can_admit_control(0), "control messages are full");
+                // Ordinary traffic never takes the places kept for controls.
+                controls[1].release();
+                replacement.release();
+                let ordinary: Vec<_> = (0..2)
+                    .map(|_| budget.reserve(RpcLane::Primary, 10).unwrap())
+                    .collect();
+                let control = budget.reserve_control(20).unwrap();
+                assert!(budget.can_admit(RpcLane::Primary, 10));
+                assert!(budget.can_admit_control(20));
+                control.release();
+                for lease in ordinary {
+                    lease.release();
+                }
+                assert_eq!(budget.snapshot(), MessageQueueSnapshot::default());
+            })
+            .await;
+    }
+
+    #[tokio::test]
     async fn queue_snapshot_ages_the_oldest_reservation_per_lane() {
         tokio::task::LocalSet::new()
             .run_until(async {

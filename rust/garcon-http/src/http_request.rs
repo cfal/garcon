@@ -105,14 +105,22 @@ pub fn request_url<B>(request: &Request<B>) -> Result<Url, InvalidRequestUrl> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::RefCell;
+    use std::task::Poll;
+
+    use bytes::Bytes;
     use garcon_js::ManualClock;
     use garcon_stores::auth::{
         passwords::BunPasswords, store::AuthAccountStore, token::AuthTokens,
     };
-    use http::header::{AUTHORIZATION, HeaderValue};
+    use http::header::{AUTHORIZATION, CONTENT_TYPE, HeaderValue};
+    use http::{Method, StatusCode};
     use serde_json::json;
     use tokio_util::sync::CancellationToken;
 
+    use crate::http_route::{HttpRouteOptions, HttpRouter};
+    use crate::http_route_types::Route;
+    use crate::json_route::{json_response, read_json_body};
     use crate::listener::RequestBody;
 
     const CAPABILITY: &str = "garcon_local_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
@@ -239,6 +247,77 @@ mod tests {
         assert_eq!(credential_revision, 1);
         assert_eq!(session_id, claims.identity.session_id);
         assert_eq!(expires_at_ms, claims.expires_at_ms);
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn warm_http_auth_does_not_let_a_later_connection_reach_the_handler_first() {
+        let root = tempfile::tempdir().unwrap();
+        let auth = authentication(root.path()).await;
+        let session = auth
+            .service
+            .register(
+                &json!({"username": "fixture", "password": "synthetic-passphrase"}),
+                &CancellationToken::new(),
+            )
+            .await
+            .unwrap();
+        let order = Rc::new(RefCell::new(Vec::new()));
+        let route = Route::new(Default::default(), {
+            let order = order.clone();
+            move |request, _, context| {
+                let order = order.clone();
+                async move {
+                    assert!(matches!(
+                        context.principal,
+                        Some(ServerPrincipal::Authenticated { .. })
+                    ));
+                    let body = read_json_body(request).await?;
+                    order.borrow_mut().push(body);
+                    Ok(json_response(StatusCode::OK, &json!({"ok": true}))?)
+                }
+            }
+        });
+        let router = HttpRouter::new(
+            [("/ordered-auth-probe".into(), [(Method::POST, route)].into())].into(),
+            HttpRouteOptions {
+                base_path: String::new(),
+                auth_disabled: false,
+                compression_enabled: false,
+                server_instance_id: None,
+                shutting_down: Rc::default(),
+                unported_log: None,
+            },
+            Rc::new(auth),
+        )
+        .unwrap();
+        let request = |body: &'static str| {
+            Request::builder()
+                .method(Method::POST)
+                .uri("/ordered-auth-probe")
+                .header(HOST, "localhost")
+                .header(AUTHORIZATION, format!("Bearer {}", session.token))
+                .header(CONTENT_TYPE, "application/json")
+                .body(RequestBody::buffered(
+                    Bytes::from_static(body.as_bytes()),
+                    CancellationToken::new(),
+                ))
+                .unwrap()
+        };
+
+        let mut first =
+            Box::pin(router.handle(request(r#""first""#), ([127, 0, 0, 1], 4100).into()));
+        let first_poll = futures::poll!(&mut first);
+        // The second connection becomes readable after A's first dispatch poll.
+        let second = router
+            .handle(request(r#""second""#), ([127, 0, 0, 1], 4101).into())
+            .await;
+        let first = match first_poll {
+            Poll::Ready(response) => response,
+            Poll::Pending => first.await,
+        };
+        assert_eq!(first.status(), StatusCode::OK);
+        assert_eq!(second.status(), StatusCode::OK);
+        assert_eq!(&*order.borrow(), &[json!("first"), json!("second")]);
     }
 
     #[test]

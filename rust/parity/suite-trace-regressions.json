@@ -3,14 +3,6 @@
   "lanes": {
     "local": [
       {
-        "suite": "integration-tests/tests/server/codex-scripted-escalation.test.ts",
-        "test": "scripted Codex escalation > auto-approves one escalate-first command in manual bypass",
-        "path": "$.broadcastOrder[\"1\"][\"{{chatId1}}\"]",
-        "expected": "9 items",
-        "actual": "8 items: [{\"type\":\"chat-processing-updated\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-messages\"},{\"type...",
-        "intermittent": true
-      },
-      {
         "suite": "integration-tests/tests/server/shell-deferred-surrogates.test.ts",
         "test": "refuses an ill-formed Shell queue create before execution",
         "path": "$.broadcastOrder[\"1\"][\"{{chatId1}}\"][12].type",
@@ -33,15 +25,6 @@
       }
     ],
     "controller-dials": [],
-    "worker-dials": [
-      {
-        "suite": "integration-tests/tests/server/codex-scripted-escalation.test.ts",
-        "test": "scripted Codex escalation > auto-approves one escalate-first command in manual bypass",
-        "path": "$.broadcastOrder[\"1\"][\"{{chatId1}}\"]",
-        "expected": "9 items",
-        "actual": "8 items: [{\"type\":\"chat-processing-updated\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-messages\"},{\"type...",
-        "intermittent": true
-      }
-    ]
+    "worker-dials": []
   }
 }

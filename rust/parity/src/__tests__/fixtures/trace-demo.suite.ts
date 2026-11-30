@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { expect, setSystemTime, test } from 'bun:test';
 import { GarconTestClient } from '../../../../../integration-tests/support/garcon-client.js';
 import { aliasTraceFixture, ClientTrace } from '../../trace-sink.js';
 
@@ -75,6 +75,19 @@ test('normalizes only the random suffix of scripted model markers', () => {
       `SCRIPTED_PI_INTERRUPT_PROMPT_${'a'.repeat(32)}`,
     ],
   });
+});
+
+test('normalizes dates in the fixture server zone', async () => {
+  setSystemTime(new Date('2026-11-30T10:30:00Z'));
+  try {
+    const origin = 'http://127.0.0.1:4099';
+    const trace = new ClientTrace(process.env.GARCON_TEST_TRACE_DIR!, origin, null, (value) => value, 'Pacific/Kiritimati');
+    const dates = { utc: '2026-11-30', fixtureLocal: '2026-12-01', other: '2026-12-02' };
+    await trace.http(new URL('/dates', origin), {}, new Headers(), async () => Response.json(dates));
+    trace.receive({ type: 'fixture-dates', ...dates });
+  } finally {
+    setSystemTime();
+  }
 });
 
 test('aliases only the fixture literals registered for this trace', () => {
