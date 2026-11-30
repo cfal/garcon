@@ -174,7 +174,7 @@ impl Fixture {
                 HistoryIntegration {
                     producers: &self.producers,
                     execution: &self.execution,
-                    legacy: None,
+                    legacy: Some(self.source.clone()),
                     native: Some(self.source.clone()),
                 },
                 &call,
@@ -184,10 +184,14 @@ impl Fixture {
     }
 
     async fn open(&self) -> RpcResult {
+        self.open_source("nativeHistoryImport").await
+    }
+
+    async fn open_source(&self, source: &str) -> RpcResult {
         self.call(
             "history.open",
             json!({
-                "source":"nativeHistoryImport",
+                "source":source,
                 "request":{"chat":{
                     "chatId":"1000000000000001",
                     "agentId":"test",
@@ -203,6 +207,63 @@ impl Fixture {
         )
         .await
     }
+}
+
+#[tokio::test]
+async fn legacy_open_registers_its_reader_inline_without_reading_a_page() {
+    LocalSet::new()
+        .run_until(async {
+            let loaded = Rc::new(Cell::new(false));
+            let fixture = Fixture::new({
+                let loaded = loaded.clone();
+                move |_| {
+                    loaded.set(true);
+                    Box::pin(stream::poll_fn(|_| panic!("open must not read a page")))
+                }
+            });
+            let mut opening = pin!(fixture.open_source("legacyHistoryImport"));
+            let std::task::Poll::Ready(reply) = futures::poll!(opening.as_mut()) else {
+                panic!("legacy open yielded before registering its reader");
+            };
+            assert!(loaded.get());
+            let reader = reply.unwrap().unwrap();
+            assert!(
+                fixture
+                    .call("history.close", reader.into_value())
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn native_open_defers_registration_past_a_settled_running_sessions_check() {
+    LocalSet::new()
+        .run_until(async {
+            let loaded = Rc::new(Cell::new(false));
+            let fixture = Fixture::new({
+                let loaded = loaded.clone();
+                move |_| {
+                    loaded.set(true);
+                    stream::empty().boxed_local()
+                }
+            });
+            let mut opening = pin!(fixture.open());
+            assert!(futures::poll!(opening.as_mut()).is_pending());
+            assert!(!loaded.get());
+            let reader = opening.await.unwrap().unwrap();
+            assert!(loaded.get());
+            assert!(
+                fixture
+                    .call("history.close", reader.into_value())
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+        })
+        .await;
 }
 
 #[tokio::test]
