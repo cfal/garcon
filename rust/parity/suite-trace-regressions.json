@@ -1,7 +1,15 @@
 {
   "note": "Open native regressions, not approved differences. Match entries by suite and test; first divergences are diagnostic and may move. Do not add traces. Remove an entry once its trace matches.",
   "lanes": {
-    "local": [],
+    "local": [
+      {
+        "suite": "integration-tests/tests/server/transcript-search-v9-availability.test.ts",
+        "test": "transcript search v9 availability > [TLV5-SEARCH.06-SERVER-01] startup prunes only absent registry chats without rewriting live frontiers",
+        "path": "$.broadcasts[\"[null,\\\"transcript-search-status\\\"]\"][\"2\"]",
+        "expected": "(absent)",
+        "actual": "[{\"status\":{\"version\":1,\"phase\":\"ready\",\"chats\":{\"total\":2,\"indexed\":2,\"pending\":0,\"failed\":0,\"unindexed\":0},\"queuedJ..."
+      }
+    ],
     "controller-dials": [
       {
         "suite": "integration-tests/tests/server/api-provider-assignments.test.ts",

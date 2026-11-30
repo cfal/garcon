@@ -63,6 +63,174 @@
     "reason": "After normalizing only the scripted-model markers, two original recordings produced 12 versus 13 chat-activity-updated broadcasts on socket 1."
   },
   {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/native-transcript-reload.test.ts",
+    "test": "native transcript reload > [TLV5-L08.04-SERVER-01] [TLV5-L09.05-SERVER-01] keeps drift transient until explicit native Reload",
+    "path": "$.broadcasts",
+    "reason": "The two original recordings produced 31 versus 28 transcript-search-status broadcasts on socket 1 during search indexing and reload."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/native-transcript-reload.test.ts",
+    "test": "native transcript reload > [TLV5-L08.04-SERVER-01] [TLV5-L09.05-SERVER-01] keeps drift transient until explicit native Reload",
+    "path": "$.broadcasts",
+    "reason": "The two original recordings produced 30 versus 28 transcript-search-status broadcasts on socket 1 during search indexing and reload."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-compaction.test.ts",
+    "test": "OpenCode V1 automatic compaction against a scripted model > [TLV5-OPENCODE.01-SCRIPTED-04] interruption during summary and continuation leaves the next turn clean",
+    "path": "$.broadcasts",
+    "reason": "The original chat-activity-updated counts varied between 14 and 15 on both sockets during the interrupted compaction."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-compaction.test.ts",
+    "test": "OpenCode V1 automatic compaction against a scripted model > [TLV5-OPENCODE.01-SCRIPTED-04] interruption during summary and continuation leaves the next turn clean",
+    "path": "$.broadcasts",
+    "reason": "The recorded original produced 15 chat-activity-updated broadcasts on socket 1, but the reference comparison produced 14."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-compaction.test.ts",
+    "test": "OpenCode V1 automatic compaction against a scripted model > manual compaction runs as its own turn with a boundary row and hidden internals",
+    "path": "$.broadcasts",
+    "reason": "The two original recordings produced 15 versus 14 chat-activity-updated broadcasts on socket 1."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-compaction.test.ts",
+    "test": "OpenCode V1 automatic compaction against a scripted model > manual compaction runs as its own turn with a boundary row and hidden internals",
+    "path": "$.broadcasts",
+    "reason": "The two original recordings produced 15 versus 14 chat-activity-updated broadcasts on socket 1."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/transcript-search-v9-availability.test.ts",
+    "test": "transcript search v9 availability > [TLV5-SEARCH.03-SERVER-01] builds, searches, restarts idempotently, and prunes",
+    "path": "$.broadcasts",
+    "reason": "The two original recordings produced two versus one transcript-search-status broadcasts on socket 2 after rebuilding and restarting."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-compaction.test.ts",
+    "test": "OpenCode V1 automatic compaction against a scripted model > a transient summary fault is retried by the provider loop and still publishes one boundary",
+    "path": "$.broadcasts",
+    "reason": "The original emitted both nine and ten chat-activity-updated broadcasts on socket 1, with an optional trailing null."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-compaction.test.ts",
+    "test": "OpenCode V1 automatic compaction against a scripted model > a transient summary fault is retried by the provider loop and still publishes one boundary",
+    "path": "$.broadcasts",
+    "reason": "The original emitted both nine and ten chat-activity-updated broadcasts on socket 1, with an optional trailing null."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-compaction.test.ts",
+    "test": "OpenCode V1 automatic compaction against a scripted model > repeated manual compactions each publish one boundary row",
+    "path": "$.broadcasts",
+    "reason": "Follow-up original recordings produced 12 versus 13 chat-activity-updated broadcasts on socket 1."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-compaction.test.ts",
+    "test": "OpenCode V1 automatic compaction against a scripted model > repeated manual compactions each publish one boundary row",
+    "path": "$.broadcasts",
+    "reason": "The original emits a second idle chat-activity-updated after native Reload when the browser socket stays open through replacement outcome recovery; the test normally closes its socket before that recovery can publish."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/transcript-search-v9-availability.test.ts",
+    "test": "transcript search v9 availability > [TLV5-SEARCH.10-SERVER-01] discards v7/v8 files and recreates corrupt current index files",
+    "path": "$.broadcasts",
+    "reason": "The two original recordings produced two versus three settings-changed broadcasts on socket 1."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/garcon-cli.test.ts",
+    "test": "garcon-cli > detects a replacement Garcon instance on the same address",
+    "path": "$.broadcasts",
+    "reason": "In the original, socket 2 received an executors-changed broadcast in one recording and no broadcast in the other after replacing the controller."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/garcon-cli.test.ts",
+    "test": "garcon-cli > starts and resumes a visible tagged chat through a named workspace",
+    "path": "$.broadcasts",
+    "reason": "The two original recordings disagreed on whether replacement socket 2 received executors-changed after controller restart."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/garcon-cli.test.ts",
+    "test": "garcon-cli > authenticates through the runtime capability when normal auth is enabled",
+    "path": "$.broadcasts",
+    "reason": "Original recordings lacked a socket-2 executors-changed after restart that the reference comparison observed with bulk ready."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/garcon-cli.test.ts",
+    "test": "garcon-cli > starts a delegated child with durable parentage",
+    "path": "$.broadcasts",
+    "reason": "The original recordings differed on whether replacement socket 2 received executors-changed after restarting the controller."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/repeated-agent-handoff.test.ts",
+    "test": "repeated agent handoff lifecycle > preserves Direct native history through handoffs, restart, and a point fork",
+    "path": "$.broadcasts",
+    "reason": "The original recordings differed on whether replacement socket 2 received an executors-changed snapshot after restart."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/transcript-search-v9-availability.test.ts",
+    "test": "transcript search v9 availability > [TLV5-SEARCH.03-SERVER-01] builds, searches, restarts idempotently, and prunes",
+    "path": "$.broadcasts",
+    "reason": "The original recordings produced three versus two transcript-search-status broadcasts on socket 3 while pruning."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/transcript-search-v9-availability.test.ts",
+    "test": "transcript search v9 availability > [TLV5-SEARCH.10-SERVER-01] discards v7/v8 files and recreates corrupt current index files",
+    "path": "$.broadcasts",
+    "reason": "The original recording produced three settings-changed broadcasts on socket 1, but the reference comparison produced two."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/transcript-search-v9-availability.test.ts",
+    "test": "transcript search v9 availability > [TLV5-SEARCH.10-SERVER-01] discards v7/v8 files and recreates corrupt current index files",
+    "path": "$.broadcasts",
+    "reason": "The original emitted the same ready status with one indexed chat when socket 1 was held open for 1.8 seconds at its usual close point after rebuilding; normal capture can end before delivery."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/transcript-search-v9-availability.test.ts",
+    "test": "transcript search v9 availability > [TLV5-SEARCH.03-SERVER-02] rejects matches from the replaced view while old index rows still exist",
+    "path": "$.broadcasts",
+    "reason": "The original recordings produced 13 versus 15 transcript-search-status broadcasts on socket 1 during view replacement."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/transcript-search-v9-availability.test.ts",
+    "test": "transcript search v9 availability > [TLV5-SEARCH.03-SERVER-02] rejects matches from the replaced view while old index rows still exist",
+    "path": "$.broadcasts",
+    "reason": "The original recordings produced 21 versus 19 transcript-search-status broadcasts on socket 1 during view replacement."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/transcript-search-v9-availability.test.ts",
+    "test": "transcript search v9 availability > [TLV5-SEARCH.03-SERVER-02] rejects matches from the replaced view while old index rows still exist",
+    "path": "$.broadcasts",
+    "reason": "The original recordings produced 20 versus 21 transcript-search-status broadcasts on socket 1 during view replacement."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/garcon-cli.test.ts",
+    "test": "garcon-cli > looks up the exact current native session through the authenticated server",
+    "path": "$.broadcasts",
+    "reason": "Original recordings lacked a socket-2 executors-changed after restart that the reference comparison observed with bulk ready."
+  },
+  {
     "suite": "integration-tests/tests/server/chat-boards.test.ts",
     "chat": null,
     "type": "chat-list-refresh-requested",
