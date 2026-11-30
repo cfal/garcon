@@ -1,4 +1,4 @@
-import { NoticeRows } from './notice-order.js';
+import { isNoticeBatch, NoticeRows } from './notice-order.js';
 import { isObject, type Json } from './wildcard.js';
 
 const runEnd = new Set(['agent-run-finished', 'agent-run-failed']);
@@ -57,8 +57,12 @@ export class ChatOrderProjection {
         const last = payload.lastOrdinal;
         const previous = this.frontiers.get(window);
         if (typeof first === 'number' && typeof last === 'number') {
-          if (previous !== undefined && first > previous + 1) append('transcriptGaps', chat, [previous + 1, first - 1]);
-          this.frontiers.set(window, Math.max(previous ?? last, last));
+          // Rows and independent notices share one ordinal space, so a frame never repeats or precedes a delivered
+          // ordinal. A replay restarts the view at its first row and is judged from there.
+          const replay = first === 1 && !isNoticeBatch(payload);
+          if (previous !== undefined && first <= previous && !replay) append('transcriptGaps', chat, [first, previous]);
+          else if (previous !== undefined && first > previous + 1) append('transcriptGaps', chat, [previous + 1, first - 1]);
+          this.frontiers.set(window, replay ? last : Math.max(previous ?? last, last));
         }
         const projector = this.noticeRows.get(scope) ?? new NoticeRows();
         this.noticeRows.set(scope, projector);
@@ -122,7 +126,8 @@ export class ChatOrderProjection {
       if (type === 'terminal-taken-over') {
         this.terminalTakenOver.add(attachment);
         append('terminalTakeover', scope);
-      } else if (this.terminalTakenOver.has(attachment) && (type === 'terminal-attached' || type.startsWith('terminal-output'))) {
+      } else if (this.terminalTakenOver.has(attachment) && (type === 'terminal-attached' || type === 'terminal-replay-batch'
+        || type === 'terminal-replay-truncated' || type.startsWith('terminal-output'))) {
         append('terminalTakeover', scope);
       }
       if (type === 'terminal-attached') append('terminal', scope, coordinates(payload.replay, 'sequence'));
@@ -149,8 +154,9 @@ export class ChatOrderProjection {
           if (track === 'lifetime') {
             const creations = retained.filter(event => event.type === 'chat-session-created');
             const providerEnds = retained.filter(event => runEnd.has(event.type) && ended?.has(event.detail ?? null));
-            retained = creations.length === 1 && providerEnds.length === 1 && !this.relocated.has(scope)
-              ? retained.filter(event => event === creations[0] || event === providerEnds[0]) : [];
+            // One session precedes every turn's provider end. A later session row or a relocation is not gated.
+            retained = creations.length === 1 && providerEnds.length > 0 && !this.relocated.has(scope)
+              ? retained.filter(event => event === creations[0] || providerEnds.includes(event)) : [];
           }
           if (retained.length) chats[chat] = retained;
           else delete chats[chat];
