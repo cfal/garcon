@@ -636,6 +636,112 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn rejects_a_replay_request_when_its_response_is_dropped_by_the_socket() {
+        use std::cell::RefCell;
+
+        use crate::websocket_auth::{BrowserClose, BrowserPrincipal};
+        use crate::websocket_capacity::WebSocketAdmissionController;
+        use crate::ws::transport::{PrimaryTransport, SendResult};
+        use crate::ws::{BrowserChatServices, primary_delivery::PrimarySocketDelivery};
+
+        struct Replay(RefCell<Vec<(String, String, u64)>>);
+
+        #[async_trait::async_trait(?Send)]
+        impl ChatSubscriptions for Replay {
+            async fn subscribe(
+                &self,
+                request: &ChatSubscribeRequest,
+                id: &str,
+                chat_id: &str,
+            ) -> Result<Bytes, ClientRequestErrorMessage> {
+                self.0.borrow_mut().push((
+                    chat_id.into(),
+                    request.transcript_view_id.clone(),
+                    request.after_ordinal,
+                ));
+                Ok(Bytes::from(format!(
+                    r#"{{"type":"chat-subscribed","clientRequestId":"{id}"}}"#
+                )))
+            }
+        }
+
+        struct Unused;
+
+        #[async_trait::async_trait(?Send)]
+        impl ChatSessionState for Unused {
+            fn processing_snapshot(&self) -> ChatProcessingSnapshotResult {
+                unreachable!()
+            }
+
+            async fn reconnect(
+                &self,
+                _: &ReconnectStateQueryRequest,
+                _: &str,
+            ) -> Result<Bytes, SessionWsMessage> {
+                unreachable!()
+            }
+        }
+
+        struct ClosedSocket(RefCell<Vec<Value>>);
+
+        impl PrimaryTransport for ClosedSocket {
+            fn send(&self, payload: Bytes) -> SendResult {
+                self.0
+                    .borrow_mut()
+                    .push(json::from_slice(&payload).unwrap());
+                SendResult::Dropped
+            }
+
+            fn buffered_amount(&self) -> usize {
+                0
+            }
+            fn close(&self, _: BrowserClose) {}
+            fn terminate(&self) {}
+        }
+
+        let replay = Rc::new(Replay(RefCell::default()));
+        let handler = PrimaryHandler::new(
+            "controller-instance".into(),
+            Rc::new(ManualClock::new(1000)),
+            None,
+        )
+        .with_chat_services(BrowserChatServices {
+            subscriptions: replay.clone(),
+            session_state: Rc::new(Unused),
+            reload: None,
+        });
+        let socket = Rc::new(ClosedSocket(RefCell::default()));
+        let peer = PrimarySocketDelivery::new(1024).add(
+            WebSocketAdmissionController::new(1)
+                .unwrap()
+                .try_reserve(uuid::Uuid::nil())
+                .unwrap(),
+            BrowserPrincipal::Local,
+            socket.clone(),
+        );
+        assert!(peer.is_open());
+        handler
+            .message(
+                &peer,
+                Bytes::from_static(
+                    br#"{"type":"chat-subscribe","chatId":"123","clientRequestId":"req-sub-dropped",
+                        "transcriptViewId":"view-1","afterOrdinal":10}"#,
+                ),
+            )
+            .await;
+        assert_eq!(
+            *replay.0.borrow(),
+            [("123".to_owned(), "view-1".to_owned(), 10)]
+        );
+        assert_eq!(
+            *socket.0.borrow(),
+            [json!({"type":"chat-subscribed","clientRequestId":"req-sub-dropped"})]
+        );
+        // A reply the socket drops ends the peer, which is how the request is rejected.
+        assert!(!peer.is_open());
+    }
+
+    #[tokio::test]
     async fn faults_for_malformed_json_and_does_not_reply_to_ignored_requests() {
         assert_eq!(
             reply("{").await,
