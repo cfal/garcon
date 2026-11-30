@@ -831,8 +831,9 @@ comparer refuses a golden whose stamp is missing or older than
 its own `stale-golden` status and lists each title as `TRACE STALE GOLDEN`;
 `traces compare` and `traces replay` report it the same way. That is neither a
 match nor a difference, and the run fails until the golden is recorded again.
-A title whose `chatOrder` differs between the recorded runs stays legacy only
-and is reported as `UNSTABLE CONTRACT`. Bump the constant whenever the
+As with the legacy streams, a value the recorded runs disagree on
+becomes a wildcard. A title whose frames or their order differ between the
+runs stays legacy only and is reported as `UNSTABLE CONTRACT`. Bump the constant whenever the
 projection changes what a golden holds.
 
 Set `GARCON_PARITY_RAW_TRACES` to a directory to keep each sample's raw JSONL
