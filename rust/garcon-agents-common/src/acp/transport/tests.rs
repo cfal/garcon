@@ -694,15 +694,47 @@ setInterval(() => {}, 10000);
         transport
             .connect(&spec("agent", &[], BTreeMap::new()))
             .unwrap();
+        let exit = Rc::new(Deferred::new());
+        let _exit = transport.on_exit({
+            let exit = Rc::clone(&exit);
+            move |code| exit.resolve(code)
+        });
+        let update = Rc::new(Deferred::new());
+        let _rpc = transport.on_rpc_message({
+            let update = Rc::clone(&update);
+            move |message| {
+                update.resolve(text(message));
+                Ok(())
+            }
+        });
+        let reader_dropped = control.when_stdout_reader_drops();
         let pending = transport.request("slow", None, AcpRequestOptions::default());
         let before_exit = tokio::time::Instant::now();
         control.exit(7);
-        let error = within(pending).await.unwrap_err();
+        // A descendant still owns the pipe and can write within the drain window.
+        sleep(STDOUT_EXIT_DRAIN_LIMIT / 2).await;
+        assert!(transport.is_connected());
+        control.write_stdout_line(&json!({ "method": "session/update" }));
         assert_eq!(
-            error.to_string(),
+            within(update.shared()).await.unwrap(),
+            r#"{"method":"session/update"}"#
+        );
+
+        let (reply, code, dropped) = tokio::join!(
+            within(pending),
+            within(exit.shared()),
+            timeout(LIMIT, reader_dropped),
+        );
+        assert_eq!(
+            reply.unwrap_err().to_string(),
             "ACP transport process exited with code 7"
         );
+        assert_eq!(code.unwrap(), 7);
+        dropped
+            .expect("stdout reader was not cancelled at the drain limit")
+            .unwrap();
         assert_eq!(before_exit.elapsed(), STDOUT_EXIT_DRAIN_LIMIT);
+        assert!(!transport.is_connected());
         assert!(control.kills().is_empty());
     }
 
