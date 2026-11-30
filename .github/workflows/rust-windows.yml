@@ -33,6 +33,9 @@ jobs:
       - name: Install Bun oracle dependencies
         run: bun install --frozen-lockfile
 
+      - name: Check native Git for the executor RPC fixture
+        run: git --version
+
       - name: Test the controller
         run: cargo test --locked --manifest-path rust/Cargo.toml -p garcon-controller --lib
 
@@ -43,4 +46,6 @@ jobs:
         run: cargo build --locked --manifest-path rust/Cargo.toml -p garcon-controller -p garcon-executor
 
       - name: Start both binaries and open and close a worker PTY
-        run: bun scripts/smoke-rust-processes.js rust/target/debug
+        run: |
+          Get-Command powershell.exe -CommandType Application -ErrorAction Stop
+          bun scripts/smoke-rust-processes.js rust/target/debug
