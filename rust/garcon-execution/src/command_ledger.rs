@@ -1,6 +1,9 @@
 use std::{cell::RefCell, cmp::Ordering, future::Future, rc::Rc};
 
-use garcon_base::errors::{DiagnosticError, ErrorMetadata};
+use garcon_base::{
+    errors::{DiagnosticError, ErrorMetadata},
+    event_loop::microtask_hop,
+};
 use garcon_contract::{
     chat_command_contracts::SteerDeliveryOutcome, chat_stop::ChatStopOutcome,
     transcript_seed::NativeSeedReceipt,
@@ -777,7 +780,9 @@ impl CommandLedger {
                 }
                 (turn_id, record.interruption_reason().copied())
             };
-            self.mark_public_terminal(chat_id, &turn_id, reason).await?;
+            let published = self.mark_public_terminal(chat_id, &turn_id, reason).await;
+            microtask_hop().await;
+            published?;
         }
     }
 

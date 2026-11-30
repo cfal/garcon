@@ -9,7 +9,10 @@ use std::{cell::Cell, rc::Rc};
 
 use async_trait::async_trait;
 use futures::future::LocalBoxFuture;
-use garcon_base::{domain_error::DomainError, interactive_deadline::read_before, log::Logger};
+use garcon_base::{
+    domain_error::DomainError, event_loop::spawn_started, interactive_deadline::read_before,
+    log::Logger,
+};
 use garcon_chats::{
     chat_list_projector::ProjectedChatListEntry,
     metadata_store::MetadataIndex,
@@ -611,11 +614,11 @@ impl StartCommands {
         let generator = self.title_generator.clone();
         let chat = chat_id.clone();
         let prompt = prompt.to_owned();
-        self.support.tasks.spawn_local(async move {
+        spawn_started(self.support.tasks.track_future(async move {
             generator
                 .maybe_generate_chat_title(&chat, &prompt, None)
                 .await;
-        });
+        }));
     }
 
     async fn response(

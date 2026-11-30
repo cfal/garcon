@@ -2,7 +2,11 @@
 
 use std::rc::Rc;
 
-use garcon_base::{KeyedLock, domain_error::DomainError};
+use garcon_base::{
+    KeyedLock,
+    domain_error::DomainError,
+    event_loop::{microtask_hop, spawn_started},
+};
 use garcon_chats::{
     agent_ownership_journal::AgentOwnershipJournal,
     registry_contracts::ChatRegistryEntry,
@@ -188,27 +192,34 @@ impl ChatPreambleSelectionService {
         input: UpdateChatPreambleSelectionRequest,
     ) -> ExecutionOperationResult<ChatPreambleSelectionUpdateOutcome> {
         let service = self.clone();
-        self.writes
-            .spawn_local(async move {
-                let key = format!("chat:{}", input.chat_id);
-                // The chat mutation lock always precedes the selection and admission lock.
-                service
-                    .deps
-                    .chat_mutation_lock
-                    .run_exclusive(
-                        &key,
-                        || async {
-                            service
-                                .deps
-                                .selection_admission_lock
-                                .run_exclusive(&key, || service.update_locked(input), None)
-                                .await?
-                        },
-                        None,
-                    )
-                    .await?
-            })
-            .await?
+        spawn_started(self.writes.track_future(async move {
+            let key = format!("chat:{}", input.chat_id);
+            // The chat mutation lock always precedes the selection and admission lock.
+            service
+                .deps
+                .chat_mutation_lock
+                .run_exclusive(
+                    &key,
+                    || async {
+                        service
+                            .deps
+                            .selection_admission_lock
+                            .run_exclusive(
+                                &key,
+                                || async {
+                                    let result = service.update_locked(input).await;
+                                    microtask_hop().await;
+                                    result
+                                },
+                                None,
+                            )
+                            .await?
+                    },
+                    None,
+                )
+                .await?
+        }))
+        .await?
     }
 
     async fn update_locked(
@@ -218,7 +229,9 @@ impl ChatPreambleSelectionService {
         use PreambleSelectionUpdateStatus::{Duplicate, Unchanged, Updated};
         let chat_id = &input.chat_id;
         let session = self.require_chat(chat_id)?;
-        let view = self.view(chat_id, None).await?;
+        let view = self.view(chat_id, None).await;
+        microtask_hop().await;
+        let view = view?;
         if view.view_id.as_str() != input.transcript_view_id {
             return Err(stale_view().into());
         }
