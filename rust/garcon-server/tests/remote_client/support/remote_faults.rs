@@ -681,7 +681,7 @@ pub struct Wire {
 }
 
 impl Wire {
-    fn new(link: &WebSocketLink) -> Self {
+    pub fn new(link: &WebSocketLink) -> Self {
         let rules = Rc::new(RefCell::new(Vec::<Rule>::new()));
         let sessions = Rc::new(RefCell::new(Vec::new()));
         let setup = Rc::new({

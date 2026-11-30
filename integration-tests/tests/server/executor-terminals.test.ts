@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import type { TerminalCreateResponse, TerminalListResponse, TerminalStreamServerMessage } from '../../../common/terminal.js';
 import { parseTerminalReference } from '../../../common/terminal-identity.js';
 import type { PrimaryWsServerMessage as ServerWsMessage } from '../../../common/ws-protocol.js';
+import { backendsForTrace } from '../../support/execution-backend.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import type { GarconTestClient } from '../../support/garcon-client.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
@@ -18,7 +19,7 @@ async function attach(client: GarconTestClient, terminalId: string, inventory: T
   return { attachmentId, attached };
 }
 
-for (const backend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const backend of backendsForTrace(['in-process', 'remote-controller-dials', 'remote-executor-dials'])) {
   test(`real PTYs preserve identity and jobs through browser/controller replacement (${backend})`, async () => {
     await withIntegrationFixture(`terminals-${backend}`, async fixture => {
       let client = fixture.client;
