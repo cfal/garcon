@@ -1,4 +1,4 @@
-use std::{cell::Cell, ffi::OsStr, fs, os::unix::fs::symlink, rc::Rc, time::Duration};
+use std::{cell::Cell, fs, os::unix::fs::symlink, rc::Rc, time::Duration};
 
 use futures::FutureExt;
 use garcon_agent_codex::app_server::{
@@ -21,6 +21,18 @@ fn options(home: &str) -> CodexAppServerClientOptions {
     }));
     options.env.insert("HOME".into(), home.into());
     options.env.insert("CODEX_HOME".into(), home.into());
+    options
+}
+
+pub(super) fn pinned_options(home: &str) -> CodexAppServerClientOptions {
+    let mut options = options(home);
+    options.env.extend([
+        (
+            "GARCON_CODEX_CLI".into(),
+            pinned_codex::binary().to_str().unwrap().into(),
+        ),
+        ("PATH".into(), std::env::var("PATH").unwrap()),
+    ]);
     options
 }
 
@@ -128,20 +140,7 @@ timeout = 15
                 serde_json::to_string(&hook).unwrap(),
             );
             fs::write(work.path().join("config.toml"), config).unwrap();
-            let mut options = options(home);
-            options.env.insert(
-                "GARCON_CODEX_CLI".into(),
-                pinned_codex::binary().to_str().unwrap().into(),
-            );
-            options.env.insert(
-                "PATH".into(),
-                std::env::var_os("PATH")
-                    .as_deref()
-                    .and_then(OsStr::to_str)
-                    .unwrap()
-                    .into(),
-            );
-            let client = CodexAppServerClient::new(options);
+            let client = CodexAppServerClient::new(pinned_options(home));
             let exited = Rc::new(Cell::new(false));
             let _subscription = client.on_event(Rc::new({
                 let exited = exited.clone();
