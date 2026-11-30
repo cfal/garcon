@@ -356,6 +356,84 @@ async fn direct_input_fanout_keeps_its_processing_gate_after_pre_run_failure() {
 }
 
 #[tokio::test]
+async fn committed_launch_rejection_projects_error_after_direct_reservation_releases() {
+    LocalSet::new()
+        .run_until(async {
+            let workspace = tempfile::tempdir().unwrap();
+            let fixture = Fixture::build(
+                workspace.path(),
+                |_, _| FixturePorts {
+                    reject_launch: true,
+                    ..Default::default()
+                },
+                |coordinator, _| Rc::new(CoordinatorReservations(coordinator.clone())),
+            )
+            .await;
+            fixture.initialize_empty_view();
+            let lease = fixture.ledger.open_producer(CHAT, "shell").unwrap();
+            let _terminal = fixture
+                .coordinator
+                .subscribe_run_ended_committed(fixture.ledger.as_ref());
+            let reservation = fixture
+                .coordinator
+                .reserve_direct_turn(
+                    CHAT,
+                    &TurnIdentity {
+                        turn_id: Some(TURN.into()),
+                        client_request_id: Some(REQUEST.into()),
+                    },
+                )
+                .unwrap();
+            idle(&fixture).await;
+            assert_eq!(
+                fixture.wiring.deps.processing.phase(CHAT),
+                Some(ChatProcessingPhase::Running)
+            );
+            fixture.events.borrow_mut().clear();
+
+            let failure = fixture
+                .coordinator
+                .run_reserved_turn(
+                    reservation,
+                    "Synthetic rejected input".into(),
+                    RunAgentTurnOptions {
+                        turn_id: Some(TURN.into()),
+                        client_request_id: Some(REQUEST.into()),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap_err();
+            assert_eq!(
+                failure.to_string(),
+                "Synthetic detached run is still active"
+            );
+            timeout(WAIT, fixture.ledger.drain_commit_notifications())
+                .await
+                .unwrap();
+            idle(&fixture).await;
+            let events = fixture.events.borrow();
+            let terminal = events
+                .iter()
+                .position(|event| {
+                    matches!(event, ServerWsMessage::ChatMessages(messages)
+                    if messages.turn_id.as_deref() == Some(TURN))
+                })
+                .expect("committed terminal fanout");
+            let activity = events[terminal + 1..]
+                .iter()
+                .find_map(|event| match event {
+                    ServerWsMessage::ChatActivityUpdated(message) => Some(message.activity_status),
+                    _ => None,
+                })
+                .expect("committed terminal activity");
+            assert_eq!(activity, Some(ChatActivityStatus::Error));
+            lease.close().unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn queued_user_row_uses_its_resend_frontier_before_provider_activation() {
     use garcon_contract::chat_types::{AssistantMessage, ChatMessage};
     use garcon_interface::producer::AgentProducedRow;

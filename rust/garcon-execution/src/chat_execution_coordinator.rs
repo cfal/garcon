@@ -997,6 +997,13 @@ impl ChatExecutionCoordinator {
             .register(chat_id, content, options)
             .await?;
         if inserted {
+            // The original's promise-based admission lets the commit observers
+            // see the input before dispatch begins. A wait in the failure path
+            // would also hold the reservation while observing a run terminal.
+            self.options
+                .host
+                .wait_for_transcript_commit_dispatch(chat_id)
+                .await;
             self.emit(CoordinatorEvent::InputAccepted(
                 chat_id,
                 options.turn_id.as_deref(),
@@ -1311,12 +1318,6 @@ impl ChatExecutionCoordinator {
                         ),
                     };
                 }
-                // An accepted input's commit observers clear the previous outcome.
-                // They must see that input before this attempt publishes its failure.
-                self.options
-                    .host
-                    .wait_for_transcript_commit_dispatch(chat)
-                    .await;
                 let publish = if reservation.execution_admission.signal().is_cancelled() {
                     Ok(())
                 } else {

@@ -38,7 +38,7 @@ use garcon_execution::{
 };
 use garcon_interface::{
     integration::AgentIntegration,
-    producer::{AgentFinalResponse, AgentProducerEvent, AgentRunOutcome},
+    producer::{AgentFinalResponse, AgentProducerEvent, AgentRunFailureDetail, AgentRunOutcome},
     services::{AgentSteerResult, AgentSteerTarget},
 };
 use garcon_js::clock::ManualClock;
@@ -67,6 +67,7 @@ const REQUEST: &str = "request-1";
 struct IdleExecution {
     abort_commits_terminal: Option<(Rc<AgentRegistry>, Rc<TranscriptLedgerService>)>,
     abort_return: RefCell<Option<oneshot::Receiver<()>>>,
+    rejected_launch: Option<Rc<TranscriptLedgerService>>,
 }
 
 impl ExecutionIntegrationDirectory for IdleExecution {
@@ -113,7 +114,22 @@ fn agents(ledger: Rc<TranscriptLedgerService>) -> Rc<AgentRegistry> {
 
 #[async_trait(?Send)]
 impl AgentTurnRunnerPort for IdleExecution {
-    async fn run_agent_turn(&self, _: &str, _: &str, _: RunAgentTurnOptions) -> ExecutorResult<()> {
+    async fn run_agent_turn(
+        &self,
+        chat: &str,
+        _: &str,
+        options: RunAgentTurnOptions,
+    ) -> ExecutorResult<()> {
+        if let Some(ledger) = &self.rejected_launch {
+            let run = ledger.begin_run(chat, options.turn_id.as_deref())?;
+            let detail = AgentRunFailureDetail {
+                code: "SESSION_BUSY".into(),
+                message: Some("Synthetic detached run is still active".into()),
+            };
+            let error = detail.message.clone().unwrap();
+            ledger.fail_run(chat, &run, Some(detail))?;
+            return Err(error.into());
+        }
         panic!("an idle chat has no queued turn to run");
     }
     async fn capture_steer_target(
@@ -154,6 +170,12 @@ impl AgentTurnRunnerPort for IdleExecution {
 
 #[async_trait(?Send)]
 impl ChatExecutionCoordinatorHost for IdleExecution {
+    async fn wait_for_transcript_commit_dispatch(&self, chat: &str) {
+        if let Some(ledger) = &self.rejected_launch {
+            ledger.capture_after_commit_dispatch(chat, || ()).await;
+        }
+    }
+
     async fn wait_for_interrupted_terminal_enqueue(&self, chat: &str, run: &str) {
         if let Some((agents, ledger)) = &self.abort_commits_terminal {
             agents
@@ -228,6 +250,7 @@ fn coordinator(
             .abort_commits_terminal
             .then(|| (agents.clone(), ledger.clone())),
         abort_return: RefCell::new(ports.abort_return),
+        rejected_launch: ports.reject_launch.then(|| ledger.clone()),
     });
     let next_id = Cell::new(0);
     ChatExecutionCoordinator::new(
@@ -350,6 +373,7 @@ struct Fixture {
 struct FixturePorts {
     abort_commits_terminal: bool,
     abort_return: Option<oneshot::Receiver<()>>,
+    reject_launch: bool,
     working_directory_settlement:
         Option<Rc<dyn garcon_execution::turn_terminal_settlement::WorkingDirectorySettlementPort>>,
     input_transcript: Option<Rc<dyn AcceptedInputTranscriptPort>>,
