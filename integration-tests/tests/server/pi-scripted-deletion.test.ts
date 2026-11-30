@@ -4,6 +4,7 @@ import { describe, expect, test } from 'bun:test';
 import { chatCompletionsText } from '../../support/fake-chat-completions-model.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { waitForVisibleResponse } from '../../support/live-agent.js';
+import { rejectionOf } from '../../support/promise-assertions.js';
 import {
   piNativeSession,
   scriptedPiRunRequest,
@@ -65,7 +66,7 @@ describe.skipIf(process.platform === 'win32')('scripted Pi deletion', () => {
             expect(processes.filter(processAlive)).toEqual([siblingPid]);
             expect((await fixture.client.listChats()).sessions.map(({ id }) => id)).toEqual([siblingId]);
             expect(await readFile(native.path, 'utf8')).toContain(nativeBefore);
-            await expect(fixture.client.reloadChat(chatId)).rejects.toMatchObject({
+            expect(await rejectionOf(fixture.client.reloadChat(chatId))).toMatchObject({
               response: { code: 'SESSION_NOT_FOUND' },
             });
 
