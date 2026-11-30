@@ -16,7 +16,7 @@ repository root. `Tests` counts the declarations in the file. A status is
 | server/controller/agents/__tests__/executor-routing.test.ts | 11 | unreviewed |  |
 | server/controller/agents/__tests__/legacy-transcript-seed-bytes.test.js | 2 | tests | `garcon-contract/tests/interface_cases/transcript_seed_projection.rs::renders_every_message_class_exactly_as_the_pre_projection_release_did` and `garcon-contract/tests/interface_cases/transcript_seed_projection.rs::keeps_the_tools_the_projection_renderer_learned_about_empty_here` pin the original's byte lengths and SHA-256. |
 | server/controller/agents/__tests__/model-catalog-cache.test.js | 5 | tests | `tests/cases/agent-model-catalog` pins TTL reuse, failed lookup eviction, stale rejection, and concurrent waiter identity across clear. Direct tests in `tests/agent_model_catalog.rs` pin rebuilding after clear and stale resolution before any new fetch. |
-| server/controller/agents/__tests__/producer-bindings.test.js | 9 | unreviewed |  |
+| server/controller/agents/__tests__/producer-bindings.test.js | 9 | tests | `tests/producer_bindings.rs::producer_binding_recordings` replays subscription deduplication, isolated publication and sink failures, captured scope, concurrent close, replacement routing, steerable control-only routing, and per-waiter deadline/cancellation. `tests/producer_bindings.rs::does_not_retain_replaced_integrations_after_their_final_binding_closes` pins retired integration release. |
 | server/controller/agents/__tests__/registry-session-cache.test.js | 29 | unreviewed |  |
 | server/controller/agents/__tests__/runtime-router-compact.test.js | 5 | unreviewed |  |
 | server/controller/agents/__tests__/runtime-router-fork.test.js | 10 | unreviewed |  |
