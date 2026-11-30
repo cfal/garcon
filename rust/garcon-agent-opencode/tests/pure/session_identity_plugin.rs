@@ -276,7 +276,8 @@ fn keeps_compaction_enabled_without_the_retired_operation_identity_plugin() {
 
     assert!(!server_instance.contains("OPENCODE_DISABLE_AUTOCOMPACT"));
     assert!(!server_instance.contains("operation-identity-plugin"));
-    assert!(!server_instance.contains("'--pure'"));
+    assert!(!server_instance.contains("operation_identity_plugin"));
+    assert!(!server_instance.contains("\"--pure\""));
     // The plugin the compiled original extracts at startup is embedded instead.
     assert!(GARCON_SESSION_IDENTITY_PLUGIN.contains("'shell.env'"));
 }
