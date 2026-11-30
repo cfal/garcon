@@ -20,7 +20,8 @@ use garcon_chats::{
         AgentCommandReplyContext, AgentCommandSource, ServerControlDisposition, ServerControlInput,
     },
     agent_resume_controller::{
-        AgentResumeCommands, AgentResumeController, AgentResumeFailure, AgentResumeRequest,
+        AgentResumeCommands, AgentResumeController, AgentResumeFailure, AgentResumeFailureKind,
+        AgentResumeRequest,
     },
     agent_schedule_controller::{
         AgentCommandScheduler, AgentScheduleController, AgentScheduleError,
@@ -48,6 +49,7 @@ use garcon_contract::{
     chat_id::{ChatId, parse_chat_id},
     chat_parentage::{ChatLineage, ChatLineageKind},
     error_codes::ErrorCode,
+    garcon_agent_result::AgentPreambleRejectionReason,
     garcon_command_results::parse_garcon_command_result,
     garcon_commands::GarconEdgeCommand,
     garcon_resume_agent::parse_garcon_resume_agent,
@@ -1114,6 +1116,163 @@ fn stop_chat(chat: &str, parent: Option<&str>) -> NewChatRegistryEntry {
     );
     new.entry.parent_chat_id = parent.map(id);
     new
+}
+
+fn request_child_resume(controller: &AgentResumeController) {
+    controller.request(source(), parse_garcon_resume_agent(&format!(
+        "<garcon-resume-agent ref=\"fixture\" chat-id=\"{TARGET}\">\nSynthetic follow-up.\n</garcon-resume-agent>"
+    )).unwrap());
+}
+
+#[tokio::test]
+async fn rejects_a_nondelegated_edge_without_taking_a_foreign_lock() {
+    LocalSet::new()
+        .run_until(async {
+            for (parent, lineage) in [
+                (None, None),
+                (Some(OTHER), None),
+                (None, Some(ChatLineageKind::Fork)),
+                (None, Some(ChatLineageKind::Handoff)),
+            ] {
+                let root = tempfile::tempdir().unwrap();
+                let registry = ChatRegistry::open(root.path()).await.unwrap();
+                registry.add_chat(stop_chat(SOURCE, None)).unwrap();
+                let mut target = stop_chat(TARGET, parent);
+                target.entry.lineage = lineage.map(|kind| ChatLineage {
+                    source_chat_id: id(SOURCE),
+                    kind,
+                    transcript_view_id: VIEW.into(),
+                    ordinal: 3,
+                });
+                registry.add_chat(target).unwrap();
+                registry.flush().await.unwrap();
+                let probe = Rc::new(Fixture::default());
+                let context = probe.context();
+                let tasks = context.replies.tasks.clone();
+                let resume = AgentResumeController::new(
+                    context,
+                    registry,
+                    probe.clone(),
+                    probe.clone(),
+                    Rc::new(|| "unused".into()),
+                );
+                probe
+                    .lock
+                    .run_exclusive(
+                        &format!("chat:{TARGET}"),
+                        || async {
+                            request_child_resume(&resume);
+                            tasks.close();
+                            tokio::time::timeout(Duration::from_secs(5), tasks.wait())
+                                .await
+                                .expect("foreign target lock must not delay the rejection");
+                        },
+                        None,
+                    )
+                    .await
+                    .unwrap();
+                let replies = probe.control.borrow();
+                assert_eq!(replies.len(), 1);
+                let detail =
+                    serde_json::to_value(parse_garcon_command_result(&replies[0].content).unwrap())
+                        .unwrap();
+                assert_eq!(detail["status"], "rejected");
+                assert_eq!(detail["reason"], "not-delegated");
+                assert!(detail.get("chatId").is_none());
+            }
+        })
+        .await;
+}
+
+struct ResumeRefusal {
+    lock: Rc<KeyedLock>,
+    failure: Cell<Option<AgentResumeFailureKind>>,
+    called: Cell<bool>,
+}
+
+#[async_trait(?Send)]
+impl AgentResumeCommands for ResumeRefusal {
+    async fn submit_agent_command_resume_locked(
+        &self,
+        input: AgentResumeRequest<'_>,
+        _: &CancellationToken,
+        _: f64,
+    ) -> Result<String, AgentResumeFailure> {
+        assert!(!self.called.replace(true));
+        assert_eq!((input.source_chat_id, input.chat_id), (SOURCE, TARGET));
+        assert!(chat_lock_is_held(&self.lock, SOURCE).await);
+        assert!(chat_lock_is_held(&self.lock, TARGET).await);
+        Err(AgentResumeFailure {
+            kind: self.failure.take().unwrap(),
+            cause: "Synthetic admission refusal".into(),
+        })
+    }
+}
+
+#[tokio::test]
+async fn preserves_the_authorized_child_after_busy_or_preamble_rejection() {
+    LocalSet::new()
+        .run_until(async {
+            for (kind, status, reason) in [
+                (
+                    AgentResumeFailureKind::DomainOrValidation(ErrorCode::SESSION_BUSY),
+                    "rejected",
+                    "busy",
+                ),
+                (
+                    AgentResumeFailureKind::Preamble(
+                        AgentPreambleRejectionReason::SlashCommandBlocked,
+                    ),
+                    "preamble-rejected",
+                    "slash-command-blocked",
+                ),
+                (
+                    AgentResumeFailureKind::Preamble(
+                        AgentPreambleRejectionReason::CompositionInvalid,
+                    ),
+                    "preamble-rejected",
+                    "composition-invalid",
+                ),
+            ] {
+                let root = tempfile::tempdir().unwrap();
+                let registry = ChatRegistry::open(root.path()).await.unwrap();
+                registry.add_chat(stop_chat(SOURCE, None)).unwrap();
+                registry.add_chat(stop_chat(TARGET, Some(SOURCE))).unwrap();
+                registry.flush().await.unwrap();
+                let probe = Rc::new(Fixture::default());
+                let commands = Rc::new(ResumeRefusal {
+                    lock: probe.lock.clone(),
+                    failure: Cell::new(Some(kind)),
+                    called: Cell::new(false),
+                });
+                let context = probe.context();
+                let tasks = context.replies.tasks.clone();
+                let resume = AgentResumeController::new(
+                    context,
+                    registry.clone(),
+                    commands.clone(),
+                    probe.clone(),
+                    Rc::new(|| "fixture-id".into()),
+                );
+                request_child_resume(&resume);
+                tasks.close();
+                tasks.wait().await;
+                assert!(commands.called.get());
+                let replies = probe.control.borrow();
+                assert_eq!(replies.len(), 1);
+                let detail =
+                    serde_json::to_value(parse_garcon_command_result(&replies[0].content).unwrap())
+                        .unwrap();
+                assert_eq!(detail["status"], status);
+                assert_eq!(detail["reason"], reason);
+                assert_eq!(detail["chatId"], TARGET);
+                assert_eq!(
+                    registry.get_chat(TARGET).unwrap().parent_chat_id,
+                    Some(id(SOURCE))
+                );
+            }
+        })
+        .await;
 }
 
 #[derive(Debug, PartialEq, Eq)]
