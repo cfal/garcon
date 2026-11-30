@@ -476,9 +476,59 @@ while :; do sleep 1; done"#,
 }
 
 #[tokio::test]
-async fn cancellation_in_the_dispatch_turn_reports_an_unknown_mutation_outcome() {
+async fn cancelled_native_dispatch_is_uncertain_while_cancelled_lock_acquisition_is_definite() {
     locally(async {
+        use garcon_base::keyed_lock::KeyedLock;
+
+        use super::service_errors::git_service_error;
+
         let git = FakeGit::new("exit 0");
+        let lock = KeyedLock::new();
+        let (entered, entered_rx) = oneshot::channel();
+        let (release, release_rx) = oneshot::channel();
+        let owner = lock.run_exclusive(
+            git.cwd(),
+            || async {
+                entered.send(()).unwrap();
+                release_rx.await.unwrap();
+            },
+            None,
+        );
+        let waiting = async {
+            entered_rx.await.unwrap();
+            let (git, lock) = (&git, &lock);
+            let caller = CancellationToken::new();
+            let opts = ExecutorCallOptions {
+                signal: Some(caller.clone()),
+                ..Default::default()
+            };
+            let result = with_git_operation(git.cwd(), Some(opts), true, |signal| async move {
+                lock.run_exclusive(
+                    git.cwd(),
+                    || async {
+                        Err::<(), Box<dyn std::error::Error>>("cancelled work must not run".into())
+                    },
+                    Some(&signal),
+                )
+                .await?
+            });
+            tokio::pin!(result);
+            assert!(futures::poll!(&mut result).is_pending());
+            caller.cancel();
+            let failure = git_service_error(result.await.unwrap_err());
+            assert_eq!(
+                failure.downcast_ref::<GitServiceError>().unwrap().code,
+                GitServiceErrorCode::GIT_TIMEOUT
+            );
+            release.send(()).unwrap();
+        };
+        let (owner, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+            tokio::join!(owner, waiting)
+        })
+        .await
+        .unwrap();
+        owner.unwrap();
+
         let caller = CancellationToken::new();
         let opts = ExecutorCallOptions {
             signal: Some(caller.clone()),

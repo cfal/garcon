@@ -288,6 +288,39 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn read_cancellation_recognizes_native_timeout_and_abort_flags() {
+        use crate::git::service_errors::git_service_error;
+
+        for (timed_out, aborted, expected) in [
+            (Some(true), None, GitServiceErrorCode::GIT_TIMEOUT),
+            (None, Some(true), GitServiceErrorCode::GIT_TIMEOUT),
+            (
+                Some(false),
+                Some(false),
+                GitServiceErrorCode::GIT_OPERATION_FAILED,
+            ),
+        ] {
+            let error = GitProcessError {
+                message: "native process failed".into(),
+                code: Some(1),
+                stdout: String::new(),
+                stderr: String::new(),
+                timed_out,
+                aborted,
+            };
+            assert_eq!(
+                is_git_cancellation(&error),
+                expected == GitServiceErrorCode::GIT_TIMEOUT
+            );
+            let mapped = git_service_error(error.into());
+            assert_eq!(
+                mapped.downcast_ref::<GitServiceError>().unwrap().code,
+                expected
+            );
+        }
+    }
+
     #[tokio::test]
     async fn preaborted_git_scope_preserves_abort_metadata() {
         let signal = CancellationToken::new();
