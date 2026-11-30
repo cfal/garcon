@@ -516,10 +516,14 @@ ports:
 
 For a specific title that does not apply, write
 ``Not applicable: KIND `TITLE` [reason: EVIDENCE]``. Use exactly one of
-`injection-only`, `no production caller`, or `unit stays JavaScript`.
+`injection-only`, `no production caller`, `unit stays JavaScript`, or
+`input not representable`.
 Name the original title and give the production evidence. For
 `unit stays JavaScript`, the reason is the backticked shipped asset path,
 then `; `, then the backticked original test file that still covers it.
+For `input not representable`, name the Rust type or signature that excludes
+the input, then `; `, then a backticked `file.rs::test_name` checking the
+untyped entry point or the literal `no untyped entry` when no such entry exists.
 An exempt title is not a coverage gap; any remaining applicable gap still
 requires `partial`. A whole-file `not applicable` row needs a prose reason.
 

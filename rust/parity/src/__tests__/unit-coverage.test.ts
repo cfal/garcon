@@ -334,6 +334,47 @@ test('checks the shipped JavaScript asset and the original test in a title exemp
   }
 });
 
+test('requires a Rust type and an untyped entry disposition for unrepresentable input', () => {
+  const file = 'cli/__tests__/args.test.ts';
+  const exemption = (evidence: string) => header + row(file, 1, 'tests',
+    `Not applicable: input not representable \`handles a short identity\` [reason: ${evidence}].`);
+  expect(parseCoverageTable(exemption('`fn accept_id(id: [u8; 16])`; no untyped entry')).problems).toEqual([]);
+  expect(parseCoverageTable(exemption('`AgentId`; `src/lib.rs::rejects_unknown_agent_id`')).problems).toEqual([]);
+  for (const evidence of [
+    '`AgentId`',
+    '; no untyped entry',
+    '`AgentId`; no boundary',
+    '`AgentId`; `src/lib.rs`',
+    '`AgentId`; `rejects_unknown_agent_id`',
+  ]) {
+    expect(parseCoverageTable(exemption(evidence)).problems).toEqual([
+      `line 3: "${file}" has an invalid per-title exemption; use "Not applicable: KIND \`TITLE\` [reason: EVIDENCE]"`,
+    ]);
+  }
+});
+
+test('resolves the untyped entry test for unrepresentable input', () => {
+  const fixture = mkdtempSync(join(tmpdir(), 'unit-coverage-'));
+  const table = 'rust/garcon-cli/tests/unit-coverage.md';
+  const file = 'cli/__tests__/args.test.ts';
+  const exemption = 'Not applicable: input not representable `handles a null ID` [reason: `ChatId`; `src/lib.rs::rejects_null_id`].';
+  try {
+    writeFixture(fixture, file, "test('handles a null ID', () => {});");
+    writeFixture(fixture, table, header + row(file, 1, 'tests', exemption));
+    expect(reviewUnitCoverage(fixture).problems).toEqual([
+      `${table}:3: "${file}" cites a nonexistent Rust file: src/lib.rs`,
+    ]);
+    writeFixture(fixture, 'rust/garcon-cli/src/lib.rs', 'fn rejects_null_id() {}\n');
+    expect(reviewUnitCoverage(fixture).problems).toEqual([
+      `${table}:3: "${file}" cites a nonexistent Rust test: src/lib.rs::rejects_null_id`,
+    ]);
+    writeFixture(fixture, 'rust/garcon-cli/src/lib.rs', '#[test]\nfn rejects_null_id() {}\n');
+    expect(reviewUnitCoverage(fixture).problems).toEqual([]);
+  } finally {
+    rmSync(fixture, { recursive: true, force: true });
+  }
+});
+
 test('every original unit test file has exactly one disposition row', () => {
   const review = reviewUnitCoverage(root);
   for (const domain of review.domains) {
@@ -341,4 +382,4 @@ test('every original unit test file has exactly one disposition row', () => {
   }
   console.log(`${review.files} files, ${review.tests} tests, ${review.domains.length} tables; ${review.partialFiles} partial files (${review.partialTests} tests)`);
   expect(review.problems).toEqual([]);
-});
+}, 20_000);

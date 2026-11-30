@@ -3,8 +3,11 @@
 // "Unit coverage dispositions".
 //
 // Per-title exemptions use "Not applicable: KIND `TITLE` [reason: EVIDENCE]".
-// KIND is exactly "injection-only", "no production caller", or "unit stays
-// JavaScript". The JavaScript reason names "`shipped/asset.mjs`; `original/test.test.js`".
+// KIND is exactly "injection-only", "no production caller", "unit stays
+// JavaScript", or "input not representable". The JavaScript reason names
+// "`shipped/asset.mjs`; `original/test.test.js`". An unrepresentable-input
+// reason names the Rust type or signature, then "; " and either
+// a backticked "file.rs::test_name" at the untyped boundary or "no untyped entry".
 // A whole-file "not applicable" row instead describes the reason in prose.
 
 import { existsSync, readFileSync, statSync } from 'node:fs';
@@ -19,13 +22,22 @@ export type CoverageStatus = (typeof COVERAGE_STATUSES)[number];
 const COMPLETE_STATUSES = new Set<CoverageStatus>(['tests', 'recording', 'suite']);
 const GAP_LANGUAGE = /(?:^|[.;:]\s+)(?:missing|partial)\b|\b(?:nearest|missing (?:coverage|titles?|interleavings)|partial coverage|not (?:yet )?(?:traced|covered|ported)|as missing or partial)\b|\bare missing\./i;
 const EXEMPTION_MARKER = /\bnot applicable\s*:/i;
-const TITLE_EXEMPTION = /\bnot applicable: (injection-only|no production caller|unit stays JavaScript) `([^`]+)` \[reason: ([^\]]*)\]/gi;
+const TITLE_EXEMPTION = /\bnot applicable: (injection-only|no production caller|unit stays JavaScript|input not representable) `([^`]+)` \[reason: ((?:`[^`\r\n]+`|[^`\]\r\n])*)\]/gi;
 const JAVASCRIPT_EVIDENCE = /^`([\w./-]+\.[cm]?js)`; `([\w./-]+)`$/;
+const UNTYPED_ENTRY_TEST = /^`[\w./-]+\.rs::\w+(?:::\w+)*`$/;
+
+function describesUnrepresentableInput(reason: string): boolean {
+  const separator = reason.lastIndexOf('; ');
+  if (separator === -1 || !/[\p{L}\p{N}]/u.test(reason.slice(0, separator))) return false;
+  const entry = reason.slice(separator + 2);
+  return entry === 'no untyped entry' || UNTYPED_ENTRY_TEST.test(entry);
+}
 
 function coverageProse(coverage: string): { prose: string; javascript: { asset: string; test: string }[] } {
   const javascript: { asset: string; test: string }[] = [];
   const withoutExemptions = coverage.replace(TITLE_EXEMPTION, (clause, kind: string, title: string, reason: string) => {
     if (!title.trim() || !/[\p{L}\p{N}]/u.test(reason)) return clause;
+    if (kind.toLowerCase() === 'input not representable' && !describesUnrepresentableInput(reason)) return clause;
     if (kind.toLowerCase() === 'unit stays javascript') {
       const paths = JAVASCRIPT_EVIDENCE.exec(reason);
       if (!paths || !isOriginalTestFile(paths[2])) return clause;
