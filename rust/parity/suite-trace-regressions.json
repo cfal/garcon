@@ -118,7 +118,8 @@
         "test": "scripted Antigravity steering > holds a steer while a command awaits approval and delivers it into the same turn",
         "path": "$.chatOrder[\"chat-activity-updated\"][\"1\"][\"{{chatId1}}\"]",
         "expected": "11 items",
-        "actual": "10 items: [{\"type\":\"chat-activity-updated\",\"chat\":\"{{chatId1}}\",\"detail\":\"working\"},{\"type\":\"chat-activity-updated\",\"chat\":\"{{c..."
+        "actual": "10 items: [{\"type\":\"chat-activity-updated\",\"chat\":\"{{chatId1}}\",\"detail\":\"working\"},{\"type\":\"chat-activity-updated\",\"chat\":\"{{c...",
+        "note": "Duplicate processing/activity publication: the two held stacks end on identical null/complete payloads; Bun's post-terminal empty drain repeats both. Pending the distinct-consecutive-value projection."
       }
     ],
     "worker-dials": [
@@ -186,7 +187,8 @@
         "test": "scripted Antigravity steering > holds a steer while a command awaits approval and delivers it into the same turn",
         "path": "$.chatOrder[\"chat-activity-updated\"][\"1\"][\"{{chatId1}}\"]",
         "expected": "11 items",
-        "actual": "10 items: [{\"type\":\"chat-activity-updated\",\"chat\":\"{{chatId1}}\",\"detail\":\"working\"},{\"type\":\"chat-activity-updated\",\"chat\":\"{{c..."
+        "actual": "10 items: [{\"type\":\"chat-activity-updated\",\"chat\":\"{{chatId1}}\",\"detail\":\"working\"},{\"type\":\"chat-activity-updated\",\"chat\":\"{{c...",
+        "note": "Duplicate processing/activity publication: the two held stacks end on identical null/complete payloads; Bun's post-terminal empty drain repeats both. Pending the distinct-consecutive-value projection."
       }
     ]
   }
