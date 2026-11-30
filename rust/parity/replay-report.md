@@ -2,14 +2,14 @@
 
 Build: `garcon-server`
 
-Passed: 13365/13365 cases
-Matched natively: 123/13365 cases
-Matched via fallback: 13242/13365 cases
-Unported: 0/13365 cases
-Blocked by an unported step: 0/13365 cases
-After an unported write: 0/13365 cases
-Mismatching: 0/13365 cases
-Disk snapshots matched: 125/125 scenarios
+Passed: 13385/13385 cases
+Matched natively: 123/13385 cases
+Matched via fallback: 13262/13385 cases
+Unported: 0/13385 cases
+Blocked by an unported step: 0/13385 cases
+After an unported write: 0/13385 cases
+Mismatching: 0/13385 cases
+Disk snapshots matched: 127/127 scenarios
 
 ## Scenarios
 
@@ -117,6 +117,8 @@ Disk snapshots matched: 125/125 scenarios
 | shared-representations | 12/12 | 0/12 | 0 | 0 | 0 | 0 |
 | shares-export | 33/33 | 0/33 | 0 | 0 | 0 | 0 |
 | shell-command-surrogate | 4/4 | 0/4 | 0 | 0 | 0 | 0 |
+| shell-fork-run-surrogate | 10/10 | 0/10 | 0 | 0 | 0 | 0 |
+| shell-handoff-surrogate | 10/10 | 0/10 | 0 | 0 | 0 | 0 |
 | shell-queue-surrogates | 18/18 | 0/18 | 0 | 0 | 0 | 0 |
 | shell-reload-frozen-prefix | 15/15 | 0/15 | 0 | 0 | 0 | 0 |
 | shell-scheduled-surrogates | 5/5 | 0/5 | 0 | 0 | 0 | 0 |

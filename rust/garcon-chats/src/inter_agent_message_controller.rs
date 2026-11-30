@@ -6,6 +6,7 @@ use async_trait::async_trait;
 use futures::{FutureExt, future::LocalBoxFuture, future::join_all};
 use garcon_base::{
     domain_error::as_domain_error,
+    event_loop::microtask_hop,
     interactive_deadline::interactive_deadline,
     keyed_lock::{KeyedLock, LockAborted},
 };
@@ -174,6 +175,8 @@ impl InterAgentMessageController {
                             .map(|target| self.deliver_to_target(input, &source, target, signal)),
                     )
                     .await;
+                    // Like Promise.allSettled, this must suspend even if every target is ready.
+                    microtask_hop().await;
                     if signal.is_cancelled() {
                         return;
                     }

@@ -173,6 +173,7 @@ impl AcceptedInputControls for HandlerFake {
         &self,
         _chat: &str,
         content: &str,
+        _raw_content: Option<&str>,
         _command: &QueueCommandIdentity,
         submission: &StoredQueueSubmissionIdentity,
     ) -> ExecutionOperationResult<QueueCommandMutationResult> {
@@ -620,6 +621,7 @@ async fn trace_with_effects(spec: &Value, on_effect: impl Fn(&str) + 'static) ->
                 .enqueue_steer(AcceptedQueueSteerCreate {
                     command: queue_command(),
                     content: "new work".into(),
+                    raw_content: None,
                     client_message_id: "message".into(),
                     transcript_view_id: "view".into(),
                     settlement: fake.clone(),
@@ -756,6 +758,29 @@ async fn matching_input_check_continues_to_control_read_before_later_io() {
 #[tokio::test]
 async fn absent_preparation_continues_to_project_admission_before_later_io() {
     assert_admission_precedes_later_io("read", "project").await;
+}
+
+#[tokio::test]
+async fn direct_admission_suspends_before_read_and_before_project_admission() {
+    let effects = Rc::new(RefCell::new(Vec::new()));
+    let scenario = json!({"mode":"schedule"});
+    let mut admission = std::pin::pin!(trace_with_effects(&scenario, {
+        let effects = effects.clone();
+        move |effect| {
+            if let Some(effect) = ["match", "read", "project"]
+                .into_iter()
+                .find(|name| *name == effect)
+            {
+                effects.borrow_mut().push(effect);
+            }
+        }
+    }));
+    assert!(futures::poll!(&mut admission).is_pending());
+    assert_eq!(*effects.borrow(), ["match"]);
+    assert!(futures::poll!(&mut admission).is_pending());
+    assert_eq!(*effects.borrow(), ["match", "read"]);
+    assert_eq!(admission.await["result"], "scheduled");
+    assert_eq!(*effects.borrow(), ["match", "read", "project"]);
 }
 
 #[tokio::test]
