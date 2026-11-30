@@ -13,6 +13,7 @@ use url::Url;
 use super::*;
 
 const REMOTE: &str = "33333333-3333-4333-8333-333333333333";
+const DETACHED_ANSWER: &str = "Synthetic output persisted by the detached worker";
 
 struct Worker {
     child: Child,
@@ -182,15 +183,32 @@ async fn start_remote(
 }
 
 async fn await_remote_ready(controller: &Controller) {
+    await_remote_status(controller, |entry| entry["availability"] == "ready").await;
+}
+
+async fn await_remote_status(controller: &Controller, matches: impl Fn(&Value) -> bool) {
     loop {
         let body = controller.get("/api/v1/executors").await;
         if body["executors"]
             .as_array()
             .unwrap()
             .iter()
-            .any(|entry| entry["id"] == REMOTE && entry["availability"] == "ready")
+            .any(|entry| entry["id"] == REMOTE && matches(entry))
         {
             return;
+        }
+        tokio::task::yield_now().await;
+    }
+}
+
+async fn await_native_source(controller: &Controller) -> PathBuf {
+    let path = format!("/api/v1/chats/details?chatId={CHAT}");
+    loop {
+        let details = controller.get(&path).await;
+        if details["agentSessionId"].is_string() {
+            let source = &details["transcriptSource"];
+            assert_eq!(source["kind"], "filesystem-path", "{details}");
+            return source["value"].as_str().unwrap().into();
         }
         tokio::task::yield_now().await;
     }
@@ -205,6 +223,33 @@ async fn settled_receipt(controller: &Controller, accepted: &Value) -> Value {
         let outcome = controller.get(&path).await;
         if outcome["state"] != "pending" {
             return outcome;
+        }
+        tokio::task::yield_now().await;
+    }
+}
+
+fn assert_native_turn_still_running(reply: &Value) {
+    assert_eq!(reply["type"], "client-request-error", "{reply}");
+    assert_eq!(reply["code"], "HISTORY_LOAD_FAILED", "{reply}");
+    assert!(
+        reply["message"]
+            .as_str()
+            .unwrap()
+            .contains("turn is still running"),
+        "{reply}"
+    );
+}
+
+async fn await_native_answer(path: &Path) {
+    loop {
+        let jsonl = fs::read_to_string(path).await.unwrap();
+        if let Some((complete, _)) = jsonl.rsplit_once('\n')
+            && complete.lines().any(|line| {
+                let record: Value = garcon_js::json::from_str(line).unwrap();
+                record["type"] == "assistant" && record["content"] == DETACHED_ANSWER
+            })
+        {
+            return;
         }
         tokio::task::yield_now().await;
     }
@@ -484,9 +529,18 @@ async fn controller_crash_leaves_remote_turn_alive_but_fences_its_old_controller
                     .len(),
                 1
             );
+            let native_session = await_native_source(&original).await;
+            assert!(native_session.starts_with(workspace.path("worker-config")));
             let before = original.get(&history_path).await;
             assert!(before["lastOrdinal"].as_u64().unwrap() > second_ordinal);
             assert_same_earlier_page(&earlier, &original.get(&earlier_path).await);
+            let before_rows = workspace.ledger_store().current_rows(CHAT).unwrap();
+            assert_eq!(before_rows.last().unwrap().ordinal, before["lastOrdinal"]);
+            assert!(
+                !before_rows
+                    .iter()
+                    .any(|row| matches!(row.data, LedgerRowData::RunEnded { .. }))
+            );
             let port = original.port;
             original.kill().await;
 
@@ -503,8 +557,16 @@ async fn controller_crash_leaves_remote_turn_alive_but_fences_its_old_controller
             let history = restarted.get(&history_path).await;
             assert_eq!(history["transcriptViewId"], before["transcriptViewId"]);
             assert_eq!(history["messages"], before["messages"]);
+            assert_eq!(history["lastOrdinal"], before["lastOrdinal"]);
+            assert_eq!(
+                workspace.ledger_store().current_rows(CHAT).unwrap(),
+                before_rows
+            );
             assert_same_earlier_page(&earlier, &restarted.get(&earlier_path).await);
 
+            await_remote_status(&restarted, |entry| entry["bulk"]["availability"] == "ready").await;
+            let mut browser = browser::Browser::connect(&restarted).await;
+            assert_native_turn_still_running(&browser.reload("reload-while-detached").await);
             let blocked = restarted
                 .response(
                     202,
@@ -528,7 +590,45 @@ async fn controller_crash_leaves_remote_turn_alive_but_fences_its_old_controller
             assert!(appended > history["lastOrdinal"].as_u64().unwrap());
             assert_same_earlier_page(&earlier, &restarted.get(&earlier_path).await);
             model.assert_idle();
-            drop(held);
+            let before_release = restarted.get(&history_path).await;
+            let before_release_rows = workspace.ledger_store().current_rows(CHAT).unwrap();
+            held.finish(DETACHED_ANSWER);
+            await_native_answer(&native_session).await;
+            assert_eq!(restarted.get(&history_path).await, before_release);
+            assert_eq!(
+                workspace.ledger_store().current_rows(CHAT).unwrap(),
+                before_release_rows
+            );
+
+            let reloaded = loop {
+                let result = browser.reload("reload-detached-answer").await;
+                if result["type"] == "chat-reloaded" {
+                    break result;
+                }
+                // A complete native record can be visible before finalization clears busy.
+                assert_native_turn_still_running(&result);
+            };
+            assert_ne!(&reloaded["transcriptViewId"], view);
+            let reloaded_history = restarted.get(&history_path).await;
+            assert_eq!(
+                reloaded_history["transcriptViewId"],
+                reloaded["transcriptViewId"]
+            );
+            assert_eq!(reloaded_history["messages"], reloaded["messages"]);
+            assert_eq!(
+                reloaded["messages"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter(|row| {
+                        row["message"]["type"] == "assistant-message"
+                            && row["message"]["content"] == DETACHED_ANSWER
+                    })
+                    .count(),
+                1,
+                "{reloaded}"
+            );
+            model.assert_idle();
             restarted.kill().await;
             worker.stop().await;
         })

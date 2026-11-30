@@ -1,5 +1,5 @@
 use futures::{SinkExt, StreamExt};
-use garcon_contract::ws_requests::ChatSubscribeRequest;
+use garcon_contract::ws_requests::{ChatReloadRequest, ChatSubscribeRequest};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream, connect_async, tungstenite::Message};
 
 use super::{CHAT, Controller, TcpStream, Value};
@@ -29,7 +29,7 @@ impl Browser {
             {
                 Message::Text(text) => {
                     let value: Value = garcon_js::json::from_str(&text).unwrap();
-                    if value["clientRequestId"] == id {
+                    if value["clientRequestId"] == id && value["type"] != "chat-reload-progress" {
                         return value;
                     }
                 }
@@ -37,6 +37,11 @@ impl Browser {
                 _ => {}
             }
         }
+    }
+
+    pub async fn reload(&mut self, id: &str) -> Value {
+        let body = ChatReloadRequest::new(Some(id.into()), Some(CHAT.into()));
+        self.request(id, serde_json::to_value(body).unwrap()).await
     }
 
     pub async fn replay(
