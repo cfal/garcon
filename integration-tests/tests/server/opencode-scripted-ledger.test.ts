@@ -744,4 +744,57 @@ describe.skipIf(process.platform !== 'linux')('OpenCode scripted ledger', () => 
     });
     await waitForSupervisorExit(supervised);
   }, 120_000);
+
+  test('[TLV5-L07.07-OPENCODE-SCRIPTED-02] [TLV5-TEST.02-OPENCODE-SCRIPTED-01] rejects mounted duplicate Start before a second native call', async () => {
+    await withLedgerFixture('opencode-duplicate-start', async (fixture, { model }) => {
+      const { client } = fixture;
+      const chatId = fixture.newChatId();
+      const request = (command: string) => scriptedOpenCodeStartRequest({
+        chatId, projectPath: fixture.executionDirs.project, command,
+      });
+      const command = 'Synthetic first Start held by the OpenCode model';
+      const reply = 'Synthetic original reply after duplicate Start refusal';
+      const hold = model.scriptHeldTurn([chatCompletionsText(reply)]);
+      try {
+        const cursor = client.markEvents();
+        const original = await client.startChat(request(command));
+        const observed = await hold.requested;
+        const native = await openCodeNativeSession(fixture, chatId);
+        expect(observed).toMatchObject({ sessionIdHeader: native.agentSessionId, lastUserText: command });
+        const transport = OpenCodeTransportController.forFixture(fixture);
+        const connection = await transport.activeGlobalConnectionId();
+        const nativeLaunches = async () => (await transport.requests())
+          .filter(({ method, path }) => method === 'POST'
+            && (path === '/session' || /\/session\/[^/]+\/(message|prompt_async)$/.test(path)));
+        const calls = await nativeLaunches();
+        expect(calls.map(({ path }) => path)).toEqual(['/session', `/session/${native.agentSessionId}/message`]);
+        const ledger = transcriptLedgerPath(fixture.dirs.workspace, chatId);
+        const pending = probeTranscriptLedger(ledger);
+        expect(pending.some(({ kind }) => kind === 'run-ended')).toBe(false);
+        const page = await client.getMessages(chatId);
+
+        expect(await rejectionOf(client.startChat(request('Synthetic refused duplicate native launch'))))
+          .toMatchObject({ status: 409, body: { errorCode: 'CHAT_ID_COLLISION', retryable: false } });
+        expect(await nativeLaunches()).toEqual(calls);
+        expect(model.requests()).toHaveLength(1);
+        expect(probeTranscriptLedger(ledger)).toEqual(pending);
+        expect(await client.getMessages(chatId)).toEqual(page);
+        expect(await transport.activeGlobalConnectionId()).toBe(connection);
+
+        hold.release();
+        await waitForVisibleResponse({ fixture, chatId, turnId: original.turnId, marker: reply, afterIndex: cursor });
+        const settled = probeTranscriptLedger(ledger);
+        expect(settled.slice(0, pending.length)).toEqual(pending);
+        expect(settled.slice(pending.length)).toMatchObject([
+          { kind: 'provider-row', value: { type: 'assistant-message', content: reply } },
+          { kind: 'run-ended', value: { outcome: 'finished' } },
+        ]);
+        expect(await nativeLaunches()).toEqual(calls);
+        expect(await openCodeNativeSession(fixture, chatId)).toEqual(native);
+        model.assertSettled();
+      } finally {
+        hold.release();
+      }
+    });
+  }, 120_000);
 });
