@@ -76,10 +76,11 @@ inventories remain out of scope for this ledger sample.
 
 ## Search workload evidence (TLV5-SEARCH.10, TLV5-TEST.08)
 
-| Unmodified gate | Original | Strict native | Limits |
+| Gate | Original | Strict native | Limits |
 | --- | --- | --- | --- |
-| [Production-shape cold start](../../../integration-tests/tests/search-gate/transcript-search-v9-scale-gate.test.ts#L194), source `afa3884ec4f` | 1/1, 206 assertions; 60.60 s wall; 213588 KiB peak RSS | 1/1, 206 assertions; 59.47 s wall; 194036 KiB peak RSS | Bun 1.4.3 and a fresh native release build. Private fixture roots, 32 GiB address space, 4096 descriptors, 2 GiB per file, 700 CPU seconds per process and a 940 s outer wall limit; no exclusive CPU reservation. Load at launch was 1.03 and 0.57. Both exited zero and left no fixture directories. |
-| [Near-cap mounted compact prefix](../../../integration-tests/tests/search-gate/transcript-search-v9-scale-gate.test.ts#L675), suite `e082558df` and native release `5ec25939680` | 1/1; 50.41 s wall; 207424 KiB peak RSS | 1/1; 56.80 s wall; 219732 KiB peak RSS | Two-CPU affinity, 32 GiB address space, 1024 descriptors, 2 GiB per file, 300/315 CPU seconds and 330 s outer wall. Both exited zero with no artifacts. Not an exclusive CPU reservation or a mounted browser deadline. |
+| [Production-shape cold start](../../../integration-tests/tests/search-gate/transcript-search-v9-scale-gate.test.ts#L195), source `afa3884ec4f` | 1/1, 206 assertions; 60.60 s wall; 213588 KiB peak RSS | 1/1, 206 assertions; 59.47 s wall; 194036 KiB peak RSS | Bun 1.4.3 and a fresh native release build. Private fixture roots, 32 GiB address space, 4096 descriptors, 2 GiB per file, 700 CPU seconds per process and a 940 s outer wall limit; no exclusive CPU reservation. Load at launch was 1.03 and 0.57. Both exited zero and left no fixture directories. |
+| [Near-cap mounted compact prefix, HTTP only](../../../integration-tests/tests/search-gate/transcript-search-v9-scale-gate.test.ts#L720), suite `e082558df` and native release `5ec25939680` | 1/1; 50.41 s wall; 207424 KiB peak RSS | 1/1; 56.80 s wall; 219732 KiB peak RSS | Two-CPU affinity, 32 GiB address space, 1024 descriptors, 2 GiB per file, 300/315 CPU seconds and 330 s outer wall. Both exited zero with no artifacts. Not an exclusive CPU reservation. |
+| [Near-cap mounted prefix with shared-client revalidation](../../../integration-tests/tests/search-gate/transcript-search-v9-scale-gate.test.ts#L720), native release rebuilt at base `1312687f0c8` | 1/1, 33.79 s test duration | 1/1, 36.09 s test duration | Bun 1.4.3; both Local under two-CPU affinity, 32 GiB address space, 1024 descriptors, 2 GiB per file, 300 CPU seconds and 330 s outer wall. Private temporary roots had no residue. Both revalidations sent one authenticated request carrying the client abort signal, parsed the mounted response and committed 500 one-snippet results in under 4.5 s. No browser scheduling claim. |
 | [Tier M endurance](../../../integration-tests/tests/search-gate/transcript-search-v9-endurance.test.ts#L20), suite `e082558df` and native release `5ec25939680` | 1/1, 202 assertions; 941.24 s wall; 206416 KiB peak RSS | 1/1, 202 assertions; 942.04 s wall; 127980 KiB peak RSS | Both run the full 15-minute churn, settle backlog without worker restarts and reopen with identical state stamps and chunk IDs. One stack at a time, private roots and 1024 descriptors; no CPU or address-space reservation. |
 
 Cold start retained the existing query, startup, restart and resource
@@ -87,7 +88,7 @@ thresholds. The earlier shared-machine sample failed the converged p50
 threshold on both stacks (180.5 ms original, 161.5 ms Rust; start loads
 4.79 and 4.74). That observation remains separate from the successful
 bounded run. Peak RSS here is the runner's process measurement, not a
-sum over child processes. The unchanged in-process Bun prefix and client
-gates (GATE-04/05) passed 2/2 with 58 assertions. They exercise the shared
-store against the Bun service, not the same 4.5 s deadline through native
-HTTP. The full heavyweight isolation policy also remains open.
+sum over child processes. The in-process Bun prefix and client gates
+(GATE-04/05) passed 2/2 with 58 assertions before sharing the client oracle
+with GATE-07. GATE-05 passed again after the extraction. The full heavyweight
+isolation policy remains open.
