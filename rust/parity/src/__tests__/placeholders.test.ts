@@ -112,6 +112,26 @@ describe('placeholders of a step', () => {
     expect(expandJson(json, resolved)).toEqual({ proof: 'review-proof' });
   });
 
+  test('preserves numeric replay cursors from an earlier WebSocket frame', () => {
+    const first: Capture = {
+      request: { path: '/ws', auth: 'token', protocols: [] },
+      opened: true, protocol: '', close: null, refusal: null,
+      frames: [{ nextAfterOrdinal: 200, throughOrdinal: 202 }],
+    };
+    const earlier = new Map([['replay-first', first]]);
+    const json = {
+      afterOrdinal: '{{replay-first.frames[0].nextAfterOrdinal}}',
+      throughOrdinal: '{{replay-first.frames[0].throughOrdinal}}',
+    };
+    const step: ScenarioStep = { name: 'continue', ws: { path: '/ws', send: [json] } };
+    expect(expandJson(json, resolvePlaceholders(server, step, earlier, now)))
+      .toEqual({ afterOrdinal: 200, throughOrdinal: 202 });
+    const missing: ScenarioStep = {
+      name: 'bad-continuation', ws: { path: '/ws', send: [{ afterOrdinal: '{{replay-first.frames[1].nextAfterOrdinal}}' }] },
+    };
+    expect(() => resolvePlaceholders(server, missing, earlier, now)).toThrow('has no [1].nextAfterOrdinal');
+  });
+
   test('names an earlier raw response header and checks its value when repeated', () => {
     const etag = 'W/"catalog-value"';
     const first: CapturedExchange = {
