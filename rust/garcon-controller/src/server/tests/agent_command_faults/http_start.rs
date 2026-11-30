@@ -240,6 +240,67 @@ async fn records_startup_recents_after_the_agent_session_starts() {
 }
 
 #[tokio::test]
+async fn publishes_session_creation_before_start_releases_its_reservation() {
+    with_chat(async |f| {
+        use super::transcript_publication::Browser;
+
+        timeout(WAIT, async {
+            let mut browser = Browser::connect(&f.controller).await;
+            browser
+                .send(json!({"type":"ws-ping","clientRequestId":"ready","sentAt":0}))
+                .await;
+            browser.next_matching(&["ws-pong"]).await;
+            let (entered, launching) = oneshot::channel();
+            let (release, held) = oneshot::channel();
+            f.provider.start.set(Some(entered));
+            f.provider.start_release.set(Some(held));
+            let watch = async {
+                let mut frames = Vec::new();
+                assert_eq!(launching.await.unwrap().chat, CHILD);
+                release.send(()).unwrap();
+                while frames.len() < 5 {
+                    let frame = browser
+                        .next_matching(&[
+                            "chat-messages",
+                            "chat-session-created",
+                            "chat-processing-updated",
+                        ])
+                        .await;
+                    if frame["chatId"] == CHILD {
+                        if frame["type"] == "chat-processing-updated" {
+                            assert_eq!(frame["phase"], "running");
+                        }
+                        frames.push(frame);
+                    }
+                }
+                assert_eq!(
+                    frames
+                        .iter()
+                        .map(|frame| frame["type"].as_str().unwrap())
+                        .collect::<Vec<_>>(),
+                    [
+                        "chat-processing-updated",
+                        "chat-messages",
+                        "chat-messages",
+                        "chat-session-created",
+                        "chat-processing-updated",
+                    ],
+                    "session creation must precede reservation release processing",
+                );
+                assert_eq!(frames[1]["firstOrdinal"], 1);
+                assert_eq!(frames[2]["firstOrdinal"], 2);
+            };
+            let ((status, _, body), ()) =
+                tokio::join!(f.http("POST", "start", f.start_input()), watch);
+            assert_eq!(status, 202, "{body}");
+        })
+        .await
+        .unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn keeps_a_successfully_started_chat_when_startup_preference_recording_fails() {
     with_chat(async |f| {
         let destination = f._root.path().join("workspace/project-settings.json");
@@ -333,25 +394,34 @@ async fn refused_scheduled_start_publishes_the_committed_terminal_row_before_com
         assert!(commands.submit_start(input).await.is_err());
         f.assert_child_not_created(CHILD);
 
-        let first = browser
-            .next_matching(&["chat-messages", "chat-session-deleted"])
-            .await;
-        assert_eq!(first["type"], "chat-messages");
-        assert_eq!(first["chatId"], CHILD);
+        let mut activity = Vec::new();
+        let mut rows = Vec::new();
+        loop {
+            let event = browser
+                .next_matching(&[
+                    "chat-activity-updated",
+                    "chat-messages",
+                    "chat-session-deleted",
+                ])
+                .await;
+            if event["chatId"] != CHILD {
+                continue;
+            }
+            match event["type"].as_str().unwrap() {
+                "chat-activity-updated" => activity.push(event["activityStatus"].clone()),
+                "chat-messages" => rows.push(event),
+                "chat-session-deleted" => break,
+                _ => unreachable!(),
+            }
+        }
+        let [first, terminal] = rows.as_slice() else {
+            panic!("expected input and terminal fanout before removal, got {rows:?}");
+        };
         assert_eq!(first["firstOrdinal"], 1);
-        let terminal = browser
-            .next_matching(&["chat-messages", "chat-session-deleted"])
-            .await;
-        assert_eq!(terminal["type"], "chat-messages");
-        assert_eq!(terminal["chatId"], CHILD);
         assert_eq!(terminal["firstOrdinal"], 2);
         assert_eq!(terminal["messages"], json!([]));
         assert!(terminal["turnId"].as_str().is_some_and(|id| !id.is_empty()));
-        let deleted = browser
-            .next_matching(&["chat-messages", "chat-session-deleted"])
-            .await;
-        assert_eq!(deleted["type"], "chat-session-deleted");
-        assert_eq!(deleted["chatId"], CHILD);
+        assert_eq!(activity, [json!("working"), json!("working")]);
     })
     .await;
 }

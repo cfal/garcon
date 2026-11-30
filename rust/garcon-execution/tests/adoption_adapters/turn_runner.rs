@@ -1282,6 +1282,11 @@ async fn trace(scenario: &str) -> Value {
                 peer.release_launch.notify_one();
             });
             result
+        } else if scenario == "settled-adoption-direct" {
+            let mut starting = std::pin::pin!(starting);
+            assert!(futures::poll!(starting.as_mut()).is_pending());
+            assert_eq!(*effects.borrow(), [json!(["adopt", CHAT])]);
+            starting.await
         } else {
             starting.await
         }
@@ -1379,6 +1384,11 @@ async fn trace(scenario: &str) -> Value {
             .collect();
         assert_eq!(aborts, [&json!(["abort", "handle", REMOTE])]);
         result
+    } else if scenario == "resume-settled-adoption" {
+        let mut resuming = std::pin::pin!(launch());
+        assert!(futures::poll!(resuming.as_mut()).is_pending());
+        assert_eq!(*effects.borrow(), [json!(["adopt", CHAT])]);
+        resuming.await
     } else {
         launch().await
     };
@@ -1928,6 +1938,18 @@ fn registered_turn_runner_matches_bun() {
 #[tokio::test]
 async fn tracks_only_live_core_owned_execution_handles() {
     LocalSet::new().run_until(trace("running-handle")).await;
+}
+
+#[tokio::test]
+async fn yields_after_settled_adoption_before_eager_start_or_resume_prepares_the_prompt() {
+    LocalSet::new()
+        .run_until(async {
+            for scenario in ["resume-settled-adoption", "settled-adoption-direct"] {
+                let result = trace(scenario).await;
+                assert!(result["error"].is_null(), "{scenario}: {result}");
+            }
+        })
+        .await;
 }
 
 #[tokio::test]

@@ -2,7 +2,7 @@
 
 use std::{future::Future, rc::Rc};
 
-use garcon_base::KeyedLock;
+use garcon_base::{KeyedLock, event_loop::spawn_started};
 use garcon_chats::{
     chat_order_ranking::build_chat_order_comparator, metadata_store::MetadataIndex,
     store::ChatRegistry,
@@ -114,33 +114,32 @@ impl ChatOrderRoutes {
             return Ok(route_error("chatId is required", 400.0, None, None));
         };
         // Keeps the chat lock through the settings write if the requester disconnects.
-        self.pending
-            .clone()
-            .spawn_local(async move {
-                self.chat_mutation_lock
-                    .run_exclusive(
-                        &format!("chat:{chat_id}"),
-                        || async {
-                            if !self.registry.has_chat(&chat_id) {
-                                return Ok(missing_chat("Session not found"));
-                            }
-                            let result = match group {
-                                OrderGroup::Pinned => ToggledOrder::Pinned {
-                                    success: true,
-                                    is_pinned: self.settings.toggle_pin(&chat_id).await?,
-                                },
-                                OrderGroup::Archived => ToggledOrder::Archived {
-                                    success: true,
-                                    is_archived: self.settings.toggle_archive(&chat_id).await?,
-                                },
-                            };
-                            Ok(json_response(StatusCode::OK, &result)?)
-                        },
-                        None,
-                    )
-                    .await?
-            })
-            .await?
+        let pending = self.pending.clone();
+        spawn_started(pending.track_future(async move {
+            self.chat_mutation_lock
+                .run_exclusive(
+                    &format!("chat:{chat_id}"),
+                    || async {
+                        if !self.registry.has_chat(&chat_id) {
+                            return Ok(missing_chat("Session not found"));
+                        }
+                        let result = match group {
+                            OrderGroup::Pinned => ToggledOrder::Pinned {
+                                success: true,
+                                is_pinned: self.settings.toggle_pin(&chat_id).await?,
+                            },
+                            OrderGroup::Archived => ToggledOrder::Archived {
+                                success: true,
+                                is_archived: self.settings.toggle_archive(&chat_id).await?,
+                            },
+                        };
+                        Ok(json_response(StatusCode::OK, &result)?)
+                    },
+                    None,
+                )
+                .await?
+        }))
+        .await?
     }
 
     async fn set_state(&self, group: OrderGroup, body: &Value) -> RouteResult {
@@ -205,32 +204,31 @@ impl ChatOrderRoutes {
         let metadata = self.metadata.list_all_chat_metadata();
         let reverse_pinned = request.sort_key == ChatOrderSortKey::Activity
             && self.settings.snapshot().ui["pinnedInsertPosition"].as_str() == Some("bottom");
-        self.pending
-            .clone()
-            .spawn_local(async move {
-                let compare = build_chat_order_comparator(request.sort_key, &metadata);
-                let compare_pinned = |left: &str, right: &str| compare(right, left);
-                let changed = self
-                    .settings
-                    .sort_chat_order(
-                        &compare,
-                        if reverse_pinned {
-                            Some(&compare_pinned)
-                        } else {
-                            None
-                        },
-                    )
-                    .await?;
-                Ok(json_response(
-                    StatusCode::OK,
-                    &SortChatOrderResponse {
-                        success: true,
-                        sort_key: request.sort_key,
-                        changed,
+        let pending = self.pending.clone();
+        spawn_started(pending.track_future(async move {
+            let compare = build_chat_order_comparator(request.sort_key, &metadata);
+            let compare_pinned = |left: &str, right: &str| compare(right, left);
+            let changed = self
+                .settings
+                .sort_chat_order(
+                    &compare,
+                    if reverse_pinned {
+                        Some(&compare_pinned)
+                    } else {
+                        None
                     },
-                )?)
-            })
-            .await?
+                )
+                .await?;
+            Ok(json_response(
+                StatusCode::OK,
+                &SortChatOrderResponse {
+                    success: true,
+                    sort_key: request.sort_key,
+                    changed,
+                },
+            )?)
+        }))
+        .await?
     }
 }
 

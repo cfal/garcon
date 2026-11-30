@@ -229,6 +229,11 @@ the user corrects how a port behaves, the correction is added under
   add an await inside a section the original runs to completion, and do not
   remove a deliberate yield (`await Promise.resolve()`, `queueMicrotask`,
   `setTimeout(..., 0)`, `EventLoopSteps`) without the manager's review.
+- An inline poll (`now_or_never`, `poll_once`, `spawn_started`, or its tracked
+  variant) must stop at the original's first `await`, including inside a
+  future it awaits. If the Rust operand can be ready, keep the boundary with
+  `microtask_hop`; a ready Rust await otherwise runs the continuation inside
+  the caller. Remove a hop only after checking the call chain for inline polls.
 - A contract that the original expresses as an interface with async methods
   and that is used through a reference to the interface is a trait with
   `#[async_trait(?Send)]`, held as `Rc<dyn Trait>`.

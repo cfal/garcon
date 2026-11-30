@@ -38,7 +38,7 @@ function withoutChunkSequence(record: TraceRecord, fields: { outputByteOffset: n
 
 // Coalesces only plain output on the same terminal attachment. Fragmented
 // delivery keeps its wire frames, including any ordinary output around it.
-export function projectTerminalStreams(records: TraceRecord[]): TraceRecord[] {
+export function terminalStreamProjections(records: TraceRecord[]): ReadonlyMap<number, TraceRecord | null> {
   const active = new Map<string, Attachment>();
   const attachments: Attachment[] = [];
   for (const [index, { stream, test, socket, value }] of records.entries()) {
@@ -90,7 +90,6 @@ export function projectTerminalStreams(records: TraceRecord[]): TraceRecord[] {
     }
   }
 
-  if (!attachments.length) return records;
   const projected = new Map<number, TraceRecord | null>();
   for (const attachment of attachments) {
     if (attachment.keepFrames) continue;
@@ -104,5 +103,5 @@ export function projectTerminalStreams(records: TraceRecord[]): TraceRecord[] {
       projected.set(index, withoutChunkSequence(records[index]!, { outputByteOffset: Buffer.byteLength(replace(data.slice(0, textOffset))) }));
     }
   }
-  return records.flatMap((record, index) => projected.has(index) ? projected.get(index) ?? [] : record);
+  return projected;
 }

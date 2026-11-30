@@ -3,14 +3,135 @@
   "lanes": {
     "local": [
       {
-        "suite": "integration-tests/tests/server/shell-deferred-surrogates.test.ts",
-        "test": "refuses persisted ill-formed Shell schedules after controller restart",
-        "path": "$.broadcasts[\"[\\\"{{chatId3}}\\\",\\\"chat-activity-updated\\\"]\"][\"2\"]",
-        "expected": "2 working frames",
-        "actual": "3 working frames"
+        "suite": "integration-tests/tests/server/inter-agent-messaging.test.ts",
+        "test": "inter-agent messaging > drops queued control input on restart without redispatching durable request evidence",
+        "path": "$.receiveOrder[\"1\"][33][0]",
+        "expected": "\"{{chatId1}}\"",
+        "actual": "\"{{chatId2}}\""
+      },
+      {
+        "suite": "integration-tests/tests/server/inter-agent-messaging.test.ts",
+        "test": "inter-agent messaging > keeps Stop usable while a message waits for a target turn that cannot be steered",
+        "path": "$.receiveOrder[\"1\"][44]",
+        "expected": "4 items",
+        "actual": "3 items: [\"{{chatId1}}\",\"chat-processing-updated\",null]"
+      },
+      {
+        "suite": "integration-tests/tests/server/inter-agent-messaging.test.ts",
+        "test": "inter-agent messaging > routes an assistant command through a hidden target turn with durable audit notices",
+        "path": "$.receiveOrder[\"1\"][36][0]",
+        "expected": "\"{{chatId1}}\"",
+        "actual": "\"{{chatId2}}\""
+      },
+      {
+        "suite": "integration-tests/tests/server/delegated-start-progress.test.ts",
+        "test": "delegated startup progress > retains the accepted child and returns its failed turn when compaction exhausts retries",
+        "path": "$.broadcasts[\"[\\\"{{chatId2}}\\\",\\\"chat-messages\\\"]\"][\"1\"][4].messages[0].message.content",
+        "expected": "\"Agent startup failed. The chat and task have been retained.\"",
+        "actual": "\"Agent startup failed. The chat and task have been retained. Agent-switch compaction failed after two attempts (Agent... (first difference at offset 59: \" have been retained. Agent-switch compaction failed after tw\"; length 315, expected 59)"
+      },
+      {
+        "suite": "integration-tests/tests/server/delegated-start-progress.test.ts",
+        "test": "delegated startup progress > stops compaction promptly and reports interruption for the accepted child",
+        "path": "$.receiveOrder[\"1\"][162]",
+        "expected": "4 items",
+        "actual": "3 items: [\"{{chatId2}}\",\"chat-processing-updated\",null]"
+      },
+      {
+        "suite": "integration-tests/tests/server/garcon-child-results.test.ts",
+        "test": "delegated snapshot turns and results > reports user-stop for the exact delegated child turn",
+        "path": "$.receiveOrder[\"1\"][32]",
+        "expected": "3 items",
+        "actual": "4 items: [\"{{chatId2}}\",\"chat-messages\",3,3]"
       }
     ],
-    "controller-dials": [],
-    "worker-dials": []
+    "controller-dials": [
+      {
+        "suite": "integration-tests/tests/server/inter-agent-messaging.test.ts",
+        "test": "inter-agent messaging > broadcasts the triggering assistant row before the immediate self-send outcome",
+        "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-messages\\\"]\"][\"1\"][3].messages",
+        "expected": "1 items",
+        "actual": "0 items: []"
+      },
+      {
+        "suite": "integration-tests/tests/server/inter-agent-messaging.test.ts",
+        "test": "inter-agent messaging > drops queued control input on restart without redispatching durable request evidence",
+        "path": "$.broadcastOrder[\"1\"][\"{{chatId2}}\"][6].type",
+        "expected": "\"chat-messages\"",
+        "actual": "\"chat-processing-updated\""
+      },
+      {
+        "suite": "integration-tests/tests/server/inter-agent-messaging.test.ts",
+        "test": "inter-agent messaging > keeps Stop usable while a message waits for a target turn that cannot be steered",
+        "path": "$.receiveOrder[\"1\"][27]",
+        "expected": "2 items",
+        "actual": "4 items: [\"{{chatId2}}\",\"chat-messages\",3,3]"
+      },
+      {
+        "suite": "integration-tests/tests/server/inter-agent-messaging.test.ts",
+        "test": "inter-agent messaging > routes an assistant command through a hidden target turn with durable audit notices",
+        "path": "$.broadcastOrder[\"1\"][\"{{chatId2}}\"][6].type",
+        "expected": "\"chat-messages\"",
+        "actual": "\"chat-processing-updated\""
+      },
+      {
+        "suite": "integration-tests/tests/server/garcon-child-results.test.ts",
+        "test": "delegated snapshot turns and results > reports chat-deleted for the exact delegated child turn",
+        "path": "$.receiveOrder[\"1\"][17]",
+        "expected": "2 items",
+        "actual": "4 items: [\"{{chatId1}}\",\"chat-messages\",3,3]"
+      },
+      {
+        "suite": "integration-tests/tests/server/garcon-child-results.test.ts",
+        "test": "delegated snapshot turns and results > restart preserves the child but loses its pending callback without replaying either turn",
+        "path": "$.receiveOrder[\"1\"][17]",
+        "expected": "2 items",
+        "actual": "4 items: [\"{{chatId1}}\",\"chat-messages\",3,3]"
+      }
+    ],
+    "worker-dials": [
+      {
+        "suite": "integration-tests/tests/server/inter-agent-messaging.test.ts",
+        "test": "inter-agent messaging > broadcasts the triggering assistant row before the immediate self-send outcome",
+        "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-messages\\\"]\"][\"1\"][3].messages",
+        "expected": "1 items",
+        "actual": "0 items: []"
+      },
+      {
+        "suite": "integration-tests/tests/server/inter-agent-messaging.test.ts",
+        "test": "inter-agent messaging > drops queued control input on restart without redispatching durable request evidence",
+        "path": "$.broadcastOrder[\"1\"][\"{{chatId2}}\"][6].type",
+        "expected": "\"chat-messages\"",
+        "actual": "\"chat-processing-updated\""
+      },
+      {
+        "suite": "integration-tests/tests/server/inter-agent-messaging.test.ts",
+        "test": "inter-agent messaging > keeps Stop usable while a message waits for a target turn that cannot be steered",
+        "path": "$.receiveOrder[\"1\"][27]",
+        "expected": "2 items",
+        "actual": "4 items: [\"{{chatId2}}\",\"chat-messages\",3,3]"
+      },
+      {
+        "suite": "integration-tests/tests/server/inter-agent-messaging.test.ts",
+        "test": "inter-agent messaging > routes an assistant command through a hidden target turn with durable audit notices",
+        "path": "$.broadcastOrder[\"1\"][\"{{chatId2}}\"][6].type",
+        "expected": "\"chat-messages\"",
+        "actual": "\"chat-processing-updated\""
+      },
+      {
+        "suite": "integration-tests/tests/server/delegated-start-progress.test.ts",
+        "test": "delegated startup progress > preserves committed preparation rows across a crash without replaying startup",
+        "path": "$.broadcasts[\"[null,\\\"executors-changed\\\"]\"]",
+        "expected": "(absent)",
+        "actual": "{\"2\":[{\"executors\":[{\"id\":\"local\",\"label\":\"Local\",\"kind\":\"local\",\"enabled\":true,\"direction\":null,\"allowControllerCli\"..."
+      },
+      {
+        "suite": "integration-tests/tests/server/garcon-child-results.test.ts",
+        "test": "delegated snapshot turns and results > restart preserves the child but loses its pending callback without replaying either turn",
+        "path": "$.broadcasts[\"[null,\\\"executors-changed\\\"]\"]",
+        "expected": "(absent)",
+        "actual": "{\"2\":[{\"executors\":[{\"id\":\"local\",\"label\":\"Local\",\"kind\":\"local\",\"enabled\":true,\"direction\":null,\"allowControllerCli\"..."
+      }
+    ]
   }
 }
