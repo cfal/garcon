@@ -1,3 +1,4 @@
+mod http_continuation;
 mod http_control;
 mod http_fork;
 mod http_project;

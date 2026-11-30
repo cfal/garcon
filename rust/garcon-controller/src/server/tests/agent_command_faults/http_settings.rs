@@ -200,12 +200,14 @@ async fn patch_model_patches_model_selection_metadata() {
         {
             let validated = f.provider.validated_endpoints.borrow();
             assert_eq!(validated.len(),1);
-            assert_eq!(validated[0].api_provider_id,PROFILE);
-            assert_eq!(validated[0].endpoint_id,ENDPOINT);
-            assert_eq!(validated[0].model,ENDPOINT_MODEL);
+            let (endpoint, deadline) = &validated[0];
+            assert!(deadline.is_some());
+            assert_eq!(endpoint.api_provider_id,PROFILE);
+            assert_eq!(endpoint.endpoint_id,ENDPOINT);
+            assert_eq!(endpoint.model,ENDPOINT_MODEL);
             let applied = f.provider.configuration_applies.borrow();
             assert_eq!(applied.len(),1);
-            assert_eq!(applied[0].configuration.endpoint.as_ref(),Some(&validated[0]));
+            assert_eq!(applied[0].configuration.endpoint.as_ref(),Some(endpoint));
         }
         f.close().await;
     }).await;
