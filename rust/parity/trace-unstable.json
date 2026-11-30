@@ -85,13 +85,6 @@
   },
   {
     "lane": "worker-dials",
-    "suite": "integration-tests/tests/server/executor-delete-cleanup.test.ts",
-    "test": "offline native deletion retries after restart (remote-executor-dials)",
-    "path": "$.broadcasts",
-    "reason": "Two original recordings received executors-changed on replacement socket 3, but the independent original comparison did not."
-  },
-  {
-    "lane": "worker-dials",
     "suite": "integration-tests/tests/server/cross-executor-handoff.test.ts",
     "test": "same-agent handoff starts fresh on the destination and can leave a deleted source (remote-executor-dials)",
     "path": "$.broadcasts",
@@ -126,13 +119,6 @@
     "reason": "Unaliased request and store IDs in the original terminal output differ across the two recordings."
   },
   {
-    "lane": "worker-dials",
-    "suite": "integration-tests/tests/server/executor-delete-cleanup.test.ts",
-    "test": "offline native deletion retries on reconnect (remote-executor-dials)",
-    "path": "$.broadcasts",
-    "reason": "The two original recordings produced one versus two settings-changed broadcasts on socket 1."
-  },
-  {
     "lane": "controller-dials",
     "suite": "integration-tests/tests/server/cross-executor-handoff.test.ts",
     "test": "same-agent handoff starts fresh on the destination and can leave a deleted source (remote-controller-dials)",
@@ -145,13 +131,6 @@
     "test": "CLI gateway preserves targeting, executor authority and a retained shell across restart (remote-executor-dials)",
     "path": "$.broadcasts",
     "reason": "The original recordings produced two versus three executors-changed broadcasts on replacement socket 3."
-  },
-  {
-    "lane": "controller-dials",
-    "suite": "integration-tests/tests/server/executor-delete-cleanup.test.ts",
-    "test": "offline native deletion retries after restart (remote-controller-dials)",
-    "path": "$.broadcasts",
-    "reason": "Original recordings disagreed on settings-changed counts on socket 1 and whether replacement socket 3 received executors-changed."
   },
   {
     "lane": "worker-dials",
@@ -732,5 +711,12 @@
     "test": "controller restart keeps native work alive without replay or overlapping turns (remote-executor-dials)",
     "path": "$.broadcasts",
     "reason": "2 orders in three original samples (runs 1/3 vs 2). Run 1 vs 2, socket 2 index 4: chat-messages for chat 1 (3,3) vs executors-changed (changed span [4,4) vs [4,5); 40/41 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/executor-delete-cleanup.test.ts",
+    "test": "offline native deletion retries after restart (remote-controller-dials)",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/2 vs 3). Run 1 vs 3, socket 3 index 0: ws-pong vs executors-changed (changed span [0,0) vs [0,1); 1/2 total)."
   }
 ]
