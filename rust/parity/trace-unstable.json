@@ -634,5 +634,26 @@
     "test": "OpenCode V1 automatic compaction against a scripted model > [TLV5-OPENCODE.01-SCRIPTED-01] [TLV5-OPENCODE.01-SCRIPTED-05] threshold compaction shows a boundary and pins native markers",
     "path": "$.broadcasts",
     "reason": "Of nine original recordings on controller-dials, one captured executors-changed with worker bulk ready on the replacement socket after controller restart, and eight did not."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/self-handoff.test.ts",
+    "test": "self handoff > allocates distinct names for a concurrent fork and handoff from different sources",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/2 vs 3). Run 1 vs 3, socket 1 index 43: chat-list-refresh-requested for chat 4 (chat-added) vs chat-title-updated for chat 3 (changed span [43,45) vs [43,45); 59/59 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/self-handoff.test.ts",
+    "test": "self handoff > allocates distinct names for a concurrent fork and handoff from different sources",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1 vs 2/3). Run 1 vs 2/3, socket 1 index 43: chat-title-updated for chat 3 vs chat-list-refresh-requested for chat 4 (chat-added) (changed span [43,45) vs [43,45); 59/59 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/self-handoff.test.ts",
+    "test": "self handoff > allocates distinct names for a concurrent fork and handoff from different sources",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/3 vs 2). Run 1 vs 2, socket 1 index 43: chat-title-updated for chat 3 vs chat-list-refresh-requested for chat 4 (chat-added) (changed span [43,45) vs [43,45); 59/59 total)."
   }
 ]
