@@ -38,6 +38,19 @@ export function readCodexLedger(path: string): CodexStoredRow[] {
   }
 }
 
+export function readCodexLedgerViewId(path: string): string {
+  const db = new Database(path, { readonly: true });
+  try {
+    const view = db.query<{ viewId: string }, []>(`
+      SELECT view_id AS viewId FROM transcript_views WHERE status = 'current'
+    `).get();
+    if (!view) throw new Error('Codex ledger has no current view.');
+    return view.viewId;
+  } finally {
+    db.close();
+  }
+}
+
 const OBSERVED_METHODS = new Set([
   'thread/start', 'thread/resume', 'thread/fork', 'thread/read', 'thread/turns/list', 'thread/items/list',
   'turn/start', 'turn/steer', 'turn/interrupt',
