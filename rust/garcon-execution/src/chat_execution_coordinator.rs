@@ -19,6 +19,7 @@ use async_trait::async_trait;
 use garcon_base::{
     domain_error::DomainError,
     errors::{DiagnosticError, ErrorInput, ErrorMetadata, error_metadata},
+    event_loop::microtask_hop,
     keyed_lock::KeyedLock,
     listener_set::ListenerSet,
     log::{Logger, ScopedLogger, create_logger},
@@ -1626,7 +1627,12 @@ impl TerminalSettlementHost for ChatExecutionCoordinator {
 #[async_trait(?Send)]
 impl InterruptAgentTurnHost for ChatExecutionCoordinator {
     async fn abort_session(&self, chat: &str) -> ExecutionOperationResult<bool> {
-        self.turn_runner.abort_session(chat).await
+        let acknowledged = self.turn_runner.abort_session(chat).await?;
+        if self.shutting_down.get() {
+            // Shutdown starts aborts inline, but Bun awaits before retiring the attempt.
+            microtask_hop().await;
+        }
+        Ok(acknowledged)
     }
 
     fn retire(

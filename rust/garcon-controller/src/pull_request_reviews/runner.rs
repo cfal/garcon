@@ -10,6 +10,7 @@ use std::{
 use async_trait::async_trait;
 use garcon_base::{
     errors::{ErrorInput, error_message},
+    event_loop::microtask_hop,
     log::{Logger, create_logger},
     tracked_tasks::TrackedTasks,
 };
@@ -210,7 +211,7 @@ impl PullRequestReviewRunner {
             count += 1;
             let claim = self.claim(&queued);
             let runner = self.clone();
-            self.deps.tasks.spawn_local(async move {
+            self.deps.tasks.spawn_started(async move {
                 match claim {
                     Ok(Some((repository, chat))) => {
                         if let Err(error) = runner.run(queued, repository, chat).await {
@@ -220,6 +221,7 @@ impl PullRequestReviewRunner {
                     Ok(None) => {}
                     Err(error) => warn("Pull request review execution stopped.", error.as_ref()),
                 }
+                microtask_hop().await;
                 if let Err(error) = runner.pump() {
                     warn("Pull request review queue stopped.", error.as_ref());
                 }
@@ -535,8 +537,10 @@ impl PullRequestReviewRunner {
         let commands = self.deps.commands.clone();
         let name = format!("Review {}#{}", repository.name_with_owner, queued.number);
         let named_chat = chat.clone();
-        self.deps.tasks.spawn_local(async move {
-            if let Err(error) = commands.set_chat_name(&named_chat, &name).await {
+        self.deps.tasks.spawn_started(async move {
+            let result = commands.set_chat_name(&named_chat, &name).await;
+            microtask_hop().await;
+            if let Err(error) = result {
                 warn("Could not name a review chat.", error.as_ref());
             }
         });
