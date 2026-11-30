@@ -60,7 +60,7 @@ export interface Scenario {
     basePath?: string;
     files?: Record<string, string>;
     transcriptViews?: Record<string, string>;
-    transcriptFixture?: 'claude-drift';
+    transcriptFixture?: 'claude-drift' | 'replay-pages';
     projectFixture?: ProjectFixture;
     terminalFixture?: 'quiet-shell';
     agentCliFixture?: 'fail-start';
@@ -93,8 +93,9 @@ export function assertScenario(value: unknown, file: string): asserts value is S
     || Object.values(views).some((view) => typeof view !== 'string' || view.length === 0))) {
     throw new Error(`${file}: server.transcriptViews must map chat IDs to non-empty view IDs`);
   }
-  if (scenario.server?.transcriptFixture !== undefined && scenario.server.transcriptFixture !== 'claude-drift') {
-    throw new Error(`${file}: server.transcriptFixture is "claude-drift"`);
+  const transcriptFixture = scenario.server?.transcriptFixture;
+  if (transcriptFixture !== undefined && transcriptFixture !== 'claude-drift' && transcriptFixture !== 'replay-pages') {
+    throw new Error(`${file}: server.transcriptFixture is "claude-drift" or "replay-pages"`);
   }
   const fixture = scenario.server?.projectFixture;
   if (fixture !== undefined && !PROJECT_FIXTURES.includes(fixture)) {
