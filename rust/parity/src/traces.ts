@@ -2,7 +2,8 @@ import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { compareWithKnown, missingKnownCase, type KnownDifference } from './known-differences.js';
 import type { Lane } from './suite-lanes.js';
-import { projectTerminalStreams } from './terminal-trace.js';
+import { receiveEvent, type ReceiveEvent } from './receive-order.js';
+import { terminalStreamProjections } from './terminal-trace.js';
 import { RESTART_METADATA_REFRESH, STARTUP_SEARCH_STATUS, isUnstableOriginal, traceGroup, type TraceExclusion } from './trace-unstable.js';
 import { childPath, firstDifference, isObject, mergeRecordings, wildcardPaths, type Difference, type Json } from './wildcard.js';
 import type { TraceRecord } from './trace-sink.js';
@@ -11,7 +12,11 @@ type Tests = Record<string, Json>;
 export type Traces = Map<string, Tests>;
 type Streams = { http: Json[]; replies: Json[]; broadcasts: Record<string, Json[]> };
 type Order = Record<string, Array<{ type: string }>>;
-type BroadcastStreams = { broadcasts: Record<string, Record<string, Json[]>>; broadcastOrder: Record<string, Order> };
+type BroadcastStreams = {
+  broadcasts: Record<string, Record<string, Json[]>>;
+  broadcastOrder: Record<string, Order>;
+  receiveOrder: Record<string, ReceiveEvent[]>;
+};
 const causalEvents = new Set(['chat-messages', 'chat-processing-updated', 'chat-session-stopped', 'agent-run-finished', 'agent-run-failed']);
 
 export interface ExcludedFrames {
@@ -85,10 +90,13 @@ export function groupTrace(records: TraceRecord[], broadcastsOnly = false, exclu
     return sockets;
   };
   records.sort((a, b) => a.order - b.order);
-  for (const { test, stream, group, socket, afterControllerRestart, value } of broadcastsOnly ? projectTerminalStreams(records) : records) {
-    const streams = tests.get(test) ?? (broadcastsOnly ? { broadcasts: {}, broadcastOrder: {} } : { http: [], replies: [], broadcasts: {} });
+  const terminalProjections = broadcastsOnly ? terminalStreamProjections(records) : undefined;
+  for (const [index, { test, stream, group, socket, afterControllerRestart, value }] of records.entries()) {
+    const streams = tests.get(test) ?? (broadcastsOnly
+      ? { broadcasts: {}, broadcastOrder: {}, receiveOrder: {} } : { http: [], replies: [], broadcasts: {} });
     tests.set(test, streams);
     const socketId = String(socket ?? 1);
+    const terminalProjection = terminalProjections?.get(index);
     if (stream === 'broadcasts' && group === RESTART_METADATA_REFRESH.group) {
       const received = restartRefreshSockets.get(test) ?? new Set<string>();
       restartRefreshSockets.set(test, received);
@@ -111,7 +119,7 @@ export function groupTrace(records: TraceRecord[], broadcastsOnly = false, exclu
         continue;
       }
     }
-    if (lane !== 'local') {
+    if (lane !== 'local' && terminalProjection !== null) {
       const state = executorStartup.get(test) ?? { seen: new Set<string>(), closed: new Set<string>(), cliGrant: false, sawExecutorState: false };
       executorStartup.set(test, state);
       if (stream !== 'http' || socket !== undefined) state.seen.add(socketId);
@@ -137,13 +145,19 @@ export function groupTrace(records: TraceRecord[], broadcastsOnly = false, exclu
     if (stream === 'broadcasts') {
       if (group === undefined) throw new Error(`A broadcast for ${test} has no chat/type group`);
       if ('broadcastOrder' in streams) {
-        ((streams.broadcasts[group] ??= {})[socketId] ??= []).push(value);
         const [chat, type] = JSON.parse(group) as [string | null, string];
+        (streams.receiveOrder[socketId] ??= []).push(receiveEvent(chat, type, value));
+        if (terminalProjection === null) continue;
+        ((streams.broadcasts[group] ??= {})[socketId] ??= []).push(terminalProjection?.value ?? value);
         if (chat && causalEvents.has(type)) ((streams.broadcastOrder[socketId] ??= {})[chat] ??= []).push({ type });
       } else (streams.broadcasts[group] ??= []).push(value);
     } else {
       if (stream === 'http' && changesTranscriptSearch(value)) socketsOf(test).changed.add(socketId);
       if ('http' in streams) streams[stream].push(value);
+      else if (stream === 'replies' && socket !== undefined && isObject(value) && typeof value.type === 'string') {
+        const chat = typeof value.chatId === 'string' ? value.chatId : null;
+        (streams.receiveOrder[socketId] ??= []).push(receiveEvent(chat, value.type, value));
+      }
     }
   }
   return Object.fromEntries(tests);
@@ -257,6 +271,12 @@ function withoutPaths(sample: Json | undefined, paths: ReadonlySet<string> | und
   }));
 }
 
+function withoutReceiveOrder(sample: Json | undefined): Json | undefined {
+  if (!isObject(sample) || !Object.hasOwn(sample, 'receiveOrder')) return sample;
+  const { receiveOrder: _receiveOrder, ...streams } = sample;
+  return streams;
+}
+
 function suiteExclusions(exclusions: readonly TraceExclusion[], suite: string) {
   const tests = new Map<string, string>();
   const unstableOriginal = new Map<string, string>();
@@ -322,7 +342,9 @@ export function mergeTraces(runs: [Traces, Traces, ...Traces[]], exclusions: rea
     for (const test of [...new Set(sampleTests.flatMap((sample) => Object.keys(sample)))].sort()) {
       if (declarations.tests.has(test) || declarations.unstableOriginal.has(test)) continue;
       const paths = declarations.paths.get(test);
-      const samples = sampleTests.map((sample) => withoutPaths(Object.hasOwn(sample, test) ? sample[test] : undefined, paths));
+      // Recording the legacy streams does not opt a title into strict receive order.
+      const samples = sampleTests.map((sample) =>
+        withoutPaths(withoutReceiveOrder(Object.hasOwn(sample, test) ? sample[test] : undefined), paths));
       const streams = stableStreams(samples, declarations.groups, (difference) => unstableBroadcasts.push({ suite, test, difference }));
       const difference = differing(streams.values);
       if (difference) {
@@ -396,7 +418,9 @@ export function compareTraces(expected: Traces, actual: Traces, known: readonly 
           groups.add(entry.group);
         }
       }
-      const actualTest = Object.hasOwn(after, test) ? after[test] : undefined;
+      const received = Object.hasOwn(after, test) ? after[test] : undefined;
+      const actualTest = isObject(expectedTest) && Object.hasOwn(expectedTest, 'receiveOrder')
+        ? received : withoutReceiveOrder(received);
       const paths = declarations.paths.get(test);
       const difference = compareWithKnown(
         withoutPaths(withoutGroups(expectedTest, groups), paths),

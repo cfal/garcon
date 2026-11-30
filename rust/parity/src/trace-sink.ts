@@ -202,7 +202,7 @@ export class ClientTrace {
       if (!replyTest && type.startsWith('terminal-')) normalizeTerminalBroadcast(test, raw, value);
       const normalizedChat = chatId === null ? null : normalizeValue(chatId, extra) as string;
       write(this.directory, test, replyTest
-        ? { order, stream: 'replies', value }
+        ? { order, stream: 'replies', socket, value }
         : { order, stream: 'broadcasts', group: traceGroup(normalizedChat, type), socket, value,
             ...(afterControllerRestart ? { afterControllerRestart: true } : {}),
             ...(type === 'terminal-attached' && test.fixtureAliases.size ? { fixtureAliases: extra.fixtureAliases } : {}) });
