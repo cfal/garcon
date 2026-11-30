@@ -757,6 +757,7 @@ mod tests {
     mod share_shutdown;
     mod shutdown_bounds;
     mod stalled_handoff;
+    mod storage_startup;
     mod telegram_shutdown;
 
     use std::collections::BTreeMap;
