@@ -24,6 +24,32 @@ test('integration assertions await IO outside Bun promise matchers', () => {
   expect(violations).toEqual([]);
 });
 
+test('[TLV5-OBS.04-OPENCODE-STATIC-01] OpenCode release suites do not infer native history quiescence from equal pages', () => {
+  const patterns = [
+    'integration-tests/tests/server/opencode-*.test.ts',
+    'integration-tests/tests/live/opencode/**/*.test.ts',
+    'integration-tests/tests/server/preambles-scripted-boundaries.test.ts',
+    'integration-tests/support/scripted-opencode.ts',
+  ];
+  const violations = [];
+  for (const pattern of patterns) {
+    const files = [...new Bun.Glob(pattern).scanSync(root)];
+    expect(files.length).toBeGreaterThan(0);
+    for (const file of files) {
+      const tree = ts.createSourceFile(file, readFileSync(resolve(root, file), 'utf8'), ts.ScriptTarget.Latest, true);
+      const visit = (node) => {
+        if ((ts.isIdentifier(node) || ts.isStringLiteralLike(node)) && node.text === 'reloadUntilNativeStableAfterPrompt') {
+          const { line } = tree.getLineAndCharacterOfPosition(node.getStart(tree));
+          violations.push(`${file}:${line + 1}: wait for the exact required native rows or provider state`);
+        }
+        ts.forEachChild(node, visit);
+      };
+      visit(tree);
+    }
+  }
+  expect(violations).toEqual([]);
+});
+
 test('rejection helpers preserve exact values and fail on fulfillment', async () => {
   const error = new Error('synthetic rejection');
   expect(await rejectionOf(Promise.reject(error))).toBe(error);
