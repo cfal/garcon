@@ -4,6 +4,7 @@ import type { ChatMessagesMessage, ChatOperationalNoticeMessage } from '../../..
 import { NATIVE_TRANSCRIPT_DRIFT_NOTICE } from '../../../server/controller/ledger/native-activity.js';
 import { expectedCarriedInput } from '../../support/carried-context.js';
 import { assistantContents, userContents } from '../../support/chat-assertions.js';
+import type { ExecutionBackend } from '../../support/execution-backend.js';
 import { chatCompletionsText, chatCompletionsToolUse } from '../../support/fake-chat-completions-model.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { LIVE_TURN_TIMEOUT_MS, reloadFromNativeHistory, waitForVisibleResponse } from '../../support/live-agent.js';
@@ -46,10 +47,12 @@ function assertCommittedInput(
 async function withLedgerFixture(
   name: string,
   run: (fixture: IntegrationFixture, environment: ScriptedOpenCodeTestEnvironment) => Promise<void>,
+  executionBackend?: ExecutionBackend,
 ): Promise<void> {
   const environment = startScriptedOpenCodeTestEnvironment({ proxy: true });
   try {
     await withIntegrationFixture(name, (fixture) => run(fixture, environment), {
+      executionBackend,
       resolveServerEnvironment: environment.resolveServerEnvironment,
       prepareWorkspace: environment.prepareWorkspace,
       afterGarconStop: environment.afterGarconStop,
@@ -75,6 +78,74 @@ function replaceNativeOpenCodeReply(native: OpenCodeNativeSession, before: strin
 }
 
 describe.skipIf(process.platform !== 'linux')('OpenCode scripted ledger', () => {
+  for (const backend of ['remote-controller-dials', 'remote-executor-dials'] as const) {
+    test(`[TLV5-L07.04-OPENCODE-SCRIPTED-01] routes equal replies on one worker stream by native session (${backend})`, async () => {
+      await withLedgerFixture(`opencode-shared-stream-${backend}`, async (fixture, { model }) => {
+        const { client } = fixture;
+        const transport = OpenCodeTransportController.forFixture(fixture);
+        const eventCursor = client.markEvents();
+        const chatA = fixture.newChatId();
+        const chatB = fixture.newChatId();
+        const promptA = 'Synthetic first prompt on the shared stream';
+        const promptB = 'Synthetic second prompt on the shared stream';
+        const reply = 'Synthetic identical reply';
+        const heldA = model.scriptHeldTurn([chatCompletionsText(reply)]);
+        const heldB = model.scriptHeldTurn([chatCompletionsText(reply)]);
+        const start = (chatId: string, command: string) => client.startChat(scriptedOpenCodeStartRequest({
+          chatId, projectPath: fixture.executionDirs.project, command,
+        }));
+        const assistantFanout = () => client.eventsSince(eventCursor).flatMap(event => event.type === 'chat-messages'
+          ? event.messages.filter(row => row.message.type === 'assistant-message').map(row => ({
+              chatId: event.chatId, transcriptViewId: event.transcriptViewId, ordinal: row.ordinal, message: row.message,
+            }))
+          : []);
+        const readReply = async (chatId: string) => {
+          const page = await client.getMessages(chatId);
+          const replies = page.messages.filter(row => row.message.type === 'assistant-message');
+          expect(replies).toHaveLength(1);
+          const row = replies[0]!;
+          expect(row.message).toMatchObject({ content: reply });
+          const durable = probeTranscriptLedger(transcriptLedgerPath(fixture.dirs.workspace, chatId))
+            .filter(entry => entry.kind === 'provider-row' && entry.value.type === 'assistant-message');
+          expect(durable.map(entry => entry.ordinal)).toEqual([row.ordinal]);
+          return { chatId, transcriptViewId: page.transcriptViewId, ordinal: row.ordinal, message: row.message };
+        };
+        try {
+          const turnA = await start(chatA, promptA);
+          expect((await heldA.requested).lastUserText).toBe(promptA);
+          const sharedStream = await transport.activeGlobalConnectionId();
+          const turnB = await start(chatB, promptB);
+          expect((await heldB.requested).lastUserText).toBe(promptB);
+          const nativeA = await openCodeNativeSession(fixture, chatA);
+          const nativeB = await openCodeNativeSession(fixture, chatB);
+          expect(nativeA.agentSessionId).not.toBe(nativeB.agentSessionId);
+          expect((await transport.connections()).filter(c => !c.closed).map(c => c.id)).toEqual([sharedStream]);
+          const beforeA = await client.getMessages(chatA);
+
+          heldB.release();
+          expect((await client.waitForTurnTerminal(chatB, turnB.turnId, { afterIndex: eventCursor, timeoutMs: LIVE_TURN_TIMEOUT_MS })).type)
+            .toBe('agent-run-finished');
+          const second = await readReply(chatB);
+          expect(assistantFanout()).toEqual([second]);
+          expect(await client.getMessages(chatA)).toEqual(beforeA);
+
+          heldA.release();
+          expect((await client.waitForTurnTerminal(chatA, turnA.turnId, { afterIndex: eventCursor, timeoutMs: LIVE_TURN_TIMEOUT_MS })).type)
+            .toBe('agent-run-finished');
+          const first = await readReply(chatA);
+          expect(first.ordinal).toBe(second.ordinal);
+          expect(first.transcriptViewId).not.toBe(second.transcriptViewId);
+          expect(assistantFanout()).toEqual([second, first]);
+          expect((await transport.connections()).filter(c => !c.closed).map(c => c.id)).toEqual([sharedStream]);
+          model.assertSettled();
+        } finally {
+          heldA.release();
+          heldB.release();
+        }
+      }, backend);
+    }, 120_000);
+  }
+
   test('[TLV5-L04.01-OPENCODE-SCRIPTED-01] commits exact input before OpenCode start and resume dispatch', async () => {
     await withLedgerFixture('opencode-ledger-start', async (fixture, { model }) => {
       const chatId = fixture.newChatId();
