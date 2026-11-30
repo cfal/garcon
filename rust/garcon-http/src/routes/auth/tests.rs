@@ -307,6 +307,60 @@ async fn logout_takes_the_guard_inline_but_awaits_before_starting_the_write() {
 }
 
 #[tokio::test]
+async fn credential_change_keeps_admission_when_the_body_rejects_inline() {
+    let original = tokio::process::Command::new("bun")
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/oracles/auth-credential-order.ts"
+        ))
+        .output()
+        .await
+        .unwrap();
+    assert!(
+        original.status.success(),
+        "{}",
+        String::from_utf8_lossy(&original.stderr)
+    );
+    let original: Value = from_slice(&original.stdout).unwrap();
+    assert_eq!(original[0][0], 400);
+    assert_eq!(original[0][1]["errorCode"], "AUTH_VALIDATION_FAILED");
+    assert_eq!(original[1][0], 429);
+    assert_eq!(original[1][1]["errorCode"], "AUTH_BUSY");
+
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new().await;
+            let session = fixture.register().await;
+            let protected = request(Method::GET, "/api/private", Some(&session.token), b"");
+            let principal = fixture.auth.authenticate(&protected).await.ok().unwrap();
+            let mut first = pin!(fixture.call(
+                Method::PATCH,
+                "username",
+                Some(principal.clone()),
+                None,
+                b"",
+            ));
+            assert_pending(first.as_mut()).await;
+            let second = fixture
+                .call(
+                    Method::PATCH,
+                    "password",
+                    Some(principal),
+                    None,
+                    br#"{"currentPassword":"password-before","newPassword":"password-after"}"#,
+                )
+                .await;
+            let first = first.await;
+            assert_eq!(
+                json!([[first.0.as_u16(), first.1], [second.0.as_u16(), second.1]]),
+                original
+            );
+            assert!(fixture.service.store.is_current(&session.user.id, 1));
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn rate_limits_registration_attempts_before_expensive_setup_work() {
     LocalSet::new()
         .run_until(async {
