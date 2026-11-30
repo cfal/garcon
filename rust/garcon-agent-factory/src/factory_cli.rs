@@ -47,7 +47,7 @@ use garcon_agents_common::{
     },
     spawn_failure::spawn_failure,
 };
-use garcon_base::abort_signal::AbortSignal;
+use garcon_base::{abort_signal::AbortSignal, event_loop::spawn_started};
 use garcon_contract::{
     agent_execution::AgentAttachment,
     chat_modes::{
@@ -1073,7 +1073,7 @@ impl FactoryCliRuntime {
             session.active.take();
         }
         if let Some(directory) = turn.cleanup.take() {
-            spawn_local(remove_images(directory));
+            spawn_started(remove_images(directory));
         }
         turn.completed.cancel();
     }
