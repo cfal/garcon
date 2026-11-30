@@ -634,5 +634,19 @@
     "test": "OpenCode V1 automatic compaction against a scripted model > [TLV5-OPENCODE.01-SCRIPTED-01] [TLV5-OPENCODE.01-SCRIPTED-05] threshold compaction shows a boundary and pins native markers",
     "path": "$.broadcasts",
     "reason": "Of nine original recordings on controller-dials, one captured executors-changed with worker bulk ready on the replacement socket after controller restart, and eight did not."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/executor-queue-reconnect.test.ts",
+    "test": "a queue resumed while its executor reconnects holds its turn until the executor is ready (remote-controller-dials)",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 0: ws-pong vs executors-changed (changed span [0,3) vs [0,3); 48/48 total). Run 1 vs 3, socket 1 index 2: executors-changed vs api-providers-invalidated (changed span [2,3) vs [2,2); 48/47 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/executor-queue-reconnect.test.ts",
+    "test": "a queue resumed while its executor reconnects holds its turn until the executor is ready (remote-executor-dials)",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/2 vs 3). Run 1 vs 3, socket 1 index 37: chat-processing-updated for chat 1 (running) vs executors-changed (changed span [37,40) vs [37,40); 46/46 total)."
   }
 ]

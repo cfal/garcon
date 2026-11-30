@@ -36,8 +36,10 @@ export function isUnstableOriginal(entry: TraceExclusion): entry is TraceExclusi
 }
 
 export function isSuiteTracePath(path: string): boolean {
-  return /^\$\.(?:broadcasts|broadcastOrder|receiveOrder)(?:[.\[]|$)/.test(path);
+  return /^\$\.(?:broadcasts|broadcastOrder|chatOrder|receiveOrder|replyPayloads)(?:[.\[]|$)/.test(path);
 }
+
+export const isReceiveOrderPath = (path: string): boolean => /^\$\.receiveOrder(?:[.\[]|$)/.test(path);
 
 export function broadcastExclusions(entries: readonly TraceExclusion[]): TraceExclusion[] {
   return entries.filter(entry => !('test' in entry) || entry.path !== undefined && isSuiteTracePath(entry.path));

@@ -13,7 +13,7 @@ import { prepareEvidenceAttempt, retainSuiteEvidence, writeSuiteReport } from '.
 import { laneBackends, parseLane, type Lane } from './suite-lanes.js';
 import { compareSuite, originalOnlyKey, stackEvidence, suiteFailures, type OriginalOnlyTest, type SuiteRun } from './suite-outcomes.js';
 import { compareSuiteTrace, hasSuiteTrace, loadSuiteTraces, originalOnlyTraceStatus, trackTraceRegressions } from './suite-trace-check.js';
-import { STARTUP_EXECUTOR_BULK_READY, readTraces, type ExcludedFrames } from './traces.js';
+import { STARTUP_EXECUTOR_BULK_READY, formatReceiveOrderObservation, readTraces, type ExcludedFrames } from './traces.js';
 import { RESTART_METADATA_REFRESH, STARTUP_SEARCH_STATUS } from './trace-unstable.js';
 
 type Implementation = 'original' | 'rust';
@@ -251,6 +251,12 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
             const comparison = compareSuiteTrace(suite, traces, actual, stack[0], tests);
             for (const { test, nativeCounterpart } of comparison.notCompared) {
               details.push(`TRACE NOT COMPARED ${location} :: ${test} (${side}): ${originalOnlyTraceStatus(nativeCounterpart)}`);
+            }
+            for (const observation of comparison.receiveOrder) {
+              details.push(`TRACE RECEIVE ORDER ${lane} ${observation.suite} :: ${observation.test} (${side}): ${formatReceiveOrderObservation(observation)}`);
+            }
+            for (const count of comparison.freeFrameCounts) {
+              details.push(`TRACE FREE FRAME COUNT ${lane} ${count.suite} :: ${count.test} (${side}): ${count.group} socket ${count.socket}, expected ${count.expected}, got ${count.actual}`);
             }
             for (const entry of comparison.unstableOriginal) unstableOriginal.set(entry.test, entry.reason);
             const tracked = trackTraceRegressions(comparison, suite, traces, stack[0]);

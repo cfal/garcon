@@ -100,3 +100,133 @@ async fn escalates_retains_unconfirmed_admission_and_recovers_on_late_exit() {
         assert!(root.path().join("next-ready").exists());
     })).await.unwrap();
 }
+
+fn active_turn(runtime: &AmpCliRuntime, id: &str, publish: Rc<dyn Fn(AgentRuntimeEvent)>) -> Turn {
+    let session = runtime.session(id, "synthetic-chat");
+    let turn = runtime.turn(
+        id,
+        AgentRuntimeOperation {
+            run_id: "steer".into(),
+            publish,
+        },
+    );
+    let (_, exited) = watch::channel(None);
+    turn.process
+        .replace(Some(Rc::new(AmpChild { pid: None, exited })));
+    session.active.replace(Some(turn.clone()));
+    runtime
+        .0
+        .sessions
+        .borrow_mut()
+        .insert(id.to_owned(), session.clone());
+    turn
+}
+
+#[tokio::test]
+async fn keeps_a_ready_steering_preparation_from_continuing_in_the_callers_stack() {
+    LocalSet::new()
+        .run_until(timeout(Duration::from_secs(10), async {
+            let root = tempfile::tempdir().unwrap();
+            let runtime = make_runtime(root.path());
+            let ended = Rc::new(Cell::new(false));
+            let turn = active_turn(
+                &runtime,
+                "amp-steer",
+                Rc::new({
+                    let ended = ended.clone();
+                    move |event| {
+                        if matches!(event, AgentRuntimeEvent::RunEnded { .. }) {
+                            ended.set(true);
+                        }
+                    }
+                }),
+            );
+
+            // The preparation has resolved, and the turn asks to end while its delivery is reserved.
+            let session = runtime.0.sessions.borrow()["amp-steer"].clone();
+            let steer = runtime.steer(RuntimeSteerRequest {
+                question_reply: None,
+                chat_id: "synthetic-chat".to_owned(),
+                project_path: root.path().to_str().unwrap().to_owned(),
+                agent_session_id: "amp-steer".to_owned(),
+                native_session: None,
+                target: runtime.capture_steer_target("amp-steer"),
+                input: "continue".to_owned(),
+                client_message_id: "held-steer".to_owned(),
+                prepare_delivery: Rc::new({
+                    let runtime = runtime.clone();
+                    let turn = turn.clone();
+                    move || {
+                        let runtime = runtime.clone();
+                        let session = session.clone();
+                        let turn = turn.clone();
+                        async move {
+                            runtime.request_end(&session, &turn);
+                            Ok(())
+                        }
+                        .boxed_local()
+                    }
+                }),
+            });
+            tokio::pin!(steer);
+            assert!(futures::poll!(&mut steer).is_pending());
+            assert!(!ended.get(), "the turn ended in the caller's stack");
+            assert_eq!(turn.delivery_reservations.get(), 1);
+            assert!(
+                turn.pending_echoes.borrow().is_empty(),
+                "the write started in the caller's stack"
+            );
+
+            // This task runs after the step that fails the write and before the reservation is released.
+            let (seen, observed) = oneshot::channel();
+            tokio::task::spawn_local({
+                let ended = ended.clone();
+                async move {
+                    let _ = seen.send(ended.get());
+                }
+            });
+            assert!(
+                !observed.await.unwrap(),
+                "the turn ended in the step that failed the write"
+            );
+
+            assert_eq!(
+                steer.await.unwrap(),
+                unknown_steer("Amp process stdin is unavailable".to_owned())
+            );
+            assert!(ended.get());
+            assert_eq!(turn.delivery_reservations.get(), 0);
+        }))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn ends_stdin_before_close_returns_when_the_writer_is_idle() {
+    LocalSet::new()
+        .run_until(timeout(Duration::from_secs(10), async {
+            let root = tempfile::tempdir().unwrap();
+            let runtime = make_runtime(root.path());
+            let turn = active_turn(&runtime, "amp-stdin", Rc::new(|_| {}));
+            let mut child = Command::new("cat")
+                .stdin(Stdio::piped())
+                .stdout(Stdio::null())
+                .kill_on_drop(true)
+                .spawn()
+                .unwrap();
+            *turn.stdin.lock().await = Some(child.stdin.take().unwrap());
+
+            runtime.close_stdin(&turn);
+
+            assert!(
+                turn.stdin.try_lock().unwrap().is_none(),
+                "stdin end was deferred"
+            );
+            timeout(Duration::from_secs(5), child.wait())
+                .await
+                .unwrap()
+                .unwrap();
+        }))
+        .await
+        .unwrap();
+}
