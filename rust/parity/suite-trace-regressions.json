@@ -3,6 +3,13 @@
   "lanes": {
     "local": [
       {
+        "suite": "integration-tests/tests/server/shell-command-surrogate.test.ts",
+        "test": "Shell refuses unpaired source on start and resume without executing it (in-process)",
+        "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-messages\\\"]\"][\"1\"][0].messages[0].message.content",
+        "expected": "\": > must-not-execute; # \\ud800\"",
+        "actual": "\": > must-not-execute; # �\""
+      },
+      {
         "suite": "integration-tests/tests/server/queue-lifecycle.test.ts",
         "test": "queue lifecycle > interrupts and sends without assigning a false failure to the successor",
         "path": "$.receiveOrder[\"1\"][25][1]",
@@ -63,6 +70,13 @@
     ],
     "controller-dials": [
       {
+        "suite": "integration-tests/tests/server/shell-command-surrogate.test.ts",
+        "test": "Shell refuses unpaired source on start and resume without executing it (remote-controller-dials)",
+        "path": "$.chatOrder[\"chat-activity-updated\"][\"1\"][\"{{chatId2}}\"]",
+        "expected": "9 items",
+        "actual": "10 items: [{\"type\":\"chat-activity-updated\",\"chat\":\"{{chatId2}}\",\"detail\":\"working\"},{\"type\":\"chat-activity-updated\",\"chat\":\"{{c..."
+      },
+      {
         "suite": "integration-tests/tests/server/inter-agent-messaging.test.ts",
         "test": "inter-agent messaging > broadcasts the triggering assistant row before the immediate self-send outcome",
         "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-messages\\\"]\"][\"1\"][3].messages",
@@ -115,6 +129,13 @@
       }
     ],
     "worker-dials": [
+      {
+        "suite": "integration-tests/tests/server/shell-command-surrogate.test.ts",
+        "test": "Shell refuses unpaired source on start and resume without executing it (remote-executor-dials)",
+        "path": "$.chatOrder[\"chat-activity-updated\"][\"1\"][\"{{chatId2}}\"]",
+        "expected": "9 items",
+        "actual": "10 items: [{\"type\":\"chat-activity-updated\",\"chat\":\"{{chatId2}}\",\"detail\":\"working\"},{\"type\":\"chat-activity-updated\",\"chat\":\"{{c..."
+      },
       {
         "suite": "integration-tests/tests/server/inter-agent-messaging.test.ts",
         "test": "inter-agent messaging > broadcasts the triggering assistant row before the immediate self-send outcome",
