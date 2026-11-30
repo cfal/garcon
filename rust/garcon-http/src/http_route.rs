@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use bytes::Bytes;
+use garcon_base::event_loop_stalls::ActivityTracker;
 use garcon_base::http_body::{MalformedJsonError, fetch_header_value};
 use garcon_base::http_error::json_error;
 use garcon_base::log::{Logger, ScopedLogger, create_logger};
@@ -57,6 +58,7 @@ pub struct HttpRouter {
     table: RouteTable<Route>,
     options: HttpRouteOptions,
     auth: Rc<dyn AuthenticateHttpRequest>,
+    activities: Option<Rc<ActivityTracker>>,
     browser_sockets: Option<Rc<BrowserSockets>>,
     executor_sockets: Option<Rc<ExecutorSockets>>,
     logger: ScopedLogger,
@@ -89,10 +91,17 @@ impl HttpRouter {
             table: RouteTable::new(mounted),
             options,
             auth,
+            activities: None,
             browser_sockets: None,
             executor_sockets: None,
             logger: create_logger("lib:http-route"),
         }
+    }
+
+    /// Names each served route in the tracker's stall reports.
+    pub fn with_activity_tracker(mut self, activities: Rc<ActivityTracker>) -> Self {
+        self.activities = Some(activities);
+        self
     }
 
     pub fn with_browser_sockets(mut self, sockets: Rc<BrowserSockets>) -> Self {
@@ -117,7 +126,7 @@ impl HttpRouter {
                     .unwrap_or_else(|error| self.unhandled(&*error)),
             );
         }
-        let Some((_, route)) = self.table.lookup(method, pathname) else {
+        let Some((pattern, registered, route)) = self.table.lookup(method, pathname) else {
             if self.options.shutting_down.get() {
                 return into_http(shutting_down());
             }
@@ -159,8 +168,15 @@ impl HttpRouter {
         let metadata = match route {
             Route::Ported { metadata, .. } | Route::Unported(metadata) => metadata,
         };
+        // The activity names the route pattern, never the URL, which can carry share tokens.
+        let activity = format!(
+            "{registered} {}",
+            pattern
+                .strip_prefix(&self.options.base_path)
+                .unwrap_or(pattern)
+        );
         let mut response = self
-            .wrap_route(route, metadata, request, peer)
+            .wrap_route(route, metadata, &activity, request, peer)
             .await
             .unwrap_or_else(|error| into_http(self.unhandled(&*error)));
         for (name, value) in &metadata.response_headers {
@@ -193,6 +209,7 @@ impl HttpRouter {
         &self,
         route: &Route,
         metadata: &RouteMetadata,
+        activity: &str,
         request: HttpRequest,
         peer: SocketAddr,
     ) -> Result<HttpResponse, Box<dyn Error>> {
@@ -234,6 +251,29 @@ impl HttpRouter {
         {
             return Ok(into_http(mismatch));
         }
+        let context = HttpRouteContext::new(principal, peer);
+        match &self.activities {
+            Some(tracker) => {
+                tracker
+                    .with_activity(activity, self.invoke_route(route, request, context))
+                    .await
+            }
+            None => self.invoke_route(route, request, context).await,
+        }
+    }
+
+    fn unhandled(&self, error: &dyn Error) -> RouteResponse {
+        unhandled_route_error(&self.logger, error)
+    }
+
+    /// Serves a route the admission checks have accepted. A path outside the
+    /// mount is not found.
+    async fn invoke_route(
+        &self,
+        route: &Route,
+        request: HttpRequest,
+        context: HttpRouteContext,
+    ) -> Result<HttpResponse, Box<dyn Error>> {
         let mut url = request_url(&request)?;
         let Some(pathname) = strip_base_path(url.path(), &self.options.base_path) else {
             return Ok(into_http(
@@ -251,7 +291,6 @@ impl HttpRouter {
         let method = request.method().clone();
         let headers = request.headers().clone();
         let uri = request.uri().clone();
-        let context = HttpRouteContext::new(principal, peer);
         let reply = match invoke_raw_route(route, request, url, context).await {
             Ok(reply) => reply,
             Err(error) if error.is::<UnportedRequest>() => mark_unported(
@@ -284,10 +323,6 @@ impl HttpRouter {
             )
             .await?),
         }
-    }
-
-    fn unhandled(&self, error: &dyn Error) -> RouteResponse {
-        unhandled_route_error(&self.logger, error)
     }
 }
 

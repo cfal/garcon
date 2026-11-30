@@ -30,7 +30,9 @@ impl<H> RouteTable<H> {
         Self { routes, patterns }
     }
 
-    pub fn lookup(&self, method: &Method, path: &str) -> Option<(&str, &H)> {
+    /// The matched route: its registered pattern, the method it was
+    /// registered under, which is GET for a HEAD request, and its handler.
+    pub fn lookup(&self, method: &Method, path: &str) -> Option<(&str, &Method, &H)> {
         self.lookup_method(method, path).or_else(|| {
             if *method == Method::HEAD {
                 self.lookup_method(&Method::GET, path)
@@ -40,21 +42,23 @@ impl<H> RouteTable<H> {
         })
     }
 
-    fn lookup_method(&self, method: &Method, path: &str) -> Option<(&str, &H)> {
-        if let Some((pattern, handler)) = self
+    fn lookup_method(&self, method: &Method, path: &str) -> Option<(&str, &Method, &H)> {
+        let exact = self
             .routes
             .get_key_value(path)
             .filter(|(pattern, _)| !is_pattern(pattern))
-            .and_then(|(pattern, methods)| Some((pattern.as_str(), methods.get(method)?)))
-        {
-            return Some((pattern, handler));
+            .and_then(|(pattern, methods)| {
+                Some((pattern.as_str(), methods.get_key_value(method)?))
+            });
+        if let Some((pattern, (method, handler))) = exact {
+            return Some((pattern, method, handler));
         }
         self.patterns.iter().find_map(|pattern| {
             if !matches_pattern(pattern, path) {
                 return None;
             }
-            let handler = self.routes.get(pattern)?.get(method)?;
-            Some((pattern.as_str(), handler))
+            let (method, handler) = self.routes.get(pattern)?.get_key_value(method)?;
+            Some((pattern.as_str(), method, handler))
         })
     }
 }
@@ -120,19 +124,22 @@ mod tests {
     #[test]
     fn matches_only_the_requested_method_or_the_get_handler_for_head() {
         let router = table();
-        assert_eq!(router.lookup(&Method::HEAD, "/one"), Some(("/one", &"one")));
+        assert_eq!(
+            router.lookup(&Method::HEAD, "/one"),
+            Some(("/one", &Method::GET, &"one"))
+        );
         assert_eq!(router.lookup(&Method::POST, "/one"), None);
         assert_eq!(
             router.lookup(&Method::POST, "/p/literal"),
-            Some(("/p/literal", &"post"))
+            Some(("/p/literal", &Method::POST, &"post"))
         );
         assert_eq!(
             router.lookup(&Method::GET, "/p/literal"),
-            Some(("/p/:id", &"parameter"))
+            Some(("/p/:id", &Method::GET, &"parameter"))
         );
         assert_eq!(
             router.lookup(&Method::HEAD, "/p/literal"),
-            Some(("/p/:id", &"parameter"))
+            Some(("/p/:id", &Method::GET, &"parameter"))
         );
     }
 
@@ -141,23 +148,23 @@ mod tests {
         let router = table();
         assert_eq!(
             router.lookup(&Method::GET, "/p/exact"),
-            Some(("/p/exact", &"exact"))
+            Some(("/p/exact", &Method::GET, &"exact"))
         );
         assert_eq!(
             router.lookup(&Method::GET, "/p/%2f"),
-            Some(("/p/:id", &"parameter"))
+            Some(("/p/:id", &Method::GET, &"parameter"))
         );
         assert_eq!(
             router.lookup(&Method::GET, "/p/*"),
-            Some(("/p/:id", &"parameter"))
+            Some(("/p/:id", &Method::GET, &"parameter"))
         );
         assert_eq!(
             router.lookup(&Method::GET, "/p/a/b"),
-            Some(("/p/*", &"wildcard"))
+            Some(("/p/*", &Method::GET, &"wildcard"))
         );
         assert_eq!(
             router.lookup(&Method::GET, "/p/"),
-            Some(("/p/*", &"wildcard"))
+            Some(("/p/*", &Method::GET, &"wildcard"))
         );
         assert_eq!(router.lookup(&Method::GET, "/p"), None);
     }
@@ -178,7 +185,7 @@ mod tests {
         }
         assert_eq!(
             router.lookup(&Method::GET, "/base/api/one"),
-            Some(("/base/api/one", &"mounted"))
+            Some(("/base/api/one", &Method::GET, &"mounted"))
         );
     }
 }

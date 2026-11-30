@@ -691,7 +691,8 @@ async fn bind_controller(
         )),
     )?
     .with_browser_sockets(browser_sockets.clone())
-    .with_executor_sockets(executor_sockets.clone());
+    .with_executor_sockets(executor_sockets.clone())
+    .with_activity_tracker(chats.activities.clone());
     // Installed before the listener binds, as in the original: remote executors are already
     // dialing and must not find the controller CLI still initializing.
     chats
@@ -753,6 +754,7 @@ async fn bind_listener(
 #[cfg(test)]
 mod tests {
     mod agent_command_faults;
+    mod route_activity;
     mod search_status;
     mod share_shutdown;
     mod shutdown_bounds;
