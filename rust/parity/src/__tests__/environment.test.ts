@@ -77,7 +77,9 @@ describe('startServer', () => {
     const git = (...args: string[]) => runFixtureGit(dirs.projectDir, ...args);
     expect(await git('remote', 'get-url', 'origin')).toBe(`${join(dirs.root, 'remote.git')}\n`);
     expect(await git('rev-parse', 'main')).toBe(await git('rev-parse', 'origin/main'));
+    expect(await git('config', '--get', 'remote.origin.followRemoteHEAD')).toBe('never\n');
     await git('fetch', 'origin');
+    expect(await git('for-each-ref', '--format=%(refname)', 'refs/remotes/origin/HEAD')).toBe('');
     expect(await git('diff', '--name-only', 'main', 'origin/main')).toBe('remote.txt\n');
     expect(await git('diff', '--name-only', 'diverged-local', 'origin/diverged')).toBe('example.txt\n');
     expect(await git('rev-parse', '--symbolic-full-name', 'diverged-local@{upstream}')).toBe('refs/remotes/origin/diverged\n');

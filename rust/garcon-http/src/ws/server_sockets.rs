@@ -1012,6 +1012,9 @@ mod tests {
 
     #[tokio::test]
     async fn shared_listener_preserves_large_noise_messages_and_separates_primary_delivery() {
+        // Ends a hung run. A 16 MiB Noise round trip in an unoptimized build
+        // beside every other test took longer than the 15 s first given here.
+        const HANG_GUARD: Duration = Duration::from_secs(120);
         use tokio::io::AsyncWriteExt;
 
         LocalSet::new()
@@ -1043,7 +1046,7 @@ mod tests {
                 let reply = br#"{"type":"reply"}"#;
                 browser.write_all(&client_frame(1, reply)).await.unwrap();
                 assert_eq!(
-                    tokio::time::timeout(Duration::from_secs(3), server_frame(&mut browser))
+                    tokio::time::timeout(HANG_GUARD, server_frame(&mut browser))
                         .await
                         .unwrap(),
                     (0x81, reply.to_vec())
@@ -1062,14 +1065,16 @@ mod tests {
                         fixture.address,
                     ))
                     .unwrap();
-                let (left, right) = tokio::time::timeout(Duration::from_secs(5), async {
+                let (left, right) = tokio::time::timeout(HANG_GUARD, async {
                     tokio::join!(worker.ready(), controller.ready())
                 })
                 .await
                 .unwrap();
                 let (worker_session, controller_session) = (left.unwrap(), right.unwrap());
+                let (arrived, mut arrived_at_controller) = tokio::sync::mpsc::unbounded_channel();
                 let echo_session = Rc::downgrade(&controller_session);
                 let echo = controller_session.on_message(Rc::new(move |message| {
+                    arrived.send(()).unwrap();
                     echo_session.upgrade().unwrap().send(message.to_owned())
                 }));
                 let (deliver, mut receive) = tokio::sync::mpsc::unbounded_channel();
@@ -1081,18 +1086,23 @@ mod tests {
                 worker_session.send(payload.clone()).unwrap();
                 let broadcast = Bytes::from_static(br#"{"type":"broadcast"}"#);
                 assert_ne!(fixture.sockets.publish(CHAT_TOPIC, &broadcast), 0);
-                assert_eq!(
-                    tokio::time::timeout(Duration::from_secs(3), server_frame(&mut browser))
-                        .await
-                        .unwrap(),
-                    (0x81, broadcast.to_vec())
-                );
-                assert_eq!(
-                    tokio::time::timeout(Duration::from_secs(15), receive.recv())
-                        .await
-                        .unwrap(),
-                    Some(payload)
-                );
+                // The broadcast is on the wire before this task yields again, so
+                // neither end of the Noise message may finish first. Both are polled
+                // ahead of it, so a lost race fails instead of winning a coin flip.
+                let returned = tokio::time::timeout(HANG_GUARD, receive.recv());
+                tokio::pin!(returned);
+                let frame = tokio::select! {
+                    biased;
+                    _ = arrived_at_controller.recv() => {
+                        panic!("the browser broadcast waited for the Noise message")
+                    }
+                    _ = &mut returned => panic!("the browser broadcast waited for the Noise echo"),
+                    frame = tokio::time::timeout(HANG_GUARD, server_frame(&mut browser)) => {
+                        frame.unwrap()
+                    }
+                };
+                assert_eq!(frame, (0x81, broadcast.to_vec()));
+                assert_eq!(returned.await.unwrap(), Some(payload));
                 drop((echo, result, browser));
                 worker.dispose().await;
                 controller.dispose().await;
