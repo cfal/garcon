@@ -562,6 +562,13 @@ async fn trace(scenario: &str) -> Value {
         })
         .unwrap();
     }
+    if scenario == "compact-unsupported" {
+        let error = result.as_ref().unwrap_err();
+        let error = as_domain_error(error.as_ref()).unwrap();
+        assert_eq!(error.code.as_str(), "VALIDATION_FAILED");
+        assert_eq!(error.status, 400);
+        assert!(!error.retryable);
+    }
     let failure = result.err().map(|error| {
         let outcome = as_agent_call_error(error.as_ref()).map(|error| error.outcome.as_str());
         json!({"message": error.to_string(), "outcome": outcome})
