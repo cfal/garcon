@@ -1,3 +1,5 @@
+mod steering;
+
 use super::{
     http_queue::{control, pause_with_queue},
     transcript_publication::Browser,
