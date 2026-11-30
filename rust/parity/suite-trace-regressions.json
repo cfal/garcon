@@ -112,6 +112,13 @@
         "expected": "18 items",
         "actual": "17 items: [{\"type\":\"chat-processing-updated\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-processing-update...",
         "intermittent": true
+      },
+      {
+        "suite": "integration-tests/tests/server/antigravity-scripted-steer.test.ts",
+        "test": "scripted Antigravity steering > holds a steer while a command awaits approval and delivers it into the same turn",
+        "path": "$.chatOrder[\"chat-activity-updated\"][\"1\"][\"{{chatId1}}\"]",
+        "expected": "11 items",
+        "actual": "10 items: [{\"type\":\"chat-activity-updated\",\"chat\":\"{{chatId1}}\",\"detail\":\"working\"},{\"type\":\"chat-activity-updated\",\"chat\":\"{{c..."
       }
     ],
     "worker-dials": [
@@ -173,6 +180,13 @@
         "expected": "3 items",
         "actual": "2 items: [{\"type\":\"settings-changed\",\"settings\":{\"version\":1,\"features\":{\"transcriptSearch\":{\"enabled\":false},\"agentCommands\":...",
         "intermittent": true
+      },
+      {
+        "suite": "integration-tests/tests/server/antigravity-scripted-steer.test.ts",
+        "test": "scripted Antigravity steering > holds a steer while a command awaits approval and delivers it into the same turn",
+        "path": "$.chatOrder[\"chat-activity-updated\"][\"1\"][\"{{chatId1}}\"]",
+        "expected": "11 items",
+        "actual": "10 items: [{\"type\":\"chat-activity-updated\",\"chat\":\"{{chatId1}}\",\"detail\":\"working\"},{\"type\":\"chat-activity-updated\",\"chat\":\"{{c..."
       }
     ]
   }

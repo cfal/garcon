@@ -28,12 +28,13 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity steering', () => {
   test('delivers concurrent steers in committed ledger order within the running turn', async () => {
     if (!environment) throw new Error('Scripted Antigravity environment was not initialized.');
     const { model } = environment;
-    const firstPrompt = marker('BATCH_FIRST_PROMPT');
-    const firstSteer = marker('BATCH_FIRST_STEER');
-    const secondSteer = marker('BATCH_SECOND_STEER');
-    const steeredReply = marker('BATCH_STEERED_REPLY');
+    const firstPrompt = 'Synthetic batch prompt.';
+    // Either request may win the lock; the trace treats the test-only IDs alike.
+    const firstSteer = crypto.randomUUID();
+    const secondSteer = crypto.randomUUID();
+    const steeredReply = 'Synthetic steered reply.';
     const requestCursor = model.markRequests();
-    const held = model.scriptHeldTurn([geminiText(marker('BATCH_FIRST_REPLY'))]);
+    const held = model.scriptHeldTurn([geminiText('Synthetic first reply.')]);
     model.scriptTurn([geminiText(steeredReply)]);
 
     await withIntegrationFixture('antigravity-scripted-steer-batch', async (fixture) => {
