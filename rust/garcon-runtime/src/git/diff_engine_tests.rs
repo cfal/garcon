@@ -1,3 +1,5 @@
+mod workbench;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -713,8 +715,7 @@ async fn failed_git_apply_leaves_the_index_bytes_unchanged() {
 
 #[cfg(unix)]
 #[tokio::test]
-async fn workbench_reads_head_only_for_working_deletions_and_preserves_tab_conflict_and_binary_summary()
- {
+async fn reads_head_entries_only_for_deleted_working_files() {
     LocalSet::new().run_until(async {
         use std::ffi::OsString;
 
