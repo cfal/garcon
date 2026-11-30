@@ -133,6 +133,39 @@ async fn bounded(test: impl Future<Output = ()>) {
 }
 
 #[tokio::test]
+async fn runtime_signal_forwards_cancelled_admission_before_returning() {
+    struct Admission(CancellationToken);
+
+    #[async_trait::async_trait(?Send)]
+    impl AgentExecutionAdmission for Admission {
+        fn signal(&self) -> &CancellationToken {
+            &self.0
+        }
+
+        async fn mark_started(&self) -> ExecutorResult<()> {
+            Ok(())
+        }
+    }
+
+    LocalSet::new()
+        .run_until(async {
+            let admission = Admission(CancellationToken::new());
+            admission.0.cancel();
+            let runtime_signal = RuntimeSignal::new(SignalReasons {
+                lifetime: CancellationToken::new(),
+                admission: Some(Rc::new(admission)),
+                pending: None,
+                agent_id: "synthetic".to_owned(),
+            });
+            assert!(
+                runtime_signal.token.is_cancelled(),
+                "admission cancellation must reach the runtime token at construction"
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn rejects_non_string_session_ids_before_registration_or_publication() {
     bounded(async {
         for reply in [
