@@ -662,5 +662,12 @@
     "test": "Direct native history persistence > retains an outgoing handoff file, strips the carried seed on Reload, and deletes the current file",
     "path": "$.broadcasts",
     "reason": "Across six passing original samples after the fixture barriers, five receive a second null chat-activity-updated at socket 1 index 52 before chat-session-deleted. One proceeds directly to deletion after the preceding null activity."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/persistence-lifecycle.test.ts",
+    "test": "persistence lifecycle > [TLV5-L04.04-SERVER-RESTART-01] deduplicates committed submissions after a crash restart",
+    "path": "$.broadcasts",
+    "reason": "Across six passing original samples after the fixture barriers, five report complete activity at socket 2 indices 4 and 9 and one reports null at both. Processing and transcript ordinals are unchanged."
   }
 ]
