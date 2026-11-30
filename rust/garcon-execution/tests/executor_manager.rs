@@ -64,6 +64,8 @@ type AvailabilityListener = Rc<dyn Fn(ExecutorAvailability)>;
 
 #[path = "executor_manager/availability.rs"]
 mod availability;
+#[path = "executor_manager/durability.rs"]
+mod durability;
 #[path = "executor_manager/reference_publication.rs"]
 mod reference_publication;
 #[path = "executor_manager/working_directory.rs"]
@@ -247,6 +249,13 @@ async fn fixture() -> (TempDir, Rc<ExecutorManager>, Rc<Runtime>) {
 }
 
 async fn fixture_with_local(local: Rc<Runtime>) -> (TempDir, Rc<ExecutorManager>, Rc<Runtime>) {
+    fixture_with_logger(local, Rc::new(create_logger("executor-manager-test"))).await
+}
+
+async fn fixture_with_logger(
+    local: Rc<Runtime>,
+    logger: Rc<dyn garcon_base::log::Logger>,
+) -> (TempDir, Rc<ExecutorManager>, Rc<Runtime>) {
     let root = tempfile::tempdir().unwrap();
     let snapshot = json!({"version":1,"executors":[{
         "id":ID,"label":"Synthetic worker","enabled":true,
@@ -274,7 +283,7 @@ async fn fixture_with_local(local: Rc<Runtime>) -> (TempDir, Rc<ExecutorManager>
         config,
         remote_factory: factory.clone(),
         resolve_credential: Rc::new(|_, _, _| Box::pin(async { Ok(None) })),
-        logger: Rc::new(create_logger("executor-manager-test")),
+        logger,
     })
     .await
     .unwrap();
