@@ -1,5 +1,7 @@
-import { appendFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { LiveClaudeContextObservation } from './live-claude-protocol-probe.js';
+import { observeCurrentLedger } from './ledger-observations.js';
 
 const realBinary = requiredEnvironment('GARCON_LIVE_CLAUDE_REAL_BINARY');
 const startedPath = requiredEnvironment('GARCON_LIVE_CLAUDE_STARTED_PATH');
@@ -13,9 +15,25 @@ const args = process.argv.slice(2);
 if (process.env.GARCON_LIVE_CLAUDE_FLAG_ENV && !args.includes('--version')) {
   args.push('--settings', JSON.stringify({ env: JSON.parse(process.env.GARCON_LIVE_CLAUDE_FLAG_ENV) }));
 }
+const ledgerAddress = process.env.GARCON_LIVE_CLAUDE_LEDGER_ADDRESS;
+const inputFormat = args.indexOf('--input-format');
+const streamsInput = inputFormat !== -1 && args[inputFormat + 1] === 'stream-json';
+const probeInput = ledgerAddress !== undefined && streamsInput;
+const rejectStartMarker = process.env.GARCON_LIVE_CLAUDE_REJECT_START;
+if (streamsInput && rejectStartMarker !== undefined && existsSync(join(process.cwd(), rejectStartMarker))) {
+  process.exit(42);
+}
+
+function observeLedger(observation: { kind: 'spawn' } | { kind: 'input'; input: string }): void {
+  const address = readFileSync(requiredEnvironment('GARCON_LIVE_CLAUDE_LEDGER_ADDRESS'), 'utf8');
+  const rows = existsSync(address) ? observeCurrentLedger(address) : [];
+  appendFileSync(requiredEnvironment('GARCON_LIVE_CLAUDE_LEDGER_OBSERVATIONS'), `${JSON.stringify({ ...observation, rows })}\n`);
+}
+
+if (probeInput) observeLedger({ kind: 'spawn' });
 const child = Bun.spawn([realBinary, ...args], {
   env: process.env,
-  stdin: 'inherit',
+  stdin: probeInput ? 'pipe' : 'inherit',
   stdout: 'pipe',
   stderr: 'inherit',
 });
@@ -30,6 +48,36 @@ function requiredEnvironment(name: string): string {
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+async function forwardObservedInput(pipe: Exclude<typeof child.stdin, undefined | number>): Promise<void> {
+  const stdinDecoder = new TextDecoder();
+  let buffer = '';
+  for await (const chunk of Bun.stdin.stream()) {
+    buffer += stdinDecoder.decode(chunk, { stream: true });
+    const lines = buffer.split('\n');
+    buffer = lines.pop() ?? '';
+    for (const line of lines) {
+      if (line.length > 0) {
+        const frame: unknown = JSON.parse(line);
+        if (isRecord(frame) && frame.type === 'user') observeLedger({ kind: 'input', input: line });
+      }
+      pipe.write(`${line}\n`);
+      pipe.flush();
+    }
+  }
+  const rest = buffer + stdinDecoder.decode();
+  if (rest) pipe.write(rest);
+  pipe.end();
+}
+
+if (probeInput) {
+  const pipe = child.stdin;
+  if (typeof pipe !== 'object' || pipe === null) throw new Error('Claude input observation requires piped stdin.');
+  void forwardObservedInput(pipe).catch((error: unknown) => {
+    console.error(error);
+    child.kill();
+  });
 }
 
 function observe(line: string): string {

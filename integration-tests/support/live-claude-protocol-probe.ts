@@ -2,6 +2,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { IntegrationDirectories } from './integration-fixture.js';
+import type { ObservedLedgerRow } from './ledger-observations.js';
 
 const FORWARDER_PATH = fileURLToPath(
   new URL('./live-claude-protocol-forwarder.ts', import.meta.url),
@@ -14,6 +15,8 @@ export interface LiveClaudeProtocolProbe {
   readContextObservations(): Promise<LiveClaudeContextObservation[]>;
   waitForAssistantHeld(): Promise<void>;
   releaseHeldAssistant(): Promise<void>;
+  observeLedger(path: string): Promise<void>;
+  readLedgerObservations(): Promise<LiveClaudeLedgerObservation[]>;
   waitForInputStarted(count?: number): Promise<string>;
   waitForInterruptReceipt(count?: number): Promise<LiveClaudeInterruptReceipt>;
   waitForTerminal(
@@ -29,10 +32,16 @@ export type LiveClaudeContextObservation =
   | { type: 'flag-environment'; processId: number; keys: string[] }
   | { type: 'compact-boundary'; processId: number };
 
+export type LiveClaudeLedgerObservation =
+  | { kind: 'spawn'; rows: ObservedLedgerRow[] }
+  | { kind: 'input'; input: string; rows: ObservedLedgerRow[] };
+
 interface LiveClaudeProtocolProbeOptions {
   readonly flagEnvironment?: Record<string, string>;
   readonly invalidateContextUsage?: boolean;
   readonly holdAssistantContent?: string;
+  readonly observeLedger?: boolean;
+  readonly rejectStartMarker?: string;
 }
 
 export interface LiveClaudeInterruptReceipt {
@@ -94,6 +103,8 @@ export function createLiveClaudeProtocolProbe(
   let contextPath = '';
   let assistantHeldPath = '';
   let assistantReleasePath = '';
+  let ledgerAddressPath = '';
+  let ledgerObservationsPath = '';
 
   return {
     async prepareWorkspace(directories) {
@@ -104,6 +115,8 @@ export function createLiveClaudeProtocolProbe(
       contextPath = join(directories.root, 'claude-context-observations');
       assistantHeldPath = join(directories.root, 'claude-assistant-held');
       assistantReleasePath = join(directories.root, 'claude-assistant-release');
+      ledgerAddressPath = join(directories.root, 'claude-ledger-address');
+      ledgerObservationsPath = join(directories.root, 'claude-ledger-observations');
       await writeFile(wrapperPath, `#!/usr/bin/env bash
 exec "$GARCON_LIVE_CLAUDE_BUN_BINARY" "$GARCON_LIVE_CLAUDE_FORWARDER" "$@"
 `, { mode: 0o700 });
@@ -123,7 +136,21 @@ exec "$GARCON_LIVE_CLAUDE_BUN_BINARY" "$GARCON_LIVE_CLAUDE_FORWARDER" "$@"
         serverEnvironment.GARCON_LIVE_CLAUDE_ASSISTANT_HELD_PATH = assistantHeldPath;
         serverEnvironment.GARCON_LIVE_CLAUDE_ASSISTANT_RELEASE_PATH = assistantReleasePath;
       }
+      if (options.observeLedger) {
+        serverEnvironment.GARCON_LIVE_CLAUDE_LEDGER_ADDRESS = ledgerAddressPath;
+        serverEnvironment.GARCON_LIVE_CLAUDE_LEDGER_OBSERVATIONS = ledgerObservationsPath;
+      }
+      if (options.rejectStartMarker !== undefined) {
+        serverEnvironment.GARCON_LIVE_CLAUDE_REJECT_START = options.rejectStartMarker;
+      }
       serverEnvironment.CLAUDE_BINARY = wrapperPath;
+    },
+    async observeLedger(path) {
+      await writeFile(ledgerAddressPath, path);
+    },
+    async readLedgerObservations() {
+      return (await readFile(ledgerObservationsPath, 'utf8')).trim().split('\n').filter(Boolean)
+        .map((line) => JSON.parse(line) as LiveClaudeLedgerObservation);
     },
     async waitForAssistantHeld() {
       await waitForProbeEntry(

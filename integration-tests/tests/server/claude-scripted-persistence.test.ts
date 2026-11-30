@@ -256,6 +256,52 @@ describe('scripted Claude persistence', () => {
     }, { serverEnvironment });
   }, 60_000);
 
+  test('[TLV5-FORK.03-CLAUDE-SCRIPTED-01] seeds a materialized fork from native history ahead of the source ledger', async () => {
+    if (!environment) throw new Error('Scripted Claude environment was not initialized.');
+    const { model, serverEnvironment } = environment;
+    const prompt = 'Start a synthetic source for native fork.';
+    const reply = 'CLAUDE_FORK_LIVE_REPLY';
+    const nativeOnly = 'CLAUDE_FORK_NATIVE_ONLY';
+    model.scriptTurn([claudeText(reply)]);
+
+    await withIntegrationFixture('claude-scripted-fork-native-seed', async (fixture) => {
+      const { client, dirs, executionDirs } = fixture;
+      const chatId = fixture.newChatId();
+      const started = await client.startChat(liveClaudeStartRequest({
+        chatId, command: prompt, projectPath: executionDirs.project, permissionMode: 'bypassPermissions',
+      }));
+      expect((await client.waitForTurnTerminal(chatId, started.turnId, { timeoutMs: LIVE_TURN_TIMEOUT_MS })).type)
+        .toBe('agent-run-finished');
+      const binding = await waitForPersistedNativeSession({ directories: dirs, chatId, agentId: 'claude' });
+      const path = binding.nativeSession?.value.path;
+      if (typeof path !== 'string') throw new Error('Claude did not establish a native history file.');
+      const before = await client.getMessages(chatId);
+      expect(assistantContents(before.messages)).toEqual([reply]);
+      await appendFile(path, `${JSON.stringify({
+        type: 'assistant',
+        sessionId: binding.agentSessionId,
+        uuid: '00000000-0000-4000-8000-000000000012',
+        cwd: executionDirs.project,
+        timestamp: '2099-01-01T00:00:00.000Z',
+        message: { role: 'assistant', content: [{ type: 'text', text: nativeOnly }] },
+      })}\n`, 'utf8');
+
+      const childId = fixture.newChatId();
+      await forkAfterSourceSettles(fixture, chatId, childId);
+      const childBinding = await waitForPersistedNativeSession({ directories: dirs, chatId: childId, agentId: 'claude' });
+      expect(childBinding.agentSessionId).not.toBe(binding.agentSessionId);
+      const childPath = childBinding.nativeSession?.value.path;
+      if (typeof childPath !== 'string') throw new Error('The materialized fork has no native history file.');
+      expect(await readFile(childPath, 'utf8')).toContain(nativeOnly);
+      const child = await client.getMessages(childId);
+      expect(child.transcriptViewId).not.toBe(before.transcriptViewId);
+      expect(userContents(child.messages)).toEqual([prompt]);
+      expect(assistantContents(child.messages)).toEqual([reply, nativeOnly]);
+      expect(await client.getMessages(chatId)).toEqual(before);
+      model.assertSettled();
+    }, { serverEnvironment });
+  }, 60_000);
+
   test('preserves parallel tool branches through reload, fork, and resume', async () => {
     if (!environment) throw new Error('Scripted Claude environment was not initialized.');
     const testEnvironment = environment;
