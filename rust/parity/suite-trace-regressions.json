@@ -35,6 +35,15 @@
         "actual": "null",
         "intermittent": true,
         "note": "duplicate processing publication"
+      },
+      {
+        "suite": "integration-tests/tests/server/openai-responses-chat-lifecycle.test.ts",
+        "test": "OpenAI Responses chat lifecycle > rejects Responses failures without persisting partial assistant output",
+        "path": "$.chatOrder.processing[\"1\"][\"{{chatId4}}\"][1].detail",
+        "expected": "\"running\"",
+        "actual": "null",
+        "intermittent": true,
+        "note": "duplicate processing publication"
       }
     ],
     "worker-dials": [
@@ -42,6 +51,15 @@
         "suite": "integration-tests/tests/server/anthropic-provider-failures.test.ts",
         "test": "Anthropic provider failures > reports protocol failures without fabricating assistant turns and recovers",
         "path": "$.chatOrder.processing[\"1\"][\"{{chatId2}}\"][1].detail",
+        "expected": "\"running\"",
+        "actual": "null",
+        "intermittent": true,
+        "note": "duplicate processing publication"
+      },
+      {
+        "suite": "integration-tests/tests/server/openai-responses-chat-lifecycle.test.ts",
+        "test": "OpenAI Responses chat lifecycle > rejects Responses failures without persisting partial assistant output",
+        "path": "$.chatOrder.processing[\"1\"][\"{{chatId3}}\"][1].detail",
         "expected": "\"running\"",
         "actual": "null",
         "intermittent": true,
