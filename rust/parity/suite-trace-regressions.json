@@ -1,16 +1,26 @@
 {
   "note": "Open native regressions, not approved differences. Match entries by suite and test; first divergences are diagnostic and may move. Do not add traces. Remove an entry once its trace matches.",
   "lanes": {
-    "local": [
+    "local": [],
+    "controller-dials": [
       {
-        "suite": "integration-tests/tests/server/shell-deferred-surrogates.test.ts",
-        "test": "refuses persisted ill-formed Shell schedules after controller restart",
-        "path": "$.broadcasts[\"[\\\"{{chatId3}}\\\",\\\"chat-activity-updated\\\"]\"][\"2\"]",
-        "expected": "2 working frames",
-        "actual": "3 working frames"
+        "suite": "integration-tests/tests/server/per-chat-preambles.test.ts",
+        "test": "per-chat preambles > [PREAMBLE-SELECTION.02-SERVER-05] previews and creation share automatic filters while explicit drafts bypass them",
+        "path": "$.broadcasts[\"[null,\\\"settings-changed\\\"]\"][\"1\"]",
+        "expected": "3 items",
+        "actual": "2 items: [{\"type\":\"settings-changed\",\"settings\":{\"version\":1,\"features\":{\"transcriptSearch\":{\"enabled\":false},\"agentCommands\":...",
+        "intermittent": true
       }
     ],
-    "controller-dials": [],
-    "worker-dials": []
+    "worker-dials": [
+      {
+        "suite": "integration-tests/tests/server/per-chat-preambles.test.ts",
+        "test": "per-chat preambles > [PREAMBLE-SELECTION.02-SERVER-05] previews and creation share automatic filters while explicit drafts bypass them",
+        "path": "$.broadcasts[\"[null,\\\"settings-changed\\\"]\"][\"1\"]",
+        "expected": "3 items",
+        "actual": "2 items: [{\"type\":\"settings-changed\",\"settings\":{\"version\":1,\"features\":{\"transcriptSearch\":{\"enabled\":false},\"agentCommands\":...",
+        "intermittent": true
+      }
+    ]
   }
 }

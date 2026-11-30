@@ -356,6 +356,54 @@ async fn direct_input_fanout_keeps_its_processing_gate_after_pre_run_failure() {
 }
 
 #[tokio::test]
+async fn failed_start_compensation_runs_after_terminal_rows_before_terminal_activity() {
+    LocalSet::new()
+        .run_until(async {
+            let workspace = tempfile::tempdir().unwrap();
+            let fixture = Fixture::open(workspace.path()).await;
+            fixture.initialize_empty_view();
+            fixture.processing.0.set(true);
+            let _producer = fixture.ledger.open_producer(CHAT, "shell").unwrap();
+            let run = fixture.ledger.begin_run(CHAT, Some(TURN)).unwrap();
+            let (release, held) = oneshot::channel::<()>();
+            drop(
+                fixture
+                    .wiring
+                    .queue
+                    .schedule(CHAT, "hold terminal rows", async {
+                        held.await?;
+                        Ok(())
+                    }),
+            );
+            fixture.ledger.fail_run(CHAT, &run, None).unwrap();
+            let mut compensation = fixture.wiring.remove_failed_start(chat_id(CHAT).unwrap());
+            assert!(futures::poll!(&mut compensation).is_pending());
+            fixture
+                .ledger
+                .capture_after_commit_dispatch(CHAT, || ())
+                .await;
+            assert!(fixture.wiring.deps.registry.has_chat(CHAT));
+            assert!(fixture.events.borrow().is_empty());
+
+            release.send(()).unwrap();
+            // Drive browser work first, without polling the Start continuation.
+            idle(&fixture).await;
+            assert!(!fixture.wiring.deps.registry.has_chat(CHAT));
+            compensation.await.unwrap();
+            let events = fixture.events.borrow();
+            assert!(
+                matches!(
+                    &events[..],
+                    [ServerWsMessage::ChatMessages(rows), ServerWsMessage::ChatSessionDeleted(_)]
+                        if rows.turn_id.as_deref() == Some(TURN) && rows.messages.is_empty()
+                ),
+                "{events:?}"
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn committed_launch_rejection_projects_error_after_direct_reservation_releases() {
     LocalSet::new()
         .run_until(async {

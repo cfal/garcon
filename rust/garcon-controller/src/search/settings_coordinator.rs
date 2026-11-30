@@ -5,6 +5,7 @@ use std::rc::Rc;
 use async_trait::async_trait;
 use garcon_base::{
     errors::{DiagnosticError, ErrorMetadata},
+    event_loop::microtask_hop,
     keyed_lock::KeyedLock,
 };
 use garcon_contract::{error_codes::ErrorCode, settings::TranscriptSearchFeatureSettings};
@@ -153,7 +154,10 @@ impl TranscriptSearchSettingsCoordinator {
             .run_exclusive(
                 SETTINGS_LOCK_KEY,
                 || async {
-                    self.settings.confirm_durability().await?;
+                    let confirmed = self.settings.confirm_durability().await;
+                    // A ready confirmation must not disable the index in the caller's stack.
+                    microtask_hop().await;
+                    confirmed?;
                     if !self.settings.is_enabled() {
                         return Err(TranscriptSearchSettingsError {
                             code: TranscriptSearchSettingsErrorCode::Disabled,

@@ -193,7 +193,7 @@ test('omits the attach-time bulk-ready executor frame on either remote lane, nev
   for (const [lane, direction] of [['controller-dials', 'controller-connects'], ['worker-dials', 'executor-connects']] as const) {
     const frame = executorChange(0, 1, direction);
     const excluded: ExcludedFrames = { startupSearchStatus: 0 };
-    expect(groupTrace([frame], true, excluded, lane)).toEqual({ startup: { broadcasts: {}, broadcastOrder: {} } });
+    expect(groupTrace([frame], true, excluded, lane)).toEqual({ startup: { broadcasts: {}, broadcastOrder: {}, receiveOrder: {} } });
     expect(excluded.startupExecutorBulkReady).toBe(1);
     expect(groupTrace([frame], true)).toMatchObject({ startup: { broadcasts: { [bulkReady]: { 1: [frame.value] } } } });
   }
@@ -204,7 +204,7 @@ test('does not omit an executor frame when no such frame arrived', () => {
   const group = traceGroup(null, 'settings-changed');
   const value = { type: 'settings-changed' };
   expect(groupTrace([{ test: 'startup', order: 0, stream: 'broadcasts', group, value }], true, excluded, 'controller-dials')).toEqual({
-    startup: { broadcasts: { [group]: { 1: [value] } }, broadcastOrder: {} },
+    startup: { broadcasts: { [group]: { 1: [value] } }, broadcastOrder: {}, receiveOrder: { 1: [[null, 'settings-changed']] } },
   });
   expect(excluded.startupExecutorBulkReady).toBe(0);
 });
@@ -213,7 +213,8 @@ test('omits at most one bulk-ready executor frame across sockets', () => {
   const frame = executorChange(0);
   const excluded: ExcludedFrames = { startupSearchStatus: 0 };
   expect(groupTrace([frame, executorChange(1), executorChange(2, 2)], true, excluded, 'controller-dials')).toEqual({
-    startup: { broadcasts: { [bulkReady]: { 1: [frame.value], 2: [frame.value] } }, broadcastOrder: {} },
+    startup: { broadcasts: { [bulkReady]: { 1: [frame.value], 2: [frame.value] } }, broadcastOrder: {},
+      receiveOrder: { 1: [[null, 'executors-changed']], 2: [[null, 'executors-changed']] } },
   });
   expect(excluded.startupExecutorBulkReady).toBe(1);
 });
@@ -226,7 +227,8 @@ test('keeps bulk recovery on a new socket after another socket observed a flap',
   const recovered = executorChange(1, 2);
   const excluded: ExcludedFrames = { startupSearchStatus: 0, startupExecutorBulkReady: 0 };
   expect(groupTrace([flap, recovered], true, excluded, 'controller-dials')).toEqual({
-    startup: { broadcasts: { [bulkReady]: { 1: [flap.value], 2: [recovered.value] } }, broadcastOrder: {} },
+    startup: { broadcasts: { [bulkReady]: { 1: [flap.value], 2: [recovered.value] } }, broadcastOrder: {},
+      receiveOrder: { 1: [[null, 'executors-changed']], 2: [[null, 'executors-changed']] } },
   });
   expect(excluded.startupExecutorBulkReady).toBe(0);
 });
@@ -258,7 +260,8 @@ test('keeps the CLI grant mutation and subsequent bulk-ready snapshots on reatta
   const restarted = executorChange(2, 2, 'executor-connects', 'Integration worker', true);
   const excluded: ExcludedFrames = { startupSearchStatus: 0, startupExecutorBulkReady: 0 };
   expect(groupTrace([mutation, changed, restarted, { ...restarted, order: 3 }], true, excluded, 'worker-dials')).toEqual({
-    startup: { broadcasts: { [bulkReady]: { 1: [changed.value], 2: [restarted.value, restarted.value] } }, broadcastOrder: {} },
+    startup: { broadcasts: { [bulkReady]: { 1: [changed.value], 2: [restarted.value, restarted.value] } }, broadcastOrder: {},
+      receiveOrder: { 1: [[null, 'executors-changed']], 2: [[null, 'executors-changed'], [null, 'executors-changed']] } },
   });
   expect(excluded.startupExecutorBulkReady).toBe(0);
 });
@@ -273,7 +276,7 @@ test('an executor mutation without a socket does not close the first socket star
   const ready = executorChange(1, 1, 'controller-connects', 'Integration worker', true);
   const excluded: ExcludedFrames = { startupSearchStatus: 0 };
   expect(groupTrace([mutation, ready, { ...ready, order: 2 }], true, excluded, 'controller-dials')).toEqual({
-    startup: { broadcasts: { [bulkReady]: { 1: [ready.value] } }, broadcastOrder: {} },
+    startup: { broadcasts: { [bulkReady]: { 1: [ready.value] } }, broadcastOrder: {}, receiveOrder: { 1: [[null, 'executors-changed']] } },
   });
   expect(excluded.startupExecutorBulkReady).toBe(1);
 });
@@ -303,6 +306,12 @@ test.each(['local', 'worker-dials'] as const)('projects only index-zero metadata
         [rows.group!]: { 2: [rows.value] },
       },
       broadcastOrder: { 2: { chat: [{ type: 'chat-messages' }] } },
+      receiveOrder: {
+        1: [[null, 'chat-list-refresh-requested', 'metadata-repaired']],
+        2: [[null, 'chat-list-refresh-requested', 'metadata-repaired'], ['chat', 'chat-messages', null, null]],
+        4: [[null, 'chat-list-refresh-requested', 'other'], [null, 'chat-list-refresh-requested', 'metadata-repaired']],
+        5: [[null, 'chat-list-refresh-requested', 'metadata-repaired']],
+      },
     },
   });
   expect(excluded.restartMetadataRefresh).toBe(2);
@@ -350,13 +359,23 @@ test('leaves out the startup search status frame and keeps every later search st
     one: {
       broadcasts: { [search]: { 1: [status('disabled')], 2: [status('disabled')], 4: [status('ready'), status('disabled')] } },
       broadcastOrder: {},
+      receiveOrder: {
+        1: [[null, 'transcript-search-status', 'disabled']],
+        2: [[null, 'transcript-search-status', 'disabled']],
+        4: [[null, 'transcript-search-status', 'ready'], [null, 'transcript-search-status', 'disabled']],
+      },
     },
     two: {
       broadcasts: { [chat]: { 1: [{ type: 'chat-messages' }] }, [search]: { 2: [status('disabled', 1), status('disabled')] } },
       broadcastOrder: { 1: { 1234567890123456: [{ type: 'chat-messages' }] } },
+      receiveOrder: {
+        1: [['1234567890123456', 'chat-messages', null, null]],
+        2: [[null, 'transcript-search-status', 'disabled'], [null, 'transcript-search-status', 'disabled']],
+      },
     },
-    three: { broadcasts: {}, broadcastOrder: {} },
-    four: { broadcasts: { [search]: { 1: [status('disabled')] } }, broadcastOrder: {} },
+    three: { broadcasts: {}, broadcastOrder: {}, receiveOrder: {} },
+    four: { broadcasts: { [search]: { 1: [status('disabled')] } }, broadcastOrder: {},
+      receiveOrder: { 1: [[null, 'transcript-search-status', 'disabled']] } },
   });
   expect(excluded.startupSearchStatus).toBe(4);
   const full = groupTrace(records) as Record<string, { http: Json[]; broadcasts: Record<string, Json[]> }>;
@@ -448,6 +467,10 @@ test('the opt-in client writes one named trace with HTTP, replies and attributed
     expect(await run.exited).toBe(0);
     const traces = await readTraces(directory, 'jsonl');
     expect([...traces.keys()]).toEqual([suite]);
+    const ordered = await readTraces(directory, 'jsonl', true);
+    expect(ordered.get(suite)?.['names a top-level test and captures both client transports']).toMatchObject({
+      receiveOrder: { 1: [[null, 'ws-pong'], ['1234567890123456', 'chat-title-updated']] },
+    });
     expect(traces.get(suite)?.['names a top-level test and captures both client transports']).toEqual({
       http: [{
         request: { method: 'POST', path: '/sample?foo=bar' },

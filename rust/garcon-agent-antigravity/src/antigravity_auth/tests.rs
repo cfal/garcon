@@ -117,6 +117,33 @@ async fn answers_the_catalog_from_the_last_listing_while_a_stale_one_refreshes()
 }
 
 #[tokio::test]
+async fn defers_listing_eviction_after_an_immediate_cli_refusal() {
+    bounded(async {
+        let peer = Peer::new();
+        let probes = peer.probes("oauth-personal");
+        let key = probes.models_key().unwrap();
+        assert_eq!(
+            probes.list_models().await.unwrap().stdout,
+            "model-a\tModel\n"
+        );
+        fs::remove_file(&peer.executable).await.unwrap();
+
+        let refresh = probes.refresh_listing(&key);
+        assert!(
+            probes.listings.borrow().contains_key(&key),
+            "a rejected CLI future must not evict the listing inline"
+        );
+        let error = refresh.await.unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<AgentIntegrationError>().unwrap().code,
+            Code::BINARY_NOT_FOUND
+        );
+        assert!(!probes.listings.borrow().contains_key(&key));
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn runs_agy_again_after_a_failed_listing_so_sign_in_changes_surface() {
     bounded(async {
         let peer = Peer::new();
