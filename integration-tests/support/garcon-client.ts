@@ -361,8 +361,7 @@ export class GarconTestClient {
 
   static async connect(baseUrl: string, options: GarconTestClientOptions = {}): Promise<GarconTestClient> {
     const client = new GarconTestClient(baseUrl, options);
-    if (options.beforeConnect) await options.beforeConnect(client);
-    await client.#connectSocket(options.traceAfterControllerRestart);
+    await client.#connectSocket(options.traceAfterControllerRestart, options.beforeConnect);
     return client;
   }
 
@@ -418,12 +417,13 @@ export class GarconTestClient {
     await this.#connectSocket();
   }
 
-  async #connectSocket(afterControllerRestart?: boolean): Promise<void> {
+  async #connectSocket(afterControllerRestart?: boolean, beforeConnect?: GarconTestClientOptions['beforeConnect']): Promise<void> {
     await this.#waitForReceives();
     this.assertProtocolHealthy();
     if (this.#socket && this.#socket.readyState === WEB_SOCKET_OPEN) return;
     const wsUrl = this.#baseUrl.replace(/^http/, 'ws') + '/ws';
     this.#trace?.reconnect(afterControllerRestart);
+    if (beforeConnect) await beforeConnect(this);
     const socket = this.#createWebSocket(wsUrl, webSocketProtocolsForAuth(this.#authToken));
     this.#socket = socket;
     const opened = new Deferred<void>();
