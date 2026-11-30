@@ -39,6 +39,9 @@ use garcon_ledger::{
 use serde_json::json;
 use tokio::{sync::oneshot, task::LocalSet};
 
+#[path = "metadata/repair_cases.rs"]
+mod repair_cases;
+
 const LOCAL: &str = "1783725900000200";
 const REMOTE: &str = "1783725900000201";
 const MISSING: &str = "1783725900000202";
