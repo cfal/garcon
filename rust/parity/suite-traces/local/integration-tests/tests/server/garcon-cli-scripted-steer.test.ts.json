@@ -735,10 +735,6 @@
           "api-providers-invalidated"
         ],
         [
-          null,
-          "settings-changed"
-        ],
-        [
           "{{chatId1}}",
           "chat-processing-updated",
           "running"
@@ -752,6 +748,10 @@
           "{{chatId1}}",
           "chat-list-refresh-requested",
           "chat-added"
+        ],
+        [
+          null,
+          "settings-changed"
         ],
         [
           "{{chatId1}}",
