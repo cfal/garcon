@@ -57,11 +57,16 @@ async fn tlv5_l09_01_l09_02_opencode_qualifies_the_bounded_tail_by_visible_creat
                 native_sessions: codec,
                 logger: runtime.logger.clone(),
             });
-            for (created, expected) in [
-                (Some(json!(1720000000000_u64)), Some("2024-07-03T09:46:40.000Z")),
-                (Some(json!("2024-07-03T11:46:40+02:00")), Some("2024-07-03T09:46:40.000Z")),
-                (Some(json!("not an ISO date")), None),
-                (None, None),
+            const VISIBLE: &str = "synthetic reply";
+            const CREATED: u64 = 1720000000000;
+            const UTC: &str = "2024-07-03T09:46:40.000Z";
+            for (created, text, expected) in [
+                (Some(json!(CREATED)), VISIBLE, Some(UTC)),
+                // TLV5-A10: a body rewrite at the same native identity/time is invisible to the probe.
+                (Some(json!(CREATED)), "synthetic same-time rewrite", Some(UTC)),
+                (Some(json!("2024-07-03T11:46:40+02:00")), VISIBLE, Some(UTC)),
+                (Some(json!("not an ISO date")), VISIBLE, None),
+                (None, VISIBLE, None),
             ] {
                 let work = spawn_local({
                     let probe = probe.clone();
@@ -75,7 +80,7 @@ async fn tlv5_l09_01_l09_02_opencode_qualifies_the_bounded_tail_by_visible_creat
                 ]));
                 let mut latest = json!({
                     "info": {"id": "visible", "role": "assistant", "time": {"completed": 1720000100000_u64}},
-                    "parts": [{"type": "text", "text": "synthetic reply"}],
+                    "parts": [{"type": "text", "text": text}],
                 });
                 if let Some(created) = created {
                     latest["info"]["time"]["created"] = created;
