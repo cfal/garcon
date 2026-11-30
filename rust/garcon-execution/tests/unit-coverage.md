@@ -15,7 +15,7 @@ repository root. `Tests` counts the declarations in the file. A status is
 | server/controller/agents/__tests__/event-bus.test.js | 9 | tests | `tests/agent_registry_leaves.rs::agent_registry_leaves_recordings` replays conflict/snapshot isolation, stale terminals, and session publication without a turn despite a failed listener. The three direct tests in `tests/agent_registry_leaves.rs` pin one-shot unpersisted failure, steerable fan-out, successful terminal delivery and clearance, and failed delivery after scheduler settlement despite a failed listener. |
 | server/controller/agents/__tests__/executor-routing.test.ts | 11 | unreviewed |  |
 | server/controller/agents/__tests__/legacy-transcript-seed-bytes.test.js | 2 | tests | `garcon-contract/tests/interface_cases/transcript_seed_projection.rs::renders_every_message_class_exactly_as_the_pre_projection_release_did` and `garcon-contract/tests/interface_cases/transcript_seed_projection.rs::keeps_the_tools_the_projection_renderer_learned_about_empty_here` pin the original's byte lengths and SHA-256. |
-| server/controller/agents/__tests__/model-catalog-cache.test.js | 5 | unreviewed |  |
+| server/controller/agents/__tests__/model-catalog-cache.test.js | 5 | tests | `tests/cases/agent-model-catalog` pins TTL reuse, failed lookup eviction, stale rejection, and concurrent waiter identity across clear. Direct tests in `tests/agent_model_catalog.rs` pin rebuilding after clear and stale resolution before any new fetch. |
 | server/controller/agents/__tests__/producer-bindings.test.js | 9 | unreviewed |  |
 | server/controller/agents/__tests__/registry-session-cache.test.js | 29 | unreviewed |  |
 | server/controller/agents/__tests__/runtime-router-compact.test.js | 5 | unreviewed |  |
