@@ -47,14 +47,6 @@
     ],
     "controller-dials": [
       {
-        "suite": "integration-tests/tests/server/per-chat-preambles.test.ts",
-        "test": "per-chat preambles > [PREAMBLE-SELECTION.02-SERVER-05] previews and creation share automatic filters while explicit drafts bypass them",
-        "path": "$.broadcasts[\"[null,\\\"settings-changed\\\"]\"][\"1\"]",
-        "expected": "3 items",
-        "actual": "2 items: [{\"type\":\"settings-changed\",\"settings\":{\"version\":1,\"features\":{\"transcriptSearch\":{\"enabled\":false},\"agentCommands\":...",
-        "intermittent": true
-      },
-      {
         "suite": "integration-tests/tests/server/inter-agent-messaging.test.ts",
         "test": "inter-agent messaging > broadcasts the triggering assistant row before the immediate self-send outcome",
         "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-messages\\\"]\"][\"1\"][3].messages",
@@ -98,14 +90,6 @@
       }
     ],
     "worker-dials": [
-      {
-        "suite": "integration-tests/tests/server/per-chat-preambles.test.ts",
-        "test": "per-chat preambles > [PREAMBLE-SELECTION.02-SERVER-05] previews and creation share automatic filters while explicit drafts bypass them",
-        "path": "$.broadcasts[\"[null,\\\"settings-changed\\\"]\"][\"1\"]",
-        "expected": "3 items",
-        "actual": "2 items: [{\"type\":\"settings-changed\",\"settings\":{\"version\":1,\"features\":{\"transcriptSearch\":{\"enabled\":false},\"agentCommands\":...",
-        "intermittent": true
-      },
       {
         "suite": "integration-tests/tests/server/inter-agent-messaging.test.ts",
         "test": "inter-agent messaging > broadcasts the triggering assistant row before the immediate self-send outcome",
