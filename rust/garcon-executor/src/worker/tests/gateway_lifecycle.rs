@@ -1,6 +1,6 @@
 use super::*;
 use garcon_base::workspace_lease::AcquireWorkspaceLeaseError;
-use tokio::{net::TcpListener, process::Command};
+use tokio::process::Command;
 
 fn worker_options(root: &Path) -> ExecutorWorkerOptions {
     let root = root.to_str().unwrap();
@@ -106,19 +106,19 @@ async fn gateway_cleanup_errors_do_not_skip_listener_shutdown_or_lease_release_o
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
             let data = root.path().join("executor");
-            let port = Cell::new(None);
+            let link = Cell::new(None);
             let result = Executor::serve_with_gateway(
                 worker_options(root.path()),
                 Vec::new(),
                 CancellationToken::new(),
                 async |data_dir, worker| {
+                    link.set(Some(Rc::clone(&worker.link)));
                     let gateway = start_gateway(data_dir, worker).await?;
                     gateway.abort_accept_loop();
                     Ok(gateway)
                 },
                 |url, _| {
                     let bound = url.port().unwrap();
-                    port.set(Some(bound));
                     std::net::TcpStream::connect(("127.0.0.1", bound)).unwrap();
                     Err("Synthetic onboarding failure".into())
                 },
@@ -131,10 +131,13 @@ async fn gateway_cleanup_errors_do_not_skip_listener_shutdown_or_lease_release_o
                     .unwrap()
                     .is_cancelled()
             );
-            let replacement = TcpListener::bind(("0.0.0.0", port.get().unwrap()))
-                .await
-                .unwrap();
-            drop(replacement);
+            // Another test can hold the port number by the time the failure returns, so
+            // binding that port again would not say which listener held it.
+            assert_eq!(
+                link.take().unwrap().listener_stopped(),
+                Some(true),
+                "the worker listener was shut down"
+            );
             assert!(!data.join("runtime.json").exists());
             assert_lease_released(&data).await;
         })
