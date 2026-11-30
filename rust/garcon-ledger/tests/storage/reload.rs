@@ -27,7 +27,7 @@ use garcon_interface::{
         AgentHistoryImport, AgentHistoryImportRequest, AgentHistoryStream,
         AgentImportedTranscriptRow,
     },
-    producer::AgentEstablishedSession,
+    producer::{AgentEstablishedSession, AgentProducerEvent},
     resources::AgentInstanceCallOptions,
     transcript::{AgentChatReference, AgentNativeSessionRef},
     versioned_settings::VersionedSettings,
@@ -39,6 +39,7 @@ use garcon_ledger::{
         LedgerNoticeDetail, LedgerRowData, LedgerRowDraft, LedgerUserInputDetail, RunOrigin,
         RunOutcome, transcript_view_id,
     },
+    errors::TranscriptSinkClosedError,
     producer_lease::ProducerLease,
     reload::{
         NativeHistoryIntegration, ReloadChatEntry, TranscriptReloadIntegrations,
@@ -226,6 +227,7 @@ struct History {
     loads: Cell<usize>,
     requests: RefCell<Vec<AgentChatReference>>,
     chunks: Cell<Option<NativeChunks>>,
+    before_load: Cell<Option<Box<dyn FnOnce()>>>,
 }
 
 type NativeChunks = Vec<LedgerResult<Vec<AgentImportedTranscriptRow>>>;
@@ -236,6 +238,9 @@ impl AgentHistoryImport for History {
         request: AgentHistoryImportRequest,
         _: Option<AgentInstanceCallOptions>,
     ) -> AgentHistoryStream<'_> {
+        if let Some(check) = self.before_load.take() {
+            check();
+        }
         self.loads.set(self.loads.get() + 1);
         self.requests.borrow_mut().push(request.chat.clone());
         if let Some(chunks) = self.chunks.take() {
@@ -515,6 +520,35 @@ async fn reload_preserves_the_view_on_mismatched_envelopes_and_when_native_histo
                 REPLACEMENT
             );
             assert_eq!((f.reopened.get(), f.execution.released.get()), (4, 4));
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn tlv5_l07_02_reload_fences_the_old_sink_before_loading_native_history() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let f = fixture(dir.path(), REPLACEMENT);
+            let sink = f.ledger.open_producer(CHAT, "shell").unwrap().sink();
+            let reject_stale = move || {
+                assert!(
+                    sink.publish(AgentProducerEvent::Session { session: session() })
+                        .unwrap_err()
+                        .is::<TranscriptSinkClosedError>()
+                );
+            };
+            f.history
+                .before_load
+                .set(Some(Box::new(reject_stale.clone())));
+            let result = f
+                .reload
+                .reload(CHAT, TranscriptReloadOptions::default())
+                .await
+                .unwrap();
+            assert_eq!(f.history.loads.get(), 1);
+            assert_eq!(result.view_id.as_str(), REPLACEMENT);
+            reject_stale();
         })
         .await;
 }

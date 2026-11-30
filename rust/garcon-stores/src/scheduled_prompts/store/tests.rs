@@ -206,6 +206,77 @@ fn scheduled_prompt(id: &str, schedule: Value) -> ScheduledPrompt {
 }
 
 #[tokio::test]
+async fn warns_once_for_ignored_prompt_records_and_reports_the_backup() {
+    const WORKSPACE: &str = "GARCON_SCHEDULED_PROMPT_WARNING_TEST_WORKSPACE";
+    const KEPT: &str = "synthetic-kept";
+    if let Ok(workspace) = std::env::var(WORKSPACE) {
+        let store = ScheduledPromptStore::new(
+            &workspace,
+            Default::default(),
+            Rc::new(ManualClock::new(CLAIM_TIME)),
+        );
+        store.init().await.unwrap();
+        assert_eq!(store.revision(), 7);
+        assert_eq!(store.list(), [prompt(KEPT, FIRST)]);
+        return;
+    }
+
+    let module = module_path!().split_once("::").unwrap().1;
+    let case = format!("{module}::warns_once_for_ignored_prompt_records_and_reports_the_backup");
+    let kept = serde_json::to_value(prompt(KEPT, FIRST)).unwrap();
+    for count in 0..=2 {
+        let workspace = tempfile::tempdir().unwrap();
+        let invalid_or_duplicate = [Value::Null, kept.clone()];
+        let prompts = std::iter::once(kept.clone())
+            .chain(invalid_or_duplicate.into_iter().take(count))
+            .collect::<Vec<_>>();
+        let bytes = serde_json::to_vec(&json!({
+            "version": FILE_VERSION, "revision": 7, "prompts": prompts,
+        }))
+        .unwrap();
+        fs::write(workspace.path().join("scheduled-prompts.json"), &bytes)
+            .await
+            .unwrap();
+
+        let output = tokio::time::timeout(
+            Duration::from_secs(10),
+            tokio::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", &case, "--nocapture"])
+                .env(WORKSPACE, workspace.path())
+                .env(garcon_base::log::LOG_LEVEL_VARIABLE, "warn")
+                .kill_on_drop(true)
+                .output(),
+        )
+        .await
+        .unwrap()
+        .unwrap();
+        let stderr = String::from_utf8(output.stderr).unwrap();
+        assert!(
+            output.status.success(),
+            "{stderr}\n{}",
+            String::from_utf8_lossy(&output.stdout)
+        );
+        let warnings = stderr
+            .lines()
+            .filter(|line| line.contains("invalid or duplicate scheduled prompt record"))
+            .collect::<Vec<_>>();
+        assert_eq!(warnings.len(), usize::from(count != 0), "{stderr}");
+        if count != 0 {
+            let suffix = if count == 1 { "" } else { "s" };
+            let text = format!(
+                "[scheduled-prompts] Ignored {count} invalid or duplicate scheduled prompt record{suffix} while loading scheduled-prompts.json. Original file backed up to "
+            );
+            let backup = warnings[0]
+                .strip_prefix(&text)
+                .and_then(|path| path.strip_suffix('.'))
+                .unwrap();
+            assert_eq!(Path::new(backup).parent(), Some(workspace.path()));
+            assert_eq!(fs::read(backup).await.unwrap(), bytes);
+        }
+    }
+}
+
+#[tokio::test]
 async fn both_implementations_read_each_others_writes() {
     tokio::time::timeout(Duration::from_secs(15), async {
         let workspace = tempfile::tempdir().unwrap();

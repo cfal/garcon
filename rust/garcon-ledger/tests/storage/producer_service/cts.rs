@@ -783,6 +783,54 @@ fn reopen_without_in_memory_state(
 }
 
 #[tokio::test]
+async fn tlv5_l07_02_and_perm_07_closing_chat_or_service_fences_sinks_and_permission_controls() {
+    LocalSet::new()
+        .run_until(async {
+            for shutdown in [false, true] {
+                let fixture = Fixture::new();
+                fixture.begin(RUN);
+                fixture
+                    .sink
+                    .publish(permission(OCCURRENCE, OCCURRENCE))
+                    .unwrap();
+                let durable = fixture.assert_row_kinds(&["permission-requested"]);
+                let action = control(OCCURRENCE);
+                let claim = fixture
+                    .service
+                    .claim_permission_resolution(&action)
+                    .unwrap();
+                fixture
+                    .service
+                    .abandon_permission_resolution(&claim)
+                    .unwrap();
+                if shutdown {
+                    fixture.service.close().unwrap();
+                } else {
+                    fixture.service.close_chat(CHAT).unwrap();
+                }
+                assert!(
+                    fixture
+                        .sink
+                        .publish(rows("stale publication"))
+                        .unwrap_err()
+                        .is::<TranscriptSinkClosedError>()
+                );
+                assert!(matches!(
+                    fixture
+                        .service
+                        .claim_permission_resolution(&action)
+                        .unwrap_err()
+                        .downcast_ref(),
+                    Some(LedgerError::PermissionNotActionable)
+                ));
+                let (_root, reopened, _) = reopen_without_in_memory_state(fixture);
+                assert_eq!(reopened.current_rows(CHAT).unwrap(), durable);
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn tlv5_perm_07_core_restart_01_keeps_permission_history_but_restores_no_actionability_after_restart()
  {
     LocalSet::new()

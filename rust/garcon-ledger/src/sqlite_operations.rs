@@ -92,7 +92,15 @@ fn run_transaction_with_timings<T>(
         phase(WritePhase::Statements);
         let result = work().map_err(as_error)?;
         phase(WritePhase::Commit);
+        #[cfg(all(unix, feature = "test-support"))]
+        if let Some(path) = db.path() {
+            garcon_base::process_test_gate::hold_at(path.as_ref(), "before-commit");
+        }
         db.execute_batch("COMMIT").map_err(as_error)?;
+        #[cfg(all(unix, feature = "test-support"))]
+        if let Some(path) = db.path() {
+            garcon_base::process_test_gate::hold_at(path.as_ref(), "after-commit");
+        }
         Ok(result)
     })();
     let result: LedgerResult<T> = match result {

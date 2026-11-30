@@ -41,6 +41,10 @@ struct ForkPeer {
 #[async_trait(?Send)]
 impl AgentProducers for ForkPeer {
     fn scope(&self) -> ExecutorResult<AgentResourceScope> {
+        assert_ne!(
+            self.mode, "no-facet",
+            "absent fork must not resolve a producer"
+        );
         let reads = self.scope_reads.get() + 1;
         self.scope_reads.set(reads);
         if reads == 2 && self.mode == "switch-before-fork" {
@@ -365,6 +369,15 @@ async fn carries_the_captured_local_instance_through_native_seed_and_rollback() 
             .await
             .unwrap(),
         true
+    );
+}
+
+#[tokio::test]
+async fn tlv5_l12_03_an_absent_native_fork_facet_does_not_invoke_the_provider() {
+    let result = LocalSet::new().run_until(trace("no-facet")).await.unwrap();
+    assert_eq!(
+        result,
+        json!({"result":null,"cleanupError":null,"effects":[]})
     );
 }
 

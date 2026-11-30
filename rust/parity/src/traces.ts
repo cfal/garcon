@@ -112,7 +112,7 @@ export function groupTrace(records: TraceRecord[], broadcastsOnly = false, exclu
     if (lane !== 'local') {
       const state = executorStartup.get(test) ?? { seen: new Set<string>(), closed: new Set<string>(), cliGrant: false };
       executorStartup.set(test, state);
-      state.seen.add(socketId);
+      if (stream !== 'http' || socket !== undefined) state.seen.add(socketId);
       if (stream === 'http') {
         const mutation = executorMutation(value);
         if (mutation) {
