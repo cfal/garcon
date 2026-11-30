@@ -75,3 +75,25 @@ pub fn chat_not_found_error() -> DomainError {
         false,
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn treats_composition_and_slash_rejections_as_the_recoverable_admission_errors() {
+        for code in [
+            ErrorCode::PREAMBLE_SELECTION_COMPOSITION_INVALID,
+            ErrorCode::PREAMBLE_SLASH_COMMAND_BLOCKED,
+        ] {
+            let error = DomainError::new(code, "Synthetic preamble rejection", 422, false);
+            assert!(is_recoverable_preamble_admission_error(&error));
+        }
+        assert!(!is_recoverable_preamble_admission_error(
+            &chat_not_found_error()
+        ));
+        assert!(!is_recoverable_preamble_admission_error(
+            &std::io::Error::other("not domain")
+        ));
+    }
+}
