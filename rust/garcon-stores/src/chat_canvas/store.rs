@@ -4,6 +4,7 @@ use std::{error::Error, rc::Rc};
 
 use garcon_base::{
     errors::{DiagnosticError, ErrorInput, ErrorMetadata, has_node_error_code},
+    event_loop::spawn_started,
     json_file_store::{JsonFileStore, JsonWriteOptions, sync_directory},
     keyed_lock::KeyedLock,
 };
@@ -169,7 +170,7 @@ impl CanvasStore {
     pub async fn create(self: &Rc<Self>, id: String, content: CanvasContent) -> Result<ChatCanvas> {
         let path = self.path(&id)?;
         let store = self.clone();
-        self.tasks.spawn_local(async move {
+        spawn_started(self.tasks.track_future(async move {
             let key = format!("canvas:{id}");
             store.lock.run_exclusive("catalog", || async {
                 store.lock.run_exclusive(&key, || async {
@@ -194,7 +195,7 @@ impl CanvasStore {
                     Ok(canvas)
                 }, None).await?
             }, None).await?
-        }).await?
+        })).await?
     }
 
     pub async fn update(
@@ -204,79 +205,76 @@ impl CanvasStore {
         content: CanvasContent,
     ) -> Result<ChatCanvas> {
         let store = self.clone();
-        self.tasks
-            .spawn_local(async move {
-                let key = format!("canvas:{id}");
-                store
-                    .lock
-                    .run_exclusive(
-                        &key,
-                        || async {
-                            let current = store.get(&id).await?;
-                            // Repeating an identical update confirms durability before checking the revision.
-                            if current.content == content {
-                                sync_directory(&store.directory).await?;
-                                return Ok(current);
-                            }
-                            assert_revision(&current, expected_revision)?;
-                            if current.revision == MAX_REVISION {
-                                return Err(CanvasError::new(
-                                    "CANVAS_REVISION_EXHAUSTED",
-                                    "Canvas revision limit reached",
-                                    409,
-                                )
-                                .into());
-                            }
-                            let previous =
-                                date_parse(&current.updated_at).ok_or(InvalidTimeValue)?;
-                            let canvas = ChatCanvas {
-                                revision: current.revision + 1,
-                                updated_at: to_iso_string(store.clock.now_ms().max(previous + 1))?,
-                                content,
-                                ..current
-                            };
-                            write(&store.path(&id)?, &canvas).await?;
-                            Ok(canvas)
-                        },
-                        None,
-                    )
-                    .await?
-            })
-            .await?
+        spawn_started(self.tasks.track_future(async move {
+            let key = format!("canvas:{id}");
+            store
+                .lock
+                .run_exclusive(
+                    &key,
+                    || async {
+                        let current = store.get(&id).await?;
+                        // Repeating an identical update confirms durability before checking the revision.
+                        if current.content == content {
+                            sync_directory(&store.directory).await?;
+                            return Ok(current);
+                        }
+                        assert_revision(&current, expected_revision)?;
+                        if current.revision == MAX_REVISION {
+                            return Err(CanvasError::new(
+                                "CANVAS_REVISION_EXHAUSTED",
+                                "Canvas revision limit reached",
+                                409,
+                            )
+                            .into());
+                        }
+                        let previous = date_parse(&current.updated_at).ok_or(InvalidTimeValue)?;
+                        let canvas = ChatCanvas {
+                            revision: current.revision + 1,
+                            updated_at: to_iso_string(store.clock.now_ms().max(previous + 1))?,
+                            content,
+                            ..current
+                        };
+                        write(&store.path(&id)?, &canvas).await?;
+                        Ok(canvas)
+                    },
+                    None,
+                )
+                .await?
+        }))
+        .await?
     }
 
     pub async fn remove(self: &Rc<Self>, id: String, expected_revision: u64) -> Result<()> {
         let store = self.clone();
-        self.tasks
-            .spawn_local(async move {
-                let key = format!("canvas:{id}");
-                store
-                    .lock
-                    .run_exclusive(
-                        &key,
-                        || async {
-                            let current = match store.get(&id).await {
-                                Ok(current) => current,
-                                Err(error) if is_not_found(error.as_ref()) => {
-                                    if let Err(sync) = sync_directory(&store.directory).await
-                                        && !has_node_error_code(ErrorInput::Error(&sync), "ENOENT")
-                                    {
-                                        return Err(sync.into());
-                                    }
-                                    return Err(error);
+        spawn_started(self.tasks.track_future(async move {
+            let key = format!("canvas:{id}");
+            store
+                .lock
+                .run_exclusive(
+                    &key,
+                    || async {
+                        let current = match store.get(&id).await {
+                            Ok(current) => current,
+                            Err(error) if is_not_found(error.as_ref()) => {
+                                if let Err(sync) = sync_directory(&store.directory).await
+                                    && !has_node_error_code(ErrorInput::Error(&sync), "ENOENT")
+                                {
+                                    return Err(sync.into());
                                 }
-                                Err(error) => return Err(error),
-                            };
-                            assert_revision(&current, expected_revision)?;
-                            fs::remove_file(store.path(&id)?).await?;
-                            sync_directory(&store.directory).await?;
-                            Ok(())
-                        },
-                        None,
-                    )
-                    .await?
-            })
-            .await?
+                                return Err(error);
+                            }
+                            Err(error) => return Err(error),
+                        };
+                        assert_revision(&current, expected_revision)?;
+                        fs::remove_file(store.path(&id)?).await?;
+                        sync_directory(&store.directory).await?;
+                        Ok(())
+                    },
+                    None,
+                )
+                .await?
+        }))
+        .await?
     }
 
     fn path(&self, id: &str) -> Result<String> {

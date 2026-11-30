@@ -1,8 +1,8 @@
 //! Ports `server/controller/preambles/service.ts`.
 
-use garcon_base::reference_retention::RetainReferences;
 use std::{collections::HashSet, future::Future, rc::Rc};
 
+use garcon_base::{event_loop::spawn_started, reference_retention::RetainReferences};
 use garcon_contract::{
     executors::effective_executor_id,
     preambles::{
@@ -244,7 +244,7 @@ async fn resolve_rules(
         let send = send.clone();
         pending += 1;
         // Promise.all rejects immediately without cancelling sibling inspections.
-        tokio::task::spawn_local(async move {
+        spawn_started(async move {
             let result = resolve_project_path(&*inspect, rule.project_path, rule.executor_id).await;
             let _ = send.send((index, result));
         });

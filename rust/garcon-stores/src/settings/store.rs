@@ -7,6 +7,7 @@ use std::rc::Rc;
 
 use garcon_base::{
     errors::NamedError,
+    event_loop::spawn_started,
     json_file_store::{JsonFileStore, JsonWriteOptions, WriteFileError},
     keyed_lock::KeyedLock,
     listener_set::ListenerSet,
@@ -237,9 +238,11 @@ impl SettingsStore {
         change: impl FnOnce(&mut ProjectSettings) -> Result<Mutation<T>, BoxError> + 'static,
     ) -> Result<T, BoxError> {
         let store = self.clone();
-        self.catalog_mutations
-            .spawn_local(async move { store.mutate(change).await })
-            .await?
+        spawn_started(
+            self.catalog_mutations
+                .track_future(async move { store.mutate(change).await }),
+        )
+        .await?
     }
 
     pub(super) async fn mutate<T>(

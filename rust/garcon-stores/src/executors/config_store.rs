@@ -13,6 +13,7 @@ use garcon_base::executor_connection_url::{
 };
 use garcon_base::{
     domain_error::DomainError,
+    event_loop::spawn_started,
     json_file_store::{JsonFileStore, JsonWriteOptions, ReadJsonStateError, WriteFileError},
     keyed_lock::KeyedLock,
     private_file::assert_private_file,
@@ -383,23 +384,22 @@ impl ExecutorConfigStore {
     {
         let store = self.clone();
         // A disconnected caller must not release the write lock before a rename settles.
-        self.writes
-            .spawn_local(async move {
-                store
-                    .lock
-                    .run_exclusive(
-                        WRITE_LOCK,
-                        || async {
-                            if store.state.borrow().uncertain_executor_id.is_some() {
-                                return Err(unavailable().into());
-                            }
-                            operation(store.clone()).await
-                        },
-                        None,
-                    )
-                    .await?
-            })
-            .await?
+        spawn_started(self.writes.track_future(async move {
+            store
+                .lock
+                .run_exclusive(
+                    WRITE_LOCK,
+                    || async {
+                        if store.state.borrow().uncertain_executor_id.is_some() {
+                            return Err(unavailable().into());
+                        }
+                        operation(store.clone()).await
+                    },
+                    None,
+                )
+                .await?
+        }))
+        .await?
     }
 
     fn assert_label_available(&self, label: &str, id: Option<&str>) -> Result<()> {
