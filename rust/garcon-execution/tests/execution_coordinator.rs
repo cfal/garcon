@@ -116,6 +116,9 @@ struct Ports {
     hold_project_check: Cell<bool>,
     checking_project: Notify,
     project_checked: Notify,
+    hold_commit_dispatch: Cell<bool>,
+    commit_dispatch_entered: Notify,
+    commit_dispatch_released: Notify,
     selection_lock: Rc<KeyedLock>,
     saved_permission_mode: Cell<Option<PermissionMode>>,
     dispatched_permission_mode: Cell<Option<PermissionMode>>,
@@ -166,6 +169,9 @@ impl AgentTurnRunnerPort for Ports {
         }
         if self.scenario == "control-launch-failure" && content == "first control" {
             return Err("control launch failed".into());
+        }
+        if self.scenario == "queued-commit-dispatch-held" {
+            return Err("queued launch failed".into());
         }
         if matches!(content, "queued while stopping" | "queued successor") {
             self.successor_released.notified().await;
@@ -301,6 +307,14 @@ impl ChatExecutionCoordinatorHost for Ports {
     fn can_dispatch(&self, _: &str) -> bool {
         self.ready.get()
     }
+
+    async fn wait_for_transcript_commit_dispatch(&self, _: &str) {
+        if self.hold_commit_dispatch.replace(false) {
+            self.commit_dispatch_entered.notify_one();
+            self.commit_dispatch_released.notified().await;
+        }
+    }
+
     fn is_control_input_view_current(&self, _: &str, _: &str) -> ExecutionOperationResult<bool> {
         if self.scenario == "view-storage-error" {
             return Err(std::io::Error::other("storage unavailable").into());
@@ -486,6 +500,9 @@ fn fixture_with_settlement(
         hold_project_check: Cell::new(false),
         checking_project: Notify::new(),
         project_checked: Notify::new(),
+        hold_commit_dispatch: Cell::new(false),
+        commit_dispatch_entered: Notify::new(),
+        commit_dispatch_released: Notify::new(),
         selection_lock: Rc::new(KeyedLock::new()),
         saved_permission_mode: Cell::new(None),
         dispatched_permission_mode: Cell::new(None),
@@ -1634,6 +1651,96 @@ async fn stops_reserved_and_dequeued_turns_before_the_provider_run_starts() {
                         failures.borrow().is_empty(),
                         "a cancelled dequeue is not a failed run"
                     );
+                }
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn queued_pre_run_failure_cannot_follow_stop_or_a_committed_terminal() {
+    LocalSet::new()
+        .run_until(async {
+            for user_entry in [true, false] {
+                for stop in [true, false] {
+                    let (execution, ports) = fixture("queued-commit-dispatch-held");
+                    ports.ready.set(false);
+                    let _failed = execution.on_turn_failed({
+                        let ports = Rc::downgrade(&ports);
+                        move |_, message, _| {
+                            ports.upgrade().unwrap().effect(json!(["failed", message]));
+                            Ok(())
+                        }
+                    });
+                    if user_entry {
+                        execution
+                            .create_chat_queue_entry(CHAT, "queued input".into(), None)
+                            .await
+                            .unwrap();
+                    } else {
+                        let token = CancellationToken::new();
+                        execution
+                            .deliver_server_control_input(
+                                CHAT,
+                                control_input(),
+                                ControlInputSignal {
+                                    token: &token,
+                                    reason: &|| "cancelled".into(),
+                                },
+                            )
+                            .await
+                            .unwrap();
+                    }
+                    tokio::time::timeout(Duration::from_secs(3), async {
+                        execution.wait_for_execution_owners().await;
+                        ports.ready.set(true);
+                        ports.hold_commit_dispatch.set(true);
+                        let interleave = async {
+                            ports.commit_dispatch_entered.notified().await;
+                            let run = ports
+                                .last_turn
+                                .borrow()
+                                .clone()
+                                .expect("queued provider turn");
+                            assert!(execution.owns_execution(CHAT));
+                            if stop {
+                                let stopped = execution.stop_active_turn(CHAT).await.unwrap();
+                                assert_eq!(stopped.outcome, ChatStopOutcome::InterruptRequested);
+                                assert!(
+                                    ports
+                                        .effects
+                                        .borrow()
+                                        .iter()
+                                        .any(|event| event[0] == "stopped" && event[3] == run)
+                                );
+                            } else {
+                                // The ledger marks the terminal before lifecycle retires the attempt.
+                                execution.mark_run_terminal_committed(CHAT, &run);
+                            }
+                            ports.commit_dispatch_released.notify_one();
+                            run
+                        };
+                        let (drain, run) = tokio::join!(execution.trigger_drain(CHAT), interleave);
+                        drain.unwrap();
+                        if !stop {
+                            execution
+                                .on_agent_turn_terminal(
+                                    CHAT,
+                                    Some(&turn(&run)),
+                                    AgentTurnSettlementOutcome::Finished,
+                                )
+                                .await
+                                .unwrap();
+                        }
+                        execution.wait_for_execution_owners().await;
+                        let events = ports.effects.borrow();
+                        assert!(
+                            events.iter().all(|event| event[0] != "failed"),
+                            "user={user_entry}, stop={stop}: {events:?}"
+                        );
+                    })
+                    .await
+                    .unwrap();
                 }
             }
         })

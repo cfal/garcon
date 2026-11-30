@@ -1912,19 +1912,26 @@ impl QueueDispatchCallbacks for CoordinatorPorts {
             .emit(CoordinatorEvent::ProjectUnavailable(chat, error))
     }
 
-    async fn publish_turn_failed(
+    async fn wait_for_transcript_commit_dispatch(
+        &self,
+        chat: &str,
+    ) -> ExecutionOperationResult<()> {
+        self.owner()?
+            .options
+            .host
+            .wait_for_transcript_commit_dispatch(chat)
+            .await;
+        Ok(())
+    }
+
+    fn publish_turn_failed(
         &self,
         chat: &str,
         message: &str,
         options: &RunAgentTurnOptions,
     ) -> ExecutionOperationResult<()> {
-        let owner = self.owner()?;
-        owner
-            .options
-            .host
-            .wait_for_transcript_commit_dispatch(chat)
-            .await;
-        owner.emit(CoordinatorEvent::TurnFailed(chat, message, options))
+        self.owner()?
+            .emit(CoordinatorEvent::TurnFailed(chat, message, options))
     }
 
     fn publish_turn_started(&self, chat: &str, run_id: &str) -> ExecutionOperationResult<()> {

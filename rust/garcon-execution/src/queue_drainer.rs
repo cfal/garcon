@@ -148,7 +148,11 @@ pub trait QueueDispatchCallbacks {
         chat_id: &str,
         error: &DomainError,
     ) -> ExecutionOperationResult<()>;
-    async fn publish_turn_failed(
+    async fn wait_for_transcript_commit_dispatch(
+        &self,
+        chat_id: &str,
+    ) -> ExecutionOperationResult<()>;
+    fn publish_turn_failed(
         &self,
         chat_id: &str,
         message: &str,
@@ -305,8 +309,9 @@ impl QueueDrainer {
                             )
                             .await?;
                         callbacks
-                            .publish_turn_failed(chat_id, &message, options)
+                            .wait_for_transcript_commit_dispatch(chat_id)
                             .await?;
+                        callbacks.publish_turn_failed(chat_id, &message, options)?;
                         return Ok(());
                     }
                     if admission.input_inserted {
@@ -337,8 +342,9 @@ impl QueueDrainer {
                     entry_id(&result.input)
                 ));
                 callbacks
-                    .publish_turn_failed(chat_id, &failure.to_string(), &options)
+                    .wait_for_transcript_commit_dispatch(chat_id)
                     .await?;
+                callbacks.publish_turn_failed(chat_id, &failure.to_string(), &options)?;
                 continue;
             }
             if !result.inserted {
@@ -483,6 +489,18 @@ impl QueueDrainer {
             "queue: queued turn failed: {chat_id}/{}: {message}",
             entry_id(input)
         ));
+        // Fence the Rust-only commit wait before the original User pause so
+        // its established pause-to-publication behavior does not change.
+        let callbacks = &self.deps.callbacks;
+        callbacks
+            .wait_for_transcript_commit_dispatch(chat_id)
+            .await?;
+        if attempt.is_settled() {
+            return Ok(true);
+        }
+        if attempt.has_terminal_commit() {
+            return Ok(false);
+        }
         if let DequeuedTurnInput::User { entry } = input {
             self.deps
                 .controls
@@ -494,13 +512,10 @@ impl QueueDrainer {
                 )
                 .await?;
         }
-        self.deps
-            .callbacks
-            .publish_turn_failed(chat_id, &message, &options)
-            .await?;
+        callbacks.publish_turn_failed(chat_id, &message, &options)?;
         // Original QueueDrainer retirement rule; the execution API contract keeps it private.
         if !attempt.is_settled() && !self.deps.turn_runner.is_chat_running(chat_id) {
-            self.deps.callbacks.retire_attempt(chat_id, attempt)?;
+            callbacks.retire_attempt(chat_id, attempt)?;
         }
         Ok(matches!(input, DequeuedTurnInput::Control { .. }))
     }
