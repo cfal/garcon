@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path';
 import { parseTerminalStreamServerMessage, terminalIdForMessage } from '../../../common/terminal.js';
 import { contractHeaders, decodeBody, textOrBytes, type CapturedBody } from './capture.js';
 import { normalizeBody, normalizeValue, type Normalization } from './normalize.js';
+import { replyTypes } from './receive-order.js';
 import { currentTraceTest, type TraceTest } from './trace-context.js';
 import {
   aliasCodexReadlineEchoes, aliasOpenCodePermissionIds, CODEX_READLINE_MARKER, OPENCODE_PERMISSIONS_SUITE, traceId,
@@ -20,6 +21,8 @@ export interface TraceRecord {
   group?: string;
   socket?: number;
   afterControllerRestart?: true;
+  request?: string;
+  contractIds?: Record<string, string>;
   fixtureAliases?: readonly FixtureTraceAlias[];
   value: Json;
 }
@@ -36,9 +39,6 @@ const CHAT_ID = /\b\d{16}\b/g;
 const FIXTURE_PROVIDER = /\bintegration_fake_[a-z0-9_]+_[0-9a-f]{6}\b/g;
 const SCRIPTED_MARKER = /(SCRIPTED_(?:CODEX|OPENCODE_PERMISSION|PI_(?:INTERRUPT|STEER_STOP))_[A-Z_]+)_[0-9a-f]{32}\b/g;
 const LEGACY_SCRIPTED_MARKER = /(SCRIPTED_(?:CLAUDE|OPENCODE_COMPACTION)_[A-Z_]+)_[0-9a-f]{32}\b/g;
-const REPLY_TYPES = new Set([
-  'chat-subscribed', 'chat-reload-progress', 'chat-reloaded', 'client-request-error', 'reconnect-state', 'ws-pong',
-]);
 
 export function aliasTraceFixture(kind: FixtureAliasKind, literal: string, ...otherForms: string[]): void {
   const test = currentTraceTest();
@@ -99,7 +99,8 @@ function normalizeTerminalBroadcast(test: TraceTest, raw: Json, normalized: Json
 }
 
 export class ClientTrace {
-  readonly #requestTests = new Map<string, TraceTest>();
+  readonly #requestTests = new Map<string, { test: TraceTest; request: string }>();
+  readonly #viewIds = new WeakMap<TraceTest, Map<string, Map<string, string>>>();
   readonly #fixtureDate?: Intl.DateTimeFormat;
   #socketTest: TraceTest | undefined;
   #socket = Symbol();
@@ -178,15 +179,17 @@ export class ClientTrace {
   send(message: unknown): void {
     const test = currentTraceTest();
     const id = (message as { clientRequestId?: unknown }).clientRequestId;
-    if (test && !test.finished && typeof id === 'string') this.#requestTests.set(id, test);
+    if (test && !test.finished && typeof id === 'string') {
+      this.#requestTests.set(id, { test, request: traceId(test.ids, `requestOnSocket${this.#socketId(test)}-`, id) });
+    }
   }
 
   receive(message: Record<string, unknown>): void {
     const id = message.clientRequestId;
     const replyTest = typeof id === 'string' ? this.#requestTests.get(id) : undefined;
-    const test = replyTest ?? currentTraceTest() ?? this.#socketTest;
+    const test = replyTest?.test ?? currentTraceTest() ?? this.#socketTest;
     if (!test || test.finished) return;
-    if (!replyTest && typeof id === 'string' && typeof message.type === 'string' && REPLY_TYPES.has(message.type)) return;
+    if (!replyTest && typeof id === 'string' && typeof message.type === 'string' && replyTypes.has(message.type)) return;
     const order = test.next++;
     const now = new Date();
     const raw = this.redact(message as Json);
@@ -201,9 +204,27 @@ export class ClientTrace {
       if (!replyTest && test.readlineMarkers.size) aliasCodexReadlineEchoes(value, test.readlineMarkers, test.ids);
       if (!replyTest && type.startsWith('terminal-')) normalizeTerminalBroadcast(test, raw, value);
       const normalizedChat = chatId === null ? null : normalizeValue(chatId, extra) as string;
+      const contractIds: Record<string, string> = {};
+      if (isObject(raw) && normalizedChat !== null) {
+        const chats = this.#viewIds.get(test) ?? new Map<string, Map<string, string>>();
+        if (!this.#viewIds.has(test)) this.#viewIds.set(test, chats);
+        const ids = chats.get(normalizedChat) ?? new Map<string, string>();
+        if (!chats.has(normalizedChat)) chats.set(normalizedChat, ids);
+        for (const key of ['previousTranscriptViewId', 'transcriptViewId'] as const) {
+          if (typeof raw[key] === 'string') contractIds[key] = traceId(ids, 'view', raw[key]);
+        }
+        if (typeof raw.turnId === 'string') contractIds.turnId = traceId(ids, 'turn', raw.turnId);
+        if (type === 'chat-transient-feed-mutation' && isObject(raw.mutation)) {
+          const target = isObject(raw.mutation.row) ? raw.mutation.row : raw.mutation;
+          if (typeof target.permissionOccurrenceId === 'string') contractIds.permissionOccurrenceId = traceId(ids, 'permission', target.permissionOccurrenceId);
+          if (typeof target.runId === 'string') contractIds.permissionRunId = traceId(ids, 'turn', target.runId);
+        }
+        if (typeof raw.serverInstanceId === 'string') contractIds.serverInstanceId = traceId(test.ids, 'serverInstance', raw.serverInstanceId);
+      }
+      const contract = Object.keys(contractIds).length ? { contractIds } : {};
       write(this.directory, test, replyTest
-        ? { order, stream: 'replies', socket, value }
-        : { order, stream: 'broadcasts', group: traceGroup(normalizedChat, type), socket, value,
+        ? { order, stream: 'replies', socket, value, request: replyTest.request, ...contract }
+        : { order, stream: 'broadcasts', group: traceGroup(normalizedChat, type), socket, value, ...contract,
             ...(afterControllerRestart ? { afterControllerRestart: true } : {}),
             ...(type === 'terminal-attached' && test.fixtureAliases.size ? { fixtureAliases: extra.fixtureAliases } : {}) });
     };
