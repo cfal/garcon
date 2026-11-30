@@ -241,13 +241,16 @@ async fn write_candidate(
     file.sync_all().await?;
     drop(file);
 
-    fs::rename(temporary_path, file_path)
-        .await
-        .map_err(|cause| AtomicJsonWriteError {
-            renamed: false,
-            message: format!("Atomic write of {base} failed before rename: {cause}"),
-            cause,
-        })?;
+    let rename = async {
+        #[cfg(feature = "test-support")]
+        testing::before_rename(Path::new(file_path)).await?;
+        fs::rename(temporary_path, file_path).await
+    };
+    rename.await.map_err(|cause| AtomicJsonWriteError {
+        renamed: false,
+        message: format!("Atomic write of {base} failed before rename: {cause}"),
+        cause,
+    })?;
     sync_directory(dir).await.map_err(|cause| AtomicJsonWriteError {
         renamed: true,
         message: format!("Atomic write of {base} renamed the candidate but could not confirm directory durability: {cause}"),
@@ -277,15 +280,72 @@ mod tests;
 pub mod testing {
     use std::{
         cell::RefCell,
-        collections::HashSet,
+        collections::{HashMap, HashSet},
         io,
         path::{Path, PathBuf},
+        rc::Rc,
     };
 
     use crate::subscription::Subscription;
+    use tokio::sync::oneshot;
+
+    struct PendingRename {
+        identity: Rc<()>,
+        entered: oneshot::Sender<()>,
+        release: oneshot::Receiver<io::Result<()>>,
+    }
+
+    pub struct RenameGate {
+        pub entered: oneshot::Receiver<()>,
+        pub release: oneshot::Sender<io::Result<()>>,
+        _remove: Subscription,
+    }
 
     thread_local! {
         static FAILED_SYNCS: RefCell<HashSet<PathBuf>> = RefCell::default();
+        static HELD_RENAMES: RefCell<HashMap<PathBuf, PendingRename>> = RefCell::default();
+    }
+
+    /// Pauses the next atomic replacement of this file after its candidate is synced.
+    pub fn hold_next_rename(path: &Path) -> RenameGate {
+        let path = path.to_owned();
+        let identity = Rc::new(());
+        let (entered, wait) = oneshot::channel();
+        let (resume, release) = oneshot::channel();
+        HELD_RENAMES.with_borrow_mut(|paths| {
+            assert!(!paths.contains_key(&path));
+            paths.insert(
+                path.clone(),
+                PendingRename {
+                    identity: identity.clone(),
+                    entered,
+                    release,
+                },
+            );
+        });
+        RenameGate {
+            entered: wait,
+            release: resume,
+            _remove: Subscription::new(move || {
+                HELD_RENAMES.with_borrow_mut(|paths| {
+                    if paths
+                        .get(&path)
+                        .is_some_and(|pending| Rc::ptr_eq(&pending.identity, &identity))
+                    {
+                        paths.remove(&path);
+                    }
+                });
+            }),
+        }
+    }
+
+    pub(super) async fn before_rename(path: &Path) -> io::Result<()> {
+        let pending = HELD_RENAMES.with_borrow_mut(|paths| paths.remove(path));
+        if let Some(pending) = pending {
+            let _ = pending.entered.send(());
+            return pending.release.await.unwrap_or(Ok(()));
+        }
+        Ok(())
     }
 
     /// Fails directory syncs at this path on the current test runtime until dropped.
