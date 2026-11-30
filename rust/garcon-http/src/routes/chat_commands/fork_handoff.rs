@@ -20,10 +20,12 @@ use serde::Serialize;
 use crate::{
     compose_routes::RouteMap,
     http_route_types::{Route, RouteResult},
-    json_route::{json_response, read_json_body},
+    json_route::{json_response, read_json_body, read_json_body_with},
 };
 
-use super::{command_error, command_error_with_control, validate_attachments, validation};
+use super::{
+    command_error, command_error_with_control, parse_launch_body, validate_attachments, validation,
+};
 
 #[derive(Clone)]
 pub struct ForkHandoffRoutes {
@@ -55,7 +57,13 @@ pub fn create_fork_handoff_routes(commands: ForkHandoffRoutes) -> RouteMap<Route
             async move {
                 let (parts, mut body) = request.into_parts();
                 let signal = body.cancellation().clone();
-                let value = read_json_body(Request::from_parts(parts, &mut body)).await?;
+                let request = Request::from_parts(parts, &mut body);
+                let (value, raw_command) = match command {
+                    Command::ForkRun | Command::Continue => {
+                        read_json_body_with(request, parse_launch_body).await?
+                    }
+                    _ => (read_json_body(request).await?, None),
+                };
                 let result = async {
                     match command {
                         Command::Fork => {
@@ -78,14 +86,14 @@ pub fn create_fork_handoff_routes(commands: ForkHandoffRoutes) -> RouteMap<Route
                             body.disable_idle_timeout();
                             validate_attachments(&mut input.images)?;
                             context.assert_current()?;
-                            accepted(commands.fork.submit_fork_run(input).await?)
+                            accepted(commands.fork.submit_fork_run(input, raw_command).await?)
                         }
                         Command::Continue => {
                             let mut input = parse_self_handoff_run_command_request(&value)
                                 .map_err(validation)?;
                             validate_attachments(&mut input.images)?;
                             context.assert_current()?;
-                            accepted(commands.continuation.submit(input).await?)
+                            accepted(commands.continuation.submit(input, raw_command).await?)
                         }
                         Command::Handoff => {
                             let input =

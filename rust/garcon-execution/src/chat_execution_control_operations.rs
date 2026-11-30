@@ -4,6 +4,7 @@ use std::{collections::HashSet, error::Error, future::Future, rc::Rc};
 
 use garcon_base::{
     domain_error::DomainError,
+    event_loop::microtask_hop,
     keyed_lock::KeyedLock,
     log::{Logger, ScopedLogger, create_logger},
 };
@@ -162,7 +163,7 @@ impl ChatExecutionControlOperations {
     async fn load(&self, chat_id: &str) -> Control {
         let current = self.repository.load(chat_id);
         // The original awaits its synchronous load while still holding the lock.
-        tokio::task::yield_now().await;
+        microtask_hop().await;
         current
     }
 
@@ -302,6 +303,7 @@ impl ChatExecutionControlOperations {
         &self,
         chat_id: &str,
         content: &str,
+        raw_content: Option<&str>,
         command: &QueueCommandIdentity,
         submission: &StoredQueueSubmissionIdentity,
     ) -> ExecutionOperationResult<QueueCommandMutationResult> {
@@ -309,6 +311,7 @@ impl ChatExecutionControlOperations {
             let current = self.load(chat_id).await;
             let input = QueuedSteerInput {
                 content: content.to_owned(),
+                raw_content: raw_content.map(str::to_owned),
                 command: Some(command.clone()),
                 submission: Some(submission.clone()),
             };
@@ -841,8 +844,7 @@ pub(crate) async fn read_execution_control(
             &format!("chat:{chat_id}"),
             || async {
                 let current = repository.load(chat_id);
-                // The original awaits the synchronous load under this lock.
-                tokio::task::yield_now().await;
+                microtask_hop().await;
                 clone_stored_chat_execution_control(&current)
             },
             None,

@@ -34,8 +34,8 @@ use garcon_execution::{
     },
     chat_execution_coordinator::{
         ChatExecutionCoordinator, ChatExecutionCoordinatorDeps, ChatExecutionCoordinatorHost,
-        ChatExecutionCoordinatorOptions, RunEndedCommittedCallback, RunEndedCommittedListener,
-        RunEndedCommittedSource,
+        ChatExecutionCoordinatorOptions, ProcessingInvalidation, RunEndedCommittedCallback,
+        RunEndedCommittedListener, RunEndedCommittedSource,
     },
     command_ledger::{CommandLedger, LedgerAcceptInput, LedgerAcceptResult},
     control_input_delivery::ControlInputSignal,
@@ -774,6 +774,41 @@ async fn trace(scenario: &str) -> ExecutionOperationResult<Value> {
             tokio::try_join!(ended, stop)?;
             drop(unsubscribe);
             assert!(terminals.0.snapshot().is_empty());
+        }
+        "terminal-before-launch-return" => {
+            let reservation = execution.reserve_direct_turn(CHAT, &first)?;
+            let _processing = execution.on_processing_invalidated({
+                let execution = Rc::downgrade(&execution);
+                let ports = ports.clone();
+                move |chat, cause| {
+                    assert!(matches!(cause, ProcessingInvalidation::TerminalReleased));
+                    let execution = execution.upgrade().unwrap();
+                    ports.effect(json!([
+                        "processing-invalidated",
+                        chat,
+                        execution.is_chat_turn_reserved(chat)
+                    ]));
+                    Ok(())
+                }
+            });
+            let terminal = async {
+                ports.launched.notified().await;
+                values.push(json!(execution.is_chat_turn_reserved(CHAT)));
+                execution.mark_run_terminal_committed(CHAT, "first");
+                execution
+                    .on_agent_turn_terminal(
+                        CHAT,
+                        Some(&turn("first")),
+                        AgentTurnSettlementOutcome::Finished,
+                    )
+                    .await?;
+                values.push(json!(execution.owns_execution(CHAT)));
+                ports.effect(json!(["terminal-settled"]));
+                ports.released.notify_one();
+                Ok::<_, Box<dyn Error>>(())
+            };
+            tokio::try_join!(run(&execution, reservation), terminal)?;
+            ports.effect(json!(["launch-returned"]));
         }
         "snapshot" => {
             let snapshot = execution.reserve_transcript_snapshot(CHAT)?;
@@ -1774,6 +1809,7 @@ async fn queue_fixture_steer(execution: &ChatExecutionCoordinator) {
                 entry_id: "steer-1".into(),
             },
             content: "early guidance".into(),
+            raw_content: None,
             client_message_id: "message-steer".into(),
             transcript_view_id: VIEW.into(),
             settlement: Rc::new(ChatCommandSettlement::new(receipts)),

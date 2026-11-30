@@ -249,7 +249,7 @@ async fn resolves_file_context_without_holding_the_chat_mutation_lock_and_keeps_
                 "chatId":CHAT,"transcriptViewId":"view-1","content":content,
                 "clientRequestId":content,"clientMessageId":content,"whenTurnUnavailable":"queue",
             })).unwrap();
-                tokio::task::spawn_local(async move { steers.submit(input).await.unwrap() })
+                tokio::task::spawn_local(async move { steers.submit(input, None).await.unwrap() })
             };
             let first = submit("first");
             mentions.first_started.notified().await;
@@ -305,7 +305,11 @@ async fn run_step(
                 .submit_queue_entry(parse_queue_entry_steer_command_request(&input)?)
                 .await?,
         )?,
-        "steer" => serde_json::to_value(steer.submit(parse_steer_command_request(&input)?).await?)?,
+        "steer" => serde_json::to_value(
+            steer
+                .submit(parse_steer_command_request(&input)?, None)
+                .await?,
+        )?,
         "create" => serde_json::to_value(
             commands
                 .create(parse_queue_entry_create_command_request(&input)?, None)

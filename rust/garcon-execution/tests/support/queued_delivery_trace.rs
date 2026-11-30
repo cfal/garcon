@@ -340,6 +340,7 @@ pub async fn trace(spec: &Value) -> Value {
                 } else {
                     "second guidance"
                 },
+                None,
                 &QueueCommandIdentity {
                     key: key.clone(),
                     entry_id: key,

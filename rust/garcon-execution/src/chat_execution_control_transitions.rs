@@ -152,6 +152,7 @@ pub struct QueueEntryInput {
 #[derive(Debug, Clone, PartialEq)]
 pub struct QueuedSteerInput {
     pub content: String,
+    pub raw_content: Option<String>,
     pub command: Option<QueueCommandIdentity>,
     pub submission: Option<StoredQueueSubmissionIdentity>,
 }
@@ -357,7 +358,7 @@ pub fn create_queued_steer(
 ) -> ControlTransition<QueueMutationValue> {
     insert_queue_entry(
         current,
-        (&input.content, None),
+        (&input.content, input.raw_content.as_deref()),
         &[],
         input.command.as_ref(),
         input.submission.as_ref(),

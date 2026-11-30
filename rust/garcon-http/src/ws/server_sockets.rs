@@ -351,7 +351,6 @@ impl BrowserSockets {
                 }
                 _ => {}
             }
-            tokio::task::yield_now().await;
         }
         BrowserCloseDiagnostic::ended(transport.local_close(), 1006)
     }
@@ -1481,6 +1480,50 @@ mod tests {
             }
             peer.send(bytes);
         }
+    }
+
+    #[tokio::test]
+    async fn starts_both_buffered_frames_before_returning_to_the_poller() {
+        use tokio::io::AsyncWriteExt;
+
+        LocalSet::new()
+            .run_until(async {
+                let handler = Rc::new(BarrierHandler::default());
+                let fixture = Fixture::with_primary(
+                    true,
+                    "",
+                    1,
+                    Rc::new(JsonFileStore::default()),
+                    handler.clone(),
+                )
+                .await;
+                let reservation = fixture
+                    .sockets
+                    .admission
+                    .try_reserve(Uuid::new_v4())
+                    .unwrap();
+                let (server, mut client) = tokio::io::duplex(128);
+                let burst = [client_frame(1, b"first"), client_frame(1, b"second")].concat();
+                client.write_all(&burst).await.unwrap();
+                let transport = BrowserTransport::new(server, None, 1024, 1024).unwrap();
+                {
+                    let mut driver = std::pin::pin!(fixture.sockets.open_transport(
+                        transport,
+                        reservation,
+                        BrowserPrincipal::Local,
+                    ));
+                    assert!(futures::poll!(driver.as_mut()).is_pending());
+                    assert_eq!(
+                        &*handler.starts.borrow(),
+                        &[Bytes::from_static(b"first"), Bytes::from_static(b"second")],
+                    );
+                    handler.released.notify_one();
+                    drop(client);
+                    driver.await;
+                }
+                fixture.stop().await;
+            })
+            .await;
     }
 
     #[tokio::test]

@@ -42,7 +42,7 @@ impl BrowserAuth {
         let claims = self
             .service
             .tokens
-            .verify_auth_token_claims(&self.service.store, token.as_deref())
+            .verify_upgrade_token_claims(&self.service.store, token.as_deref())
             .await?;
         Ok(claims.map(BrowserPrincipal::Authenticated))
     }
