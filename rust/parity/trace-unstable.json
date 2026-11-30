@@ -550,5 +550,19 @@
     "test": "delegated snapshot turns and results > same-agent snapshot child resumes and reports exact turns",
     "path": "$.broadcasts",
     "reason": "Two of three original orders send child rows 5 and 6 before parent running/working; one sends the parent frames first at socket 1 index 33. The differing window through the first pair of replies ends at index 54."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-permissions.test.ts",
+    "test": "scripted OpenCode permissions > keeps a pending question inert after restart and rejects its stale control",
+    "path": "$.broadcasts",
+    "reason": "Of nine original recordings on controller-dials, one captured executors-changed with worker bulk ready on the replacement socket after controller restart, and eight did not."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-compaction.test.ts",
+    "test": "OpenCode V1 automatic compaction against a scripted model > [TLV5-OPENCODE.01-SCRIPTED-01] [TLV5-OPENCODE.01-SCRIPTED-05] threshold compaction shows a boundary and pins native markers",
+    "path": "$.broadcasts",
+    "reason": "Of nine original recordings on controller-dials, one captured executors-changed with worker bulk ready on the replacement socket after controller restart, and eight did not."
   }
 ]
