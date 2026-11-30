@@ -1,19 +1,30 @@
 use futures::future::LocalBoxFuture;
-use garcon_base::{domain_error::as_domain_error, executor_disconnect::as_agent_call_error};
+use garcon_base::{
+    domain_error::{DomainError, as_domain_error},
+    executor_disconnect::as_agent_call_error,
+};
 use garcon_chats::carryover::{
     context::CreateCarriedContextInput,
     outcome::{CarryOverNotice, CarryOverOutcome},
 };
 use garcon_contract::{
     chat_modes::{PermissionMode, ThinkingMode},
-    preambles::ChatPreambleSelection,
+    chat_types::UserMessage,
+    error_codes::ErrorCode,
+    preambles::{
+        ChatPreambleSelection, PendingPreambleBoundary, Preamble, PreambleDefinition,
+        PreambleScope, PreambleTagFilter, PreambleTagMatchMode,
+    },
+    transcript_seed::CarriedContext,
 };
 use garcon_execution::{
     file_mentions_port::ResolveFileMentions,
     runtime_router::{
         LaunchContext, RegisteredTurnRunner, RegisteredTurnRunnerOptions, RuntimeTranscriptLedger,
     },
-    session_types::{CompactSessionOptions, RunAgentTurnOptions},
+    session_types::{
+        CompactSessionOptions, ContextPreparationPhase, RunAgentTurnOptions, StartSessionOptions,
+    },
     types::{AgentTurnRunnerPort, ExecutionOperationResult},
 };
 use garcon_interface::{
@@ -29,10 +40,12 @@ use garcon_interface::{
 };
 use garcon_js::OptionalNullable;
 use garcon_ledger::{
-    contracts::{LedgerRowData, TranscriptView, TranscriptViewId, transcript_view_id},
-    service::TranscriptLedgerService,
+    contracts::{
+        LedgerRowData, LedgerUserInputDetail, TranscriptView, TranscriptViewId, transcript_view_id,
+    },
+    service::{AppendInput, TranscriptLedgerService, TranscriptNoticeInput},
     sqlite_operations::LedgerResult,
-    store::{InitializeViewInput, TranscriptLedgerStore, TranscriptReadSignal},
+    store::{InitializeViewInput, StageViewInput, TranscriptLedgerStore, TranscriptReadSignal},
     view_reader::TranscriptViewAdoption,
 };
 use garcon_stores::api_providers::{
@@ -107,6 +120,11 @@ impl AgentExecutionV5 for Peer {
         request: AgentStartRequestV5,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<AgentExecutionHandle> {
+        if self.scenario.starts_with("seed-") {
+            self.effects
+                .borrow_mut()
+                .push(json!(["seed", request.carried_context]));
+        }
         let result = self.launch("start", request.context, &request.prompt, None, options);
         if self.scenario == "launch-interrupted" {
             self.launch_entered.notify_one();
@@ -221,16 +239,23 @@ impl RuntimeRouterChats for RouterChats {
 struct Setup {
     peer: Rc<Peer>,
     store: Rc<TranscriptLedgerStore>,
+    ledger: Rc<TranscriptLedgerService>,
     chats: Rc<ChatRegistry>,
     admission_signal: CancellationToken,
 }
 
-struct FixtureAdmission(CancellationToken);
+struct FixtureAdmission {
+    token: CancellationToken,
+    reason: Option<&'static str>,
+}
 
 #[async_trait(?Send)]
 impl AgentExecutionAdmission for FixtureAdmission {
     fn signal(&self) -> &CancellationToken {
-        &self.0
+        &self.token
+    }
+    fn abort_reason(&self) -> Option<String> {
+        self.reason.map(str::to_owned)
     }
     async fn mark_started(&self) -> ExecutorResult<()> {
         Ok(())
@@ -263,7 +288,10 @@ impl TranscriptViewAdoption for Setup {
                     },
                 )?;
             }
-            if self.peer.scenario == "compact-cancel" {
+            if matches!(
+                self.peer.scenario.as_str(),
+                "compact-cancel" | "seed-stop-during-adoption"
+            ) {
                 self.admission_signal.cancel();
             }
             Ok(self.store.current_view(chat)?.unwrap())
@@ -295,7 +323,11 @@ impl LaunchContext for Setup {
         input: CreateCarriedContextInput<'_>,
         excluded_ordinals: &[u64],
     ) -> ExecutionOperationResult<CarryOverOutcome> {
-        assert!(excluded_ordinals.is_empty());
+        if self.peer.scenario == "seed-private-start" {
+            assert_eq!(excluded_ordinals, [2]);
+        } else {
+            assert!(excluded_ordinals.is_empty());
+        }
         self.peer.effects.borrow_mut().push(json!([
             "carryover",
             input.chat_id,
@@ -307,15 +339,79 @@ impl LaunchContext for Setup {
                 AgentCallError::new(AgentDeliveryOutcome::Unknown, "synthetic lost reply").into(),
             );
         }
+        match self.peer.scenario.as_str() {
+            "seed-progress" => input.on_compaction_started.unwrap()()?,
+            "seed-domain-failure" => {
+                return Err(DomainError::new(
+                    ErrorCode::CARRYOVER_COMPACTION_FAILED,
+                    "Agent-switch compaction failed after two attempts.",
+                    502,
+                    true,
+                )
+                .into());
+            }
+            "seed-notice-failure" | "seed-final-admission" | "seed-notice" | "seed-stale-view" => {
+                if self.peer.scenario == "seed-final-admission" {
+                    self.admission_signal.cancel();
+                }
+                if self.peer.scenario == "seed-stale-view" {
+                    let staged = self
+                        .store
+                        .stage_view(
+                            input.chat_id,
+                            StageViewInput {
+                                view_id: transcript_view_id("view-2")?,
+                                content_start_ordinal: 1,
+                                rows: &[],
+                            },
+                        )
+                        .await?;
+                    self.store.replace_current_view(
+                        input.chat_id,
+                        &transcript_view_id(input.transcript_view_id)?,
+                        &staged.view_id,
+                    )?;
+                }
+                return Ok(CarryOverOutcome::Complete {
+                    context: CarriedContext {
+                        prefix: "complete seed".into(),
+                        summary_truncated: None,
+                    },
+                });
+            }
+            _ => {}
+        }
         Ok(CarryOverOutcome::NoHistory)
     }
     async fn append_carryover_notice(
         &self,
-        _: &str,
-        _: &TranscriptViewId,
-        _: CarryOverNotice,
+        chat: &str,
+        view: &TranscriptViewId,
+        notice: CarryOverNotice,
     ) -> ExecutionOperationResult<()> {
-        unused()
+        if self.peer.scenario == "seed-notice-failure" {
+            return Err("notice commit failed".into());
+        }
+        let row = self
+            .ledger
+            .append_carryover_notice(
+                chat,
+                view,
+                TranscriptNoticeInput {
+                    title: Some(notice.title),
+                    content: &notice.content,
+                    detail: notice.detail.as_ref(),
+                    at: None,
+                },
+            )
+            .await?;
+        self.peer.effects.borrow_mut().push(json!([
+            "notice",
+            notice.title,
+            notice.content,
+            row.ordinal
+        ]));
+        Ok(())
     }
 }
 
@@ -336,7 +432,10 @@ async fn trace(scenario: &str) -> Value {
     entry.entry.executor_id = OptionalNullable::some(REMOTE.into());
     let compact = scenario.starts_with("compact");
     let omitted_resume_options = scenario == "resume-options-omitted";
-    if scenario == "resume" || omitted_resume_options || (compact && scenario != "compact-repair") {
+    if matches!(scenario, "resume" | "seed-private-resume")
+        || omitted_resume_options
+        || (compact && scenario != "compact-repair")
+    {
         entry.entry.agent_session_id = Some("native-session".into());
         entry.entry.native_session = compact.then(native_fixture);
     }
@@ -363,6 +462,53 @@ async fn trace(scenario: &str) -> Value {
         store.clone(),
         Default::default(),
     ));
+    let private_preamble = scenario.starts_with("seed-private-");
+    if private_preamble {
+        let stamp = "2026-01-01T00:00:00.000Z";
+        ledger
+            .append_input_and_compose(
+                CHAT,
+                AppendInput {
+                    view_id: &transcript_view_id("view-1").unwrap(),
+                    detail: &LedgerUserInputDetail {
+                        client_message_id: Some("seed-input".into()),
+                        message: UserMessage {
+                            timestamp: stamp.into(),
+                            content: "work on the task".into(),
+                            images: None,
+                            metadata: None,
+                            presentation: None,
+                        },
+                        attachments: vec![],
+                        steer: false,
+                        preamble_boundary: None,
+                        preamble_prefix_receipt: None,
+                    },
+                    excluded_ordinals: None,
+                    preamble_boundary: Some(&PendingPreambleBoundary::NewChat {
+                        ownership_epoch: "epoch-a".into(),
+                    }),
+                    preambles: &[Preamble {
+                        id: "3502b645-222b-49d2-ac39-1c91f9fb1174".into(),
+                        definition: PreambleDefinition {
+                            title: "Fixture preamble".into(),
+                            content: "private preamble body".into(),
+                            enabled: true,
+                            snippet_short_name: None,
+                            scope: PreambleScope::Global,
+                            agent_ids: vec![],
+                            tag_filter: PreambleTagFilter {
+                                mode: PreambleTagMatchMode::Any,
+                                tags: vec![],
+                            },
+                        },
+                        created_at: stamp.into(),
+                        updated_at: stamp.into(),
+                    }],
+                },
+            )
+            .unwrap();
+    }
     let effects = Effects::default();
     let peer = Rc::new(Peer {
         scenario: scenario.into(),
@@ -376,6 +522,7 @@ async fn trace(scenario: &str) -> Value {
     let setup = Rc::new(Setup {
         peer: peer.clone(),
         store: store.clone(),
+        ledger: ledger.clone(),
         chats: chats.clone(),
         admission_signal: admission_signal.clone(),
     });
@@ -452,14 +599,30 @@ async fn trace(scenario: &str) -> Value {
         logger,
         new_id: Rc::new(|| "synthetic-reference".into()),
     });
+    let admission = Rc::new(FixtureAdmission {
+        token: admission_signal,
+        reason: match scenario {
+            "seed-final-admission" => Some("handoff stopped"),
+            "seed-stop-during-adoption" => Some("Synthetic stop"),
+            "seed-stopped-before-adoption" => Some("server is shutting down"),
+            _ => None,
+        },
+    });
+    if scenario == "seed-stopped-before-adoption" {
+        admission.token.cancel();
+    }
     let launch = || {
         runner.run_agent_turn(
             CHAT,
             "synthetic prompt",
             RunAgentTurnOptions {
                 client_request_id: Some("synthetic-request".into()),
+                client_message_id: private_preamble.then(|| "seed-input".into()),
                 turn_id: Some("synthetic-turn".into()),
                 model: (!omitted_resume_options).then(|| "override".into()),
+                execution_admission: scenario
+                    .starts_with("seed-")
+                    .then(|| admission.clone() as Rc<dyn AgentExecutionAdmission>),
                 ..Default::default()
             },
         )
@@ -472,7 +635,44 @@ async fn trace(scenario: &str) -> Value {
                     instructions: (scenario == "compact").then(|| "  focus on api  ".into()),
                     client_request_id: Some("synthetic-request".into()),
                     turn_id: Some("synthetic-turn".into()),
-                    execution_admission: Some(Rc::new(FixtureAdmission(admission_signal))),
+                    execution_admission: Some(admission.clone()),
+                },
+            )
+            .await
+    } else if matches!(
+        scenario,
+        "seed-progress" | "seed-stop-during-adoption" | "seed-stopped-before-adoption"
+    ) {
+        runner
+            .start_session(
+                CHAT,
+                "synthetic prompt",
+                StartSessionOptions {
+                    on_context_preparation: Some(Rc::new({
+                        let effects = effects.clone();
+                        move |phase| {
+                            let phase = match phase {
+                                ContextPreparationPhase::CompactingContext => "compacting-context",
+                                ContextPreparationPhase::StartingAgent => "starting-agent",
+                            };
+                            effects.borrow_mut().push(json!([phase]));
+                            Ok(())
+                        }
+                    })),
+                    images: None,
+                    model: None,
+                    permission_mode: None,
+                    thinking_mode: None,
+                    agent_settings: None,
+                    project_path: None,
+                    client_request_id: Some("synthetic-request".into()),
+                    client_message_id: None,
+                    turn_id: Some("synthetic-turn".into()),
+                    command_type: None,
+                    execution_admission: Some(admission.clone()),
+                    api_provider_id: OptionalNullable::ABSENT,
+                    model_endpoint_id: OptionalNullable::ABSENT,
+                    dispatch_deadline: None,
                 },
             )
             .await
@@ -580,6 +780,10 @@ async fn trace(scenario: &str) -> Value {
     });
     let mut result = json!({"effects":&*effects.borrow(),"error":failure,"terminal":terminal,
         "active":ledger.active_run_id(CHAT),"model":chats.get_chat(CHAT).unwrap().model});
+    if scenario.starts_with("seed-") {
+        result["rows"] = json!(rows.iter().map(|row| row.data.kind()).collect::<Vec<_>>());
+        result["tracked"] = json!(registry.events().get_active_turn(CHAT).is_some());
+    }
     if compact {
         result["hasExecutionSnapshot"] = json!(
             registry
@@ -662,6 +866,183 @@ fn runtime_compaction_matches_bun() {
         env!("CARGO_MANIFEST_DIR"),
         "/tests/cases/runtime-compaction"
     ));
+}
+
+fn operations(result: &Value) -> Vec<&str> {
+    result["effects"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|effect| effect[0].as_str().unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn forwards_actual_compaction_and_context_readiness_in_order_before_provider_startup() {
+    let result = LocalSet::new().run_until(trace("seed-progress")).await;
+    assert!(result["error"].is_null(), "{result}");
+    assert_eq!(
+        operations(&result),
+        [
+            "adopt",
+            "files",
+            "carryover",
+            "compacting-context",
+            "starting-agent",
+            "bind",
+            "seed",
+            "start"
+        ]
+    );
+    assert_eq!(result["rows"], json!([]));
+}
+
+#[tokio::test]
+async fn appends_a_compact_durable_notice_before_starting_with_the_complete_projection() {
+    let result = LocalSet::new().run_until(trace("seed-notice")).await;
+    assert!(result["error"].is_null(), "{result}");
+    assert_eq!(
+        operations(&result),
+        [
+            "adopt",
+            "adopt",
+            "files",
+            "carryover",
+            "notice",
+            "bind",
+            "seed",
+            "start"
+        ]
+    );
+    assert_eq!(result["rows"], json!(["notice"]));
+    let effects = result["effects"].as_array().unwrap();
+    assert_eq!(effects[4][1], "History carried without compaction");
+    assert_eq!(effects[4][3], 1);
+    assert_eq!(effects[6][1]["prefix"], "complete seed");
+}
+
+#[tokio::test]
+async fn appends_neither_notice_nor_provider_request_when_final_admission_closes() {
+    let result = LocalSet::new()
+        .run_until(trace("seed-final-admission"))
+        .await;
+    assert_eq!(result["error"]["message"], "handoff stopped");
+    assert_eq!(
+        operations(&result),
+        ["adopt", "adopt", "files", "carryover"]
+    );
+    assert_eq!(result["rows"], json!(["run-ended"]));
+    assert!(result["active"].is_null());
+}
+
+#[tokio::test]
+async fn does_not_invoke_the_provider_when_the_handoff_notice_cannot_commit() {
+    let result = LocalSet::new()
+        .run_until(trace("seed-notice-failure"))
+        .await;
+    assert_eq!(result["error"]["message"], "notice commit failed");
+    assert_eq!(
+        operations(&result),
+        ["adopt", "adopt", "files", "carryover"]
+    );
+    assert_eq!(result["rows"], json!(["run-ended"]));
+    assert!(result["active"].is_null());
+}
+
+#[tokio::test]
+async fn fails_the_begun_run_with_the_carryover_domain_code_before_provider_start() {
+    let result = LocalSet::new()
+        .run_until(trace("seed-domain-failure"))
+        .await;
+    assert_eq!(
+        result["terminal"],
+        json!({
+            "code":"CARRYOVER_COMPACTION_FAILED",
+            "message":"Agent-switch compaction failed after two attempts.",
+        })
+    );
+    assert_eq!(
+        operations(&result),
+        ["adopt", "adopt", "files", "carryover"]
+    );
+    assert!(result["active"].is_null());
+}
+
+#[tokio::test]
+async fn fails_closed_when_the_transcript_view_changes_during_carryover_planning() {
+    let result = LocalSet::new().run_until(trace("seed-stale-view")).await;
+    assert!(result["error"]["message"].as_str().is_some(), "{result}");
+    assert_eq!(
+        operations(&result),
+        ["adopt", "adopt", "files", "carryover"]
+    );
+    assert!(
+        !result["rows"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("notice"))
+    );
+}
+
+#[tokio::test]
+async fn does_not_begin_or_track_a_run_after_stop_during_preparatory_adoption() {
+    let result = LocalSet::new()
+        .run_until(trace("seed-stop-during-adoption"))
+        .await;
+    assert_eq!(result["error"]["message"], "Synthetic stop");
+    assert_eq!(operations(&result), ["adopt", "files"]);
+    assert_eq!(result["rows"], json!([]));
+    assert_eq!(result["tracked"], false);
+}
+
+#[tokio::test]
+async fn does_not_invoke_a_producer_after_execution_admission_closes() {
+    let result = LocalSet::new()
+        .run_until(trace("seed-stopped-before-adoption"))
+        .await;
+    assert_eq!(result["error"]["message"], "server is shutting down");
+    assert!(operations(&result).is_empty());
+    assert_eq!(result["rows"], json!([]));
+    assert_eq!(result["tracked"], false);
+}
+
+#[tokio::test]
+async fn keeps_the_private_preamble_out_of_carryover_planning_and_prepends_it_to_the_outbound_prompt()
+ {
+    let result = LocalSet::new().run_until(trace("seed-private-start")).await;
+    assert!(result["error"].is_null(), "{result}");
+    let effects = result["effects"].as_array().unwrap();
+    assert!(
+        effects
+            .iter()
+            .any(|effect| effect[0] == "carryover" && effect[2] == "resolved: work on the task")
+    );
+    let outbound = effects.iter().find(|effect| effect[0] == "start").unwrap()[3]
+        .as_str()
+        .unwrap();
+    assert!(outbound.starts_with(
+        "<garcon-preambles version=\"1\">\nprivate preamble body\n</garcon-preambles>\n\n"
+    ));
+    assert!(outbound.ends_with("resolved: work on the task"));
+    assert_eq!(result["rows"], json!(["notice", "user-input"]));
+}
+
+#[tokio::test]
+async fn prepends_a_private_preamble_to_a_resumed_provider_prompt_without_planning_carryover() {
+    let result = LocalSet::new()
+        .run_until(trace("seed-private-resume"))
+        .await;
+    assert!(result["error"].is_null(), "{result}");
+    let effects = result["effects"].as_array().unwrap();
+    assert!(!operations(&result).contains(&"carryover"));
+    let outbound = effects.iter().find(|effect| effect[0] == "resume").unwrap()[3]
+        .as_str()
+        .unwrap();
+    assert!(outbound.starts_with(
+        "<garcon-preambles version=\"1\">\nprivate preamble body\n</garcon-preambles>\n\n"
+    ));
+    assert!(outbound.ends_with("resolved: work on the task"));
+    assert_eq!(result["rows"], json!(["notice", "user-input"]));
 }
 
 fn replay_runner(cases: &str) {
