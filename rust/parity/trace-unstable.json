@@ -1075,5 +1075,26 @@
     "test": "preserves terminal policy_capacity_unavailable failures through native pagination and restart",
     "path": "$.broadcasts",
     "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 17: chat-messages for chat 1 (3,3) vs settings-changed (changed span [17,19) vs [17,19); 48/48 total). Run 1 vs 3, socket 1 index 18: settings-changed vs chat-messages for chat 1 (4,4) (changed span [18,28) vs [18,28); 48/48 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/executor-shutdown.test.ts",
+    "test": "shutdown closes browser sockets and aborts remote work without waiting for its reply",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/3 vs 2). Run 1 vs 2, socket 1 index 11: executors-changed vs api-providers-invalidated (changed span [11,13) vs [11,13); 22/22 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/executor-shutdown.test.ts",
+    "test": "shutdown closes browser sockets and aborts remote work without waiting for its reply",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/2 vs 3). Run 1 vs 3, socket 1 index 11: executors-changed vs api-providers-invalidated (changed span [11,13) vs [11,13); 22/22 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/executor-shutdown.test.ts",
+    "test": "shutdown closes browser sockets and aborts remote work without waiting for its reply",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1 vs 2/3). Run 1 vs 2/3, socket 1 index 11: api-providers-invalidated vs executors-changed (changed span [11,13) vs [11,13); 22/22 total)."
   }
 ]
