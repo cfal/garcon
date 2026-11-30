@@ -10,8 +10,8 @@ use garcon_js::clock::ManualClock;
 use garcon_ledger::{
     codec::StoredLedgerRow,
     contracts::{
-        AppendChatRowRequest, LedgerCliRowNoticeDetail, LedgerRowData, LedgerRowDraft,
-        transcript_view_id,
+        AppendChatRowRequest, LedgerCliRowNoticeDetail, LedgerNoticeDetail, LedgerRowData,
+        LedgerRowDraft, transcript_view_id,
     },
     store::{InitializeViewInput, TranscriptLedgerStore},
 };
@@ -109,6 +109,51 @@ async fn publish_for(store: &ShareStore, chat_id: &str, rows: &[StoredLedgerRow]
         .await
         .unwrap()
         .share_token
+}
+
+#[tokio::test]
+async fn retains_the_title_only_preamble_application_in_a_share_snapshot() {
+    let root = tempfile::tempdir().unwrap();
+    let source = ledger(root.path());
+    let detail = json!({"type":"preamble-application", "preambles":[{
+        "id":"3502b645-222b-49d2-ac39-1c91f9fb1174", "title":"Synthetic conventions"
+    }]});
+    source
+        .initialize_current_view(
+            CHAT,
+            InitializeViewInput {
+                view_id: Some(transcript_view_id(VIEW).unwrap()),
+                content_start_ordinal: 1,
+                rows: &[LedgerRowDraft {
+                    at: AT.into(),
+                    provider_meta: None,
+                    data: LedgerRowData::Notice {
+                        message: "Preambles applied".into(),
+                        detail: LedgerNoticeDetail::Other(detail.clone().into()),
+                    },
+                }],
+            },
+        )
+        .unwrap();
+    source.close().unwrap();
+
+    let renderer = Rc::new(TranscriptRenderingWorker::new());
+    let shares = ShareStore::new(root.path(), ShareStoreOptions::new(renderer.clone()));
+    shares.init().await.unwrap();
+    let mut request = publication(1);
+    request.content_start_ordinal = 1;
+    let token = shares
+        .publish(CHAT, request, stored_rows(root.path()).await, None)
+        .await
+        .unwrap()
+        .share_token;
+    let page = shares.get_messages(&token, None).await.unwrap().unwrap();
+    assert_eq!(page.messages.len(), 1);
+    assert_eq!(
+        garcon_js::json::from_str::<Value>(&page.messages[0]).unwrap(),
+        json!({"type":"transcript-notice", "timestamp":AT, "content":"Preambles applied", "detail":detail})
+    );
+    renderer.close();
 }
 
 #[tokio::test]
