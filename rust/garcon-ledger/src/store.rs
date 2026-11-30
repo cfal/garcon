@@ -785,6 +785,8 @@ mod transaction_tests;
 
 #[cfg(test)]
 mod close_tests {
+    mod diagnostic_tests;
+
     use std::{
         path::{Path, PathBuf},
         ptr,

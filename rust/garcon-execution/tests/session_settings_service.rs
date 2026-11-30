@@ -187,6 +187,7 @@ impl Host {
             });
         } else {
             state.entries.push(StoredQueueEntry {
+                raw_content: None,
                 id: "pending".into(),
                 content: "input".into(),
                 images: vec![],

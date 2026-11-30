@@ -93,7 +93,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "Run the scripted escalate-first command for SCRIPTED_CODEX_ESCALATE_FIRST_{{marker}}.",
+                  "content": "Run the scripted escalate-first command for SCRIPTED_CODEX_ESCALATE_FIRST_{{marker1}}.",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -123,7 +123,7 @@
             "messages": [
               {
                 "message": {
-                  "command": "printf %s SCRIPTED_CODEX_ESCALATE_FIRST_{{marker}} > '{{fixtureRoot1}}' && cat '{{fixtureRoot1}}'",
+                  "command": "printf %s SCRIPTED_CODEX_ESCALATE_FIRST_{{marker1}} > '{{fixtureRoot1}}' && cat '{{fixtureRoot1}}'",
                   "timestamp": "{{timestamp}}",
                   "toolId": "call_escalated",
                   "type": "bash-tool-use"
@@ -133,7 +133,7 @@
               {
                 "message": {
                   "content": {
-                    "raw": "SCRIPTED_CODEX_ESCALATE_FIRST_{{marker}}"
+                    "raw": "SCRIPTED_CODEX_ESCALATE_FIRST_{{marker1}}"
                   },
                   "isError": false,
                   "timestamp": "{{timestamp}}",
@@ -154,7 +154,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "SCRIPTED_CODEX_ESCALATE_FIRST_REPLY_{{marker}}",
+                  "content": "SCRIPTED_CODEX_ESCALATE_FIRST_REPLY_{{marker2}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -683,7 +683,7 @@
               {
                 "message": {
                   "content": {
-                    "raw": "bash-5.2$ \r<_CODEX_STDIN_FIRST_{{codexStdinFirst}}\r\nSCRIPTED_CODEX_STDIN_FIRST_{{marker}}\r\nbash-5.2$ \r<STDIN_SECOND_{{codexStdinSecond}}; exit\r\nSCRIPTED_CODEX_STDIN_SECOND_{{marker}}\r\nexit\r\n"
+                    "raw": "bash-5.2$ \r<_CODEX_STDIN_FIRST_{{marker1}}\r\nSCRIPTED_CODEX_STDIN_FIRST_{{marker1}}\r\nbash-5.2$ \r<STDIN_SECOND_{{marker2}}; exit\r\nSCRIPTED_CODEX_STDIN_SECOND_{{marker2}}\r\nexit\r\n"
                   },
                   "isError": false,
                   "timestamp": "{{timestamp}}",
@@ -704,7 +704,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "SCRIPTED_CODEX_STDIN_REPLY_{{marker}}",
+                  "content": "SCRIPTED_CODEX_STDIN_REPLY_{{marker3}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -1105,7 +1105,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "Run the scripted sandbox-first command for SCRIPTED_CODEX_SANDBOX_RETRY_{{marker}}.",
+                  "content": "Run the scripted sandbox-first command for SCRIPTED_CODEX_SANDBOX_RETRY_{{marker1}}.",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -1135,7 +1135,7 @@
             "messages": [
               {
                 "message": {
-                  "command": "printf %s SCRIPTED_CODEX_SANDBOX_RETRY_{{marker}} > '{{fixtureRoot1}}' && cat '{{fixtureRoot1}}'",
+                  "command": "printf %s SCRIPTED_CODEX_SANDBOX_RETRY_{{marker1}} > '{{fixtureRoot1}}' && cat '{{fixtureRoot1}}'",
                   "timestamp": "{{timestamp}}",
                   "toolId": "call_escalated_retry",
                   "type": "bash-tool-use"
@@ -1145,7 +1145,7 @@
               {
                 "message": {
                   "content": {
-                    "raw": "SCRIPTED_CODEX_SANDBOX_RETRY_{{marker}}"
+                    "raw": "SCRIPTED_CODEX_SANDBOX_RETRY_{{marker1}}"
                   },
                   "isError": false,
                   "timestamp": "{{timestamp}}",
@@ -1166,7 +1166,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "SCRIPTED_CODEX_SANDBOX_RETRY_REPLY_{{marker}}",
+                  "content": "SCRIPTED_CODEX_SANDBOX_RETRY_REPLY_{{marker2}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
