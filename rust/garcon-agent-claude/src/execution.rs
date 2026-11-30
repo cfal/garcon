@@ -13,6 +13,7 @@ use garcon_agents_common::{
     },
     native_session::path_native_session::{PathNativeSessionCodec, PathNativeSessionValue},
 };
+use garcon_base::event_loop::spawn_started;
 use garcon_contract::{
     chat_modes::ClaudeThinkingMode, transcript_seed::receipt_for_carried_context,
 };
@@ -137,8 +138,13 @@ impl AgentRuntimeExecution for ClaudeExecution {
         };
         let runtime = self.runtime.clone();
         let logger = self.logger.clone();
+        // Starts the runtime inline while leaving its rejection handler detached.
+        let start = spawn_started({
+            let runtime = runtime.clone();
+            async move { runtime.start_claude_cli_session(request).await }
+        });
         tokio::task::spawn_local(async move {
-            if let Err(error) = runtime.start_claude_cli_session(request).await {
+            if let Ok(Err(error)) = start.await {
                 let message = error.to_string();
                 let fields: IndexMap<String, Opaque> = IndexMap::from([
                     ("chatId".into(), json!(chat_id).into()),
@@ -727,6 +733,63 @@ mod tests {
         assert_eq!(error.code, "PROVIDER_FAILURE");
         assert_eq!(error.message.as_deref(), Some(expected_message));
         assert!(events.try_recv().is_err());
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn start_registers_and_activates_before_yielding_to_other_local_tasks() {
+        use std::{cell::Cell, task::Poll};
+
+        use crate::cli_process_transport::override_subprocess_spawn;
+
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let (mut provider, mut request) = fixture(root.path());
+                // Isolates the dispatch poll from native-path filesystem preparation.
+                request.context.project_path.clear();
+                provider.runtime =
+                    ClaudeCli::new(Rc::new(|| "synthetic-cli".into()), provider.logger.clone());
+                let (exit, exited) = oneshot::channel();
+                let process = RefCell::new(Some(version_process(exited)));
+                let probed = Rc::new(Cell::new(false));
+                let _spawn = override_subprocess_spawn(Rc::new({
+                    let probed = probed.clone();
+                    move |options| {
+                        assert_eq!(options.arguments, ["--version"]);
+                        probed.set(true);
+                        Ok(process.take().unwrap())
+                    }
+                }));
+                let (publish, mut events) = mpsc::unbounded_channel();
+                let mut start = std::pin::pin!(
+                    provider.start(request, Rc::new(move |event| publish.send(event).unwrap()))
+                );
+
+                let first_poll = futures::poll!(start.as_mut());
+                let running = provider.running_sessions();
+                assert_eq!(running.len(), 1, "start has not registered the active turn");
+                assert_eq!(running[0].agent_session_id, "synthetic-native-id");
+                let AgentRuntimeEvent::Session { session } = events.try_recv().unwrap() else {
+                    panic!("start must publish its binding before yielding");
+                };
+                assert!(probed.get(), "compatibility probing has not started");
+                let Poll::Ready(Ok(established)) = first_poll else {
+                    panic!("the start caller still waits for activation");
+                };
+                assert_eq!(session, established);
+
+                exit.send(5).unwrap();
+                assert_failed_start(
+                    &mut events,
+                    "synthetic-run",
+                    "Claude CLI version probe exited with code 5",
+                )
+                .await;
+                assert!(provider.running_sessions().is_empty());
+                provider.runtime.shutdown().await;
+            })
+            .await;
     }
 
     #[cfg(unix)]

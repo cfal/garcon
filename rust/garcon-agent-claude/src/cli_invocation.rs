@@ -141,7 +141,7 @@ pub async fn run_single_query(
             };
             // The caller may stop waiting on timeout, but the process still owns teardown.
             let _cancel_on_drop = signal.token().clone().drop_guard();
-            tokio::task::spawn_local(async move {
+            garcon_base::event_loop::spawn_started(async move {
                 run_claude_single_query_process(ClaudeSingleQueryProcessOptions {
                     binary,
                     args: args.into_iter().map(OsString::from).collect(),
