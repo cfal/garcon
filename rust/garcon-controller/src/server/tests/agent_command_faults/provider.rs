@@ -367,6 +367,7 @@ pub(super) struct Provider {
     pub(super) configuration_applies: RefCell<Vec<AgentSessionConfigurationUpdate>>,
     pub(super) before_start: Cell<Option<StartObserver>>,
     pub(super) resume_barrier: Cell<Option<Barrier>>,
+    pub(super) resume_admission_barrier: Cell<Option<Barrier>>,
     pub(super) native_at: Cell<Option<&'static str>>,
     pub(super) probed: Notify,
 }
@@ -505,6 +506,10 @@ impl AgentExecutionV5 for Provider {
         }
         self.resumed.borrow_mut().push(request.prompt);
         let context = request.context;
+        if let Some((entered, release)) = self.resume_admission_barrier.take() {
+            entered.send(()).unwrap();
+            release.await?;
+        }
         self.started(&context)?;
         if self.request_permission.replace(false) {
             let occurrence = "synthetic-permission";

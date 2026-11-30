@@ -1,10 +1,15 @@
 use garcon_contract::settings::GENERATION_UI_SETTING_KEYS;
 use garcon_controller::workspace_version::open_workspace;
+use garcon_js::json::Opaque;
 
 use super::*;
 
 #[path = "workspace/executor_preferences.rs"]
 mod executor_preferences;
+#[path = "workspace/route_titles.rs"]
+mod route_titles;
+#[path = "workspace/snapshot_titles.rs"]
+mod snapshot_titles;
 
 const SETTINGS: &str = "/api/v1/app/settings";
 
@@ -92,8 +97,12 @@ impl Workspace {
 
     async fn assert_ui(&self, key: &str, patch: Value, expected: &Value) {
         let result = self.success(json!({"ui":{(key):patch}})).await;
-        assert_eq!(&result["ui"][key], expected);
-        assert_eq!(&read_json(&self.settings_file()).await["ui"][key], expected);
+        let expected = Opaque::from_ref(expected);
+        assert_eq!(Opaque::from_ref(&result["ui"][key]), expected);
+        assert_eq!(
+            Opaque::from_ref(&read_json(&self.settings_file()).await["ui"][key]),
+            expected
+        );
     }
 }
 

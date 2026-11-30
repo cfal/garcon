@@ -6,6 +6,9 @@ use tokio::{fs, process::Command};
 
 use super::*;
 
+#[path = "git_input_titles.rs"]
+mod git_input_titles;
+
 const GIT_PROBE: &str = r#"#!/bin/sh
 last=
 for arg do last=$arg; done
@@ -31,6 +34,10 @@ struct Fixture {
 
 impl Fixture {
     async fn start(probe: &str, track_upstream: bool) -> Self {
+        Self::start_with_idle(probe, track_upstream, 3.0).await
+    }
+
+    async fn start_with_idle(probe: &str, track_upstream: bool, idle_timeout: f64) -> Self {
         let root = tempfile::tempdir().unwrap();
         let path = std::env::var_os("PATH").unwrap();
         let git = std::env::split_paths(&path)
@@ -97,7 +104,7 @@ impl Fixture {
         ];
         let mut config = config(root.path());
         config.auth_disabled = true;
-        config.http_idle_timeout_seconds = Number(3.0);
+        config.http_idle_timeout_seconds = Number(idle_timeout);
         let executor = Executor::start(ExecutorOptions {
             executor_id: LOCAL_EXECUTOR_ID.into(),
             project_base_path: config.project_base_path.clone(),

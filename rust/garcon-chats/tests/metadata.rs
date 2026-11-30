@@ -432,7 +432,7 @@ impl ClearPreviewFixture {
             .view_id
     }
 
-    fn append(&self, index: &Rc<MetadataIndex>, view: &TranscriptViewId, message: ChatMessage) {
+    fn append_to_ledger(&self, view: &TranscriptViewId, message: ChatMessage) {
         self.ledger
             .append(
                 LOCAL,
@@ -440,12 +440,14 @@ impl ClearPreviewFixture {
                 &[LedgerRowDraft {
                     at: LATE.into(),
                     provider_meta: None,
-                    data: LedgerRowData::ProviderRow {
-                        message: message.clone(),
-                    },
+                    data: LedgerRowData::ProviderRow { message },
                 }],
             )
             .unwrap();
+    }
+
+    fn append(&self, index: &Rc<MetadataIndex>, view: &TranscriptViewId, message: ChatMessage) {
+        self.append_to_ledger(view, message.clone());
         index
             .update_from_appended_messages(&id(LOCAL), view.as_str(), &[message], None)
             .unwrap();
@@ -507,6 +509,57 @@ async fn derives_post_clear_previews_from_the_first_new_input_across_restart() {
                 assert_eq!(persisted.first_message, content);
                 assert_eq!(persisted.last_message, "Synthetic later input");
                 restarted.close().await;
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn reconstructs_the_first_post_clear_input_with_a_live_append_before_or_after_repair() {
+    LocalSet::new()
+        .run_until(async {
+            for repair_first in [false, true] {
+                let root = workspace();
+                let f = ClearPreviewFixture::new(root.path()).await;
+                let chat = id(LOCAL);
+                let before = f.open_index().await;
+                let replacement = f.replace_with_empty_view().await;
+                f.source
+                    .replace_metadata(&before, &chat, replacement.as_str())
+                    .await
+                    .unwrap();
+                before.flush().await.unwrap();
+                before.close().await;
+
+                let content = "Synthetic first input";
+                f.append_to_ledger(&replacement, user(content, LATE));
+                let restarted = f.open_index().await;
+                if repair_first {
+                    restarted.repair().await;
+                }
+                f.append(
+                    &restarted,
+                    &replacement,
+                    assistant("Synthetic continuation", LATE),
+                );
+                f.append(
+                    &restarted,
+                    &replacement,
+                    user("Synthetic later input", LATE),
+                );
+                restarted.repair().await;
+                let live = restarted.get_chat_metadata(&chat).unwrap();
+                assert_eq!(live.first_message, content);
+                assert_eq!(live.last_message, "Synthetic later input");
+                assert_eq!(resolve_chat_title(None, Some(&live.first_message)), content);
+                restarted.flush().await.unwrap();
+                restarted.close().await;
+                let reopened = f.open_index().await;
+                reopened.repair().await;
+                let repaired = reopened.get_chat_metadata(&chat).unwrap();
+                assert_eq!(repaired.first_message, live.first_message);
+                assert_eq!(repaired.last_message, live.last_message);
+                reopened.close().await;
             }
         })
         .await;

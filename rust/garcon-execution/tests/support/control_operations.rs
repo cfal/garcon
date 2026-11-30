@@ -447,7 +447,10 @@ async fn control_operations_preflight_only_new_entries_and_preserve_admission_er
         unavailable.downcast_ref::<DomainError>().unwrap().code,
         ErrorCode::PROJECT_UNAVAILABLE
     );
-    assert_eq!(ports.repository.load("chat").version, 0);
+    let refused = ports.repository.load("chat");
+    assert_eq!(refused.version, 0);
+    assert!(refused.entries.is_empty());
+    assert!(refused.applied_commands.is_empty());
     assert_eq!(
         &*ports.effects.borrow(),
         &[
@@ -477,6 +480,17 @@ async fn control_operations_preflight_only_new_entries_and_preserve_admission_er
     );
     assert_eq!(ports.repository.load("chat").entries.len(), 1);
     assert_eq!(ports.repository.load("chat").applied_commands.len(), 1);
+    ports.effects.borrow_mut().clear();
+    ops.create("text-chat", &create_input("text-only", Vec::new()), None)
+        .await
+        .unwrap();
+    assert!(
+        !ports
+            .effects
+            .borrow()
+            .iter()
+            .any(|effect| effect[0] == "attachments")
+    );
 }
 
 #[tokio::test]
@@ -661,6 +675,212 @@ async fn control_operations_announce_the_entry_even_if_the_caller_drops_after_co
         ]),
         "{effects:?}",
     );
+}
+
+#[tokio::test]
+async fn commits_kind_under_the_chat_lock_only_when_input_remains() {
+    for cause in [
+        FailurePauseCause::QueuedTurnFailed {
+            entry_id: "failed-entry".into(),
+        },
+        FailurePauseCause::TurnFailed {
+            turn_id: "failed-turn".into(),
+        },
+    ] {
+        let harness = Harness::new();
+        let ops = &harness.operations;
+        let ports = &harness.ports;
+        ops.pause_after_failure("chat", &cause).await.unwrap();
+        assert_eq!(ports.repository.load("chat").version, 0);
+        assert!(
+            !ports
+                .effects
+                .borrow()
+                .iter()
+                .any(|effect| effect[0] == "publish")
+        );
+
+        ops.create("chat", &create_input("tail", Vec::new()), None)
+            .await
+            .unwrap();
+        ports.effects.borrow_mut().clear();
+        let mut held = Box::pin(harness.lock.run_exclusive(
+            "chat:chat",
+            future::pending::<()>,
+            None,
+        ));
+        assert!(futures::poll!(&mut held).is_pending());
+        let mut pause = std::pin::pin!(ops.pause_after_failure("chat", &cause));
+        assert!(futures::poll!(&mut pause).is_pending());
+        assert!(ports.repository.load("chat").pause.is_none());
+        assert!(ports.effects.borrow().is_empty());
+        drop(held);
+        pause.await.unwrap();
+
+        let stored = ports.repository.load("chat");
+        assert_eq!(stored.version, 2);
+        let kind = stored.pause.unwrap().kind;
+        match (&cause, kind) {
+            (
+                FailurePauseCause::QueuedTurnFailed { entry_id },
+                QueuePauseKind::QueuedTurnFailed {
+                    entry_id: stored, ..
+                },
+            ) => assert_eq!(&stored, entry_id),
+            (
+                FailurePauseCause::TurnFailed { turn_id },
+                QueuePauseKind::TurnFailed {
+                    turn_id: stored, ..
+                },
+            ) => assert_eq!(&stored, turn_id),
+            pair => panic!("unexpected pause: {pair:?}"),
+        }
+        let publications: Vec<_> = ports
+            .effects
+            .borrow()
+            .iter()
+            .filter(|effect| effect[0] == "publish")
+            .cloned()
+            .collect();
+        assert_eq!(publications, [json!(["publish", "chat", 2, 2])]);
+    }
+}
+
+#[tokio::test]
+async fn commits_private_control_mutations_without_publishing_public_queue_revisions() {
+    let harness = Harness::new();
+    let input = StoredControlInput {
+        content: "<garcon-message>\nmessage\n</garcon-message>".into(),
+        transcript_view_id: "view-1".into(),
+        created_at: "2026-08-29T00:00:00.000Z".into(),
+        receipt: Some(StoredControlReceipt {
+            title: "Inter-agent message".into(),
+            content: "message".into(),
+            detail: Box::new(
+                parse_transcript_notice_detail(
+                    &json!({"type":"inter-agent-message-received","fromChatId":null}),
+                )
+                .unwrap(),
+            ),
+        }),
+    };
+    let queued = harness
+        .operations
+        .enqueue_control("chat", &input)
+        .await
+        .unwrap();
+    assert_eq!(queued.control.version, 0);
+    assert!(matches!(&queued.control.control_entries[..], [entry] if entry.input == input));
+    assert!(
+        !harness
+            .ports
+            .effects
+            .borrow()
+            .iter()
+            .any(|effect| effect[0] == "publish")
+    );
+
+    let dequeued = harness
+        .operations
+        .dequeue_next_turn("chat", |turn| {
+            assert!(matches!(turn, DequeuedTurnInput::Control { entry } if entry.input == input));
+            Ok(DequeuedTurnAdmission::Inserted)
+        })
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(matches!(dequeued.input, DequeuedTurnInput::Control { .. }));
+    assert!(dequeued.control.control_entries.is_empty());
+    assert_eq!(dequeued.control.version, 0);
+    assert!(
+        !harness
+            .ports
+            .effects
+            .borrow()
+            .iter()
+            .any(|effect| effect[0] == "publish")
+    );
+}
+
+#[tokio::test]
+async fn queues_a_steer_ahead_of_queued_turns_and_publishes_it_once() {
+    let harness = Harness::new();
+    let ops = &harness.operations;
+    ops.create("chat", &create_input("turn", Vec::new()), None)
+        .await
+        .unwrap();
+    let command = QueueCommandIdentity {
+        key: "steer-command".into(),
+        entry_id: "steer".into(),
+    };
+    let submission = StoredQueueSubmissionIdentity {
+        client_message_id: "message-steer".into(),
+        transcript_view_id: "view".into(),
+        excluded_resend_ordinals: None,
+    };
+    let first = ops
+        .create_steer("chat", "guidance", &command, &submission)
+        .await
+        .unwrap();
+    let duplicate = ops
+        .create_steer("chat", "guidance", &command, &submission)
+        .await
+        .unwrap();
+    assert!(!first.duplicate);
+    assert!(duplicate.duplicate);
+    assert_eq!(first.entry_id, "steer");
+    assert_eq!(duplicate.entry_id, first.entry_id);
+    assert_eq!(
+        first
+            .control
+            .entries
+            .iter()
+            .map(|entry| (entry.id.as_str(), entry.kind))
+            .collect::<Vec<_>>(),
+        [
+            ("steer", QueueEntryKind::Steer),
+            ("turn", QueueEntryKind::Turn)
+        ]
+    );
+    let publications: Vec<_> = harness
+        .ports
+        .effects
+        .borrow()
+        .iter()
+        .filter(|effect| effect[0] == "publish")
+        .cloned()
+        .collect();
+    assert_eq!(
+        publications,
+        [
+            json!(["publish", "chat", 1, 1]),
+            json!(["publish", "chat", 2, 2])
+        ]
+    );
+}
+
+#[tokio::test]
+async fn turns_the_queue_head_into_a_steer() {
+    let harness = Harness::new();
+    let ops = &harness.operations;
+    let created = ops
+        .create("chat", &create_input("head", Vec::new()), None)
+        .await
+        .unwrap();
+    let marked = ops
+        .mark_steer(
+            "chat",
+            &ObservedQueueEntry {
+                entry_id: created.value.entry_id,
+                expected_revision: 1,
+                expected_reorder_revision: 0,
+            },
+        )
+        .await
+        .unwrap();
+    assert!(matches!(&marked.entries[..], [entry] if entry.id == "head"
+        && entry.kind == QueueEntryKind::Steer && entry.status == StoredQueueEntryStatus::Queued
+        && entry.revision == 1));
 }
 
 #[tokio::test]

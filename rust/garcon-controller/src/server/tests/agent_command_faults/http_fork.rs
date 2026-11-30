@@ -294,6 +294,80 @@ async fn tlv5_fork_05_removes_the_seeded_child_when_activation_fails() {
     .await;
 }
 
+#[tokio::test]
+async fn tlv5_chat_row_03_forks_conversation_without_cli_rows_or_provider_errors() {
+    use garcon_contract::cli_presentation::{
+        CliBodyDisclosure, CliCustomStyle, CliPresentation, CliRowFormat,
+    };
+    use garcon_ledger::service::AppendChatRowInput;
+
+    with_source(async |f| {
+        f.publish("Synthetic answer before audit rows");
+        for (id, presentation) in [
+            ("info", CliPresentation::Info),
+            ("notice", CliPresentation::Notice),
+            ("error", CliPresentation::Error),
+            (
+                "custom",
+                CliPresentation::Custom {
+                    custom_style: CliCustomStyle {
+                        light_accent: "#123456".into(),
+                        dark_accent: "#abcdef".into(),
+                    },
+                },
+            ),
+        ] {
+            f.ledger
+                .append_chat_row(
+                    CHAT,
+                    AppendChatRowInput {
+                        view_id: &f.view,
+                        client_message_id: id,
+                        presentation: &presentation,
+                        format: CliRowFormat::Plain,
+                        disclosure: CliBodyDisclosure::Expanded,
+                        title: None,
+                        content: "Synthetic audit content",
+                    },
+                )
+                .unwrap();
+        }
+        let producer = f.ledger.open_producer(CHAT, AGENT).unwrap();
+        producer
+            .sink()
+            .publish(AgentProducerEvent::Rows {
+                rows: vec![AgentProducedRow {
+                    message: message("error", AT, "Synthetic provider failure"),
+                    provider_meta: None,
+                }],
+            })
+            .unwrap();
+        producer.close().unwrap();
+        f.publish("Synthetic answer after audit rows");
+        let source = f.store.current_rows(CHAT).unwrap();
+        assert_eq!(source.len(), 7);
+
+        let (status, _, body) = f.http("POST", "fork", fork_body()).await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(body["chat"]["lineage"]["ordinal"], 7);
+        let frozen = f.store.current_rows(TARGET).unwrap();
+        assert_eq!(
+            frozen.iter().map(|row| &row.data).collect::<Vec<_>>(),
+            [&source[0].data, &source[6].data]
+        );
+        assert_eq!(
+            f.store
+                .current_view(TARGET)
+                .unwrap()
+                .unwrap()
+                .content_start_ordinal,
+            3
+        );
+        assert_eq!(f.store.current_rows(CHAT).unwrap(), source);
+    })
+    .await;
+}
+
 async fn with_forking(delay: Duration, check: impl AsyncFnOnce(&Fixture)) {
     LocalSet::new()
         .run_until(async {

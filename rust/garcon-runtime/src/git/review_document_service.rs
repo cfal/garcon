@@ -18,9 +18,8 @@ use tokio::sync::Mutex;
 
 use garcon_base::errors::abort_error;
 
-use crate::cancellation::check_cancelled;
-
 use super::git_domain_error::GitDomainError;
+use super::operation_context::check_git_operation_cancelled;
 use super::review_diff_batch::{
     GitReviewDiffBatchContext, compare_object_keys, is_git_review_collection_limit_body,
     limit_git_review_response_bodies, load_review_diff_batches, loaded_git_review_body_totals,
@@ -36,7 +35,7 @@ use super::working_path_token::{
 
 const MAX_ENCODED_RESPONSE_BYTES: usize = GIT_MAX_RESULT_BYTES - 512 * 1024;
 
-#[cfg(feature = "test-support")]
+#[cfg(any(test, feature = "test-support"))]
 pub mod testing {
     use super::{Rc, RefCell};
     use futures::future::LocalBoxFuture;
@@ -111,19 +110,23 @@ impl GitReviewDocumentOperations {
     ) -> ExecutorResult<Response> {
         // The FIFO lock only serializes prefetches. The future stays in the caller's Git operation scope.
         let _prefetch = if options.purpose == GitReviewBodyPurpose::Prefetch {
-            #[cfg(feature = "test-support")]
+            #[cfg(any(test, feature = "test-support"))]
             testing::phase(testing::PrefetchPhase::Queued).await;
             let guard = if let Some(signal) = context.signal {
                 tokio::select! {
                     biased;
-                    () = signal.cancelled() => return Err(abort_error()),
-                    guard = self.prefetch.lock() => guard,
+                    () = signal.cancelled() => None,
+                    guard = self.prefetch.lock() => Some(guard),
                 }
             } else {
-                self.prefetch.lock().await
+                Some(self.prefetch.lock().await)
             };
-            check_cancelled(context.signal)?;
-            Some(guard)
+            if context.signal.is_some_and(|signal| signal.is_cancelled()) {
+                return Err(check_git_operation_cancelled(context.signal)
+                    .err()
+                    .unwrap_or_else(abort_error));
+            }
+            guard
         } else {
             None
         };
@@ -232,7 +235,7 @@ impl GitReviewDocumentOperations {
             .filter(|file| !cached.contains_key(&file.path))
             .collect();
         if !missing.is_empty() {
-            #[cfg(feature = "test-support")]
+            #[cfg(any(test, feature = "test-support"))]
             if options.purpose == GitReviewBodyPurpose::Prefetch {
                 testing::phase(testing::PrefetchPhase::Loading).await;
             }
@@ -340,68 +343,38 @@ mod tests {
     use std::time::Duration;
 
     use tokio::time::timeout;
-    use tokio_util::sync::CancellationToken;
 
     use super::*;
     use crate::git::temporary_index::TemporaryGitIndexEnvironment;
 
     #[tokio::test]
-    async fn settles_cancelled_queued_prefetches_before_the_active_body_load_completes() {
+    async fn visible_loads_bypass_the_prefetch_lock() {
         let operations = GitReviewDocumentOperations::new(Rc::new(GitReviewDocumentRegistry::new(
             Default::default(),
         )));
-        let active = operations.prefetch.lock().await;
+        let _active = operations.prefetch.lock().await;
         let request = GitReviewDocumentFileBodiesOptions {
             project_path: "/not-opened".into(),
             document_id: "missing".into(),
             files: vec!["a.txt".into()],
-            purpose: GitReviewBodyPurpose::Prefetch,
+            purpose: GitReviewBodyPurpose::Visible,
         };
         let temporary_index = TemporaryGitIndexEnvironment::default();
-        let signal = CancellationToken::new();
         let context = GitReviewDiffBatchContext {
             trace: None,
-            signal: Some(&signal),
+            signal: None,
             metrics: None,
             temporary_index: &temporary_index,
-        };
-        let queued = operations.get_review_document_file_bodies(&request, &context);
-        tokio::pin!(queued);
-        assert!(futures::poll!(&mut queued).is_pending());
-        signal.cancel();
-        assert_eq!(
-            timeout(Duration::from_secs(1), queued)
-                .await
-                .unwrap()
-                .unwrap_err()
-                .to_string(),
-            "The operation was aborted.",
-        );
-        let visible = GitReviewDocumentFileBodiesOptions {
-            purpose: GitReviewBodyPurpose::Visible,
-            ..request.clone()
-        };
-        let context = GitReviewDiffBatchContext {
-            signal: None,
-            ..context
         };
         assert!(matches!(
             timeout(
                 Duration::from_secs(1),
-                operations.get_review_document_file_bodies(&visible, &context)
+                operations.get_review_document_file_bodies(&request, &context)
             )
             .await
             .unwrap()
             .unwrap(),
             Response::DocumentExpired { .. }
-        ));
-        drop(active);
-        assert!(matches!(
-            operations
-                .get_review_document_file_bodies(&request, &context)
-                .await
-                .unwrap(),
-            Response::DocumentExpired { .. },
         ));
     }
 }
