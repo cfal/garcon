@@ -16,6 +16,13 @@ const RUN: &str = "synthetic-fold-run";
 const CANCELLED: &str = "11111111-1111-4111-8111-111111111111";
 const RESOLVED: &str = "22222222-2222-4222-8222-222222222222";
 const EXPIRED: &str = "33333333-3333-4333-8333-333333333333";
+const PERMISSION_ROWS: [(usize, &str, &str); 5] = [
+    (7, "permission-request", CANCELLED),
+    (8, "permission-cancelled", CANCELLED),
+    (9, "permission-request", RESOLVED),
+    (10, "permission-resolved", RESOLVED),
+    (11, "permission-expired", EXPIRED),
+];
 const INPUT: &str = "foldmarker synthetic prompt";
 const ANSWER: &str = "foldmarker synthetic reply";
 const LATE: &str = "foldmarker late synthetic reply";
@@ -204,6 +211,47 @@ async fn assert_frame(f: &Fixture, browser: &mut Browser, ordinal: usize, kind: 
         assert_eq!(messages[0]["ordinal"], ordinal);
         assert_eq!(messages[0]["message"]["type"], kind, "{frame}");
     }
+    if let Some(&(_, kind, occurrence)) = PERMISSION_ROWS
+        .iter()
+        .find(|(index, _, _)| *index == ordinal)
+    {
+        assert_permission_message(&messages[0]["message"], kind, occurrence);
+    }
+}
+
+fn assert_permission_message(message: &Value, kind: &str, occurrence: &str) {
+    assert_eq!(message["type"], kind);
+    assert_eq!(message["permissionOccurrenceId"], occurrence);
+    assert!(message.get("incarnation").is_none());
+    assert!(message.get("requestId").is_none());
+}
+
+async fn assert_http_permission_matrix(f: &Fixture) {
+    let (status, _, body) = request_response_at(
+        &f.controller,
+        "GET",
+        &format!("/fixture/api/v1/chats/messages?chatId={CHAT}"),
+        "",
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let body: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(body["transcriptViewId"], f.view.as_str());
+    let permissions = body["messages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|row| {
+            row["message"]["type"]
+                .as_str()
+                .is_some_and(|kind| kind.starts_with("permission-"))
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(permissions.len(), PERMISSION_ROWS.len(), "{body}");
+    for (row, (ordinal, kind, occurrence)) in permissions.into_iter().zip(PERMISSION_ROWS) {
+        assert_eq!(row["ordinal"], ordinal);
+        assert_permission_message(&row["message"], kind, occurrence);
+    }
 }
 
 async fn assert_search_matrix(f: &Fixture, browser: &mut Browser) {
@@ -268,6 +316,7 @@ async fn tlv5_l01_02_projects_every_row_kind_through_live_broadcast_preview_and_
                     "read-fold-attach"
                 );
                 assert_live_matrix(&f, &mut browser).await;
+                assert_http_permission_matrix(&f).await;
                 assert_search_matrix(&f, &mut browser).await;
             })
             .await
