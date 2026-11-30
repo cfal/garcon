@@ -1,12 +1,60 @@
-use garcon_cases::{CaseError, replay, round_tripped};
-use garcon_contract::chat_command_contracts::parse_agent_stop_command_request;
-use garcon_execution::{
-    command_validation_error::CommandValidationError, types::ExecutionOperationResult,
-};
-use serde_json::{Value, json};
-use tokio::task::LocalSet;
+use std::time::Duration;
 
-use super::{fixture, queue_commands::CHAT, session_commands::commands};
+use garcon_cases::{CaseError, replay, round_tripped};
+use garcon_contract::{
+    chat_command_contracts::parse_agent_stop_command_request, chat_stop::ChatStopOutcome,
+};
+use garcon_execution::{
+    command_ledger::command_ledger_key, command_validation_error::CommandValidationError,
+    types::ExecutionOperationResult,
+};
+use garcon_interface::execution::AgentExecutionAdmission;
+use serde_json::{Value, json};
+use tokio::{task::LocalSet, time::timeout};
+
+use super::{fixture, identity, queue_commands::CHAT, session_commands::commands};
+
+#[tokio::test]
+async fn admits_stop_before_yielding_and_reports_already_idle_for_the_waiting_stop() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let (queue, ports) = fixture("coalesced");
+            let commands = commands(root.path(), queue.clone()).await;
+            let reservation = queue.reserve_direct_turn(CHAT, &identity("turn")).unwrap();
+            let request = |id: &str| {
+                parse_agent_stop_command_request(&json!({ "chatId": CHAT, "clientRequestId": id }))
+                    .unwrap()
+            };
+            let key = |id| command_ledger_key("agent-stop", CHAT, id);
+            let cancel_handoff = |_: &str| {};
+
+            let mut first = std::pin::pin!(commands.submit_stop(request("first"), &cancel_handoff));
+            assert!(futures::poll!(&mut first).is_pending());
+            assert!(commands.ledger.get_record(&key("first")).await.is_some());
+
+            let mut second =
+                std::pin::pin!(commands.submit_stop(request("second"), &cancel_handoff));
+            assert!(futures::poll!(&mut second).is_pending());
+            assert!(commands.ledger.get_record(&key("second")).await.is_none());
+
+            timeout(Duration::from_secs(3), async {
+                ports.aborting.notified().await;
+                ports.abort.notify_one();
+                assert_eq!(
+                    first.await.unwrap().outcome,
+                    ChatStopOutcome::InterruptRequested
+                );
+                assert!(reservation.execution_admission.signal().is_cancelled());
+                ports.aborting.notified().await;
+                ports.abort.notify_one();
+                assert_eq!(second.await.unwrap().outcome, ChatStopOutcome::AlreadyIdle);
+            })
+            .await
+            .unwrap();
+        })
+        .await;
+}
 
 async fn trace(steps: Vec<Vec<String>>) -> ExecutionOperationResult<Value> {
     let root = tempfile::tempdir()?;
