@@ -240,6 +240,67 @@ async fn records_startup_recents_after_the_agent_session_starts() {
 }
 
 #[tokio::test]
+async fn publishes_session_creation_before_start_releases_its_reservation() {
+    with_chat(async |f| {
+        use super::transcript_publication::Browser;
+
+        timeout(WAIT, async {
+            let mut browser = Browser::connect(&f.controller).await;
+            browser
+                .send(json!({"type":"ws-ping","clientRequestId":"ready","sentAt":0}))
+                .await;
+            browser.next_matching(&["ws-pong"]).await;
+            let (entered, launching) = oneshot::channel();
+            let (release, held) = oneshot::channel();
+            f.provider.start.set(Some(entered));
+            f.provider.start_release.set(Some(held));
+            let watch = async {
+                let mut frames = Vec::new();
+                assert_eq!(launching.await.unwrap().chat, CHILD);
+                release.send(()).unwrap();
+                while frames.len() < 5 {
+                    let frame = browser
+                        .next_matching(&[
+                            "chat-messages",
+                            "chat-session-created",
+                            "chat-processing-updated",
+                        ])
+                        .await;
+                    if frame["chatId"] == CHILD {
+                        if frame["type"] == "chat-processing-updated" {
+                            assert_eq!(frame["phase"], "running");
+                        }
+                        frames.push(frame);
+                    }
+                }
+                assert_eq!(
+                    frames
+                        .iter()
+                        .map(|frame| frame["type"].as_str().unwrap())
+                        .collect::<Vec<_>>(),
+                    [
+                        "chat-processing-updated",
+                        "chat-messages",
+                        "chat-messages",
+                        "chat-session-created",
+                        "chat-processing-updated",
+                    ],
+                    "session creation must precede reservation release processing",
+                );
+                assert_eq!(frames[1]["firstOrdinal"], 1);
+                assert_eq!(frames[2]["firstOrdinal"], 2);
+            };
+            let ((status, _, body), ()) =
+                tokio::join!(f.http("POST", "start", f.start_input()), watch);
+            assert_eq!(status, 202, "{body}");
+        })
+        .await
+        .unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn keeps_a_successfully_started_chat_when_startup_preference_recording_fails() {
     with_chat(async |f| {
         let destination = f._root.path().join("workspace/project-settings.json");

@@ -41,12 +41,15 @@ struct Harness {
     enabled: Cell<bool>,
     events: RefCell<Vec<Value>>,
     failure: RefCell<Option<Failure>>,
+    defer: bool,
 }
 
 impl Harness {
     async fn record(&self, stage: &str, event: Value) -> ExecutorResult<()> {
         self.events.borrow_mut().push(event);
-        tokio::task::yield_now().await;
+        if self.defer {
+            tokio::task::yield_now().await;
+        }
         if let Some(failure) = self
             .failure
             .borrow_mut()
@@ -99,6 +102,7 @@ async fn run_script(script: SettingsScript) -> Value {
         enabled: Cell::new(script.enabled),
         events: RefCell::default(),
         failure: RefCell::new(script.fail),
+        defer: true,
     });
     let coordinator = TranscriptSearchSettingsCoordinator::new(state.clone(), state.clone());
     let mut results = Vec::new();
@@ -137,6 +141,25 @@ async fn run_script(script: SettingsScript) -> Value {
         });
     }
     json!({"enabled": state.enabled.get(), "events": &*state.events.borrow(), "results": results})
+}
+
+#[tokio::test]
+async fn a_ready_durability_check_does_not_disable_search_inline() {
+    let state = Rc::new(Harness {
+        enabled: Cell::new(true),
+        events: RefCell::default(),
+        failure: RefCell::default(),
+        defer: false,
+    });
+    let coordinator = TranscriptSearchSettingsCoordinator::new(state.clone(), state.clone());
+    let mut rebuild = std::pin::pin!(coordinator.rebuild());
+    assert!(futures::poll!(&mut rebuild).is_pending());
+    assert_eq!(*state.events.borrow(), [json!("confirm")]);
+    rebuild.await.unwrap();
+    assert_eq!(
+        *state.events.borrow(),
+        [json!("confirm"), json!("delete"), json!("start")]
+    );
 }
 
 #[test]

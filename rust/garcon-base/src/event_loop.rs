@@ -27,10 +27,12 @@ thread_local! {
 }
 
 /// Models one JavaScript microtask hop, such as awaiting a settled promise.
-/// Self-waking queues the continuation on the current LocalSet instead of
-/// deferring it behind a driver poll as `tokio::task::yield_now` does.
-/// A chain of hops is not atomic under backlog.
-/// Wakes from other threads and runtime-owned timers can also overtake a hop.
+/// Self-waking from a `spawn_local` task queues it on the LocalSet instead of
+/// deferring it behind a driver poll as `tokio::task::yield_now` does. A root
+/// `run_until` future or a task outside the LocalSet wakes on the outer runtime.
+/// Even one hop may be overtaken by I/O or timers when the LocalSet exhausts its
+/// 61-task tick and returns to the driver. Chains are not atomic, and other-thread
+/// wakes can also overtake a hop.
 pub async fn microtask_hop() {
     let mut hopped = false;
     poll_fn(|cx| {
@@ -49,6 +51,8 @@ pub async fn microtask_hop() {
 /// degrades to a local hop without polling the I/O driver, and a panic in the prefix unwinds into
 /// the caller instead of resolving the handle to an error.
 /// The prefix runs inside the caller's borrow scope; do not hold a RefCell borrow across this call.
+/// The first poll runs to a real suspension. Insert [`microtask_hop`] at the original's
+/// first await boundary if its Rust equivalent can complete synchronously.
 pub fn spawn_started<F>(future: F) -> JoinHandle<F::Output>
 where
     F: Future + 'static,

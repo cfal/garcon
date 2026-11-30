@@ -66,6 +66,7 @@ struct Fixture {
     root: tempfile::TempDir,
     writer: Rc<Writer>,
     service: Rc<AuthService>,
+    auth_routes: Rc<AuthRoutes>,
     routes: RouteMap<Route>,
     auth: HttpAuthentication,
 }
@@ -88,12 +89,14 @@ impl Fixture {
             Rc::new(FixturePasswords),
             clock,
         ));
-        let routes = create_auth_routes(&AuthRoutes::new(service.clone(), false, false).unwrap());
+        let auth_routes = AuthRoutes::new(service.clone(), false, false).unwrap();
+        let routes = create_auth_routes(&auth_routes);
         let auth = HttpAuthentication::new(service.clone(), String::new());
         Self {
             root,
             writer,
             service,
+            auth_routes,
             routes,
             auth,
         }
@@ -263,6 +266,42 @@ async fn a_user_probe_cannot_validate_a_captured_snapshot_after_successful_rotat
                 .await;
             assert_eq!(status, 401);
             assert_eq!(body["errorCode"], "AUTH_SESSION_INVALID");
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn logout_takes_the_guard_inline_but_awaits_before_starting_the_write() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new().await;
+            let registered = fixture.register().await;
+            let (persisted, written) = oneshot::channel();
+            let (settle, outcome) = oneshot::channel();
+            fixture.writer.0.replace(Some(WriteGate {
+                persisted,
+                settle: outcome,
+            }));
+            let logout =
+                || fixture.call(Method::POST, "logout", None, Some(&registered.token), b"");
+            let mut first = pin!(logout());
+            assert_pending(first.as_mut()).await;
+            assert!(
+                fixture.auth_routes.logout_active.get(),
+                "logout must take the guard before a later request can enter"
+            );
+            assert!(
+                fixture.writer.0.borrow().is_some(),
+                "logout must suspend at token verification before entering the writer"
+            );
+            let (status, body) = logout().await;
+            assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+            assert_eq!(body["errorCode"], "AUTH_BUSY");
+            written.await.unwrap();
+            settle.send(()).unwrap();
+            let (status, body) = first.await;
+            assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+            assert_eq!(body["errorCode"], "AUTH_STORAGE_UNAVAILABLE");
         })
         .await;
 }

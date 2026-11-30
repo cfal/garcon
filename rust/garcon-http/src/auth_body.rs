@@ -6,6 +6,7 @@ use std::time::Duration;
 
 use bytes::Bytes;
 use garcon_base::domain_error::DomainError;
+use garcon_base::event_loop::microtask_hop;
 use garcon_base::http_body::fetch_header_value;
 use garcon_contract::auth::AuthValidationError;
 use garcon_contract::error_codes::ErrorCode;
@@ -130,7 +131,14 @@ where
 {
     let mut bytes = Vec::new();
     let mut valid_utf8 = 0;
-    while let Some(frame) = body.frame().await {
+    let mut first = true;
+    loop {
+        let frame = body.frame().await;
+        if std::mem::take(&mut first) {
+            // A buffered frame must still suspend the reader before releasing its slot.
+            microtask_hop().await;
+        }
+        let Some(frame) = frame else { break };
         let frame = frame.map_err(|error| -> Box<dyn Error> {
             let error: Box<dyn Error + Send + Sync> = error.into();
             error
@@ -566,6 +574,25 @@ mod tests {
                 assert_eq!(readers.0.get(), 0);
             })
             .await;
+    }
+
+    #[tokio::test]
+    async fn a_buffered_first_frame_still_holds_its_reader_slot_across_the_await() {
+        let readers = AuthBodyReaders::default();
+        let signal = CancellationToken::new();
+        let buffered = || request(Full::new(Bytes::from_static(b"{}")));
+        let mut first = std::pin::pin!(readers.read(buffered(), &signal));
+        let mut second = std::pin::pin!(readers.read(buffered(), &signal));
+        assert!(futures::poll!(&mut first).is_pending());
+        assert!(futures::poll!(&mut second).is_pending());
+        let error = readers.read(buffered(), &signal).await.unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<DomainError>().unwrap().code,
+            ErrorCode::AUTH_BUSY
+        );
+        assert_eq!(first.await.unwrap(), json!({}));
+        assert_eq!(second.await.unwrap(), json!({}));
+        assert_eq!(readers.0.get(), 0);
     }
 
     #[tokio::test(start_paused = true)]
