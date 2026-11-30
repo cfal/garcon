@@ -10,6 +10,7 @@ import {
   messagesOfType,
   userContents,
 } from '../../support/chat-assertions.js';
+import { executionBackend } from '../../support/execution-backend.js';
 import {
   claudeText,
   claudeToolUse,
@@ -26,10 +27,12 @@ import {
 } from '../../support/live-claude.js';
 import { createLiveClaudeProtocolProbe } from '../../support/live-claude-protocol-probe.js';
 import { waitForPersistedNativeSession } from '../../support/persisted-chat.js';
+import { rejectionOf } from '../../support/promise-assertions.js';
 import {
   startScriptedClaudeTestEnvironment,
   type ScriptedClaudeTestEnvironment,
 } from '../../support/scripted-claude.js';
+import { droppedTranscriptSinkWarnings } from '../../support/transcript-sink-warnings.js';
 
 describe('scripted Claude interrupt lifecycle', () => {
   let environment: ScriptedClaudeTestEnvironment | undefined;
@@ -295,6 +298,82 @@ describe('scripted Claude interrupt lifecycle', () => {
         model.assertSettled();
       } finally {
         held.release();
+        await protocol.releaseHeldAssistant();
+      }
+    }, { serverEnvironment, prepareWorkspace: protocol.prepareWorkspace });
+  }, 120_000);
+
+  test('[TLV5-L07.03-CLAUDE-SCRIPTED-01] fences a held Claude reply at the applicable Reload boundary', async () => {
+    if (!environment) throw new Error('Scripted Claude environment was not initialized.');
+    const { model } = environment;
+    const modelCursor = model.markRequests();
+    const reply = 'Synthetic retained old-source response';
+    const next = 'Synthetic response from the resumed operation';
+    const serverEnvironment = { ...environment.serverEnvironment };
+    const protocol = createLiveClaudeProtocolProbe(serverEnvironment, { holdAssistantContent: reply });
+    model.scriptTurn([claudeText(reply)]);
+    await withIntegrationFixture('claude-scripted-reload-held-source', async (fixture) => {
+      const { client, dirs, executionDirs } = fixture;
+      const chatId = fixture.newChatId();
+      try {
+        await client.startChat(liveClaudeStartRequest({
+          chatId, command: 'Keep this synthetic response held at native stdout.',
+          projectPath: executionDirs.project, permissionMode: 'bypassPermissions',
+        }));
+        await protocol.waitForAssistantHeld();
+        await protocol.waitForInputStarted();
+        const binding = await waitForPersistedNativeSession({ directories: dirs, chatId, agentId: 'claude' });
+        const path = binding.nativeSession?.value.path;
+        if (typeof path !== 'string') throw new Error('Claude did not record its native transcript path.');
+        await waitForNativeReply(path, reply);
+        const original = await client.getMessages(chatId);
+        expect(assistantContents(original.messages)).toEqual([]);
+        const stop = await client.stopChat({ chatId, clientRequestId: crypto.randomUUID() });
+        expect(stop.outcome).toBe('interrupt-requested');
+        if (executionBackend() !== 'in-process') {
+          // The worker's history RPC also fences native execution that has not drained.
+          const stopped = await client.getMessages(chatId);
+          expect(await rejectionOf(client.reloadChat(chatId))).toMatchObject({ response: {
+            chatId,
+            code: 'HISTORY_LOAD_FAILED',
+            message: 'The turn is still running on the executor. Reload from native history after it finishes.',
+          } });
+          expect(await client.getMessages(chatId)).toEqual(stopped);
+          model.assertSettled();
+          return;
+        }
+        await client.reloadChat(chatId);
+        const replaced = await client.getMessages(chatId);
+        expect(replaced.transcriptViewId).not.toBe(original.transcriptViewId);
+        expect(assistantContents(replaced.messages)).toEqual([reply]);
+        const afterIndex = client.markEvents();
+        const logStart = fixture.executionLogs.length;
+        model.scriptTurn([claudeText(next)]);
+        const request = liveClaudeRunRequest({
+          chatId, command: 'Resume the same native Claude history.', permissionMode: 'bypassPermissions',
+        });
+        const resumed = await client.runChat(request);
+        const admitted = await client.getMessages(chatId);
+        expect(admitted.transcriptViewId).toBe(replaced.transcriptViewId);
+        expect(admitted.messages.at(-1)?.message).toMatchObject({
+          type: 'user-message', metadata: { clientMessageId: request.clientMessageId },
+        });
+        // The CLI drains the interrupted operation before the admitted successor reaches the model.
+        expect(model.requestsSince(modelCursor)).toHaveLength(1);
+        await protocol.releaseHeldAssistant();
+        await waitForVisibleResponse({ fixture, chatId, turnId: resumed.turnId, marker: next, afterIndex });
+        const final = await client.getMessages(chatId);
+        expect(final.transcriptViewId).toBe(replaced.transcriptViewId);
+        expect(final.messages.slice(0, replaced.messages.length)).toEqual(replaced.messages);
+        expect(assistantContents(final.messages)).toEqual([reply, next]);
+        const current = await waitForPersistedNativeSession({ directories: dirs, chatId, agentId: 'claude' });
+        expect(current.agentSessionId).toBe(binding.agentSessionId);
+        expect(current.nativeSession).toEqual(binding.nativeSession);
+        const warnings = droppedTranscriptSinkWarnings(fixture.executionLogs.slice(logStart), 'claude');
+        expect(warnings.filter(fields => fields.chatId === chatId && fields.eventType === 'rows')).toHaveLength(1);
+        expect(fixture.executionLogs.slice(logStart).join('\n')).not.toContain(reply);
+        model.assertSettled();
+      } finally {
         await protocol.releaseHeldAssistant();
       }
     }, { serverEnvironment, prepareWorkspace: protocol.prepareWorkspace });

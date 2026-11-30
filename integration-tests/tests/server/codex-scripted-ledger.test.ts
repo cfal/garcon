@@ -497,7 +497,7 @@ test('[TLV5-L07.07-CODEX-SCRIPTED-01] keeps the established Codex source when an
   }
 }, 120_000);
 
-test('[TLV5-PERM.01-CODEX-SCRIPTED-02] [TLV5-PERM.06-CODEX-SCRIPTED-01] fences distinct permission occurrences from real Codex clients', async () => {
+test('[TLV5-PERM.01-CODEX-SCRIPTED-02] [TLV5-PERM.04-CODEX-SCRIPTED-02] [TLV5-PERM.06-CODEX-SCRIPTED-01] fences distinct permission occurrences from real Codex clients', async () => {
   const environment = await startScriptedCodexTestEnvironment();
   const serverEnvironment = { ...environment.serverEnvironment };
   const protocol = createLiveCodexProtocolProbe(serverEnvironment);

@@ -1,5 +1,6 @@
 import { parseTerminalStreamServerMessage, terminalIdForMessage, type TerminalOutputChunk } from '../../../common/terminal.js';
 import type { TraceRecord } from './trace-sink.js';
+import { fixtureAliasReplacer } from './trace-literals.js';
 import { isObject } from './wildcard.js';
 
 interface Attachment {
@@ -8,10 +9,10 @@ interface Attachment {
   chunks: string[];
   sequenceBreaks: { expected: number; actual: number }[];
   lastSequence: number;
-  byteCount: number;
-  byteOffsets: Map<number, number>;
+  textLength: number;
+  textOffsets: Map<number, number>;
   outputs: number[];
-  statuses: { index: number; byteOffset: number }[];
+  statuses: { index: number; textOffset: number }[];
   keepFrames: boolean;
 }
 
@@ -20,8 +21,8 @@ function append(attachment: Attachment, { sequence, data }: TerminalOutputChunk)
   if (sequence !== expected) attachment.sequenceBreaks.push({ expected, actual: sequence });
   attachment.lastSequence = sequence;
   attachment.chunks.push(data);
-  attachment.byteCount += Buffer.byteLength(data);
-  attachment.byteOffsets.set(sequence, attachment.byteCount);
+  attachment.textLength += data.length;
+  attachment.textOffsets.set(sequence, attachment.textLength);
 }
 
 function withoutChunkSequence(record: TraceRecord, fields: { outputByteOffset: number } | { output: { data: string; sequenceBreaks: Attachment['sequenceBreaks'] } }): TraceRecord {
@@ -51,8 +52,8 @@ export function projectTerminalStreams(records: TraceRecord[]): TraceRecord[] {
       const first = frame.replay[0];
       const lastSequence = first ? first.sequence - 1 : frame.terminal.latestOutputSequence;
       const attachment: Attachment = {
-        index, id: frame.attachmentId, lastSequence, byteCount: 0, chunks: [], sequenceBreaks: [],
-        byteOffsets: new Map([[lastSequence, 0]]), outputs: [], statuses: [], keepFrames: false,
+        index, id: frame.attachmentId, lastSequence, textLength: 0, chunks: [], sequenceBreaks: [],
+        textOffsets: new Map([[lastSequence, 0]]), outputs: [], statuses: [], keepFrames: false,
       };
       for (const chunk of frame.replay) append(attachment, chunk);
       const expected = frame.terminal.latestOutputSequence;
@@ -73,8 +74,8 @@ export function projectTerminalStreams(records: TraceRecord[]): TraceRecord[] {
         append(attachment, frame);
         break;
       case 'terminal-status': {
-        const byteOffset = attachment.byteOffsets.get(frame.terminal.latestOutputSequence);
-        if (byteOffset !== undefined) attachment.statuses.push({ index, byteOffset });
+        const textOffset = attachment.textOffsets.get(frame.terminal.latestOutputSequence);
+        if (textOffset !== undefined) attachment.statuses.push({ index, textOffset });
         if (frame.terminal.attachmentStatus === 'detached') active.delete(key);
         break;
       }
@@ -94,10 +95,13 @@ export function projectTerminalStreams(records: TraceRecord[]): TraceRecord[] {
   for (const attachment of attachments) {
     if (attachment.keepFrames) continue;
     const { index, chunks, sequenceBreaks } = attachment;
-    projected.set(index, withoutChunkSequence(records[index]!, { output: { data: chunks.join(''), sequenceBreaks } }));
+    const attached = records[index]!;
+    const replace = fixtureAliasReplacer(attached.fixtureAliases);
+    const data = chunks.join('');
+    projected.set(index, withoutChunkSequence(attached, { output: { data: replace(data), sequenceBreaks } }));
     for (const index of attachment.outputs) projected.set(index, null);
-    for (const { index, byteOffset } of attachment.statuses) {
-      projected.set(index, withoutChunkSequence(records[index]!, { outputByteOffset: byteOffset }));
+    for (const { index, textOffset } of attachment.statuses) {
+      projected.set(index, withoutChunkSequence(records[index]!, { outputByteOffset: Buffer.byteLength(replace(data.slice(0, textOffset))) }));
     }
   }
   return records.flatMap((record, index) => projected.has(index) ? projected.get(index) ?? [] : record);

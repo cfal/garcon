@@ -13,6 +13,7 @@ use futures::future::{FutureExt, LocalBoxFuture, Shared};
 #[cfg(unix)]
 use garcon_agents_common::lifecycle::process_control::signal_process;
 use garcon_agents_common::lifecycle::process_control::terminate_gracefully;
+use garcon_agents_common::spawn_failure::spawn_failure_in;
 use garcon_interface::{host::AgentLogger, resources::ExecutorResult};
 use garcon_js::{
     json::{self, Opaque, is_truthy},
@@ -128,15 +129,21 @@ pub(crate) fn spawn_claude_subprocess_with_stdin(
     if let Some(spawn) = SUBPROCESS_SPAWN.with(|slot| slot.borrow().clone()) {
         return spawn(&options);
     }
-    let mut child = Command::new(options.executable)
+    let path = options.environment.iter().find_map(|(key, value)| {
+        let key = key.as_encoded_bytes();
+        (key == b"PATH" || cfg!(windows) && key.eq_ignore_ascii_case(b"PATH"))
+            .then_some(value.as_os_str())
+    });
+    let mut child = Command::new(&options.executable)
         .args(options.arguments)
         .current_dir(options.cwd)
         .env_clear()
-        .envs(options.environment)
+        .envs(&options.environment)
         .stdin(stdin)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .spawn()?;
+        .spawn()
+        .map_err(|error| spawn_failure_in(&options.executable, path, error))?;
     let pid = child.id();
     let stdin = child
         .stdin

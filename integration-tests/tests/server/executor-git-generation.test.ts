@@ -4,8 +4,9 @@ import { join } from 'node:path';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { initializeFixtureRepository, runFixtureGit } from '../../support/git-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
+import { backendsForTrace } from '../../support/execution-backend.js';
 
-for (const executionBackend of ['remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const executionBackend of backendsForTrace(['remote-controller-dials', 'remote-executor-dials'])) {
   test(`commit generation keeps repository and model executors independent (${executionBackend})`, async () => {
     await withIntegrationFixture(`git-generation-${executionBackend}`, async fixture => {
       const { client, directAgents, dirs, executionDirs } = fixture;

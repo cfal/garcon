@@ -76,6 +76,29 @@ fn cts_coverage_lists_every_requirement_exactly_once() {
         )),
         "stale CTS tally"
     );
+    let (_, blockers) = map
+        .split_once("| Remaining blocker | Partial requirements (TLV5) |\n| --- | --- |\n")
+        .expect("partial requirement blockers");
+    let mut partial: BTreeSet<_> = mapped
+        .iter()
+        .filter_map(|(&id, &(state, _))| (state == "partial").then_some(id))
+        .collect();
+    for line in blockers.lines().take_while(|line| line.starts_with("| ")) {
+        let (_, ids) = line
+            .strip_prefix("| ")
+            .unwrap()
+            .strip_suffix(" |")
+            .unwrap()
+            .split_once(" | ")
+            .unwrap();
+        for id in ids.split(", ").filter(|id| !id.is_empty()) {
+            assert!(partial.remove(id), "extra or duplicate blocker TLV5-{id}");
+        }
+    }
+    assert!(
+        partial.is_empty(),
+        "partial rows without blockers: {partial:?}"
+    );
 }
 
 fn provider_evidence_rows(map: &str) -> impl Iterator<Item = [&str; 5]> {
@@ -179,15 +202,22 @@ fn cts_provider_evidence<'a>(
                                 })
                     })
             } else {
-                source.lines().any(|line| {
-                    let line = line.trim_start();
-                    ["test(", "it(", "test.each(", "it.each("]
+                let has_title = |line: &str| {
+                    ['\'', '"', '`']
                         .iter()
-                        .any(|start| line.starts_with(start))
-                        && ['\'', '"', '`']
+                        .any(|quote| line.contains(&format!("{quote}{name}{quote}")))
+                };
+                source
+                    .lines()
+                    .zip(source.lines().skip(1).chain(std::iter::once("")))
+                    .any(|(declaration, next)| {
+                        let declaration = declaration.trim();
+                        ["test(", "it(", "test.each(", "it.each("]
                             .iter()
-                            .any(|quote| line.contains(&format!("{quote}{name}{quote}")))
-                })
+                            .any(|start| declaration.starts_with(start))
+                            && (has_title(declaration)
+                                || declaration.ends_with('(') && has_title(next))
+                    })
             };
             assert!(exists, "missing provider test {name} in {path}");
         }
