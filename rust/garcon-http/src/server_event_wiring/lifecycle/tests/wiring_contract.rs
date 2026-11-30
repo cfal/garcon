@@ -363,7 +363,7 @@ async fn committed_launch_rejection_projects_error_after_direct_reservation_rele
             let fixture = Fixture::build(
                 workspace.path(),
                 |_, _| FixturePorts {
-                    reject_launch: true,
+                    reject_launch: Some(Rc::new(Notify::new())),
                     ..Default::default()
                 },
                 |coordinator, _| Rc::new(CoordinatorReservations(coordinator.clone())),
@@ -391,9 +391,9 @@ async fn committed_launch_rejection_projects_error_after_direct_reservation_rele
             );
             fixture.events.borrow_mut().clear();
 
-            let failure = fixture
-                .coordinator
-                .run_reserved_turn(
+            let failure = timeout(
+                WAIT,
+                fixture.coordinator.run_reserved_turn(
                     reservation,
                     "Synthetic rejected input".into(),
                     RunAgentTurnOptions {
@@ -401,9 +401,11 @@ async fn committed_launch_rejection_projects_error_after_direct_reservation_rele
                         client_request_id: Some(REQUEST.into()),
                         ..Default::default()
                     },
-                )
-                .await
-                .unwrap_err();
+                ),
+            )
+            .await
+            .unwrap()
+            .unwrap_err();
             assert_eq!(
                 failure.to_string(),
                 "Synthetic detached run is still active"
