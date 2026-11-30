@@ -1071,8 +1071,10 @@ mod tests {
                 .await
                 .unwrap();
                 let (worker_session, controller_session) = (left.unwrap(), right.unwrap());
+                let (arrived, mut arrived_at_controller) = tokio::sync::mpsc::unbounded_channel();
                 let echo_session = Rc::downgrade(&controller_session);
                 let echo = controller_session.on_message(Rc::new(move |message| {
+                    arrived.send(()).unwrap();
                     echo_session.upgrade().unwrap().send(message.to_owned())
                 }));
                 let (deliver, mut receive) = tokio::sync::mpsc::unbounded_channel();
@@ -1084,18 +1086,23 @@ mod tests {
                 worker_session.send(payload.clone()).unwrap();
                 let broadcast = Bytes::from_static(br#"{"type":"broadcast"}"#);
                 assert_ne!(fixture.sockets.publish(CHAT_TOPIC, &broadcast), 0);
-                assert_eq!(
-                    tokio::time::timeout(HANG_GUARD, server_frame(&mut browser))
-                        .await
-                        .unwrap(),
-                    (0x81, broadcast.to_vec())
-                );
-                assert_eq!(
-                    tokio::time::timeout(HANG_GUARD, receive.recv())
-                        .await
-                        .unwrap(),
-                    Some(payload)
-                );
+                // The broadcast is on the wire before this task yields again, so
+                // neither end of the Noise message may finish first. Both are polled
+                // ahead of it, so a lost race fails instead of winning a coin flip.
+                let returned = tokio::time::timeout(HANG_GUARD, receive.recv());
+                tokio::pin!(returned);
+                let frame = tokio::select! {
+                    biased;
+                    _ = arrived_at_controller.recv() => {
+                        panic!("the browser broadcast waited for the Noise message")
+                    }
+                    _ = &mut returned => panic!("the browser broadcast waited for the Noise echo"),
+                    frame = tokio::time::timeout(HANG_GUARD, server_frame(&mut browser)) => {
+                        frame.unwrap()
+                    }
+                };
+                assert_eq!(frame, (0x81, broadcast.to_vec()));
+                assert_eq!(returned.await.unwrap(), Some(payload));
                 drop((echo, result, browser));
                 worker.dispose().await;
                 controller.dispose().await;
