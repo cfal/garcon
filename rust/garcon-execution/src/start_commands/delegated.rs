@@ -41,6 +41,9 @@ use garcon_ledger::{
 use tokio::sync::oneshot;
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
+#[cfg(test)]
+mod action_tests;
+
 pub struct DelegatedStartCommands {
     commands: Rc<StartCommands>,
     progress_tasks: TaskTracker,

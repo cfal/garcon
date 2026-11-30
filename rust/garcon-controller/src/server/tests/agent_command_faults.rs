@@ -11,6 +11,7 @@ mod http_steer;
 mod project_path_publication;
 mod provider;
 mod scheduled_start;
+mod tickets;
 mod transcript_publication;
 
 use std::{
