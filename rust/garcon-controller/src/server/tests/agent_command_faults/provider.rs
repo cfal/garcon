@@ -393,6 +393,7 @@ pub(in crate::server::tests) struct Provider {
     pub(super) configuration_applies: RefCell<Vec<AgentSessionConfigurationUpdate>>,
     pub(super) before_start: Cell<Option<StartObserver>>,
     pub(super) resume_barrier: Cell<Option<Barrier>>,
+    pub(super) held_terminal: Cell<Option<oneshot::Sender<HeldRun>>>,
     pub(super) resume_admission_barrier: Cell<Option<Barrier>>,
     pub(super) native_at: Cell<Option<&'static str>>,
     pub(super) native_probe_result: Cell<Option<ExecutorResult<AgentNativeActivityResult>>>,
@@ -409,6 +410,37 @@ pub(super) struct Launch {
     pub(super) chat: String,
     pub(super) run: String,
     pub(super) signal: CancellationToken,
+}
+
+pub(super) struct HeldRun {
+    context: AgentExecutionContextV5,
+    listeners: Rc<ListenerSet<Listener>>,
+}
+
+impl HeldRun {
+    pub(super) fn steerable(&self) -> ExecutorResult<()> {
+        publish(
+            &self.listeners,
+            &self.context,
+            AgentProducerNotificationEvent::Control(AgentProducerControlEvent::Steerable {
+                run_id: self.context.run_id.clone(),
+            }),
+        )
+    }
+
+    pub(super) fn finish(self) -> ExecutorResult<()> {
+        publish(
+            &self.listeners,
+            &self.context,
+            AgentProducerNotificationEvent::Provider(AgentProducerEvent::RunEnded {
+                run_id: self.context.run_id.clone(),
+                outcome: AgentRunOutcome::Finished {
+                    final_response: None,
+                },
+                working_directory: None,
+            }),
+        )
+    }
 }
 
 pub(super) fn settings() -> AgentSettingsEnvelope {
@@ -571,29 +603,21 @@ impl AgentExecutionV5 for Provider {
             )?;
         }
         let result = handle(&context);
-        let listeners = self.listeners.clone();
-        let finish = move || {
-            publish(
-                &listeners,
-                &context,
-                AgentProducerNotificationEvent::Provider(AgentProducerEvent::RunEnded {
-                    run_id: context.run_id.clone(),
-                    outcome: AgentRunOutcome::Finished {
-                        final_response: None,
-                    },
-                    working_directory: None,
-                }),
-            )
+        let run = HeldRun {
+            context,
+            listeners: self.listeners.clone(),
         };
-        if let Some((entered, release)) = self.resume_barrier.take() {
+        if let Some(held) = self.held_terminal.take() {
+            held.send(run).ok().unwrap();
+        } else if let Some((entered, release)) = self.resume_barrier.take() {
             entered.send(()).unwrap();
             tokio::task::spawn_local(async move {
                 if release.await.is_ok() {
-                    finish().unwrap();
+                    run.finish().unwrap();
                 }
             });
         } else {
-            finish()?;
+            run.finish()?;
         }
         Ok(result)
     }

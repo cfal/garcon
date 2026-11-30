@@ -1545,11 +1545,28 @@ async fn trace(scenario: &str) -> Value {
     }
     if scenario == "seed-steerable" {
         let reported = Rc::new(RefCell::new(Vec::new()));
+        let queued_steer = Rc::new(Cell::new(Some("Synthetic queued steer")));
+        let release = Rc::new(tokio::sync::Notify::new());
+        let settled = Rc::new(tokio::sync::Notify::new());
         let _off = registry.events().on_run_steerable(Rc::new({
             let reported = reported.clone();
+            let ledger = ledger.clone();
+            let queued_steer = queued_steer.clone();
+            let release = release.clone();
+            let settled = settled.clone();
             move |chat| {
-                reported.borrow_mut().push(chat.to_owned());
-                ListenerWork::Synchronous(Ok(()))
+                let run = ledger
+                    .active_run_id(chat)
+                    .expect("the steer retry must enter while its run is active");
+                let steer = queued_steer.take().expect("one queued steer");
+                reported.borrow_mut().push((chat.to_owned(), run, steer));
+                let release = release.clone();
+                let settled = settled.clone();
+                ListenerWork::Pending(Box::pin(async move {
+                    release.notified().await;
+                    settled.notify_one();
+                    Ok(())
+                }))
             }
         }));
         let announce = |run: &str| {
@@ -1558,12 +1575,25 @@ async fn trace(scenario: &str) -> Value {
             ))
         };
         announce("run-elsewhere");
+        assert!(reported.borrow().is_empty());
         announce("synthetic-turn");
+        assert_eq!(
+            *reported.borrow(),
+            [(
+                CHAT.to_owned(),
+                "synthetic-turn".into(),
+                "Synthetic queued steer"
+            )],
+            "the steer retry must start before the provider can finish this run",
+        );
         finish_test_turn(&peer, "synthetic-turn");
         announce("synthetic-turn");
+        release.notify_one();
         ledger.capture_after_commit_dispatch(CHAT, || ()).await;
-        tokio::task::yield_now().await;
-        assert_eq!(*reported.borrow(), [CHAT]);
+        tokio::time::timeout(std::time::Duration::from_secs(5), settled.notified())
+            .await
+            .unwrap();
+        assert_eq!(reported.borrow().len(), 1);
     }
     if scenario == "routing-normal" {
         let peers = other_peers.as_ref().unwrap();
