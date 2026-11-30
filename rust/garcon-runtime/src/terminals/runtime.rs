@@ -209,26 +209,33 @@ impl TerminalService {
             owner: Rc::downgrade(&self.0),
             active: Cell::new(true),
         });
-        let timer = wrapped.authority.expires_at_ms.map(|deadline| {
-            let peer = Rc::downgrade(&wrapped);
-            tokio::task::spawn_local(async move {
-                loop {
-                    let delay = {
-                        let Some(peer) = peer.upgrade() else { return };
-                        let Some(owner) = peer.owner.upgrade() else {
-                            return;
+        // The original checks expiry inline, so an authority that runs out here is detached
+        // before the manager attaches it, not on a later poll.
+        let deadline = wrapped.authority.expires_at_ms;
+        let remaining =
+            deadline.map(|deadline| i128::from(deadline) - i128::from(self.0.clock.now_ms()));
+        let timer = deadline
+            .filter(|_| remaining.is_some_and(|remaining| remaining > 0))
+            .map(|deadline| {
+                let peer = Rc::downgrade(&wrapped);
+                tokio::task::spawn_local(async move {
+                    loop {
+                        let delay = {
+                            let Some(peer) = peer.upgrade() else { return };
+                            let Some(owner) = peer.owner.upgrade() else {
+                                return;
+                            };
+                            let remaining = i128::from(deadline) - i128::from(owner.clock.now_ms());
+                            if remaining <= 0 {
+                                owner.detach(&peer.authority, key);
+                                return;
+                            }
+                            Duration::from_millis(remaining.min(2_147_000_000) as u64)
                         };
-                        let remaining = i128::from(deadline) - i128::from(owner.clock.now_ms());
-                        if remaining <= 0 {
-                            owner.detach(&peer.authority, key);
-                            return;
-                        }
-                        Duration::from_millis(remaining.min(2_147_000_000) as u64)
-                    };
-                    tokio::time::sleep(delay).await;
-                }
-            })
-        });
+                        tokio::time::sleep(delay).await;
+                    }
+                })
+            });
         subscriptions.insert(
             key,
             Subscription {
@@ -236,6 +243,10 @@ impl TerminalService {
                 timer,
             },
         );
+        drop(subscriptions);
+        if remaining.is_some_and(|remaining| remaining <= 0) {
+            self.0.detach(&wrapped.authority, key);
+        }
         wrapped
     }
 

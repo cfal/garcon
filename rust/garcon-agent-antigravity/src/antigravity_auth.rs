@@ -13,6 +13,7 @@ use garcon_agents_common::{
     auth::cli_login_controller::CliLoginCommand,
     shared::shared_probe::{InFlightProbes, SharedProbe, shared_probe, wait_unless_aborted},
 };
+use garcon_base::event_loop::microtask_hop;
 use garcon_contract::agent_execution::{AgentAuthSource, AgentAuthStatus};
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode as Code},
@@ -82,6 +83,7 @@ impl AntigravityProbes {
             let listings = self.listings.clone();
             Box::pin(async move {
                 let result = run_antigravity_models(&config, MODELS_TIMEOUT).await;
+                microtask_hop().await;
                 let mut listings = listings.borrow_mut();
                 if let Ok(listing) = &result
                     && listing.exit_code == Some(0)
@@ -160,6 +162,7 @@ async fn authenticate_once(config: &AntigravityConfig) -> ExecutorResult<bool> {
             .collect(),
     };
     let result = client.connect(&spec).await;
+    microtask_hop().await;
     client.close();
     result
         .map(|result| result.authenticated_method_id.is_some())
