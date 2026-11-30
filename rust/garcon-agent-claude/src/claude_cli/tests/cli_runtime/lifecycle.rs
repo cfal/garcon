@@ -1,5 +1,7 @@
 // The provider run boundaries and permission titles of `cli-runtime.test.js`.
 
+use futures::FutureExt;
+use garcon_agents_common::execution::runtime_events::runtime_operation;
 use garcon_contract::chat_command_contracts::PermissionDecisionPayload;
 use garcon_contract::chat_modes::PermissionMode;
 
@@ -30,6 +32,176 @@ async fn deny(events: &Events, index: usize) {
         })
         .await
         .unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn tlv5_l07_10_test_07_claude_retirement_releases_routes_and_deadlines_without_touching_a_peer()
+ {
+    const PEER: &str = "peer-session";
+    const PEER_CHAT: &str = "peer-chat";
+    const NATIVE_PERMISSION: &str = "reused-cli-request";
+    let spawner = Spawner::shared();
+    let peer = FakeClaude::new();
+    spawner.then(peer.clone());
+    let runtime = runtime(Rc::new(Recorder::default()));
+
+    run(spawner.clone(), async {
+        let peer_events = Events::default();
+        let mut request = start_request(PEER, peer_events.operation("peer-run"));
+        request.execution.chat_id = PEER_CHAT.into();
+        let peer_run = start(&runtime, request);
+        let peer_input = enqueue_input_started(&peer).await;
+        peer.push(permission_request(NATIVE_PERMISSION, json!({})));
+        until(|| peer_events.permissions().len() == 1).await;
+        let peer_id = peer_events
+            .decision(0)
+            .permission_occurrence_id()
+            .to_owned();
+        assert_eq!(peer_events.types(), ["steerable", "permission"]);
+        let peer_writes = peer.writes().len();
+
+        for cycle in 0..32 {
+            let fake = FakeClaude::new();
+            spawner.then(fake.clone());
+            let events = Events::default();
+            let run_id = format!("retiring-{cycle}");
+            let publish = events.operation(&run_id).publish;
+            let callback = Rc::downgrade(&publish);
+            let retired_run = start(
+                &runtime,
+                start_request(SESSION, runtime_operation(run_id, publish)),
+            );
+            enqueue_input_started(&fake).await;
+            fake.push(permission_request(NATIVE_PERMISSION, json!({})));
+            until(|| events.permissions().len() == 1).await;
+            let decision = events.decision(0);
+            let occurrence = decision.permission_occurrence_id().to_owned();
+            assert_ne!(occurrence, peer_id);
+
+            let session = runtime.session(SESSION).unwrap();
+            let turn = session.active_turn.borrow().clone().unwrap();
+            let process = Rc::downgrade(&session.process.borrow().as_ref().unwrap().identity);
+            let control = runtime.control.request(
+                SESSION,
+                json!({"subtype":"synthetic_pending"}).into(),
+                Default::default(),
+            );
+            let interrupt = abort(&runtime, SESSION);
+            until(|| {
+                fake.writes()
+                    .iter()
+                    .any(|frame| frame["request"]["subtype"] == "interrupt")
+            })
+            .await;
+            let pending = fake
+                .writes()
+                .into_iter()
+                .find(|frame| frame["request"]["subtype"] == "synthetic_pending")
+                .unwrap();
+            assert!(!interrupt.is_finished());
+
+            runtime
+                .release_session(CHAT_ID, Some(SESSION))
+                .await
+                .unwrap();
+            assert_eq!(retired_run.await.unwrap().unwrap(), SESSION);
+            assert!(!interrupt.await.unwrap().unwrap());
+            assert_eq!(
+                control.await.unwrap_err().to_string(),
+                "Claude CLI process was retired"
+            );
+            assert!(
+                turn.abort_timer.take().is_none(),
+                "cycle {cycle} retained an abort deadline"
+            );
+            assert!(!runtime.control.handle_response(
+                SESSION,
+                &json!({"response": {
+                    "request_id": pending["request_id"], "subtype": "success", "response": {},
+                }})
+            ));
+            assert_eq!(
+                decision
+                    .respond(PermissionDecisionPayload {
+                        allow: true,
+                        always_allow: None,
+                        response: None,
+                    })
+                    .await
+                    .unwrap_err()
+                    .to_string(),
+                "Claude permission occurrence is no longer pending"
+            );
+            let permissions = events.permissions();
+            assert_eq!(permissions.len(), 2);
+            assert_matches(
+                &permissions[1..],
+                &[json!({"kind":"cancelled","permissionOccurrenceId":occurrence})],
+            );
+            assert_eq!(fake.end_count(), 1);
+
+            let retired_session = Rc::downgrade(&session);
+            drop((session, turn, events, decision));
+            until(|| {
+                retired_session.upgrade().is_none()
+                    && process.upgrade().is_none()
+                    && callback.upgrade().is_none()
+            })
+            .await;
+            until(|| {
+                runtime
+                    .retirements
+                    .wait(SESSION, PEER_CHAT)
+                    .now_or_never()
+                    .is_some_and(|result| result.is_ok())
+            })
+            .await;
+            assert_eq!(
+                runtime
+                    .sessions
+                    .borrow()
+                    .keys()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>(),
+                [PEER]
+            );
+            assert_eq!(
+                runtime
+                    .pending_permissions
+                    .borrow()
+                    .iter()
+                    .map(|pending| pending.permission_occurrence_id.as_str())
+                    .collect::<Vec<_>>(),
+                [peer_id.as_str()]
+            );
+            assert_eq!(peer_events.types(), ["steerable", "permission"]);
+            assert_eq!(peer.writes().len(), peer_writes);
+        }
+
+        deny(&peer_events, 0).await;
+        assert_eq!(
+            peer.writes().last().unwrap()["response"]["request_id"],
+            NATIVE_PERMISSION
+        );
+        enqueue_assistant_and_result(
+            &peer,
+            peer_input["uuid"].as_str().unwrap(),
+            "Peer completed.",
+        );
+        enqueue_provider_state(&peer, "idle");
+        assert_eq!(peer_run.await.unwrap().unwrap(), PEER);
+        assert_eq!(
+            peer_events.terminal(),
+            [(
+                "peer-run".into(),
+                Outcome::Finished(Some("Peer completed.".into()))
+            )]
+        );
+        runtime.shutdown().await;
+        assert!(runtime.sessions.borrow().is_empty());
+        assert!(runtime.pending_permissions.borrow().is_empty());
+    })
+    .await;
 }
 
 #[tokio::test(start_paused = true)]
