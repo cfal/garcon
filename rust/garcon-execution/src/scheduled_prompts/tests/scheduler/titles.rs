@@ -68,7 +68,10 @@ async fn creates_a_server_timed_one_off_prompt_for_the_current_chat_with_skip_be
     assert_eq!(prompt.prompt, "Check the build");
     assert_eq!(prompt.created_at, now);
     assert_eq!(created.snapshot.revision, 1);
-    assert_eq!(created.snapshot.prompts.as_slice(), [prompt.clone()]);
+    assert_eq!(
+        created.snapshot.prompts.as_slice(),
+        std::slice::from_ref(prompt)
+    );
     assert!(!f.cron.at(occurrence).stopped.get());
     assert_eq!(f.cron.jobs.borrow().len(), 1);
     assert_eq!(
@@ -186,7 +189,10 @@ async fn persists_an_hourly_recurring_definition_and_registers_its_first_run() {
     };
     assert_eq!(schedule.interval_minutes, 360);
     assert_eq!(schedule.next_run_at, first);
-    assert_eq!(created.snapshot.prompts.as_slice(), [prompt.clone()]);
+    assert_eq!(
+        created.snapshot.prompts.as_slice(),
+        std::slice::from_ref(prompt)
+    );
     assert!(!f.cron.at(first).stopped.get());
     f.store.init().await.unwrap();
     assert_eq!(f.store.get(&prompt.id).as_ref(), Some(prompt));
