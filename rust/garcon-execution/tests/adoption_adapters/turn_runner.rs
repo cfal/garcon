@@ -1,3 +1,5 @@
+use std::cell::Cell;
+
 use futures::future::LocalBoxFuture;
 use garcon_base::{
     domain_error::{DomainError, as_domain_error},
@@ -8,6 +10,8 @@ use garcon_chats::carryover::{
     outcome::{CarryOverNotice, CarryOverOutcome},
 };
 use garcon_contract::{
+    agent_execution::AgentEndpointSelection,
+    api_providers::ApiProtocol,
     chat_modes::{PermissionMode, ThinkingMode},
     chat_types::UserMessage,
     error_codes::ErrorCode,
@@ -18,6 +22,7 @@ use garcon_contract::{
     transcript_seed::CarriedContext,
 };
 use garcon_execution::{
+    command_ledger::{CommandLedger, CommandLedgerOptions},
     file_mentions_port::ResolveFileMentions,
     runtime_router::{
         LaunchContext, RegisteredTurnRunner, RegisteredTurnRunnerOptions, RuntimeTranscriptLedger,
@@ -36,12 +41,13 @@ use garcon_interface::{
         AgentProducerNotificationEvent, AgentRunFailureDetail, AgentRunOutcome,
     },
     resources::create_agent_resource_ref,
-    services::{AgentCompaction, AgentLiteralExecution},
+    services::{AgentCompaction, AgentEndpoints, AgentLiteralExecution},
 };
 use garcon_js::OptionalNullable;
 use garcon_ledger::{
     contracts::{
-        LedgerRowData, LedgerUserInputDetail, TranscriptView, TranscriptViewId, transcript_view_id,
+        LedgerRowData, LedgerUserInputDetail, RunOrigin, RunOutcome, TranscriptView,
+        TranscriptViewId, transcript_view_id,
     },
     service::{AppendInput, TranscriptLedgerService, TranscriptNoticeInput},
     sqlite_operations::LedgerResult,
@@ -63,6 +69,7 @@ struct Peer {
     listener: RefCell<Option<Rc<NotificationListener>>>,
     launch_entered: tokio::sync::Notify,
     release_launch: tokio::sync::Notify,
+    revoke_on_bind: Option<Rc<ApiProviderAssignmentStore>>,
 }
 
 type NotificationListener = dyn Fn(AgentProducerNotification) -> ExecutorResult<()>;
@@ -106,7 +113,10 @@ impl Peer {
             | "launch-reconciled"
             | "launch-lost-adopted"
             | "launch-lost-stopped"
-            | "resume-unknown-ended" => Err(AgentCallError::new(
+            | "resume-unknown-ended"
+            | "start-unknown-loss-direct"
+            | "resume-unknown-loss"
+            | "compact-unknown-loss" => Err(AgentCallError::new(
                 AgentDeliveryOutcome::Unknown,
                 "synthetic lost reply",
             )
@@ -147,6 +157,8 @@ impl AgentExecutionV5 for Peer {
         request: AgentResumeRequestV5,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<AgentExecutionHandle> {
+        let hold =
+            self.scenario == "resume-late-after-loss" && request.context.run_id == "synthetic-turn";
         let result = self.launch(
             "resume",
             request.context,
@@ -154,6 +166,10 @@ impl AgentExecutionV5 for Peer {
             Some(&request.agent_session_id),
             options,
         );
+        if hold {
+            self.launch_entered.notify_one();
+            self.release_launch.notified().await;
+        }
         if self.scenario == "resume-unknown-ended" {
             self.emit(AgentProducerNotificationEvent::Provider(
                 AgentProducerEvent::RunEnded {
@@ -209,6 +225,21 @@ impl AgentCompaction for Peer {
 }
 
 #[async_trait(?Send)]
+impl AgentEndpoints for Peer {
+    async fn validate(
+        &self,
+        selection: AgentEndpointSelection,
+        _: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<()> {
+        assert_eq!(selection.endpoint_id, "acme_openai");
+        self.effects
+            .borrow_mut()
+            .push(json!(["validate", selection.api_provider_id]));
+        Ok(())
+    }
+}
+
+#[async_trait(?Send)]
 impl AgentProducers for Peer {
     fn scope(&self) -> ExecutorResult<AgentResourceScope> {
         Ok(self.scope())
@@ -235,6 +266,9 @@ impl AgentProducers for Peer {
             );
         }
         self.binding.replace(Some(request.binding));
+        if let Some(assignments) = &self.revoke_on_bind {
+            assignments.remove_provider("acme".into()).await?;
+        }
         Ok(())
     }
     async fn close(
@@ -283,6 +317,7 @@ struct Setup {
 struct FixtureAdmission {
     token: CancellationToken,
     reason: Option<&'static str>,
+    started: Cell<usize>,
 }
 
 #[async_trait(?Send)]
@@ -294,6 +329,7 @@ impl AgentExecutionAdmission for FixtureAdmission {
         self.reason.map(str::to_owned)
     }
     async fn mark_started(&self) -> ExecutorResult<()> {
+        self.started.set(self.started.get() + 1);
         Ok(())
     }
 }
@@ -477,6 +513,7 @@ async fn trace(scenario: &str) -> Value {
     entry.entry.agent_ownership_epoch = "epoch-a".into();
     entry.entry.executor_id = OptionalNullable::some(REMOTE.into());
     let compact = scenario.starts_with("compact");
+    let revoke_on_bind = scenario.contains("-revoke-on-bind");
     let omitted_resume_options = scenario == "resume-options-omitted";
     if scenario.starts_with("resume")
         || matches!(scenario, "seed-private-resume" | "handoff-pending")
@@ -491,6 +528,30 @@ async fn trace(scenario: &str) -> Value {
         entry.entry.permission_mode = PermissionMode::AcceptEdits;
         entry.entry.thinking_mode = ThinkingMode::Medium;
     }
+    if revoke_on_bind {
+        entry.entry.model = "acme-code".into();
+        entry.entry.api_provider_id = Some("acme".into());
+        entry.entry.model_endpoint_id = Some("acme_openai".into());
+        entry.entry.model_protocol = Some(ApiProtocol::OpenAiCompatible);
+        std::fs::write(
+            root.path().join("api-providers.json"),
+            include_bytes!(
+                "../../../garcon-stores/tests/fixtures/api-provider-endpoint-resolver.json"
+            ),
+        )
+        .unwrap();
+        std::fs::write(
+            root.path().join("api-provider-assignments.json"),
+            json!({"version": 1, "revision": 0, "assignments": {(REMOTE): ["acme"]}}).to_string(),
+        )
+        .unwrap();
+    } else {
+        ApiProviderAssignmentStore::initialize_fresh_workspace(root.path())
+            .await
+            .unwrap();
+    }
+    let path = root.path().to_str().unwrap();
+    let assignments = ApiProviderAssignmentStore::open(path).await.unwrap();
     chats.add_chat(entry).unwrap();
     let ledger_root = root.path().join("ledger");
     let store = Rc::new(
@@ -565,6 +626,7 @@ async fn trace(scenario: &str) -> Value {
         listener: RefCell::default(),
         launch_entered: tokio::sync::Notify::new(),
         release_launch: tokio::sync::Notify::new(),
+        revoke_on_bind: revoke_on_bind.then(|| assignments.clone()),
     });
     let admission_signal = CancellationToken::new();
     let setup = Rc::new(Setup {
@@ -581,6 +643,11 @@ async fn trace(scenario: &str) -> Value {
         integration.execution = peer.clone();
         if compact && scenario != "compact-unsupported" {
             integration.compaction = Some(peer.clone());
+        }
+        if revoke_on_bind {
+            integration.endpoints = Some(peer.clone());
+            integration.descriptor.supported_endpoint_protocols =
+                vec![ApiProtocol::OpenAiCompatible];
         }
         integration.descriptor.supported_permission_modes = vec![PermissionMode::Default];
         integration.descriptor.supported_thinking_modes = vec![ThinkingMode::Low];
@@ -619,15 +686,22 @@ async fn trace(scenario: &str) -> Value {
         }),
         logger: logger.clone(),
     }));
-    ApiProviderAssignmentStore::initialize_fresh_workspace(root.path())
-        .await
-        .unwrap();
-    let path = root.path().to_str().unwrap();
+    let _commits = (scenario == "resume-late-after-loss" || scenario.ends_with("-binding-unknown"))
+        .then(|| {
+            let commands = Rc::new(
+                CommandLedger::new(
+                    CommandLedgerOptions::default(),
+                    Rc::new(garcon_js::SystemClock),
+                )
+                .unwrap(),
+            );
+            registry.bind_transcript_commits(&ledger, commands)
+        });
     let access = ApiProviderAccess::new(
         ApiProviderStore::open(path, Rc::new(garcon_js::SystemClock))
             .await
             .unwrap(),
-        ApiProviderAssignmentStore::open(path).await.unwrap(),
+        assignments.clone(),
         Rc::new(|id| id == REMOTE),
     );
     let runner = RegisteredTurnRunner::new(RegisteredTurnRunnerOptions {
@@ -640,7 +714,13 @@ async fn trace(scenario: &str) -> Value {
         adoption: setup.clone(),
         endpoints: Rc::new(ApiProviderEndpointResolver::new(
             access,
-            Rc::new(|_, _| vec![]),
+            Rc::new(move |_, _| {
+                if revoke_on_bind {
+                    vec![ApiProtocol::OpenAiCompatible]
+                } else {
+                    vec![]
+                }
+            }),
         )),
         context: setup,
         max_sessions: if scenario == "session-limit" {
@@ -649,10 +729,17 @@ async fn trace(scenario: &str) -> Value {
             50.0
         },
         logger,
-        new_id: Rc::new(|| "synthetic-reference".into()),
+        new_id: Rc::new({
+            let reference = Cell::new(0);
+            move || {
+                reference.set(reference.get() + 1);
+                format!("synthetic-reference-{}", reference.get())
+            }
+        }),
     });
     let admission = Rc::new(FixtureAdmission {
         token: admission_signal,
+        started: Cell::new(0),
         reason: match scenario {
             "seed-final-admission" => Some("handoff stopped"),
             "seed-stop-during-adoption" => Some("Synthetic stop"),
@@ -671,10 +758,10 @@ async fn trace(scenario: &str) -> Value {
                 client_request_id: Some("synthetic-request".into()),
                 client_message_id: private_preamble.then(|| "seed-input".into()),
                 turn_id: Some("synthetic-turn".into()),
-                model: (!omitted_resume_options).then(|| "override".into()),
-                execution_admission: scenario
-                    .starts_with("seed-")
-                    .then(|| admission.clone() as Rc<dyn AgentExecutionAdmission>),
+                model: (!omitted_resume_options && !revoke_on_bind).then(|| "override".into()),
+                execution_admission: (scenario.starts_with("seed-")
+                    || scenario.ends_with("-binding-unknown"))
+                .then(|| admission.clone() as Rc<dyn AgentExecutionAdmission>),
                 ..Default::default()
             },
         )
@@ -731,6 +818,58 @@ async fn trace(scenario: &str) -> Value {
                 },
             )
             .await
+    } else if scenario == "resume-late-after-loss" {
+        let (result, ()) = tokio::join!(launch(), async {
+            peer.launch_entered.notified().await;
+            let retired = peer.binding.borrow().clone().unwrap();
+            registry.execution_session_lost(REMOTE);
+            assert!(ledger.active_run_id(CHAT).is_none());
+            ledger.capture_after_commit_dispatch(CHAT, || ()).await;
+            runner
+                .run_agent_turn(
+                    CHAT,
+                    "next",
+                    RunAgentTurnOptions {
+                        turn_id: Some("successor".into()),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap();
+            assert_ne!(peer.binding.borrow().as_ref().unwrap(), &retired);
+            let listener = peer.listener.borrow().clone().unwrap();
+            listener(AgentProducerNotification {
+                binding: retired,
+                event: AgentProducerNotificationEvent::Provider(AgentProducerEvent::RunEnded {
+                    run_id: "successor".into(),
+                    outcome: AgentRunOutcome::Finished {
+                        final_response: None,
+                    },
+                    working_directory: None,
+                }),
+            })
+            .unwrap();
+            peer.release_launch.notify_one();
+        });
+        assert_eq!(ledger.active_run_id(CHAT).as_deref(), Some("successor"));
+        assert_eq!(
+            effects
+                .borrow()
+                .iter()
+                .filter(|row| row[0] == "resume")
+                .count(),
+            2
+        );
+        assert_eq!(
+            store
+                .current_rows(CHAT)
+                .unwrap()
+                .iter()
+                .filter(|row| row.data.kind() == "run-ended")
+                .count(),
+            1
+        );
+        result
     } else if scenario == "launch-interrupted" {
         let (result, ()) = tokio::join!(launch(), async {
             peer.launch_entered.notified().await;
@@ -751,6 +890,41 @@ async fn trace(scenario: &str) -> Value {
     } else {
         launch().await
     };
+    if revoke_on_bind {
+        let error = as_domain_error(result.as_ref().unwrap_err().as_ref()).unwrap();
+        assert_eq!(error.code, ErrorCode::API_PROVIDER_UNAVAILABLE);
+        assert_eq!(error.status, 409);
+        assert!(!assignments.allows(REMOTE, "acme").unwrap());
+        assert!(!registry.is_chat_running(CHAT));
+    }
+    if scenario.contains("-unknown-loss") {
+        assert!(result.is_ok());
+        assert!(registry.is_chat_running(CHAT));
+        assert!(store.current_rows(CHAT).unwrap().is_empty());
+        let retired = peer.binding.borrow().clone().unwrap();
+        registry.execution_session_lost(REMOTE);
+        assert!(!registry.is_chat_running(CHAT));
+        let terminal = store.current_rows(CHAT).unwrap();
+        assert_eq!(terminal.len(), 1);
+        assert!(
+            matches!(&terminal[0].data, LedgerRowData::RunEnded { origin: RunOrigin::Core, outcome: RunOutcome::Failed, error: Some(error) }
+            if error.code == "OUTCOME_UNKNOWN")
+        );
+        let listener = peer.listener.borrow().clone().unwrap();
+        listener(AgentProducerNotification {
+            binding: retired,
+            event: AgentProducerNotificationEvent::Provider(AgentProducerEvent::RunEnded {
+                run_id: "synthetic-turn".into(),
+                outcome: AgentRunOutcome::Finished {
+                    final_response: None,
+                },
+                working_directory: None,
+            }),
+        })
+        .unwrap();
+        registry.execution_session_lost(REMOTE);
+        assert_eq!(store.current_rows(CHAT).unwrap().len(), 1);
+    }
     if scenario == "handoff-pending" {
         assert_eq!(
             as_domain_error(result.as_ref().unwrap_err().as_ref())
@@ -918,6 +1092,27 @@ async fn trace(scenario: &str) -> Value {
                 .get_active_turn(CHAT)
                 .is_some_and(|turn| turn.execution_snapshot.is_some())
         );
+    }
+    if scenario.ends_with("-binding-unknown") {
+        ledger.capture_after_commit_dispatch(CHAT, || ()).await;
+        runner
+            .run_agent_turn(
+                CHAT,
+                "next",
+                RunAgentTurnOptions {
+                    turn_id: Some("successor".into()),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+        peer.emit(AgentProducerNotificationEvent::Control(
+            AgentProducerControlEvent::Started {
+                run_id: "synthetic-turn".into(),
+            },
+        ));
+        assert_eq!(admission.started.get(), 0);
+        assert_eq!(ledger.active_run_id(CHAT).as_deref(), Some("successor"));
     }
     ledger.close().unwrap();
     chats.flush().await.unwrap();
@@ -1224,6 +1419,40 @@ async fn settles_an_unknown_carryover_failure_before_direct_or_delegated_start_d
 }
 
 #[tokio::test]
+async fn rechecks_provider_policy_after_asynchronous_preparation_before_start_resume_or_compact_dispatch()
+ {
+    LocalSet::new()
+        .run_until(async {
+            for scenario in [
+                "start-revoke-on-bind-direct",
+                "resume-revoke-on-bind",
+                "compact-revoke-on-bind",
+            ] {
+                let result = trace(scenario).await;
+                assert_eq!(
+                    result["error"]["message"],
+                    "This provider is unavailable on the selected executor.",
+                    "{result}"
+                );
+                let operations = operations(&result);
+                assert!(
+                    operations.iter().position(|op| *op == "validate").unwrap()
+                        < operations.iter().position(|op| *op == "bind").unwrap(),
+                    "{result}"
+                );
+                assert!(
+                    operations
+                        .iter()
+                        .all(|operation| !matches!(*operation, "start" | "resume" | "compact")),
+                    "{result}"
+                );
+                assert!(result["active"].is_null(), "{result}");
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn still_reports_an_unknown_launch_outcome_once_its_run_has_ended() {
     let result = LocalSet::new()
         .run_until(trace("resume-unknown-ended"))
@@ -1231,6 +1460,39 @@ async fn still_reports_an_unknown_launch_outcome_once_its_run_has_ended() {
     assert_eq!(result["error"]["outcome"], "unknown", "{result}");
     assert_eq!(result["rowKinds"], json!(["run-ended"]));
     assert!(result["active"].is_null());
+}
+
+#[tokio::test]
+async fn retains_an_uncertain_start_resume_or_compact_until_session_loss_and_publishes_failure_before_closing_its_lease()
+ {
+    LocalSet::new()
+        .run_until(async {
+            for scenario in [
+                "start-unknown-loss-direct",
+                "resume-unknown-loss",
+                "compact-unknown-loss",
+            ] {
+                let result = trace(scenario).await;
+                assert!(result["error"].is_null(), "{result}");
+                assert_eq!(result["terminal"]["code"], "OUTCOME_UNKNOWN", "{result}");
+                assert!(result["active"].is_null(), "{result}");
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn fences_a_start_reply_and_producer_event_arriving_after_terminal_session_loss() {
+    let result = LocalSet::new()
+        .run_until(tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            trace("resume-late-after-loss"),
+        ))
+        .await
+        .unwrap();
+    assert!(result["error"].is_null(), "{result}");
+    assert_eq!(result["terminal"]["code"], "OUTCOME_UNKNOWN", "{result}");
+    assert_eq!(result["active"], "successor", "{result}");
 }
 
 #[tokio::test]
