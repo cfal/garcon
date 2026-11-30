@@ -2,7 +2,17 @@ import type { StartChatCommandRequest, StartChatCommandResponse } from '../../co
 import { effectiveExecutorId } from '../../common/executors.js';
 import type { RemoteSettingsSnapshot } from '../../common/settings.js';
 import type { SettingsChangedMessage } from '../../common/ws-events.js';
-import type { GarconTestClient } from './garcon-client.js';
+import type { DirectStartInput, GarconTestClient } from './garcon-client.js';
+import type { IntegrationFixture } from './integration-fixture.js';
+
+export function startOpenAiAndObserveStartupPreferences(
+  fixture: Pick<IntegrationFixture, 'client' | 'fakeProviders'>,
+  input: DirectStartInput,
+): Promise<StartChatCommandResponse> {
+  const held = fixture.fakeProviders.openAi.holdNext({ lastUserText: input.content });
+  return startAndObserveStartupPreferences(fixture.client, fixture.client.directStartRequest(input))
+    .finally(() => held.releaseEcho());
+}
 
 export async function startAndObserveStartupPreferences(
   client: GarconTestClient,
