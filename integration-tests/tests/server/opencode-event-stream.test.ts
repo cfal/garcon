@@ -1,7 +1,11 @@
+import { Database } from 'bun:sqlite';
 import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { ChatMessagesMessage } from '../../../common/ws-events.js';
 import { chatCompletionsText } from '../../support/fake-chat-completions-model.js';
+import { rejectionOf } from '../../support/promise-assertions.js';
 import {
   withIntegrationFixture,
   type IntegrationFixture,
@@ -350,6 +354,90 @@ describe.skipIf(process.platform !== 'linux')('OpenCode global event stream thro
         && event.chatId === liveChatId
       )).toBe(false);
       testEnvironment.model.assertSettled();
+    }, withScriptedOpenCode());
+  }, 120_000);
+
+  test('[TLV5-HANDOFF.02-OPENCODE-SCRIPTED-01] fences pending handoff admission and publication without blocking reads', async () => {
+    const environment = requireEnvironment();
+    const lateReply = marker('PENDING_HANDOFF_LATE_REPLY');
+    const peerReply = marker('PENDING_HANDOFF_PEER_REPLY');
+    const held = environment.model.scriptHeldTurn([chatCompletionsText(lateReply)]);
+
+    await withIntegrationFixture('opencode-pending-handoff-fence', async (fixture) => {
+      const chatId = fixture.newChatId();
+      const ledger = transcriptLedgerPath(fixture.dirs.workspace, chatId);
+      const transport = OpenCodeTransportController.forFixture(fixture);
+      await fixture.client.startChat(scriptedOpenCodeStartRequest({
+        chatId, projectPath: fixture.dirs.project, command: marker('PENDING_HANDOFF_SOURCE'),
+      }));
+      await held.requested;
+      if (fixture.client.executorId !== 'local') {
+        await fixture.client.get('/api/v1/models?executorId=local');
+      }
+      const connection = await transport.activeGlobalConnectionId();
+      await transport.holdGlobalStreamThroughMarkers(connection, lateReply, peerReply);
+      held.release();
+      await transport.waitForStartMarkerHeld(connection);
+      const stopCursor = fixture.client.markEvents();
+      expect(await fixture.client.stopChat({ chatId, clientRequestId: crypto.randomUUID() }))
+        .toMatchObject({ outcome: 'interrupt-requested' });
+      await fixture.client.waitForProcessing(chatId, false, { afterIndex: stopCursor });
+      const before = await fixture.client.getMessages(chatId);
+      const rows = probeTranscriptLedger(ledger);
+      const source = (await fixture.client.listChats()).sessions.find(({ id }) => id === chatId);
+      if (!source) throw new Error('Handoff source was not registered.');
+
+      const database = new Database(ledger);
+      try {
+        // Fails roll-forward only after the controller has durably decided the handoff.
+        database.exec(`CREATE TRIGGER hold_handoff_boundary BEFORE INSERT ON transcript_rows
+          WHEN NEW.kind = 'agent-switch' BEGIN SELECT RAISE(ABORT, 'Synthetic handoff boundary failure'); END;`);
+      } finally {
+        database.close();
+      }
+      const { agentId, provider, agentSettings } = fixture.directAgents.openAi;
+      const pending = { status: 409, body: { errorCode: 'OWNERSHIP_TRANSFER_PENDING', retryable: true } };
+      expect(await rejectionOf(fixture.client.post('/api/v1/chats/agent-handoff', {
+        chatId,
+        clientRequestId: crypto.randomUUID(),
+        handoff: {
+          expectedAgentOwnershipEpoch: source.agentOwnershipEpoch,
+          target: {
+            agentId, agentSettings, model: provider.model, apiProviderId: provider.providerId,
+            modelEndpointId: provider.endpointId, modelProtocol: provider.protocol,
+            permissionMode: 'default', thinkingMode: 'none',
+          },
+        },
+      }))).toMatchObject(pending);
+      const journal = JSON.parse(await readFile(join(fixture.dirs.workspace, 'agent-ownership-journal.json'), 'utf8'));
+      expect(journal).toMatchObject({ ownershipIntents: [{
+        chatId, kind: 'handoff', phase: 'commit-decided',
+        watermark: { viewId: before.transcriptViewId, ordinal: before.lastOrdinal },
+      }] });
+      const calls = environment.model.requests().length;
+      expect(await rejectionOf(fixture.client.runChat(scriptedOpenCodeRunRequest({
+        chatId, command: marker('PENDING_HANDOFF_BLOCKED_INPUT'),
+      })))).toMatchObject(pending);
+      expect(environment.model.requests()).toHaveLength(calls);
+      expect(await fixture.client.getMessages(chatId)).toEqual(before);
+
+      const dropLogCursor = fixture.executionLogs.length;
+      environment.model.scriptTurn([chatCompletionsText(peerReply)]);
+      const peerId = fixture.newChatId();
+      const cursor = fixture.client.markEvents();
+      const peer = await fixture.client.startChat(scriptedOpenCodeStartRequest({
+        chatId: peerId, projectPath: fixture.dirs.project, command: marker('PENDING_HANDOFF_PEER'),
+      }));
+      await transport.waitForEndMarkerBuffered(connection);
+      await transport.releaseGlobalConnection(connection);
+      await waitForVisibleResponse({ fixture, chatId: peerId, turnId: peer.turnId, marker: peerReply, afterIndex: cursor });
+      const warnings = fixture.executionLogs.slice(dropLogCursor);
+      expect(droppedTranscriptSinkWarnings(warnings, 'opencode').filter((fields) => (
+        fields.chatId === chatId && fields.eventType === 'rows'
+      ))).toHaveLength(1);
+      expect(warnings.join('\n')).not.toContain(lateReply);
+      expect(probeTranscriptLedger(ledger)).toEqual(rows);
+      expect(await fixture.client.getMessages(chatId)).toEqual(before);
     }, withScriptedOpenCode());
   }, 120_000);
 });
