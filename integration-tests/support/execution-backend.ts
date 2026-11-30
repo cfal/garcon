@@ -22,6 +22,12 @@ export function remoteBackendsForTrace(env = process.env): readonly Exclude<Exec
   return !traced || traced === 'in-process' ? ['remote-controller-dials', 'remote-executor-dials'] : [traced];
 }
 
+/** Yields the lane's own remote backend, and nothing on the in-process lane, for worker-only tests in suites every lane runs. */
+export function remoteLaneBackends(env = process.env): readonly Exclude<ExecutionBackend, 'in-process'>[] {
+  const lane = executionBackend(env.GARCON_TEST_EXECUTION_BACKEND ?? 'in-process');
+  return lane === 'in-process' ? [] : [lane];
+}
+
 export function backendsForTrace<const T extends ExecutionBackend>(choices: readonly T[], env = process.env): readonly T[] {
   if (!env.GARCON_TEST_TRACE_DIR) return choices;
   const selected = executionBackend(env.GARCON_TEST_EXECUTION_BACKEND ?? 'in-process');
