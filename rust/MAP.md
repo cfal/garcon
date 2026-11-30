@@ -19,7 +19,7 @@ then `DECISIONS.md`, `RULES.md`, and `GLOSSARY.md`.
 | native controller | routes complete | ADR-012. Every route answers natively; native replay 12,774/12,774 with no fallback (`rust/parity/replay-report-native.md`). The lift waits for the suites under the Rust controller and the user's review of the known differences. |
 
 The [Transcript Ledger V5 conformance map](garcon-ledger/tests/cts-coverage.md)
-has 164 covered, 33 partial, and 0 missing requirements (197 total).
+has 165 covered, 32 partial, and 0 missing requirements (197 total).
 This is clause-level evidence, not a release suite outcome.
 
 ## Strategy
