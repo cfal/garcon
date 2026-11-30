@@ -374,6 +374,132 @@ async fn authentication_allowlist_generation_and_json_fences_precede_dispatch() 
 }
 
 #[tokio::test]
+async fn controller_restart_behind_the_same_gateway_fences_old_calls_and_allows_discovery() {
+    test(async {
+        let f = Fixture::new(fixture_handler()).await;
+        let auth = f.auth();
+        let stale = format!("{auth}{CLI_SERVER_INSTANCE_HEADER}: controller\r\n");
+        let context = f.request(CONTEXT, &stale, b"").await;
+        assert_eq!(context.status, 200);
+        assert_eq!(context.body["serverInstanceId"], "controller");
+        let descriptor = tokio::fs::read(&f.gateway.runtime_file).await.unwrap();
+        let replacement: RpcHandler = Rc::new(|call, _, _, _| {
+            Box::pin(async move {
+                if call.method == "controllerCli.describe" {
+                    return Ok(Some(reply(json!({
+                        "serverInstanceId": "replacement", "defaultExecutorId": EXECUTOR,
+                        "workspaceName": null
+                    }))));
+                }
+                assert_eq!(call.method, "controllerCli.request");
+                if call.request["expectedServerInstanceId"] != "replacement" {
+                    return Err(reject(
+                        ErrorCode::CLI_CONTROLLER_CHANGED,
+                        "Garcon restarted; start a new CLI invocation",
+                        409,
+                        false,
+                    ));
+                }
+                Ok(Some(reply(json!({"status": 200, "body": []}))))
+            })
+        });
+        let (worker, controller, current, _reverse) = pair(replacement).await;
+        f.current_connection.replace(Some(current));
+        f.request(CONTEXT, &stale, b"")
+            .await
+            .assert_error(409, "CLI_CONTROLLER_CHANGED");
+        f.request("GET /api/v1/chats", &stale, b"")
+            .await
+            .assert_error(409, "CLI_CONTROLLER_CHANGED");
+        let context = f.request(CONTEXT, &auth, b"").await;
+        assert_eq!(context.status, 200);
+        assert_eq!(context.body["serverInstanceId"], "replacement");
+        assert_eq!(
+            tokio::fs::read(&f.gateway.runtime_file).await.unwrap(),
+            descriptor
+        );
+        let fresh = format!("{auth}{CLI_SERVER_INSTANCE_HEADER}: replacement\r\n");
+        let result = f.request("GET /api/v1/chats", &fresh, b"").await;
+        assert_eq!(result.status, 200);
+        assert_eq!(result.body, json!([]));
+        f.close().await;
+        controller.dispose().await;
+        worker.dispose().await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn forwards_the_parent_setter_unchanged_and_preserves_permission_and_controller_fences() {
+    test(async {
+        const ROUTE: &str = "PUT /api/v1/chats/parent";
+        let grant = Rc::new(Cell::new(true));
+        let (capture, mut requests) = mpsc::unbounded_channel();
+        let f = Fixture::new(Rc::new({
+            let grant = grant.clone();
+            move |call, _, _, _| {
+                assert_eq!(call.method, "controllerCli.request");
+                assert_eq!(call.request["http"]["operation"], ROUTE);
+                let allowed = grant.get();
+                let capture = capture.clone();
+                Box::pin(async move {
+                    if call.request["expectedServerInstanceId"] != "controller" {
+                        return Err(reject(
+                            ErrorCode::CLI_CONTROLLER_CHANGED,
+                            "Controller changed",
+                            409,
+                            false,
+                        ));
+                    }
+                    if !allowed {
+                        return Err(reject(
+                            ErrorCode::CLI_ACCESS_DENIED,
+                            "CLI access denied",
+                            403,
+                            false,
+                        ));
+                    }
+                    let body = call.request["http"]["body"].clone();
+                    capture.send(body.clone()).unwrap();
+                    Ok(Some(reply(json!({"status": 200, "body": body}))))
+                })
+            }
+        }))
+        .await;
+        let body = br#"{"chatId":"1783725900000200","parentChatId":"1783725900000201"}"#;
+        let auth = f.auth();
+        let headers = format!(
+            "{auth}Content-Type: application/json\r\nContent-Length: {}\r\n",
+            body.len()
+        );
+        let send = async |instance| {
+            f.request(
+                ROUTE,
+                &format!("{headers}{CLI_SERVER_INSTANCE_HEADER}: {instance}\r\n"),
+                body,
+            )
+            .await
+        };
+        let result = send("controller").await;
+        let parsed: Value = json::from_slice(body).unwrap();
+        assert_eq!(result.status, 200);
+        assert_eq!(result.body, parsed);
+        assert_eq!(requests.recv().await.unwrap(), parsed);
+        grant.set(false);
+        send("controller")
+            .await
+            .assert_error(403, "CLI_ACCESS_DENIED");
+        grant.set(true);
+        send("replacement")
+            .await
+            .assert_error(409, "CLI_CONTROLLER_CHANGED");
+        assert!(requests.try_recv().is_err());
+        f.close().await;
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn forwards_lone_surrogates_as_json_escapes_for_durable_validation() {
     test(async {
         let fixture = Fixture::new(Rc::new(|call, _, _, _| {
