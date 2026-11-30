@@ -152,3 +152,71 @@ test('[TLV5-PERM.01-CLAUDE-SCRIPTED-01] [TLV5-PERM.02-CLAUDE-SCRIPTED-01] [TLV5-
     dispose();
   }
 }, 60_000);
+
+test.each(['allow', 'deny', 'stop'] as const)(
+  '[TLV5-PERM.02-CLAUDE-SCRIPTED-02] preserves the requested Claude permission occurrence through %s',
+  async (action) => {
+    const { model, serverEnvironment, dispose } = await startScriptedClaudeTestEnvironment();
+    const output = '.claude-occurrence-tool-ran';
+    const toolId = 'toolu_cts_exact_terminal';
+    model.scriptTurn([claudeToolUse(toolId, 'Bash', { command: `touch ${output}` })]);
+    if (action !== 'stop') model.scriptTurn([claudeText('Synthetic permission disposition understood.')]);
+
+    try {
+      await withIntegrationFixture('claude-scripted-occurrence-terminal', async (fixture) => {
+        const { client, executionDirs } = fixture;
+        const chatId = fixture.newChatId();
+        const afterIndex = client.markEvents();
+        const turn = await client.startChat(liveClaudeStartRequest({
+          chatId, projectPath: executionDirs.project, command: 'Run the synthetic tool if authorized.',
+        }));
+        const permission = await client.waitForTransientPermission(
+          chatId, ({ message }) => message.requestedTool.type === 'bash-tool-use' && message.requestedTool.toolId === toolId,
+          { afterIndex, timeoutMs: LIVE_TURN_TIMEOUT_MS },
+        );
+        const { permissionOccurrenceId } = permission;
+        const before = await client.getMessages(chatId);
+        const requested = before.messages.filter(({ message }) => message.type === 'permission-request');
+        expect(requested).toEqual([expect.objectContaining({ message: expect.objectContaining({ permissionOccurrenceId }) })]);
+
+        if (action === 'stop') {
+          const stop = await client.stopChat({ chatId, clientRequestId: crypto.randomUUID() });
+          expect(stop.outcome).toBe('interrupt-requested');
+        } else {
+          const decision = await client.sendPermissionDecision({
+            chatId, clientRequestId: crypto.randomUUID(), permissionOccurrenceId,
+            allow: action === 'allow', alwaysAllow: false,
+          });
+          expect(decision.status).toBe('accepted');
+        }
+
+        const terminalType = action === 'stop' ? 'permission-cancelled' : 'permission-resolved';
+        const terminal = await client.waitForEvent(
+          (event): event is ChatMessagesMessage => event.type === 'chat-messages'
+            && event.chatId === chatId && event.messages.some(({ message }) => message.type === terminalType),
+          `${terminalType} from the real CLI turn`, { afterIndex, timeoutMs: LIVE_TURN_TIMEOUT_MS },
+        );
+        expect(terminal.transcriptViewId).toBe(before.transcriptViewId);
+        const lifecycle = terminal.messages.filter(({ message }) => message.type === terminalType);
+        expect(lifecycle).toEqual([expect.objectContaining({ message: expect.objectContaining({
+          type: terminalType, permissionOccurrenceId,
+          ...(action === 'stop' ? {} : { allowed: action === 'allow' }),
+        }) })]);
+        expect(lifecycle[0]!.ordinal).toBeGreaterThan(requested[0]!.ordinal);
+
+        expect((await client.waitForTurnTerminal(chatId, turn.turnId, { afterIndex, timeoutMs: LIVE_TURN_TIMEOUT_MS })).type)
+          .toBe('agent-run-finished');
+        const page = await client.getMessages(chatId);
+        expect(page.transcriptViewId).toBe(before.transcriptViewId);
+        expect(page.messages.filter(({ message }) => message.type === 'permission-resolved'
+          || message.type === 'permission-cancelled' || message.type === 'permission-expired')).toEqual(lifecycle);
+        expect((await client.getChatSnapshot(chatId, 0)).transientFeed.rows).toEqual([]);
+        expect(await Bun.file(join(executionDirs.project, output)).exists()).toBe(action === 'allow');
+        model.assertSettled();
+      }, { serverEnvironment });
+    } finally {
+      dispose();
+    }
+  },
+  60_000,
+);
