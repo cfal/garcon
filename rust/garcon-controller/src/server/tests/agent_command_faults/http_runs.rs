@@ -65,9 +65,18 @@ pub(super) async fn request_response(
     suffix: &str,
     body: &str,
 ) -> (u16, String, String) {
+    request_response_at(controller, method, &format!("{ROUTES}/{suffix}"), body).await
+}
+
+pub(super) async fn request_response_at(
+    controller: &Controller,
+    method: &str,
+    path: &str,
+    body: &str,
+) -> (u16, String, String) {
     let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
     let wire = format!(
-        "{method} {ROUTES}/{suffix} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
         body.len(),
     );
     let response = timeout(WAIT, async {
