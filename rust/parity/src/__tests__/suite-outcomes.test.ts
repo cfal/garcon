@@ -71,6 +71,14 @@ test('does not credit a worker-only quadrant for starting a controller', () => {
   expect(stackEvidence(originalBoth, originalBoth, original, worker).coverage).toBe('none');
 });
 
+test('does not let a shared skip hide passing tests with partial stack coverage', () => {
+  const outcomes = run(caseXml('passes'), caseXml('platform only', '<skipped/>'));
+  const partial = compareSuite(outcomes, outcomes, undefined, 'partial');
+  expect(partial.status).toBe('partial-stack');
+  expect(partial.skippedBoth).toEqual(['platform only']);
+  expect(compareSuite(outcomes, outcomes, undefined, 'complete').status).toBe('skipped-in-both');
+});
+
 test('requires a paired launch of the expected implementation for every changed role', () => {
   const original = parseStack('original,original,original');
   const rust = parseStack('rust,rust,rust');
