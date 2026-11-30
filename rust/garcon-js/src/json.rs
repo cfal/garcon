@@ -304,6 +304,36 @@ pub fn contains_unpaired_surrogate_escape(raw: &[u8]) -> bool {
     unpaired_surrogate_events(raw).next().is_some()
 }
 
+/// Transforms the well-formed chunks of a validated JSON string token,
+/// retaining each lone UTF-16 code unit at the join.
+pub fn map_json_string_chunks(
+    token: &str,
+    mut map: impl FnMut(&str, std::ops::Range<usize>) -> Result<String, Box<dyn std::error::Error>>,
+) -> Result<String, Box<dyn std::error::Error>> {
+    if !token.starts_with('"') || !token.ends_with('"') || token.len() < 2 {
+        return Err("Expected a JSON string token".into());
+    }
+    let end = token.len() - 1;
+    let mut output = String::from("\"");
+    let mut copied = 1;
+    let escapes = unpaired_surrogate_events(token.as_bytes()).filter_map(|event| match event {
+        SurrogateEvent::Escape { start, .. } => Some(start),
+        SurrogateEvent::StringEnd { .. } => None,
+    });
+    for at in escapes.chain(std::iter::once(end)) {
+        let range = copied..at;
+        let chunk: String = serde_json::from_str(&format!("\"{}\"", &token[range.clone()]))?;
+        let rendered = serde_json::to_string(&map(&chunk, range)?)?;
+        output.push_str(&rendered[1..rendered.len() - 1]);
+        if at != end {
+            output.push_str(&token[at..at + 6].to_ascii_lowercase());
+            copied = at + 6;
+        }
+    }
+    output.push('"');
+    Ok(output)
+}
+
 enum SurrogateEvent {
     Escape { start: usize, string_start: usize },
     StringEnd { end: usize, valid: bool },
@@ -613,6 +643,39 @@ pub fn parse_with_unpaired_surrogate_fields<const N: usize>(
     Ok((value, unpaired))
 }
 
+/// Looks up ill-formed string tokens in already parsed JSON by selecting the
+/// same value in the normalized and source-marked trees.
+pub struct UnpairedSurrogateSources<'a> {
+    text: &'a str,
+    marked: Option<Value>,
+}
+
+impl<'a> UnpairedSurrogateSources<'a> {
+    pub fn new(text: &'a str) -> Result<Self, serde_json::Error> {
+        let marked =
+            match replace_lone_surrogates(text.as_bytes(), SurrogateReplacement::StringRange) {
+                Cow::Borrowed(_) => None,
+                Cow::Owned(marked) => Some(from_slice(&marked)?),
+            };
+        Ok(Self { text, marked })
+    }
+
+    pub fn get(
+        &self,
+        normalized: &Value,
+        select: impl Fn(&Value) -> Option<&Value>,
+    ) -> Option<&'a str> {
+        let candidate = select(normalized)?.as_str()?;
+        if !candidate.contains('\u{fffd}') {
+            return None;
+        }
+        // Only a source-range marker is numeric when the corresponding normal string has U+FFFD.
+        let (start, end) = select(self.marked.as_ref()?)?.as_str()?.split_once(':')?;
+        self.text
+            .get(start.parse::<usize>().ok()?..end.parse::<usize>().ok()?)
+    }
+}
+
 /// Parses JSON and retains the source token of any selected ill-formed string.
 /// The paths name object properties without U+FFFD. As in JSON.parse, the last
 /// occurrence of a duplicate property wins.
@@ -633,20 +696,8 @@ pub fn parse_with_unpaired_surrogate_sources<'a, const N: usize>(
     if candidates.iter().all(|candidate| !candidate) {
         return Ok((value, [None; N]));
     }
-    let Cow::Owned(marked) =
-        replace_lone_surrogates(text.as_bytes(), SurrogateReplacement::StringRange)
-    else {
-        return Ok((value, [None; N]));
-    };
-    let marked: Value = from_slice(&marked)?;
-    let sources = std::array::from_fn(|index| {
-        if !candidates[index] {
-            return None;
-        }
-        // Candidates contain U+FFFD; only a source-range marker is numeric.
-        let (start, end) = field(&marked, paths[index])?.as_str()?.split_once(':')?;
-        text.get(start.parse::<usize>().ok()?..end.parse::<usize>().ok()?)
-    });
+    let tokens = UnpairedSurrogateSources::new(text)?;
+    let sources = paths.map(|path| tokens.get(&value, |tree| field(tree, path)));
     Ok((value, sources))
 }
 

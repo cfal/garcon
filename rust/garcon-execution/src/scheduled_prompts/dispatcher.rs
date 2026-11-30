@@ -31,6 +31,8 @@ pub struct ScheduledChatStartInput {
     pub executor_id: OptionalNullable<ExecutorId>,
     pub project_path: String,
     pub command: String,
+    #[serde(skip)]
+    pub raw_command: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub title: Option<String>,
     pub model: String,
@@ -52,6 +54,8 @@ pub struct ScheduledExistingChatInput {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub transcript_view_id: Option<String>,
     pub command: String,
+    #[serde(skip)]
+    pub raw_command: Option<String>,
     pub busy_behavior: ScheduledPromptBusyBehavior,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expected_selection: Option<ScheduledPromptExecutionSelection>,
@@ -102,6 +106,60 @@ pub struct ScheduledPromptDispatcher {
 pub type ScheduledTemplateValues =
     Rc<dyn Fn(&str, i64) -> Result<RuntimeTemplateValues, InvalidTimeValue>>;
 
+fn render_command(
+    prompt: &ScheduledPrompt,
+    values: &RuntimeTemplateValues,
+) -> ExecutorResult<(String, Option<String>)> {
+    let command = render_scheduled_prompt(&prompt.prompt, values)?;
+    let raw_command = prompt
+        .raw_prompt
+        .as_deref()
+        .map(|token| {
+            // A lone code unit cannot be part of an ASCII template token.
+            garcon_js::json::map_json_string_chunks(token, |chunk, _| {
+                Ok(render_scheduled_prompt(chunk, values)?)
+            })
+        })
+        .transpose()?;
+    Ok((command, raw_command))
+}
+
+#[cfg(test)]
+#[test]
+fn scheduled_command_renders_templates_without_losing_surrogate_units() {
+    use garcon_contract::scheduled_prompts::normalize_scheduled_prompt;
+    use serde_json::json;
+
+    let mut prompt = normalize_scheduled_prompt(&json!({
+        "id": "schedule", "enabled": true,
+        "schedule": {"type": "once", "nextRunAt": "2099-01-01T00:00:00.000Z"},
+        "target": {"type": "existing-chat", "chatId": "1000000000000001", "busyBehavior": "queue"},
+        "prompt": "{{chat_id}} \u{fffd} \u{fffd} \\{{current_date}} {{current_date_local}}",
+        "createdAt": "2026-01-01T00:00:00.000Z", "updatedAt": "2026-01-01T00:00:00.000Z"
+    }))
+    .unwrap();
+    prompt.raw_prompt = Some(
+        r#""\u007b{chat_id}} \ud800 \ufffd \\{{current_date}} {{current_date_local}}""#.into(),
+    );
+    let values = RuntimeTemplateValues {
+        chat_id: "1000000000000001".into(),
+        current_date: "2026-01-02".into(),
+        current_date_local: "2026-01-01".into(),
+    };
+    let (command, raw) = render_command(&prompt, &values).unwrap();
+    assert_eq!(
+        command,
+        "1000000000000001 \u{fffd} \u{fffd} {{current_date}} 2026-01-01"
+    );
+    assert_eq!(
+        raw,
+        Some(format!(
+            r#""1000000000000001 \ud800 {} {{{{current_date}}}} 2026-01-01""#,
+            '\u{fffd}'
+        ))
+    );
+}
+
 impl ScheduledPromptDispatcher {
     pub fn new(
         commands: Rc<dyn ScheduledPromptCommands>,
@@ -149,15 +207,15 @@ impl ScheduledPromptDispatcher {
         }
         match &prompt.target {
             ScheduledPromptTarget::ExistingChat(target) => {
+                let (command, raw_command) =
+                    render_command(prompt, &(self.template_values)(&target.chat_id, at)?)?;
                 let outcome = self
                     .commands
                     .submit_scheduled_existing_chat(ScheduledExistingChatInput {
                         chat_id: target.chat_id.clone(),
                         transcript_view_id: None,
-                        command: render_scheduled_prompt(
-                            &prompt.prompt,
-                            &(self.template_values)(&target.chat_id, at)?,
-                        )?,
+                        command,
+                        raw_command,
                         busy_behavior: target.busy_behavior,
                         expected_selection: target.expected_selection.clone(),
                         client_request_id,
@@ -187,6 +245,7 @@ impl ScheduledPromptDispatcher {
             ScheduledPromptTarget::NewChat(target) => {
                 let chat_id = (self.allocate_chat_id)()?;
                 let values = (self.template_values)(&chat_id, at)?;
+                let (command, raw_command) = render_command(prompt, &values)?;
                 let input = ScheduledChatStartInput {
                     chat_id: chat_id.clone(),
                     client_request_id,
@@ -194,7 +253,8 @@ impl ScheduledPromptDispatcher {
                     agent_id: target.agent_id.clone(),
                     executor_id: target.executor_id.clone(),
                     project_path: target.project_path.clone(),
-                    command: render_scheduled_prompt(&prompt.prompt, &values)?,
+                    command,
+                    raw_command,
                     title: target
                         .chat_title_template
                         .as_ref()
