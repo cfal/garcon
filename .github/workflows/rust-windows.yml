@@ -30,8 +30,8 @@ jobs:
         with:
           workspaces: rust -> target
 
-      # Controller unit tests run Bun oracles that import the original's workspace packages.
-      - run: bun install --frozen-lockfile
+      - name: Install Bun oracle dependencies
+        run: bun install --frozen-lockfile
 
       - name: Test the controller
         run: cargo test --locked --manifest-path rust/Cargo.toml -p garcon-controller --lib

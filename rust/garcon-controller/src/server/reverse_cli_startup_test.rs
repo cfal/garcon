@@ -11,7 +11,6 @@ use garcon_link::{
 use serde_json::{Value, json};
 use tokio::{fs, sync::oneshot, task::LocalSet, time::timeout};
 use tokio_util::sync::CancellationToken;
-use url::Url;
 
 use super::{
     Controller, ControllerResources, ExecutionRuntimeApi, ExecutorConfigStore,
@@ -76,10 +75,8 @@ async fn reverse_cli_answers_while_the_controller_is_binding_its_listener() {
                     }
                 }))
                 .unwrap();
-            let mut address =
-                Url::parse(&worker.listen(0, "0.0.0.0", None).await.unwrap()).unwrap();
-            address.set_host(Some("127.0.0.1")).unwrap();
-            let connection_url = executor_connection_url(address.as_str(), &secret).unwrap();
+            let address = worker.listen(0, "127.0.0.1", None).await.unwrap();
+            let connection_url = executor_connection_url(&address, &secret).unwrap();
             let store = ExecutorConfigStore::open(&config.workspace_dir)
                 .await
                 .unwrap();
