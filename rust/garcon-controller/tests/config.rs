@@ -280,7 +280,7 @@ fn freezes_initialized_config_and_resolves_the_process_home_against_cwd() {
 
 #[test]
 fn validates_websocket_client_limits_during_initialization() {
-    for invalid in ["many", "-1"] {
+    for invalid in ["many", "-1", "NaN"] {
         let error = configure(&[], &[("GARCON_MAX_WS_CLIENTS", invalid)]).unwrap_err();
         assert_eq!(
             error.to_string(),
