@@ -46,6 +46,7 @@ import {
   type ScriptedOpenCodeTestEnvironment,
 } from '../../support/scripted-opencode.js';
 import { probeTranscriptLedger, transcriptLedgerPath } from '../../support/transcript-ledger-probe.js';
+import { rejectionOf } from '../../support/promise-assertions.js';
 
 const PREAMBLE_BODY = 'SYNTHETIC_SCRIPTED_PROVIDER_PREAMBLE_BODY';
 const PREAMBLE_BODY_TEMPLATE = `${PREAMBLE_BODY} for {{chat_id}}; literal \\{{chat_id}}`;
@@ -293,7 +294,7 @@ describe.skipIf(process.platform !== 'linux')('OpenCode scripted provider preamb
         chatId, projectPath: fixture.dirs.project, command: slash,
       });
       const blocked = { status: 422, body: { errorCode: 'PREAMBLE_SLASH_COMMAND_BLOCKED' } };
-      await expect(fixture.client.startChat(start)).rejects.toMatchObject(blocked);
+      expect(await rejectionOf(fixture.client.startChat(start))).toMatchObject(blocked);
       const empty = await fixture.client.getMessages(chatId);
       expect(userContents(empty.messages)).toEqual([]);
       expect(applicationTitles(empty)).toEqual([]);
@@ -330,8 +331,8 @@ describe.skipIf(process.platform !== 'linux')('OpenCode scripted provider preamb
         { id: manualId, title: manualTitle }, { id: defaultId, title: PREAMBLE_TITLE },
       ]);
       const beforeBlocked = await fixture.client.getMessages(chatId);
-      await expect(fixture.client.runChat(scriptedOpenCodeRunRequest({ chatId, command: slash })))
-        .rejects.toMatchObject(blocked);
+      expect(await rejectionOf(fixture.client.runChat(scriptedOpenCodeRunRequest({ chatId, command: slash }))))
+        .toMatchObject(blocked);
       expect((await fixture.client.getMessages(chatId)).messages).toEqual(beforeBlocked.messages);
       expect(model.requests()).toHaveLength(1);
 
