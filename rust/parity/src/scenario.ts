@@ -1,6 +1,6 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { PROJECT_FIXTURES, type ModelFixture, type ProjectFixture } from './environment.js';
+import { MODEL_FIXTURES, PROJECT_FIXTURES, type ModelFixture, type ProjectFixture } from './environment.js';
 import type { Json } from './wildcard.js';
 
 // `auth` selects the credential a request carries: the parity session token
@@ -28,6 +28,8 @@ export interface WebSocketStep {
   auth?: RequestAuth;
   protocols?: string[];
   send?: Json[];
+  // After opening the socket, activate this chat and collect its drift notice.
+  activateChat?: string;
   // Replies carry a `clientRequestId` or terminal `attachmentId` the step sent,
   // except for unported faults.
   // They are collected until `frames` arrive, the socket closes, or the
@@ -57,6 +59,7 @@ export interface Scenario {
     basePath?: string;
     files?: Record<string, string>;
     transcriptViews?: Record<string, string>;
+    transcriptFixture?: 'claude-drift';
     projectFixture?: ProjectFixture;
     terminalFixture?: 'quiet-shell';
     modelFixture?: ModelFixture;
@@ -88,6 +91,9 @@ export function assertScenario(value: unknown, file: string): asserts value is S
     || Object.values(views).some((view) => typeof view !== 'string' || view.length === 0))) {
     throw new Error(`${file}: server.transcriptViews must map chat IDs to non-empty view IDs`);
   }
+  if (scenario.server?.transcriptFixture !== undefined && scenario.server.transcriptFixture !== 'claude-drift') {
+    throw new Error(`${file}: server.transcriptFixture is "claude-drift"`);
+  }
   const fixture = scenario.server?.projectFixture;
   if (fixture !== undefined && !PROJECT_FIXTURES.includes(fixture)) {
     throw new Error(`${file}: server.projectFixture must be one of ${PROJECT_FIXTURES.join(', ')}`);
@@ -96,8 +102,8 @@ export function assertScenario(value: unknown, file: string): asserts value is S
     throw new Error(`${file}: server.terminalFixture is "quiet-shell"`);
   }
   const modelFixture = scenario.server?.modelFixture;
-  if (modelFixture !== undefined && modelFixture !== 'openai-sse' && modelFixture !== 'openai-sse-git') {
-    throw new Error(`${file}: server.modelFixture is "openai-sse" or "openai-sse-git"`);
+  if (modelFixture !== undefined && !MODEL_FIXTURES.includes(modelFixture)) {
+    throw new Error(`${file}: server.modelFixture must be one of ${MODEL_FIXTURES.join(', ')}`);
   }
   const names = new Set<string>();
   for (const step of scenario.steps) {
@@ -106,6 +112,10 @@ export function assertScenario(value: unknown, file: string): asserts value is S
     }
     if (step.restart !== undefined && step.restart !== true) {
       throw new Error(`${file}: ${step.name}: restart is true or absent`);
+    }
+    if (step.ws?.activateChat !== undefined
+      && (typeof step.ws.activateChat !== 'string' || step.ws.activateChat.length === 0 || step.ws.frames !== 1 || step.ws.send?.length)) {
+      throw new Error(`${file}: ${step.name}: activateChat requires a chat ID, one frame, and no other request`);
     }
     const rawHeaders = step.http?.rawHeaders;
     if (rawHeaders !== undefined && (!Array.isArray(rawHeaders)

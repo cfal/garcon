@@ -1,0 +1,53 @@
+{
+  "name": "chat-ledger-handoff",
+  "description": "A pinned cursor survives an append, owner switches and restart; a handoff fork freezes only the selected rows without a session; preamble selection follows each lifecycle boundary.",
+  "server": {
+    "modelFixture": "openai-sse-ledger",
+    "transcriptViews": { "1000000000000001": "55555555-5555-4555-8555-555555555555" },
+    "files": {
+      "workspace/workspace-version.json": "{\"version\":10}",
+      "workspace/project-settings.json": "{\"features\":{\"transcriptSearch\":{\"enabled\":false}}}",
+      "workspace/preambles.json": "{\"version\":2,\"revision\":1,\"retiredPreambleIds\":[],\"preambles\":[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"enabled\":true,\"title\":\"First synthetic preamble\",\"content\":\"First synthetic body.\",\"scope\":{\"type\":\"global\"},\"agentIds\":[],\"tagFilter\":{\"mode\":\"all\",\"tags\":[]},\"createdAt\":\"2026-01-03T12:00:00.000Z\",\"updatedAt\":\"2026-01-03T12:00:00.000Z\"},{\"id\":\"22222222-2222-4222-8222-222222222222\",\"enabled\":true,\"title\":\"Second synthetic preamble\",\"content\":\"Second synthetic body.\",\"scope\":{\"type\":\"global\"},\"agentIds\":[],\"tagFilter\":{\"mode\":\"all\",\"tags\":[]},\"createdAt\":\"2026-01-03T12:00:00.000Z\",\"updatedAt\":\"2026-01-03T12:00:00.000Z\"}]}"
+    }
+  },
+  "steps": [
+    { "name": "source-view", "http": { "method": "GET", "path": "/api/v1/chats/rows?chatId=1000000000000001" } },
+    { "name": "source-run", "http": { "method": "POST", "path": "/api/v1/chats/run", "json": { "chatId": "1000000000000001", "transcriptViewId": "{{source-view.body.transcriptViewId}}", "clientRequestId": "source-run", "clientMessageId": "source-input", "command": "Synthetic source input." } } },
+    { "name": "source-receipt", "http": { "method": "GET", "path": "/api/v1/chats/turn-receipt?chatId=1000000000000001&turnId={{source-run.body.turnId}}", "waitForTurnReceipt": true } },
+    { "name": "outgoing-native-session", "http": { "method": "GET", "path": "/api/v1/chats/details?chatId=1000000000000001" } },
+    { "name": "original-page", "http": { "method": "GET", "path": "/api/v1/chats/messages?chatId=1000000000000001&transcriptViewId={{source-view.body.transcriptViewId}}&limit=1" } },
+    { "name": "original-cursor", "http": { "method": "GET", "path": "/api/v1/chats/messages?chatId=1000000000000001&transcriptViewId={{source-view.body.transcriptViewId}}&beforeOrdinal={{original-page.body.nextBeforeOrdinal}}" } },
+    { "name": "append-excluded-notice", "http": { "method": "POST", "path": "/api/v1/chats/rows", "json": { "chatId": "1000000000000001", "transcriptViewId": "{{source-view.body.transcriptViewId}}", "clientRequestId": "source-notice", "clientMessageId": "source-notice", "presentation": { "style": "notice" }, "format": "plain", "disclosure": "expanded", "content": "Synthetic presentation-only source notice." } } },
+    { "name": "save-reversed-preambles", "http": { "method": "PUT", "path": "/api/v1/chats/preambles", "json": { "chatId": "1000000000000001", "transcriptViewId": "{{source-view.body.transcriptViewId}}", "clientRequestId": "select", "clientMessageId": "select-preambles", "expectedRevision": 0, "orderedPreambleIds": ["22222222-2222-4222-8222-222222222222", "11111111-1111-4111-8111-111111111111"] } } },
+    { "name": "fork-watermark", "http": { "method": "GET", "path": "/api/v1/chats/messages?chatId=1000000000000001&transcriptViewId={{source-view.body.transcriptViewId}}" } },
+    { "name": "reconnect-after-append", "ws": { "path": "/ws", "send": [{ "type": "chat-subscribe", "clientRequestId": "reconnect-after-append", "chatId": "1000000000000001", "transcriptViewId": "{{source-view.body.transcriptViewId}}", "afterOrdinal": "{{original-page.body.lastOrdinal}}", "throughOrdinal": "{{fork-watermark.body.lastOrdinal}}" }], "frames": 1 } },
+    { "name": "handoff-from-direct", "http": { "method": "POST", "path": "/api/v1/chats/agent-handoff", "json": { "chatId": "1000000000000001", "clientRequestId": "switch-to-claude", "handoff": { "expectedAgentOwnershipEpoch": "fixture-epoch", "target": { "agentId": "claude", "model": "sonnet" } } } } },
+    { "name": "handoff-clears-native-session", "http": { "method": "GET", "path": "/api/v1/chats/details?chatId=1000000000000001" } },
+    { "name": "cursor-after-handoff", "http": { "method": "GET", "path": "/api/v1/chats/messages?chatId=1000000000000001&transcriptViewId={{source-view.body.transcriptViewId}}&beforeOrdinal={{original-page.body.nextBeforeOrdinal}}" } },
+    { "name": "handoff-back-to-direct", "http": { "method": "POST", "path": "/api/v1/chats/agent-handoff", "json": { "chatId": "1000000000000001", "clientRequestId": "switch-to-direct", "handoff": { "expectedAgentOwnershipEpoch": "{{handoff-from-direct.body.chat.agentOwnershipEpoch}}", "target": { "agentId": "direct-openai-compatible", "model": "synthetic", "apiProviderId": "parity_openai", "modelEndpointId": "parity_openai_endpoint", "modelProtocol": "openai-compatible" } } } } },
+    { "name": "restart-after-handoff", "restart": true },
+    { "name": "restart-keeps-native-session-empty", "http": { "method": "GET", "path": "/api/v1/chats/details?chatId=1000000000000001" } },
+    { "name": "restart-keeps-preamble-revision", "http": { "method": "GET", "path": "/api/v1/chats/preambles?chatId=1000000000000001" } },
+    { "name": "cursor-after-restart", "http": { "method": "GET", "path": "/api/v1/chats/messages?chatId=1000000000000001&transcriptViewId={{source-view.body.transcriptViewId}}&beforeOrdinal={{original-page.body.nextBeforeOrdinal}}" } },
+    { "name": "pinned-reconnect-after-restart", "ws": { "path": "/ws", "send": [{ "type": "chat-subscribe", "clientRequestId": "pinned-reconnect-after-restart", "chatId": "1000000000000001", "transcriptViewId": "{{source-view.body.transcriptViewId}}", "afterOrdinal": "{{original-page.body.lastOrdinal}}", "throughOrdinal": "{{fork-watermark.body.lastOrdinal}}" }], "frames": 1 } },
+    { "name": "fork-at-old-watermark", "http": { "method": "POST", "path": "/api/v1/chats/fork", "json": { "sourceChatId": "1000000000000001", "chatId": "1000000000000002", "transcriptViewId": "{{source-view.body.transcriptViewId}}", "upToOrdinal": "{{fork-watermark.body.lastOrdinal}}", "allowHandoffFork": true, "clientRequestId": "fork-older-prefix" } } },
+    { "name": "fork-frozen-rows", "http": { "method": "GET", "path": "/api/v1/chats/messages?chatId=1000000000000002" } },
+    { "name": "fork-has-no-native-session", "http": { "method": "GET", "path": "/api/v1/chats/details?chatId=1000000000000002" } },
+    { "name": "fork-clones-selection-at-revision-zero", "http": { "method": "GET", "path": "/api/v1/chats/preambles?chatId=1000000000000002" } },
+    { "name": "successor-run", "http": { "method": "POST", "path": "/api/v1/chats/run", "json": { "chatId": "1000000000000001", "transcriptViewId": "{{source-view.body.transcriptViewId}}", "clientRequestId": "successor-run", "clientMessageId": "successor-input", "command": "Synthetic successor input." } } },
+    { "name": "successor-receipt", "http": { "method": "GET", "path": "/api/v1/chats/turn-receipt?chatId=1000000000000001&turnId={{successor-run.body.turnId}}", "waitForTurnReceipt": true } },
+    { "name": "successor-established-native-session", "http": { "method": "GET", "path": "/api/v1/chats/details?chatId=1000000000000001" } },
+    { "name": "start-with-default-preambles", "http": { "method": "POST", "path": "/api/v1/chats/start", "json": { "origin": "interactive", "chatId": "1000000000000003", "clientRequestId": "default-start", "clientMessageId": "default-input", "executorId": "local", "agentId": "direct-openai-compatible", "projectPath": "{{projectDir}}", "model": "synthetic", "apiProviderId": "parity_openai", "modelEndpointId": "parity_openai_endpoint", "modelProtocol": "openai-compatible", "permissionMode": "default", "thinkingMode": "none", "agentSettings": { "ownerId": "direct-openai-compatible", "schemaVersion": 1, "values": {} }, "command": "Synthetic default-selection input." } } },
+    { "name": "default-start-receipt", "http": { "method": "GET", "path": "/api/v1/chats/turn-receipt?chatId=1000000000000003&turnId={{start-with-default-preambles.body.turnId}}", "waitForTurnReceipt": true } },
+    { "name": "default-start-session", "http": { "method": "GET", "path": "/api/v1/chats/details?chatId=1000000000000003" } },
+    { "name": "defaults-from-catalog-order", "http": { "method": "GET", "path": "/api/v1/chats/preambles?chatId=1000000000000003" } },
+    { "name": "start-with-explicit-empty", "http": { "method": "POST", "path": "/api/v1/chats/start", "json": { "origin": "interactive", "chatId": "1000000000000004", "clientRequestId": "empty-start", "clientMessageId": "empty-input", "executorId": "local", "agentId": "direct-openai-compatible", "projectPath": "{{projectDir}}", "model": "synthetic", "apiProviderId": "parity_openai", "modelEndpointId": "parity_openai_endpoint", "modelProtocol": "openai-compatible", "permissionMode": "default", "thinkingMode": "none", "agentSettings": { "ownerId": "direct-openai-compatible", "schemaVersion": 1, "values": {} }, "orderedPreambleIds": [], "command": "Synthetic empty-selection input." } } },
+    { "name": "empty-start-receipt", "http": { "method": "GET", "path": "/api/v1/chats/turn-receipt?chatId=1000000000000004&turnId={{start-with-explicit-empty.body.turnId}}", "waitForTurnReceipt": true } },
+    { "name": "empty-start-session", "http": { "method": "GET", "path": "/api/v1/chats/details?chatId=1000000000000004" } },
+    { "name": "explicit-empty-opts-out", "http": { "method": "GET", "path": "/api/v1/chats/preambles?chatId=1000000000000004" } },
+    { "name": "continue-from-source", "http": { "method": "POST", "path": "/api/v1/chats/handoff-run", "json": { "sourceChatId": "1000000000000001", "chatId": "1000000000000005", "clientRequestId": "continue", "clientMessageId": "continue-input", "command": "Synthetic continuation input." } } },
+    { "name": "continuation-receipt", "http": { "method": "GET", "path": "/api/v1/chats/turn-receipt?chatId=1000000000000005&turnId={{continue-from-source.body.turnId}}", "waitForTurnReceipt": true } },
+    { "name": "continuation-session", "http": { "method": "GET", "path": "/api/v1/chats/details?chatId=1000000000000005" } },
+    { "name": "continuation-clones-selection-at-revision-zero", "http": { "method": "GET", "path": "/api/v1/chats/preambles?chatId=1000000000000005" } }
+  ]
+}

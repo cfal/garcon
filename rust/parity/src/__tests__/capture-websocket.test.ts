@@ -6,20 +6,28 @@ import { resolvePlaceholders } from '../placeholders.js';
 import type { ScenarioStep } from '../scenario.js';
 
 // A controller stand-in for the WebSocket capture: `/ws-accept` upgrades,
-// answers, and closes, `/ws-keep` upgrades and answers, and every other path
-// refuses the upgrade.
+// answers, and closes; `/ws-keep` upgrades and answers, including the
+// operational notices triggered by the activation endpoint.
 function standIn(): StartedServer {
   const listener = Bun.serve({
     hostname: '127.0.0.1',
     port: 0,
     fetch(request, server) {
-      const path = new URL(request.url).pathname;
+      const url = new URL(request.url);
+      const path = url.pathname;
       if (['/ws-accept', '/ws-keep'].includes(path) && server.upgrade(request, { data: path })) return;
+      if (path === '/api/v1/chats/messages' && url.searchParams.get('purpose') === 'activation') {
+        const chatId = url.searchParams.get('chatId');
+        server.publish('activation', JSON.stringify({ type: 'chat-operational-notice', chatId: 'other' }));
+        server.publish('activation', JSON.stringify({ type: 'chat-operational-notice', chatId, content: 'Drift' }));
+        return Response.json({ chatId, messages: [] });
+      }
       if (path === '/ws-unported') return new Response('Not implemented', { status: 501, headers: { 'X-Garcon-Rs-Unported': '1' } });
       return new Response('Sign in first', { status: 401, headers: { 'Content-Type': 'text/plain' } });
     },
     websocket: {
       open(socket: Bun.ServerWebSocket<string>) {
+        socket.subscribe('activation');
         socket.send(JSON.stringify({ type: 'ws-pong', clientRequestId: 'r1' }));
         if (socket.data === '/ws-accept') socket.close(4001, 'answered');
       },
@@ -60,7 +68,6 @@ function standIn(): StartedServer {
 async function capture(step: ScenarioStep): Promise<{ raw: CapturedSocket; recorded: unknown }> {
   const server = standIn();
   try {
-    // The stand-in upgrades or refuses, and never answers with a plain HTTP success.
     const raw = await captureStep(server, step, resolvePlaceholders(server, step, new Map(), new Date())) as CapturedSocket;
     return { raw, recorded: normalizeCapture(raw, server) };
   } finally {
@@ -112,5 +119,17 @@ describe('captureStep on a WebSocket step', () => {
     expect(raw.opened).toBe(true);
     expect(raw.frames).toEqual([{ type: 'ws-pong', clientRequestId: 'r1' }]);
     expect(raw.close).toBeNull();
+  });
+
+  test('captures the activation response and only the selected chat notice', async () => {
+    const { raw, recorded } = await capture({
+      name: 'activation',
+      ws: { path: '/ws-keep', auth: 'none', activateChat: '{{username}}', frames: 1 },
+    });
+    expect(raw.frames).toEqual([{ type: 'chat-operational-notice', chatId: 'parity', content: 'Drift' }]);
+    expect(recorded).toMatchObject({
+      request: { activateChat: '{{username}}' },
+      activation: { status: 200, body: { kind: 'json', value: { chatId: 'parity', messages: [] } } },
+    });
   });
 });
