@@ -4294,18 +4294,6 @@
                   6
                 ]
               ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                7,
-                7,
-                [
-                  7
-                ]
-              ]
             }
           ]
         }
@@ -4385,18 +4373,6 @@
                   6
                 ]
               ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                7,
-                7,
-                [
-                  7
-                ]
-              ]
             }
           ]
         }
@@ -4404,11 +4380,6 @@
       "viewMessages": {
         "1": {
           "{{chatId1}}": [
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
-            },
             {
               "type": "chat-messages",
               "chat": "{{chatId1}}",
@@ -4702,12 +4673,6 @@
           "chat-messages",
           6,
           6
-        ],
-        [
-          "{{chatId1}}",
-          "chat-messages",
-          7,
-          7
         ]
       ]
     }
