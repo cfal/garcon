@@ -39,10 +39,14 @@ impl Browser {
 
     pub(super) async fn send(&mut self, value: Value) {
         let payload = serde_json::to_vec(&value).unwrap();
-        let len = u8::try_from(payload.len()).unwrap();
-        assert!(len < 126);
         let mask = [1, 2, 3, 4];
-        let mut frame = vec![0x81, 0x80 | len];
+        let mut frame = vec![0x81];
+        if payload.len() < 126 {
+            frame.push(0x80 | payload.len() as u8);
+        } else {
+            frame.push(0x80 | 126);
+            frame.extend(u16::try_from(payload.len()).unwrap().to_be_bytes());
+        }
         frame.extend(mask);
         frame.extend(
             payload
@@ -83,6 +87,47 @@ impl Browser {
         assert_eq!(pong["type"], "ws-pong", "{pong}");
         assert_eq!(pong["clientRequestId"], request_id);
     }
+}
+
+#[tokio::test]
+async fn mounted_replay_reports_a_missing_page_instead_of_subscribing_without_progress() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::open(false).await;
+            f.publish("Synthetic first row");
+            f.publish("Synthetic second row");
+            timeout(WAIT, async {
+                let mut browser = Browser::connect(&f.controller).await;
+                let request = |id: &str| json!({
+                    "type": "chat-subscribe", "clientRequestId": id,
+                    "chatId": CHAT, "transcriptViewId": f.view.as_str(), "afterOrdinal": 1,
+                });
+                let replies = ["chat-subscribed", "client-request-error"];
+                browser.send(request("complete")).await;
+                let page = browser.next_matching(&replies).await;
+                assert_eq!(page["type"], "chat-subscribed", "{page}");
+                assert_eq!(page["nextAfterOrdinal"], 2);
+
+                let db = rusqlite::Connection::open(&f.db).unwrap();
+                assert_eq!(db.execute(
+                    "DELETE FROM transcript_rows WHERE view_id = ? AND ordinal = 2",
+                    [f.view.as_str()],
+                ).unwrap(), 1);
+                drop(db);
+                assert_eq!(f.store.high_watermark(CHAT).unwrap().ordinal, 2);
+
+                browser.send(request("missing")).await;
+                assert_eq!(browser.next_matching(&replies).await, json!({
+                    "type": "client-request-error", "clientRequestId": "missing",
+                    "requestType": "chat-subscribe", "chatId": CHAT, "code": "HISTORY_LOAD_FAILED",
+                    "message": "Transcript replay page did not advance its cursor", "retryable": true,
+                }));
+            })
+            .await
+            .unwrap();
+            f.close().await;
+        })
+        .await;
 }
 
 #[tokio::test]
