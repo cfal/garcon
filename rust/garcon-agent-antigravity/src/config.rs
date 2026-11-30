@@ -2,6 +2,8 @@
 
 use std::{collections::BTreeMap, error::Error, ffi::OsStr, io, rc::Rc};
 
+#[cfg(unix)]
+use garcon_agents_common::spawn_failure::spawn_failure;
 use garcon_agents_common::{
     acp::policy::AcpChildEnv, environment::read_environment::read_environment, which::which,
 };
@@ -107,24 +109,26 @@ pub(crate) fn classify_launch_error(error: Box<dyn Error>, binary: Option<&str>)
         .source()
         .and_then(|source| source.downcast_ref::<io::Error>())
         .unwrap_or(error_io);
-    let Some(detail) = unlaunchable_binary_detail(original_io) else {
+    let Some(message) = unlaunchable_binary_message(original_io, binary) else {
         return error;
     };
     integration_error(
         Code::BINARY_NOT_FOUND,
-        format!("Cannot launch Antigravity CLI on this executor: {detail}, posix_spawn '{binary}'"),
+        format!("Cannot launch Antigravity CLI on this executor: {message}"),
     )
 }
 
 #[cfg(unix)]
-fn unlaunchable_binary_detail(error: &io::Error) -> Option<&'static str> {
-    Some(match error.raw_os_error()? {
-        libc::ENOENT => "ENOENT: no such file or directory",
+fn unlaunchable_binary_message(error: &io::Error, binary: &str) -> Option<String> {
+    let errno = error.raw_os_error()?;
+    let detail = match errno {
+        libc::ENOENT | libc::EACCES => {
+            return Some(spawn_failure(binary, io::Error::from_raw_os_error(errno)).to_string());
+        }
         libc::ENOTDIR => "ENOTDIR: not a directory",
         libc::EISDIR => "EISDIR: illegal operation on a directory",
         libc::ELOOP => "ELOOP: too many symbolic links encountered",
         libc::ENAMETOOLONG => "ENAMETOOLONG: name too long",
-        libc::EACCES => "EACCES: permission denied",
         libc::EPERM => "EPERM: operation not permitted",
         libc::ENOEXEC => "ENOEXEC: exec format error",
         #[cfg(target_os = "linux")]
@@ -136,11 +140,12 @@ fn unlaunchable_binary_detail(error: &io::Error) -> Option<&'static str> {
         #[cfg(target_os = "macos")]
         libc::EBADMACHO => "EBADMACHO: malformed Mach-O file",
         _ => return None,
-    })
+    };
+    Some(format!("{detail}, posix_spawn '{binary}'"))
 }
 
 #[cfg(not(unix))]
-fn unlaunchable_binary_detail(_: &io::Error) -> Option<&'static str> {
+fn unlaunchable_binary_message(_: &io::Error, _: &str) -> Option<String> {
     None
 }
 
@@ -151,6 +156,7 @@ mod tests {
     #[test]
     fn reports_a_permanent_executable_failure_for_each_platform_code() {
         let permanent = [
+            (libc::ENOENT, "ENOENT: no such file or directory"),
             (libc::EACCES, "EACCES: permission denied"),
             (libc::ENOEXEC, "ENOEXEC: exec format error"),
             #[cfg(target_os = "linux")]
