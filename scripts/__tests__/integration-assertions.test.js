@@ -57,6 +57,19 @@ test('[TLV5-OBS.04-CODEX-STATIC-01] Codex suites do not infer native history qui
   ]);
 });
 
+test('[TLV5-OBS.04-CORE-STATIC-01] ledger release suites wait for explicit transcript evidence', () => {
+  expectNoEqualPageWaits([
+    'integration-tests/tests/server/chat-activity-recovery.test.ts',
+    'integration-tests/tests/server/handoff-predecision-recovery.test.ts',
+    'integration-tests/tests/server/native-transcript-reload.test.ts',
+    'integration-tests/tests/server/reconnect-transcript.test.ts',
+    'integration-tests/tests/server/repeated-agent-handoff.test.ts',
+    'integration-tests/tests/server/transcript-corruption-isolation.test.ts',
+    'integration-tests/tests/server/transcript-depth-boundary.test.ts',
+    'integration-tests/tests/server/transcript-write-fence-isolation.test.ts',
+  ]);
+});
+
 test('[TLV5-OBS.04-OPENCODE-STATIC-01] OpenCode release suites do not infer native history quiescence from equal pages', () => {
   expectNoEqualPageWaits([
     'integration-tests/tests/server/opencode-*.test.ts',

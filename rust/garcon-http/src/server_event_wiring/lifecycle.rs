@@ -198,10 +198,19 @@ impl ServerEventWiring {
             if let Some(wiring) = wiring.upgrade() {
                 let id = chat_id(chat)?;
                 wiring.deps.metadata.clear_run_outcome(&id, run);
+                // Direct admission schedules this before launch, even when
+                // fanout delays the task until after a rejected launch.
+                let phase = run.and_then(|_| wiring.deps.processing.phase(&id));
                 drop(wiring.queue.clone().schedule(
                     chat,
                     "accepted input activity publication",
-                    async move { wiring.publish_activity(&id) },
+                    async move {
+                        if let Some(phase) = phase {
+                            wiring.publish_activity_at(&id, Some(phase))
+                        } else {
+                            wiring.publish_activity(&id)
+                        }
+                    },
                 ));
             }
             Ok(())

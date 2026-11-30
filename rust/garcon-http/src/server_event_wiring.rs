@@ -306,11 +306,20 @@ impl ServerEventWiring {
             self.deps.metadata.invalidate_transcript_view(&chat_id);
         }
         if self.deps.registry.has_chat(&chat_id) {
+            // A direct admission is still processing when its input reaches
+            // commit observers, even if pre-run failure retires it before fanout.
+            let active_direct_input = matches!(
+                event.as_ref(),
+                TranscriptCommitEvent::Rows { rows, queued_input: false, .. }
+                    if rows.iter().any(|row| matches!(&row.data,
+                        LedgerRowData::UserInput { detail } if !detail.steer))
+            ) && self.deps.processing.phase(&chat_id).is_some();
             let wiring = Rc::clone(self);
             let commit = Rc::clone(event);
             let chat = chat_id.clone();
-            self.queue
-                .schedule_fanout(&chat_id, async move { wiring.fanout(&chat, &commit).await });
+            self.queue.schedule_fanout(&chat_id, async move {
+                wiring.fanout(&chat, &commit, active_direct_input).await
+            });
         }
         match event.as_ref() {
             TranscriptCommitEvent::RunEnded { row, .. } => {
@@ -404,7 +413,12 @@ impl ServerEventWiring {
         Ok(())
     }
 
-    async fn fanout(&self, chat_id: &ChatId, event: &TranscriptCommitEvent) -> ExecutorResult<()> {
+    async fn fanout(
+        &self,
+        chat_id: &ChatId,
+        event: &TranscriptCommitEvent,
+        active_direct_input: bool,
+    ) -> ExecutorResult<()> {
         if !self.deps.registry.has_chat(chat_id) {
             return Ok(());
         }
@@ -477,7 +491,7 @@ impl ServerEventWiring {
                     ordinal: last.ordinal,
                 },
             )?
-        } else if self.deps.processing.phase(chat_id).is_none() {
+        } else if !active_direct_input && self.deps.processing.phase(chat_id).is_none() {
             (self.deps.resend_candidates)(chat_id)?
         } else {
             vec![]
