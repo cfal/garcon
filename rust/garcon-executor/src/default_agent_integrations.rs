@@ -150,6 +150,27 @@ mod tests {
                 assert_eq!(registry.list().len(), classes.len());
                 for class in classes {
                     let integration = registry.require(class.integration_id()).unwrap();
+                    let history_facets = match class.integration_id() {
+                        "direct-openai-responses-compatible"
+                        | "direct-openai-compatible"
+                        | "direct-anthropic-compatible"
+                        | "shell" => (false, true, true),
+                        "antigravity" => (false, false, true),
+                        "claude" | "codex" | "opencode" | "amp" | "cursor" | "factory" | "pi" => {
+                            (true, true, true)
+                        }
+                        id => panic!("Unclassified history facets for {id}"),
+                    };
+                    assert_eq!(
+                        (
+                            integration.legacy_history_import.is_some(),
+                            integration.native_history_import.is_some(),
+                            integration.native_sessions.is_some(),
+                        ),
+                        history_facets,
+                        "history facets for {}",
+                        class.integration_id()
+                    );
                     let manifest = IntegrationManifest::from_integration(&integration).unwrap();
                     assert_eq!(manifest.descriptor.id, class.integration_id());
                     assert_eq!(manifest.scope.integration_id, class.integration_id());

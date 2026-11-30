@@ -138,6 +138,7 @@ struct Fixture {
     message_queued_targets: RefCell<Vec<String>>,
     message_errors: RefCell<Vec<Value>>,
     message_tasks: TaskTracker,
+    discovery_deliveries: Cell<usize>,
     failure: Cell<Option<ErrorCode>>,
     stop_remove: Cell<bool>,
     start: Rc<Cell<bool>>,
@@ -883,9 +884,48 @@ impl ChatIdDiscoveryExecution for Fixture {
         _: CancellationToken,
         on_control_run: Rc<dyn Fn(String)>,
     ) -> LedgerResult<LocalBoxFuture<'static, LedgerResult<()>>> {
+        self.discovery_deliveries
+            .set(self.discovery_deliveries.get() + 1);
         on_control_run("control-run".into());
         Ok(Box::pin(async { Ok(()) }))
     }
+}
+
+#[tokio::test]
+async fn tlv5_chat_id_discovery_06_records_one_disabled_notice_without_delivery() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Rc::new(Fixture::default());
+            let tasks = TaskTracker::new();
+            let controller = ChatIdDiscoveryController::new(ChatIdDiscoveryControllerOptions {
+                execution: fixture.clone(),
+                notices: fixture.clone(),
+                is_enabled: Rc::new(|| false),
+                on_error: None,
+                tasks: tasks.clone(),
+            });
+            controller.request(ChatIdDiscoveryRequest {
+                chat_id: SOURCE.into(),
+                view_id: transcript_view_id(VIEW).unwrap(),
+                run_id: Some("initial-run".into()),
+                at: AT.into(),
+            });
+            tasks.close();
+            tasks.wait().await;
+            assert_eq!(fixture.discovery_deliveries.get(), 0);
+            assert_eq!(
+                fixture.events.borrow().as_slice(),
+                [json!({
+                    "chatId": SOURCE,
+                    "viewId": VIEW,
+                    "title": "Chat ID auto-discovery",
+                    "content": "Chat ID auto-discovery is disabled.",
+                    "detail": { "type": "chat-id-discovery-failure", "reason": "disabled" },
+                    "at": AT,
+                })]
+            );
+        })
+        .await;
 }
 
 #[tokio::test]

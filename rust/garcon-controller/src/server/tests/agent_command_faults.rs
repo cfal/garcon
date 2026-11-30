@@ -9,6 +9,7 @@ mod http_runs;
 mod http_settings;
 mod http_start;
 mod http_steer;
+mod ledger_conformance;
 mod project_path_publication;
 pub(super) mod provider;
 mod read_fold_matrix;
@@ -101,7 +102,15 @@ impl Fixture {
         provider: Rc<Provider>,
         target: Option<(&Rc<Provider>, &str)>,
     ) -> Self {
-        let root = tempfile::tempdir().unwrap();
+        Self::open_in(tempfile::tempdir().unwrap(), with_session, provider, target).await
+    }
+
+    async fn open_in(
+        root: tempfile::TempDir,
+        with_session: bool,
+        provider: Rc<Provider>,
+        target: Option<(&Rc<Provider>, &str)>,
+    ) -> Self {
         let mut config = config(root.path());
         config.auth_disabled = true;
         if !(provider.fork_delay.get().is_zero() && provider.project_delay.get().is_zero()) {

@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use serde_json::Value;
+use syn::visit::Visit;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Role {
@@ -350,6 +351,109 @@ fn imports_provider_packages_only_from_the_default_composition_module() {
             let cited = source.contains(&format!("{name}::"));
             assert_eq!(cited, path == composition, "provider {name} in {path:?}");
         }
+    }
+}
+
+#[test]
+fn tlv5_l12_01_transcript_core_does_not_select_providers_or_parse_native_formats() {
+    struct Neutrality<'a> {
+        path: &'a Path,
+        ids: &'a [String],
+    }
+
+    impl Neutrality<'_> {
+        fn check_literal(&self, value: &str) {
+            assert!(
+                !self.ids.iter().any(|id| id == value)
+                    && !value.starts_with("direct-")
+                    && ![
+                        ".jsonl",
+                        ".codex",
+                        ".claude",
+                        "previous_response_id",
+                        "session_meta"
+                    ]
+                    .iter()
+                    .any(|marker| value.contains(marker)),
+                "{} embeds a provider identity or native storage field: {value}",
+                self.path.display()
+            );
+        }
+
+        fn check_macro_tokens(&self, mut tokens: syn::buffer::Cursor<'_>) {
+            while !tokens.eof() {
+                if let Some((inner, _, _, next)) = tokens.any_group() {
+                    self.check_macro_tokens(inner);
+                    tokens = next;
+                } else if let Some((literal, next)) = tokens.literal() {
+                    if let Ok(literal) = syn::parse_str::<syn::LitStr>(&literal.to_string()) {
+                        self.check_literal(&literal.value());
+                    }
+                    tokens = next;
+                } else {
+                    tokens = tokens.token_tree().unwrap().1;
+                }
+            }
+        }
+    }
+
+    impl<'ast> Visit<'ast> for Neutrality<'_> {
+        fn visit_item_mod(&mut self, module: &'ast syn::ItemMod) {
+            let test_only = module.attrs.iter().any(|attr| {
+                attr.path().is_ident("cfg")
+                    && attr
+                        .parse_args::<syn::Ident>()
+                        .is_ok_and(|ident| ident == "test")
+            });
+            if !test_only {
+                syn::visit::visit_item_mod(self, module);
+            }
+        }
+
+        fn visit_lit_str(&mut self, literal: &'ast syn::LitStr) {
+            self.check_literal(&literal.value());
+        }
+
+        fn visit_macro(&mut self, item: &'ast syn::Macro) {
+            self.check_macro_tokens(syn::buffer::TokenBuffer::new2(item.tokens.clone()).begin());
+        }
+    }
+
+    let ids: Vec<_> = provider_source_roots()
+        .iter()
+        .map(|root| {
+            root.parent()
+                .unwrap()
+                .file_name()
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .strip_prefix("garcon-agent-")
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+    let mut sources = rust_sources(&workspace_root().join("garcon-ledger/src"));
+    sources.extend(
+        [
+            "garcon-chats/src/native_activity.rs",
+            "garcon-execution/src/agent_registry/adoption.rs",
+            "garcon-execution/src/transcript_mutation.rs",
+            "garcon-execution/src/fork_chat.rs",
+            "garcon-execution/src/runtime_router/fork.rs",
+            "garcon-execution/src/fork_native_history_reader.rs",
+        ]
+        .map(|path| workspace_root().join(path)),
+    );
+    for path in sources {
+        let source = std::fs::read_to_string(&path).unwrap();
+        let ast =
+            syn::parse_file(&source).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        Neutrality {
+            path: &path,
+            ids: &ids,
+        }
+        .visit_file(&ast);
     }
 }
 
