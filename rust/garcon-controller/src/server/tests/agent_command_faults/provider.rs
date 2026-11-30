@@ -57,10 +57,10 @@ use garcon_interface::{
         create_agent_resource_ref,
     },
     services::{
-        AgentCatalog, AgentCatalogRequest, AgentCatalogSnapshot, AgentEndpoints, AgentLifecycle,
-        AgentMigration, AgentSteerFailureOutcome, AgentSteerRequest, AgentSteerResult,
-        AgentSteerTarget, AgentSteerTargetKind, AgentSteerTargetRequest, AgentSteering,
-        AgentTranslateLegacyModelRequest, AgentTranslateLegacyNativeSessionRequest,
+        AgentCatalog, AgentCatalogRequest, AgentCatalogSnapshot, AgentCompaction, AgentEndpoints,
+        AgentLifecycle, AgentMigration, AgentSteerFailureOutcome, AgentSteerRequest,
+        AgentSteerResult, AgentSteerTarget, AgentSteerTargetKind, AgentSteerTargetRequest,
+        AgentSteering, AgentTranslateLegacyModelRequest, AgentTranslateLegacyNativeSessionRequest,
         AgentTranslateLegacySettingsRequest,
     },
     terminals::ExecutionTerminalService,
@@ -164,7 +164,10 @@ impl Local {
             readiness: None,
             auth: None,
             commands: None,
-            compaction: None,
+            compaction: provider
+                .compaction_enabled
+                .get()
+                .then(|| provider.clone() as Rc<dyn AgentCompaction>),
             forking: provider
                 .forking_enabled
                 .get()
@@ -383,6 +386,8 @@ pub(in crate::server::tests) struct Provider {
     pub(super) start_release: Cell<Option<oneshot::Receiver<()>>>,
     pub(super) start_count: Cell<usize>,
     pub(super) resumed: RefCell<Vec<String>>,
+    pub(super) compaction_enabled: Cell<bool>,
+    pub(super) session_fact_barrier: Cell<Option<Barrier>>,
     pub(super) history: RefCell<Vec<AgentImportedTranscriptRow>>,
     pub(super) native_history_disabled: Cell<bool>,
     pub(super) import_failure: Cell<Option<&'static str>>,
@@ -472,6 +477,34 @@ impl Provider {
             }),
         )
     }
+
+    async fn publish_held_session_fact(
+        &self,
+        context: &AgentExecutionContextV5,
+    ) -> ExecutorResult<bool> {
+        let Some((entered, release)) = self.session_fact_barrier.take() else {
+            return Ok(false);
+        };
+        entered.send(()).unwrap();
+        release.await?;
+        let id = "synthetic-reestablished-session";
+        publish(
+            &self.listeners,
+            context,
+            AgentProducerNotificationEvent::Provider(AgentProducerEvent::Session {
+                session: AgentEstablishedSession {
+                    agent_session_id: id.into(),
+                    native_session: Some(AgentNativeSessionRef {
+                        owner_id: AGENT.into(),
+                        schema_version: 1,
+                        value: json!({ "id": id }).into(),
+                    }),
+                    native_seed_receipt: None,
+                },
+            }),
+        )?;
+        Ok(true)
+    }
 }
 
 #[async_trait(?Send)]
@@ -538,6 +571,9 @@ impl AgentExecutionV5 for Provider {
             release.await?;
         }
         self.started(&context)?;
+        if self.publish_held_session_fact(&context).await? {
+            return Ok(handle(&context));
+        }
         if self.request_permission.replace(false) {
             let occurrence = "synthetic-permission";
             let response = create_agent_resource_ref(
@@ -612,6 +648,21 @@ impl AgentExecutionV5 for Provider {
         _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<Vec<AgentRunningSession>> {
         Ok(vec![])
+    }
+}
+
+#[async_trait(?Send)]
+impl AgentCompaction for Provider {
+    async fn compact(
+        &self,
+        request: AgentResumeRequestV5,
+        _: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<AgentExecutionHandle> {
+        self.started(&request.context)?;
+        if !self.publish_held_session_fact(&request.context).await? {
+            return Err("Synthetic compaction requires a held session publication".into());
+        }
+        Ok(handle(&request.context))
     }
 }
 

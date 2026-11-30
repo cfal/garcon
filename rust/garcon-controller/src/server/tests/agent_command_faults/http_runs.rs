@@ -12,6 +12,67 @@ const PROMPT: &str = "Synthetic direct prompt";
 const REQUEST: &str = "run-request";
 const MESSAGE: &str = "run-message";
 
+#[tokio::test]
+async fn publishes_session_creation_before_resume_releases_its_reservation() {
+    assert_launch_session_precedes_release("run").await;
+}
+
+#[tokio::test]
+async fn publishes_session_creation_before_compaction_releases_its_reservation() {
+    assert_launch_session_precedes_release("compact").await;
+}
+
+async fn assert_launch_session_precedes_release(route: &str) {
+    use super::transcript_publication::Browser;
+
+    LocalSet::new().run_until(async {
+        let provider = Rc::new(Provider::default());
+        let compacting = route == "compact";
+        provider.compaction_enabled.set(compacting);
+        let fixture = Fixture::open_using(true, provider.clone()).await;
+        timeout(WAIT, async {
+            let mut browser = Browser::connect(&fixture.controller).await;
+            browser.send(json!({"type":"ws-ping","clientRequestId":"ready","sentAt":0})).await;
+            browser.next_matching(&["ws-pong"]).await;
+            let (entered, held) = oneshot::channel();
+            let (release, resume) = oneshot::channel();
+            provider.session_fact_barrier.set(Some((entered, resume)));
+            let input = if compacting {
+                json!({ "chatId": CHAT, "clientRequestId": REQUEST, "instructions": "Synthetic summary" })
+            } else {
+                fixture.direct_input(REQUEST, MESSAGE)
+            };
+            let watch = async {
+                held.await.unwrap();
+                release.send(()).unwrap();
+                let mut frames = Vec::new();
+                while frames.len() < if compacting { 4 } else { 5 } {
+                    let frame = browser.next_matching(&[
+                        "chat-messages", "chat-session-created", "chat-processing-updated",
+                    ]).await;
+                    if frame["chatId"] == CHAT {
+                        frames.push(frame);
+                    }
+                }
+                let kinds: Vec<_> = frames.iter().map(|frame| frame["type"].as_str().unwrap()).collect();
+                let expected = if compacting {
+                    &["chat-processing-updated", "chat-messages", "chat-session-created", "chat-processing-updated"][..]
+                } else {
+                    &["chat-processing-updated", "chat-messages", "chat-messages", "chat-session-created", "chat-processing-updated"][..]
+                };
+                assert_eq!(kinds, expected, "{route} must publish the session before releasing the reservation");
+                assert_eq!(frames[1]["firstOrdinal"], 2);
+                if !compacting {
+                    assert_eq!(frames[2]["firstOrdinal"], 3);
+                }
+            };
+            let ((status, _, body), ()) = tokio::join!(fixture.http("POST", route, input), watch);
+            assert_eq!(status, 202, "{body}");
+        }).await.unwrap();
+        fixture.close().await;
+    }).await;
+}
+
 impl Fixture {
     pub(super) async fn http(
         &self,
