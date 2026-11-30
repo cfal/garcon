@@ -78,6 +78,7 @@ impl SettingsBroadcast {
         self.callback.tasks.close();
     }
 
+    #[cfg(test)]
     pub(super) async fn drain(&self) {
         self.callback.tasks.wait().await;
     }

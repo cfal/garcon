@@ -831,6 +831,7 @@ impl StartedChatSurface {
         let reserved = self.execution.runtime.coordinator.begin_shutdown();
         self.execution.runtime.manager.quiesce();
         self.execution.handoffs.shutdown();
+        self.reader.close();
         QuiescedChatSurface {
             reserved,
             metadata_closed,
@@ -904,24 +905,22 @@ impl StartedChatSurface {
         move || artifacts.share_test_handles()
     }
 
+    pub(crate) async fn abort_for_shutdown(
+        &self,
+        quiesced: &mut QuiescedChatSurface,
+    ) -> ExecutorResult<()> {
+        abort_execution_on_shutdown(
+            &self.execution.runtime,
+            std::mem::take(&mut quiesced.reserved),
+            SHUTDOWN_TIMEOUT,
+            &self.logger,
+        )
+        .await
+    }
+
     pub(crate) async fn dispose(mut self, quiesced: QuiescedChatSurface) -> ExecutorResult<()> {
-        let QuiescedChatSurface {
-            reserved,
-            metadata_closed,
-        } = quiesced;
-        self.reader.close();
+        let metadata_closed = quiesced.metadata_closed;
         let mut error = None;
-        record_error(
-            &mut error,
-            abort_execution_on_shutdown(
-                &self.execution.runtime,
-                reserved,
-                SHUTDOWN_TIMEOUT,
-                &self.logger,
-            )
-            .await,
-            self.logger.as_ref(),
-        );
         let drained = BackgroundDrain {
             commands: Box::pin(self.drain_command_producers()),
             recovery: Box::pin(self.drain_recovery()),

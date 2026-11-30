@@ -13,6 +13,7 @@ use futures::{
     future::{LocalBoxFuture, Shared},
 };
 use garcon_base::errors::{SharedDiagnosticError, error_metadata};
+use garcon_base::event_loop::{microtask_hop, spawn_started};
 use garcon_base::executor_disconnect::ExecutorSessionLostError;
 use garcon_interface::errors::{AgentCallError, AgentIntegrationError};
 use garcon_interface::resources::ExecutorResult;
@@ -66,8 +67,10 @@ where
     let in_flight = Rc::clone(in_flight);
     let key = key.to_owned();
     in_flight.borrow_mut().insert(key.clone(), probe.clone());
-    tokio::task::spawn_local(async move {
+    spawn_started(async move {
         let result = operation.await.map_err(Rc::from);
+        // The original's finally callback never clears a completed probe inline.
+        microtask_hop().await;
         in_flight.borrow_mut().remove(&key);
         let _ = sender.send(result);
     });
@@ -131,7 +134,7 @@ mod tests {
             .is_some_and(|error| error.name == "AbortError")
     }
 
-    // A probe that starts on `start`, answers what `gate` sends, and counts its starts.
+    // A probe that counts entry into its returned future and answers what the gate sends.
     struct Gated {
         starts: Rc<Cell<usize>>,
         gate: watch::Sender<Option<Result<i32, String>>>,
@@ -148,9 +151,9 @@ mod tests {
         fn probe(self: &Rc<Self>, in_flight: &InFlightProbes<i32>) -> SharedProbe<i32> {
             let gated = Rc::clone(self);
             shared_probe(in_flight, KEY, move || {
-                gated.starts.set(gated.starts.get() + 1);
-                let mut answer = gated.gate.subscribe();
                 Box::pin(async move {
+                    gated.starts.set(gated.starts.get() + 1);
+                    let mut answer = gated.gate.subscribe();
                     answer
                         .wait_for(|answer| answer.is_some())
                         .await
@@ -171,6 +174,11 @@ mod tests {
                 let gated = Gated::new();
 
                 let first = gated.probe(&in_flight);
+                assert_eq!(
+                    gated.starts.get(),
+                    1,
+                    "the probe must enter before returning"
+                );
                 let second = gated.probe(&in_flight);
                 assert_eq!(in_flight.borrow().len(), 1);
                 gated.gate.send_replace(Some(Ok(7)));
@@ -178,6 +186,20 @@ mod tests {
                 assert_eq!(first.await.ok(), Some(7));
                 assert_eq!(second.await.ok(), Some(7));
                 assert_eq!(gated.starts.get(), 1);
+                assert!(in_flight.borrow().is_empty());
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn keeps_an_immediately_ready_probe_shared_until_its_continuation() {
+        LocalSet::new()
+            .run_until(async {
+                let in_flight: InFlightProbes<i32> = Rc::default();
+                let first = shared_probe(&in_flight, KEY, || Box::pin(async { Ok(7) }));
+                let second = shared_probe(&in_flight, KEY, || panic!("probe already shared"));
+                assert_eq!(first.await.unwrap(), 7);
+                assert_eq!(second.await.unwrap(), 7);
                 assert!(in_flight.borrow().is_empty());
             })
             .await;

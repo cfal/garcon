@@ -38,14 +38,14 @@
               "parentChatId": null,
               "permissionMode": "default",
               "preview": {
-                "firstMessage": ":",
-                "lastMessage": ":"
+                "firstMessage": "while [ ! -d release-shell-seed ]; do /bin/sleep 0.05; done",
+                "lastMessage": "while [ ! -d release-shell-seed ]; do /bin/sleep 0.05; done"
               },
               "processingPhase": "running",
               "projectPath": "{{projectDir}}",
               "tags": [],
               "thinkingMode": "none",
-              "title": ":"
+              "title": "while [ ! -d release-shell-seed ]; do /bin/sleep 0.05; done"
             },
             "chatId": "1000000000000001",
             "clientRequestId": "shell-source",
@@ -69,6 +69,31 @@
           "path": "/api/v1/chats/start"
         },
         "status": 202
+      },
+      "noise": []
+    },
+    {
+      "name": "release-source",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "name": "release-shell-seed",
+            "path": "{{projectDir}}/release-shell-seed",
+            "type": "directory"
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/files/directories?path={{projectDir}}"
+        },
+        "status": 201
       },
       "noise": []
     },
@@ -149,14 +174,14 @@
               "parentChatId": null,
               "permissionMode": "default",
               "preview": {
-                "firstMessage": ":",
+                "firstMessage": "while [ ! -d release-shell-seed ]; do /bin/sleep 0.05; done",
                 "lastMessage": ": > fork-must-not-run; # \ud800"
               },
               "processingPhase": "running",
               "projectPath": "{{projectDir}}",
               "tags": [],
               "thinkingMode": "none",
-              "title": ": (1)"
+              "title": "while [ ! -d release-shell-seed ]; do /bin/sleep 0.05; done (1)"
             },
             "chatId": "1000000000000002",
             "clientRequestId": "shell-refuse-fork",
@@ -253,7 +278,7 @@
             },
             "chatId": "1000000000000002",
             "createdAt": "{{timestamp}}",
-            "firstMessage": ":",
+            "firstMessage": "while [ ! -d release-shell-seed ]; do /bin/sleep 0.05; done",
             "lastActivityAt": "{{timestamp}}",
             "transcriptSource": null
           }
@@ -314,14 +339,14 @@
               "parentChatId": null,
               "permissionMode": "default",
               "preview": {
-                "firstMessage": ":",
+                "firstMessage": "while [ ! -d release-shell-seed ]; do /bin/sleep 0.05; done",
                 "lastMessage": "printf '%s' '�' > fork-replacement"
               },
               "processingPhase": "running",
               "projectPath": "{{projectDir}}",
               "tags": [],
               "thinkingMode": "none",
-              "title": ": (2)"
+              "title": "while [ ! -d release-shell-seed ]; do /bin/sleep 0.05; done (2)"
             },
             "chatId": "1000000000000003",
             "clientRequestId": "shell-replacement-fork",
@@ -550,8 +575,8 @@
                 [
                   1,
                   "{{uuid}}",
-                  "{\"timestamp\":\"{{timestamp}}\",\"content\":\":\",\"metadata\":{\"contentMode\":\"literal\",\"contentFormat\":\"plain\",\"clientMessageId\":\"shell-source-input\"},\"type\":\"user-message\"}",
-                  "{\"source\":\":\",\"format\":\"plain\",\"family\":\"sh\",\"executable\":\"{{root}}/bin/sh\",\"projectPath\":\"{{projectDir}}\",\"executorId\":\"local\"}"
+                  "{\"timestamp\":\"{{timestamp}}\",\"content\":\"while [ ! -d release-shell-seed ]; do /bin/sleep 0.05; done\",\"metadata\":{\"contentMode\":\"literal\",\"contentFormat\":\"plain\",\"clientMessageId\":\"shell-source-input\"},\"type\":\"user-message\"}",
+                  "{\"source\":\"while [ ! -d release-shell-seed ]; do /bin/sleep 0.05; done\",\"format\":\"plain\",\"family\":\"sh\",\"executable\":\"{{root}}/bin/sh\",\"projectPath\":\"{{projectDir}}\",\"executorId\":\"local\"}"
                 ],
                 [
                   2,
@@ -593,7 +618,7 @@
                 "{{refuse-fork.body.chat.id}}": {
                   "chatId": "{{refuse-fork.body.chat.id}}",
                   "createdAt": "{{timestamp}}",
-                  "firstMessage": ":",
+                  "firstMessage": "while [ ! -d release-shell-seed ]; do /bin/sleep 0.05; done",
                   "lastActivity": "{{timestamp}}",
                   "lastMessage": ": > fork-must-not-run; # \ud800",
                   "source": "live",
@@ -602,7 +627,7 @@
                 "{{run-replacement.body.chat.id}}": {
                   "chatId": "{{run-replacement.body.chat.id}}",
                   "createdAt": "{{timestamp}}",
-                  "firstMessage": ":",
+                  "firstMessage": "while [ ! -d release-shell-seed ]; do /bin/sleep 0.05; done",
                   "lastActivity": "{{timestamp}}",
                   "lastMessage": "{{root}}/bin/sh: 0: can't access tty; job control turned off\n",
                   "source": "live",
@@ -611,7 +636,7 @@
                 "{{seed-source.body.chat.id}}": {
                   "chatId": "{{seed-source.body.chat.id}}",
                   "createdAt": "{{timestamp}}",
-                  "firstMessage": ":",
+                  "firstMessage": "while [ ! -d release-shell-seed ]; do /bin/sleep 0.05; done",
                   "lastActivity": "{{timestamp}}",
                   "lastMessage": "{{root}}/bin/sh: 0: can't access tty; job control turned off\n",
                   "source": "live",
@@ -868,8 +893,8 @@
               "archivedChatIds": [],
               "chatFolders": [],
               "chatNames": {
-                "{{refuse-fork.body.chat.id}}": ": (1)",
-                "{{run-replacement.body.chat.id}}": ": (2)"
+                "{{refuse-fork.body.chat.id}}": "while [ ! -d release-shell-seed ]; do /bin/sleep 0.05; done (1)",
+                "{{run-replacement.body.chat.id}}": "while [ ! -d release-shell-seed ]; do /bin/sleep 0.05; done (2)"
               },
               "executionDefaults": {
                 "byAgent": {
@@ -1308,7 +1333,7 @@
                   "user-input",
                   "{{timestamp}}",
                   "shell-source-input",
-                  "{\"providerMeta\":null,\"value\":{\"attachments\":[],\"clientMessageId\":\"shell-source-input\",\"message\":{\"content\":\":\",\"metadata\":{\"contentFormat\":\"plain\",\"contentMode\":\"literal\"},\"timestamp\":\"{{timestamp}}\",\"type\":\"user-message\"},\"preambleBoundary\":null,\"preamblePrefixReceipt\":null,\"steer\":false}}"
+                  "{\"providerMeta\":null,\"value\":{\"attachments\":[],\"clientMessageId\":\"shell-source-input\",\"message\":{\"content\":\"while [ ! -d release-shell-seed ]; do /bin/sleep 0.05; done\",\"metadata\":{\"contentFormat\":\"plain\",\"contentMode\":\"literal\"},\"timestamp\":\"{{timestamp}}\",\"type\":\"user-message\"},\"preambleBoundary\":null,\"preamblePrefixReceipt\":null,\"steer\":false}}"
                 ],
                 [
                   "{{uuid}}",
@@ -1409,7 +1434,7 @@
                   "user-input",
                   "{{timestamp}}",
                   "shell-source-input",
-                  "{\"providerMeta\":null,\"value\":{\"attachments\":[],\"clientMessageId\":\"shell-source-input\",\"message\":{\"content\":\":\",\"metadata\":{\"contentFormat\":\"plain\",\"contentMode\":\"literal\"},\"timestamp\":\"{{timestamp}}\",\"type\":\"user-message\"},\"preambleBoundary\":null,\"preamblePrefixReceipt\":null,\"steer\":false}}"
+                  "{\"providerMeta\":null,\"value\":{\"attachments\":[],\"clientMessageId\":\"shell-source-input\",\"message\":{\"content\":\"while [ ! -d release-shell-seed ]; do /bin/sleep 0.05; done\",\"metadata\":{\"contentFormat\":\"plain\",\"contentMode\":\"literal\"},\"timestamp\":\"{{timestamp}}\",\"type\":\"user-message\"},\"preambleBoundary\":null,\"preamblePrefixReceipt\":null,\"steer\":false}}"
                 ],
                 [
                   "{{uuid}}",
@@ -1534,7 +1559,7 @@
                   "user-input",
                   "{{timestamp}}",
                   "shell-source-input",
-                  "{\"providerMeta\":null,\"value\":{\"attachments\":[],\"clientMessageId\":\"shell-source-input\",\"message\":{\"content\":\":\",\"metadata\":{\"contentFormat\":\"plain\",\"contentMode\":\"literal\"},\"timestamp\":\"{{timestamp}}\",\"type\":\"user-message\"},\"preambleBoundary\":null,\"preamblePrefixReceipt\":null,\"steer\":false}}"
+                  "{\"providerMeta\":null,\"value\":{\"attachments\":[],\"clientMessageId\":\"shell-source-input\",\"message\":{\"content\":\"while [ ! -d release-shell-seed ]; do /bin/sleep 0.05; done\",\"metadata\":{\"contentFormat\":\"plain\",\"contentMode\":\"literal\"},\"timestamp\":\"{{timestamp}}\",\"type\":\"user-message\"},\"preambleBoundary\":null,\"preamblePrefixReceipt\":null,\"steer\":false}}"
                 ],
                 [
                   "{{refuse-fork.body.chat.lineage.transcriptViewId}}",

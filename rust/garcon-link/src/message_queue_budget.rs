@@ -384,22 +384,22 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_control_needs_room_in_both_control_reserves_at_once() {
+    async fn controls_keep_their_reserves_and_ordinary_traffic_cannot_take_them() {
         tokio::task::LocalSet::new()
             .run_until(async {
                 let budget = MessageQueueBudget::new(MessageQueueLimits {
                     bytes: 1000,
-                    messages: 4096,
+                    messages: 4,
                     control_bytes: 40,
                     control_messages: 2,
                     ..MessageQueueLimits::default()
                 });
-                // Each reserve alone has room; only both together admit a control.
                 let controls = [
                     budget.reserve_control(20).unwrap(),
                     budget.reserve_control(20).unwrap(),
                 ];
                 assert_eq!((budget.queued_bytes(), budget.queued_messages()), (40, 2));
+                // Each control reserve alone has room; only both together admit a control.
                 assert!(!budget.can_admit_control(1), "control bytes are full");
                 assert!(!budget.can_admit_control(0), "control messages are full");
                 controls[0].release();
@@ -407,19 +407,35 @@ mod tests {
                 assert!(!budget.can_admit_control(21));
                 let replacement = budget.reserve_control(20).unwrap();
                 assert!(!budget.can_admit_control(0), "control messages are full");
-                // Ordinary traffic never takes the places kept for controls.
+                // Controls queue as messages, so a full control reserve leaves ordinary traffic
+                // without a slot until the limit's last two messages are free for it.
+                assert!(!budget.can_admit(RpcLane::Primary, 10));
+                assert!(!budget.can_admit(RpcLane::Bulk, 10));
                 controls[1].release();
                 replacement.release();
-                let ordinary: Vec<_> = (0..2)
-                    .map(|_| budget.reserve(RpcLane::Primary, 10).unwrap())
-                    .collect();
+                assert_eq!(budget.snapshot(), MessageQueueSnapshot::default());
+
+                // Ordinary traffic stops two messages short of the limit, where the reserve
+                // for controls starts, whether or not a control is queued.
+                let first = budget.reserve(RpcLane::Primary, 10).unwrap();
+                let second = budget.reserve(RpcLane::Bulk, 10).unwrap();
+                assert!(!budget.can_admit(RpcLane::Primary, 10));
+                assert!(!budget.can_admit(RpcLane::Bulk, 10));
+                let Err(full) = budget.reserve(RpcLane::Primary, 10) else {
+                    panic!("an ordinary message took a place kept for controls");
+                };
+                assert!(budget.reserve(RpcLane::Bulk, 10).is_err());
+                assert_eq!(
+                    (budget.queued_bytes(), budget.queued_messages()),
+                    (20, 2),
+                    "{full}"
+                );
+                // The controls' reserve is still theirs beside a full ordinary queue.
                 let control = budget.reserve_control(20).unwrap();
-                assert!(budget.can_admit(RpcLane::Primary, 10));
                 assert!(budget.can_admit_control(20));
                 control.release();
-                for lease in ordinary {
-                    lease.release();
-                }
+                first.release();
+                second.release();
                 assert_eq!(budget.snapshot(), MessageQueueSnapshot::default());
             })
             .await;
