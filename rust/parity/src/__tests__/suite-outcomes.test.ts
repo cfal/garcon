@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseJunit } from '../../compare-junit.js';
-import { compareSuite, hasStackEvidence, type OriginalOnlyTest } from '../suite-outcomes.js';
+import { compareSuite, stackEvidence, type OriginalOnlyTest } from '../suite-outcomes.js';
 import { parseStack, runSuite, selectSuites, suiteEnvironment } from '../suites-cli.js';
 
 const file = 'tests/server/recovery.test.ts';
@@ -52,7 +52,9 @@ test('calls a suite equal only when all comparable cases pass and a compared lau
   expect(compareSuite(passed, passed).status).toBe('equal');
   expect(compareSuite(failed, failed).status).toBe('failed-in-both');
   expect(compareSuite(skipped, skipped).status).toBe('skipped-in-both');
-  expect(compareSuite(passed, passed, undefined, false).status).toBe('in-process');
+  expect(compareSuite(passed, passed, undefined, 'none').status).toBe('in-process');
+  expect(compareSuite(passed, passed, undefined, 'partial').status).toBe('partial-stack');
+  expect(compareSuite(failed, failed, undefined, 'partial').status).toBe('failed-in-both');
 });
 
 test('does not credit a worker-only quadrant for starting a controller', () => {
@@ -61,10 +63,32 @@ test('does not credit a worker-only quadrant for starting a controller', () => {
   const controllerOnly = { ...run(), launches: new Set(['controller:original']) };
   const originalBoth = { ...run(), launches: new Set(['controller:original', 'worker:original']) };
   const rustBoth = { ...run(), launches: new Set(['controller:original', 'worker:rust']) };
-  expect(hasStackEvidence(controllerOnly, controllerOnly, original, worker)).toBe(false);
-  expect(hasStackEvidence(originalBoth, rustBoth, original, worker)).toBe(true);
-  expect(hasStackEvidence(rustBoth, originalBoth, worker, original)).toBe(true);
-  expect(hasStackEvidence(originalBoth, originalBoth, original, worker)).toBe(false);
+  expect(stackEvidence(controllerOnly, controllerOnly, original, worker)).toEqual({
+    paired: ['controller'], missing: ['worker'], coverage: 'none',
+  });
+  expect(stackEvidence(originalBoth, rustBoth, original, worker).coverage).toBe('complete');
+  expect(stackEvidence(rustBoth, originalBoth, worker, original).coverage).toBe('complete');
+  expect(stackEvidence(originalBoth, originalBoth, original, worker).coverage).toBe('none');
+});
+
+test('requires a paired launch of the expected implementation for every changed role', () => {
+  const original = parseStack('original,original,original');
+  const rust = parseStack('rust,rust,rust');
+  const left = { ...run(), launches: new Set(['controller:original', 'worker:original', 'cli:original']) };
+  const right = { ...run(), launches: new Set(['controller:rust', 'worker:original']) };
+  expect(stackEvidence(left, right, original, rust)).toEqual({
+    paired: ['controller'], missing: ['worker', 'cli'], coverage: 'partial',
+  });
+  right.launches.add('worker:rust');
+  expect(stackEvidence(left, right, original, rust)).toEqual({
+    paired: ['controller', 'worker'], missing: ['cli'], coverage: 'partial',
+  });
+  right.launches.add('cli:rust');
+  expect(stackEvidence(left, right, original, rust)).toEqual({
+    paired: ['controller', 'worker', 'cli'], missing: [], coverage: 'complete',
+  });
+  expect(stackEvidence(left, left, original, original).coverage).toBe('complete');
+  expect(stackEvidence(run(), run(), original, original).coverage).toBe('none');
 });
 
 test('counts direct CLI spawns, not command construction, as suite launch evidence', async () => {
@@ -93,7 +117,7 @@ test('runs a CLI child directly', async () => {
     expect(right.error).toBeUndefined();
     expect([...(left.launches ?? [])]).toEqual(['cli:original']);
     expect([...(right.launches ?? [])]).toEqual(['cli:rust']);
-    expect(compareSuite(left, right, undefined, hasStackEvidence(left, right, original, native)).status).toBe('equal');
+    expect(compareSuite(left, right, undefined, stackEvidence(left, right, original, native).coverage).status).toBe('equal');
   } finally {
     await rm(cwd, { recursive: true, force: true });
   }

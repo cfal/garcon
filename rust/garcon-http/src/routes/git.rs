@@ -35,7 +35,16 @@ pub use generation::{GitGenerationRoutes, create_git_generation_routes};
 use request_fields::{GitInputError, number_in_range, read_input};
 
 pub fn create_git_routes(executors: Rc<ExecutorManager>, budget_ms: f64) -> RouteMap<Route> {
+    create_git_routes_with(async move |executor_id, signal, call| {
+        dispatch(&executors, executor_id, signal, call, budget_ms).await
+    })
+}
+
+fn create_git_routes_with(
+    dispatch: impl AsyncFn(&str, &CancellationToken, ExecutionGitRequests) -> RouteResult + 'static,
+) -> RouteMap<Route> {
     use GitMethod::*;
+    let dispatch = Rc::new(dispatch);
     [
         ("status", Method::GET, GetStatus),
         ("initial-commit", Method::POST, InitialCommit),
@@ -95,10 +104,10 @@ pub fn create_git_routes(executors: Rc<ExecutorManager>, budget_ms: f64) -> Rout
     ]
     .into_iter()
     .map(|(path, http, method)| {
-        let executors = executors.clone();
+        let dispatch = dispatch.clone();
         let query = http == Method::GET;
         let route = Route::new(Default::default(), move |request, url, _| {
-            let executors = executors.clone();
+            let dispatch = dispatch.clone();
             async move {
                 let signal = request.body().cancellation().clone();
                 let input = match read_input(method, query, request, &url).await {
@@ -106,7 +115,7 @@ pub fn create_git_routes(executors: Rc<ExecutorManager>, budget_ms: f64) -> Rout
                     Err(error) => return error.response(),
                 };
                 match match_request(method, &input.fields) {
-                    Ok(call) => dispatch(&executors, &input.executor_id, &signal, call, budget_ms)
+                    Ok(call) => dispatch(&input.executor_id, &signal, call)
                         .await
                         .or_else(|error| git_route_failure(error.as_ref())),
                     Err(error) => error.response(),
@@ -117,6 +126,9 @@ pub fn create_git_routes(executors: Rc<ExecutorManager>, budget_ms: f64) -> Rout
     })
     .collect()
 }
+
+#[cfg(test)]
+mod comparison_tests;
 
 fn match_request(
     method: GitMethod,

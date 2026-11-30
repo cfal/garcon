@@ -40,12 +40,13 @@ export type Evaluation =
   | { missing: true }
   | { timedOut: true };
 
-// A fixed time zone and locale keep recordings comparable across machines.
+// A fixed home, time zone and locale keep recordings comparable across machines.
 // The Bun that runs the recorder comes first on PATH, so that a test or a
 // module which starts `bun` by name runs on the same one (ADR-026).
 function childEnvironment(variables: Record<string, string>): NodeJS.ProcessEnv {
   const environment: NodeJS.ProcessEnv = {
     ...process.env,
+    HOME: '/synthetic/home',
     PATH: [dirname(process.execPath), process.env.PATH].filter(Boolean).join(delimiter),
     TZ: 'UTC',
     LANG: 'C.UTF-8',

@@ -339,6 +339,24 @@ the user corrects how a port behaves, the correction is added under
   Rust live under `tests/cases`, `tests/inputs`, `tests/oracles` or
   `tests/fixtures`, and `tests/unit-coverage.md` is the crate's only coverage
   table. Existing files are consolidated in the reshape pass, not piecemeal.
+- A disposition row states what is true, and `rust/parity/src/unit-coverage.ts`
+  checks it. `tests`, `recording` and `suite` mean every original title is
+  covered and every cited Rust test, case directory and suite file exists.
+  A row that still names an open title is `partial`. A title that cannot be
+  covered is exempted one clause at a time, in exactly this form, and only for
+  one of three reasons:
+  ``Not applicable: KIND `TITLE` [reason: EVIDENCE]`` with KIND
+  `injection-only` (the original test injects a failure no production path
+  produces; the evidence is the probe of both stacks), `no production caller`
+  (the original unit has no caller on a reachable path; the evidence names the
+  search and the boundary that replaced it), or `unit stays JavaScript` (a
+  shipped asset that is not ported; the evidence is the asset path and the
+  original test that keeps covering it, and both must survive the lift).
+  A title reachable in production is never exempted: it is ported, or the
+  difference goes to the user as a known difference.
+- One session owns a disposition table at a time. A second session asked to
+  help with a table is given named rows, and merges the owner's branch before
+  it starts.
 
 ## Build
 

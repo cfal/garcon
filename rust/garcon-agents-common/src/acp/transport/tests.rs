@@ -168,7 +168,12 @@ mod cases {
         let sent = Rc::new(Cell::new(0));
         let counted: SentCallback = Rc::new({
             let sent = Rc::clone(&sent);
+            let control = control.clone();
             move || {
+                assert_eq!(
+                    control.written(),
+                    ["{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"echo\"}\n"]
+                );
                 sent.set(sent.get() + 1);
                 Ok(())
             }

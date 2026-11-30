@@ -105,17 +105,16 @@ fn user_images(message: &Value) -> Vec<ChatImage> {
 
 // Compaction summaries and their continuation prompts are provider bookkeeping.
 // A failed summary and a manual boundary retain the summary's message identity.
-async fn visible_stored_messages<'a>(
-    raw: &'a [Value],
-    steps: &mut EventLoopSteps,
-) -> Vec<&'a Value> {
-    let mut visible = Vec::new();
-    let mut overflow_pending = false;
-    let mut replay_expected_text = None;
-    let mut last_visible_user_text = None;
-    let mut manual_boundary = false;
-    for message in raw {
-        steps.next().await;
+#[derive(Default)]
+struct StoredMessageVisibility {
+    overflow_pending: bool,
+    replay_expected_text: Option<String>,
+    last_visible_user_text: Option<String>,
+    manual_boundary: bool,
+}
+
+impl StoredMessageVisibility {
+    fn includes(&mut self, message: &Value) -> bool {
         let info = prop(message, "info");
         match prop(info, "role").as_str() {
             Some("user") => {
@@ -123,10 +122,10 @@ async fn visible_stored_messages<'a>(
                     .iter()
                     .find(|part| prop(*part, "type").as_str() == Some("compaction"))
                 {
-                    overflow_pending = prop(control, "overflow").as_bool() == Some(true);
-                    replay_expected_text = None;
-                    manual_boundary = prop(control, "auto").as_bool() != Some(true);
-                    continue;
+                    self.overflow_pending = prop(control, "overflow").as_bool() == Some(true);
+                    self.replay_expected_text = None;
+                    self.manual_boundary = prop(control, "auto").as_bool() != Some(true);
+                    return false;
                 }
                 let text = user_text(message);
                 if trim(&text).is_empty()
@@ -138,35 +137,48 @@ async fn visible_stored_messages<'a>(
                         prop(part, "type").as_str() == Some("text")
                             && prop(part, "synthetic").as_bool() == Some(true)
                     }) {
-                        overflow_pending = false;
-                        replay_expected_text = None;
+                        self.overflow_pending = false;
+                        self.replay_expected_text = None;
                     }
-                    continue;
+                    return false;
                 }
-                overflow_pending = false;
-                if replay_expected_text.take().as_ref() == Some(&text) {
-                    continue;
+                self.overflow_pending = false;
+                if self.replay_expected_text.take().as_ref() == Some(&text) {
+                    return false;
                 }
-                visible.push(message);
-                last_visible_user_text = Some(text);
+                self.last_visible_user_text = Some(text);
+                true
             }
             Some("assistant") if is_open_code_compaction_assistant(info) => {
                 let succeeded =
                     prop(info, "error").is_null() && prop(info, "finish").as_str() != Some("error");
-                replay_expected_text = (overflow_pending && succeeded)
-                    .then(|| last_visible_user_text.clone())
+                self.replay_expected_text = (self.overflow_pending && succeeded)
+                    .then(|| self.last_visible_user_text.clone())
                     .flatten();
-                overflow_pending = false;
-                if !succeeded || manual_boundary {
-                    visible.push(message);
-                }
-                manual_boundary = false;
+                self.overflow_pending = false;
+                let visible = !succeeded || self.manual_boundary;
+                self.manual_boundary = false;
+                visible
             }
             _ => {
-                overflow_pending = false;
-                replay_expected_text = None;
-                visible.push(message);
+                self.overflow_pending = false;
+                self.replay_expected_text = None;
+                true
             }
+        }
+    }
+}
+
+async fn visible_stored_messages<'a>(
+    raw: &'a [Value],
+    steps: &mut EventLoopSteps,
+) -> Vec<&'a Value> {
+    let mut visible = Vec::new();
+    let mut visibility = StoredMessageVisibility::default();
+    for message in raw {
+        steps.next().await;
+        if visibility.includes(message) {
+            visible.push(message);
         }
     }
     visible
@@ -334,154 +346,63 @@ pub async fn convert_open_code_stored_messages(
     let mut rows = Vec::new();
     for message in visible_stored_messages(raw, steps).await {
         steps.next().await;
-        let info = prop(message, "info");
-        let time = prop(info, "time");
-        // INFALLIBLE: a wall-clock reading fits a JavaScript Date.
-        let ts = date_to_iso(time.get("created"))
-            .unwrap_or_else(|| to_iso_string(clock.now_ms()).expect("valid wall clock time"));
-        let mut push = |message, entry: &Value, ordinal| {
-            let mut row = NativeSourced::new(message);
-            if let Some(entry) = entry.as_str().filter(|entry| !entry.is_empty()) {
-                attach_native_message_source(
-                    &mut row,
-                    Some(NativeMessageSourceInput {
-                        entry_id: Some(entry),
-                        within_source_ordinal: Some(ordinal),
-                        ..Default::default()
+        append_stored_message(message, clock, &mut rows);
+    }
+    rows
+}
+
+fn append_stored_message(
+    message: &Value,
+    clock: &dyn Clock,
+    rows: &mut Vec<NativeSourced<ChatMessage>>,
+) {
+    let info = prop(message, "info");
+    let time = prop(info, "time");
+    // INFALLIBLE: a wall-clock reading fits a JavaScript Date.
+    let ts = date_to_iso(time.get("created"))
+        .unwrap_or_else(|| to_iso_string(clock.now_ms()).expect("valid wall clock time"));
+    let mut push = |message, entry: &Value, ordinal| {
+        let mut row = NativeSourced::new(message);
+        if let Some(entry) = entry.as_str().filter(|entry| !entry.is_empty()) {
+            attach_native_message_source(
+                &mut row,
+                Some(NativeMessageSourceInput {
+                    entry_id: Some(entry),
+                    within_source_ordinal: Some(ordinal),
+                    ..Default::default()
+                }),
+            );
+        }
+        rows.push(row);
+    };
+    let id = prop(info, "id");
+    match prop(info, "role").as_str() {
+        Some("user") => {
+            let text = user_text(message);
+            let images = user_images(message);
+            if !trim(&text).is_empty() || !images.is_empty() {
+                push(
+                    ChatMessage::User(UserMessage {
+                        timestamp: ts,
+                        content: strip_resolved_file_mention_context(&text).to_owned(),
+                        images: (!images.is_empty()).then_some(images),
+                        metadata: None,
+                        presentation: None,
                     }),
+                    id,
+                    0.0,
                 );
             }
-            rows.push(row);
-        };
-        let id = prop(info, "id");
-        match prop(info, "role").as_str() {
-            Some("user") => {
-                let text = user_text(message);
-                let images = user_images(message);
-                if !trim(&text).is_empty() || !images.is_empty() {
-                    push(
-                        ChatMessage::User(UserMessage {
-                            timestamp: ts,
-                            content: strip_resolved_file_mention_context(&text).to_owned(),
-                            images: (!images.is_empty()).then_some(images),
-                            metadata: None,
-                            presentation: None,
-                        }),
-                        id,
-                        0.0,
-                    );
-                }
-            }
-            Some("assistant") => {
-                let failure = prop(info, "error");
-                let provider_error = stored_error_message(failure);
-                if is_open_code_compaction_assistant(info) {
-                    let finish = prop(info, "finish").as_str();
-                    if let Some(message) = provider_error.or_else(|| {
-                        (failure.is_null() && finish == Some("error"))
-                            .then_some("OpenCode session failed")
-                    }) {
-                        push(
-                            ChatMessage::Error(ErrorMessage {
-                                timestamp: ts,
-                                content: message.to_owned(),
-                            }),
-                            id,
-                            0.0,
-                        );
-                    } else if failure.is_null()
-                        && finish.is_some_and(|finish| {
-                            !finish.is_empty() && !matches!(finish, "tool-calls" | "unknown")
-                        })
-                        && let Some(completed) =
-                            time.get("completed").filter(|value| value.is_number())
-                    {
-                        push(
-                            ChatMessage::Compaction(CompactionMessage {
-                                timestamp: date_to_iso(Some(completed)).unwrap_or(ts),
-                                trigger: CompactionTrigger::Manual,
-                                summary: String::new(),
-                                pre_tokens: None,
-                                post_tokens: None,
-                            }),
-                            id,
-                            0.0,
-                        );
-                    }
-                    continue;
-                }
-                for part in parts(message) {
-                    let id = prop(part, "id");
-                    match prop(part, "type").as_str() {
-                        Some("reasoning") => {
-                            if let Some(content) = prop(part, "reasoning")
-                                .as_str()
-                                .or_else(|| prop(part, "text").as_str())
-                                .filter(|text| !trim(text).is_empty())
-                            {
-                                push(
-                                    ChatMessage::Thinking(ThinkingMessage {
-                                        timestamp: ts.clone(),
-                                        content: content.to_owned(),
-                                    }),
-                                    id,
-                                    0.0,
-                                );
-                            }
-                        }
-                        Some("text") => {
-                            if let Some(content) = prop(part, "text")
-                                .as_str()
-                                .filter(|text| !trim(text).is_empty())
-                            {
-                                push(
-                                    ChatMessage::Assistant(AssistantMessage {
-                                        timestamp: ts.clone(),
-                                        content: content.to_owned(),
-                                        questions: None,
-                                    }),
-                                    id,
-                                    0.0,
-                                );
-                            }
-                        }
-                        Some("tool") => {
-                            let state = prop(part, "state");
-                            let status = prop(state, "status").as_str();
-                            if !matches!(status, Some("completed" | "error")) {
-                                continue;
-                            }
-                            let tool = convert_open_code_tool_use(&ts, part);
-                            let tool_id = tool.tool_id().to_owned();
-                            push(ChatMessage::ToolUse(tool), id, 0.0);
-                            let is_error = status == Some("error");
-                            let content = if is_error {
-                                let failure = prop(state, "error");
-                                let failure = if is_truthy(failure) {
-                                    failure.clone()
-                                } else {
-                                    json!("Error")
-                                };
-                                normalize_tool_result_content(Some(&Opaque::from_value(failure)))
-                            } else {
-                                normalize_open_code_tool_result_content(prop(part, "tool"), state)
-                            };
-                            push(
-                                ChatMessage::ToolResult(ToolResultMessage::new(
-                                    ts.clone(),
-                                    tool_id,
-                                    content,
-                                    is_error,
-                                    None,
-                                )),
-                                id,
-                                1.0,
-                            );
-                        }
-                        _ => {}
-                    }
-                }
-                if let Some(message) = provider_error {
+        }
+        Some("assistant") => {
+            let failure = prop(info, "error");
+            let provider_error = stored_error_message(failure);
+            if is_open_code_compaction_assistant(info) {
+                let finish = prop(info, "finish").as_str();
+                if let Some(message) = provider_error.or_else(|| {
+                    (failure.is_null() && finish == Some("error"))
+                        .then_some("OpenCode session failed")
+                }) {
                     push(
                         ChatMessage::Error(ErrorMessage {
                             timestamp: ts,
@@ -490,19 +411,117 @@ pub async fn convert_open_code_stored_messages(
                         id,
                         0.0,
                     );
+                } else if failure.is_null()
+                    && finish.is_some_and(|finish| {
+                        !finish.is_empty() && !matches!(finish, "tool-calls" | "unknown")
+                    })
+                    && let Some(completed) = time.get("completed").filter(|value| value.is_number())
+                {
+                    push(
+                        ChatMessage::Compaction(CompactionMessage {
+                            timestamp: date_to_iso(Some(completed)).unwrap_or(ts),
+                            trigger: CompactionTrigger::Manual,
+                            summary: String::new(),
+                            pre_tokens: None,
+                            post_tokens: None,
+                        }),
+                        id,
+                        0.0,
+                    );
+                }
+                return;
+            }
+            for part in parts(message) {
+                let id = prop(part, "id");
+                match prop(part, "type").as_str() {
+                    Some("reasoning") => {
+                        if let Some(content) = prop(part, "reasoning")
+                            .as_str()
+                            .or_else(|| prop(part, "text").as_str())
+                            .filter(|text| !trim(text).is_empty())
+                        {
+                            push(
+                                ChatMessage::Thinking(ThinkingMessage {
+                                    timestamp: ts.clone(),
+                                    content: content.to_owned(),
+                                }),
+                                id,
+                                0.0,
+                            );
+                        }
+                    }
+                    Some("text") => {
+                        if let Some(content) = prop(part, "text")
+                            .as_str()
+                            .filter(|text| !trim(text).is_empty())
+                        {
+                            push(
+                                ChatMessage::Assistant(AssistantMessage {
+                                    timestamp: ts.clone(),
+                                    content: content.to_owned(),
+                                    questions: None,
+                                }),
+                                id,
+                                0.0,
+                            );
+                        }
+                    }
+                    Some("tool") => {
+                        let state = prop(part, "state");
+                        let status = prop(state, "status").as_str();
+                        if !matches!(status, Some("completed" | "error")) {
+                            continue;
+                        }
+                        let tool = convert_open_code_tool_use(&ts, part);
+                        let tool_id = tool.tool_id().to_owned();
+                        push(ChatMessage::ToolUse(tool), id, 0.0);
+                        let is_error = status == Some("error");
+                        let content = if is_error {
+                            let failure = prop(state, "error");
+                            let failure = if is_truthy(failure) {
+                                failure.clone()
+                            } else {
+                                json!("Error")
+                            };
+                            normalize_tool_result_content(Some(&Opaque::from_value(failure)))
+                        } else {
+                            normalize_open_code_tool_result_content(prop(part, "tool"), state)
+                        };
+                        push(
+                            ChatMessage::ToolResult(ToolResultMessage::new(
+                                ts.clone(),
+                                tool_id,
+                                content,
+                                is_error,
+                                None,
+                            )),
+                            id,
+                            1.0,
+                        );
+                    }
+                    _ => {}
                 }
             }
-            _ => {}
+            if let Some(message) = provider_error {
+                push(
+                    ChatMessage::Error(ErrorMessage {
+                        timestamp: ts,
+                        content: message.to_owned(),
+                    }),
+                    id,
+                    0.0,
+                );
+            }
         }
+        _ => {}
     }
-    rows
 }
 
 pub(crate) async fn load_legacy_open_code_chat_messages(
     id: Option<&str>,
     client: &dyn OpenCodeClient,
     options: &HistoryLoadOptions<'_>,
-    clock: &dyn Clock,
+    clock: impl Clock + Send + 'static,
 ) -> ExecutorResult<Vec<NativeSourced<ChatMessage>>> {
     let Some(id) = id.filter(|id| !id.is_empty()) else {
         return Ok(Vec::new());
@@ -514,22 +533,40 @@ pub async fn load_required_open_code_chat_messages(
     id: Option<&str>,
     client: &dyn OpenCodeClient,
     options: &HistoryLoadOptions<'_>,
-    clock: &dyn Clock,
+    clock: impl Clock + Send + 'static,
 ) -> ExecutorResult<Vec<NativeSourced<ChatMessage>>> {
     let messages = request_scoped_stored_messages(id, client, options)
         .await?
         .ok_or(OpenCodeTranscriptNotFoundError)?;
-    let mut steps = EventLoopSteps::new("opencode-history-conversion");
-    for message in &messages {
-        steps.next().await;
+    // Validation, projection, and dropping the decoded tree are whole-history work.
+    tokio::task::spawn_blocking(move || import_owned_messages(messages, &clock))
+        .await?
+        .map_err(|message| error("Error", message))
+}
+
+fn import_owned_messages(
+    messages: Vec<Value>,
+    clock: &dyn Clock,
+) -> Result<Vec<NativeSourced<ChatMessage>>, &'static str> {
+    validate_importable_messages(&messages)?;
+    let mut rows = Vec::new();
+    let mut visibility = StoredMessageVisibility::default();
+    for message in messages
+        .iter()
+        .filter(|message| visibility.includes(message))
+    {
+        append_stored_message(message, clock, &mut rows);
+    }
+    Ok(rows)
+}
+
+fn validate_importable_messages(messages: &[Value]) -> Result<(), &'static str> {
+    for message in messages {
         let info = prop(message, "info");
         let valid_info = prop(info, "id").as_str().is_some_and(|id| !id.is_empty())
             && matches!(prop(info, "role").as_str(), Some("user" | "assistant"));
         let Some(parts) = prop(message, "parts").as_array().filter(|_| valid_info) else {
-            return Err(error(
-                "Error",
-                "OpenCode stored transcript message is invalid",
-            ));
+            return Err("OpenCode stored transcript message is invalid");
         };
         for part in parts {
             let kind = prop(part, "type").as_str();
@@ -539,11 +576,11 @@ pub async fn load_required_open_code_chat_messages(
                     && !prop(part, "reasoning").is_string()
                     && !prop(part, "text").is_string())
             {
-                return Err(error("Error", "OpenCode stored transcript part is invalid"));
+                return Err("OpenCode stored transcript part is invalid");
             }
         }
     }
-    Ok(convert_open_code_stored_messages(&messages, &mut steps, clock).await)
+    Ok(())
 }
 
 pub async fn latest_open_code_stored_activity_at(

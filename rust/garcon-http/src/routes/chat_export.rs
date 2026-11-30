@@ -16,6 +16,7 @@ use http::{
     header::{CACHE_CONTROL, CONTENT_TYPE},
 };
 use serde_json::Value;
+use tokio_util::sync::CancellationToken;
 use url::Url;
 
 use crate::{
@@ -27,12 +28,24 @@ pub const CHAT_EXPORT_PATH: &str = "/api/v1/chats/export";
 
 pub fn create_chat_export_routes(service: &Rc<TranscriptExportService>) -> RouteMap<Route> {
     let service = Rc::clone(service);
-    let get = Route::new(Default::default(), move |request, url, _| {
-        let service = Rc::clone(&service);
+    let get = export_route(async move |query, signal| service.export(query, signal).await);
+    RouteMap::from([(CHAT_EXPORT_PATH.into(), [(Method::GET, get)].into())])
+}
+
+fn export_route(
+    export: impl AsyncFn(
+        TranscriptExportRequest,
+        &CancellationToken,
+    ) -> Result<Vec<u8>, Box<dyn std::error::Error>>
+    + 'static,
+) -> Route {
+    let export = Rc::new(export);
+    Route::new(Default::default(), move |request, url, _| {
+        let export = Rc::clone(&export);
         async move {
             let result = async {
                 let query = export_query(&url)?;
-                service.export(query, request.body().cancellation()).await
+                export(query, request.body().cancellation()).await
             }
             .await;
             let mut reply = match result {
@@ -51,8 +64,7 @@ pub fn create_chat_export_routes(service: &Rc<TranscriptExportService>) -> Route
                 .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
             Ok(reply)
         }
-    });
-    RouteMap::from([(CHAT_EXPORT_PATH.into(), [(Method::GET, get)].into())])
+    })
 }
 
 fn export_query(url: &Url) -> Result<TranscriptExportRequest, DomainError> {
@@ -97,7 +109,173 @@ fn export_query(url: &Url) -> Result<TranscriptExportRequest, DomainError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use garcon_contract::chat_export_contracts::TranscriptExportCategory;
+    use garcon_contract::{
+        chat_export_contracts::TranscriptExportCategory, error_codes::ErrorCode,
+    };
+    use http::Request;
+    use serde_json::json;
+
+    use crate::{
+        http_route::invoke_raw_route,
+        http_route_types::{HttpRouteContext, RouteBody},
+        listener::RequestBody,
+    };
+
+    const CHAT: &str = "1787505989127000";
+
+    async fn get(
+        route: &Route,
+        query: &str,
+        signal: CancellationToken,
+    ) -> (StatusCode, http::HeaderMap, Value) {
+        let url = Url::parse(&format!("http://localhost{CHAT_EXPORT_PATH}?{query}")).unwrap();
+        let request = Request::builder()
+            .uri(url.as_str())
+            .body(RequestBody::buffered(Default::default(), signal))
+            .unwrap();
+        let reply = invoke_raw_route(
+            route,
+            request,
+            url,
+            HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
+        )
+        .await
+        .unwrap();
+        let RouteBody::Buffered(Some(bytes)) = reply.body() else {
+            panic!("expected JSON");
+        };
+        (
+            reply.status(),
+            reply.headers().clone(),
+            garcon_js::json::from_slice(bytes).unwrap(),
+        )
+    }
+
+    fn exported(request: TranscriptExportRequest) -> Vec<u8> {
+        serde_json::to_vec(&json!({"success":true,"chatId":request.chat_id,"format":request.format,
+            "transcriptViewId":"view-1","lastOrdinal":0,"entryCount":0,"totalEntryCount":0,
+            "generatedAt":"2026-08-23T00:00:00.000Z","exclusions":request.exclusions,"omitted":[],"document":"# Empty\n"
+        })).unwrap()
+    }
+
+    #[tokio::test]
+    async fn returns_a_non_cacheable_authenticated_export_with_canonical_exclusions() {
+        let signal = CancellationToken::new();
+        let route = export_route({
+            let signal = signal.clone();
+            async move |request: TranscriptExportRequest, forwarded: &CancellationToken| {
+                assert_eq!(request.chat_id.to_string(), CHAT);
+                assert_eq!(request.format, TranscriptExportFormat::Xml);
+                assert_eq!(
+                    request.exclusions,
+                    [
+                        TranscriptExportCategory::ToolCalls,
+                        TranscriptExportCategory::Handoffs
+                    ]
+                );
+                assert!(!forwarded.is_cancelled());
+                signal.cancel();
+                assert!(forwarded.is_cancelled());
+                Ok(exported(request))
+            }
+        });
+        let Route::Ported { metadata, .. } = &route else {
+            panic!("expected installed route");
+        };
+        assert!(!metadata.no_auth);
+        let (status, headers, body) = get(
+            &route,
+            &format!(
+                "chatId={CHAT}&format=xml&exclude=handoffs&exclude=tool-calls&exclude=tool-calls"
+            ),
+            signal,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(headers[CACHE_CONTROL], "no-store");
+        assert_eq!(headers[CONTENT_TYPE], "application/json;charset=utf-8");
+        assert_eq!(body["success"], true);
+        assert_eq!(body["format"], "xml");
+        assert_eq!(body["exclusions"], json!(["tool-calls", "handoffs"]));
+    }
+
+    #[tokio::test]
+    async fn defaults_to_markdown_with_no_exclusions() {
+        let route = export_route(async |request: TranscriptExportRequest, _| {
+            assert_eq!(request.chat_id.to_string(), CHAT);
+            assert_eq!(request.format, TranscriptExportFormat::Markdown);
+            assert!(request.exclusions.is_empty());
+            Ok(exported(request))
+        });
+        let (status, _, body) =
+            get(&route, &format!("chatId={CHAT}"), CancellationToken::new()).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["format"], "markdown");
+    }
+
+    #[tokio::test]
+    async fn rejects_malformed_query_parameters_before_invoking_the_service() {
+        let route = export_route(async |_, _| panic!("invalid query must not reach export"));
+        for query in [
+            String::new(),
+            "chatId=bad".into(),
+            format!("chatId={CHAT}&chatId={CHAT}"),
+        ]
+        .into_iter()
+        .chain(
+            [
+                "format=json",
+                "format=xml&format=markdown",
+                "exclude=tools",
+                "exclude=tool-calls,tool-results",
+                "exclude=",
+            ]
+            .map(|suffix| format!("chatId={CHAT}&{suffix}")),
+        ) {
+            let (status, headers, body) = get(&route, &query, CancellationToken::new()).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{query}");
+            assert_eq!(headers[CACHE_CONTROL], "no-store");
+            assert_eq!(body["success"], false);
+            assert_eq!(body["errorCode"], "VALIDATION_FAILED");
+            assert_eq!(body["retryable"], false);
+        }
+    }
+
+    #[tokio::test]
+    async fn preserves_typed_service_failures_for_missing_raced_and_unavailable_transcripts() {
+        for (code, message, status, retryable) in [
+            (
+                ErrorCode::SESSION_NOT_FOUND,
+                "Session not found",
+                404,
+                false,
+            ),
+            (
+                ErrorCode::SOURCE_REVISION_CHANGED,
+                "View changed",
+                409,
+                true,
+            ),
+            (
+                ErrorCode::TRANSCRIPT_UNAVAILABLE,
+                "Transcript unavailable",
+                422,
+                false,
+            ),
+        ] {
+            let route = export_route(async move |_, _| {
+                Err(DomainError::new(code, message, status, retryable).into())
+            });
+            let (actual, headers, body) =
+                get(&route, &format!("chatId={CHAT}"), CancellationToken::new()).await;
+            assert_eq!(actual.as_u16(), status);
+            assert_eq!(headers[CACHE_CONTROL], "no-store");
+            assert_eq!(
+                body,
+                json!({"success":false,"errorCode":code.as_str(),"error":message,"retryable":retryable})
+            );
+        }
+    }
 
     fn query(query: &str) -> Result<TranscriptExportRequest, DomainError> {
         export_query(&Url::parse(&format!("http://localhost{CHAT_EXPORT_PATH}?{query}")).unwrap())

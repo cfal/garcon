@@ -11,7 +11,7 @@ use std::task::{Context, Poll};
 use bytes::Bytes;
 use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use futures::future::poll_fn;
-use futures::{Sink, SinkExt, StreamExt};
+use futures::{Sink, SinkExt, Stream, StreamExt};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::task::spawn_local;
 use tokio::time::timeout;
@@ -50,6 +50,12 @@ pub(super) enum Side {
 enum Outbound {
     Frame(Vec<u8>),
     Close,
+}
+
+enum Activity {
+    Flushed(Result<(), WebSocketError>),
+    Outgoing(Option<Outbound>),
+    Incoming(Option<Result<Message, WebSocketError>>),
 }
 
 /// Why the driver left the loop that serves the connection.
@@ -191,38 +197,61 @@ async fn drive<S>(
     let mut pending = VecDeque::new();
     let mut flushing_bytes = 0;
     let mut closing = false;
+    let mut read_first = false;
     let end = loop {
-        let mut end = None;
         let can_flush = !pending.is_empty() || flushing_bytes != 0;
-        tokio::select! {
+        let next = poll_fn(|cx| {
+            let mut incoming =
+                |cx: &mut Context<'_>| Pin::new(&mut reader).poll_next(cx).map(Activity::Incoming);
+            // Give each direction a turn under sustained bidirectional traffic.
+            if read_first && let Poll::Ready(activity) = incoming(cx) {
+                return Poll::Ready(activity);
+            }
+            if can_flush
+                && let Poll::Ready(result) =
+                    flush(&mut writer, &mut pending, &mut flushing_bytes, cx)
+            {
+                return Poll::Ready(Activity::Flushed(result));
+            }
+            if !closing && let Poll::Ready(signal) = Pin::new(&mut signals).poll_next(cx) {
+                return Poll::Ready(Activity::Outgoing(signal));
+            }
+            if read_first {
+                Poll::Pending
+            } else {
+                incoming(cx)
+            }
+        });
+        let activity = tokio::select! {
             biased;
-            _ = aborted.cancelled() => end = Some(End::Aborted),
-            result = poll_fn(|cx| flush(&mut writer, &mut pending, &mut flushing_bytes, cx)), if can_flush => match result {
+            _ = aborted.cancelled() => break End::Aborted,
+            activity = next => activity,
+        };
+        read_first = !matches!(activity, Activity::Incoming(_));
+        match activity {
+            Activity::Flushed(result) => match result {
                 Ok(()) => buffered.set(buffered.get() - std::mem::take(&mut flushing_bytes)),
-                Err(_) => end = Some(End::Failed(NoiseErrorCode::TransportClosed)),
+                Err(_) => break End::Failed(NoiseErrorCode::TransportClosed),
             },
-            signal = signals.next(), if !closing => match signal {
+            Activity::Outgoing(signal) => match signal {
                 Some(Outbound::Frame(frame)) => {
                     pending.push_back(frame);
                     if side == Side::Server && buffered.get() > BACKPRESSURE_LIMIT {
-                        end = Some(End::Failed(NoiseErrorCode::TransportClosed));
+                        break End::Failed(NoiseErrorCode::TransportClosed);
                     }
                 }
                 Some(Outbound::Close) => closing = true,
-                None => end = Some(End::Aborted),
+                None => break End::Aborted,
             },
-            message = reader.next() => match message {
+            Activity::Incoming(message) => match message {
                 Some(Ok(Message::Binary(bytes))) => socket.receive(NoiseFrame::Binary(&bytes)),
                 Some(Ok(Message::Text(_))) => socket.receive(NoiseFrame::Other),
                 Some(Ok(Message::Ping(_))) | Some(Ok(Message::Pong(_))) => {}
-                Some(Ok(Message::Close(_))) => end = Some(End::PeerClosed),
+                Some(Ok(Message::Close(_))) => break End::PeerClosed,
                 Some(Ok(Message::Frame(_))) => {}
-                Some(Err(error)) => end = Some(End::Failed(failure(&error))),
-                None => end = Some(End::Failed(NoiseErrorCode::TransportClosed)),
+                Some(Err(error)) => break End::Failed(failure(&error)),
+                None => break End::Failed(NoiseErrorCode::TransportClosed),
             },
-        }
-        if let Some(end) = end {
-            break end;
         }
         if closing && buffered.get() == 0 {
             break End::Closing;
@@ -250,5 +279,65 @@ async fn drive<S>(
             })
             .await;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::noise_ws::NoiseOptions;
+    use tokio::io::duplex;
+    use tokio::task::LocalSet;
+    use tokio_tungstenite::tungstenite::protocol::Role;
+
+    #[tokio::test]
+    async fn reads_and_writes_both_progress_when_both_queues_are_ready() {
+        LocalSet::new()
+            .run_until(exchange_with_both_queues_ready())
+            .await;
+    }
+
+    async fn exchange_with_both_queues_ready() {
+        let (local, remote) = duplex(4096);
+        let stream = WebSocketStream::from_raw_socket(local, Role::Client, None).await;
+        let mut peer = WebSocketStream::from_raw_socket(remote, Role::Server, None).await;
+        let (outgoing, signals) = unbounded();
+        for _ in 0..32 {
+            outgoing.unbounded_send(Outbound::Frame(vec![1])).unwrap();
+        }
+        let buffered = Rc::new(Cell::new(32));
+        for _ in 0..8 {
+            peer.send(Message::Pong(Bytes::new())).await.unwrap();
+        }
+        peer.send(Message::Close(None)).await.unwrap();
+        let socket = NoiseConnection::new(
+            true,
+            NoiseOptions {
+                psk: vec![7; 32],
+                context: "synthetic-scheduler".into(),
+                limits: None,
+                on_message: Rc::new(|_, _| Ok(())),
+                on_open: None,
+                on_error: None,
+                on_close: None,
+            },
+            None,
+        )
+        .unwrap();
+        // Both sides fit in the duplex buffer: there is no OS scheduling or backpressure.
+        drive(
+            socket,
+            stream,
+            signals,
+            buffered.clone(),
+            CancellationToken::new(),
+            Side::Client,
+        )
+        .await;
+        assert!(
+            (1..32).contains(&buffered.get()),
+            "queued bytes: {}",
+            buffered.get()
+        );
     }
 }
