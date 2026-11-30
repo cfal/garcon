@@ -8,6 +8,7 @@ use garcon_base::path_boundary::assert_real_within_base;
 use garcon_contract::project_resolution::ProjectResolution;
 use garcon_contract::ticket_validation::{ticket_record, ticket_string};
 use garcon_contract::tickets::TicketProjectDefault;
+use garcon_interface::abort_signal::AbortSignal;
 use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome};
 use garcon_interface::execution_runtime::{
     ExecutionProjectInspectRequest, ExecutionProjectInspectResponse, ExecutionProjectService,
@@ -92,10 +93,17 @@ impl ProjectService {
     pub async fn ticket_project_default_raw(
         &self,
         request: &Value,
-        options: Option<ExecutorCallOptions>,
+        options: Option<ExecutorCallOptions<AbortSignal>>,
     ) -> ExecutorResult<TicketProjectDefault> {
-        let options = options.as_ref();
-        (self.assert_available)(options)?;
+        let token_options = options.as_ref().map(ExecutorCallOptions::token_options);
+        let signal = options.as_ref().and_then(|options| options.signal.as_ref());
+        let assert_available = || {
+            if let Some(signal) = signal {
+                signal.throw_if_aborted()?;
+            }
+            (self.assert_available)(token_options.as_ref())
+        };
+        assert_available()?;
         let input = ticket_record(request, &["projectPath"])?;
         let path = ticket_string(
             input.get("projectPath").unwrap_or(&Value::Null),
@@ -103,7 +111,6 @@ impl ProjectService {
         )?;
         let base = to_native_path(&self.project_base_path, None);
         let directory = to_native_path(path, None);
-        let signal = options.and_then(|options| options.signal.as_ref());
         let result = resolve_ticket_project_default_with_environment(
             &directory,
             signal,
@@ -113,7 +120,7 @@ impl ProjectService {
             },
         )
         .await?;
-        (self.assert_available)(options)?;
+        assert_available()?;
         Ok(result)
     }
 
@@ -155,7 +162,7 @@ impl ExecutionProjectService for ProjectService {
     async fn ticket_project_default(
         &self,
         request: TicketProjectDefaultRequest,
-        options: Option<ExecutorCallOptions>,
+        options: Option<ExecutorCallOptions<AbortSignal>>,
     ) -> ExecutorResult<TicketProjectDefault> {
         self.ticket_project_default_raw(&json!({"projectPath": request.project_path}), options)
             .await

@@ -56,6 +56,11 @@ impl RequestBody {
         Self::buffered(Bytes::new(), cancellation)
     }
 
+    #[cfg(feature = "test-support")]
+    pub fn buffered_for_test(body: Bytes, cancellation: CancellationToken) -> Self {
+        Self::buffered(body, cancellation)
+    }
+
     pub(crate) fn buffered(body: Bytes, cancellation: CancellationToken) -> Self {
         Self {
             source: RequestBodySource::Buffered(Full::new(body)),

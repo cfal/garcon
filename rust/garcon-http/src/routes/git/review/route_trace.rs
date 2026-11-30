@@ -5,7 +5,7 @@ use garcon_contract::{
         GitHistoryCommitListResponse, GitQuickSummaryResponse, GitReviewDocumentFileBodiesResponse,
         GitWorkbenchSnapshotResponse, GitWorkingTreeFingerprintResponse,
     },
-    git_diagnostics::{GitOperationDiagnostics, GitReviewRoutePhaseName},
+    git_diagnostics::{GitOperationDiagnostics, GitReviewRouteMetrics, GitReviewRoutePhase},
 };
 use garcon_js::{json::stringify, math_round};
 use serde_json::json;
@@ -25,8 +25,6 @@ enum TraceMetrics {
 pub(super) struct TraceTimings {
     pub total: f64,
     pub git: f64,
-    pub call: f64,
-    pub serialize: f64,
 }
 
 impl GitRouteTrace {
@@ -42,16 +40,24 @@ impl GitRouteTrace {
         matches!(self.metrics, TraceMetrics::Summary(_))
     }
 
+    pub(super) fn metrics<'a>(
+        &self,
+        diagnostics: Option<&'a GitOperationDiagnostics>,
+    ) -> Option<&'a GitReviewRouteMetrics> {
+        diagnostics
+            .filter(|_| !matches!(self.metrics, TraceMetrics::CommandsOnly))
+            .map(|d| &d.metrics)
+    }
+
     pub(super) fn log(
         &self,
         logger: &dyn Logger,
         diagnostics: Option<&GitOperationDiagnostics>,
         response_bytes: usize,
         time: TraceTimings,
+        phases: &[GitReviewRoutePhase],
     ) {
-        let metrics = diagnostics
-            .filter(|_| !matches!(self.metrics, TraceMetrics::CommandsOnly))
-            .map(|d| &d.metrics);
+        let metrics = self.metrics(diagnostics);
         let commands = diagnostics.map_or(&[][..], |d| d.commands.as_slice());
         let slowest = commands.iter().reduce(|left, right| {
             if right.duration_ms.0 > left.duration_ms.0 {
@@ -67,20 +73,10 @@ impl GitRouteTrace {
                     .bytes()
                     .all(|b| b.is_ascii_alphabetic() || b == b'-')
             });
-        let mut phases = Vec::new();
-        let phase = |name, duration| json!({"name": name, "durationMs": math_round(duration)});
-        if let Some(metrics) = metrics {
-            phases.extend(
-                metrics
-                    .phases
-                    .iter()
-                    .map(|p| phase(p.name, p.duration_ms.0)),
-            );
-        }
-        if self.measures_summary() {
-            phases.push(phase(GitReviewRoutePhaseName::SummaryGit, time.call));
-        }
-        phases.push(phase(GitReviewRoutePhaseName::Serialize, time.serialize));
+        let phases: Vec<_> = phases
+            .iter()
+            .map(|phase| json!({"name": phase.name, "durationMs": math_round(phase.duration_ms.0)}))
+            .collect();
         let mut fields = json!({
             "route": self.route,
             "status": self.status,

@@ -4,10 +4,11 @@ import { join } from 'node:path';
 import type { ApiProviderCatalogEntry, ApiProviderCreateResult, ApiProviderManagement, ApiProviderUpdateResult } from '../../../common/api-providers.js';
 import type { RemoteSettingsSnapshot } from '../../../common/settings.js';
 import { ApiProvidersInvalidatedMessage } from '../../../common/ws-events.js';
+import { backendsForTrace } from '../../support/execution-backend.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 
-test.each(['remote-controller-dials', 'remote-executor-dials'] as const)('provider grants survive restart and fence every new admission (%s)', async (executionBackend) => {
+test.each(backendsForTrace(['remote-controller-dials', 'remote-executor-dials']))('provider grants survive restart and fence every new admission (%s)', async (executionBackend) => {
   await withIntegrationFixture(`provider-assignments-${executionBackend}`, async (fixture) => {
     let client = fixture.client;
     const agent = fixture.directAgents.openAi;
@@ -64,7 +65,7 @@ test.each(['remote-controller-dials', 'remote-executor-dials'] as const)('provid
   }, { executionBackend });
 }, 45_000);
 
-test('external provider edits take effect after controller restart, not during execution', async () => {
+test.skipIf(backendsForTrace(['remote-executor-dials']).length === 0)('external provider edits take effect after controller restart, not during execution', async () => {
   await withIntegrationFixture('provider-restart-config', async (fixture) => {
     const path = join(fixture.dirs.config, 'api-providers.json');
     const stored = JSON.parse(await readFile(path, 'utf8'));
@@ -82,7 +83,7 @@ test('external provider edits take effect after controller restart, not during e
   }, { executionBackend: 'remote-executor-dials' });
 }, 45_000);
 
-test.each(['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const)('provider saves apply draft executor sets, including offline hosts (%s)', async (executionBackend) => {
+test.each(backendsForTrace(['in-process', 'remote-controller-dials', 'remote-executor-dials']))('provider saves apply draft executor sets, including offline hosts (%s)', async (executionBackend) => {
   await withIntegrationFixture(`provider-save-${executionBackend}`, async ({ client, fakeProviders }) => {
     const offline = await client.post<{ id: string }>('/api/v1/executors', { label: 'Synthetic offline worker', direction: 'executor-connects' });
     const executorIds = [...new Set(['local', client.executorId, offline.id])];

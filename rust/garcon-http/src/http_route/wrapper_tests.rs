@@ -139,6 +139,7 @@ async fn returns_400_for_typed_malformed_json_errors() {
     let (status, body) = json_reply(&router, buffered_post("/tools/post", b"{}")).await;
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(body["error"], "Malformed JSON");
+    assert_eq!(body["success"], false);
 }
 
 #[tokio::test]

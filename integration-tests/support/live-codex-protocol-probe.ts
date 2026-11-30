@@ -21,6 +21,8 @@ export interface LiveCodexProtocolProbe {
 
 export interface LiveCodexApprovalRequest {
   readonly method: string;
+  readonly requestIdDigest: string;
+  readonly appServerPid: number;
   readonly approvalId: string | null;
   readonly itemId: string | null;
   readonly kind: string | null;
@@ -30,6 +32,8 @@ interface LiveCodexProbeEntry {
   type: 'approval-request' | 'command-item' | 'completed-command-item' | 'approval-resolved' | 'turn-started';
   approvalIndex?: number;
   method?: string;
+  requestIdDigest?: string;
+  appServerPid?: number;
   approvalId?: string | null;
   itemId?: string | null;
   kind?: string | null;
@@ -68,9 +72,12 @@ export function createLiveCodexProtocolProbe(
 
   async function readApprovalRequestDetails(): Promise<LiveCodexApprovalRequest[]> {
     return (await readProbeEntries(approvalPath)).flatMap((entry) => {
-      if (entry.type !== 'approval-request' || typeof entry.method !== 'string') return [];
+      if (entry.type !== 'approval-request' || typeof entry.method !== 'string'
+        || typeof entry.requestIdDigest !== 'string' || entry.appServerPid === undefined) return [];
       return [{
         method: entry.method,
+        requestIdDigest: entry.requestIdDigest,
+        appServerPid: entry.appServerPid,
         approvalId: typeof entry.approvalId === 'string' ? entry.approvalId : null,
         itemId: typeof entry.itemId === 'string' ? entry.itemId : null,
         kind: typeof entry.kind === 'string' ? entry.kind : null,

@@ -40,7 +40,7 @@ export type ChatCompletionsFault =
     }
   // Clean close before the [DONE] sentinel; some SDKs accept this as a complete response.
   | { readonly kind: 'stream-error'; readonly message: string }
-  | { readonly kind: 'stream-stall' }
+  | { readonly kind: 'stream-stall'; readonly text?: string }
   // A provider error frame mid-stream, as OpenAI emits for overloaded models.
   | { readonly kind: 'stream-error-frame'; readonly message: string };
 
@@ -264,7 +264,10 @@ function stalledSseResponse(chunks: Chunk[], signal: AbortSignal): Response {
   let onAbort: () => void;
   return new Response(new ReadableStream<Uint8Array>({
     start(controller) {
-      controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(chunks[0])}\n\n`));
+      const encoder = new TextEncoder();
+      for (const payload of chunks) {
+        controller.enqueue(encoder.encode(`data: ${JSON.stringify(payload)}\n\n`));
+      }
       onAbort = () => controller.close();
       if (signal.aborted) onAbort();
       else signal.addEventListener('abort', onAbort, { once: true });
@@ -465,7 +468,8 @@ export class FakeChatCompletionsModel {
         return sseErrorFrameResponse(turnChunks([], recorded), turn.message);
       }
       if (turn.kind === 'stream-stall') {
-        return stalledSseResponse(turnChunks([], recorded), request.signal);
+        const blocks = turn.text === undefined ? [] : [chatCompletionsText(turn.text)];
+        return stalledSseResponse(turnChunks(blocks, recorded).slice(0, 1 + blocks.length), request.signal);
       }
       return sseResponse(turnChunks([], recorded), { truncated: true });
     }

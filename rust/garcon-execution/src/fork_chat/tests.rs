@@ -1,11 +1,17 @@
-use std::{path::Path, process::Command};
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 use garcon_chats::{
     agent_ownership_journal::{OwnershipAgent, OwnershipAgentDirectory, OwnershipLedger},
     metadata_store::{MetadataIndexOptions, ledger_transcript_source::LedgerMetadataSource},
     store::RegistryEvent,
 };
-use garcon_contract::{chat_id::parse_chat_id, chat_types::parse_chat_message};
+use garcon_contract::{
+    chat_id::parse_chat_id,
+    chat_types::{ChatMessage, parse_chat_message},
+};
 use garcon_interface::resources::AgentResourceScope;
 use garcon_js::clock::ManualClock;
 use garcon_ledger::contracts::transcript_view_id;
@@ -18,6 +24,8 @@ use super::*;
 const SOURCE: &str = "1795810498301000";
 pub(crate) const TARGET: &str = "1795810498301001";
 const AT: &str = "2026-11-28T09:00:00.000Z";
+const CRASH_ARTIFACT: &str = "synthetic-native-fork.jsonl";
+const FORK_CRASH_EXIT: i32 = 77;
 
 struct NoAgents;
 impl OwnershipAgentDirectory for NoAgents {
@@ -37,13 +45,16 @@ impl OwnershipLedger for FixtureLedger {
 #[derive(Clone, Copy)]
 pub(crate) enum ForkMode {
     Native,
+    DeepNative,
     Unmaterialized,
     CancelAfterFork,
     MissingHistory,
+    ExitBeforeRegistration,
 }
 
 pub(crate) struct Sessions {
     mode: ForkMode,
+    crash_artifact: Option<PathBuf>,
     pub(crate) calls: RefCell<Vec<Value>>,
 }
 
@@ -76,6 +87,9 @@ impl ForkSessions for Sessions {
         if matches!(self.mode, ForkMode::CancelAfterFork) {
             input.signal.token().cancel();
         }
+        if let Some(path) = &self.crash_artifact {
+            std::fs::write(path, &session.agent_session_id)?;
+        }
         Ok(Some(ForkedAgentSessionOutcome::Materialized {
             session,
             cleanup: Box::new(cleanup),
@@ -94,6 +108,10 @@ impl ForkSessions for Sessions {
         self.calls
             .borrow_mut()
             .push(json!({"readHistory": input.fork.session.agent_session_id}));
+        if self.crash_artifact.is_some() {
+            // The native artifact exists, but core has not created the target ledger or registry entry.
+            std::process::exit(FORK_CRASH_EXIT);
+        }
         if matches!(self.mode, ForkMode::MissingHistory) {
             return Err(DomainError::new(
                 ErrorCode::HISTORY_LOAD_FAILED,
@@ -103,11 +121,71 @@ impl ForkSessions for Sessions {
             )
             .into());
         }
+        if matches!(self.mode, ForkMode::DeepNative) {
+            let depth = garcon_js::json::MAX_JSON_DEPTH - 2;
+            let wire = format!(
+                r#"{{"type":"tool-result","timestamp":"{AT}","toolId":"synthetic-tool","content":{}"child native leaf"{}}}"#,
+                r#"{"nested":"#.repeat(depth),
+                "}".repeat(depth),
+            );
+            let wire = Opaque::parse(&wire)?;
+            let message = parse_chat_message(wire.as_value())?.unwrap();
+            return Ok(Some(vec![LedgerRowDraft {
+                at: AT.into(),
+                provider_meta: None,
+                data: LedgerRowData::ProviderRow { message },
+            }]));
+        }
         Ok(Some(vec![assistant(
             "Reply from the fork",
             "fork-position",
         )]))
     }
+}
+
+#[test]
+fn fork_seeds_a_depth_limit_native_row_on_a_small_stack() {
+    std::thread::Builder::new()
+        .stack_size(1024 * 1024)
+        .spawn(|| {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(LocalSet::new().run_until(async {
+                    let root = tempfile::tempdir().unwrap();
+                    let (service, _, source) =
+                        fixture(root.path(), ForkMode::DeepNative, true).await;
+                    let target = parse_chat_id(&json!(TARGET)).unwrap();
+                    let fork = service
+                        .create(ForkChatInput {
+                            source: &source.entry,
+                            source_chat_id: &source.id,
+                            target_chat_id: &target,
+                            signal: TranscriptReadSignal::new(&CancellationToken::new()),
+                            up_to_ordinal: Some(3),
+                            allow_handoff_fork: false,
+                        })
+                        .await
+                        .unwrap();
+                    let rows = service.ledger.current_rows(TARGET).unwrap();
+                    let LedgerRowData::ProviderRow {
+                        message: ChatMessage::ToolResult(result),
+                    } = &rows.last().unwrap().data
+                    else {
+                        panic!("expected the child native tool result");
+                    };
+                    let mut nested = result.content.as_value();
+                    for _ in 0..(garcon_js::json::MAX_JSON_DEPTH - 2) {
+                        nested = &nested["nested"];
+                    }
+                    assert_eq!(nested, "child native leaf");
+                    fork.rollback().await.unwrap();
+                }));
+        })
+        .unwrap()
+        .join()
+        .unwrap();
 }
 
 fn assistant(content: &str, position: &str) -> LedgerRowDraft {
@@ -168,6 +246,8 @@ pub(crate) async fn fixture(
     .await;
     let sessions = Rc::new(Sessions {
         mode,
+        crash_artifact: matches!(mode, ForkMode::ExitBeforeRegistration)
+            .then(|| root.join(CRASH_ARTIFACT)),
         calls: RefCell::default(),
     });
     let mut source = NewChatRegistryEntry::new(
@@ -224,6 +304,58 @@ pub(crate) async fn fixture(
         sessions,
         source,
     )
+}
+
+#[tokio::test]
+async fn tlv5_a15_a_crash_after_native_materialization_does_not_journal_an_unregistered_fork() {
+    const ROOT_ENV: &str = "GARCON_TEST_FORK_CRASH_ROOT";
+    LocalSet::new()
+        .run_until(async {
+            if let Some(root) = std::env::var_os(ROOT_ENV) {
+                let (service, _, source) =
+                    fixture(Path::new(&root), ForkMode::ExitBeforeRegistration, true).await;
+                service.registry.flush().await.unwrap();
+                let target = parse_chat_id(&json!(TARGET)).unwrap();
+                let token = CancellationToken::new();
+                let result = service
+                    .create(ForkChatInput {
+                        source: &source.entry,
+                        source_chat_id: &source.id,
+                        target_chat_id: &target,
+                        signal: TranscriptReadSignal::new(&token),
+                        up_to_ordinal: None,
+                        allow_handoff_fork: false,
+                    })
+                    .await;
+                panic!("Expected abrupt exit after materialization, got {:?}", result.err());
+            }
+
+            let root = tempfile::tempdir().unwrap();
+            let child = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", concat!(
+                    "fork_chat::tests::",
+                    "tlv5_a15_a_crash_after_native_materialization_does_not_journal_an_unregistered_fork"
+                )])
+                .env(ROOT_ENV, root.path())
+                .output()
+                .unwrap();
+            assert_eq!(
+                child.status.code(),
+                Some(FORK_CRASH_EXIT),
+                "{}\n{}",
+                String::from_utf8_lossy(&child.stdout),
+                String::from_utf8_lossy(&child.stderr)
+            );
+            assert!(!root.path().join("agent-ownership-journal.json").exists());
+            let (reopened, _, _) = fixture(root.path(), ForkMode::Native, false).await;
+            assert!(reopened.registry.get_chat(TARGET).is_none());
+            assert!(reopened.ledger.current_view(TARGET).unwrap().is_none());
+            assert_eq!(
+                std::fs::read_to_string(root.path().join(CRASH_ARTIFACT)).unwrap(),
+                "forked-session"
+            );
+        })
+        .await;
 }
 
 #[tokio::test]

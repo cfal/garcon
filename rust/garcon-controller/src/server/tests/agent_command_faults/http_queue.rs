@@ -1,3 +1,4 @@
+use super::transcript_publication::Browser;
 use super::*;
 
 async fn with_pause(check: impl AsyncFnOnce(&Fixture, String, &Value)) {
@@ -59,6 +60,76 @@ pub(super) async fn control(f: &Fixture) -> Value {
         .await;
     assert_eq!(status, 200, "{body}");
     body["control"].clone()
+}
+
+#[tokio::test]
+async fn tlv5_l06_05_commits_the_prior_terminal_before_dispatching_a_queued_successor() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::open(true).await;
+            timeout(WAIT, async {
+                let mut browser = Browser::connect(&f.controller).await;
+                browser
+                    .send(json!({"type":"ws-ping","clientRequestId":"queue-attach","sentAt":0}))
+                    .await;
+                assert_eq!(
+                    browser.next_matching(&["ws-pong"]).await["clientRequestId"],
+                    "queue-attach"
+                );
+                let (prior, release) = start_held_run(&f).await;
+                enqueue(&f, "successor").await;
+                let prior_input = browser.next_matching(&["chat-messages"]).await;
+                assert_eq!(
+                    prior_input["messages"][0]["message"]["content"],
+                    "Synthetic setup prompt"
+                );
+
+                let (reached_successor, at_dispatch) = oneshot::channel();
+                let store = f.store.clone();
+                f.provider.before_resume.set(Some(Box::new(move |request| {
+                    reached_successor
+                        .send((
+                            request.context.run_id.clone(),
+                            store.current_rows(CHAT).unwrap(),
+                        ))
+                        .unwrap();
+                })));
+                release.send(()).unwrap();
+                let (successor, rows) = at_dispatch.await.unwrap();
+                assert_ne!(prior, successor);
+                let [session, input, terminal, queued] = rows.as_slice() else {
+                    panic!("unexpected ledger at successor dispatch: {rows:?}");
+                };
+                assert!(matches!(&session.data, LedgerRowData::Session { .. }));
+                assert!(matches!(&input.data, LedgerRowData::UserInput { detail }
+                if detail.message.content == "Synthetic setup prompt"));
+                assert!(matches!(
+                    &terminal.data,
+                    LedgerRowData::RunEnded {
+                        outcome: RunOutcome::Finished,
+                        ..
+                    }
+                ));
+                assert!(matches!(&queued.data, LedgerRowData::UserInput { detail }
+                if detail.message.content == "Synthetic successor"));
+
+                let prior_terminal = browser.next_matching(&["chat-messages"]).await;
+                assert_eq!(prior_terminal["turnId"], prior);
+                assert_eq!(prior_terminal["lastOrdinal"], terminal.ordinal);
+                let queued_input = browser.next_matching(&["chat-messages"]).await;
+                assert_eq!(queued_input["lastOrdinal"], queued.ordinal);
+                assert_eq!(
+                    queued_input["messages"][0]["message"]["content"],
+                    "Synthetic successor"
+                );
+                let next_terminal = browser.next_matching(&["chat-messages"]).await;
+                assert_eq!(next_terminal["turnId"], successor);
+            })
+            .await
+            .unwrap();
+            f.close().await;
+        })
+        .await;
 }
 
 fn move_input(source: &str, target: &str, key: &str) -> Value {
@@ -199,6 +270,66 @@ async fn queue_mutations_return_normalized_authoritative_state() {
         assert_eq!(current["queue"]["entries"], json!([]));
         assert_eq!(current["queue"]["recentlyDispatched"][0]["entryId"], first);
         assert_eq!(f.provider.resumed.borrow().len(), 2);
+        release.send(()).unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn tlv5_l04_03_queue_removal_publishes_only_after_the_input_commits() {
+    with_pause(async |f, entry, paused| {
+        const MESSAGE: &str = "message-first";
+        assert!(
+            f.store
+                .find_submission_row(CHAT, &f.view, MESSAGE)
+                .unwrap()
+                .is_none()
+        );
+        let dequeued = Rc::new(Cell::new(false));
+        let _dequeue = f.execution().on_execution_control_updated({
+            let store = f.store.clone();
+            let view = f.view.clone();
+            let dequeued = dequeued.clone();
+            let entry = entry.clone();
+            move |chat, event| {
+                if chat == CHAT
+                    && event
+                        .recently_dispatched
+                        .iter()
+                        .any(|receipt| receipt.entry_id == entry)
+                {
+                    assert!(event.entries.iter().all(|candidate| candidate.id != entry));
+                    assert!(store.find_submission_row(CHAT, &view, MESSAGE)?.is_some());
+                    dequeued.set(true);
+                }
+                Ok(())
+            }
+        });
+        f.provider.before_resume.set(Some(Box::new({
+            let dequeued = dequeued.clone();
+            move |request| {
+                assert!(
+                    dequeued.get(),
+                    "provider launch preceded dequeue publication"
+                );
+                assert_eq!(request.prompt, "Synthetic first");
+            }
+        })));
+        let (invoked, release) = hold_provider(f);
+        let (status, _, body) = f
+            .http(
+                "POST",
+                "queue/resume",
+                json!({
+                    "chatId": CHAT, "pauseId": paused["queue"]["pause"]["id"],
+                }),
+            )
+            .await;
+        assert_eq!(status, 200, "{body}");
+        timeout(WAIT, invoked).await.unwrap().unwrap();
+        let current = control(f).await;
+        assert_eq!(current["queue"]["entries"], json!([]));
+        assert_eq!(current["queue"]["recentlyDispatched"][0]["entryId"], entry);
         release.send(()).unwrap();
     })
     .await;

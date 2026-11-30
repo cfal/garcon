@@ -11,7 +11,8 @@
 //!
 //! - A number beyond the `f64` range. `[1e400]`: the original reads an infinity
 //!   and prints `[null]`; here it is a parse error.
-//! - Container nesting beyond [`MAX_JSON_DEPTH`] is a parse error.
+//! - Nesting beyond [`MAX_JSON_DEPTH`] is a parse error, with a bounded allowance
+//!   for transcript transport envelopes.
 //! - A lone surrogate escape. `{"a":"\\ud800"}`: the original prints
 //!   `{"a":"\\ud800"}`; here the string holds U+FFFD instead.
 //!
@@ -35,6 +36,13 @@ use crate::js::{Number as JsNumber, array_index, sort_object_keys};
 /// recursive `Value` destruction on the smallest production thread stacks.
 pub const MAX_JSON_DEPTH: usize = 3_072;
 
+/// A stored row starts with one payload object. A producer frame wraps its
+/// message or metadata in five containers: frame, notification, event, rows,
+/// and row. This is also the depth of a transcript page in a forwarded CLI
+/// RPC result (frame, dispatch reply, page, messages, and entry).
+pub const TRANSCRIPT_ENVELOPE_DEPTH_MARGIN: usize = 5 - 1;
+pub const MAX_TRANSCRIPT_ENVELOPE_DEPTH: usize = MAX_JSON_DEPTH + TRANSCRIPT_ENVELOPE_DEPTH_MARGIN;
+
 const SERDE_DEFAULT_DEPTH: usize = 128;
 const DEEP_JSON_STACK_BYTES: usize = 16 * 1024 * 1024;
 const JSON_STACK_RED_ZONE_BYTES: usize = 64 * 1024;
@@ -42,31 +50,65 @@ const JSON_STACK_SEGMENT_BYTES: usize = 2 * 1024 * 1024;
 
 /// Reads JSON text that came from outside into `T`.
 pub fn from_str<T: DeserializeOwned>(text: &str) -> Result<T, serde_json::Error> {
-    from_str_with_surrogate_replacement(text, SurrogateReplacement::Escape(b"\\uFFFD"))
+    from_slice(text.as_bytes())
 }
 
 fn from_str_with_surrogate_replacement<T: DeserializeOwned>(
     text: &str,
     replacement: SurrogateReplacement,
 ) -> Result<T, serde_json::Error> {
-    deserialize(&replace_lone_surrogates(text.as_bytes(), replacement))
+    deserialize(
+        &replace_lone_surrogates(text.as_bytes(), replacement),
+        MAX_JSON_DEPTH,
+    )
 }
 
 /// Reads JSON bytes that came from outside into `T`.
 pub fn from_slice<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, serde_json::Error> {
-    deserialize(&replace_lone_surrogates(
-        bytes,
-        SurrogateReplacement::Escape(b"\\uFFFD"),
-    ))
+    deserialize_replacing_lone_surrogates(bytes, MAX_JSON_DEPTH)
+}
+
+/// Reads a transport or archive envelope containing a transcript row.
+pub fn from_str_in_transcript_envelope<T: DeserializeOwned>(
+    text: &str,
+) -> Result<T, serde_json::Error> {
+    from_slice_in_transcript_envelope(text.as_bytes())
+}
+
+/// Reads a transport or archive envelope containing a transcript row.
+pub fn from_slice_in_transcript_envelope<T: DeserializeOwned>(
+    bytes: &[u8],
+) -> Result<T, serde_json::Error> {
+    deserialize_replacing_lone_surrogates(bytes, MAX_TRANSCRIPT_ENVELOPE_DEPTH)
+}
+
+fn deserialize_replacing_lone_surrogates<T: DeserializeOwned>(
+    bytes: &[u8],
+    limit: usize,
+) -> Result<T, serde_json::Error> {
+    deserialize(
+        &replace_lone_surrogates(bytes, SurrogateReplacement::Escape(b"\\uFFFD")),
+        limit,
+    )
 }
 
 /// Reads borrowed raw tokens without replacing escapes in their source text.
 pub fn from_raw_str<'de, T: Deserialize<'de>>(text: &'de str) -> Result<T, serde_json::Error> {
-    deserialize(text.as_bytes())
+    deserialize(text.as_bytes(), MAX_JSON_DEPTH)
 }
 
-fn deserialize<'de, T: Deserialize<'de>>(bytes: &'de [u8]) -> Result<T, serde_json::Error> {
-    let depth = nesting_depth(bytes)?;
+/// Reads borrowed raw tokens from a transport envelope without replacing escapes.
+pub fn from_raw_str_in_transcript_envelope<'de, T: Deserialize<'de>>(
+    text: &'de str,
+) -> Result<T, serde_json::Error> {
+    deserialize(text.as_bytes(), MAX_TRANSCRIPT_ENVELOPE_DEPTH)
+}
+
+fn deserialize<'de, T: Deserialize<'de>>(
+    bytes: &'de [u8],
+    limit: usize,
+) -> Result<T, serde_json::Error> {
+    let depth = nesting_depth(bytes, limit)?;
     let read = || {
         let mut decoder = serde_json::Deserializer::from_slice(bytes);
         if depth >= SERDE_DEFAULT_DEPTH {
@@ -84,7 +126,12 @@ fn deserialize<'de, T: Deserialize<'de>>(bytes: &'de [u8]) -> Result<T, serde_js
     }
 }
 
-fn nesting_depth(bytes: &[u8]) -> Result<usize, serde_json::Error> {
+/// Checks the stored row depth of an already serialized JSON value.
+pub fn check_depth(bytes: &[u8]) -> Result<(), serde_json::Error> {
+    nesting_depth(bytes, MAX_JSON_DEPTH).map(|_| ())
+}
+
+fn nesting_depth(bytes: &[u8], limit: usize) -> Result<usize, serde_json::Error> {
     let mut depth = 0_usize;
     let mut max_depth = 0;
     let mut in_string = false;
@@ -97,7 +144,7 @@ fn nesting_depth(bytes: &[u8]) -> Result<usize, serde_json::Error> {
             }
             b'[' | b'{' if !in_string => {
                 depth += 1;
-                if depth > MAX_JSON_DEPTH {
+                if depth > limit {
                     return Err(serde::de::Error::custom("recursion limit exceeded"));
                 }
                 max_depth = max_depth.max(depth);
@@ -378,8 +425,8 @@ impl Opaque {
     }
 
     /// The value tree.
-    pub fn into_value(self) -> Value {
-        self.0
+    pub fn into_value(mut self) -> Value {
+        std::mem::take(&mut self.0)
     }
 }
 
@@ -391,7 +438,13 @@ impl From<Value> for Opaque {
 
 impl From<Opaque> for Value {
     fn from(opaque: Opaque) -> Value {
-        opaque.0
+        opaque.into_value()
+    }
+}
+
+impl Drop for Opaque {
+    fn drop(&mut self) {
+        drop_value(std::mem::take(&mut self.0));
     }
 }
 
@@ -481,6 +534,11 @@ pub fn parse(text: &str) -> Result<Value, serde_json::Error> {
     from_str::<Opaque>(text).map(Opaque::into_value)
 }
 
+/// Parses a transcript transport envelope for inspection.
+pub fn parse_transcript_envelope(text: &str) -> Result<Value, serde_json::Error> {
+    from_str_in_transcript_envelope::<Opaque>(text).map(Opaque::into_value)
+}
+
 /// Like [`parse`], but replaces each string value containing an unpaired
 /// surrogate escape with a boolean so a string validator rejects it. Object
 /// keys keep the usual U+FFFD normalization. Duplicate keys keep their last
@@ -494,6 +552,20 @@ pub fn parse_replacing_unpaired_surrogate_values(
         SurrogateReplacement::StringValue(replacement),
     )
     .map(Opaque::into_value)
+}
+
+/// Keeps the envelope allowance while checking string positions in a transport frame.
+pub fn parse_transcript_envelope_replacing_unpaired_surrogate_values(
+    text: &str,
+    replacement: bool,
+) -> Result<Opaque, serde_json::Error> {
+    deserialize::<Opaque>(
+        &replace_lone_surrogates(
+            text.as_bytes(),
+            SurrogateReplacement::StringValue(replacement),
+        ),
+        MAX_TRANSCRIPT_ENVELOPE_DEPTH,
+    )
 }
 
 /// Parses JSON and reports which named top-level string fields held an
@@ -533,6 +605,13 @@ pub fn stringify(value: &Value) -> String {
     to_string(&AsJavaScript(value, false)).expect("serializing JSON into memory cannot fail")
 }
 
+/// `JSON.stringify(value, null, 2)`.
+pub fn stringify_pretty(value: &Value) -> String {
+    // INFALLIBLE: writing a value tree to memory cannot fail.
+    serde_json::to_string_pretty(&AsJavaScript(value, false))
+        .expect("serializing JSON into memory cannot fail")
+}
+
 /// Writes JSON with object keys sorted in UTF-16 order, after the numeric indexes.
 pub fn stable_stringify(value: &Value) -> String {
     // INFALLIBLE: writing to a `Vec` cannot fail.
@@ -557,6 +636,31 @@ pub fn clone_value(value: &Value) -> Value {
             })
         }
         leaf => leaf.clone(),
+    }
+}
+
+/// Releases a raw value without recursively dropping its children on the caller's stack.
+pub fn drop_value(mut value: Value) {
+    let mut pending = Vec::new();
+    loop {
+        let next = match value {
+            Value::Array(mut items) => {
+                let first = items.pop();
+                pending.append(&mut items);
+                first
+            }
+            Value::Object(map) => {
+                let mut entries = map.into_iter();
+                let first = entries.next().map(|(_, item)| item);
+                pending.extend(entries.map(|(_, item)| item));
+                first
+            }
+            _ => None,
+        };
+        let Some(next) = next.or_else(|| pending.pop()) else {
+            return;
+        };
+        value = next;
     }
 }
 
@@ -672,6 +776,36 @@ mod tests {
                     let error = from_str::<Value>(&outside).unwrap_err();
                     assert!(error.to_string().contains("recursion limit exceeded"));
                     assert!(from_raw_str::<&serde_json::value::RawValue>(&outside).is_err());
+                }
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    #[test]
+    fn transcript_envelope_round_trips_at_the_depth_limit_on_a_small_stack() {
+        std::thread::Builder::new()
+            .stack_size(1024 * 1024)
+            .spawn(|| {
+                for (open, close) in [("[", "]"), (r#"{"nested":"#, "}")] {
+                    let input = deep_document(MAX_TRANSCRIPT_ENVELOPE_DEPTH, open, close);
+                    assert!(check_depth(input.as_bytes()).is_err());
+                    let value = parse_transcript_envelope(&input).unwrap();
+                    assert_eq!(stringify(&clone_value(&value)), input);
+                    assert_eq!(to_string(&value).unwrap(), input);
+                    let opaque: Opaque =
+                        from_slice_in_transcript_envelope(input.as_bytes()).unwrap();
+                    assert_eq!(stable_stringify(&opaque), input);
+                    assert_eq!(
+                        from_raw_str_in_transcript_envelope::<&serde_json::value::RawValue>(&input)
+                            .unwrap()
+                            .get(),
+                        input
+                    );
+                    drop((value, opaque));
+                    let outside = deep_document(MAX_TRANSCRIPT_ENVELOPE_DEPTH + 1, open, close);
+                    assert!(parse_transcript_envelope(&outside).is_err());
                 }
             })
             .unwrap()

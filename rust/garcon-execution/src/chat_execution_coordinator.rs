@@ -85,6 +85,7 @@ use crate::{
 pub trait ChatExecutionCoordinatorHost {
     fn chat_exists(&self, chat_id: &str) -> bool;
     fn can_dispatch(&self, chat_id: &str) -> bool;
+    async fn wait_for_transcript_commit_dispatch(&self, _chat_id: &str) {}
     async fn wait_for_interrupted_terminal_enqueue(&self, _chat_id: &str, _run_id: &str) {}
     fn is_control_input_view_current(
         &self,
@@ -1310,6 +1311,12 @@ impl ChatExecutionCoordinator {
                         ),
                     };
                 }
+                // An accepted input's commit observers clear the previous outcome.
+                // They must see that input before this attempt publishes its failure.
+                self.options
+                    .host
+                    .wait_for_transcript_commit_dispatch(chat)
+                    .await;
                 let publish = if reservation.execution_admission.signal().is_cancelled() {
                     Ok(())
                 } else {
@@ -1837,6 +1844,7 @@ impl AcceptedInputCoordinator for CoordinatorPorts {
     }
 }
 
+#[async_trait(?Send)]
 impl QueueDispatchCallbacks for CoordinatorPorts {
     fn can_dispatch(&self, chat: &str) -> bool {
         self.0
@@ -1904,14 +1912,19 @@ impl QueueDispatchCallbacks for CoordinatorPorts {
             .emit(CoordinatorEvent::ProjectUnavailable(chat, error))
     }
 
-    fn publish_turn_failed(
+    async fn publish_turn_failed(
         &self,
         chat: &str,
         message: &str,
         options: &RunAgentTurnOptions,
     ) -> ExecutionOperationResult<()> {
-        self.owner()?
-            .emit(CoordinatorEvent::TurnFailed(chat, message, options))
+        let owner = self.owner()?;
+        owner
+            .options
+            .host
+            .wait_for_transcript_commit_dispatch(chat)
+            .await;
+        owner.emit(CoordinatorEvent::TurnFailed(chat, message, options))
     }
 
     fn publish_turn_started(&self, chat: &str, run_id: &str) -> ExecutionOperationResult<()> {
@@ -2315,6 +2328,197 @@ impl ChatExecutionQueries for ChatExecutionCoordinator {
 mod tests {
     use super::*;
 
+    #[derive(Default)]
+    struct DispatchLog(RefCell<Vec<String>>);
+
+    impl garcon_base::log::Logger for DispatchLog {
+        fn debug(&self, _: &str) {}
+        fn info(&self, _: &str) {}
+        fn warn(&self, _: &str) {}
+        fn error(&self, message: &str) {
+            self.0.borrow_mut().push(message.into());
+        }
+    }
+
+    struct UnusedPorts;
+
+    impl ChatExecutionCoordinatorHost for UnusedPorts {
+        fn chat_exists(&self, _: &str) -> bool {
+            unreachable!()
+        }
+        fn can_dispatch(&self, _: &str) -> bool {
+            unreachable!()
+        }
+        fn is_control_input_view_current(
+            &self,
+            _: &str,
+            _: &str,
+        ) -> ExecutionOperationResult<bool> {
+            unreachable!()
+        }
+    }
+
+    #[async_trait(?Send)]
+    impl AgentTurnRunnerPort for UnusedPorts {
+        async fn run_agent_turn(
+            &self,
+            _: &str,
+            _: &str,
+            _: RunAgentTurnOptions,
+        ) -> ExecutionOperationResult<()> {
+            unreachable!()
+        }
+        async fn capture_steer_target(
+            &self,
+            _: &str,
+            _: Option<f64>,
+        ) -> ExecutionOperationResult<Option<garcon_interface::services::AgentSteerTarget>>
+        {
+            unreachable!()
+        }
+        async fn steer_input(
+            &self,
+            _: &str,
+            _: &str,
+            _: &crate::session_types::AgentSteerOptions,
+            _: Option<&garcon_interface::services::AgentSteerTarget>,
+            _: PrepareSteerDelivery<'_>,
+            _: Option<f64>,
+        ) -> ExecutionOperationResult<garcon_interface::services::AgentSteerResult> {
+            unreachable!()
+        }
+        async fn abort_session(&self, _: &str) -> ExecutionOperationResult<bool> {
+            unreachable!()
+        }
+        fn is_chat_running(&self, _: &str) -> bool {
+            unreachable!()
+        }
+    }
+
+    #[async_trait(?Send)]
+    impl AcceptedInputTranscriptPort for UnusedPorts {
+        fn has_matching_input(
+            &self,
+            _: &str,
+            _: &garcon_contract::chat_types::UserMessage,
+            _: &UserInputAdmissionOptions,
+        ) -> ExecutionOperationResult<bool> {
+            unreachable!()
+        }
+        async fn admit_input(
+            &self,
+            _: &str,
+            _: garcon_contract::chat_types::UserMessage,
+            _: crate::accepted_input_transcript::IdentifiedUserInput<'_>,
+        ) -> ExecutionOperationResult<crate::accepted_input_transcript::AcceptedInputTranscriptResult>
+        {
+            unreachable!()
+        }
+        fn admit_queued_input(
+            &self,
+            _: &str,
+            _: garcon_contract::chat_types::UserMessage,
+            _: crate::accepted_input_transcript::IdentifiedUserInput<'_>,
+        ) -> ExecutionOperationResult<crate::accepted_input_transcript::AcceptedInputTranscriptResult>
+        {
+            unreachable!()
+        }
+        fn discard_prepared_input(&self, _: &str, _: Option<&str>) -> ExecutionOperationResult<()> {
+            unreachable!()
+        }
+    }
+
+    #[async_trait(?Send)]
+    impl ProjectAdmissionPort for UnusedPorts {
+        async fn assert_available(&self, _: &str, _: Option<f64>) -> ExecutionOperationResult<()> {
+            unreachable!()
+        }
+    }
+
+    impl QueuedAttachmentAdmissionPort for UnusedPorts {
+        fn assert_supported(
+            &self,
+            _: &str,
+            _: &[garcon_contract::ws_requests::AgentCommandImage],
+        ) -> ExecutionOperationResult<()> {
+            unreachable!()
+        }
+    }
+
+    #[tokio::test]
+    async fn reports_detached_dispatch_failures_once_and_does_not_report_waited_failures() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                tokio::time::timeout(
+                    std::time::Duration::from_secs(3),
+                    assert_dispatch_reporting(),
+                )
+                .await
+                .unwrap();
+            })
+            .await;
+    }
+
+    async fn assert_dispatch_reporting() {
+        use crate::chat_execution_control_repository::InMemoryChatExecutionControlRepository;
+        use garcon_base::unhandled_rejection_policy::install_unhandled_rejection_policy;
+
+        let log = Rc::new(DispatchLog::default());
+        let ports = Rc::new(UnusedPorts);
+        let coordinator = ChatExecutionCoordinator::new(
+            ChatExecutionCoordinatorDeps {
+                turn_runner: ports.clone(),
+                input_transcript: ports.clone(),
+                get_drain_options: Rc::new(|_| unreachable!()),
+                controls: Rc::new(InMemoryChatExecutionControlRepository::new(
+                    "fixture".into(),
+                )),
+                options: ChatExecutionCoordinatorOptions {
+                    host: ports.clone(),
+                    working_directory_settlement: None,
+                    project_admission: ports.clone(),
+                    attachment_admission: ports,
+                    selection_admission_lock: Rc::new(KeyedLock::new()),
+                    unhandled_rejections: Rc::new(install_unhandled_rejection_policy(log.clone())),
+                },
+            },
+            Rc::new(garcon_js::clock::ManualClock::new(0)),
+            || unreachable!(),
+            || 0.0,
+        );
+        for observed in [false, true] {
+            let (release, held) = tokio::sync::oneshot::channel();
+            coordinator.track_dispatch(Box::pin(async move {
+                held.await.unwrap();
+                Err("Synthetic dispatch failure".into())
+            }));
+            if observed {
+                let mut observed_failure = std::pin::pin!(coordinator.wait_for_dispatches());
+                assert!(futures::poll!(&mut observed_failure).is_pending());
+                release.send(()).unwrap();
+                assert_eq!(
+                    observed_failure.await.unwrap_err().to_string(),
+                    "Synthetic dispatch failure"
+                );
+            } else {
+                let mut done = coordinator
+                    .dispatch_tasks
+                    .borrow()
+                    .values()
+                    .next()
+                    .unwrap()
+                    .done
+                    .subscribe();
+                release.send(()).unwrap();
+                done.changed().await.unwrap();
+            }
+            assert_eq!(
+                *log.0.borrow(),
+                ["unhandled rejection (non-fatal): Synthetic dispatch failure"]
+            );
+        }
+    }
+
     #[tokio::test]
     async fn a_cancelled_waiter_no_longer_counts_as_observing_task_failure() {
         let task = TrackedTask::<()>::new();
@@ -2342,5 +2546,20 @@ mod tests {
             assert_eq!(metadata.code, Some(ErrorCode::VALIDATION_FAILED.as_str()));
             assert_eq!(error.to_string(), "Synthetic invalid input");
         }
+    }
+
+    #[tokio::test]
+    async fn shared_task_waiters_keep_a_crate_specific_diagnostic() {
+        let task = TrackedTask::<()>::new();
+        task.done.send_replace(Some(Err(Rc::new(Box::new(
+            crate::command_ledger::CommandLedgerError::InvalidTime(
+                garcon_js::clock::InvalidTimeValue,
+            ),
+        )))));
+        let error = task.wait().await.unwrap_err();
+        let ErrorInput::Diagnostic(diagnostic) = execution_error_input(error.as_ref()) else {
+            panic!("shared task error metadata was erased");
+        };
+        assert_eq!(diagnostic.diagnostic_metadata().name, "RangeError");
     }
 }

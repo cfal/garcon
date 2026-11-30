@@ -43,17 +43,20 @@ async fn gateway_startup_failure_clears_stale_metadata_and_keeps_children_on_the
         fs::create_dir(&data).await.unwrap();
         fs::write(&worker_file, "Synthetic predecessor metadata").await.unwrap();
         fs::write(&controller_file, "Synthetic controller metadata").await.unwrap();
-        let environment = vec![
+        let environment = [
             ("PATH".into(), std::env::var_os("PATH").unwrap()),
             ("GARCON_RUNTIME".into(), "controller".into()),
             ("GARCON_CONFIG_DIR".into(), "synthetic-inherited-root".into()),
             ("GARCON_CLI_RUNTIME".into(), "controller".into()),
+            // Bun on Windows refuses to start without SystemRoot, which a real worker inherits.
+            #[cfg(windows)]
+            ("SystemRoot".into(), std::env::var_os("SystemRoot").unwrap()),
         ];
         let stop = CancellationToken::new();
         let listened = Cell::new(false);
         Executor::serve_with_gateway(
             worker_options(root.path()),
-            environment,
+            environment.to_vec(),
             stop.clone(),
             async |data_dir, worker| {
                 assert!(!worker_file.exists());

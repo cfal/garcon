@@ -391,6 +391,69 @@ fn fork_run_body() -> Value {
     })
 }
 
+#[tokio::test]
+async fn tlv5_l01_02_fork_looks_up_the_last_conversational_provider_anchor_within_the_cursor() {
+    use garcon_ledger::service::TranscriptNoticeInput;
+
+    with_forking(Duration::ZERO, async |f| {
+        let producer = f.ledger.open_producer(CHAT, AGENT).unwrap();
+        let anchor = json!({"nativeMessageId":"synthetic-anchor"});
+        producer
+            .sink()
+            .publish(AgentProducerEvent::Rows {
+                rows: vec![
+                    AgentProducedRow {
+                        message: message("assistant-message", AT, "Synthetic anchor"),
+                        provider_meta: Some(anchor.clone().into()),
+                    },
+                    AgentProducedRow {
+                        message: message("error", AT, "Synthetic provider failure"),
+                        provider_meta: Some(json!({"nativeMessageId":"synthetic-error"}).into()),
+                    },
+                ],
+            })
+            .unwrap();
+        producer.close().unwrap();
+        let selected = f
+            .ledger
+            .append_notice(
+                CHAT,
+                &f.view,
+                TranscriptNoticeInput {
+                    title: None,
+                    content: "Synthetic presentation notice",
+                    detail: None,
+                    at: Some(AT),
+                },
+            )
+            .unwrap();
+        f.publish("Synthetic answer beyond the cursor");
+        let source = f.store.current_rows(CHAT).unwrap();
+        assert_eq!(source.last().unwrap().ordinal, selected.ordinal + 1);
+
+        let (status, _, body) = f
+            .http(
+                "POST",
+                "fork",
+                json!({"sourceChatId":CHAT,"chatId":TARGET,"transcriptViewId":f.view.as_str(),
+                    "upToOrdinal":selected.ordinal,"allowHandoffFork":true}),
+            )
+            .await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(body["chat"]["lineage"]["ordinal"], selected.ordinal);
+        let calls = f.provider.forks.borrow();
+        let [request] = calls.as_slice() else {
+            panic!("expected one native fork attempt, got {}", calls.len());
+        };
+        assert_eq!(
+            request.provider_meta.as_ref().map(|meta| meta.as_value()),
+            Some(&anchor)
+        );
+        assert_eq!(f.store.current_rows(CHAT).unwrap(), source);
+    })
+    .await;
+}
+
 async fn assert_malformed_consent(f: &Fixture, suffix: &str, mut input: Value) {
     input["allowHandoffFork"] = json!("yes");
     let (status, _, body) = f.http("POST", suffix, input).await;
@@ -503,6 +566,33 @@ async fn post_fork_run_copies_committed_source_rows_while_the_source_is_running(
         ));
         assert_eq!(f.provider.forks.borrow().len(), 1);
         release.send(()).unwrap();
+    })
+    .await;
+}
+
+// The fixture provider publishes its session fact as soon as it starts, so a
+// reply built after its run ran would report the session.
+#[tokio::test]
+async fn post_fork_run_reply_is_built_before_its_run_publishes_the_session_fact() {
+    with_forking(Duration::ZERO, async |f| {
+        let mut input = fork_run_body();
+        input["allowHandoffFork"] = json!(true);
+        let (status, _, accepted) = f.http("POST", "fork-run", input.clone()).await;
+        assert_eq!(status, 202, "{accepted}");
+        assert_eq!(accepted["status"], "accepted", "{accepted}");
+        assert_eq!(
+            accepted["chat"]["canReloadFromNativeHistory"], false,
+            "{accepted}"
+        );
+        // The duplicate projects the live chat, which holds the session by then.
+        let (status, _, duplicate) = f.http("POST", "fork-run", input).await;
+        assert_eq!(status, 202, "{duplicate}");
+        assert_eq!(duplicate["status"], "duplicate", "{duplicate}");
+        assert_eq!(
+            duplicate["chat"]["canReloadFromNativeHistory"], true,
+            "{duplicate}"
+        );
+        assert_eq!(f.provider.start_count.get(), 1);
     })
     .await;
 }
