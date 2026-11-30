@@ -85,6 +85,7 @@ use crate::{
 pub trait ChatExecutionCoordinatorHost {
     fn chat_exists(&self, chat_id: &str) -> bool;
     fn can_dispatch(&self, chat_id: &str) -> bool;
+    async fn wait_for_transcript_commit_dispatch(&self, _chat_id: &str) {}
     async fn wait_for_interrupted_terminal_enqueue(&self, _chat_id: &str, _run_id: &str) {}
     fn is_control_input_view_current(
         &self,
@@ -1310,6 +1311,12 @@ impl ChatExecutionCoordinator {
                         ),
                     };
                 }
+                // An accepted input's commit observers clear the previous outcome.
+                // They must see that input before this attempt publishes its failure.
+                self.options
+                    .host
+                    .wait_for_transcript_commit_dispatch(chat)
+                    .await;
                 let publish = if reservation.execution_admission.signal().is_cancelled() {
                     Ok(())
                 } else {
@@ -1837,6 +1844,7 @@ impl AcceptedInputCoordinator for CoordinatorPorts {
     }
 }
 
+#[async_trait(?Send)]
 impl QueueDispatchCallbacks for CoordinatorPorts {
     fn can_dispatch(&self, chat: &str) -> bool {
         self.0
@@ -1904,14 +1912,19 @@ impl QueueDispatchCallbacks for CoordinatorPorts {
             .emit(CoordinatorEvent::ProjectUnavailable(chat, error))
     }
 
-    fn publish_turn_failed(
+    async fn publish_turn_failed(
         &self,
         chat: &str,
         message: &str,
         options: &RunAgentTurnOptions,
     ) -> ExecutionOperationResult<()> {
-        self.owner()?
-            .emit(CoordinatorEvent::TurnFailed(chat, message, options))
+        let owner = self.owner()?;
+        owner
+            .options
+            .host
+            .wait_for_transcript_commit_dispatch(chat)
+            .await;
+        owner.emit(CoordinatorEvent::TurnFailed(chat, message, options))
     }
 
     fn publish_turn_started(&self, chat: &str, run_id: &str) -> ExecutionOperationResult<()> {
