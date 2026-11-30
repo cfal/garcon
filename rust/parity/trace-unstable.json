@@ -1,6 +1,27 @@
 [
   {
     "lane": "local",
+    "suite": "integration-tests/tests/server/shell-authoring.test.ts",
+    "test": "agent commands can start and resume Shell tasks",
+    "path": "$.broadcasts",
+    "reason": "Three orders in three Bun samples. Child chat rows and source chat processing updates interleave differently, first at socket 1 index 36 in run 2 and index 86 in run 3."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/shell-authoring.test.ts",
+    "test": "agent commands can start and resume Shell tasks",
+    "path": "$.broadcasts",
+    "reason": "Two orders in three Bun samples (run 1 vs 2/3). At socket 1 index 76, a child transcript row trades places with source chat processing."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/shell-authoring.test.ts",
+    "test": "agent commands can start and resume Shell tasks",
+    "path": "$.broadcasts",
+    "reason": "Two orders in three Bun samples (runs 1/3 vs 2). At socket 1 index 76, a child transcript row trades places with source chat processing."
+  },
+  {
+    "lane": "local",
     "suite": "integration-tests/tests/server/shell-search.test.ts",
     "test": "Shell search omits routine completion but retains command evidence (in-process)",
     "path": "$.broadcasts",
