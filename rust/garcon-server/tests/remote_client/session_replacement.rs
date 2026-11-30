@@ -686,7 +686,7 @@ async fn a_lost_relaunch_settles_once_after_its_earlier_replay_is_replaced() {
 
 remote_fault_test! {
 async fn a_restarted_worker_reports_old_bindings_lost_before_publishing_ready() {
-    in_both_directions(async |fixture| {
+    remote_faults::in_both_directions_with_restarts(|_, _| (), async |fixture, ()| {
         let integration = start_turn(fixture).await;
         let old_instance = integration.producers.scope().unwrap().instance_id;
         let old = fixture.controller.current().unwrap();
@@ -700,7 +700,7 @@ async fn a_restarted_worker_reports_old_bindings_lost_before_publishing_ready() 
         let mut resumes = fixture
             .from_controller
             .observe("request", "producers.resume");
-        fixture.worker_link.dispose().await;
+        fixture.stop_worker_for_restart().await;
         let replacement = fixture.start_replacement_worker(|_, _| {}).await;
         fixture.ready_after(Some(&old.id)).await;
         assert_eq!(
@@ -726,7 +726,7 @@ async fn a_restarted_worker_reports_old_bindings_lost_before_publishing_ready() 
 remote_fault_test! {
 async fn a_close_held_or_parked_across_a_restart_never_reaches_the_new_worker() {
     for parked in [false, true] {
-        in_both_directions(async |fixture| {
+        remote_faults::in_both_directions_with_restarts(|_, _| (), async |fixture, ()| {
             let integration = fixture.integration().await;
             let ctx = context(&integration, &fixture.project, RUN).await;
             let binding = ctx.producer_binding.clone();
@@ -747,7 +747,7 @@ async fn a_close_held_or_parked_across_a_restart_never_reaches_the_new_worker() 
                     .disconnect_once("request", "producers.close")
             });
             if !parked {
-                fixture.worker_link.dispose().await;
+                fixture.stop_worker_for_restart().await;
                 assert_eq!(
                     availability.recv().await.unwrap(),
                     ExecutorAvailability::Reconnecting
@@ -759,7 +759,7 @@ async fn a_close_held_or_parked_across_a_restart_never_reaches_the_new_worker() 
                 let request = lost.recv().await.unwrap();
                 assert_eq!(request.session.id, old.id);
                 assert_eq!(attempts.recv().await.unwrap().session.id, old.id);
-                fixture.worker_link.dispose().await;
+                fixture.stop_worker_for_restart().await;
             }
             let replacement = fixture.start_replacement_worker(|_, _| {}).await;
             fixture.ready_after(Some(&old.id)).await;
@@ -1065,6 +1065,7 @@ async fn the_controller_abandons_bindings_at_its_own_grace_before_the_worker_exp
 remote_fault_test! {
 async fn bindings_a_restarted_controller_cannot_resume_expire_after_the_short_grace() {
     let limits = FixtureLimits {
+        restartable_listener: true,
         relay: WorkerFixtureRelayOptions {
             grace_ms: Some(60_000),
             superseded_grace_ms: Some(20),
