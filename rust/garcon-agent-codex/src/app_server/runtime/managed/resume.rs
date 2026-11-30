@@ -1,6 +1,7 @@
 use std::rc::Rc;
 
 use garcon_agents_common::shared::shared_probe::wait_unless_aborted;
+use garcon_base::event_loop::{microtask_hop, spawn_started};
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode as Code};
 use serde_json::json;
 
@@ -50,8 +51,7 @@ impl CodexAppServerRuntime {
         action: ResumeAction,
     ) -> ExecutorResult<()> {
         let runtime = self.clone();
-        tokio::task::spawn_local(async move { runtime.resume_and_deliver(request, action).await })
-            .await?
+        spawn_started(async move { runtime.resume_and_deliver(request, action).await }).await?
     }
 
     async fn resume_and_deliver(
@@ -63,7 +63,10 @@ impl CodexAppServerRuntime {
         let mut opening = None;
         let mut active = None;
         let result = async {
-            let source = self.resume_session(&mut request, &mut opening).await?;
+            let resumed = self.resume_session(&mut request, &mut opening).await;
+            // Reactivation can finish inline; delivery still follows the resume await.
+            microtask_hop().await;
+            let source = resumed?;
             active = Some(source.clone());
             let events = opening.as_ref().map(|(_, events)| events);
             match action {
@@ -129,6 +132,8 @@ impl CodexAppServerRuntime {
             if let Some(events) = events {
                 events.release()?;
             }
+            // The delivery is chained after activeInputChain even when the lane is idle.
+            microtask_hop().await;
             if !self.is_current(source)
                 || has_terminal_pending_finish(
                     source
@@ -143,7 +148,7 @@ impl CodexAppServerRuntime {
             source
                 .settings
                 .record_explicit_effort(&execution.thread_configuration());
-            execution.mark_started().await?;
+            mark_resume_started(execution).await?;
             self.start_requested_turn(source, execution).await?;
             if source.routes.borrow().active_turn_id().is_some()
                 && !has_terminal_pending_finish(
@@ -174,7 +179,7 @@ impl CodexAppServerRuntime {
         if let Some(events) = events {
             events.release()?;
         }
-        execution.mark_started().await?;
+        mark_resume_started(execution).await?;
         source
             .routes
             .borrow_mut()
@@ -272,6 +277,7 @@ impl CodexAppServerRuntime {
                 }
                 if source.settings.has_pending_configuration() {
                     source.settings.wait_for_configuration().await;
+                    microtask_hop().await;
                     request.execution.assert_open()?;
                     if !self.is_retained(source) {
                         return Err(busy("Codex session changed while updating settings").into());
@@ -371,6 +377,7 @@ impl CodexAppServerRuntime {
         execution: &CodexExecutionRequest,
     ) -> ExecutorResult<()> {
         if !self.is_retained(source) || is_terminal_session_status(source.status.get()) {
+            microtask_hop().await;
             return execution.assert_open();
         }
         wait_for_admission(execution, source.terminal.notified()).await
@@ -382,6 +389,7 @@ impl CodexAppServerRuntime {
             .as_deref()
             .filter(|path| !path.is_empty())
         else {
+            microtask_hop().await;
             return Ok(());
         };
         let signal = request
@@ -398,8 +406,11 @@ impl CodexAppServerRuntime {
             self.0.logger.as_ref(),
             &signal,
         )
-        .await
-        .map_err(|error| restore_admission_abort(request.execution.admission.as_deref(), error))?;
+        .await;
+        microtask_hop().await;
+        let resolved = resolved.map_err(|error| {
+            restore_admission_abort(request.execution.admission.as_deref(), error)
+        })?;
         request.execution.assert_open()?;
         let Some(resolved) = resolved else {
             self.0
@@ -447,10 +458,20 @@ async fn wait_for_admission<T>(
     wait: impl Future<Output = T>,
 ) -> ExecutorResult<T> {
     let admission = execution.admission.as_deref();
-    wait_unless_aborted(
+    let result = wait_unless_aborted(
         async { Ok::<_, Box<dyn std::error::Error>>(wait.await) },
         admission.map(|admission| admission.signal()),
     )
-    .await
-    .map_err(|error| restore_admission_abort(admission, error))
+    .await;
+    microtask_hop().await;
+    result.map_err(|error| restore_admission_abort(admission, error))
+}
+
+async fn mark_resume_started(execution: &CodexExecutionRequest) -> ExecutorResult<()> {
+    if execution.admission.is_none() {
+        return Ok(());
+    }
+    let started = execution.mark_started().await;
+    microtask_hop().await;
+    started
 }
