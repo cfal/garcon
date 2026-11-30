@@ -142,12 +142,13 @@ impl HandoffCommands {
     pub async fn submit_run(
         self: &Rc<Self>,
         input: AgentRunCommandRequest,
+        raw_command: Option<String>,
     ) -> ExecutionOperationResult<AgentTurnCommandResponse> {
         let this = self.clone();
         self.session
             .support
             .with_chat_mutation_lock(input.chat_id.clone(), move |deadline| async move {
-                this.submit_run_locked(input, deadline).await
+                this.submit_run_locked(input, raw_command, deadline).await
             })
             .await
     }
@@ -155,11 +156,14 @@ impl HandoffCommands {
     async fn submit_run_locked(
         &self,
         input: AgentRunCommandRequest,
+        raw_command: Option<String>,
         deadline: f64,
     ) -> ExecutionOperationResult<AgentTurnCommandResponse> {
         let session = &self.session;
         let Some(handoff) = &input.handoff else {
-            return session.submit_direct_run_locked(input, deadline).await;
+            return session
+                .submit_direct_run_locked(input, raw_command, deadline)
+                .await;
         };
         let chat = &input.chat_id;
         let support = &session.support;
@@ -288,6 +292,7 @@ impl HandoffCommands {
                     content: input.command.clone(),
                     client_message_id: message.into(),
                     options: RunAgentTurnOptions {
+                        raw_command,
                         images: input.images.clone(),
                         transcript_view_id: Some(input.transcript_view_id.clone()),
                         excluded_resend_ordinals: run_exclusions(&input),

@@ -115,6 +115,7 @@ pub enum PreparedAgentPrompt {
     Dispatch {
         prompt: String,
         outbound_prompt: String,
+        raw_prompt: Option<String>,
         attachments: Vec<AgentAttachment>,
         excluded_ordinals: IndexSet<u64>,
         view_id: String,
@@ -203,6 +204,8 @@ pub type ContextPreparationListener =
 #[derive(Clone)]
 pub struct StartSessionOptions {
     pub on_context_preparation: Option<ContextPreparationListener>,
+    /// Original JSON string token when the submitted command was ill-formed.
+    pub raw_command: Option<String>,
     pub images: Option<Vec<AgentCommandImage>>,
     pub model: Option<String>,
     pub permission_mode: Option<PermissionMode>,
@@ -229,6 +232,8 @@ pub struct CompactSessionOptions {
 
 #[derive(Clone)]
 pub struct RunAgentTurnOptions {
+    /// Original JSON string token when the submitted command was ill-formed.
+    pub raw_command: Option<String>,
     pub images: Option<Vec<AgentCommandImage>>,
     pub model: Option<String>,
     pub api_provider_id: OptionalNullable<String>,
@@ -252,6 +257,7 @@ pub struct RunAgentTurnOptions {
 impl Default for RunAgentTurnOptions {
     fn default() -> Self {
         Self {
+            raw_command: None,
             images: None,
             model: None,
             api_provider_id: OptionalNullable::ABSENT,

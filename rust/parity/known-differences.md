@@ -83,6 +83,7 @@ request in the recording. The exception applies only to the native listener.
 | [`header-over-listener-limit~encoded-traversal`](known-differences.json#L17) <!-- ae41922fd5b4431a --> | 431 carries `Content-Length: 0`; Bun omits it. | A raw HTTP client sending an oversized header; both replies are empty and close the connection. | Hyper listener framing. | User accepted, [ADR-029]. |
 | [`header-over-listener-limit~non-ascii`](known-differences.json#L18) <!-- 6f0c2c2ba37d3150 --> | 431 carries `Content-Length: 0`; Bun omits it. | A raw HTTP client sending an oversized header; both replies are empty and close the connection. | Hyper listener framing. | User accepted, [ADR-029]. |
 | [`header-over-listener-limit~double-slash`](known-differences.json#L19) <!-- 39c18469803aba45 --> | 431 carries `Content-Length: 0`; Bun omits it. | A raw HTTP client sending an oversized header; both replies are empty and close the connection. | Hyper listener framing. | User accepted, [ADR-029]. |
+| [`shell-command-surrogate/disk-snapshot`](known-differences.json#L20) <!-- c149a0a7c640ef72f --> | Both stacks refuse the request with 422 `INVALID_SETTINGS`, leave no chat row, and run no command. Only the retained audit row's text differs. | An inspector of the failed start's transcript ledger sees U+FFFD on Rust and an unpaired escape on Bun. | Lone surrogate replaced at the JSON boundary. | Standing approval, [RULES: Errors](../RULES.md#errors). |
 
 ## Recorded unit exceptions
 

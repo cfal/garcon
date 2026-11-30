@@ -238,6 +238,7 @@ pub fn to_value<T: Serialize + ?Sized>(value: &T) -> Result<Value, serde_json::E
 enum SurrogateReplacement {
     Escape(&'static [u8; 6]),
     StringValue(bool),
+    StringRange,
 }
 
 fn replace_lone_surrogates(input: &[u8], replacement: SurrogateReplacement) -> Cow<'_, [u8]> {
@@ -254,28 +255,41 @@ fn replace_lone_surrogates(input: &[u8], replacement: SurrogateReplacement) -> C
                 start,
                 string_start,
             } => {
-                if matches!(replacement, SurrogateReplacement::StringValue(_))
+                if !matches!(replacement, SurrogateReplacement::Escape(_))
                     && opening_quote.is_none()
                 {
-                    opening_quote = Some(output.len() + (string_start - copied));
+                    opening_quote = Some((output.len() + (string_start - copied), string_start));
                 }
                 output.extend_from_slice(&input[copied..start]);
                 let escaped = match replacement {
                     SurrogateReplacement::Escape(bytes) => bytes,
-                    SurrogateReplacement::StringValue(_) => b"\\uFFFD",
+                    SurrogateReplacement::StringValue(_) | SurrogateReplacement::StringRange => {
+                        b"\\uFFFD"
+                    }
                 };
                 output.extend_from_slice(escaped);
                 copied = start + 6;
             }
             SurrogateEvent::StringEnd { end, valid } => {
                 // Do not hide malformed string syntax from serde.
-                if let (Some(quote), SurrogateReplacement::StringValue(marker)) =
-                    (opening_quote.take(), replacement)
+                if let Some((quote, start)) = opening_quote.take()
                     && valid
                     && !is_object_key(&input[end..])
                 {
                     output.truncate(quote);
-                    output.extend_from_slice(if marker { b"true" } else { b"false" });
+                    match replacement {
+                        SurrogateReplacement::StringValue(marker) => {
+                            output.extend_from_slice(if marker { b"true" } else { b"false" });
+                        }
+                        SurrogateReplacement::StringRange => {
+                            // INFALLIBLE: writing a range to a Vec cannot fail.
+                            write!(output, "\"{start}:{end}\"").expect("writing into memory");
+                        }
+                        SurrogateReplacement::Escape(_) => {
+                            // INFALLIBLE: escape replacement never records an opening quote.
+                            unreachable!()
+                        }
+                    }
                     copied = end;
                 }
             }
@@ -597,6 +611,43 @@ pub fn parse_with_unpaired_surrogate_fields<const N: usize>(
             && strings[index] != alternate.get(fields[index]).and_then(Value::as_str)
     });
     Ok((value, unpaired))
+}
+
+/// Parses JSON and retains the source token of any selected ill-formed string.
+/// The paths name object properties without U+FFFD. As in JSON.parse, the last
+/// occurrence of a duplicate property wins.
+pub fn parse_with_unpaired_surrogate_sources<'a, const N: usize>(
+    text: &'a str,
+    paths: [&[&str]; N],
+) -> Result<(Value, [Option<&'a str>; N]), serde_json::Error> {
+    fn field<'a>(value: &'a Value, path: &[&str]) -> Option<&'a Value> {
+        path.iter().try_fold(value, |value, &name| value.get(name))
+    }
+
+    let value = parse(text)?;
+    let candidates = paths.map(|path| {
+        field(&value, path)
+            .and_then(Value::as_str)
+            .is_some_and(|value| value.contains('\u{fffd}'))
+    });
+    if candidates.iter().all(|candidate| !candidate) {
+        return Ok((value, [None; N]));
+    }
+    let Cow::Owned(marked) =
+        replace_lone_surrogates(text.as_bytes(), SurrogateReplacement::StringRange)
+    else {
+        return Ok((value, [None; N]));
+    };
+    let marked: Value = from_slice(&marked)?;
+    let sources = std::array::from_fn(|index| {
+        if !candidates[index] {
+            return None;
+        }
+        // Candidates contain U+FFFD; only a source-range marker is numeric.
+        let (start, end) = field(&marked, paths[index])?.as_str()?.split_once(':')?;
+        text.get(start.parse::<usize>().ok()?..end.parse::<usize>().ok()?)
+    });
+    Ok((value, sources))
 }
 
 /// `JSON.stringify(value)`.

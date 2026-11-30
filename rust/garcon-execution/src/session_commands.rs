@@ -119,7 +119,7 @@ impl SessionCommands {
         let owner = self.clone();
         self.support
             .with_chat_mutation_lock(input.chat_id.clone(), move |deadline| async move {
-                owner.submit_direct_run_locked(input, deadline).await
+                owner.submit_direct_run_locked(input, None, deadline).await
             })
             .await
     }
@@ -128,6 +128,7 @@ impl SessionCommands {
     pub async fn submit_direct_run_locked(
         &self,
         input: AgentRunCommandRequest,
+        raw_command: Option<String>,
         deadline: f64,
     ) -> ExecutionOperationResult<AgentTurnCommandResponse> {
         if input.handoff.is_some() {
@@ -165,7 +166,7 @@ impl SessionCommands {
         let accepted = self
             .schedule_accepted_http_run_locked(
                 accepted,
-                direct_http_run(&input, message, Some(deadline)),
+                direct_http_run(&input, message, raw_command, Some(deadline)),
             )
             .await?;
         let response = AgentTurnCommandResponse {
@@ -193,7 +194,7 @@ impl SessionCommands {
         let accepted = self.accept_http_run(input, request, payload).await?;
         self.schedule_accepted_http_run_locked(
             accepted,
-            direct_http_run(input, message, admission_deadline),
+            direct_http_run(input, message, None, admission_deadline),
         )
         .await
     }
@@ -483,12 +484,14 @@ impl SessionCommands {
 fn direct_http_run(
     input: &AgentRunCommandRequest,
     message: &str,
+    raw_command: Option<String>,
     admission_deadline: Option<f64>,
 ) -> ScheduleAcceptedHttpRun {
     ScheduleAcceptedHttpRun {
         content: input.command.clone(),
         client_message_id: message.into(),
         options: RunAgentTurnOptions {
+            raw_command,
             images: input.images.clone(),
             transcript_view_id: Some(input.transcript_view_id.clone()),
             excluded_resend_ordinals: run_exclusions(input),
