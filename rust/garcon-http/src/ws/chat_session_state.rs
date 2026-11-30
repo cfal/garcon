@@ -224,6 +224,7 @@ mod tests {
             }
             let mut control = empty_stored_chat_execution_control(INSTANCE);
             control.entries.push(StoredQueueEntry {
+                raw_content: None,
                 id: "entry".into(),
                 content: "Synthetic queued input".into(),
                 kind: QueueEntryKind::Turn,

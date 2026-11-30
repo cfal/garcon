@@ -439,7 +439,18 @@ impl ScheduledPromptScheduler {
         expected_revision: u64,
         raw: &Value,
     ) -> ExecutorResult<ScheduledPromptCreationResult> {
-        let definition = self.validate_definition(raw, self.deps.clock.now_ms())?;
+        self.create_with_raw_prompt(expected_revision, raw, None)
+            .await
+    }
+
+    pub async fn create_with_raw_prompt(
+        self: &Rc<Self>,
+        expected_revision: u64,
+        raw: &Value,
+        raw_prompt: Option<String>,
+    ) -> ExecutorResult<ScheduledPromptCreationResult> {
+        let definition =
+            self.validate_definition_with_raw_prompt(raw, self.deps.clock.now_ms(), raw_prompt)?;
         if let ScheduledPromptTarget::NewChat(target) = &definition.target {
             self.validate_new_chat_target(target).await?;
         }
@@ -464,6 +475,16 @@ impl ScheduledPromptScheduler {
         request: &Value,
         fixed_now: Option<i64>,
     ) -> ExecutorResult<ScheduledPromptCreationResult> {
+        self.schedule_in_with_raw_prompt(request, fixed_now, None)
+            .await
+    }
+
+    pub async fn schedule_in_with_raw_prompt(
+        self: &Rc<Self>,
+        request: &Value,
+        fixed_now: Option<i64>,
+        raw_prompt: Option<String>,
+    ) -> ExecutorResult<ScheduledPromptCreationResult> {
         self.lock
             .run_exclusive(
                 SCHEDULER_LOCK,
@@ -485,9 +506,9 @@ impl ScheduledPromptScheduler {
                     if let Some(selection) = request.get("expectedSelection") {
                         target["expectedSelection"] = selection.clone();
                     }
-                    let definition = self.validate_definition(&json!({
+                    let definition = self.validate_definition_with_raw_prompt(&json!({
                 "schedule": {"type": "once", "runAtUtc": at}, "target": target, "prompt": prompt
-            }), now)?;
+            }), now, raw_prompt)?;
                     self.create_definition(definition, now, self.deps.store.revision())
                         .await
                 },
@@ -533,7 +554,19 @@ impl ScheduledPromptScheduler {
         expected_revision: u64,
         raw: &Value,
     ) -> ExecutorResult<ScheduledPromptsSnapshot> {
-        let definition = self.validate_definition(raw, self.deps.clock.now_ms())?;
+        self.update_with_raw_prompt(id, expected_revision, raw, None)
+            .await
+    }
+
+    pub async fn update_with_raw_prompt(
+        self: &Rc<Self>,
+        id: &str,
+        expected_revision: u64,
+        raw: &Value,
+        raw_prompt: Option<String>,
+    ) -> ExecutorResult<ScheduledPromptsSnapshot> {
+        let definition =
+            self.validate_definition_with_raw_prompt(raw, self.deps.clock.now_ms(), raw_prompt)?;
         if let ScheduledPromptTarget::NewChat(target) = &definition.target {
             self.validate_new_chat_target(target).await?;
         }
@@ -712,10 +745,19 @@ impl ScheduledPromptScheduler {
         raw: &Value,
         now: i64,
     ) -> ExecutorResult<ScheduledPromptDefinitionInput> {
-        self.validate_normalized_definition(
-            normalize_scheduled_prompt_definition_input(raw).ok_or_else(invalid_definition)?,
-            now,
-        )
+        self.validate_definition_with_raw_prompt(raw, now, None)
+    }
+
+    fn validate_definition_with_raw_prompt(
+        &self,
+        raw: &Value,
+        now: i64,
+        raw_prompt: Option<String>,
+    ) -> ExecutorResult<ScheduledPromptDefinitionInput> {
+        let mut definition =
+            normalize_scheduled_prompt_definition_input(raw).ok_or_else(invalid_definition)?;
+        definition.raw_prompt = raw_prompt;
+        self.validate_normalized_definition(definition, now)
     }
 
     fn validate_normalized_definition(
@@ -773,6 +815,22 @@ impl ScheduledPromptScheduler {
         }
         if !scheduled_prompt_fits_rendered_limit(&definition.prompt, None)? {
             return Err(invalid_definition().into());
+        }
+        if let Some(token) = &definition.raw_prompt {
+            definition.raw_prompt = Some(garcon_js::json::map_json_string_chunks(
+                token,
+                |mut chunk, range| {
+                    if policy == Some(AgentExecutionPolicy::Conversation) {
+                        if range.start == 1 {
+                            chunk = garcon_js::trim_start(chunk);
+                        }
+                        if range.end == token.len() - 1 {
+                            chunk = garcon_js::trim_end(chunk);
+                        }
+                    }
+                    Ok(chunk.to_owned())
+                },
+            )?);
         }
         Ok(definition)
     }
@@ -1154,6 +1212,7 @@ fn prompt_from_definition(
         schedule,
         target: definition.target,
         prompt: definition.prompt,
+        raw_prompt: definition.raw_prompt,
         created_at: created_at.unwrap_or_else(|| timestamp.clone()),
         updated_at: timestamp,
         from_definition: true,

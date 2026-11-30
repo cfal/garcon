@@ -11,6 +11,27 @@
         "intermittent": true
       },
       {
+        "suite": "integration-tests/tests/server/shell-deferred-surrogates.test.ts",
+        "test": "refuses an ill-formed Shell queue create before execution",
+        "path": "$.broadcastOrder[\"1\"][\"{{chatId1}}\"][12].type",
+        "expected": "\"agent-run-failed\"",
+        "actual": "\"chat-processing-updated\""
+      },
+      {
+        "suite": "integration-tests/tests/server/shell-deferred-surrogates.test.ts",
+        "test": "refuses an ill-formed Shell queue edit before execution",
+        "path": "$.broadcastOrder[\"1\"][\"{{chatId1}}\"][12].type",
+        "expected": "\"agent-run-failed\"",
+        "actual": "\"chat-processing-updated\""
+      },
+      {
+        "suite": "integration-tests/tests/server/shell-deferred-surrogates.test.ts",
+        "test": "refuses persisted ill-formed Shell schedules after controller restart",
+        "path": "$.broadcastOrder[\"2\"][\"{{chatId2}}\"][12].type",
+        "expected": "\"agent-run-failed\"",
+        "actual": "\"chat-processing-updated\""
+      },
+      {
         "suite": "integration-tests/tests/server/transcript-search-v9-availability.test.ts",
         "test": "transcript search v9 availability > [TLV5-SEARCH.06-SERVER-01] startup prunes only absent registry chats without rewriting live frontiers",
         "path": "$.broadcasts[\"[null,\\\"transcript-search-status\\\"]\"][\"2\"]",

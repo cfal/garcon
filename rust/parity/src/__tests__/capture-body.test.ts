@@ -126,6 +126,30 @@ test('captures details once the selected chat has repaired metadata in the publi
   }
 });
 
+test('captures queue state only after the addressed entry fails', async () => {
+  const pauses = [null, { kind: 'queued-turn-failed', entryId: 'other' },
+    { kind: 'queued-turn-failed', entryId: 'expected' }];
+  let reads = 0;
+  const probe = Bun.serve({
+    hostname: '0.0.0.0', port: 0,
+    fetch() {
+      return Response.json({ control: { queue: { pause: pauses[reads++] } } });
+    },
+  });
+  try {
+    const origin = `http://127.0.0.1:${probe.port}`;
+    const target = { ...server, port: String(probe.port), origin, baseUrl: origin };
+    const step: ScenarioStep = { name: 'failed-queue-entry', http: {
+      method: 'GET', path: '/api/v1/chats/queue?chatId=1000000000000001', waitForQueueFailure: 'expected',
+    } };
+    const result = await captureStep(target, step, resolvePlaceholders(target, step, new Map(), new Date()));
+    expect(reads).toBe(3);
+    expect(result).toMatchObject({ body: { kind: 'json', value: { control: { queue: { pause: pauses[2] } } } } });
+  } finally {
+    probe.stop(true);
+  }
+});
+
 test('malformed JSON traps keep the configured raw content-type fields without adding another', () => {
   const rawHeaders: [string, string][] = [['Content-Type', 'application/json'], ['content-type', 'text/plain']];
   const steps = expandTraps({
