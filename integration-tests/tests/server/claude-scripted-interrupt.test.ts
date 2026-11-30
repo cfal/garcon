@@ -191,10 +191,11 @@ describe('scripted Claude interrupt lifecycle', () => {
       );
       const lateRow = delivered.messages.find(({ message }) => message.type === 'assistant-message'
         && message.content === lateReply);
-      expect(lateRow?.ordinal).toBeGreaterThan(terminalOrdinal);
+      if (!lateRow) throw new Error('The held Claude output was missing from its broadcast.');
+      expect(lateRow.ordinal).toBeGreaterThan(terminalOrdinal);
       const settled = await client.getMessages(chatId);
       expect(delivered.transcriptViewId).toBe(settled.transcriptViewId);
-      expect(settled.messages.filter(({ ordinal }) => ordinal === lateRow?.ordinal)).toEqual([lateRow]);
+      expect(settled.messages.filter(({ ordinal }) => ordinal === lateRow.ordinal)).toEqual([lateRow]);
 
       model.scriptTurn([claudeText(successorReply)]);
       const afterIndex = client.markEvents();
