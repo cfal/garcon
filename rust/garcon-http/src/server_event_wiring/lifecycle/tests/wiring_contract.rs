@@ -369,7 +369,7 @@ async fn committed_launch_rejection_projects_error_after_direct_reservation_rele
                 |coordinator, _| Rc::new(CoordinatorReservations(coordinator.clone())),
             )
             .await;
-            fixture.initialize_empty_view();
+            let view = fixture.initialize_empty_view();
             let lease = fixture.ledger.open_producer(CHAT, "shell").unwrap();
             let _terminal = fixture
                 .coordinator
@@ -390,19 +390,57 @@ async fn committed_launch_rejection_projects_error_after_direct_reservation_rele
                 Some(ChatProcessingPhase::Running)
             );
             fixture.events.borrow_mut().clear();
+            let (release, held) = oneshot::channel::<()>();
+            drop(
+                fixture
+                    .wiring
+                    .queue
+                    .schedule(CHAT, "hold accepted input fanout", async {
+                        held.await?;
+                        Ok(())
+                    }),
+            );
+            let content = "Synthetic rejected input";
+            assert!(
+                timeout(
+                    WAIT,
+                    fixture.coordinator.admit_user_input(
+                        CHAT,
+                        content,
+                        &UserInputAdmissionOptions {
+                            turn_id: Some(TURN.into()),
+                            client_request_id: Some(REQUEST.into()),
+                            client_message_id: Some("rejected-input".into()),
+                            transcript_view_id: Some(view.to_string()),
+                            ..Default::default()
+                        },
+                    )
+                )
+                .await
+                .unwrap()
+                .unwrap()
+            );
 
-            let failure = timeout(
-                WAIT,
-                fixture.coordinator.run_reserved_turn(
+            let failure = timeout(WAIT, async {
+                let mut dispatch = std::pin::pin!(fixture.coordinator.run_reserved_turn(
                     reservation,
-                    "Synthetic rejected input".into(),
+                    content.into(),
                     RunAgentTurnOptions {
                         turn_id: Some(TURN.into()),
                         client_request_id: Some(REQUEST.into()),
                         ..Default::default()
                     },
-                ),
-            )
+                ));
+                let outcome = futures::poll!(&mut dispatch);
+                // The dispatch already committed its terminal, but neither
+                // the held input nor that terminal has reached the socket.
+                assert!(fixture.events.borrow().is_empty());
+                release.send(()).unwrap();
+                match outcome {
+                    std::task::Poll::Ready(result) => result,
+                    std::task::Poll::Pending => dispatch.await,
+                }
+            })
             .await
             .unwrap()
             .unwrap_err();
@@ -415,6 +453,14 @@ async fn committed_launch_rejection_projects_error_after_direct_reservation_rele
                 .unwrap();
             idle(&fixture).await;
             let events = fixture.events.borrow();
+            let input = events
+                .iter()
+                .position(|event| {
+                    matches!(event,
+                        ServerWsMessage::ChatMessages(messages) if messages.first_ordinal == 1
+                    )
+                })
+                .expect("accepted input fanout");
             let terminal = events
                 .iter()
                 .position(|event| {
@@ -422,6 +468,16 @@ async fn committed_launch_rejection_projects_error_after_direct_reservation_rele
                     if messages.turn_id.as_deref() == Some(TURN))
                 })
                 .expect("committed terminal fanout");
+            assert_eq!(
+                events[input + 1..terminal]
+                    .iter()
+                    .find_map(|event| match event {
+                        ServerWsMessage::ChatActivityUpdated(message) =>
+                            Some(message.activity_status),
+                        _ => None,
+                    }),
+                Some(Some(ChatActivityStatus::Working))
+            );
             let activity = events[terminal + 1..]
                 .iter()
                 .find_map(|event| match event {
