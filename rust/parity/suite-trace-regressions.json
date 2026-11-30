@@ -63,6 +63,13 @@
     ],
     "controller-dials": [
       {
+        "suite": "integration-tests/tests/server/ticket-source-navigation.test.ts",
+        "test": "resolves the exact visible outcome across restart and refuses replaced, missing, or deleted sources",
+        "path": "$.chatOrder[\"chat-activity-updated\"][\"1\"][\"{{chatId1}}\"][3].detail",
+        "expected": "\"working\"",
+        "actual": "null"
+      },
+      {
         "suite": "integration-tests/tests/server/inter-agent-messaging.test.ts",
         "test": "inter-agent messaging > broadcasts the triggering assistant row before the immediate self-send outcome",
         "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-messages\\\"]\"][\"1\"][3].messages",
@@ -115,6 +122,13 @@
       }
     ],
     "worker-dials": [
+      {
+        "suite": "integration-tests/tests/server/ticket-source-navigation.test.ts",
+        "test": "resolves the exact visible outcome across restart and refuses replaced, missing, or deleted sources",
+        "path": "$.chatOrder[\"chat-activity-updated\"][\"1\"][\"{{chatId1}}\"][3].detail",
+        "expected": "\"working\"",
+        "actual": "null"
+      },
       {
         "suite": "integration-tests/tests/server/inter-agent-messaging.test.ts",
         "test": "inter-agent messaging > broadcasts the triggering assistant row before the immediate self-send outcome",
