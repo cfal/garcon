@@ -8,6 +8,8 @@ mod fake_antigravity_agent;
 #[expect(dead_code, reason = "only the scripted-peer tests write an executable")]
 mod support;
 
+use std::{cell::Cell, rc::Rc};
+
 use acp_runtime_harness::*;
 use fake_antigravity_agent::{AGY_STEER_REFUSAL, CancelReply, Deferred};
 use futures::future::LocalBoxFuture;
@@ -101,6 +103,45 @@ async fn delivers_a_steer_whose_turn_finished_while_the_steer_was_being_prepared
             pick(&run_ended(&h.events)[0], &["outcome", "finalResponse"]),
             json!({ "outcome": "finished", "finalResponse": { "type": "text", "text": "Second answer." } })
         );
+        h.runtime.shutdown();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn begins_preparing_a_steer_in_its_callers_step_and_runs_nothing_past_its_first_await() {
+    support::bounded(async {
+        let h = Harness::default();
+        h.agent.on_prompt(|_, _| {});
+        let started = h.runtime.start_session(h.start()).await.unwrap();
+        let entered = Rc::new(Cell::new(false));
+
+        let mut request = steer_request(&h.runtime, &started.agent_session_id);
+        request.prepare_delivery = {
+            let entered = Rc::clone(&entered);
+            // A preparation that is already settled when it is called.
+            Rc::new(move || {
+                entered.set(true);
+                Box::pin(async { Ok(()) })
+            })
+        };
+        // One poll of the steer is its caller's first step, and no other task
+        // has run since the turn became steerable.
+        let mut steering = Box::pin(h.runtime.steer(request));
+        assert!(futures::poll!(steering.as_mut()).is_pending());
+        assert!(
+            entered.get(),
+            "the steer had not begun preparing its input when its caller continued"
+        );
+        assert_eq!(
+            h.agent.requests("session/prompt").len(),
+            1,
+            "the steer ran past its first await in its caller's step"
+        );
+
+        let steered = steering.await.unwrap();
+        assert_eq!(steer_json(&steered), json!({ "kind": "accepted" }));
+        assert_eq!(h.agent.requests("session/prompt").len(), 2);
         h.runtime.shutdown();
     })
     .await;

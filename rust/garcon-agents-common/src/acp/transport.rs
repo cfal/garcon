@@ -16,7 +16,9 @@ use std::rc::{Rc, Weak};
 use std::time::Duration;
 
 use futures::future::LocalBoxFuture;
-use garcon_base::{listener_set::ListenerSet, subscription::Subscription};
+use garcon_base::{
+    event_loop::spawn_started, listener_set::ListenerSet, subscription::Subscription,
+};
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::json::{Opaque, is_truthy, stringify};
 use garcon_js::{number_to_string, trim};
@@ -272,7 +274,8 @@ impl AcpTransport {
                 "ACP request timed out after {timeout}ms: {method}",
                 timeout = number_to_string(timeout_ms)
             ));
-            spawn_local(async move {
+            // Polled here, so the deadline starts as the request is installed.
+            spawn_started(async move {
                 sleep(delay(timeout_ms)).await;
                 if let Some(transport) = transport.upgrade() {
                     transport.settle_pending(&id, Err(error));
@@ -401,8 +404,9 @@ impl AcpTransport {
     pub fn on_exit(&self, callback: impl Fn(i32) + 'static) -> Subscription {
         let exit_code = self.0.state.borrow().exit_code;
         if let Some(exit_code) = exit_code {
+            // The task is the original's microtask: it runs from the local
+            // queue without a turn of the I/O driver ahead of it.
             let delivery = spawn_local(async move {
-                tokio::task::yield_now().await;
                 callback(exit_code);
             });
             return Subscription::new(move || delivery.abort());
@@ -605,7 +609,8 @@ impl TransportInner {
                 } else {
                     timeout_ms
                 };
-                let timer = spawn_local({
+                // Polled here, so the deadline starts as the flush is armed.
+                let timer = spawn_started({
                     let transport = self.weak();
                     let error = shared_error("ACP frame write timed out");
                     async move {

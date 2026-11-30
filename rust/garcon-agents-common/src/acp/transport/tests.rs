@@ -837,7 +837,16 @@ setInterval(() => {}, 10000);
             let exit = Rc::clone(&exit);
             move |code| exit.resolve(code)
         });
-        assert_eq!(within(exit.shared()).await.unwrap(), 9);
+        let mut received = exit.shared();
+        assert!(futures::poll!(&mut received).is_pending());
+        within(spawn_local(async move {
+            assert!(
+                matches!(futures::poll!(&mut received), Poll::Ready(Ok(9))),
+                "an exit listener must run before later queued work",
+            );
+        }))
+        .await
+        .unwrap();
         assert!(!detached.get(), "dropped exit listener fired");
         assert!(!late.get(), "dropped late exit listener fired");
     }
