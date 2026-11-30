@@ -438,7 +438,10 @@ async fn resolves_automatic_projects_on_the_captured_executor_and_fences_same_pa
             let release = f.hold_probe();
             f.request(CREATE, 1);
             f.probe_entered().await;
-            assert_eq!(f.probes.paths.borrow().as_slice(), [path.clone()]);
+            assert_eq!(
+                f.probes.paths.borrow().as_slice(),
+                std::slice::from_ref(&path)
+            );
             f.set_target(path, Some(remote.id)).await;
             release.send(Ok(inferred("Obsolete"))).unwrap();
             assert_eq!(f.result().await.0["errorCode"], "TICKET_SOURCE_UNAVAILABLE");
