@@ -5,3 +5,4 @@ mod network_options;
 mod review_file_bodies;
 #[cfg(unix)]
 mod untracked_cancellation;
+mod worktrees;

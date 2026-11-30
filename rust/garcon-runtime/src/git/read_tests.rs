@@ -933,7 +933,7 @@ async fn reports_root_mtimes_and_keeps_missing_worktrees_available_to_target_dis
 }
 
 #[tokio::test]
-async fn worktree_creation_does_not_track_a_remote_base_and_removal_keeps_the_branch() {
+async fn does_not_track_a_remote_base_when_creating_a_branch() {
     LocalSet::new()
         .run_until(async {
             let repo = GitFixture::with_commit().await;

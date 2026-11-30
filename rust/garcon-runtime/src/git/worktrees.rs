@@ -435,7 +435,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn returns_null_for_the_uncaptured_invalid_date_that_cannot_be_iso8601() {
+    fn returns_null_when_an_mtime_cannot_be_represented_as_iso_8601() {
         assert_eq!(serialize_worktree_mtime(f64::NAN), None);
     }
 }
