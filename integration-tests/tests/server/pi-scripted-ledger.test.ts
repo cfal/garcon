@@ -241,3 +241,55 @@ test('keeps an established Pi source after a fresh start fails', async () => {
     }, { serverEnvironment: environment.serverEnvironment, prepareWorkspace: environment.prepareWorkspace });
   } finally { environment.dispose(); }
 }, 120_000);
+
+test('keeps a Pi failure and recovery on their own ledger while another source is active', async () => {
+  const environment = startScriptedPiTestEnvironment();
+  const held = environment.model.scriptHeldTurn([chatCompletionsText('Synthetic held source reply')]);
+  const failureText = 'Synthetic model rejected the request';
+  const recoveryReply = 'Synthetic recovered source reply';
+  try {
+    await withIntegrationFixture('pi-ledger-source-routing', async (fixture) => {
+      const heldChat = fixture.newChatId();
+      const otherChat = fixture.newChatId();
+      const cursor = fixture.client.markEvents();
+      const started = await fixture.client.startChat(scriptedPiStartRequest({
+        chatId: heldChat, projectPath: fixture.dirs.project, command: FIRST_INPUT,
+      }));
+      try {
+        await held.requested;
+        const heldRows = readRows(fixture, heldChat);
+        environment.model.scriptFault({ kind: 'http-error', status: 400, message: failureText, code: 'invalid_request_error' });
+        const other = await fixture.client.startChat(scriptedPiStartRequest({
+          chatId: otherChat, projectPath: fixture.dirs.project, command: 'Synthetic input to the failing source',
+        }));
+        const terminal = await fixture.client.waitForTurnTerminal(otherChat, other.turnId!, {
+          afterIndex: cursor, timeoutMs: LIVE_TURN_TIMEOUT_MS,
+        });
+        expect(terminal).toMatchObject({ type: 'agent-run-failed', error: expect.stringContaining(failureText) });
+        const failedRows = readRows(fixture, otherChat);
+        expect(failedRows.map(row => row.kind)).toEqual(['user-input', 'session', 'provider-row', 'run-ended']);
+        expect(value(failedRows[2]!)).toMatchObject({ type: 'error', content: expect.stringContaining(failureText) });
+        expect(value(failedRows[3]!)).toMatchObject({ outcome: 'failed', origin: 'provider' });
+        expect(readRows(fixture, heldChat)).toEqual(heldRows);
+
+        environment.model.scriptTurn([chatCompletionsText(recoveryReply)]);
+        const retry = await fixture.client.runChat(scriptedPiRunRequest({ chatId: otherChat, command: RESUME_INPUT }));
+        expectFinished((await fixture.client.waitForTurnTerminal(otherChat, retry.turnId!, {
+          afterIndex: cursor, timeoutMs: LIVE_TURN_TIMEOUT_MS,
+        })).type);
+        const recovered = readRows(fixture, otherChat);
+        expect(recovered.slice(0, failedRows.length)).toEqual(failedRows);
+        expect(recovered.slice(failedRows.length).map(row => row.kind)).toEqual(['user-input', 'provider-row', 'run-ended']);
+        expect(value(recovered.at(-2)!)).toMatchObject({ type: 'assistant-message', content: recoveryReply });
+        expect(readRows(fixture, heldChat)).toEqual(heldRows);
+      } finally { held.release(); }
+
+      expectFinished((await fixture.client.waitForTurnTerminal(heldChat, started.turnId!, {
+        afterIndex: cursor, timeoutMs: LIVE_TURN_TIMEOUT_MS,
+      })).type);
+      expect(assistantContents((await fixture.client.getMessages(heldChat)).messages)).toEqual(['Synthetic held source reply']);
+      expect(assistantContents((await fixture.client.getMessages(otherChat)).messages)).toEqual([recoveryReply]);
+      environment.model.assertSettled();
+    }, { serverEnvironment: environment.serverEnvironment, prepareWorkspace: environment.prepareWorkspace });
+  } finally { environment.dispose(); }
+}, 120_000);
