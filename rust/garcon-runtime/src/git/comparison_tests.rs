@@ -1,3 +1,7 @@
+mod titles;
+
+pub(super) use titles::observe_untracked_stat;
+
 use std::cell::Cell;
 use std::process::Stdio;
 use std::rc::Rc;
@@ -178,8 +182,7 @@ async fn validates_working_tree_mode_resolved_hashes_and_canonical_repository_bo
     }).await;
 }
 
-#[tokio::test]
-async fn retries_once_then_reports_two_unstable_working_tree_observations() {
+async fn compare_during_validation_edits(edits: &'static [&str]) {
     LocalSet::new()
         .run_until(async {
             let repo = GitFixture::with_commit().await;
@@ -187,50 +190,55 @@ async fn retries_once_then_reports_two_unstable_working_tree_observations() {
             let file = repo.path().join("a.txt");
             let env = TemporaryGitIndexEnvironment::default();
             let request = working(path);
-            for edits in [
-                &["second edit with different length\n"][..],
-                &["second edit with different length\n", "third edit\n"][..],
-            ] {
-                tokio::fs::write(&file, "first edit\n").await.unwrap();
-                let attempts = Rc::new(Cell::new(0));
-                let mut operations = operations();
-                operations.before_worktree_validation = Some(Box::new({
-                    let (file, attempts) = (file.clone(), attempts.clone());
-                    move || {
-                        let index = attempts.get();
-                        attempts.set(index + 1);
-                        if let Some(contents) = edits.get(index) {
-                            std::fs::write(&file, contents).unwrap();
-                        }
+            tokio::fs::write(&file, "first edit\n").await.unwrap();
+            let attempts = Rc::new(Cell::new(0));
+            let mut operations = operations();
+            operations.before_worktree_validation = Some(Box::new({
+                let (file, attempts) = (file.clone(), attempts.clone());
+                move || {
+                    let index = attempts.get();
+                    attempts.set(index + 1);
+                    if let Some(contents) = edits.get(index) {
+                        std::fs::write(&file, contents).unwrap();
                     }
-                }));
-                let mut snapshot = operations
-                    .get_comparison_snapshot(&request, &context(&env))
-                    .await
-                    .unwrap();
-                assert_eq!(attempts.get(), 2);
-                let oracle = if edits.len() == 1 {
-                    let GitComparisonSnapshotResponse::Ready(ref ready) = snapshot else {
-                        panic!("expected a stable second snapshot: {snapshot:?}");
-                    };
-                    assert_eq!(ready.files.len(), 1);
-                    assert_eq!(ready.files[0].path, "a.txt");
-                    assert_eq!(ready.files[0].additions.0, 1.0);
-                    normalize_document(&mut snapshot);
-                    // The fingerprint includes ctime, so compare against this exact final tree.
-                    json!({ "snapshots": [&request] })
-                } else {
-                    assert!(matches!(
-                        snapshot,
-                        GitComparisonSnapshotResponse::WorkingTreeChanging { .. }
-                    ));
-                    tokio::fs::write(&file, "first edit\n").await.unwrap();
-                    json!({ "snapshots": [&request], "validationEdits": edits })
+                }
+            }));
+            let mut snapshot = operations
+                .get_comparison_snapshot(&request, &context(&env))
+                .await
+                .unwrap();
+            assert_eq!(attempts.get(), 2);
+            let oracle = if edits.len() == 1 {
+                let GitComparisonSnapshotResponse::Ready(ref ready) = snapshot else {
+                    panic!("expected a stable second snapshot: {snapshot:?}");
                 };
-                assert_eq!(snapshots_wire(&[snapshot]), reference(&oracle).await);
-            }
+                assert_eq!(ready.files.len(), 1);
+                assert_eq!(ready.files[0].path, "a.txt");
+                assert_eq!(ready.files[0].additions.0, 1.0);
+                normalize_document(&mut snapshot);
+                // The fingerprint includes ctime, so compare against this exact final tree.
+                json!({ "snapshots": [&request] })
+            } else {
+                assert!(matches!(
+                    snapshot,
+                    GitComparisonSnapshotResponse::WorkingTreeChanging { .. }
+                ));
+                tokio::fs::write(&file, "first edit\n").await.unwrap();
+                json!({ "snapshots": [&request], "validationEdits": edits })
+            };
+            assert_eq!(snapshots_wire(&[snapshot]), reference(&oracle).await);
         })
         .await;
+}
+
+#[tokio::test]
+async fn retries_a_working_tree_snapshot_once_when_content_changes_before_validation() {
+    compare_during_validation_edits(&["second edit with different length\n"]).await;
+}
+
+#[tokio::test]
+async fn returns_working_tree_changing_after_two_unstable_snapshot_attempts() {
+    compare_during_validation_edits(&["second edit with different length\n", "third edit\n"]).await;
 }
 
 #[tokio::test]
@@ -337,7 +345,7 @@ async fn reports_unrelated_revision_histories_and_limits_conflicted_binary_and_l
 }
 
 #[tokio::test]
-async fn bounds_untracked_line_counting_in_path_order() {
+async fn bounds_untracked_line_counting_across_the_comparison_summary() {
     LocalSet::new()
         .run_until(async {
             let repo = GitFixture::with_commit().await;

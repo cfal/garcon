@@ -101,7 +101,12 @@ pub async fn create_temporary_git_index(
         (environment.next_id)()
     );
     let temporary = native::join(&[&directory, &index_name]);
-    if let Err(error) = fs::copy(index, &temporary).await
+    let copied = fs::copy(index, &temporary).await;
+    #[cfg(all(test, unix))]
+    if copied.is_ok() {
+        super::tests::notify_scratch_index_copied(&temporary);
+    }
+    if let Err(error) = copied
         && error.kind() != ErrorKind::NotFound
     {
         remove_temporary_git_index(&temporary).await;

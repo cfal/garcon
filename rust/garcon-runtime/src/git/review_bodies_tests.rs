@@ -1,3 +1,5 @@
+mod service;
+
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::process::Stdio;
