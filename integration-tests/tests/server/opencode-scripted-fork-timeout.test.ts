@@ -23,10 +23,9 @@ import { probeTranscriptLedger, transcriptLedgerPath } from '../../support/trans
 
 let environment: ScriptedOpenCodeTestEnvironment | undefined;
 
-const describeOnLinux = process.platform === 'linux' ? describe : describe.skip;
 const FORMER_OPENCODE_REQUEST_TIMEOUT_MS = 10_000;
 
-describeOnLinux('scripted OpenCode long-running fork', () => {
+describe.skipIf(process.platform !== 'linux')('scripted OpenCode long-running fork', () => {
   beforeEach(() => {
     environment = startScriptedOpenCodeTestEnvironment({ proxy: true });
   });
