@@ -92,7 +92,7 @@ describe('transcript corruption isolation', () => {
         'healthy-ledger-chat',
         'healthy-after-corruption',
       ]);
-    });
+    }, { observeStartupEvents: true, executorReadiness: 'primary-and-bulk' });
   });
 
   test('bounds failed-chat search details while preserving the complete failure count', async () => {
@@ -142,6 +142,6 @@ describe('transcript corruption isolation', () => {
         targetThroughOrdinal: null,
         recovery: 'source-required',
       })));
-    });
+    }, { observeStartupEvents: true, executorReadiness: 'primary-and-bulk' });
   }, 120_000);
 });
