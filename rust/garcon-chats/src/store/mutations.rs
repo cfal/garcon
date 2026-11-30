@@ -1,6 +1,7 @@
 use std::rc::Rc;
 
 use garcon_base::domain_error::DomainError;
+use garcon_base::event_loop::{microtask_hop, spawn_started};
 use garcon_base::reference_retention::{ReferenceLease, RetainReferences};
 use garcon_contract::{
     agent_integration::AgentSettingsEnvelope,
@@ -497,7 +498,9 @@ impl ChatRegistry {
             providers.iter().map(String::as_str),
             inherited.iter().map(String::as_str),
         )?;
-        match self.options.writer.write(&self.path, snapshot).await {
+        let write = self.options.writer.write(&self.path, snapshot).await;
+        microtask_hop().await;
+        match write {
             Ok(()) => {
                 let mut state = self.state.borrow_mut();
                 state.durable_providers = providers;
@@ -519,9 +522,11 @@ impl ChatRegistry {
 
     pub async fn flush(self: &Rc<Self>) -> Result<(), RegistryError> {
         let owner = self.clone();
-        self.writes
-            .spawn_local(async move { owner.flush_ordered().await })
-            .await?
+        spawn_started(
+            self.writes
+                .track_future(async move { owner.flush_ordered().await }),
+        )
+        .await?
     }
 
     pub async fn drain(&self) {
@@ -533,7 +538,9 @@ impl ChatRegistry {
     async fn flush_ordered(&self) -> Result<(), RegistryError> {
         self.cancel_save();
         let _lock = self.write_lock.lock().await;
-        self.flush_current().await
+        let result = self.flush_current().await;
+        microtask_hop().await;
+        result
     }
 
     async fn flush_current(&self) -> Result<(), RegistryError> {
@@ -679,13 +686,12 @@ impl ChatRegistry {
             return Ok(None);
         };
         let owner = self.clone();
-        self.writes
-            .spawn_local(async move {
-                owner
-                    .finish_live_write(entry, previous, revision, events)
-                    .await
-            })
-            .await?
+        spawn_started(self.writes.track_future(async move {
+            owner
+                .finish_live_write(entry, previous, revision, events)
+                .await
+        }))
+        .await?
     }
 
     async fn finish_live_write(
@@ -697,7 +703,9 @@ impl ChatRegistry {
     ) -> Result<Option<ResolvedChat>, RegistryError> {
         self.cancel_save();
         let _lock = self.write_lock.lock().await;
-        if let Err(error) = self.flush_current().await {
+        let flushed = self.flush_current().await;
+        microtask_hop().await;
+        if let Err(error) = flushed {
             let mut state = self.state.borrow_mut();
             if state.chat_revisions.get(&entry.id) == Some(&revision) {
                 state.snapshot.sessions.insert(entry.id.clone(), previous);
@@ -840,17 +848,37 @@ impl ChatRegistry {
     ) -> Result<Option<PhasedChatUpdate>, RegistryError> {
         let owner = self.clone();
         let id = id.to_owned();
-        self.writes
-            .spawn_local(async move { owner.write_phased(&id, update).await })
-            .await?
+        spawn_started(
+            self.writes
+                .track_future(async move { owner.write_phased(&id, update).await }),
+        )
+        .await?
     }
 
     async fn write_phased(
         &self,
         id: &str,
-        mut update: Update,
+        update: Update,
     ) -> Result<Option<PhasedChatUpdate>, RegistryError> {
         let _lock = self.write_lock.lock().await;
+        let written = self.write_phased_locked(id, update).await;
+        // KeyedPromiseLock does not release the lock inline for a ready callback.
+        microtask_hop().await;
+        let Some((result, events)) = written? else {
+            return Ok(None);
+        };
+        drop(_lock);
+        for event in events {
+            self.emit(event)?;
+        }
+        Ok(Some(result))
+    }
+
+    async fn write_phased_locked(
+        &self,
+        id: &str,
+        mut update: Update,
+    ) -> Result<Option<(PhasedChatUpdate, Vec<RegistryEvent>)>, RegistryError> {
         let (id, candidate, candidate_snapshot, base, changed) = {
             let state = self.state.borrow();
             let Some((id, existing)) = state.snapshot.sessions.get_key_value(&IdLookup(id)) else {
@@ -872,11 +900,14 @@ impl ChatRegistry {
                 entry: candidate.entry.clone(),
             };
             if !changed && !state.dirty {
-                return Ok(Some(PhasedChatUpdate {
-                    entry,
-                    durability: RegistryDurability::Durable,
-                    changed,
-                }));
+                return Ok(Some((
+                    PhasedChatUpdate {
+                        entry,
+                        durability: RegistryDurability::Durable,
+                        changed,
+                    },
+                    Vec::new(),
+                )));
             }
             let mut snapshot = state.snapshot.clone();
             snapshot.sessions.insert(id.clone(), candidate);
@@ -896,11 +927,14 @@ impl ChatRegistry {
                 return Ok(None);
             };
             if update.project_path.is_some() && durability == RegistryDurability::Unknown {
-                return Ok(Some(PhasedChatUpdate {
-                    entry: candidate,
-                    durability,
-                    changed,
-                }));
+                return Ok(Some((
+                    PhasedChatUpdate {
+                        entry: candidate,
+                        durability,
+                        changed,
+                    },
+                    Vec::new(),
+                )));
             }
             let events = if changed {
                 let previous = current.entry.clone();
@@ -920,15 +954,14 @@ impl ChatRegistry {
             }
             events
         };
-        drop(_lock);
-        for event in events {
-            self.emit(event)?;
-        }
-        Ok(Some(PhasedChatUpdate {
-            entry: candidate,
-            durability,
-            changed,
-        }))
+        Ok(Some((
+            PhasedChatUpdate {
+                entry: candidate,
+                durability,
+                changed,
+            },
+            events,
+        )))
     }
 }
 

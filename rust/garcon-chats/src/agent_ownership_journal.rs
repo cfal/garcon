@@ -18,6 +18,7 @@ use futures::future::{FutureExt, LocalBoxFuture, Shared};
 use garcon_base::{
     domain_error::DomainError,
     errors::{ErrorInput, abort_error_with_message, diagnostic_error_code},
+    event_loop::{microtask_hop, spawn_started},
     json_file_store::{JsonFileStore, JsonWriteOptions, WriteFileError},
     log::{Logger, create_logger},
     stored_json::parse_stored_json,
@@ -339,41 +340,40 @@ impl AgentOwnershipJournal {
             created_at: self.now()?,
         })?);
         let journal = self.clone();
-        self.tasks
-            .spawn_local(async move {
-                let id = stored.value.operation_id();
-                journal
-                    .mutate(inherited.as_deref(), |current| {
-                        if let Some(existing) = current
-                            .intents
-                            .iter()
-                            .find(|intent| intent.value.operation_id() == id)
-                        {
-                            if same_handoff_decision(existing, &stored) {
-                                return Ok((None, ()));
-                            }
-                            return Err(DomainError::new(
-                                ErrorCode::IDEMPOTENCY_CONFLICT,
-                                "The handoff operation was decided with different inputs.",
-                                409,
-                                false,
-                            )
-                            .into());
+        spawn_started(self.tasks.track_future(async move {
+            let id = stored.value.operation_id();
+            journal
+                .mutate(inherited.as_deref(), |current| {
+                    if let Some(existing) = current
+                        .intents
+                        .iter()
+                        .find(|intent| intent.value.operation_id() == id)
+                    {
+                        if same_handoff_decision(existing, &stored) {
+                            return Ok((None, ()));
                         }
-                        assert_available(
-                            current,
-                            stored.value.chat_id(),
-                            ErrorCode::AGENT_HANDOFF_REQUIRES_IDLE,
-                        )?;
-                        let mut candidate = current.clone();
-                        candidate.intents.push(stored.clone());
-                        Ok((Some(candidate), ()))
-                    })
-                    .await?;
-                let (_, intent) = journal.require_handoff(id)?;
-                Ok(intent)
-            })
-            .await?
+                        return Err(DomainError::new(
+                            ErrorCode::IDEMPOTENCY_CONFLICT,
+                            "The handoff operation was decided with different inputs.",
+                            409,
+                            false,
+                        )
+                        .into());
+                    }
+                    assert_available(
+                        current,
+                        stored.value.chat_id(),
+                        ErrorCode::AGENT_HANDOFF_REQUIRES_IDLE,
+                    )?;
+                    let mut candidate = current.clone();
+                    candidate.intents.push(stored.clone());
+                    Ok((Some(candidate), ()))
+                })
+                .await?;
+            let (_, intent) = journal.require_handoff(id)?;
+            Ok(intent)
+        }))
+        .await?
     }
 
     pub async fn apply_handoff_decision(
@@ -382,9 +382,11 @@ impl AgentOwnershipJournal {
     ) -> Result<ResolvedChat, BoxError> {
         let journal = self.clone();
         let operation_id = operation_id.to_owned();
-        self.tasks
-            .spawn_local(async move { journal.apply_handoff(&operation_id).await })
-            .await?
+        spawn_started(
+            self.tasks
+                .track_future(async move { journal.apply_handoff(&operation_id).await }),
+        )
+        .await?
     }
 
     async fn apply_handoff(&self, operation_id: &str) -> Result<ResolvedChat, BoxError> {
@@ -456,21 +458,18 @@ impl AgentOwnershipJournal {
     pub async fn complete_handoff(self: &Rc<Self>, operation_id: &str) -> Result<(), BoxError> {
         let journal = self.clone();
         let operation_id = operation_id.to_owned();
-        self.tasks
-            .spawn_local(async move {
-                let (_, intent) = journal.require_handoff(&operation_id)?;
-                if !matches_handoff_target(
-                    journal.registry.get_chat(&intent.chat_id).as_ref(),
-                    &intent,
-                ) {
-                    return Err(format!(
+        spawn_started(self.tasks.track_future(async move {
+            let (_, intent) = journal.require_handoff(&operation_id)?;
+            if !matches_handoff_target(journal.registry.get_chat(&intent.chat_id).as_ref(), &intent)
+            {
+                return Err(format!(
                     "Cannot complete handoff before target ownership is installed: {operation_id}"
                 )
                 .into());
-                }
-                journal.remove_intent(&operation_id).await
-            })
-            .await?
+            }
+            journal.remove_intent(&operation_id).await
+        }))
+        .await?
     }
 
     pub async fn delete(self: &Rc<Self>, chat_id: &str) -> Result<(), BoxError> {
@@ -691,13 +690,15 @@ impl AgentOwnershipJournal {
             },
             reason: AgentNativeSessionReleaseReason::Deleted,
         };
-        let mut release = self
-            .tasks
-            .spawn_local(async move { native.release(request).await });
+        let deadline = tokio::time::sleep(Duration::from_millis(self.options.release_timeout_ms));
+        let mut release = spawn_started(
+            self.tasks
+                .track_future(async move { native.release(request).await }),
+        );
         tokio::select! {
             biased;
             result = &mut release => result?,
-            () = tokio::time::sleep(Duration::from_millis(self.options.release_timeout_ms)) => {
+            () = deadline => {
                 signal.cancel();
                 Err(abort_error_with_message("Provider transcript release timed out").into())
             }
@@ -809,6 +810,8 @@ impl AgentOwnershipJournal {
         ) -> Result<(Option<AgentOwnershipJournalFileV5>, T), BoxError>,
     ) -> Result<T, BoxError> {
         let _lock = self.mutation_lock.lock().await;
+        // Reserves the journal's position inline, like the original promise chain.
+        microtask_hop().await;
         let current = self.current.borrow().clone();
         let (candidate, result) = edit(&current)?;
         let Some(candidate) = candidate else {

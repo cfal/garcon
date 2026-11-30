@@ -6,6 +6,7 @@ use futures::future::try_join_all;
 use garcon_base::{
     abort_signal::AbortSignal,
     errors::{share_error, timeout_error},
+    event_loop::spawn_started,
 };
 use garcon_contract::usage::{
     AgentUsageReport, AgentUsageReportStatus, UsageAgentSummary, UsageReadRequest,
@@ -13,7 +14,7 @@ use garcon_contract::usage::{
 };
 use garcon_interface::usage_history::{AgentUsageHistory, AgentUsageReadRequest};
 use garcon_js::{Clock, json, to_iso_string, utf16};
-use tokio::{task::spawn_local, time::sleep};
+use tokio::time::sleep;
 
 use crate::{directory::AgentDirectory, types::ExecutionOperationResult};
 
@@ -115,7 +116,7 @@ async fn read_agent_usage(
 ) -> ExecutionOperationResult<(UsageAgentSummary, Option<String>)> {
     let agent_id = source.agent_id;
     let read_signal = signal.clone();
-    let work = spawn_local(async move {
+    let work = spawn_started(async move {
         source
             .history
             .read(AgentUsageReadRequest {

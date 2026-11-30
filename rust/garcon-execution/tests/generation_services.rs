@@ -751,9 +751,14 @@ async fn titles_keep_a_late_manual_name_and_replace_it_on_demand() {
             fixture.query_gate.replace(Some(gate));
             let generation =
                 generator.maybe_generate_chat_title("synthetic-chat", "Draft $& text", None);
-            tokio::pin!(generation);
+            tokio::pin!(generation, observed);
+            // The original awaits its settings read and model resolution before the query starts.
             assert!(futures::poll!(generation.as_mut()).is_pending());
-            observed.await.unwrap();
+            assert!(futures::poll!(observed.as_mut()).is_pending());
+            tokio::select! {
+                result = &mut observed => { result.unwrap(); }
+                () = &mut generation => panic!("the title generation finished before its query"),
+            }
             fixture.title.replace(Some("Manual name".into()));
             resume.send(()).unwrap();
             generation.await;
