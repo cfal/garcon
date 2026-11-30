@@ -95,7 +95,7 @@
     "suite": "integration-tests/tests/server/cross-executor-handoff.test.ts",
     "test": "same-agent handoff starts fresh on the destination and can leave a deleted source (remote-executor-dials)",
     "path": "$.broadcasts",
-    "reason": "The original emits the same second idle chat-activity-updated after the test's usual capture boundary when socket 1 is held open for 1.8 seconds."
+    "reason": "Two of three original samples capture the second idle chat-activity-updated at socket 1 index 68 after Reload (69 frames), and one ends at index 67 (68 frames). Earlier held-socket sampling showed that second idle update arriving after the ordinary capture boundary."
   },
   {
     "lane": "controller-dials",
@@ -137,7 +137,7 @@
     "suite": "integration-tests/tests/server/cross-executor-handoff.test.ts",
     "test": "same-agent handoff starts fresh on the destination and can leave a deleted source (remote-controller-dials)",
     "path": "$.broadcasts",
-    "reason": "The original recordings produced 17 versus 16 chat-activity-updated broadcasts on socket 1."
+    "reason": "Five of six original samples receive api-providers-invalidated before settings-changed at socket 1 indices 43 and 44 after executor deletion; one receives those independent broadcasts in the opposite order. All six have 68 frames."
   },
   {
     "lane": "worker-dials",
