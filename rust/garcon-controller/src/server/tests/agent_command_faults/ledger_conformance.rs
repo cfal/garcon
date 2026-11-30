@@ -303,3 +303,212 @@ async fn tlv5_l08_01_replay_05_qualify_live_replay_page_and_search_addresses_by_
         })
         .await;
 }
+
+const STRANDED_MESSAGE: &str = "synthetic-stranded-message";
+const STRANDED_CONTENT: &str = "Synthetic committed but undispatched prompt";
+
+fn stranded_request(view: &TranscriptViewId) -> Value {
+    json!({
+        "chatId": CHAT, "transcriptViewId": view.as_str(),
+        "clientRequestId": "synthetic-stranded-request",
+        "clientMessageId": STRANDED_MESSAGE, "command": STRANDED_CONTENT,
+    })
+}
+
+#[tokio::test]
+async fn tlv5_a03_retries_a_submission_after_crashing_between_commit_and_dispatch() {
+    const CHILD_ROOT: &str = "GARCON_TEST_STRANDED_SUBMISSION_ROOT";
+    const EXIT_AFTER_COMMIT: i32 = 77;
+    LocalSet::new()
+        .run_until(async {
+            if let Some(root) = std::env::var_os(CHILD_ROOT) {
+                let f = Fixture::open_in(
+                    tempfile::TempDir::new_in(&root).unwrap(),
+                    true,
+                    Rc::new(Provider::default()),
+                    None,
+                )
+                .await;
+                std::fs::write(PathBuf::from(root).join("workspace-path"), f._root.path().to_str().unwrap()).unwrap();
+                let _commit = f.execution().on_input_accepted({
+                    let store = f.store.clone();
+                    let provider = f.provider.clone();
+                    let view = f.view.clone();
+                    move |chat, _| {
+                        assert_eq!(chat, CHAT);
+                        let committed = store.find_submission_row(CHAT, &view, STRANDED_MESSAGE)?.unwrap();
+                        assert!(matches!(committed.data, LedgerRowData::UserInput { detail }
+                            if detail.message.content == STRANDED_CONTENT));
+                        assert!(provider.resumed.borrow().is_empty());
+                        assert_eq!(provider.start_count.get(), 0);
+                        std::process::exit(EXIT_AFTER_COMMIT);
+                    }
+                });
+                let (_, _, body) = f.http("POST", "run", stranded_request(&f.view)).await;
+                panic!("The controller replied before the commit observer exited: {body}");
+            }
+
+            let root = tempfile::tempdir().unwrap();
+            let (_, module) = module_path!().split_once("::").unwrap();
+            let output = timeout(WAIT, tokio::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", &format!("{module}::tlv5_a03_retries_a_submission_after_crashing_between_commit_and_dispatch"), "--nocapture"])
+                .env(CHILD_ROOT, root.path())
+                .kill_on_drop(true)
+                .output()).await.unwrap().unwrap();
+            assert_eq!(output.status.code(), Some(EXIT_AFTER_COMMIT), "{}\n{}",
+                String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+
+            let child_root = std::fs::read_to_string(root.path().join("workspace-path")).unwrap();
+            let mut resumed_config = config(child_root.as_ref());
+            resumed_config.auth_disabled = true;
+            resumed_config.project_base_path = child_root.clone();
+            // The fixture process has exited; its lease grace period is not under test.
+            for directory in [&resumed_config.config_dir, &resumed_config.workspace_dir] {
+                std::fs::remove_dir(PathBuf::from(directory).join(garcon_base::workspace_lease::WORKSPACE_LOCK_NAME)).unwrap();
+            }
+            let provider = Rc::new(Provider::default());
+            let restarted = Controller::start(resumed_config, Rc::new(Local::new(child_root, &provider))).await.unwrap();
+            let chats = restarted.chats();
+            let store = &chats.execution.start_commands.transcript_store;
+            let coordinator = &chats.execution.runtime.coordinator;
+            let view = store.existing_current_view(CHAT).unwrap().unwrap().view_id;
+            let before = store.current_rows(CHAT).unwrap();
+            assert_eq!(before.len(), 2, "{before:?}");
+            assert!(matches!(&before[1].data, LedgerRowData::UserInput { detail }
+                if detail.message.content == STRANDED_CONTENT));
+
+            let (status, _, retry) = super::http_runs::request(&restarted, "POST", "run", stranded_request(&view)).await;
+            assert_eq!(status, 202, "{retry}");
+            coordinator.wait_for_dispatches().await.unwrap();
+            assert_eq!(store.current_rows(CHAT).unwrap(), before);
+            assert!(provider.resumed.borrow().is_empty());
+            assert_eq!(provider.start_count.get(), 0);
+            assert!(!coordinator.owns_execution(CHAT));
+
+            let mut fresh = stranded_request(&view);
+            fresh["clientRequestId"] = json!("synthetic-fresh-request");
+            fresh["clientMessageId"] = json!("synthetic-fresh-message");
+            fresh["command"] = json!("Synthetic fresh prompt");
+            let (status, _, next) = super::http_runs::request(&restarted, "POST", "run", fresh).await;
+            assert_eq!(status, 202, "{next}");
+            coordinator.wait_for_dispatches().await.unwrap();
+            assert_eq!(provider.resumed.borrow().len(), 1);
+            assert!(provider.resumed.borrow()[0].contains("Synthetic fresh prompt"));
+            restarted.shutdown().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn tlv5_l10_03_mounted_chat_projection_requires_a_native_source_and_import_facet() {
+    LocalSet::new()
+        .run_until(async {
+            for has_session in [false, true] {
+                for can_import in [false, true] {
+                    let provider = Rc::new(Provider::default());
+                    provider.native_history_disabled.set(!can_import);
+                    let f = Fixture::open_using(has_session, provider).await;
+                    let (status, _, snapshot) = f
+                        .http("GET", &format!("snapshot?chatId={CHAT}"), Value::Null)
+                        .await;
+                    assert_eq!(status, 200, "{snapshot}");
+                    let expected = json!(has_session && can_import);
+                    assert_eq!(snapshot["chat"]["id"], CHAT);
+                    assert_eq!(snapshot["chat"]["canReloadFromNativeHistory"], expected);
+                    let (status, _, list) = super::http_runs::request_response_at(
+                        &f.controller,
+                        "GET",
+                        "/fixture/api/v1/chats",
+                        "",
+                    )
+                    .await;
+                    assert_eq!(status, 200, "{list}");
+                    let list: Value = garcon_js::json::from_str(&list).unwrap();
+                    assert_eq!(list["sessions"][0]["id"], CHAT);
+                    assert_eq!(list["sessions"][0]["canReloadFromNativeHistory"], expected);
+                    f.close().await;
+                }
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn tlv5_handoff_01_refuses_busy_and_queued_sources_then_closes_before_checkpoint() {
+    use garcon_execution::turn_identity::TurnIdentity;
+
+    LocalSet::new()
+        .run_until(async {
+            let target = Rc::new(Provider::default());
+            let f = Fixture::open_fixture(true, Rc::new(Provider::default()), Some((&target, "codex"))).await;
+            let post_handoff = async |id: &str| {
+                let (status, _, body) = f.http("POST", "agent-handoff", json!({
+                    "chatId":CHAT, "clientRequestId":id, "handoff":super::http_runs::handoff_target(),
+                })).await;
+                (status, body)
+            };
+            let journal = f._root.path().join("workspace/agent-ownership-journal.json");
+            let journal_before = std::fs::read(&journal).ok();
+            let producer = f.ledger.open_producer(CHAT, AGENT).unwrap();
+            let coordinator = f.execution();
+            let held = coordinator.reserve_direct_turn(CHAT, &TurnIdentity {
+                turn_id: Some("synthetic-reservation".into()),
+                client_request_id: Some("synthetic-reservation-request".into()),
+            }).unwrap();
+            let (status, busy) = post_handoff("while-owned").await;
+            assert_eq!(status, 409, "{busy}");
+            assert_eq!(busy["errorCode"], "AGENT_HANDOFF_REQUIRES_IDLE");
+            assert!(!producer.closed());
+
+            let queued = super::http_queue::enqueue(&f, "queued during handoff").await;
+            let (status, _, pause) = f.http("POST", "queue/pause", json!({"chatId":CHAT})).await;
+            assert_eq!(status, 200, "{pause}");
+            assert_eq!(pause["control"]["queue"]["pause"]["kind"], "manual", "{pause}");
+            coordinator.release_direct_turn(&held).await.unwrap();
+            assert!(!coordinator.owns_execution(CHAT));
+            let (status, queued_refusal) = post_handoff("with-queued-input").await;
+            assert_eq!(status, 409, "{queued_refusal}");
+            assert_eq!(queued_refusal["errorCode"], "AGENT_HANDOFF_REQUIRES_IDLE");
+            assert_eq!(super::http_queue::control(&f).await["queue"]["entries"][0]["id"], queued);
+            assert!(!producer.closed());
+            assert_eq!(std::fs::read(&journal).ok(), journal_before);
+            let (status, _, cleared) = f.http("POST", "queue/clear", json!({"chatId":CHAT})).await;
+            assert_eq!(status, 200, "{cleared}");
+            assert_eq!(cleared["control"]["queue"]["entries"], json!([]), "{cleared}");
+            assert!(cleared["control"]["queue"]["pause"].is_null(), "{cleared}");
+
+            f.store.checkpoint_for_handoff(CHAT).unwrap();
+            let reader = rusqlite::Connection::open(&f.db).unwrap();
+            reader.execute_batch("BEGIN").unwrap();
+            let read_count = || reader.query_row("SELECT count(*) FROM transcript_rows", [], |row| row.get::<_, i64>(0)).unwrap();
+            assert_eq!(read_count(), 1);
+            producer.sink().publish(AgentProducerEvent::Rows { rows: vec![AgentProducedRow {
+                message: message("assistant-message", RESULT_AT, "Synthetic pre-handoff output"),
+                provider_meta: None,
+            }]}).unwrap();
+            assert_eq!(read_count(), 1);
+            let before = f.store.current_rows(CHAT).unwrap();
+            assert_eq!(before.len(), 2);
+            let (status, blocked_checkpoint) = post_handoff("with-pinned-checkpoint").await;
+            assert_eq!(status, 500, "{blocked_checkpoint}");
+            assert!(producer.closed());
+            assert_eq!(std::fs::read(&journal).ok(), journal_before);
+            assert_eq!(f.store.current_rows(CHAT).unwrap(), before);
+            assert_eq!(f.controller.chats().registry().get_chat(CHAT).unwrap().agent_id, AGENT);
+            reader.execute_batch("ROLLBACK").unwrap();
+
+            let (status, completed) = post_handoff("after-checkpoint-release").await;
+            assert_eq!(status, 200, "{completed}");
+            let rows = f.store.current_rows(CHAT).unwrap();
+            assert_eq!(&rows[..2], before.as_slice());
+            assert!(matches!(&rows[2].data, LedgerRowData::AgentSwitch { .. }));
+            assert_eq!(rows.len(), 3);
+            assert_eq!(f.store.high_watermark(CHAT).unwrap().view_id, f.view);
+            let registry = f.controller.chats().registry();
+            let durable = garcon_chats::store::ChatRegistry::open(registry.path().parent().unwrap()).await.unwrap();
+            assert_eq!(durable.get_chat(CHAT).unwrap().agent_id, "codex");
+            assert_eq!(target.start_count.get(), 0);
+            f.close().await;
+        })
+        .await;
+}
