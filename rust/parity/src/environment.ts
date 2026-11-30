@@ -7,7 +7,6 @@ import { FakeChatCompletionsModel, chatCompletionsText, type HeldChatCompletions
 import { fixtureAuthToken, prepareFixtureAuth } from '../../../integration-tests/support/fixture-auth.js';
 import { frontDoorEnvironment, isolatedEnvironment, pumpLines } from '../../../integration-tests/support/garcon-process.js';
 import { runFixtureGit, runFixtureGitAt } from '../../../integration-tests/support/git-fixture.js';
-import { seedClaudeDrift } from './ledger-fixture.js';
 
 const READY_PATTERN = /Started at (http:\/\/[^\s]+)/;
 const STARTUP_TIMEOUT_MS = 60_000;
@@ -20,8 +19,7 @@ const SYSTEM_PATH = '/usr/bin:/bin';
 const FIXTURE_COMMIT_DATE = '2026-01-03T12:00:00Z';
 export const PROJECT_FIXTURES = ['git', 'gh', 'git-empty', 'git-remote'] as const;
 export type ProjectFixture = typeof PROJECT_FIXTURES[number];
-export const MODEL_FIXTURES = ['openai-sse', 'openai-sse-git', 'openai-sse-ledger'] as const;
-export type ModelFixture = typeof MODEL_FIXTURES[number];
+export type ModelFixture = 'openai-sse' | 'openai-sse-git';
 
 export interface ParityDirectories {
   root: string;
@@ -82,7 +80,6 @@ export interface ServerOptions {
   basePath?: string;
   files?: Record<string, string>;
   transcriptViews?: Record<string, string>;
-  transcriptFixture?: 'claude-drift';
   projectFixture?: ProjectFixture;
   terminalFixture?: 'quiet-shell';
   modelFixture?: ModelFixture;
@@ -253,11 +250,6 @@ async function seedModelFixture(dirs: ParityDirectories, model: FakeChatCompleti
     model.scriptTurn([chatCompletionsText('Proposed message:\n```\n# fix(repo): record the staged change\n\nSynthetic detail.\n```')]);
     model.scriptTurn([chatCompletionsText('"Fixture-Branch".')]);
   }
-  if (fixture === 'openai-sse-ledger') {
-    for (const reply of ['Successor reply', 'Default selection reply', 'Empty selection reply', 'Continuation reply']) {
-      model.scriptTurn([chatCompletionsText(reply)]);
-    }
-  }
   const provider = 'parity_openai';
   const endpoint = 'parity_openai_endpoint';
   const at = '2026-01-03T12:00:00.000Z';
@@ -333,7 +325,6 @@ export async function startServer(repoRoot: string, build: ServerBuild, options:
     }
     await seedFiles(dirs, options.files ?? {});
     if (options.transcriptViews) await seedTranscriptViews(dirs, options.transcriptViews);
-    if (options.transcriptFixture === 'claude-drift') await seedClaudeDrift(dirs);
     if (options.modelFixture) {
       model = FakeChatCompletionsModel.start();
       heldTurn = await seedModelFixture(dirs, model, options.modelFixture);

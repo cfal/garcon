@@ -73,7 +73,6 @@ export function stepTexts(step: ScenarioStep): string[] {
     ] : []),
     ...(ws ? [
       ws.path,
-      ws.activateChat ?? '',
       ...(ws.protocols ?? []),
       ...(ws.send ?? []).map((message) => JSON.stringify(message)),
     ] : []),
