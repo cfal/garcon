@@ -218,6 +218,156 @@ async fn returns_500_for_unexpected_errors() {
     .await;
 }
 
+#[tokio::test]
+async fn tlv5_fork_05_removes_the_seeded_child_when_activation_fails() {
+    use garcon_chats::store::RegistryEvent;
+    use garcon_stores::settings::SettingsChange;
+
+    with_source(async |f| {
+        f.publish("Synthetic fork source row");
+        let source = f.store.current_rows(CHAT).unwrap();
+        let workspace = f._root.path().join("workspace");
+        let target_directory = workspace.join("transcript-ledgers").join(TARGET);
+        let announced = Rc::new(Cell::new(false));
+        let registry = f.controller.chats().registry();
+        let _registration = registry.subscribe(Rc::new({
+            let store = f.store.clone();
+            let announced = announced.clone();
+            let target_directory = target_directory.clone();
+            move |event| {
+                if let RegistryEvent::ChatAdded(id) = event
+                    && id.as_str() == TARGET
+                {
+                    assert!(target_directory.join("ledger.sqlite").is_file());
+                    assert_eq!(store.high_watermark(TARGET).unwrap().ordinal, 1);
+                    announced.set(true);
+                }
+                Ok(())
+            }
+        }));
+        let settings = &f.controller.chats().execution.start_commands.settings;
+        let failed_activation = Rc::new(Cell::new(false));
+        let _activation = settings.on_change(Rc::new({
+            let failed_activation = failed_activation.clone();
+            move |change| {
+                if matches!(change, SettingsChange::List { reason, chat_id }
+                    if reason == "chat-added" && chat_id == TARGET)
+                {
+                    failed_activation.set(true);
+                    return Err("Synthetic fork activation listener failure".into());
+                }
+                Ok(())
+            }
+        }));
+        let (status, _, body) = f.http("POST", "fork", fork_body()).await;
+
+        assert_eq!(status, 500, "{body}");
+        assert_eq!(body["error"], "Internal server error");
+        assert!(failed_activation.get());
+        assert!(
+            announced.get(),
+            "activation failed before the seeded child was registered"
+        );
+        assert_not_created(f);
+        assert!(
+            !target_directory.exists(),
+            "failed activation left a target ledger on disk"
+        );
+        assert_eq!(f.store.current_rows(CHAT).unwrap(), source);
+        let persisted: Value =
+            garcon_js::json::from_slice(&std::fs::read(workspace.join("chats.json")).unwrap())
+                .unwrap();
+        assert!(persisted["sessions"].get(TARGET).is_none());
+        assert!(persisted["sessions"].get(CHAT).is_some());
+        let persisted: Value = garcon_js::json::from_slice(
+            &std::fs::read(workspace.join("project-settings.json")).unwrap(),
+        )
+        .unwrap();
+        assert!(
+            !persisted["normalChatIds"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|id| id == TARGET)
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn tlv5_chat_row_03_forks_conversation_without_cli_rows_or_provider_errors() {
+    use garcon_contract::cli_presentation::{
+        CliBodyDisclosure, CliCustomStyle, CliPresentation, CliRowFormat,
+    };
+    use garcon_ledger::service::AppendChatRowInput;
+
+    with_source(async |f| {
+        f.publish("Synthetic answer before audit rows");
+        for (id, presentation) in [
+            ("info", CliPresentation::Info),
+            ("notice", CliPresentation::Notice),
+            ("error", CliPresentation::Error),
+            (
+                "custom",
+                CliPresentation::Custom {
+                    custom_style: CliCustomStyle {
+                        light_accent: "#123456".into(),
+                        dark_accent: "#abcdef".into(),
+                    },
+                },
+            ),
+        ] {
+            f.ledger
+                .append_chat_row(
+                    CHAT,
+                    AppendChatRowInput {
+                        view_id: &f.view,
+                        client_message_id: id,
+                        presentation: &presentation,
+                        format: CliRowFormat::Plain,
+                        disclosure: CliBodyDisclosure::Expanded,
+                        title: None,
+                        content: "Synthetic audit content",
+                    },
+                )
+                .unwrap();
+        }
+        let producer = f.ledger.open_producer(CHAT, AGENT).unwrap();
+        producer
+            .sink()
+            .publish(AgentProducerEvent::Rows {
+                rows: vec![AgentProducedRow {
+                    message: message("error", AT, "Synthetic provider failure"),
+                    provider_meta: None,
+                }],
+            })
+            .unwrap();
+        producer.close().unwrap();
+        f.publish("Synthetic answer after audit rows");
+        let source = f.store.current_rows(CHAT).unwrap();
+        assert_eq!(source.len(), 7);
+
+        let (status, _, body) = f.http("POST", "fork", fork_body()).await;
+        assert_eq!(status, 200, "{body}");
+        assert_eq!(body["chat"]["lineage"]["ordinal"], 7);
+        let frozen = f.store.current_rows(TARGET).unwrap();
+        assert_eq!(
+            frozen.iter().map(|row| &row.data).collect::<Vec<_>>(),
+            [&source[0].data, &source[6].data]
+        );
+        assert_eq!(
+            f.store
+                .current_view(TARGET)
+                .unwrap()
+                .unwrap()
+                .content_start_ordinal,
+            3
+        );
+        assert_eq!(f.store.current_rows(CHAT).unwrap(), source);
+    })
+    .await;
+}
+
 async fn with_forking(delay: Duration, check: impl AsyncFnOnce(&Fixture)) {
     LocalSet::new()
         .run_until(async {

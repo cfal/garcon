@@ -1,8 +1,11 @@
 use std::{cell::Cell, error::Error};
 
-use garcon_base::{domain_error::as_domain_error, executor_disconnect::as_agent_integration_error};
+use garcon_base::{
+    domain_error::{DomainError, as_domain_error},
+    executor_disconnect::as_agent_integration_error,
+};
 use garcon_chats::store::NewChatRegistryEntry;
-use garcon_contract::preambles::ChatPreambleSelection;
+use garcon_contract::{error_codes::ErrorCode, preambles::ChatPreambleSelection};
 use garcon_execution::{
     fork_chat::{ForkSessionPoint, ForkSessionRequest, ForkSessions},
     fork_native_history_reader::ForkNativeHistoryInput,
@@ -160,20 +163,36 @@ impl AgentHistoryImport for ForkPeer {
     }
 }
 
-struct ForkDirectory(&'static str, Rc<AgentIntegration>);
+struct ForkDirectory {
+    executor: &'static str,
+    integration: Rc<AgentIntegration>,
+    online: bool,
+    known: bool,
+}
 
 impl ExecutionIntegrationDirectory for ForkDirectory {
     fn require_integration(
         &self,
         target: &AgentExecutionTarget,
     ) -> ExecutorResult<Rc<AgentIntegration>> {
-        assert_eq!(target.executor_id, self.0);
+        assert_eq!(target.executor_id, self.executor);
         assert_eq!(target.agent_id, "test");
-        Ok(self.1.clone())
+        if self.online {
+            Ok(self.integration.clone())
+        } else {
+            Err(DomainError::new(
+                ErrorCode::EXECUTOR_UNAVAILABLE,
+                "Executor unavailable",
+                503,
+                true,
+            )
+            .into())
+        }
     }
 
-    fn known_integration(&self, _: &AgentExecutionTarget) -> Option<Rc<AgentIntegration>> {
-        None
+    fn known_integration(&self, target: &AgentExecutionTarget) -> Option<Rc<AgentIntegration>> {
+        (self.known && target.executor_id == self.executor && target.agent_id == "test")
+            .then(|| self.integration.clone())
     }
 
     fn integrations_for(&self, _: &str) -> ExecutorResult<Vec<Rc<AgentIntegration>>> {
@@ -181,7 +200,7 @@ impl ExecutionIntegrationDirectory for ForkDirectory {
     }
 
     fn is_ready(&self, executor: &str) -> bool {
-        executor == self.0
+        self.online && executor == self.executor
     }
 }
 
@@ -215,16 +234,21 @@ async fn trace(mode: &str) -> ExecutionOperationResult<Value> {
     });
     let mut integration = Rc::into_inner(fixture_integration(None, None, None)).unwrap();
     integration.producers = peer.clone();
-    if mode != "no-facet" {
+    if !matches!(
+        mode,
+        "no-facet" | "offline-known-no-facet" | "offline-unknown"
+    ) {
         integration.forking = Some(peer.clone());
     }
     if mode == "local-seed" {
         integration.native_history_import = Some(peer.clone());
     }
-    let directory = Rc::new(AgentDirectory::new(Rc::new(ForkDirectory(
+    let directory = Rc::new(AgentDirectory::new(Rc::new(ForkDirectory {
         executor,
-        Rc::new(integration),
-    ))));
+        integration: Rc::new(integration),
+        online: !mode.starts_with("offline-"),
+        known: matches!(mode, "offline-known-no-facet" | "offline-known-native"),
+    })));
     ApiProviderAssignmentStore::initialize_fresh_workspace(root.path()).await?;
     let path = root.path().to_str().unwrap();
     let endpoints = Rc::new(ApiProviderEndpointResolver::new(
@@ -342,6 +366,33 @@ async fn carries_the_captured_local_instance_through_native_seed_and_rollback() 
             .unwrap(),
         true
     );
+}
+
+#[tokio::test]
+async fn an_offline_known_integration_without_native_forking_needs_only_retained_controller_history()
+ {
+    LocalSet::new()
+        .run_until(async {
+            let fallback = trace("offline-known-no-facet").await.unwrap();
+            assert_eq!(
+                fallback,
+                json!({"result":null,"cleanupError":null,"effects":[]})
+            );
+            let native = trace("offline-known-native").await.unwrap();
+            assert_eq!(native["error"]["code"], "EXECUTOR_UNAVAILABLE");
+            assert_eq!(native["effects"], json!([]));
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn an_offline_unknown_integration_cannot_fall_back_to_retained_controller_history() {
+    let result = LocalSet::new()
+        .run_until(trace("offline-unknown"))
+        .await
+        .unwrap();
+    assert_eq!(result["error"]["code"], "EXECUTOR_UNAVAILABLE");
+    assert_eq!(result["effects"], json!([]));
 }
 
 #[test]

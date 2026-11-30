@@ -65,9 +65,18 @@ pub(super) async fn request_response(
     suffix: &str,
     body: &str,
 ) -> (u16, String, String) {
+    request_response_at(controller, method, &format!("{ROUTES}/{suffix}"), body).await
+}
+
+pub(super) async fn request_response_at(
+    controller: &Controller,
+    method: &str,
+    path: &str,
+    body: &str,
+) -> (u16, String, String) {
     let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
     let wire = format!(
-        "{method} {ROUTES}/{suffix} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+        "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
         body.len(),
     );
     let response = timeout(WAIT, async {
@@ -223,8 +232,186 @@ async fn post_agent_handoff_returns_the_durable_chat_without_a_turn_receipt() {
             let chat = disk.get_chat(CHAT).unwrap();
             assert_eq!(chat.agent_id, "codex");
             assert_ne!(chat.agent_ownership_epoch, "synthetic-epoch");
+            assert_eq!(f.store.high_watermark(CHAT).unwrap().view_id, f.view);
             assert_eq!(target.start_count.get(), 0);
             f.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn handoff_details_expose_ledger_metadata_only_after_startup_repair() {
+    use crate::chat_surface::StartedChatSurface;
+    use garcon_ledger::{input_submission::input_detail, service::AppendInput};
+
+    LocalSet::new()
+        .run_until(async {
+            let target = Rc::new(Provider::default());
+            let f =
+                Fixture::open_fixture(true, Rc::new(Provider::default()), Some((&target, "codex")))
+                    .await;
+            let ChatMessage::User(prompt) = message("user-message", AT, "Synthetic source input")
+            else {
+                panic!("Expected a user message");
+            };
+            f.ledger
+                .append_input_and_compose(
+                    CHAT,
+                    AppendInput {
+                        view_id: &f.view,
+                        detail: &input_detail(prompt, vec![], None, false),
+                        excluded_ordinals: None,
+                        preamble_boundary: None,
+                        preambles: &[],
+                    },
+                )
+                .unwrap();
+            let (status, _, reply) = f.http("POST", "agent-handoff", json!({
+                "chatId":CHAT, "clientRequestId":"metadata-handoff", "handoff":handoff_target(),
+            })).await;
+            assert_eq!(status, 200, "{reply}");
+            assert_eq!(
+                f.controller
+                    .chats()
+                    .registry()
+                    .get_chat(CHAT)
+                    .unwrap()
+                    .agent_session_id,
+                None
+            );
+            let Fixture {
+                controller,
+                provider,
+                _root: root,
+                ..
+            } = f;
+            controller.shutdown().await.unwrap();
+
+            let mut config = config(root.path());
+            config.auth_disabled = true;
+            let base = root.path().to_str().unwrap().to_owned();
+            config.project_base_path = base.clone();
+            let (release, hold) = oneshot::channel();
+            StartedChatSurface::hold_next_startup_repair(hold);
+            let restarted = Controller::start(
+                config,
+                Rc::new(Local::new(base, &provider).with_agent(&target, "codex")),
+            )
+            .await
+            .unwrap();
+            let details = async || {
+                let route = format!("details?chatId={CHAT}");
+                let (status, _, body) = request(&restarted, "GET", &route, Value::Null).await;
+                assert_eq!(status, 200, "{body}");
+                assert_eq!(body["agentSessionId"], Value::Null);
+                assert_eq!(body["transcriptSource"], Value::Null);
+                body
+            };
+            timeout(WAIT, async {
+                let mut browser = transcript_publication::Browser::connect(&restarted).await;
+                browser
+                    .send(json!({"type":"ws-ping", "clientRequestId":"cold-details", "sentAt":0}))
+                    .await;
+                browser.next_matching(&["ws-pong"]).await;
+                let cold = details().await;
+                assert_eq!(cold["createdAt"], Value::Null);
+                assert_eq!(cold["firstMessage"], "");
+                assert_eq!(cold["lastActivityAt"], Value::Null);
+
+                release.send(()).unwrap();
+                let frame = browser
+                    .next_matching(&["chat-list-refresh-requested"])
+                    .await;
+                assert_eq!(frame["reason"], "metadata-repaired");
+                let repaired = details().await;
+                assert_eq!(repaired["createdAt"], AT);
+                assert_eq!(repaired["firstMessage"], "Synthetic source input");
+                assert_eq!(repaired["lastActivityAt"], AT);
+            })
+            .await
+            .unwrap();
+            restarted.shutdown().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn tlv5_handoff_03_restart_retains_the_source_after_a_predecision_checkpoint_failure() {
+    LocalSet::new()
+        .run_until(async {
+            let target = Rc::new(Provider::default());
+            let f =
+                Fixture::open_fixture(true, Rc::new(Provider::default()), Some((&target, "codex")))
+                    .await;
+            f.store.checkpoint_for_handoff(CHAT).unwrap();
+            let reader = rusqlite::Connection::open(&f.db).unwrap();
+            reader.execute_batch("BEGIN").unwrap();
+            let count = || {
+                reader
+                    .query_row("SELECT count(*) FROM transcript_rows", [], |row| {
+                        row.get::<_, i64>(0)
+                    })
+                    .unwrap()
+            };
+            assert_eq!(count(), 1);
+            f.publish("Synthetic source output after the reader opened");
+            assert_eq!(count(), 1);
+            let registry = f.controller.chats().registry();
+            let entry = registry.get_chat(CHAT).unwrap();
+            let durable_source =
+                garcon_chats::store::ChatRegistry::open(registry.path().parent().unwrap())
+                    .await
+                    .unwrap()
+                    .get_chat(CHAT)
+                    .unwrap();
+            let rows = f.store.current_rows(CHAT).unwrap();
+            assert_eq!(rows.len(), 2);
+            let journal_path = f
+                ._root
+                .path()
+                .join("workspace/agent-ownership-journal.json");
+            let journal = || match std::fs::read(&journal_path) {
+                Ok(bytes) => Some(bytes),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+                Err(error) => panic!("Could not read ownership journal: {error}"),
+            };
+            let journal_before = journal();
+            let (status, _, reply) = f.http("POST", "agent-handoff", json!({
+                "chatId":CHAT, "clientRequestId":"blocked-checkpoint", "handoff":handoff_target(),
+            })).await;
+            assert_eq!(status, 500, "{reply}");
+            assert_eq!(registry.get_chat(CHAT), Some(entry));
+            assert_eq!(f.store.current_rows(CHAT).unwrap(), rows);
+            assert_eq!(journal(), journal_before);
+            reader.execute_batch("ROLLBACK").unwrap();
+            drop(reader);
+
+            let Fixture {
+                controller,
+                _root: root,
+                ..
+            } = f;
+            controller.shutdown().await.unwrap();
+            let mut config = config(root.path());
+            config.auth_disabled = true;
+            let project = root.path().to_str().unwrap().to_owned();
+            config.project_base_path = project.clone();
+            let provider = Rc::new(Provider::default());
+            let local = Local::new(project, &provider).with_agent(&target, "codex");
+            let restarted = Controller::start(config, Rc::new(local)).await.unwrap();
+            let chats = restarted.chats();
+            assert_eq!(chats.registry().get_chat(CHAT), Some(durable_source));
+            assert_eq!(
+                chats
+                    .execution
+                    .start_commands
+                    .transcript_store
+                    .current_rows(CHAT)
+                    .unwrap(),
+                rows
+            );
+            assert_eq!(journal(), journal_before);
+            restarted.shutdown().await.unwrap();
         })
         .await;
 }
@@ -402,6 +589,33 @@ async fn post_run_returns_before_agent_completion_and_persists_before_running() 
             fixture.close().await;
         })
         .await;
+}
+
+#[tokio::test]
+async fn does_not_duplicate_a_handoff_notice_when_accepted_input_is_replayed() {
+    LocalSet::new().run_until(async {
+        let f = Fixture::open(false).await;
+        f.publish("Synthetic previous work");
+        let (launch, launched) = oneshot::channel();
+        f.provider.start.set(Some(launch));
+        let request = f.direct_input(REQUEST, MESSAGE);
+        let (status, _, accepted) = f.http("POST", "run", request.clone()).await;
+        let turn = check_acknowledgement(status, &accepted);
+        assert_eq!(timeout(WAIT, launched).await.unwrap().unwrap().run, turn);
+        let notices = || f.store.current_rows(CHAT).unwrap().into_iter()
+            .filter(|row| matches!(row.data, LedgerRowData::Notice { .. })).collect::<Vec<_>>();
+        let before = notices();
+        assert!(matches!(&before[..], [row] if matches!(&row.data, LedgerRowData::Notice { message, .. }
+            if message == "Earlier chat history was small enough to carry over as context.")));
+
+        let (status, _, replay) = f.http("POST", "run", request).await;
+        assert_eq!(status, 202, "{replay}");
+        assert_eq!(replay["status"], "duplicate");
+        assert_eq!(replay["turnId"], turn);
+        assert_eq!(notices(), before);
+        assert_eq!(f.provider.start_count.get(), 1);
+        f.close().await;
+    }).await;
 }
 
 #[tokio::test]

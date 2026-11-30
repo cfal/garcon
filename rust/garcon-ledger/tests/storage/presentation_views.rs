@@ -1,8 +1,9 @@
-use std::{path::Path, process::Command, time::Instant};
+use std::{collections::HashSet, path::Path, process::Command, time::Instant};
 
 use garcon_contract::{
     chat_types::{AssistantMessage, ChatMessage, UserMessage},
     chat_view::{TranscriptPageRelations, is_relationally_valid_bounded_transcript_page},
+    preambles::{PendingPreambleBoundary, Preamble},
     transcript_anchor_page::{TranscriptAnchorDirection, TranscriptAnchorPageStatus},
     transcript_entry_categories::TranscriptEntryOptionalCategory,
 };
@@ -11,18 +12,113 @@ use garcon_ledger::{
     anchor_page::AnchorScanInput,
     codec::encode_ledger_draft,
     contracts::{
-        LedgerPermissionLifecycle, LedgerPermissionTool, LedgerRowData, LedgerRowDraft, RunOrigin,
-        RunOutcome, transcript_view_id,
+        AppendInputRequest, LedgerPermissionLifecycle, LedgerPermissionTool, LedgerRowData,
+        LedgerRowDraft, RunOrigin, RunOutcome, transcript_view_id,
     },
     export_fold::{filter_transcript_export_entries, fold_rows_for_export},
+    input_submission::input_detail,
     presentation::{ledger_rows_to_messages, ledger_rows_to_transcript_messages},
     projection::{frozen_conversation_drafts, preview_messages},
+    service::TranscriptLedgerService,
 };
 use rusqlite::Connection;
+use serde_json::json;
 
 use super::bulk_views::{initialize, notice, store};
 
 const AT: &str = "2026-11-28T09:00:00.000Z";
+
+#[tokio::test]
+async fn keeps_preamble_applications_visible_but_outside_conversational_folds() {
+    let root = tempfile::tempdir().unwrap();
+    let store = store(root.path());
+    let view = transcript_view_id("preamble-view").unwrap();
+    initialize(&store, "ledger", view.as_str(), &[]);
+    let ledger = TranscriptLedgerService::new(store.clone(), Default::default());
+    let preamble_id = "3502b645-222b-49d2-ac39-1c91f9fb1174";
+    let private_body = "synthetic private body";
+    let private_path = "/synthetic/private/project";
+    let preamble: Preamble = serde_json::from_value(json!({
+        "id": preamble_id, "enabled": true, "title": "Synthetic conventions",
+        "content": private_body, "agentIds": [], "tagFilter": {"mode":"any", "tags":[]},
+        "scope": {"type":"project-paths", "rules":[{"projectPath":private_path, "includeNested":true}]},
+        "createdAt": AT, "updatedAt": AT,
+    }))
+    .unwrap();
+    let prompt = UserMessage {
+        timestamp: AT.into(),
+        content: "Synthetic visible prompt".into(),
+        images: None,
+        metadata: None,
+        presentation: None,
+    };
+    let input = input_detail(prompt, vec![], Some("synthetic-prompt".into()), false);
+    let composed = store
+        .append_input_and_compose(
+            "ledger",
+            AppendInputRequest {
+                view_id: &view,
+                at: AT,
+                detail: &input,
+                excluded_ordinals: None,
+                preamble_boundary: Some(&PendingPreambleBoundary::NewChat {
+                    ownership_epoch: "synthetic-epoch".into(),
+                }),
+                preambles: &[preamble],
+            },
+        )
+        .unwrap();
+    assert!(composed.provider_prefix.contains(private_body));
+
+    let rows = store.current_rows("ledger").unwrap();
+    assert_eq!(rows.len(), 2);
+    let durable = garcon_js::json::to_string(&rows).unwrap();
+    assert!(!durable.contains(private_body));
+    assert!(!durable.contains(private_path));
+    let rendered = ledger_rows_to_transcript_messages("ledger", &rows);
+    let notice = json!({"type":"transcript-notice", "timestamp":AT, "content":"Preambles applied",
+        "detail":{"type":"preamble-application", "preambles":[{"id":preamble_id, "title":"Synthetic conventions"}]}});
+    let public_prompt = json!({"type":"user-message", "timestamp":AT, "content":"Synthetic visible prompt",
+        "metadata":{"clientMessageId":"synthetic-prompt"}});
+    let visible_prompt = ChatMessage::User(input.message);
+    assert_eq!(
+        serde_json::to_value(&rendered).unwrap(),
+        json!([{"ordinal":1, "message":notice}, {"ordinal":2, "message":public_prompt}])
+    );
+    assert_eq!(
+        frozen_conversation_drafts(&rows)
+            .into_iter()
+            .map(|draft| draft.data)
+            .collect::<Vec<_>>(),
+        [rows[0].data.clone(), rows[1].data.clone()]
+    );
+    let preview = preview_messages(&store.preview_edges("ledger", &view).unwrap()).unwrap();
+    assert_eq!(preview.first, visible_prompt);
+    assert_eq!(preview.last, visible_prompt);
+    assert_eq!(store.resend_candidates("ledger").unwrap(), rows[1..]);
+    assert_eq!(
+        ledger
+            .carryover_messages("ledger", &HashSet::new(), None)
+            .await
+            .unwrap(),
+        [visible_prompt]
+    );
+    assert!(
+        ledger
+            .carryover_messages("ledger", &HashSet::from([2]), None)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    let exported = serde_json::to_value(fold_rows_for_export("ledger", &rows)).unwrap();
+    assert_eq!(
+        exported,
+        json!([
+            {"ordinal":1, "kind":"message", "category":"diagnostics", "message":notice},
+            {"ordinal":2, "kind":"message", "category":"conversation", "message":public_prompt},
+        ])
+    );
+}
 
 // TLV5-REPLAY.04: Presentation can hide rows without changing raw coverage.
 #[tokio::test]

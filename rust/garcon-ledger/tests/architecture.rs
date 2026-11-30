@@ -1,4 +1,11 @@
-use std::{cell::Cell, collections::BTreeSet, future::poll_fn, task::Poll};
+use std::{
+    cell::Cell,
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    future::poll_fn,
+    path::Path,
+    task::Poll,
+};
 
 use garcon_ledger::sqlite_operations::run_transaction;
 use rusqlite::Connection;
@@ -22,7 +29,9 @@ fn cts_coverage_lists_every_requirement_exactly_once() {
             assert!(requirements.insert(id), "duplicate catalog ID TLV5-{id}");
         }
     }
-    for line in include_str!("cts-coverage.md").lines() {
+    let map = include_str!("cts-coverage.md");
+    let mut mapped = BTreeMap::new();
+    for line in map.lines() {
         let Some(row) = line.strip_prefix("| [`TLV5-") else {
             continue;
         };
@@ -38,16 +47,132 @@ fn cts_coverage_lists_every_requirement_exactly_once() {
             matches!(state, "covered" | "partial" | "missing"),
             "invalid state for TLV5-{id}"
         );
-        assert_eq!(
-            state == "missing",
-            evidence == "-",
-            "invalid evidence state for TLV5-{id}"
-        );
+        mapped.insert(id, (state, evidence != "-"));
     }
     assert!(
         requirements.is_empty(),
         "unmapped CTS requirements: {requirements:?}"
     );
+
+    let provider_evidence = cts_provider_evidence(map, &mapped);
+    for (id, (state, core_evidence)) in &mapped {
+        assert_eq!(
+            *state == "missing",
+            !core_evidence && !provider_evidence.contains(id),
+            "invalid combined evidence state for TLV5-{id}"
+        );
+    }
+
+    let count = |state| mapped.values().filter(|(value, _)| *value == state).count();
+    assert!(
+        map.contains(&format!(
+            "The current map has {} covered, {} partial, and {} missing.",
+            count("covered"),
+            count("partial"),
+            count("missing")
+        )),
+        "stale CTS tally"
+    );
+}
+
+fn cts_provider_evidence<'a>(
+    map: &'a str,
+    mapped: &BTreeMap<&str, (&str, bool)>,
+) -> BTreeSet<&'a str> {
+    let (_, table) = map
+        .split_once("\n## Provider evidence\n")
+        .expect("provider table");
+    let (_, table) = table
+        .split_once("| --- | --- | --- | --- | --- |\n")
+        .expect("provider table header");
+    let mut previous = None;
+    let mut rows = BTreeSet::new();
+    let directory = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests");
+    for line in table.lines().take_while(|line| line.starts_with('|')) {
+        let row = line
+            .strip_prefix("| `TLV5-")
+            .unwrap_or_else(|| panic!("invalid provider row: {line}"));
+        let [id, provider, tier, evidence, limits] = row
+            .strip_suffix(" |")
+            .unwrap()
+            .split(" | ")
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap_or_else(|_| panic!("invalid provider row: {line}"));
+        let id = id.strip_suffix('`').unwrap();
+        assert!(
+            mapped.contains_key(id),
+            "unknown provider CTS row: TLV5-{id}"
+        );
+        assert!(
+            !provider.is_empty()
+                && provider
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-'),
+            "invalid provider id: {provider}"
+        );
+        assert!(
+            previous.is_none_or(|key| key < (id, provider)),
+            "provider rows out of order or duplicated: TLV5-{id}/{provider}"
+        );
+        previous = Some((id, provider));
+        assert!(
+            matches!(tier, "scripted" | "protocol fake" | "unit" | "conformance"),
+            "invalid provider tier: {tier}"
+        );
+        assert!(
+            !limits.is_empty(),
+            "missing provider scope: TLV5-{id}/{provider}"
+        );
+        for link in evidence.split("; ") {
+            let (name, target) = link
+                .strip_prefix('[')
+                .and_then(|link| link.strip_suffix(')')?.split_once("]("))
+                .unwrap_or_else(|| panic!("expected a named test link: {link}"));
+            let path = target.split('#').next().unwrap();
+            let source = fs::read_to_string(directory.join(path))
+                .unwrap_or_else(|error| panic!("missing provider test file {path}: {error}"));
+            let exists = if path.ends_with(".rs") {
+                source
+                    .match_indices(&format!("fn {name}"))
+                    .any(|(at, declaration)| {
+                        source[at + declaration.len()..]
+                            .trim_start()
+                            .starts_with('(')
+                            && source[..at]
+                                .rsplit_once('\n')
+                                .is_some_and(|(before, prefix)| {
+                                    matches!(prefix.trim(), "" | "async" | "pub" | "pub async")
+                                        && before
+                                            .lines()
+                                            .rev()
+                                            .map(str::trim)
+                                            .take_while(|line| {
+                                                line.starts_with("#[") || line.is_empty()
+                                            })
+                                            .any(|line| {
+                                                line == "#[test]"
+                                                    || line.starts_with("#[tokio::test")
+                                            })
+                                })
+                    })
+            } else {
+                source.lines().any(|line| {
+                    let line = line.trim_start();
+                    ["test(", "it(", "test.each(", "it.each("]
+                        .iter()
+                        .any(|start| line.starts_with(start))
+                        && ['\'', '"', '`']
+                            .iter()
+                            .any(|quote| line.contains(&format!("{quote}{name}{quote}")))
+                })
+            };
+            assert!(exists, "missing provider test {name} in {path}");
+        }
+        rows.insert(id);
+    }
+    assert!(!rows.is_empty(), "provider evidence table is empty");
+    rows
 }
 
 #[test]

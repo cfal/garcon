@@ -125,9 +125,17 @@ async fn publishes_amp_web_inputs_suppresses_local_echoes_and_acknowledges_steer
                 assert!(events.iter().any(|event| matches!(event, AgentRuntimeEvent::RunEnded { outcome: ProviderRunOutcome::Finished { final_response: Some(AgentFinalResponse::Text { text }) }, .. } if text == "Reply: continue")));
             }
 
-            runtime.run_turn(AmpResumeRequest { start: request(root.path(), "fail", events.clone(), terminal.clone()), agent_session_id: ID.to_owned() }).await.unwrap();
-            terminal.notified().await;
-            assert!(events.borrow().iter().any(|event| matches!(event, AgentRuntimeEvent::RunEnded { outcome: ProviderRunOutcome::Failed { error: Some(error) }, .. } if error.message.as_deref() == Some("Amp process exited before result (code 7)"))));
+            let prior_events = events.borrow().len();
+            let failure_events = Rc::new(RefCell::new(Vec::new()));
+            let failed = Rc::new(Notify::new());
+            runtime.run_turn(AmpResumeRequest { start: request(root.path(), "fail", failure_events.clone(), failed.clone()), agent_session_id: ID.to_owned() }).await.unwrap();
+            failed.notified().await;
+            assert_eq!(events.borrow().len(), prior_events);
+            let failure_events = failure_events.borrow();
+            let output = failure_events.iter().filter(|event| !matches!(event, AgentRuntimeEvent::Steerable)).collect::<Vec<_>>();
+            assert!(matches!(output.as_slice(), [AgentRuntimeEvent::RunEnded {
+                run_id, outcome: ProviderRunOutcome::Failed { error: Some(error) }, ..
+            }] if run_id == "fail" && error.message.as_deref() == Some("Amp process exited before result (code 7)")));
             runtime.shutdown();
         }).await.unwrap();
     }).await;
@@ -1356,8 +1364,10 @@ async fn overlapping_turns(close_publisher: bool) {
                 publish(event);
             }
         });
+        let prior_publisher = Rc::downgrade(&start.execution.operation.publish);
         runtime.start_session(start).await.unwrap();
         first_terminal.notified().await;
+        assert!(prior_publisher.upgrade().is_some());
         closed.set(close_publisher);
 
         let second = Rc::new(RefCell::new(Vec::new()));
@@ -1398,6 +1408,9 @@ async fn overlapping_turns(close_publisher: bool) {
         logger
             .wait_for(|message, _| message == "Amp process exited.")
             .await;
+        while prior_publisher.upgrade().is_some() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
         assert!(second.borrow().is_empty());
         assert!(!resumed.is_finished());
         {

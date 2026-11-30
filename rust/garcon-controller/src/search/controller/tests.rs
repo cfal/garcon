@@ -1,7 +1,10 @@
 use garcon_cases::{CaseError, replay, unknown};
-use garcon_contract::chat_types::AssistantMessage;
+use garcon_contract::{
+    chat_types::{AssistantMessage, parse_chat_message},
+    cli_presentation::{CliBodyDisclosure, CliRowFormat},
+};
 use garcon_ledger::{
-    contracts::{LedgerRowDraft, transcript_view_id},
+    contracts::{LedgerCliRowNoticeDetail, LedgerNoticeDetail, LedgerRowDraft, transcript_view_id},
     store::InitializeViewInput,
 };
 use serde::Deserialize;
@@ -166,6 +169,94 @@ fn seed(store: &TranscriptLedgerStore, chat_id: &str, rows: &[LedgerRowDraft]) -
             },
         )
         .unwrap()
+}
+
+#[test]
+fn does_not_index_preamble_application_notices_or_their_titles() {
+    let fixture = Fixture::new(&["first"]);
+    seed(
+        &fixture.store,
+        "first",
+        &[
+            LedgerRowDraft {
+                at: AT.into(),
+                provider_meta: None,
+                data: LedgerRowData::Notice {
+                    message: "Preambles applied".into(),
+                    detail: LedgerNoticeDetail::Other(json!({
+                        "type":"preamble-application", "preambles":[{
+                            "id":"3502b645-222b-49d2-ac39-1c91f9fb1174", "title":"Synthetic conventions"
+                        }],
+                    }).into()),
+                },
+            },
+            message("Synthetic visible answer"),
+        ],
+    );
+    let rows = searchable_rows(fixture.store.current_rows("first").unwrap());
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].ordinal, 2);
+    assert_eq!(rows[0].row.body, "Synthetic visible answer");
+}
+
+#[test]
+fn keeps_discovery_inter_agent_and_cli_audit_rows_out_of_search() {
+    let f = Fixture::new(&["first"]);
+    let mut drafts = vec![message("Synthetic repeated answer")];
+    drafts.extend([
+        json!({"type":"chat-id-request"}),
+        json!({"type":"chat-id-disclosure"}),
+        json!({"type":"chat-id-discovery-failure", "reason":"delivery-failed"}),
+        json!({"type":"inter-agent-send-request", "recipients":["1111111111111112"], "hideSender":false, "body":"private"}),
+        json!({"type":"inter-agent-message-outcome", "results":[{"chatId":"1111111111111112", "status":"delivered"}]}),
+        json!({"type":"inter-agent-message-received", "fromChatId":"1111111111111112"}),
+    ].map(|detail| LedgerRowDraft {
+        at: AT.into(), provider_meta: None,
+        data: LedgerRowData::Notice { message: "Synthetic audit row".into(), detail: LedgerNoticeDetail::Other(detail.into()) },
+    }));
+    drafts.extend([
+        ("info", json!({"style":"info"})),
+        ("notice", json!({"style":"notice"})),
+        ("error", json!({"style":"error"})),
+        ("custom", json!({"style":"custom", "customStyle":{"lightAccent":"#123456", "darkAccent":"#abcdef"}})),
+    ].map(|(style, presentation)| LedgerRowDraft {
+        at: AT.into(),
+        provider_meta: None,
+        data: LedgerRowData::Notice {
+            message: "Synthetic CLI row".into(),
+            detail: LedgerNoticeDetail::CliRow(LedgerCliRowNoticeDetail {
+                client_message_id: format!("synthetic-{style}"),
+                presentation: presentation.into(),
+                format: CliRowFormat::Plain,
+                disclosure: CliBodyDisclosure::Expanded,
+                title: Some("Synthetic CLI title".into()),
+            }),
+        },
+    }));
+    drafts.push(LedgerRowDraft {
+        at: AT.into(),
+        provider_meta: None,
+        data: LedgerRowData::ProviderRow {
+            message: parse_chat_message(
+                &json!({"type":"error", "timestamp":AT, "content":"Synthetic provider failure"}),
+            )
+            .unwrap()
+            .unwrap(),
+        },
+    });
+    drafts.push(message("Synthetic repeated answer"));
+    seed(&f.store, "first", &drafts);
+    let searchable = searchable_rows(f.store.current_rows("first").unwrap());
+    assert_eq!(
+        searchable
+            .iter()
+            .map(|entry| (entry.ordinal, entry.row.body.as_str()))
+            .collect::<Vec<_>>(),
+        [
+            (1, "Synthetic repeated answer"),
+            (13, "Synthetic repeated answer")
+        ]
+    );
 }
 
 #[tokio::test]
