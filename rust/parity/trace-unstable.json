@@ -1,5 +1,26 @@
 [
   {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-permissions.test.ts",
+    "test": "scripted OpenCode permissions > answers the question tool through the permission channel in bypass mode",
+    "path": "$.broadcasts",
+    "reason": "Both original recordings captured nine chat-activity-updated frames on socket 1. All three original held-socket samples emitted the tenth frame (activityStatus null) after the normal close point, matching Rust."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-permissions.test.ts",
+    "test": "scripted OpenCode permissions > answers the question tool through the permission channel in bypass mode",
+    "path": "$.broadcasts",
+    "reason": "Both original recordings captured nine chat-activity-updated frames on socket 1. All three original held-socket samples emitted the tenth frame (activityStatus null) after the normal close point, matching Rust."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/pi-scripted-interrupt.test.ts",
+    "test": "scripted Pi interrupt lifecycle > stops an active tool turn and preserves the stopped transcript shape",
+    "path": "$.broadcasts",
+    "reason": "Of seven original samples on this lane, three captured 14 chat-activity-updated frames on socket 1 and four captured 15, including an extra activityStatus null at index 9 before the next turn. Rust captured 15."
+  },
+  {
     "lane": "local",
     "suite": "integration-tests/tests/server/claude-scripted-interrupt.test.ts",
     "test": "scripted Claude interrupt lifecycle > [TLV5-A01-CLAUDE-SCRIPTED-01] reconciles persisted Claude output withheld at a controller crash only on Reload",

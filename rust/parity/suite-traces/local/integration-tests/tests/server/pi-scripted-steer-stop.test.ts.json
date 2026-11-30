@@ -295,7 +295,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "SCRIPTED_PI_STEER_STOP_QUEUED_BOOTSTRAP_PROMPT_{{marker}}",
+                  "content": "SCRIPTED_PI_STEER_STOP_QUEUED_BOOTSTRAP_PROMPT_{{marker1}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -325,7 +325,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "SCRIPTED_PI_STEER_STOP_QUEUED_BOOTSTRAP_REPLY_{{marker}}",
+                  "content": "SCRIPTED_PI_STEER_STOP_QUEUED_BOOTSTRAP_REPLY_{{marker2}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -353,7 +353,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "SCRIPTED_PI_STEER_STOP_QUEUED_PROMPT_{{marker}}",
+                  "content": "SCRIPTED_PI_STEER_STOP_QUEUED_PROMPT_{{marker3}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -374,7 +374,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "SCRIPTED_PI_STEER_STOP_QUEUED_STEER_{{marker}}",
+                  "content": "SCRIPTED_PI_STEER_STOP_QUEUED_STEER_{{marker4}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -396,12 +396,12 @@
             "resendCandidates": [
               {
                 "attachmentNames": [],
-                "content": "SCRIPTED_PI_STEER_STOP_QUEUED_PROMPT_{{marker}}",
+                "content": "SCRIPTED_PI_STEER_STOP_QUEUED_PROMPT_{{marker3}}",
                 "ordinal": 5
               },
               {
                 "attachmentNames": [],
-                "content": "SCRIPTED_PI_STEER_STOP_QUEUED_STEER_{{marker}}",
+                "content": "SCRIPTED_PI_STEER_STOP_QUEUED_STEER_{{marker4}}",
                 "ordinal": 6
               }
             ],
@@ -416,7 +416,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "SCRIPTED_PI_STEER_STOP_QUEUED_RECOVERY_PROMPT_{{marker}}",
+                  "content": "SCRIPTED_PI_STEER_STOP_QUEUED_RECOVERY_PROMPT_{{marker5}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -437,7 +437,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "SCRIPTED_PI_STEER_STOP_QUEUED_RECOVERY_REPLY_{{marker}}",
+                  "content": "SCRIPTED_PI_STEER_STOP_QUEUED_RECOVERY_REPLY_{{marker6}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -654,7 +654,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "SCRIPTED_PI_STEER_STOP_DELIVERED_PROMPT_{{marker}}",
+                  "content": "SCRIPTED_PI_STEER_STOP_DELIVERED_PROMPT_{{marker7}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -684,7 +684,7 @@
             "messages": [
               {
                 "message": {
-                  "command": "touch .pi-steer-delivered-started && while [ ! -f .pi-steer-delivered-release ]; do sleep 0.05; done && printf %s SCRIPTED_PI_STEER_STOP_DELIVERED_TOOL_OUTPUT_{{marker}}",
+                  "command": "touch .pi-steer-delivered-started && while [ ! -f .pi-steer-delivered-release ]; do sleep 0.05; done && printf %s SCRIPTED_PI_STEER_STOP_DELIVERED_TOOL_OUTPUT_{{marker8}}",
                   "timestamp": "{{timestamp}}",
                   "toolId": "call_delivered_steer",
                   "type": "bash-tool-use"
@@ -703,7 +703,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "SCRIPTED_PI_STEER_STOP_DELIVERED_STEER_{{marker}}",
+                  "content": "SCRIPTED_PI_STEER_STOP_DELIVERED_STEER_{{marker9}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -727,7 +727,7 @@
                   "content": {
                     "items": [
                       {
-                        "text": "SCRIPTED_PI_STEER_STOP_DELIVERED_TOOL_OUTPUT_{{marker}}",
+                        "text": "SCRIPTED_PI_STEER_STOP_DELIVERED_TOOL_OUTPUT_{{marker8}}",
                         "type": "text"
                       }
                     ]
@@ -761,7 +761,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "SCRIPTED_PI_STEER_STOP_DELIVERED_RECOVERY_PROMPT_{{marker}}",
+                  "content": "SCRIPTED_PI_STEER_STOP_DELIVERED_RECOVERY_PROMPT_{{marker10}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -782,7 +782,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "SCRIPTED_PI_STEER_STOP_DELIVERED_RECOVERY_REPLY_{{marker}}",
+                  "content": "SCRIPTED_PI_STEER_STOP_DELIVERED_RECOVERY_REPLY_{{marker11}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },

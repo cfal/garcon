@@ -33,7 +33,7 @@ export function fixtureAliasReplacer(aliases: readonly FixtureTraceAlias[] = [])
 export const OPENCODE_PERMISSIONS_SUITE = 'integration-tests/tests/server/opencode-scripted-permissions.test.ts';
 const OPENCODE_MESSAGE_ID = /^msg_[a-f0-9]{12}[A-Za-z0-9]{14}$/;
 const OPENCODE_TASK_RESULT = /^(<task id=")(ses_[a-f0-9]{12}[A-Za-z0-9]{14})(" state="completed">\n<task_result>\n[\s\S]*\n<\/task_result>\n<\/task>)$/;
-export const CODEX_READLINE_MARKER = /^SCRIPTED_CODEX_STDIN_(FIRST|SECOND)_[a-f0-9]{32}$/;
+export const CODEX_READLINE_MARKER = /^SCRIPTED_CODEX_STDIN_(?:FIRST|SECOND)_[a-f0-9]{32}$/;
 const CODEX_READLINE_ECHO = /(\r<)([A-Z_]*[a-f0-9]{32})(?=(?:; exit)?\r\n)/g;
 
 function broadcastMessages(frame: Json): Array<Record<string, Json>> {
@@ -61,7 +61,7 @@ export function aliasOpenCodePermissionIds(frame: Json, ids: Map<string, string>
   }
 }
 
-export function aliasCodexReadlineEchoes(frame: Json, markers: ReadonlySet<string>): void {
+export function aliasCodexReadlineEchoes(frame: Json, markers: ReadonlySet<string>, ids: Map<string, string>): void {
   const registered = [...markers];
   for (const message of broadcastMessages(frame)) {
     if (message.type !== 'tool-result' || message.toolId !== 'open_terminal'
@@ -69,8 +69,7 @@ export function aliasCodexReadlineEchoes(frame: Json, markers: ReadonlySet<strin
     // Readline can erase the left part of a command; its visible suffix must still match exactly.
     message.content.raw = message.content.raw.replace(CODEX_READLINE_ECHO, (match, control: string, suffix: string) => {
       const marker = registered.find(marker => marker.endsWith(suffix));
-      const kind = marker?.match(CODEX_READLINE_MARKER)?.[1];
-      return kind ? `${control}${suffix.slice(0, -32)}{{codexStdin${kind === 'FIRST' ? 'First' : 'Second'}}}` : match;
+      return marker ? `${control}${suffix.slice(0, -32)}${traceId(ids, 'marker', marker)}` : match;
     });
   }
 }

@@ -71,6 +71,8 @@ test('normalizes only the random suffix of scripted model markers', () => {
       `SCRIPTED_OPENCODE_PERMISSION_QUESTION_${'f'.repeat(32)}`,
       `SCRIPTED_PI_INTERRUPT_PROMPT_${'a'.repeat(32)}`,
       `SCRIPTED_PI_STEER_STOP_INPUT_${'b'.repeat(32)}`,
+      `SCRIPTED_PI_INTERRUPT_PROMPT_${'c'.repeat(32)}`,
+      `SCRIPTED_PI_INTERRUPT_PROMPT_${'a'.repeat(32)}`,
     ],
   });
 });
@@ -83,6 +85,7 @@ test('aliases only the fixture literals registered for this trace', () => {
   trace.receive({
     type: 'fixture-literals',
     tool: { command: "'/test/node' '/project/cli.ts' --config /test/fixture-root/config --watch synthetic-fence" },
+    forms: ["'/test/node' '/project/cli.ts'", '/test/node /project/cli.ts', '/project/cli.ts', "'/project/cli.ts'"],
     nearMisses: ['/test/fixture-root-other/config', 'synthetic-fence-other', "'/project/cli.ts-helper' list"],
   });
 });
