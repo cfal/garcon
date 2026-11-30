@@ -278,6 +278,8 @@ A request can hold these placeholders, in a path, a query, a header, or a body:
   step's response, for example `{{bootstrap.body.storeId}}` or
   `{{create.body.endpoints[0].id}}`. Brackets also name literal object keys,
   for example `{{review.body.files[example.txt].patchDigest}}`.
+  Use `{{<step>.frames[0].<path>}}` for a value in an earlier WebSocket reply,
+  for example `{{replay-first.frames[0].nextAfterOrdinal}}`.
   Use `{{<step>.headers.<name>}}` for a
   response header, with a lowercase name, for example
   `{{catalog.headers.etag}}`. Both are read from that step's response when
