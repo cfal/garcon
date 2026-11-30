@@ -81,6 +81,8 @@ struct Runtime {
     reopen_failures: Cell<usize>,
     reopen_attempts: Cell<usize>,
     hold_reopen: RefCell<Option<tokio::sync::oneshot::Receiver<()>>>,
+    hold_for: Cell<Option<&'static str>>,
+    reopened: RefCell<Vec<String>>,
     reopen_started: Notify,
     committed: Notify,
 }
@@ -99,8 +101,13 @@ impl HandoffRuntimePorts for Runtime {
     async fn reopen_producer(&self, chat: &str) -> ExecutionOperationResult<()> {
         assert!(!self.journal.has_pending(chat));
         self.reopen_attempts.set(self.reopen_attempts.get() + 1);
+        self.reopened.borrow_mut().push(chat.into());
         self.reopen_started.notify_one();
-        let hold = self.hold_reopen.take();
+        let hold = if self.hold_for.get().is_none_or(|id| id == chat) {
+            self.hold_reopen.take()
+        } else {
+            None
+        };
         if let Some(hold) = hold {
             hold.await?;
         }
@@ -180,6 +187,8 @@ async fn service(root: &Path) -> (Rc<AgentHandoffService>, Rc<Runtime>) {
         reopen_failures: Cell::new(0),
         reopen_attempts: Cell::new(0),
         hold_reopen: RefCell::default(),
+        hold_for: Cell::default(),
+        reopened: RefCell::default(),
         reopen_started: Notify::new(),
         committed: Notify::new(),
     });
@@ -211,8 +220,12 @@ fn notice() -> LedgerRowDraft {
 }
 
 async fn decide(svc: &AgentHandoffService) -> AgentHandoffIntent {
+    decide_in(svc, CHAT).await
+}
+
+async fn decide_in(svc: &AgentHandoffService, chat: &str) -> AgentHandoffIntent {
     let mut entry = NewChatRegistryEntry::new(
-        parse_chat_id(&json!(CHAT)).unwrap(),
+        parse_chat_id(&json!(chat)).unwrap(),
         "codex".into(),
         "source-model".into(),
         "/source".into(),
@@ -228,7 +241,7 @@ async fn decide(svc: &AgentHandoffService) -> AgentHandoffIntent {
     svc.deps
         .store
         .initialize_current_view(
-            CHAT,
+            chat,
             InitializeViewInput {
                 view_id: Some(transcript_view_id(VIEW).unwrap()),
                 content_start_ordinal: 1,
@@ -239,10 +252,10 @@ async fn decide(svc: &AgentHandoffService) -> AgentHandoffIntent {
     svc.deps
         .ownership
         .decide_handoff(DecideHandoff {
-            operation_id: operation_id(CHAT, "fixture"),
+            operation_id: operation_id(chat, "fixture"),
             client_request_id: "fixture".into(),
             submitted_target_hash: "a".repeat(64),
-            chat_id: CHAT.into(),
+            chat_id: chat.into(),
             source: HandoffSource {
                 executor_id: OptionalNullable::ABSENT,
                 agent_id: "codex".into(),
@@ -635,14 +648,155 @@ async fn replacement_recovery_waits_for_the_disowned_attempt_to_settle() {
             runtime.reopen_started.notified().await;
             service.recoveries.borrow_mut().remove(&intent.operation_id);
             old.stop.cancel();
+            let id = intent.operation_id.clone();
             let next = service.ensure_recovery(intent, RecoveryStep::Producer);
-            service.schedule(next, 0);
+            let (finish_next, hold_next) = tokio::sync::oneshot::channel();
+            runtime.hold_reopen.replace(Some(hold_next));
+            service.schedule(next.clone(), 0);
             tokio::time::sleep(Duration::from_millis(100)).await;
             assert_eq!(runtime.reopen_attempts.get(), 1);
             finish.send(()).unwrap();
             run.await.unwrap();
             runtime.reopen_started.notified().await;
             assert_eq!(runtime.reopen_attempts.get(), 2);
+            assert!(Rc::ptr_eq(&service.recoveries.borrow()[&id], &next));
+            finish_next.send(()).unwrap();
+            service.drain().await;
+            assert!(!service.recoveries.borrow().contains_key(&id));
+            assert_recovered(&service, 2);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn skips_registry_recovery_when_another_actor_already_applied_and_discharged_the_intent() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let (service, runtime) = service(dir.path()).await;
+            let intent = decide(&service).await;
+            service.apply_ledger_boundary(&intent).unwrap();
+            let recovery = service.ensure_recovery(intent.clone(), RecoveryStep::Registry);
+            service
+                .deps
+                .ownership
+                .apply_handoff_decision(&intent.operation_id)
+                .await
+                .unwrap();
+            service
+                .deps
+                .ownership
+                .complete_handoff(&intent.operation_id)
+                .await
+                .unwrap();
+
+            service.recover(recovery, 0).await;
+            assert_eq!(runtime.reopen_attempts.get(), 1);
+            assert!(service.recoveries.borrow().is_empty());
+            assert_recovered(&service, 2);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn stops_a_displaced_recovery_when_a_discharged_chat_is_then_deleted() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let (service, runtime) = service(dir.path()).await;
+            let intent = decide(&service).await;
+            service.apply_ledger_boundary(&intent).unwrap();
+            let recovery = service.ensure_recovery(intent.clone(), RecoveryStep::Registry);
+            service
+                .deps
+                .ownership
+                .apply_handoff_decision(&intent.operation_id)
+                .await
+                .unwrap();
+            service
+                .deps
+                .ownership
+                .complete_handoff(&intent.operation_id)
+                .await
+                .unwrap();
+            service.deps.ownership.delete(CHAT).await.unwrap();
+
+            service.recover(recovery.clone(), 0).await;
+            assert!(recovery.step.get() == RecoveryStep::Fenced);
+            assert!(!recovery.scheduled.get());
+            assert_eq!(runtime.reopen_attempts.get(), 0);
+            assert!(service.deps.registry.get_chat(CHAT).is_none());
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_scheduled_recovery_retry_does_not_keep_the_service_alive() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let (service, runtime) = service(dir.path()).await;
+            let intent = decide(&service).await;
+            runtime.reopen_failures.set(1);
+            let recovery = service.ensure_recovery(intent, RecoveryStep::LedgerBoundary);
+            service.recover(recovery.clone(), 0).await;
+            assert!(recovery.scheduled.get());
+            let weak = Rc::downgrade(&service);
+            drop(service);
+            assert!(weak.upgrade().is_none());
+            tokio::time::sleep(retry_delay(0) * 2).await;
+            assert_eq!(runtime.reopen_attempts.get(), 1);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn recovers_later_chats_while_an_earlier_handoff_remains_blocked() {
+    LocalSet::new()
+        .run_until(async {
+            const LATER: &str = "1795810498301001";
+            let dir = tempfile::tempdir().unwrap();
+            let (service, runtime) = service(dir.path()).await;
+            let earlier = decide(&service).await;
+            let later = decide_in(&service, LATER).await;
+            let (release, held) = tokio::sync::oneshot::channel();
+            runtime.hold_for.set(Some(CHAT));
+            runtime.hold_reopen.replace(Some(held));
+
+            tokio::time::timeout(Duration::from_secs(5), async {
+                tokio::join!(service.recover_pending_handoffs(), async {
+                    while !runtime.reopened.borrow().iter().any(|chat| chat == CHAT) {
+                        runtime.reopen_started.notified().await;
+                    }
+                    runtime.committed.notified().await;
+                    assert!(
+                        service
+                            .recoveries
+                            .borrow()
+                            .contains_key(&earlier.operation_id)
+                    );
+                    assert!(
+                        !service
+                            .recoveries
+                            .borrow()
+                            .contains_key(&later.operation_id)
+                    );
+                    assert_eq!(
+                        service
+                            .deps
+                            .registry
+                            .get_chat(LATER)
+                            .unwrap()
+                            .agent_ownership_epoch,
+                        "target-epoch"
+                    );
+                    release.send(()).unwrap();
+                });
+            })
+            .await
+            .expect("a blocked producer prevented independent handoff recovery");
+
+            assert!(service.recoveries.borrow().is_empty());
             assert_recovered(&service, 2);
         })
         .await;
