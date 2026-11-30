@@ -473,6 +473,7 @@ async fn controller_crash_leaves_remote_turn_alive_but_fences_its_old_controller
     for controller_dials in [true, false] {
         timeout(LIMIT, async {
             let workspace = Workspace::new().await;
+            seed_replay_prefix(&workspace);
             let mut model = model::Model::start().await;
             model.configure(&workspace, CHAT, REMOTE).await;
             let (mut original, mut worker, _) = start_remote(&workspace, controller_dials).await;
@@ -498,7 +499,7 @@ async fn controller_crash_leaves_remote_turn_alive_but_fences_its_old_controller
             let earlier = original.get(&earlier_path).await;
             assert_eq!(earlier["messages"].as_array().unwrap().len(), 1);
             assert_eq!(earlier["messages"][0]["ordinal"], first_ordinal);
-            assert_eq!(earlier["hasMore"], false);
+            assert_eq!(earlier["hasMore"], true);
 
             let active = run_input(view, "remote-active", "Synthetic remote input");
             let (accepted, held) = tokio::join!(
@@ -541,8 +542,27 @@ async fn controller_crash_leaves_remote_turn_alive_but_fences_its_old_controller
                     .iter()
                     .any(|row| matches!(row.data, LedgerRowData::RunEnded { .. }))
             );
+            let mut before_browser = browser::Browser::connect(&original).await;
+            let view_id = view.as_str().unwrap();
+            let first_replay = before_browser
+                .replay("before-controller-crash", view_id, 0, None)
+                .await;
+            assert_eq!(first_replay["hasMore"], true);
+            let through = first_replay["throughOrdinal"].as_u64().unwrap();
+            let after = first_replay["nextAfterOrdinal"].as_u64().unwrap();
+            assert_eq!(through, before["lastOrdinal"]);
+            assert_eq!(after, garcon_contract::chat_view::CHAT_MESSAGES_MAX_LIMIT);
+            let tail: Vec<_> = before["messages"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|row| row["ordinal"].as_u64().unwrap() > after)
+                .cloned()
+                .collect();
+            assert!(!tail.is_empty());
             let port = original.port;
             original.kill().await;
+            drop(before_browser);
 
             let mut restarted = workspace.restart(port).await;
             let replacement = worker.frame("executor-connected").await;
@@ -587,8 +607,20 @@ async fn controller_crash_leaves_remote_turn_alive_but_fences_its_old_controller
             let appended = append_note(&restarted, view, "after-restart").await;
             let newest = restarted.get(&newest_path).await;
             assert_eq!(newest["messages"][0]["ordinal"], appended);
-            assert!(appended > history["lastOrdinal"].as_u64().unwrap());
+            assert!(appended > through);
             assert_same_earlier_page(&earlier, &restarted.get(&earlier_path).await);
+            let continued = browser
+                .replay(
+                    "continue-after-controller-crash",
+                    view_id,
+                    after,
+                    Some(through),
+                )
+                .await;
+            assert_eq!(continued["throughOrdinal"], through);
+            assert_eq!(continued["nextAfterOrdinal"], through);
+            assert_eq!(continued["hasMore"], false);
+            assert_eq!(continued["messages"].as_array().unwrap(), &tail);
             model.assert_idle();
             let before_release = restarted.get(&history_path).await;
             let before_release_rows = workspace.ledger_store().current_rows(CHAT).unwrap();

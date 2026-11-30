@@ -56,12 +56,13 @@ export interface BackendReadinessProcess {
 interface TransportDirective {
   seq: number;
   action: 'hold' | 'hold-through-markers' | 'release' | 'reset'
-    | 'hold-response' | 'release-response';
+    | 'hold-response' | 'release-response' | 'refuse-session-creation';
   connectionId?: number;
   responseId?: number;
   path?: string;
   startMarker?: string;
   endMarker?: string;
+  refusal?: string;
 }
 
 interface TransportDirectives {
@@ -111,6 +112,7 @@ interface HeldResponseRuntime {
 export interface OpenCodeRequestObservation {
   method: string;
   path: string;
+  refused?: true;
   ledger?: { rows: ProbedTranscriptRow[] } | { error: string };
 }
 
@@ -767,6 +769,7 @@ function startTransportProxy(input: {
   let nextResponseId = 0;
   let lastAppliedSeq = 0;
   let holdArmed = false;
+  let sessionRefusal: string | undefined;
   let observationsDirty = false;
   let writingObservations = false;
 
@@ -802,6 +805,8 @@ function startTransportProxy(input: {
       lastAppliedSeq = directive.seq;
       if (directive.action === 'hold') {
         holdArmed = true;
+      } else if (directive.action === 'refuse-session-creation' && typeof directive.refusal === 'string') {
+        sessionRefusal = directive.refusal;
       } else if (directive.action === 'hold-response' && typeof directive.path === 'string') {
         heldResponsePaths.add(directive.path);
       } else if (directive.action === 'release-response') {
@@ -825,8 +830,8 @@ function startTransportProxy(input: {
   const directivePump = setInterval(() => void applyDirectives(), DIRECTIVE_POLL_MS);
   directivePump.unref?.();
 
-  const recordRequest = (method: string, path: string) => {
-    const observation: OpenCodeRequestObservation = { method, path };
+  const recordRequest = (method: string, path: string, refusal?: string) => {
+    const observation: OpenCodeRequestObservation = { method, path, ...(refusal === undefined ? {} : { refused: true }) };
     if (method === 'POST' && /^\/session(?:\/[^/]+\/(?:message|prompt_async))?$/.test(path)) {
       try {
         const ledgerPath = readFileSync(ledgerAddressPath, 'utf8');
@@ -851,13 +856,22 @@ function startTransportProxy(input: {
 
   return createServer((request, response) => {
     const path = (request.url ?? '/').split('?')[0];
+    const method = request.method ?? 'GET';
+    const refusal = method === 'POST' && path === '/session' ? sessionRefusal : undefined;
+    recordRequest(method, path, refusal);
+    if (refusal !== undefined) {
+      sessionRefusal = undefined;
+      request.resume();
+      response.writeHead(400, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ name: 'UnknownError', data: { message: refusal } }));
+      return;
+    }
     const holdResponse = heldResponsePaths.delete(path);
-    recordRequest(request.method ?? 'GET', path);
     const upstream = httpRequest({
       hostname: backend.hostname,
       port: backend.port,
       path: request.url ?? '/',
-      method: request.method ?? 'GET',
+      method,
       headers: { ...request.headers, host: backend.host },
     }, (backendResponse) => {
       response.writeHead(backendResponse.statusCode ?? 502, backendResponse.headers);

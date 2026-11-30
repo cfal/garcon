@@ -845,7 +845,8 @@ For terminal attachments, the broadcast projection joins ordinary replay and
 live output into a byte stream per socket, terminal and attachment. Sequence
 breaks stay visible; status watermarks reference byte offsets instead of
 chunk counts. Other terminal status fields and fragmented delivery stay
-compared frame by frame.
+compared frame by frame. Fixture-only aliases for roots, CLI entry points,
+and command delimiters apply to the joined text, not individual chunks.
 
 A missing trace or different broadcast fails the suite comparison, except for
 traces in [the open trace regression list](parity/suite-trace-regressions.json).

@@ -3,8 +3,9 @@ import { readFile, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { DeleteIntentV2 } from '../../../server/controller/chats/agent-ownership-journal-format.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
+import { backendsForTrace } from '../../support/execution-backend.js';
 
-for (const executionBackend of ['remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const executionBackend of backendsForTrace(['remote-controller-dials', 'remote-executor-dials'])) {
   for (const restart of [false, true]) {
     test(`offline native deletion retries ${restart ? 'after restart' : 'on reconnect'} (${executionBackend})`, async () => {
       await withIntegrationFixture(`native-delete-${executionBackend}-${restart}`, async (fixture) => {

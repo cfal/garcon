@@ -624,6 +624,58 @@ describe('ActiveTranscriptState', () => {
 		expect(chat.pageStates.earlier.status).toBe('error');
 	});
 
+	it('[TLV5-PAGE.04-WEB-UNIT-01] rejects a later page that overlaps the loaded interval', async () => {
+		const chat = new ActiveTranscriptState();
+		seedTranscript(chat, 'chat-1', 'generation-1', assistantEntries(1, 50), {
+			lastOrdinal: 100,
+			pageOldestOrdinal: 1,
+			pageNewestOrdinal: 50,
+			nextBeforeOrdinal: null,
+			hasMore: false,
+		});
+		vi.spyOn(console, 'error').mockImplementation(() => {});
+		vi.mocked(getChatMessages)
+			.mockResolvedValueOnce({
+				chatId: 'chat-1',
+				limit: 50,
+				...page({
+					messages: [entry(50, assistant('overlap')), entry(100, assistant('new entry'))],
+					lastOrdinal: 100,
+					nextBeforeOrdinal: 51,
+					hasMore: true,
+				}),
+			})
+			.mockResolvedValueOnce({
+				chatId: 'chat-1',
+				limit: 50,
+				...page({
+					messages: assistantEntries(51, 100),
+					lastOrdinal: 100,
+					nextBeforeOrdinal: 51,
+					hasMore: true,
+				}),
+			});
+		const entries = chat.entries;
+		const revision = chat.feedMutationClock.dataRevision;
+
+		await expect(chat.loadLaterPage('chat-1')).resolves.toBe('failed');
+		expect(getChatMessages).toHaveBeenNthCalledWith(1, {
+			chatId: 'chat-1', transcriptViewId: 'generation-1', limit: 50, beforeOrdinal: 101,
+		});
+		expect(chat.entries).toBe(entries);
+		expect(chat.loadedThroughOrdinal).toBe(50);
+		expect(chat.feedMutationClock.dataRevision).toBe(revision);
+		expect(chat.pageStates.later.status).toBe('error');
+		expect(chat.hasLaterMessages).toBe(true);
+
+		await expect(chat.loadLaterPage('chat-1')).resolves.toBe('loaded');
+		expect(chat.entries.map((row) => row.ordinal)).toEqual(
+			Array.from({ length: 100 }, (_, index) => index + 1),
+		);
+		expect(chat.loadedThroughOrdinal).toBe(100);
+		expect(chat.hasLaterMessages).toBe(false);
+	});
+
 	it('[TLV5-UX.01-WEB-UNIT-01] grows one loaded interval across repeated bidirectional paging', async () => {
 		const chat = new ActiveTranscriptState();
 		const total = 400;

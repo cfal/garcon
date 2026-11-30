@@ -334,6 +334,10 @@ impl Fixture {
         self.worker.relay_binding_count()
     }
 
+    pub fn hold_redials(&self) -> impl Drop + '_ {
+        self.restart_listener.as_ref().unwrap().hold()
+    }
+
     pub async fn stop_worker_for_restart(&self) {
         mark("stopping the old worker before replacement");
         if self.controller_dials {
