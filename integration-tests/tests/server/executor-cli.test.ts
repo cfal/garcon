@@ -10,7 +10,7 @@ import { parseTicketWriteResult } from '../../../common/ticket-records.js';
 import { effectiveExecutorId } from '../../../common/executors.js';
 import type { TerminalCreateResponse, TerminalListResponse } from '../../../common/terminal.js';
 import type { PrimaryWsServerMessage } from '../../../common/ws-protocol.js';
-import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
+import { withIntegrationFixture, type IntegrationFixture, type IntegrationFixtureOptions } from '../../support/integration-fixture.js';
 import { GarconTestClient } from '../../support/garcon-client.js';
 import { GarconProcess } from '../../support/garcon-process.js';
 import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
@@ -20,8 +20,10 @@ import { cliRuntimeFile, type RuntimeSelection } from '../../../common/cli-runti
 import { cliEnvironment } from '../../support/cli-environment.js';
 import { throwingRejectionOf } from '../../support/promise-assertions.js';
 import { backendsForTrace } from '../../support/execution-backend.js';
+import { aliasTraceFixture } from '../../../rust/parity/src/trace-sink.js';
 
-const CLI = cliCommand().map(shellQuote).join(' ');
+const CLI_ARGV = cliCommand();
+const CLI = CLI_ARGV.map(shellQuote).join(' ');
 const INSPECT_CHILD_ENV = `printf 'child-env:%s:%s:%s:%s:%s:%s:%s:end\\n' "$GARCON_CONFIG_DIR" "$GARCON_RUNTIME" "\${GARCON_CLI_RUNTIME-unset}" "\${GARCON_WORKSPACE-unset}" "\${GARCON_WORKSPACE_DIR-unset}" "\${GARCON_CONTROLLER_URL:+present}" "\${GARCON_AGENT_EXECUTOR_CONFIG:+present}"`;
 
 async function installPiEnvironmentProbe(provider: string, captured: string) {
@@ -68,6 +70,7 @@ async function attach(client: GarconTestClient, terminalId: string, inventory: T
 async function shellCommand(client: GarconTestClient, terminalId: string, attachmentId: string, command: string) {
   const cursor = client.markEvents();
   const marker = crypto.randomUUID();
+  aliasTraceFixture('terminalFence', marker);
   client.sendTerminal({ type: 'terminal-input', terminalId, attachmentId,
     data: `${command}; printf '\\n%s\\n' '${marker}'\r` });
   let output = '';
@@ -77,6 +80,16 @@ async function shellCommand(client: GarconTestClient, terminalId: string, attach
     return output.includes(`\r\n${marker}\r\n`);
   }, 'CLI shell command', { afterIndex: cursor, timeoutMs: 20_000 });
   return output;
+}
+
+function withExecutorCliFixture<T>(
+  name: string, run: (fixture: IntegrationFixture) => Promise<T>, options: IntegrationFixtureOptions,
+): Promise<T> {
+  return withIntegrationFixture(name, fixture => {
+    aliasTraceFixture('fixtureRoot', fixture.dirs.root);
+    aliasTraceFixture('cliExecutable', CLI, CLI_ARGV.join(' '), CLI_ARGV.at(-1)!);
+    return run(fixture);
+  }, options);
 }
 
 test.skipIf(process.platform === 'win32' || !backendsForTrace(['in-process']).length)('Local PTY and provider inherit the resolved controller discovery environment', async () => {
@@ -123,7 +136,7 @@ for (const backend of backendsForTrace(['remote-controller-dials', 'remote-execu
       GARCON_CLI_RUNTIME: 'controller', GARCON_WORKSPACE: 'ignored', GARCON_WORKSPACE_DIR: '/ignored',
       GARCON_AGENT_EXECUTOR_CONFIG: 'ignored',
     };
-    await withIntegrationFixture(`worker-child-env-${backend}`, async (fixture) => {
+    await withExecutorCliFixture(`worker-child-env-${backend}`, async (fixture) => {
       const { client, executionDirs } = fixture;
       const executorId = client.executorId;
       await runtimeFile(fixture);
@@ -150,7 +163,7 @@ for (const backend of backendsForTrace(['remote-controller-dials', 'remote-execu
   }, 30_000);
 
   test(`CLI gateway preserves targeting, executor authority and a retained shell across restart (${backend})`, async () => {
-    await withIntegrationFixture(`execution-cli-${backend}`, async (fixture) => {
+    await withExecutorCliFixture(`execution-cli-${backend}`, async (fixture) => {
       let client = fixture.client;
       const executorId = client.executorId;
       await runtimeFile(fixture);
@@ -235,8 +248,8 @@ for (const backend of backendsForTrace(['remote-controller-dials', 'remote-execu
   }, 90_000);
 }
 
-test.each(backendsForTrace(['remote-controller-dials']).length ? [true, false] : [])('shared-root roles select by start time while children and retry prefixes retain their origin: named=%s', async (named) => {
-  await withIntegrationFixture('cli-controller-child-context', async (fixture) => {
+test.each(backendsForTrace(['remote-controller-dials']).length ? [{ named: true }, { named: false }] : [])('shared-root roles select by start time while children and retry prefixes retain their origin: named=$named', async ({ named }) => {
+  await withExecutorCliFixture('cli-controller-child-context', async (fixture) => {
     await fixture.client.patch(`/api/v1/executors/${fixture.client.executorId}`, { allowControllerCli: true });
     const warnings: string[] = [];
     expect((await discoverRuntime({ configDir: fixture.dirs.config }, { warn: (message) => warnings.push(message) })).defaultExecutorId).toBe(fixture.client.executorId);
@@ -278,7 +291,7 @@ test.each(backendsForTrace(['remote-controller-dials']).length ? [true, false] :
 test.skipIf(!backendsForTrace(['remote-executor-dials']).length)('a real permission-approved Claude tool inherits worker CLI discovery and calls back over the same channel', async () => {
   const environment = await startScriptedClaudeTestEnvironment();
   try {
-    await withIntegrationFixture('execution-cli-provider', async (fixture) => {
+    await withExecutorCliFixture('execution-cli-provider', async (fixture) => {
       const executorId = fixture.client.executorId;
       await fixture.client.patch(`/api/v1/executors/${executorId}`, { allowControllerCli: true });
       const output = join(fixture.executionDirs.project, 'synthetic-cli-output.json');
@@ -309,7 +322,7 @@ test.skipIf(!backendsForTrace(['remote-executor-dials']).length)('a real permiss
 }, 120_000);
 
 test.skipIf(!backendsForTrace(['remote-controller-dials']).length)('a missing worker runtime file keeps execution and terminals available without falling back to Local CLI', async () => {
-  await withIntegrationFixture('execution-cli-unavailable', async (fixture) => {
+  await withExecutorCliFixture('execution-cli-unavailable', async (fixture) => {
     const client = fixture.client;
     const executorId = client.executorId;
     const local = await discoverRuntime({ configDir: fixture.dirs.config, runtime: 'controller' });
