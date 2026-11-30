@@ -11,6 +11,11 @@ The session-created fix clears 26 of the previous 28 differences, including
 execution-control version 2 earlier (3/3). A Shell queue edit still moves a
 settings notification later (2/3). No golden was changed by this follow-up.
 
+The Shell queue-edit title matched the strict Local golden in ten of ten
+serial named replays on the `2e12c8c69` native release build, which includes
+the settings-broadcast order fix. The queue interrupt-and-send title remains
+separate.
+
 A stable original title had three passing JUnit results and identical socket projections. Only those sequences are eligible for goldens.
 Positions below are zero-based, end-exclusive, aligned to unchanged frames. The legacy column reports the first difference from the old oracle.
 
