@@ -30,6 +30,8 @@ mod chat_command_boundaries;
 mod chat_deletion;
 #[path = "catalog_routes/providers.rs"]
 mod providers;
+#[path = "catalog_routes/workspace.rs"]
+mod workspace;
 
 const CHAT: &str = "1000000000000001";
 const PREAMBLE: &str = "11111111-1111-4111-8111-111111111111";
