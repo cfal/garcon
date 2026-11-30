@@ -217,6 +217,7 @@ async fn assert_frame(f: &Fixture, browser: &mut Browser, ordinal: usize, kind: 
     {
         assert_permission_message(&messages[0]["message"], kind, occurrence);
     }
+    garcon_js::json::drop_value(frame);
 }
 
 fn assert_permission_message(message: &Value, kind: &str, occurrence: &str) {
@@ -254,7 +255,7 @@ async fn assert_http_permission_matrix(f: &Fixture) {
     }
 }
 
-async fn assert_search_matrix(f: &Fixture, browser: &mut Browser) {
+async fn enable_search_and_wait_for_the_index(f: &Fixture, browser: &mut Browser) {
     let (status, _, body) = request_response_at(
         &f.controller,
         "PUT",
@@ -269,10 +270,13 @@ async fn assert_search_matrix(f: &Fixture, browser: &mut Browser) {
         assert_ne!(status["phase"], "failed", "{frame}");
         assert_eq!(status["chats"]["failed"], 0, "{frame}");
         if status["phase"] == "ready" && status["chats"]["indexed"] == 1 {
-            break;
+            return;
         }
     }
+}
 
+async fn assert_search_matrix(f: &Fixture, browser: &mut Browser) {
+    enable_search_and_wait_for_the_index(f, browser).await;
     let (status, _, body) = f
         .http(
             "POST",
@@ -299,6 +303,49 @@ async fn assert_search_matrix(f: &Fixture, browser: &mut Browser) {
         .collect::<Vec<_>>();
     snippets.sort_unstable();
     assert_eq!(snippets, [(1, "user"), (2, "assistant"), (14, "assistant")]);
+}
+
+#[test]
+fn search_indexes_a_depth_limit_row_with_a_bounded_projection_on_a_small_stack() {
+    std::thread::Builder::new().stack_size(1024 * 1024).spawn(|| {
+        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(
+            LocalSet::new().run_until(async {
+                let f = Fixture::open(false).await;
+                timeout(WAIT, async {
+                    let mut browser = Browser::connect(&f.controller).await;
+                    browser.send(json!({"type":"ws-ping","clientRequestId":"search-attach","sentAt":0})).await;
+                    assert_eq!(browser.next_matching(&["ws-pong"]).await["clientRequestId"], "search-attach");
+
+                    let depth = garcon_js::json::MAX_JSON_DEPTH - 3;
+                    let wire = format!(
+                        r#"{{"type":"tool-result","timestamp":"{AT}","toolId":"synthetic-tool","content":{{"output":"shallowsentinel","deep":{}"depthsentinel"{}}}}}"#,
+                        r#"{"nested":"#.repeat(depth), "}".repeat(depth),
+                    );
+                    let message = parse_chat_message(&garcon_js::json::Opaque::parse(&wire).unwrap())
+                        .unwrap().unwrap();
+                    let lease = f.ledger.open_producer(CHAT, AGENT).unwrap();
+                    lease.sink().publish(AgentProducerEvent::Rows {
+                        rows: vec![AgentProducedRow { message, provider_meta: None }],
+                    }).unwrap();
+                    lease.close().unwrap();
+                    assert_frame(&f, &mut browser, 1, Some("tool-result")).await;
+
+                    enable_search_and_wait_for_the_index(&f, &mut browser).await;
+                    let (status, _, found) = f.http(
+                        "POST","search",json!({"query":"shallowsentinel","chatIds":[CHAT]}),
+                    ).await;
+                    assert_eq!(status, 200, "{found}");
+                    assert_eq!(found["results"][0]["snippets"][0]["ordinal"], 1);
+                    let (status, _, hidden) = f.http(
+                        "POST","search",json!({"query":"depthsentinel","chatIds":[CHAT]}),
+                    ).await;
+                    assert_eq!(status, 200, "{hidden}");
+                    assert_eq!(hidden["results"], json!([]));
+                }).await.unwrap();
+                f.close().await;
+            })
+        );
+    }).unwrap().join().unwrap();
 }
 
 #[tokio::test]

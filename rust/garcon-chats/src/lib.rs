@@ -27,6 +27,8 @@ pub mod chat_snapshot;
 pub mod chat_tag_mutation_service;
 pub mod chat_title;
 pub mod chat_transient_feed;
+#[cfg(test)]
+mod deep_transcript_tests;
 pub mod handoff_artifact;
 pub mod inter_agent_message_composition;
 pub mod inter_agent_message_controller;

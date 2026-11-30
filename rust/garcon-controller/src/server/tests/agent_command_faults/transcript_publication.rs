@@ -62,7 +62,7 @@ impl Browser {
         };
         let mut payload = vec![0; length];
         self.0.read_exact(&mut payload).await.unwrap();
-        garcon_js::json::from_slice(&payload).unwrap()
+        garcon_js::json::from_slice_in_transcript_envelope(&payload).unwrap()
     }
 
     pub(super) async fn next_matching(&mut self, types: &[&str]) -> Value {

@@ -5,10 +5,7 @@ use garcon_contract::{
     share_types::SharedChatSnapshot,
     tool_schedule::{describe_tool_schedule, parse_tool_schedule_request},
 };
-use garcon_js::{
-    json::{self, Opaque},
-    trim,
-};
+use garcon_js::{json, trim};
 use serde_json::Value;
 
 pub fn render_shared_chat_text(
@@ -66,10 +63,7 @@ fn pretty(value: &Value) -> String {
     match value {
         Value::Null => String::new(),
         Value::String(s) => s.clone(),
-        // INFALLIBLE: an opaque JSON value serializes into memory.
-        value => {
-            serde_json::to_string_pretty(&Opaque::from_ref(value)).expect("JSON value serializes")
-        }
+        value => json::stringify_pretty(value),
     }
 }
 
