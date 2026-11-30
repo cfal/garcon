@@ -872,6 +872,17 @@ impl ExecutorRpc {
         self.test_before_call.replace(Some(hook));
     }
 
+    #[cfg(feature = "test-support")]
+    pub fn wrap_test_handler(&self, wrap: impl FnOnce(RpcHandler) -> RpcHandler) {
+        let handler = self
+            .state
+            .borrow_mut()
+            .handler
+            .take()
+            .expect("installed RPC handler");
+        self.handle(wrap(handler));
+    }
+
     /// Sends a reverse CLI request without normalizing away its body escapes.
     pub fn call_controller_cli_raw(
         self: &Rc<Self>,

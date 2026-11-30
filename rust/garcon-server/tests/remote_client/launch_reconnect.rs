@@ -5,7 +5,7 @@ use crate::{
     support::remote_faults::{self, turns},
 };
 
-use std::{cell::Cell, rc::Rc};
+use std::{cell::Cell, rc::Rc, time::Duration};
 
 use futures::poll;
 use garcon_agents_common::execution::runtime_events::{
@@ -31,12 +31,15 @@ use garcon_interface::{
 use garcon_js::{json::parse, performance_now_ms};
 use garcon_ledger::contracts::{LedgerRowData, RunOrigin, RunOutcome};
 use remote_faults::{
-    Fixture, NativeProvider, assert_unknown, assistant_row, cancelled, context, in_both_directions,
-    in_both_directions_with_grace, in_both_directions_with_provider,
+    Fixture, FrozenTime, NativeProvider, assert_unknown, assistant_row, cancelled, context,
+    in_both_directions, in_both_directions_with_grace, in_both_directions_with_provider,
     in_both_directions_with_reverse_requests, start,
 };
 use serde_json::json;
-use tokio::sync::{mpsc, oneshot};
+use tokio::{
+    sync::{mpsc, oneshot},
+    time::advance,
+};
 use tokio_util::sync::CancellationToken;
 use turns::{Admission, Turns, start_options};
 
@@ -156,13 +159,16 @@ async fn a_start_still_waiting_for_the_executor_at_its_dispatch_deadline_fails_b
     in_both_directions(async |fixture| {
         let turns = Turns::new(fixture).await;
         let (old, description) = hold_reconnect(fixture).await;
-        let error = turns
-            .start(StartSessionOptions {
+        let error = {
+            let _time = FrozenTime::new();
+            let mut launch = Box::pin(turns.start(StartSessionOptions {
                 dispatch_deadline: Some(performance_now_ms() + 200.0),
                 ..start_options()
-            })
-            .await
-            .unwrap_err();
+            }));
+            assert!(poll!(&mut launch).is_pending());
+            advance(Duration::from_millis(201)).await;
+            launch.await.unwrap_err()
+        };
         let error = as_agent_call_error(error.as_ref()).unwrap();
         assert_eq!(error.outcome, AgentDeliveryOutcome::NotDispatched);
         assert_eq!(error.to_string(), "The executor did not reconnect in time.");
@@ -186,6 +192,7 @@ async fn a_start_whose_executor_reconnects_before_its_dispatch_deadline_runs_onc
     in_both_directions(async |fixture| {
         let turns = Turns::new(fixture).await;
         let (_, description) = hold_reconnect(fixture).await;
+        let _time = FrozenTime::new();
         let mut launch = Box::pin(turns.start(StartSessionOptions {
             dispatch_deadline: Some(performance_now_ms() + 10_000.0),
             ..start_options()
@@ -398,6 +405,9 @@ async fn a_start_in_flight_when_the_link_drops_keeps_running_and_stop_reaches_it
 async fn stop_after_lost_reply(during_gap: bool) {
     in_both_directions(async |fixture| {
         let turns = Turns::new(fixture).await;
+        let mut starts = fixture
+            .from_controller
+            .observe("request", "execution.start");
         let mut setup = fixture.from_worker.hold("result", "executor.describe");
         let mut lost = fixture
             .from_worker
@@ -405,6 +415,7 @@ async fn stop_after_lost_reply(during_gap: bool) {
         let mut aborted = fixture.from_worker.observe("result", "execution.abort");
         turns.start(start_options()).await.unwrap();
         let old = lost.recv().await.unwrap();
+        assert_eq!(starts.recv().await.unwrap().session.id, old.session.id);
         let description = setup.recv().await.unwrap();
         drop(setup);
         assert!(turns.running());
@@ -421,6 +432,10 @@ async fn stop_after_lost_reply(during_gap: bool) {
         }
         aborted.recv().await.unwrap();
         fixture.round_trip().await;
+        assert!(
+            starts.try_recv().is_err(),
+            "a worker that had started the turn received a second launch"
+        );
         assert_eq!(fixture.provider.launches.get(), 1);
         assert_eq!(fixture.provider.aborts.get(), 1);
         assert_interrupted(&turns);
@@ -483,16 +498,29 @@ async fn a_start_lost_as_it_is_sent_runs_once_after_the_executor_reconnects_and_
             .from_controller
             .disconnect_once("request", "execution.start");
         let mut setup = fixture.from_worker.hold("result", "executor.describe");
+        let mut resuming = fixture.from_worker.hold("result", "producers.resume");
         let mut abort = fixture.from_worker.observe("result", "execution.abort");
         turns.start(start_options()).await.unwrap();
         let old = lost.recv().await.unwrap();
         let description = setup.recv().await.unwrap();
         drop(setup);
+        let run = turns.run_id();
+        let first = sent.recv().await.unwrap();
+        assert_eq!(first.session.id, old.session.id);
+        assert_eq!(first.body["request"]["runId"], run);
         assert!(turns.running());
         assert_eq!(fixture.provider.launches.get(), 0);
         description.release();
+        let report = resuming.recv().await.unwrap();
+        let binding = &first.body["request"]["producerBinding"]["id"];
+        let state = report.body["value"]["resumed"].as_array().unwrap().iter()
+            .find(|state| &state["bindingId"] == binding).expect("resume report for the original binding");
+        assert!(state["launch"].is_null());
+        assert!(!state["receivedRunIds"].as_array().unwrap().contains(&json!(run)));
+        assert!(sent.try_recv().is_err(), "the new session resent a launch before nonreceipt was proved");
+        assert_eq!(fixture.provider.launches.get(), 0);
+        report.release();
         fixture.ready_after(Some(&old.session.id)).await;
-        let first = sent.recv().await.unwrap();
         let second = sent.recv().await.unwrap();
         assert_eq!(first.body["request"], second.body["request"]);
         assert_ne!(first.session.id, second.session.id);
@@ -923,12 +951,11 @@ async fn a_start_waiting_for_reconnect_respects_its_dispatch_deadline() {
             let description = setup.recv().await.unwrap();
             drop(setup);
 
+            let time = FrozenTime::new();
             let mut launch = Box::pin(integration.execution.start(
                 start(ctx),
                 Some(ExecutorCallOptions {
-                    dispatch_deadline: Some(
-                        performance_now_ms() + if before_deadline { 10_000.0 } else { 50.0 },
-                    ),
+                    dispatch_deadline: Some(performance_now_ms() + 50.0),
                     ..Default::default()
                 }),
             ));
@@ -939,6 +966,7 @@ async fn a_start_waiting_for_reconnect_respects_its_dispatch_deadline() {
                 let handle = launch.await.unwrap();
                 assert!(integration.execution.abort(handle, None).await.unwrap());
             } else {
+                advance(Duration::from_millis(51)).await;
                 let error = launch.await.unwrap_err();
                 assert_eq!(
                     as_agent_call_error(error.as_ref()).unwrap().outcome,
@@ -946,6 +974,7 @@ async fn a_start_waiting_for_reconnect_respects_its_dispatch_deadline() {
                 );
                 description.release();
             }
+            drop(time);
             fixture.ready_after(Some(&session.id)).await;
             assert_eq!(
                 fixture.provider.launches.get(),
