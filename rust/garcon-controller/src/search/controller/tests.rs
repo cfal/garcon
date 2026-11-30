@@ -1,7 +1,7 @@
 use garcon_cases::{CaseError, replay, unknown};
 use garcon_contract::chat_types::AssistantMessage;
 use garcon_ledger::{
-    contracts::{LedgerRowDraft, transcript_view_id},
+    contracts::{LedgerNoticeDetail, LedgerRowDraft, transcript_view_id},
     store::InitializeViewInput,
 };
 use serde::Deserialize;
@@ -166,6 +166,34 @@ fn seed(store: &TranscriptLedgerStore, chat_id: &str, rows: &[LedgerRowDraft]) -
             },
         )
         .unwrap()
+}
+
+#[test]
+fn does_not_index_preamble_application_notices_or_their_titles() {
+    let fixture = Fixture::new(&["first"]);
+    seed(
+        &fixture.store,
+        "first",
+        &[
+            LedgerRowDraft {
+                at: AT.into(),
+                provider_meta: None,
+                data: LedgerRowData::Notice {
+                    message: "Preambles applied".into(),
+                    detail: LedgerNoticeDetail::Other(json!({
+                        "type":"preamble-application", "preambles":[{
+                            "id":"3502b645-222b-49d2-ac39-1c91f9fb1174", "title":"Synthetic conventions"
+                        }],
+                    }).into()),
+                },
+            },
+            message("Synthetic visible answer"),
+        ],
+    );
+    let rows = searchable_rows(fixture.store.current_rows("first").unwrap());
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].ordinal, 2);
+    assert_eq!(rows[0].row.body, "Synthetic visible answer");
 }
 
 #[tokio::test]
