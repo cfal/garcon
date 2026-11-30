@@ -181,6 +181,76 @@ fn every_workspace_crate_has_a_role_and_respects_it() {
     );
 }
 
+#[test]
+fn provider_crates_are_composed_only_by_the_executor_in_production() {
+    let metadata = metadata();
+    let members = strings(&metadata["workspace_members"]);
+    let core: Vec<_> = metadata["packages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|package| members.contains(&package["id"].as_str().unwrap()))
+        .collect();
+    let providers: Vec<_> = core
+        .iter()
+        .filter_map(|package| package["name"].as_str())
+        .filter(|name| name.starts_with("garcon-agent-") && *name != "garcon-agent-factory")
+        .collect();
+    assert!(!providers.is_empty());
+    for package in core {
+        let name = package["name"].as_str().unwrap();
+        let dependencies: Vec<_> = package["dependencies"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|dependency| dependency["kind"] != "dev")
+            .filter_map(|dependency| dependency["name"].as_str())
+            .filter(|dependency| providers.contains(dependency))
+            .collect();
+        if name == "garcon-executor" {
+            for provider in &providers {
+                assert!(
+                    dependencies.contains(provider),
+                    "Executor does not compose {provider}"
+                );
+            }
+        } else {
+            assert!(
+                dependencies.is_empty(),
+                "{name} composes {dependencies:?} outside the executor"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_public_integration_contract_does_not_load_runtime_or_storage_services() {
+    let metadata = metadata();
+    let interface = metadata["packages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|package| package["name"] == "garcon-interface")
+        .expect("garcon-interface belongs to the workspace");
+    let contract_dependencies = [
+        "async-trait",
+        "futures",
+        "garcon-contract",
+        "garcon-js",
+        "indexmap",
+        "serde",
+        "serde_json",
+        "tokio-util",
+    ];
+    for dependency in interface["dependencies"].as_array().unwrap() {
+        let name = dependency["name"].as_str().unwrap();
+        assert!(
+            dependency["kind"] == "dev" || contract_dependencies.contains(&name),
+            "The provider interface depends on non-contract service {name}",
+        );
+    }
+}
+
 /// The single-role binaries of ADR-023.
 const THIN_MAINS: [&str; 2] = [
     "garcon-executor/src/main.rs",
