@@ -278,7 +278,11 @@ impl QueueDispatchCallbacks for Fake {
         Ok(())
     }
 
-    async fn publish_turn_failed(
+    async fn wait_for_transcript_commit_dispatch(&self, _: &str) -> ExecutionOperationResult<()> {
+        Ok(())
+    }
+
+    fn publish_turn_failed(
         &self,
         _: &str,
         message: &str,
