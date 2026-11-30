@@ -3,6 +3,7 @@ import { appendFile, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isRecord } from '../../../common/json.js';
 import type { PreamblesMutationResponse, PreamblesSnapshot } from '../../../common/preambles.js';
+import type { AppliedPreambleReference } from '../../../common/transcript-notice-details.js';
 import {
   assistantContents,
   countUserContent,
@@ -113,7 +114,7 @@ describe('scripted Claude persistence', () => {
         { title: 'Selected B', enabled: false, body: 'SYNTHETIC_PREAMBLE_B {{chat_id}}' },
       ];
       let revision = (await client.get<PreamblesSnapshot>('/api/v1/preambles')).revision;
-      const selected = [];
+      const selected: AppliedPreambleReference[] = [];
       for (const { title, enabled, body } of definitions) {
         const { snapshot } = await client.post<PreamblesMutationResponse>('/api/v1/preambles', {
           expectedRevision: revision,
