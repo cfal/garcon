@@ -229,6 +229,70 @@
       "noise": []
     },
     {
+      "name": "observed-held-run",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "acceptedAt": "{{timestamp}}",
+            "chatId": "1000000000000001",
+            "clientRequestId": "fixture-run",
+            "state": "pending",
+            "turnId": "{{run.body.turnId}}",
+            "updatedAt": "{{timestamp}}"
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/turn-receipt?chatId=1000000000000001&turnId={{run.body.turnId}}"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
+      "name": "reject-reload-while-held",
+      "expected": {
+        "close": null,
+        "frames": [
+          {
+            "chatId": "1000000000000001",
+            "clientRequestId": "reload-while-held",
+            "phase": "preparing",
+            "rows": 0,
+            "type": "chat-reload-progress"
+          },
+          {
+            "chatId": "1000000000000001",
+            "clientRequestId": "reload-while-held",
+            "code": "CHAT_RUNNING",
+            "message": "Wait for the current chat operation to finish before reloading.",
+            "requestType": "chat-reload",
+            "retryable": true,
+            "type": "client-request-error"
+          }
+        ],
+        "opened": true,
+        "protocol": "garcon-v1",
+        "refusal": null,
+        "request": {
+          "auth": "token",
+          "path": "/ws",
+          "protocols": [
+            "(default)"
+          ]
+        }
+      },
+      "noise": []
+    },
+    {
       "name": "reject-concurrent-run",
       "expected": {
         "body": {
