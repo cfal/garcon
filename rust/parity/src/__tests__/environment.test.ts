@@ -176,6 +176,24 @@ describe('startServer', () => {
     });
   });
 
+  test('closes ACP stdout after initialize arrives without racing process exit', async () => {
+    const server = await start({ account: 'none', agentCliFixture: 'fail-start' });
+    for (const tool of ['agy', 'cursor-agent']) {
+      const child = Bun.spawn({
+        cmd: [join(server.dirs.root, 'bin', tool), 'acp'],
+        stdin: 'pipe', stdout: 'pipe', stderr: 'pipe',
+        signal: AbortSignal.timeout(3_000),
+      });
+      const stdout = new Response(child.stdout).text();
+      await child.stdin.write('{"jsonrpc":"2.0","id":1,"method":"initialize"}\n');
+      expect(await stdout).toBe('');
+      expect(Bun.peek.status(child.exited)).toBe('pending');
+      await child.stdin.end();
+      expect(await child.exited).toBe(71);
+      expect(await new Response(child.stderr).text()).toBe('Synthetic CLI startup failure\n');
+    }
+  });
+
   test('provisions an account and takes a session token by default', async () => {
     const server = await start();
     expect(server.token).toBe('probe-session-token');
