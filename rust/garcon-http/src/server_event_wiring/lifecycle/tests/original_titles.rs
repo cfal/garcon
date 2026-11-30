@@ -3,16 +3,22 @@ use garcon_contract::{
     chat_activity::{ChatActivityStatus, ChatRunOutcome},
     chat_command_contracts::{PermissionDecisionPayload, SteerDeliveryOutcome},
     chat_transient_feed::{ChatTransientControlAction, ChatTransientFeedMutationBody},
-    chat_types::{ChatMessage, ToolUseChatMessage},
+    chat_types::{AssistantMessage, ChatMessage, CommandResultMessage, ToolUseChatMessage},
+    command_output::{CommandCapture, CommandOutcome, CommandOutcomeKind, CommandWorkingDirectory},
+    project_resolution::{ProjectResolution, ProjectUnavailableReason},
+    ws_events::ChatProjectPathUpdatedPayload,
 };
 use garcon_execution::{
     agent_turn_receipt_projector::{AgentTurnReceiptProjection, project_agent_turn_receipt},
     chat_command_settlement::ChatCommandSettlement,
     command_ledger::{CommandLedgerRecord, UnavailableTurnResultReason},
-    turn_terminal_settlement::WorkingDirectorySettlementPort,
+    turn_terminal_settlement::{TurnExecutionSnapshot, WorkingDirectorySettlementPort},
     types::{
         AcceptedDirectInput, AcceptedExecutionCommand, ChatExecutionCommands,
         CommandSettlementPort, DirectDispatch, PreScheduleFailure,
+    },
+    working_directory_settlement::{
+        WorkingDirectoryBinding, WorkingDirectoryPorts, WorkingDirectorySettler,
     },
 };
 use garcon_interface::{
@@ -21,12 +27,15 @@ use garcon_interface::{
         AgentPermissionResponseCapability, AgentProducedRow, AgentProducerPermission,
         AgentRequestedPermission, AgentRunFailureDetail,
     },
-    resources::{AgentPermissionResponseKind, AgentResourceScope, create_agent_resource_ref},
+    resources::{
+        AgentPermissionResponseKind, AgentResourceScope, ExecutorCallOptions,
+        create_agent_resource_ref,
+    },
 };
 use garcon_ledger::{
-    contracts::{LedgerRowData, LedgerUserInputDetail, RunOutcome},
+    contracts::{LedgerRowData, LedgerUserInputDetail, RunOrigin, RunOutcome, TranscriptViewId},
     producer_lease::ProducerLease,
-    service::AppendInput,
+    service::{AppendInput, TranscriptNoticeInput},
 };
 use tokio::{task::LocalSet, time::timeout};
 use tokio_util::sync::CancellationToken;
@@ -944,8 +953,360 @@ async fn fences_queued_finished_and_failed_terminal_publication_after_newer_inpu
         .await;
 }
 
+#[tokio::test]
+async fn fences_a_late_agent_or_queue_failure_after_command_settlement_waits() {
+    LocalSet::new()
+        .run_until(async {
+            for from_agent in [true, false] {
+                for change in ["successor", "working", "replacement", "accepted-input"] {
+                    let workspace = tempfile::tempdir().unwrap();
+                    let fixture = Fixture::open(workspace.path()).await;
+                    fixture.initialize_empty_view();
+                    fixture.accept_run().await;
+                    let chat = chat_id(CHAT).unwrap();
+                    let metadata = &fixture.wiring.deps.metadata;
+                    metadata.begin_run_attempt(&chat, TURN);
+                    let release = hold_publication(&fixture);
+                    let failed = if from_agent {
+                        let ListenerWork::Pending(failed) = fixture.wiring.agent_terminal(
+                            fixture.coordinator.clone(),
+                            CHAT,
+                            Some(&turn()),
+                            Terminal::Failed {
+                                message: "Synthetic old failure".into(),
+                                code: "INTERNAL_ERROR".into(),
+                            },
+                            fixture.clock.clone(),
+                        ) else {
+                            panic!("the agent terminal must be queued");
+                        };
+                        Some(failed)
+                    } else {
+                        fixture.wiring.queue_failure(
+                            chat.clone(),
+                            "Synthetic old failure".into(),
+                            turn(),
+                            fixture.clock.clone(),
+                        );
+                        None
+                    };
+                    // Rust settles its in-memory command synchronously. Hold the failure task
+                    // after it captures the old attempt but before it can settle and project it.
+                    let record = fixture.commands.get_turn_record(CHAT, TURN).await.unwrap();
+                    assert!(record.public_terminal_at().is_none());
+                    match change {
+                        "working" => fixture.processing.1.borrow_mut().push(CHAT.into()),
+                        "replacement" => metadata.invalidate_transcript_view(&chat),
+                        "accepted-input" => {
+                            fixture
+                                .coordinator
+                                .create_chat_queue_entry(CHAT, "Synthetic newer input".into(), None)
+                                .await
+                                .unwrap();
+                        }
+                        "successor" => {
+                            let next = "successor";
+                            fixture
+                                .coordinator
+                                .reserve_direct_turn(
+                                    CHAT,
+                                    &TurnIdentity {
+                                        turn_id: Some(next.into()),
+                                        client_request_id: Some(next.into()),
+                                    },
+                                )
+                                .unwrap();
+                            let producer = fixture.ledger.open_producer(CHAT, "shell").unwrap();
+                            fixture.ledger.begin_run(CHAT, Some(next)).unwrap();
+                            publish_terminal(&producer, next, RunOutcome::Finished, None);
+                            timeout(
+                                WAIT,
+                                fixture.ledger.capture_after_commit_dispatch(CHAT, || ()),
+                            )
+                            .await
+                            .unwrap();
+                        }
+                        _ => unreachable!(),
+                    }
+                    release.send(()).unwrap();
+                    if let Some(failed) = failed {
+                        timeout(WAIT, failed).await.unwrap().unwrap();
+                    }
+                    fixture.ledger.drain_commit_notifications().await;
+                    fixture.wiring.wait_for_idle().await.unwrap();
+                    let record = fixture.commands.get_turn_record(CHAT, TURN).await.unwrap();
+                    assert_eq!(record.status, CommandLedgerStatus::Failed);
+                    assert!(record.public_terminal_at().is_some());
+                    assert_eq!(
+                        metadata.get_run_outcome(&chat),
+                        (change == "successor").then_some(ChatRunOutcome::Finished),
+                        "{change}"
+                    );
+                    assert!(
+                        fixture.events.borrow().iter().all(|event| !matches!(event,
+                    ServerWsMessage::ChatActivityUpdated(activity)
+                    if activity.activity_status == Some(ChatActivityStatus::Error))),
+                        "{change}"
+                    );
+                }
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn skips_queued_processing_and_stop_broadcasts_after_removal() {
+    LocalSet::new().run_until(async {
+        let workspace = tempfile::tempdir().unwrap();
+        let fixture = Fixture::open(workspace.path()).await;
+        fixture.accept_run().await;
+        let receipt = pending_receipt(&fixture);
+        let chat = chat_id(CHAT).unwrap();
+        let release = fixture.commit_row().await;
+        fixture.wiring.schedule_processing(&chat);
+        fixture.wiring.deps.registry.remove_chat(CHAT, ChatRemovalReason::UserDeletion).unwrap();
+        fixture.wiring.session_stopped(chat, ChatStopOutcome::AlreadyIdle, ChatStopIntent::Stop, None);
+        assert!(fixture.events.borrow().is_empty());
+        release.send(()).unwrap();
+        fixture.wiring.wait_for_idle().await.unwrap();
+        let record = receipt.await;
+        assert_eq!(record.interruption_reason(), Some(&InterruptionReason::ChatDeleted));
+        assert!(matches!(fixture.events.borrow().as_slice(), [ServerWsMessage::ChatSessionDeleted(event)] if event.chat_id == CHAT));
+        fixture.wiring.deps.registry.flush().await.unwrap();
+    }).await;
+}
+
+#[tokio::test]
+async fn updates_preview_without_scheduling_a_duplicate_search_rebuild_for_transcript_commits() {
+    LocalSet::new()
+        .run_until(async {
+            let workspace = tempfile::tempdir().unwrap();
+            let fixture = Fixture::open(workspace.path()).await;
+            let view = fixture.initialize_empty_view();
+            let producer = begin_provider_run(&fixture);
+            let release = hold_publication(&fixture);
+            producer
+                .sink()
+                .publish(AgentProducerEvent::Rows {
+                    rows: vec![AgentProducedRow {
+                        message: ChatMessage::Assistant(AssistantMessage {
+                            timestamp: AT.into(),
+                            content: "Synthetic answer".into(),
+                            questions: None,
+                        }),
+                        provider_meta: None,
+                    }],
+                })
+                .unwrap();
+            commit_terminal(&producer, RunOutcome::Finished, None);
+            let chat = chat_id(CHAT).unwrap();
+            assert_ne!(
+                fixture
+                    .wiring
+                    .deps
+                    .metadata
+                    .get_chat_metadata(&chat)
+                    .map(|entry| entry.last_message)
+                    .as_deref(),
+                Some("Synthetic answer")
+            );
+            release.send(()).unwrap();
+            fixture.ledger.drain_commit_notifications().await;
+            fixture.wiring.wait_for_idle().await.unwrap();
+            let preview = fixture
+                .wiring
+                .deps
+                .metadata
+                .get_chat_metadata(&chat)
+                .unwrap();
+            assert_eq!(preview.transcript_view_id.as_deref(), Some(view.as_str()));
+            assert_eq!(preview.last_message, "Synthetic answer");
+            assert!(fixture.catalog_dirty.borrow().is_empty());
+        })
+        .await;
+}
+
 #[derive(Default)]
 struct FailedDirectorySave(Cell<usize>);
+
+#[derive(Clone, Copy, Debug)]
+enum DirectoryFault {
+    Unavailable,
+    WriteRejected,
+    WriteUnknown,
+}
+
+struct DirectoryPorts {
+    ledger: Rc<TranscriptLedgerService>,
+    store: Rc<TranscriptLedgerStore>,
+    fault: DirectoryFault,
+}
+
+#[async_trait(?Send)]
+impl WorkingDirectoryPorts for DirectoryPorts {
+    fn get_chat(&self, chat: &str) -> Option<WorkingDirectoryBinding> {
+        assert_eq!(chat, CHAT);
+        Some(WorkingDirectoryBinding {
+            agent_id: "shell".into(),
+            executor_id: None,
+            epoch: "fixture-epoch".into(),
+            project_path: "/srv/seeded-project".into(),
+        })
+    }
+
+    fn existing_view_id(&self, chat: &str) -> ExecutorResult<Option<TranscriptViewId>> {
+        Ok(self
+            .store
+            .existing_current_view(chat)?
+            .map(|view| view.view_id))
+    }
+
+    async fn inspect(
+        &self,
+        path: &str,
+        _: &str,
+        _: ExecutorCallOptions,
+    ) -> ExecutorResult<ProjectResolution> {
+        Ok(match self.fault {
+            DirectoryFault::Unavailable => ProjectResolution::Unavailable {
+                reason: ProjectUnavailableReason::OutsideBase,
+            },
+            _ => ProjectResolution::Available {
+                effective_project_key: path.into(),
+            },
+        })
+    }
+
+    async fn update_observed_path(
+        &self,
+        _: &str,
+        _: ChatProjectPathUpdatedPayload,
+    ) -> ExecutorResult<bool> {
+        match self.fault {
+            DirectoryFault::Unavailable => unreachable!("an unavailable path must not be written"),
+            DirectoryFault::WriteRejected => Err("Synthetic write failure".into()),
+            DirectoryFault::WriteUnknown => Ok(false),
+        }
+    }
+
+    fn append_failure_notice(
+        &self,
+        chat: &str,
+        view: &TranscriptViewId,
+        title: &str,
+        content: &str,
+    ) -> ExecutorResult<()> {
+        self.ledger.append_notice(
+            chat,
+            view,
+            TranscriptNoticeInput {
+                title: Some(title),
+                content,
+                detail: None,
+                at: Some(AT),
+            },
+        )?;
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn retains_each_cwd_failure_after_finished_and_failed_and_publishes_its_notice_before_terminal_ui()
+ {
+    LocalSet::new().run_until(async {
+        for finished in [true, false] {
+            for fault in [DirectoryFault::Unavailable, DirectoryFault::WriteRejected, DirectoryFault::WriteUnknown] {
+                let workspace = tempfile::tempdir().unwrap();
+                let fixture = Fixture::build(
+                    workspace.path(),
+                    |store, ledger| FixturePorts {
+                        working_directory_settlement: Some(Rc::new(WorkingDirectorySettler::new(
+                            Rc::new(DirectoryPorts { ledger: ledger.clone(), store: store.clone(), fault }),
+                            Rc::new(KeyedLock::new()),
+                        ))),
+                        ..Default::default()
+                    },
+                    |coordinator, _| Rc::new(CoordinatorReservations(coordinator.clone())),
+                ).await;
+                let view = fixture.initialize_empty_view();
+                fixture.accept_run().await;
+                fixture.coordinator.reserve_direct_turn(CHAT, &identity()).unwrap();
+                let producer = fixture.ledger.open_producer(CHAT, "shell").unwrap();
+                fixture.agents.events().track_turn(CHAT, &TurnEventMetadata {
+                    agent_ownership_epoch: Some("fixture-epoch".into()),
+                    execution_snapshot: Some(TurnExecutionSnapshot {
+                        agent_id: "shell".into(), executor_id: "local".into(),
+                        project_path: "/srv/seeded-project".into(), transcript_view_id: view.to_string(),
+                        producer_lease: producer.clone(),
+                    }),
+                    ..turn()
+                }).unwrap();
+                fixture.ledger.begin_run(CHAT, Some(TURN)).unwrap();
+                fixture.coordinator.create_chat_queue_entry(CHAT, "printf queued".into(), None).await.unwrap();
+                let cwd = CommandWorkingDirectory::Reported { path: "/srv/seeded-project/next".into() };
+                let exit_code = if finished { 0 } else { 7 };
+                let result = CommandResultMessage::new(AT.into(), "command-1".into(), CommandOutcome {
+                    outcome: if finished { CommandOutcomeKind::Finished } else { CommandOutcomeKind::Failed },
+                    exit_code: Some(exit_code), signal: None, cwd: cwd.clone(), capture: CommandCapture::Complete,
+                });
+                let error = result.content.clone();
+                producer.sink().publish(AgentProducerEvent::Rows {
+                    rows: vec![AgentProducedRow { message: ChatMessage::CommandResult(result), provider_meta: None }],
+                }).unwrap();
+                producer.sink().publish(AgentProducerEvent::RunEnded {
+                    run_id: TURN.into(),
+                    outcome: if finished {
+                        AgentRunOutcome::Finished { final_response: None }
+                    } else {
+                        AgentRunOutcome::Failed { error: Some(AgentRunFailureDetail {
+                            code: "PROVIDER_FAILURE".into(), message: Some(error),
+                        }) }
+                    },
+                    working_directory: Some(cwd),
+                }).unwrap();
+                fixture.ledger.drain_commit_notifications().await;
+                fixture.wiring.wait_for_idle().await.unwrap();
+                assert!(fixture.coordinator.read_chat_execution_control(CHAT).await.unwrap().pause.is_some(), "{fault:?}");
+                let rows = fixture.store.current_rows(CHAT).unwrap();
+                let expected = if finished { RunOutcome::Finished } else { RunOutcome::Failed };
+                assert!(rows.iter().any(|row| matches!(row.data,
+                    LedgerRowData::RunEnded { origin: RunOrigin::Provider, outcome, .. } if outcome == expected
+                )));
+                let notices = rows.iter().filter(|row| matches!(row.data, LedgerRowData::Notice { .. })).count();
+                assert_eq!(notices, 1, "{fault:?}");
+                let Some(LedgerRowData::Notice { message, .. }) = rows.last().map(|row| &row.data) else {
+                    panic!("missing persisted warning for {fault:?}");
+                };
+                let detail = match fault {
+                    DirectoryFault::Unavailable => "outside-base",
+                    DirectoryFault::WriteRejected => "Synthetic write failure",
+                    DirectoryFault::WriteUnknown => "save could not be confirmed",
+                };
+                assert!(message.contains(detail), "{message}");
+                {
+                    let events = fixture.events.borrow();
+                    let notice = events.iter().position(|event| matches!(event,
+                        ServerWsMessage::ChatMessages(rows) if rows.messages.iter().any(|row|
+                            matches!(&row.message, ChatMessage::Notice(notice) if &notice.content == message))
+                    )).expect("published warning");
+                    let idle = events.iter().rposition(|event| matches!(event,
+                        ServerWsMessage::ChatProcessingUpdated(update) if update.phase.is_none()
+                    )).expect("published idle phase");
+                    let terminal = events.iter().position(|event| matches!(event,
+                        ServerWsMessage::AgentRunFailed(failed) if failed.error.contains(message)
+                    )).expect("published terminal includes warning");
+                    assert!(notice < terminal && notice < idle, "{events:?}");
+                    assert!(events.iter().all(|event| !matches!(event, ServerWsMessage::AgentRunFinished(_))));
+                }
+                fixture.ledger.close().unwrap();
+                let reopened = TranscriptLedgerStore::new(
+                    &workspace.path().join("ledgers").to_string_lossy(), Default::default(),
+                ).unwrap();
+                assert_eq!(reopened.current_rows(CHAT).unwrap(), rows);
+            }
+        }
+    }).await;
+}
 
 #[async_trait(?Send)]
 impl WorkingDirectorySettlementPort for FailedDirectorySave {

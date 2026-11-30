@@ -36,7 +36,7 @@ References in the table:
 | forgets activity for failed starts that never registered a chat | Wiring contract: `forgets_activity_for_failed_starts_that_never_registered_a_chat`. |
 | retains pre-adoption run authority when an existing chat settles | Wiring contract: `retains_pre_adoption_run_authority_when_an_existing_chat_settles`. |
 | keeps Stop behind transcript fanout with multiple synchronous observers | Wiring contract: `keeps_stop_behind_transcript_fanout_with_multiple_synchronous_observers` drives the coordinator and both registry listeners against held fanout. |
-| retains %s cwd failure after ${outcome} and publishes its notice before terminal UI | Ordering: `publishes_working_directory_notice_and_idle_phase_before_reporting_failure` holds the committed notice before fanout. Missing: the full provider outcome and persistence failure matrix. |
+| retains %s cwd failure after ${outcome} and publishes its notice before terminal UI | Original titles: `retains_each_cwd_failure_after_finished_and_failed_and_publishes_its_notice_before_terminal_ui`, all six variants through the real directory settler and durable reopen. |
 | startup does not drain empty queues or read transcripts for Telegram: enabled=%p | Availability covers no startup queue wake. Missing: transcript read assertion with and without Telegram. |
 | notifies once after a direct turn and its queued follow-up using committed live context | Missing: attention unit traces are not an end-to-end direct/queued fanout assertion. |
 | notifies after a %s dispatch fails before a ledger run begins | Missing. |
@@ -61,7 +61,7 @@ References in the table:
 | does not deduplicate failures without a turn or request identity | Wiring contract: `does_not_deduplicate_failures_without_a_turn_or_request_identity`. |
 | shows a %s startup failure without requiring validated metadata or a ledger terminal | Wiring contract: `shows_a_startup_failure_without_validated_metadata_or_a_ledger_terminal`, agent and queue variants. |
 | publishes a %s pre-run failure through list, snapshot and WebSocket while startup repair is held | Missing: metadata `slow_outcome_repair_neither_delays_other_previews_nor_overwrites_a_live_failure` exercises the index, not all projections. |
-| fences a late %s failure against %s after command settlement waits | Missing: metadata `terminal_authority_survives_clear_and_fences_late_failure_and_ledger_repair` is not a wire-level command-settlement barrier. |
+| fences a late %s failure against %s after command settlement waits | Original titles: `fences_a_late_agent_or_queue_failure_after_command_settlement_waits`. The Rust in-memory settlement does not yield, so the publication queue holds the captured failure before settlement and projection, testing both failure sources and all four invalidations. |
 | clears the previous failure when input is accepted while processing stays idle | Wiring contract: `clears_the_previous_failure_when_input_is_accepted_while_processing_stays_idle`. |
 | records a %s failure for a run that executed while later input was queued | Wiring contract: `records_a_failure_for_a_run_that_executed_while_later_input_was_queued`, agent and queue. |
 | rejects a %s failure for a run superseded by a later start | Wiring contract: `rejects_a_failure_for_a_run_superseded_by_a_later_start`, agent and queue. |
@@ -69,7 +69,7 @@ References in the table:
 | preserves a successful ledger terminal when working-directory settlement fails | Original titles: `preserves_a_successful_ledger_terminal_when_working_directory_settlement_fails`. |
 | offers queued steers to a run once it can take steering input | Missing: execution delivery has steerable-target tests, but not the run-steerable event bridge. |
 | invalidates the browser list once after paced startup metadata repair completes | Transcript socket publication: `invalidates_the_browser_list_once_after_paced_startup_metadata_repair_completes` holds the startup repair until the socket is attached and checks the list preview before and after the broadcast. |
-| updates preview without scheduling a duplicate search rebuild for transcript commits | Missing. |
+| updates preview without scheduling a duplicate search rebuild for transcript commits | Original titles: `updates_preview_without_scheduling_a_duplicate_search_rebuild_for_transcript_commits`. |
 | suppresses resend candidates in commit broadcasts while processing | Wiring contract: `suppresses_resend_candidates_in_commit_broadcasts_while_processing`; `queued_user_row_uses_its_resend_frontier_before_provider_activation` pins the preceding idle dequeue. |
 | rebuilds preview metadata from the complete replacement view | Missing: metadata's complete replacement fold is tested, not the wiring argument and browser publication. |
 | broadcasts a view replacement before rows from the replacement producer | Ordering: `broadcasts_a_view_replacement_before_rows_from_the_replacement_producer`. |
@@ -81,7 +81,7 @@ References in the table:
 | publishes handoff invalidation without rotating the transcript view | Wiring contract: `publishes_handoff_invalidation_without_rotating_the_transcript_view`. |
 | orders parent invalidation after pending transcript publication and skips deleted chats | Missing: `garcon-controller/tests/chat_metadata.rs` asserts persisted parent invalidation, not its order against transcript fanout. |
 | orders settings invalidation after pending transcript publication and skips deleted chats | Wiring contract: `orders_settings_invalidation_after_pending_transcript_publication_and_skips_deleted_chats`. |
-| deletes derived state and skips queued lifecycle broadcasts after removal | Lifecycle: `retires_deleted_turn_receipts_through_the_chat_publication_queue`; share shutdown: `shutdown_revokes_the_share_of_a_chat_deleted_during_the_drain`. Missing: queued processing/Stop suppression and search cleanup in that interleaving. |
+| deletes derived state and skips queued lifecycle broadcasts after removal | Original titles: `skips_queued_processing_and_stop_broadcasts_after_removal`; share shutdown: `shutdown_revokes_the_share_of_a_chat_deleted_during_the_drain`. Missing: search cleanup in that interleaving. |
 | notifies review snapshots when an idle completed review chat is removed | Missing. |
 | broadcasts operational notices without entering transcript sequence space | Wiring contract: `broadcasts_operational_notices_without_entering_transcript_sequence_space`. |
 | publishes unavailable-project queue warnings as operational notices | Missing. |
