@@ -1,5 +1,6 @@
 use super::*;
 
+use garcon_agent_codex::runtime_types::CodexProviderConfig;
 use garcon_agent_codex::{
     app_server::request_builders::ThreadForkSource, codex_forking::CodexForking,
     history_source::CodexHistoryService, service_tier::CodexSpeed, transcript::CodexNativeEvidence,
@@ -139,4 +140,46 @@ async fn paginated_point_forks_through_the_named_turn_or_refuses_an_unsettled_po
             runtime.shutdown().await;
         }
     }).await;
+}
+
+#[tokio::test]
+async fn fork_registers_its_client_before_yielding() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Rc::new(Fixture::new(FIXTURE));
+            let created = Rc::new(Cell::new(0));
+            let create_client = {
+                let fixture = fixture.clone();
+                let created = created.clone();
+                Rc::new(move |_, _: Option<&CodexProviderConfig>| {
+                    created.set(created.get() + 1);
+                    Ok(CodexAppServerClient::new(fixture.options("fork")))
+                })
+            };
+            let runtime = CodexAppServerRuntime::new(CodexAppServerRuntimeOptions::new(
+                create_client,
+                Rc::new(|| "synthetic-occurrence".into()),
+            ));
+            let mut fork = std::pin::pin!(runtime.fork_session(
+                ThreadForkSource {
+                    agent_session_id: "source-thread".into(),
+                    native_path: None,
+                    model: None,
+                    speed: None,
+                    project_path: "/synthetic".into(),
+                    codex_config: None,
+                    last_turn_id: None,
+                    model_provider: None,
+                },
+                None
+            ));
+            assert!(futures::poll!(&mut fork).is_pending());
+            assert_eq!(
+                created.get(),
+                1,
+                "fork must register its client before its first suspension"
+            );
+            runtime.shutdown().await;
+        })
+        .await;
 }

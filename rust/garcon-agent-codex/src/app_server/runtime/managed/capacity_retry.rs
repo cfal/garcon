@@ -34,8 +34,9 @@ impl CodexAppServerRuntime {
 
         let runtime = self.clone();
         let failure = failure.to_owned();
+        let deadline = tokio::time::Instant::now() + delay;
         tokio::task::spawn_local(async move {
-            tokio::time::sleep(delay).await;
+            tokio::time::sleep_until(deadline).await;
             let result = runtime
                 .retry_capacity(&source, &operation, generation)
                 .await;

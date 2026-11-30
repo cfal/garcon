@@ -13,7 +13,7 @@ use garcon_chats::{
     chat_processing_activity::ChatProcessingActivity,
     chat_transient_feed::{ChatTransientFeedStore, PermissionActionability, PermissionControl},
     metadata_store::MetadataIndex,
-    store::ChatRegistry,
+    store::{ChatRegistry, ChatRemovalReason},
 };
 use garcon_contract::{
     chat_activity::ChatRunOutcome,
@@ -213,6 +213,30 @@ impl ServerEventWiring {
             if let Some(fanout) = captured.await {
                 fanout.await;
             }
+        }
+        .boxed_local()
+    }
+
+    pub fn remove_failed_start(&self, chat: ChatId) -> LocalBoxFuture<'static, ExecutorResult<()>> {
+        // Remove the chat after the committed rows, before waking later tasks
+        // on the same queue. The original's terminal activity sees it gone.
+        let queue = self.queue.clone();
+        let registry = self.deps.registry.clone();
+        let removed = self.deps.ledger.capture_after_commit_dispatch(&chat, {
+            let id = chat.clone();
+            move || {
+                let remove_id = id.clone();
+                Some(queue.after_fanout(&id, move || {
+                    registry.remove_chat(&remove_id, ChatRemovalReason::StartCompensation)?;
+                    Ok(())
+                }))
+            }
+        });
+        async move {
+            let result = removed
+                .await
+                .ok_or("Start compensation was not dispatched")?;
+            result.await
         }
         .boxed_local()
     }

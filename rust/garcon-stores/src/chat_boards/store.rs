@@ -9,6 +9,7 @@ use std::{
 
 use garcon_base::{
     chat_board_error::ChatBoardDomainError,
+    event_loop::spawn_started,
     json_file_store::{JsonFileStore, WriteFileError},
     stored_json::parse_stored_json,
 };
@@ -258,47 +259,46 @@ impl ChatBoardStore {
         change: impl FnOnce(&mut ChatBoardCatalog) -> Result<T> + 'static,
     ) -> Result<ChatBoardMutationCommit<T>> {
         let store = self.clone();
-        self.tasks
-            .spawn_local(async move {
-                let _guard = store.lock.lock().await;
-                store.assert_readable(expected_revision)?;
-                let mut catalog = store.snapshot();
-                if catalog.revision == MAX_REVISION {
-                    return Err(ChatBoardDomainError::new(
-                        CODE.revision_exhausted,
-                        "Chat board revision limit reached",
-                        503,
-                        false,
-                    )
-                    .into());
+        spawn_started(self.tasks.track_future(async move {
+            let _guard = store.lock.lock().await;
+            store.assert_readable(expected_revision)?;
+            let mut catalog = store.snapshot();
+            if catalog.revision == MAX_REVISION {
+                return Err(ChatBoardDomainError::new(
+                    CODE.revision_exhausted,
+                    "Chat board revision limit reached",
+                    503,
+                    false,
+                )
+                .into());
+            }
+            let result = change(&mut catalog)?;
+            if normalize_chat_board_catalog(&serde_json::to_value(&catalog)?).is_none() {
+                return Err(validation_error("Chat board is invalid").into());
+            }
+            catalog.revision += 1;
+            let mut payload = serde_json::to_vec_pretty(&ChatBoardsFile {
+                version: VERSION,
+                catalog: &catalog,
+            })?;
+            payload.push(b'\n');
+            if payload.len() > CHAT_BOARDS_FILE_MAX_BYTES {
+                return Err(validation_error(
+                    "The chat board catalog would exceed the maximum file size",
+                )
+                .into());
+            }
+            if let Err(error) = store.writer.write(&store.path, &payload).await {
+                if error.is::<ChatBoardCatalogCommittedUnknownError>() {
+                    *store.catalog.borrow_mut() = catalog;
+                    store.unknown_durability.set(true);
                 }
-                let result = change(&mut catalog)?;
-                if normalize_chat_board_catalog(&serde_json::to_value(&catalog)?).is_none() {
-                    return Err(validation_error("Chat board is invalid").into());
-                }
-                catalog.revision += 1;
-                let mut payload = serde_json::to_vec_pretty(&ChatBoardsFile {
-                    version: VERSION,
-                    catalog: &catalog,
-                })?;
-                payload.push(b'\n');
-                if payload.len() > CHAT_BOARDS_FILE_MAX_BYTES {
-                    return Err(validation_error(
-                        "The chat board catalog would exceed the maximum file size",
-                    )
-                    .into());
-                }
-                if let Err(error) = store.writer.write(&store.path, &payload).await {
-                    if error.is::<ChatBoardCatalogCommittedUnknownError>() {
-                        *store.catalog.borrow_mut() = catalog;
-                        store.unknown_durability.set(true);
-                    }
-                    return Err(error);
-                }
-                *store.catalog.borrow_mut() = catalog.clone();
-                Ok(ChatBoardMutationCommit { result, catalog })
-            })
-            .await?
+                return Err(error);
+            }
+            *store.catalog.borrow_mut() = catalog.clone();
+            Ok(ChatBoardMutationCommit { result, catalog })
+        }))
+        .await?
     }
 
     fn assert_readable(&self, expected_revision: u64) -> Result<()> {

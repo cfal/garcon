@@ -5,8 +5,6 @@ use std::future::Future;
 use futures::{StreamExt, stream::FuturesUnordered};
 use garcon_js::is_integer;
 
-use crate::event_loop::microtask_hop;
-
 #[derive(Debug, thiserror::Error)]
 pub enum ConcurrencyError<E> {
     #[error("Concurrency limit must be a positive integer")]
@@ -39,7 +37,6 @@ where
     if !is_integer(limit) || limit < 1.0 {
         return Err(ConcurrencyError::InvalidLimit);
     }
-    microtask_hop().await;
     let concurrent = (limit as usize).min(items.len());
     let mut next = items.iter().enumerate();
     let mut pending = FuturesUnordered::new();
@@ -81,19 +78,6 @@ mod tests {
     use std::cell::{Cell, RefCell};
     use std::rc::Rc;
     use tokio::{sync::Notify, task::LocalSet, time};
-
-    #[tokio::test]
-    async fn defers_first_worker_until_the_caller_continues() {
-        let caller_continued = Cell::new(false);
-        let work = map_with_concurrency_result(&[1], 1.0, |&value, _| {
-            assert!(caller_continued.get(), "worker started in the first poll");
-            std::future::ready(Ok::<_, ()>(value))
-        });
-        let mut work = std::pin::pin!(work);
-        assert!(futures::poll!(&mut work).is_pending());
-        caller_continued.set(true);
-        assert_eq!(work.await.unwrap(), [1]);
-    }
 
     #[tokio::test]
     async fn observes_a_rejection_alongside_a_simultaneous_success_in_both_variants() {

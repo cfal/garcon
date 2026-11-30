@@ -5,6 +5,7 @@ use std::{future::Future, rc::Rc};
 use async_trait::async_trait;
 use garcon_base::{
     errors::{ErrorInput, error_message},
+    event_loop::{microtask_hop, spawn_started},
     http_error::{JsonErrorResponseError, json_error, json_error_from_unknown},
     json_file_store::{CorruptStateFileError, ReadJsonStateError},
     tracked_tasks::TrackedTasks,
@@ -136,10 +137,10 @@ async fn dispatch(services: TelegramRouteServices, action: Action, raw: Value) -
         Action::DeleteToken | Action::Link | Action::DeleteRecipient
     ) {
         // Nothing to read from Telegram: the whole handler is an admitted write.
-        writes.spawn_local(run).await?
+        spawn_started(writes.track_future(run)).await?
     } else {
         requests
-            .spawn_local(run)
+            .spawn_started(run)
             .await?
             .unwrap_or_else(|| Ok(shutting_down()))
     }
@@ -304,7 +305,9 @@ async fn put_token(
         )?
         .map(Some));
     }
-    let identity = match services.delivery.bot_identity(Some(bot_token)).await {
+    let reply = services.delivery.bot_identity(Some(bot_token)).await;
+    microtask_hop().await;
+    let identity = match reply {
         Ok(identity) => identity,
         Err(error) => return token_test_failed(error.as_ref()),
     };
@@ -361,7 +364,9 @@ async fn resolve(services: &TelegramRouteServices) -> ExecutorResult<RouteRespon
             pending.offset,
             Number(TELEGRAM_LINK_POLL_SECONDS),
         )
-        .await?;
+        .await;
+    microtask_hop().await;
+    let result = result?;
     persist(services, |services| async move {
         link_result(&services, &pending, result).await
     })
@@ -424,11 +429,7 @@ where
     F: FnOnce(TelegramRouteServices) -> Fut,
     Fut: Future<Output = RouteResult> + 'static,
 {
-    services
-        .writes
-        .clone()
-        .spawn_local(write(services.clone()))
-        .await?
+    spawn_started(services.writes.track_future(write(services.clone()))).await?
 }
 
 fn as_json_body(value: &Value) -> Map<String, Value> {
