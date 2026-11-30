@@ -34,7 +34,10 @@ use garcon_interface::{
     host::{AgentEnvironmentReader, AgentLogger},
     resources::ExecutorResult,
 };
-use garcon_js::{clock::ManualClock, json::Opaque};
+use garcon_js::{
+    clock::{Clock, ManualClock},
+    json::Opaque,
+};
 use indexmap::IndexMap;
 use serde_json::{Value, json};
 use tempfile::{TempDir, tempdir};
@@ -240,6 +243,58 @@ async fn status_and_start_update_capture_the_target_before_yielding() {
                     "target resolution stopped by fixture"
                 );
             }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn run_snapshot_publication_yields_after_inspection() {
+    struct InspectionClock {
+        reads: Cell<u32>,
+        observer_ran: Rc<Cell<bool>>,
+        observed_at_publication: Cell<Option<bool>>,
+        now: i64,
+    }
+
+    impl Clock for InspectionClock {
+        fn now_ms(&self) -> i64 {
+            let read = self.reads.get();
+            self.reads.set(read + 1);
+            match read {
+                // The inspection stamps checked_at before returning its snapshot.
+                0 => {
+                    let observer_ran = self.observer_ran.clone();
+                    tokio::task::spawn_local(async move { observer_ran.set(true) });
+                }
+                // Publication stamps the started_at time.
+                1 => self
+                    .observed_at_publication
+                    .set(Some(self.observer_ran.get())),
+                _ => {}
+            }
+            self.now
+        }
+    }
+
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new();
+            fixture.npm(BEFORE, "exit 91");
+            let clock = Rc::new(InspectionClock {
+                reads: Cell::new(0),
+                observer_ran: Rc::new(Cell::new(false)),
+                observed_at_publication: Cell::new(None),
+                now: garcon_js::date_parse::date_parse(TIMESTAMP).unwrap(),
+            });
+            let mut options = fixture.options_for(pathstr(&fixture.launcher), false);
+            options.clock = Some(clock.clone());
+            let status = CliUpdateService::new(options).start_update().await.unwrap();
+            assert_eq!(status.run.state, State::Succeeded);
+            assert_eq!(
+                clock.observed_at_publication.get(),
+                Some(true),
+                "the run snapshot must publish after the work queued by inspection"
+            );
         })
         .await;
 }
