@@ -79,7 +79,7 @@ async function withPingProbe<T>(fixture: IntegrationFixture, workload: () => Pro
   const probing = (async () => {
     while (!stopped) {
       const sentAt = performance.now();
-      await fixture.client.ping();
+      await fixture.client.ping({ trace: 'omit' });
       maxRoundTripMs = Math.max(maxRoundTripMs, performance.now() - sentAt);
       samples += 1;
       await Bun.sleep(PING_INTERVAL_MS);
