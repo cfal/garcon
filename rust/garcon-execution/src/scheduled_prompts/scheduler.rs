@@ -13,6 +13,7 @@ use garcon_base::{
     keyed_lock::KeyedLock,
     listener_set::ListenerSet,
     log::{Logger, create_logger},
+    panic_containment::{contain_future, test_fault},
     subscription::Subscription,
 };
 use garcon_contract::{
@@ -127,7 +128,17 @@ impl CronRuntime for TokioCronRuntime {
                     continue;
                 }
                 // A stopped timer lets the callback it is running finish; the scheduler drains it.
-                callback().await;
+                // Contain the callback in place instead of selecting cancellation against it.
+                if let Err(report) = contain_future("execution.scheduled_prompts.cron", async {
+                    callback().await
+                })
+                .await
+                {
+                    report.log(
+                        &create_logger("scheduled-prompts"),
+                        "scheduled callback failed",
+                    );
+                }
                 if schedule != CronSchedule::Hourly {
                     break;
                 }
@@ -1053,22 +1064,35 @@ impl ScheduledPromptScheduler {
     }
 
     async fn reconcile_hourly(self: &Rc<Self>) {
-        let result = self
-            .with_schedule_lock(|| self.reconcile_missed(self.deps.clock.now_ms(), false))
-            .await;
-        if let Err(error) = result {
-            create_logger("scheduled-prompts")
-                .error(&format!("hourly reconciliation failed: {error}"));
-            let _ = self.append_log(
-                ScheduledPromptRunRecord {
-                    source: None,
-                    outcome: ScheduledPromptRunOutcome::Failed,
-                    chat_id: None,
-                    message: format!("Prompt reconciliation failed: {error}."),
-                },
-                true,
-            );
-        }
+        let logger = create_logger("scheduled-prompts");
+        let result = contain_future(
+            "execution.scheduled_prompts.reconcile",
+            self.with_schedule_lock(|| async {
+                test_fault::maybe_panic("execution.scheduled_prompts.reconcile");
+                self.reconcile_missed(self.deps.clock.now_ms(), false).await
+            }),
+        )
+        .await;
+        let error = match result {
+            Ok(Ok(())) => return,
+            Ok(Err(error)) => {
+                logger.error(&format!("hourly reconciliation failed: {error}"));
+                error.to_string()
+            }
+            Err(report) => {
+                report.log(&logger, "hourly reconciliation failed");
+                "Internal server error".into()
+            }
+        };
+        let _ = self.append_log(
+            ScheduledPromptRunRecord {
+                source: None,
+                outcome: ScheduledPromptRunOutcome::Failed,
+                chat_id: None,
+                message: format!("Prompt reconciliation failed: {error}."),
+            },
+            true,
+        );
     }
 
     async fn reconcile_missed(

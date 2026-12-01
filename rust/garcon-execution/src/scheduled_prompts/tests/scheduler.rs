@@ -815,6 +815,85 @@ async fn real_cron_fires_at_utc_instant_and_hour_and_can_be_stopped() {
         .await;
 }
 
+#[tokio::test(start_paused = true)]
+async fn a_panicking_hourly_callback_waits_for_the_next_hour() {
+    LocalSet::new()
+        .run_until(async {
+            let clock = Rc::new(ManualClock::new(
+                date_parse("2030-01-01T08:59:00.000Z").unwrap(),
+            ));
+            let cron = TokioCronRuntime(clock.clone());
+            let calls = Rc::new(Cell::new(0));
+            let (release, held) = tokio::sync::oneshot::channel::<()>();
+            let held = Rc::new(RefCell::new(Some(held)));
+            let callback: CronCallback = {
+                let calls = calls.clone();
+                Rc::new(move || {
+                    calls.set(calls.get() + 1);
+                    let held = held.borrow_mut().take();
+                    Box::pin(async move {
+                        if let Some(held) = held {
+                            held.await.unwrap();
+                            panic!("synthetic hourly panic");
+                        }
+                    })
+                })
+            };
+            let hourly = cron.schedule(CronSchedule::Hourly, callback).unwrap();
+            tokio::task::yield_now().await;
+            clock.advance(60_000);
+            tokio::time::advance(Duration::from_secs(60)).await;
+            tokio::task::yield_now().await;
+            assert_eq!(calls.get(), 1);
+            release.send(()).unwrap();
+            tokio::task::yield_now().await;
+            clock.advance(1000);
+            tokio::time::advance(Duration::from_secs(1)).await;
+            tokio::task::yield_now().await;
+            assert_eq!(calls.get(), 1, "a panicked tick is not retried immediately");
+            clock.advance(3_599_000);
+            tokio::time::advance(Duration::from_secs(3599)).await;
+            tokio::task::yield_now().await;
+            assert_eq!(calls.get(), 2, "the next hour still fires");
+            hourly.stop();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_panicking_hourly_reconciliation_logs_one_failed_run() {
+    use garcon_base::panic_containment::test_fault;
+
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::new().await;
+            let hourly = f
+                .cron
+                .jobs
+                .borrow()
+                .iter()
+                .find(|job| job.schedule == CronSchedule::Hourly)
+                .unwrap()
+                .callback
+                .clone();
+            {
+                let _fault = test_fault::arm_once("execution.scheduled_prompts.reconcile");
+                hourly().await;
+            }
+            let state = f.scheduler.snapshot_after_reconciliation().await.unwrap();
+            assert_eq!(state.run_log.len(), 1);
+            assert_eq!(state.run_log[0].outcome, ScheduledPromptRunOutcome::Failed);
+            assert_eq!(
+                state.run_log[0].message,
+                "Prompt reconciliation failed: Internal server error."
+            );
+            hourly().await;
+            let state = f.scheduler.snapshot_after_reconciliation().await.unwrap();
+            assert_eq!(state.run_log.len(), 1, "the schedule lock was released");
+        })
+        .await;
+}
+
 #[tokio::test]
 async fn drain_awaits_a_callback_left_running_by_a_stopped_timer() {
     LocalSet::new()

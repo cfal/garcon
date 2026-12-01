@@ -9,7 +9,8 @@ use std::{
     cell::{Cell, RefCell},
     collections::HashSet,
     error::Error,
-    future::ready,
+    future::{Future, ready},
+    pin::Pin,
     rc::{Rc, Weak},
     task::{Context, Poll, Waker},
 };
@@ -22,6 +23,7 @@ use garcon_base::{
     keyed_lock::KeyedLock,
     listener_set::ListenerSet,
     log::{Logger, ScopedLogger, create_logger},
+    panic_containment::{PanicReport, contain_future, contain_sync, defer, test_fault},
     subscription::Subscription,
     unhandled_rejection_policy::UnhandledRejectionPolicy,
 };
@@ -221,6 +223,47 @@ impl<T: Clone> TrackedTask<T> {
             .expect("tracked task completed");
         drop(waiting);
         result.map_err(shared_error)
+    }
+}
+
+struct TrackedTaskGuard<T: Clone, F: FnOnce(&Rc<TrackedTask<T>>)> {
+    tracked: Rc<TrackedTask<T>>,
+    remove: Option<F>,
+    settled: bool,
+}
+
+impl<T: Clone, F: FnOnce(&Rc<TrackedTask<T>>)> TrackedTaskGuard<T, F> {
+    fn new(tracked: Rc<TrackedTask<T>>, remove: F) -> Self {
+        Self {
+            tracked,
+            remove: Some(remove),
+            settled: false,
+        }
+    }
+
+    fn remove(&mut self) {
+        if let Some(remove) = self.remove.take() {
+            remove(&self.tracked);
+        }
+    }
+
+    fn finish(mut self, result: ExecutionOperationResult<T>) {
+        self.tracked
+            .done
+            .send_replace(Some(result.map_err(Rc::new)));
+        self.settled = true;
+    }
+}
+
+impl<T: Clone, F: FnOnce(&Rc<TrackedTask<T>>)> Drop for TrackedTaskGuard<T, F> {
+    fn drop(&mut self) {
+        if !self.settled {
+            // Waiters keep a sender alive even after the map entry is gone.
+            self.tracked
+                .done
+                .send_replace(Some(Err(Rc::new(contained_panic_error().into()))));
+        }
+        self.remove();
     }
 }
 
@@ -662,45 +705,83 @@ impl ChatExecutionCoordinator {
     // Dropping an HTTP waiter must not cancel an admission, dispatch, or Stop.
     async fn owned_operation<T: 'static>(
         &self,
-        mut operation: LocalExecutionFuture<'static, T>,
+        operation: LocalExecutionFuture<'static, T>,
     ) -> ExecutionOperationResult<T> {
+        let mut operation = Box::pin(contain_future("execution.owned_operation", operation));
         // Promise work starts before it is handed off. Register FIFO lock
         // waiters and run synchronous admission before the next task runs.
-        if let Poll::Ready(result) = poll_once(&mut operation) {
-            return result;
+        if let Poll::Ready(result) = poll_once(operation.as_mut()) {
+            return self.execution_result(result);
         }
+        let owner = self.owned();
         let errors = self.options.unhandled_rejections.clone();
         let (done, result) = oneshot::channel();
         tokio::task::spawn_local(async move {
-            if let Err(Err(error)) = done.send(operation.await) {
+            let result = operation.await;
+            let panicked = result.is_err();
+            if let Err(Err(error)) = done.send(owner.execution_result(result))
+                && !panicked
+            {
                 errors.report(execution_error_input(error.as_ref()));
             }
         });
         result.await?
     }
 
-    fn track_dispatch(&self, mut task: LocalExecutionFuture<'static>) {
+    fn execution_result<T>(
+        &self,
+        result: Result<ExecutionOperationResult<T>, PanicReport>,
+    ) -> ExecutionOperationResult<T> {
+        contained_result(&self.logger, "chat execution failed", result)
+    }
+
+    fn report_tracked_error<T: Clone>(
+        &self,
+        tracked: &TrackedTask<T>,
+        result: &ExecutionOperationResult<T>,
+    ) {
+        if let Err(error) = result
+            && tracked.waiters.get() == 0
+        {
+            self.options
+                .unhandled_rejections
+                .report(execution_error_input(error.as_ref()));
+        }
+    }
+
+    fn track_dispatch(&self, task: LocalExecutionFuture<'static>) {
         let owner = self.owned();
         let id = self.next_task.get();
         self.next_task.set(id.wrapping_add(1));
         let tracked = Rc::new(TrackedTask::new());
         self.dispatch_tasks.borrow_mut().insert(id, tracked.clone());
-        let first = poll_once(&mut task);
+        let guard = TrackedTaskGuard::new(tracked.clone(), {
+            let owner = owner.clone();
+            move |tracked| {
+                let mut tasks = owner.dispatch_tasks.borrow_mut();
+                if tasks
+                    .get(&id)
+                    .is_some_and(|current| Rc::ptr_eq(current, tracked))
+                {
+                    tasks.shift_remove(&id);
+                }
+            }
+        });
+        let mut task = Box::pin(contain_future("execution.dispatch", task));
+        let first = poll_once(task.as_mut());
         tokio::task::spawn_local(async move {
             let result = match first {
                 Poll::Ready(result) => result,
                 Poll::Pending => task.await,
             };
-            if let Err(error) = &result
-                && tracked.waiters.get() == 0
-            {
-                owner
-                    .options
-                    .unhandled_rejections
-                    .report(execution_error_input(error.as_ref()));
-            }
-            tracked.done.send_replace(Some(result.map_err(Rc::new)));
-            owner.dispatch_tasks.borrow_mut().shift_remove(&id);
+            let result = result.and_then(|result| {
+                contain_sync("execution.dispatch.report", || {
+                    owner.report_tracked_error(&tracked, &result);
+                    result
+                })
+            });
+            test_fault::maybe_panic("execution.dispatch.settle");
+            guard.finish(owner.execution_result(result));
         });
     }
 
@@ -770,8 +851,13 @@ impl ChatExecutionCoordinator {
         chat_id: &str,
         turn: &TurnIdentity,
     ) -> Option<TranscriptSnapshotReservation> {
+        let mut reservation = self
+            .ownership
+            .replace_turn_with_transcript_snapshot(chat_id, turn)?;
+        let untracked = reservation.clone();
         self.ownership
-            .replace_turn_with_transcript_snapshot(chat_id, turn)
+            .track_repair_snapshot(&mut reservation, || self.snapshot_release_guard(untracked));
+        Some(reservation)
     }
 
     pub fn get_queued_turn_finalization(
@@ -1029,13 +1115,26 @@ impl ChatExecutionCoordinator {
     ) -> ExecutionOperationResult<DirectTurnReservation> {
         self.assert_unowned(chat_id)?;
         let reservation = self.ownership.reserve_direct(chat_id, turn)?;
-        if let Some(id) = turn.turn_id.as_deref().filter(|id| !id.is_empty()) {
-            self.emit(CoordinatorEvent::TurnStarted(chat_id, id))?;
+        // The caller never receives a reservation whose notification panicked.
+        let mut abandon = defer({
+            let reservation = reservation.clone();
+            move || self.abandon_direct(&reservation)
+        });
+        let notified = contain_sync("execution.direct.reserve", || {
+            test_fault::maybe_panic("execution.direct.reserve");
+            if let Some(id) = turn.turn_id.as_deref().filter(|id| !id.is_empty()) {
+                self.emit(CoordinatorEvent::TurnStarted(chat_id, id))?;
+            }
+            self.emit(CoordinatorEvent::ProcessingInvalidated(
+                chat_id,
+                ProcessingInvalidation::DirectTurnReserved,
+            ))
+        });
+        test_fault::maybe_panic("execution.direct.reserve.settle");
+        if notified.is_ok() {
+            abandon.disarm();
         }
-        self.emit(CoordinatorEvent::ProcessingInvalidated(
-            chat_id,
-            ProcessingInvalidation::DirectTurnReserved,
-        ))?;
+        self.execution_result(notified)?;
         Ok(reservation)
     }
 
@@ -1195,13 +1294,28 @@ impl ChatExecutionCoordinator {
         self.ownership.consume_drain_request(chat_id);
         let owner = self.owned();
         let chat_id = chat_id.to_owned();
+        let completed = Rc::new(Cell::new(false));
+        // Armed before the task exists: a task dropped before its first poll still ends the drain.
+        let exit = defer({
+            let owner = owner.clone();
+            let chat_id = chat_id.clone();
+            let completed = completed.clone();
+            move || {
+                if !completed.get() {
+                    owner.retire_abandoned_attempt(&chat_id);
+                }
+                owner.ownership.end_drain(&chat_id);
+                owner.ownership.exit_manual_stop(&chat_id, false);
+                owner.ownership.notify_owners_changed();
+            }
+        });
         Ok(Some(Box::pin(async move {
-            let result = owner.queue_drainer.run(&chat_id).await;
-            owner.ownership.end_drain(&chat_id);
-            owner.ownership.exit_manual_stop(&chat_id, false);
-            owner.ownership.notify_owners_changed();
+            let result = contain_future("execution.drain", owner.queue_drainer.run(&chat_id)).await;
+            test_fault::maybe_panic("execution.drain.settle");
+            completed.set(result.is_ok());
+            exit.run_now();
             owner.invalidate_processing(&chat_id)?;
-            result?;
+            owner.execution_result(result)?;
             if !owner.shutting_down.get() && owner.ownership.has_drain_request(&chat_id) {
                 owner.check_chat_idle(&chat_id).await?;
             }
@@ -1227,12 +1341,30 @@ impl ChatExecutionCoordinator {
         reservation: &DirectTurnReservation,
         outcome: DirectOutcome,
     ) -> ExecutionOperationResult<()> {
+        let mut abandon = defer(|| self.abandon_direct(reservation));
+        let finished = contain_future(
+            "execution.direct.finish",
+            self.finish_direct_unguarded(reservation, outcome),
+        )
+        .await;
+        if finished.is_ok() {
+            abandon.disarm();
+        }
+        self.execution_result(finished)
+    }
+
+    async fn finish_direct_unguarded(
+        &self,
+        reservation: &DirectTurnReservation,
+        outcome: DirectOutcome,
+    ) -> ExecutionOperationResult<()> {
         if !self.ownership.is_direct_current(reservation) {
             return Ok(());
         }
         let chat = &reservation.chat_id;
         let attempt = self.ownership.attempt(chat);
         let pause = async {
+            test_fault::maybe_panic("execution.direct.finish");
             if outcome == DirectOutcome::Failed
                 && !attempt.as_ref().is_some_and(|a| a.has_terminal_commit())
                 && self.options.host.chat_exists(chat)
@@ -1249,16 +1381,7 @@ impl ChatExecutionCoordinator {
         if !self.ownership.is_direct_current(reservation) {
             return pause;
         }
-        self.ownership.release_direct(reservation);
-        if let Some(attempt) = attempt
-            && outcome != DirectOutcome::Completed
-            && !(attempt.has_terminal_commit() && self.options.host.chat_exists(chat))
-            && !self.turn_runner.is_chat_running(chat)
-        {
-            self.retire_attempt(chat, &attempt, None)?;
-        }
-        self.ownership.notify_owners_changed();
-        self.invalidate_processing(chat)?;
+        self.release_direct_owner(reservation, attempt, outcome)?;
         pause?;
         if !self.options.host.chat_exists(chat) || self.shutting_down.get() {
             return Ok(());
@@ -1285,6 +1408,42 @@ impl ChatExecutionCoordinator {
         dispatch: Option<DirectDispatch>,
         before_failure_release: Option<BeforeFailureRelease>,
     ) -> ExecutionOperationResult<()> {
+        let client_message_id = options.client_message_id.clone();
+        let mut abandon = defer(|| {
+            let chat = &reservation.chat_id;
+            let discarded = contain_sync("execution.direct.discard", || {
+                self.input_transcript
+                    .discard(chat, client_message_id.as_deref())
+            });
+            self.settle_detached("queue: direct input cleanup failed", discarded);
+            self.abandon_direct(reservation);
+        });
+        let ran = contain_future(
+            "execution.direct.run",
+            self.run_direct_unguarded(
+                reservation,
+                content,
+                options,
+                dispatch,
+                before_failure_release,
+            ),
+        )
+        .await;
+        test_fault::maybe_panic("execution.direct.run.settle");
+        if ran.is_ok() {
+            abandon.disarm();
+        }
+        self.execution_result(ran)
+    }
+
+    async fn run_direct_unguarded(
+        &self,
+        reservation: &DirectTurnReservation,
+        content: &str,
+        options: RunAgentTurnOptions,
+        dispatch: Option<DirectDispatch>,
+        before_failure_release: Option<BeforeFailureRelease>,
+    ) -> ExecutionOperationResult<()> {
         self.assert_direct_turn_reservation_active(reservation)?;
         let chat = &reservation.chat_id;
         let identity = execution_turn_identity(&options.identity());
@@ -1298,7 +1457,8 @@ impl ChatExecutionCoordinator {
             attempt.replace_reserved_turn(identity)?;
         }
         attempt.mark_launching();
-        let dispatched = async {
+        // A dispatch panic settles like a dispatch failure so the turn publishes its outcome.
+        let dispatched = contain_future("execution.direct.dispatch", async {
             check_admission(reservation)?;
             if let Some(dispatch) = dispatch {
                 dispatch(reservation.execution_admission.clone()).await
@@ -1311,9 +1471,9 @@ impl ChatExecutionCoordinator {
                     .run_agent_turn(chat, content, dispatched_options)
                     .await
             }
-        }
+        })
         .await;
-        let (outcome, result) = match dispatched {
+        let (outcome, result) = match self.execution_result(dispatched) {
             Ok(()) => (DirectOutcome::Completed, Ok(())),
             Err(error) => {
                 let mut failure = error;
@@ -1459,65 +1619,85 @@ impl ChatExecutionCoordinator {
         let owner = self.owned();
         let chat = chat_id.to_owned();
         let running = task.clone();
-        let mut interrupt: LocalExecutionFuture<'static, ChatStopOutcome> = Box::pin({
+        let mut guard = TrackedTaskGuard::new(running.clone(), {
+            let owner = owner.clone();
+            let chat = chat.clone();
+            move |tracked| {
+                let mut tasks = owner.query_state.stop_tasks.borrow_mut();
+                if tasks
+                    .get(&chat)
+                    .is_some_and(|current| Rc::ptr_eq(current, tracked))
+                {
+                    tasks.shift_remove(&chat);
+                }
+            }
+        });
+        let mut interrupt = Box::pin(contain_future("execution.stop.interrupt", {
             let owner = owner.clone();
             let chat = chat.clone();
             async move { interrupt_agent_turn(&owner.ownership, owner.as_ref(), &chat).await }
-        });
-        let first = poll_once(&mut interrupt);
+        }));
+        let first = poll_once(interrupt.as_mut());
         tokio::task::spawn_local(async move {
             let stopped = match first {
                 Poll::Ready(outcome) => outcome,
                 Poll::Pending => interrupt.await,
             };
-            let outcome = match stopped {
-                Ok(outcome) => outcome,
-                Err(error) => {
-                    owner.logger.warn(&format!(
-                        "queue: provider interrupt failed ({chat}): {}",
-                        match execution_error_input(error.as_ref()) {
-                            ErrorInput::Diagnostic(error) => error.diagnostic_metadata().name,
-                            _ => error_metadata(error.as_ref()).name,
-                        }
-                    ));
-                    ChatStopOutcome::Failed
+            let finished = contain_future("execution.stop.finish", async {
+                test_fault::maybe_panic("execution.stop.finish");
+                let outcome = match stopped {
+                    Ok(Ok(outcome)) => outcome,
+                    Ok(Err(error)) => {
+                        owner.logger.warn(&format!(
+                            "queue: provider interrupt failed ({chat}): {}",
+                            match execution_error_input(error.as_ref()) {
+                                ErrorInput::Diagnostic(error) => error.diagnostic_metadata().name,
+                                _ => error_metadata(error.as_ref()).name,
+                            }
+                        ));
+                        ChatStopOutcome::Failed
+                    }
+                    Err(report) => {
+                        report.log_with(
+                            &owner.logger,
+                            "queue: provider interrupt failed",
+                            &[("chatId", serde_json::Value::String(chat.clone()))],
+                        );
+                        ChatStopOutcome::Failed
+                    }
+                };
+                let result = owner.emit(CoordinatorEvent::SessionStopped(
+                    &chat,
+                    outcome,
+                    intent,
+                    interrupted.as_ref(),
+                ));
+                if outcome == ChatStopOutcome::InterruptRequested
+                    && let Some(run) = interrupted
+                        .as_ref()
+                        .and_then(|turn| turn.turn_id.as_deref())
+                {
+                    owner
+                        .options
+                        .host
+                        .wait_for_terminal_enqueue(&chat, run)
+                        .await;
                 }
-            };
-            let result = owner.emit(CoordinatorEvent::SessionStopped(
-                &chat,
-                outcome,
-                intent,
-                interrupted.as_ref(),
-            ));
-            if outcome == ChatStopOutcome::InterruptRequested
-                && let Some(run) = interrupted
-                    .as_ref()
-                    .and_then(|turn| turn.turn_id.as_deref())
-            {
-                owner
-                    .options
-                    .host
-                    .wait_for_terminal_enqueue(&chat, run)
-                    .await;
+                guard.remove();
+                let result = owner
+                    .invalidate_processing(&chat)
+                    .and(result)
+                    .map(|()| outcome);
+                owner.report_tracked_error(&running, &result);
+                result
+            })
+            .await;
+            if finished.is_err() {
+                guard.remove();
+                owner.refresh_processing_after_panic(&chat);
             }
-            owner
-                .query_state
-                .stop_tasks
-                .borrow_mut()
-                .shift_remove(&chat);
-            let result = owner
-                .invalidate_processing(&chat)
-                .and(result)
-                .map(|()| outcome);
-            if let Err(error) = &result
-                && running.waiters.get() == 0
-            {
-                owner
-                    .options
-                    .unhandled_rejections
-                    .report(execution_error_input(error.as_ref()));
-            }
-            running.done.send_replace(Some(result.map_err(Rc::new)));
+            test_fault::maybe_panic("execution.stop.settle");
+            guard.finish(owner.execution_result(finished));
         });
         task
     }
@@ -1526,21 +1706,36 @@ impl ChatExecutionCoordinator {
         let drain_was_active = self.ownership.is_draining(chat_id);
         self.ownership.enter_abort_suppression(chat_id);
         self.ownership.enter_manual_stop(chat_id);
-        let (outcome, drain_still_active) = match self.controls.pause(chat_id).await {
+        let drain_still_active = Cell::new(false);
+        let release = || {
+            self.ownership.clear_abort_suppression(chat_id);
+            self.ownership
+                .exit_manual_stop(chat_id, drain_still_active.get());
+        };
+        let mut abandoned = defer(|| {
+            release();
+            self.rearm_after_panic(chat_id, "stop suppression release");
+        });
+        let paused = contain_future("execution.stop.pause", async {
+            test_fault::maybe_panic("execution.stop.pause");
+            self.controls.pause(chat_id).await
+        })
+        .await;
+        // A panicking pause releases its suppression like a rejected pause.
+        let outcome = match self.execution_result(paused) {
             Ok(_) => {
                 let outcome = self
                     .request_stop(chat_id, ChatStopIntent::Stop)
                     .wait()
                     .await;
-                (
-                    outcome,
-                    drain_was_active && self.ownership.is_draining(chat_id),
-                )
+                drain_still_active.set(drain_was_active && self.ownership.is_draining(chat_id));
+                outcome
             }
-            Err(error) => (Err(error), false),
+            Err(error) => Err(error),
         };
-        self.ownership.clear_abort_suppression(chat_id);
-        self.ownership.exit_manual_stop(chat_id, drain_still_active);
+        test_fault::maybe_panic("execution.stop.release");
+        abandoned.disarm();
+        release();
         if self.ownership.has_drain_request(chat_id) {
             self.request_drain(chat_id, "stop suppression release")?;
         }
@@ -1554,6 +1749,131 @@ impl ChatExecutionCoordinator {
         self.ownership.clear_deletion_suppression(chat_id);
         self.request_drain(chat_id, "deletion rollback")
     }
+
+    fn refresh_processing_after_panic(&self, chat: &str) {
+        let refresh = contain_sync("execution.processing.recover", || {
+            self.invalidate_processing(chat)
+        });
+        self.settle_detached("queue: processing recovery failed", refresh);
+    }
+
+    /// Logs a detached cleanup's outcome without unwinding into the cleanup that follows.
+    fn settle_detached(
+        &self,
+        context: &str,
+        result: Result<ExecutionOperationResult<()>, PanicReport>,
+    ) {
+        match result {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => {
+                let _ = contain_sync("execution.cleanup.log", || {
+                    self.logger.warn(&format!("{context}: {error}"));
+                });
+            }
+            Err(report) => report.log(&self.logger, context),
+        }
+    }
+
+    fn rearm_after_panic(&self, chat: &str, context: &str) {
+        let rearmed = contain_sync("execution.drain.rearm", || {
+            if self.ownership.has_drain_request(chat) {
+                self.request_drain(chat, context)?;
+            }
+            Ok(())
+        });
+        self.settle_detached("queue: drain rearm failed", rearmed);
+    }
+
+    fn release_direct_owner(
+        &self,
+        reservation: &DirectTurnReservation,
+        attempt: Option<Rc<QueueExecutionAttempt>>,
+        outcome: DirectOutcome,
+    ) -> ExecutionOperationResult<()> {
+        let chat = &reservation.chat_id;
+        self.ownership.release_direct(reservation);
+        if let Some(attempt) = attempt
+            && outcome != DirectOutcome::Completed
+            && !(attempt.has_terminal_commit() && self.options.host.chat_exists(chat))
+            && !self.turn_runner.is_chat_running(chat)
+        {
+            self.retire_attempt(chat, &attempt, None)?;
+        }
+        self.ownership.notify_owners_changed();
+        self.invalidate_processing(chat)
+    }
+
+    /// Retires a panicked drain's attempt unless its provider or committed terminal still settles it.
+    fn retire_abandoned_attempt(&self, chat: &str) {
+        let retired = contain_sync("execution.drain.abandon", || {
+            if let Some(attempt) = self.ownership.attempt(chat)
+                && !attempt.is_settled()
+                && !attempt.has_terminal_commit()
+                && !self.turn_runner.is_chat_running(chat)
+            {
+                self.retire_attempt(chat, &attempt, None)?;
+            }
+            Ok(())
+        });
+        self.settle_detached("queue: abandoned drain cleanup failed", retired);
+    }
+
+    /// Releases a reservation whose holder panicked, unless Stop or a successor already replaced it.
+    fn abandon_direct(&self, reservation: &DirectTurnReservation) {
+        let released = contain_sync("execution.direct.abandon", || {
+            if !self.ownership.is_direct_current(reservation) {
+                return Ok(());
+            }
+            let attempt = self.ownership.attempt(&reservation.chat_id);
+            self.release_direct_owner(reservation, attempt, DirectOutcome::Failed)
+        });
+        self.settle_detached("queue: direct turn cleanup failed", released);
+    }
+
+    fn resume_after_snapshot(&self, chat: &str) -> ExecutionOperationResult<()> {
+        let requested = self.ownership.has_drain_request(chat);
+        self.ownership.notify_owners_changed();
+        if requested
+            && self.options.host.chat_exists(chat)
+            && !self.shutting_down.get()
+            && let Some(task) = self.prepare_drain(chat)?
+        {
+            let chat = chat.to_owned();
+            let owner = self.owned();
+            tokio::task::spawn_local(async move {
+                if let Err(error) = task.await {
+                    owner.logger.warn(&format!("Deferred queue drain failed after exclusive operation release ({chat}): {error}"));
+                }
+            });
+        }
+        Ok(())
+    }
+
+    fn snapshot_release_guard(
+        &self,
+        reservation: TranscriptSnapshotReservation,
+    ) -> Rc<SnapshotReleaseGuard> {
+        let owner = Rc::downgrade(&self.owned());
+        Rc::new(SnapshotReleaseGuard::new(move || {
+            if let Some(owner) = owner.upgrade() {
+                owner.release_abandoned_snapshot(&reservation);
+            }
+        }))
+    }
+
+    /// Runs when the last holder drops a snapshot it never released, such as a panicked mutation.
+    fn release_abandoned_snapshot(&self, reservation: &TranscriptSnapshotReservation) {
+        let released = contain_sync("execution.snapshot.release", || {
+            if self.ownership.release_matching_snapshot(reservation)? {
+                self.resume_after_snapshot(&reservation.chat_id)?;
+            }
+            Ok(())
+        });
+        self.settle_detached(
+            "queue: abandoned transcript snapshot release failed",
+            released,
+        );
+    }
 }
 
 struct PendingControlReservation {
@@ -1565,7 +1885,14 @@ impl Drop for PendingControlReservation {
     fn drop(&mut self) {
         if let Some(reservation) = self.reservation.take() {
             let owner = self.owner.clone();
+            // Armed before the spawn: an unpolled task still releases the reservation.
+            let abandon = defer({
+                let owner = owner.clone();
+                let reservation = reservation.clone();
+                move || owner.abandon_direct(&reservation)
+            });
             tokio::task::spawn_local(async move {
+                let _abandon = abandon;
                 if let Err(error) = owner
                     .finish_direct(&reservation, DirectOutcome::Released)
                     .await
@@ -1586,8 +1913,8 @@ fn shutdown_reason() -> AdmissionAbortReason {
     )))
 }
 
-fn poll_once<T>(task: &mut LocalExecutionFuture<'_, T>) -> Poll<ExecutionOperationResult<T>> {
-    task.as_mut().poll(&mut Context::from_waker(Waker::noop()))
+fn poll_once<F: Future + ?Sized>(task: Pin<&mut F>) -> Poll<F::Output> {
+    task.poll(&mut Context::from_waker(Waker::noop()))
 }
 
 fn admission_error(reservation: &DirectTurnReservation) -> Box<dyn Error> {
@@ -2203,7 +2530,9 @@ impl ChatExecutionCommands for ChatExecutionCoordinator {
         chat: &str,
     ) -> ExecutionOperationResult<TranscriptSnapshotReservation> {
         self.assert_unowned(chat)?;
-        Ok(self.ownership.reserve_transcript_snapshot(chat)?)
+        let mut reservation = self.ownership.reserve_transcript_snapshot(chat)?;
+        reservation.release = Some(self.snapshot_release_guard(reservation.clone()));
+        Ok(reservation)
     }
 
     fn replace_turn_with_transcript_snapshot_reservation(
@@ -2220,24 +2549,12 @@ impl ChatExecutionCommands for ChatExecutionCoordinator {
         &self,
         reservation: &TranscriptSnapshotReservation,
     ) -> ExecutionOperationResult<()> {
-        self.ownership.release_transcript_snapshot(reservation)?;
-        let chat = &reservation.chat_id;
-        let requested = self.ownership.has_drain_request(chat);
-        self.ownership.notify_owners_changed();
-        if requested
-            && self.options.host.chat_exists(chat)
-            && !self.shutting_down.get()
-            && let Some(task) = self.prepare_drain(chat)?
-        {
-            let chat = chat.clone();
-            let owner = self.owned();
-            tokio::task::spawn_local(async move {
-                if let Err(error) = task.await {
-                    owner.logger.warn(&format!("Deferred queue drain failed after exclusive operation release ({chat}): {error}"));
-                }
-            });
+        let released = self.ownership.release_transcript_snapshot(reservation);
+        if let Some(release) = &reservation.release {
+            release.disarm();
         }
-        Ok(())
+        released?;
+        self.resume_after_snapshot(&reservation.chat_id)
     }
 
     async fn wait_for_dispatches(&self) -> ExecutionOperationResult<()> {
@@ -2342,13 +2659,14 @@ mod tests {
     use super::*;
 
     #[derive(Default)]
-    struct DispatchLog(RefCell<Vec<String>>);
+    struct DispatchLog(RefCell<Vec<String>>, Cell<bool>);
 
     impl garcon_base::log::Logger for DispatchLog {
         fn debug(&self, _: &str) {}
         fn info(&self, _: &str) {}
         fn warn(&self, _: &str) {}
         fn error(&self, message: &str) {
+            assert!(!self.1.replace(false), "synthetic reporting panic");
             self.0.borrow_mut().push(message.into());
         }
     }
@@ -2472,13 +2790,12 @@ mod tests {
             .await;
     }
 
-    async fn assert_dispatch_reporting() {
+    fn dispatch_fixture(log: Rc<DispatchLog>) -> Rc<ChatExecutionCoordinator> {
         use crate::chat_execution_control_repository::InMemoryChatExecutionControlRepository;
         use garcon_base::unhandled_rejection_policy::install_unhandled_rejection_policy;
 
-        let log = Rc::new(DispatchLog::default());
         let ports = Rc::new(UnusedPorts);
-        let coordinator = ChatExecutionCoordinator::new(
+        ChatExecutionCoordinator::new(
             ChatExecutionCoordinatorDeps {
                 turn_runner: ports.clone(),
                 input_transcript: ports.clone(),
@@ -2498,7 +2815,12 @@ mod tests {
             Rc::new(garcon_js::clock::ManualClock::new(0)),
             || unreachable!(),
             || 0.0,
-        );
+        )
+    }
+
+    async fn assert_dispatch_reporting() {
+        let log = Rc::new(DispatchLog::default());
+        let coordinator = dispatch_fixture(log.clone());
         for observed in [false, true] {
             let (release, held) = tokio::sync::oneshot::channel();
             coordinator.track_dispatch(Box::pin(async move {
@@ -2574,5 +2896,117 @@ mod tests {
             panic!("shared task error metadata was erased");
         };
         assert_eq!(diagnostic.diagnostic_metadata().name, "RangeError");
+    }
+
+    fn synthetic_panic() -> ExecutionOperationResult<()> {
+        panic!("synthetic dispatch panic")
+    }
+
+    fn retained_dispatch(coordinator: &ChatExecutionCoordinator) -> Rc<TrackedTask<()>> {
+        let tasks = coordinator.dispatch_tasks.borrow();
+        assert_eq!(tasks.len(), 1);
+        tasks.values().next().unwrap().clone()
+    }
+
+    async fn settled(task: &TrackedTask<()>) -> String {
+        let mut done = task.done.subscribe();
+        let result = done
+            .wait_for(Option::is_some)
+            .await
+            .unwrap()
+            .clone()
+            .unwrap();
+        result.unwrap_err().to_string()
+    }
+
+    #[tokio::test]
+    async fn dispatch_prefix_and_continuation_panics_settle_tracked_waiters() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                tokio::time::timeout(std::time::Duration::from_secs(3), assert_dispatch_panics())
+                    .await
+                    .unwrap();
+            })
+            .await;
+    }
+
+    async fn assert_dispatch_panics() {
+        let log = Rc::new(DispatchLog::default());
+        let coordinator = dispatch_fixture(log.clone());
+
+        coordinator.track_dispatch(Box::pin(async { synthetic_panic() }));
+        let prefix = retained_dispatch(&coordinator);
+        assert_eq!(settled(&prefix).await, "Internal server error");
+        tokio::task::yield_now().await;
+        assert!(coordinator.dispatch_tasks.borrow().is_empty());
+
+        let (release, held) = tokio::sync::oneshot::channel();
+        coordinator.track_dispatch(Box::pin(async move {
+            held.await.unwrap();
+            synthetic_panic()
+        }));
+        let continuation = retained_dispatch(&coordinator);
+        let mut first = std::pin::pin!(coordinator.wait_for_dispatches());
+        let mut second = std::pin::pin!(coordinator.wait_for_dispatches());
+        assert!(futures::poll!(&mut first).is_pending());
+        assert!(futures::poll!(&mut second).is_pending());
+        release.send(()).unwrap();
+        assert_eq!(
+            first.await.unwrap_err().to_string(),
+            "Internal server error"
+        );
+        assert_eq!(
+            second.await.unwrap_err().to_string(),
+            "Internal server error"
+        );
+        assert_eq!(settled(&continuation).await, "Internal server error");
+        assert!(coordinator.dispatch_tasks.borrow().is_empty());
+        assert!(
+            log.0.borrow().is_empty(),
+            "a contained panic is not also a rejection"
+        );
+
+        log.1.set(true);
+        coordinator.track_dispatch(Box::pin(async { Err("Synthetic dispatch failure".into()) }));
+        let reporting = retained_dispatch(&coordinator);
+        assert_eq!(settled(&reporting).await, "Internal server error");
+        tokio::task::yield_now().await;
+        assert!(coordinator.dispatch_tasks.borrow().is_empty());
+
+        let fault = test_fault::arm_once("execution.dispatch.settle");
+        let (release, held) = tokio::sync::oneshot::channel();
+        coordinator.track_dispatch(Box::pin(async move {
+            held.await.unwrap();
+            Ok(())
+        }));
+        let mut waiter = std::pin::pin!(coordinator.wait_for_dispatches());
+        assert!(futures::poll!(&mut waiter).is_pending());
+        release.send(()).unwrap();
+        assert_eq!(
+            waiter.await.unwrap_err().to_string(),
+            "Internal server error",
+            "the task guard settles waiters when settlement itself panics"
+        );
+        drop(fault);
+        tokio::task::yield_now().await;
+        assert!(coordinator.dispatch_tasks.borrow().is_empty());
+
+        coordinator.track_dispatch(Box::pin(async { Ok(()) }));
+        coordinator.wait_for_dispatches().await.unwrap();
+        assert!(log.0.borrow().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_dispatch_dropped_before_its_task_runs_settles_its_waiters() {
+        let coordinator = dispatch_fixture(Rc::new(DispatchLog::default()));
+        let unpolled = tokio::task::LocalSet::new();
+        let tracked = {
+            let _entered = unpolled.enter();
+            coordinator.track_dispatch(Box::pin(futures::future::pending()));
+            retained_dispatch(&coordinator)
+        };
+        drop(unpolled);
+        assert_eq!(settled(&tracked).await, "Internal server error");
+        assert!(coordinator.dispatch_tasks.borrow().is_empty());
     }
 }

@@ -10,11 +10,8 @@ use std::{
 
 use async_trait::async_trait;
 use garcon_base::{
-    domain_error::DomainError,
-    event_loop::{microtask_hop, spawn_started},
-    interactive_deadline::read_before,
-    keyed_lock::LockAborted,
-    log::Logger,
+    domain_error::DomainError, event_loop::microtask_hop, interactive_deadline::read_before,
+    keyed_lock::LockAborted, log::Logger, panic_containment::spawn_started_contained,
 };
 use garcon_chats::{
     carryover::{
@@ -720,7 +717,11 @@ impl ProducerBindingEvents for BindingEvents {
             && self.ledger.is_run_active(chat, Some(run))
         {
             let chat = chat.to_owned();
-            spawn_started(async move { owner.events().publish_run_steerable(&chat).await });
+            spawn_started_contained(
+                "execution.producer.steerable",
+                self.logger.clone(),
+                async move { owner.events().publish_run_steerable(&chat).await },
+            );
         }
         Ok(())
     }

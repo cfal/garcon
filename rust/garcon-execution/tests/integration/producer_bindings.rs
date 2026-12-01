@@ -658,3 +658,74 @@ async fn closing_a_real_ledger_lease_closes_its_executor_binding() {
         })
         .await;
 }
+
+#[tokio::test]
+async fn started_callback_panics_stay_local_to_their_run() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new("control-events");
+            let Fixture {
+                log,
+                bindings,
+                producers,
+            } = &fixture;
+            let lease = fixture.lease("chat");
+            let binding = fixture.bind("chat", &lease).await.unwrap();
+            let started = |run: &str| {
+                producers.control(
+                    &binding,
+                    AgentProducerControlEvent::Started { run_id: run.into() },
+                );
+            };
+            let calls = Rc::new(Cell::new(0));
+            bindings.on_started("callback".into(), {
+                let calls = calls.clone();
+                move || {
+                    calls.set(calls.get() + 1);
+                    panic!("synthetic callback panic")
+                }
+            });
+            started("callback");
+            started("callback");
+            assert_eq!(
+                calls.get(),
+                1,
+                "a repeated Started does not replay the callback"
+            );
+            assert!(bindings.has_started("callback"));
+
+            bindings.on_started("inline".into(), || {
+                Some(Box::pin(async { panic!("synthetic inline panic") }))
+            });
+            started("inline");
+
+            let (release, held) = tokio::sync::oneshot::channel::<()>();
+            bindings.on_started("held".into(), move || {
+                Some(Box::pin(async move {
+                    held.await.unwrap();
+                    panic!("synthetic continuation panic")
+                }))
+            });
+            started("held");
+            release.send(()).unwrap();
+            tokio::task::yield_now().await;
+
+            let ran = Rc::new(Cell::new(false));
+            bindings.on_started("other".into(), {
+                let ran = ran.clone();
+                move || {
+                    ran.set(true);
+                    Some(Box::pin(async { Ok(()) }))
+                }
+            });
+            started("other");
+            tokio::task::yield_now().await;
+            assert!(ran.get(), "later notifications still reach their runs");
+            assert!(
+                log.errors.borrow().is_empty(),
+                "a contained panic is not reported as an error"
+            );
+            lease.close().unwrap();
+        })
+        .await;
+}

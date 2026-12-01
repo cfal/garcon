@@ -9,6 +9,7 @@ use garcon_base::{
     domain_error::{DomainError, DomainErrorKind},
     keyed_lock::KeyedLock,
     log::{Logger, ScopedLogger, create_logger},
+    panic_containment::{contain_sync, defer},
 };
 
 use crate::{
@@ -358,10 +359,18 @@ impl QueueDrainer {
                 continue;
             }
             let client_message_id = options.client_message_id.clone();
+            let user_input = matches!(result.input, DequeuedTurnInput::User { .. });
+            // The coordinator's drain boundary retires the attempt; this guard owns only the input.
+            let mut discard_after_panic = defer(|| {
+                if user_input {
+                    self.discard_after_panic(chat_id, client_message_id.as_deref());
+                }
+            });
             let dispatch = self
                 .dispatch_dequeued(chat_id, &result.input, options)
                 .await;
-            if matches!(result.input, DequeuedTurnInput::User { .. }) {
+            discard_after_panic.disarm();
+            if user_input {
                 callbacks.discard_prepared_input(chat_id, client_message_id.as_deref())?;
             }
             if !dispatch? {
@@ -431,6 +440,30 @@ impl QueueDrainer {
                     Err(error) => Err(error),
                 }
             }
+        }
+    }
+
+    fn discard_after_panic(&self, chat_id: &str, client_message_id: Option<&str>) {
+        let discarded = contain_sync("execution.drain.discard", || {
+            self.deps
+                .callbacks
+                .discard_prepared_input(chat_id, client_message_id)
+        });
+        match discarded {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => {
+                // Runs while a panic unwinds the drain; the log call must not unwind again.
+                let _ = contain_sync("execution.drain.discard.log", || {
+                    self.logger.warn(&format!(
+                        "queue: prepared input cleanup failed: {chat_id}: {error}"
+                    ));
+                });
+            }
+            Err(report) => report.log_with(
+                &self.logger,
+                "queue: prepared input cleanup failed",
+                &[("chatId", serde_json::Value::String(chat_id.to_owned()))],
+            ),
         }
     }
 

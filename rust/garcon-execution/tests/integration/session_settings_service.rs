@@ -321,10 +321,10 @@ impl SettingsExecutionPort for Host {
     ) -> ExecutionOperationResult<TranscriptSnapshotReservation> {
         self.effect("reserve");
         assert!(!self.reservation.replace(true));
-        Ok(TranscriptSnapshotReservation {
-            chat_id: chat.into(),
-            reservation_id: "reservation".into(),
-        })
+        Ok(TranscriptSnapshotReservation::new(
+            chat.into(),
+            "reservation".into(),
+        ))
     }
 
     async fn release_transcript_snapshot(

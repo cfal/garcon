@@ -1,6 +1,9 @@
 use std::rc::Rc;
 
-use garcon_base::log::{Logger, create_logger};
+use garcon_base::{
+    log::{Logger, create_logger},
+    panic_containment::{contain_future, contain_sync, defer, test_fault},
+};
 use garcon_chats::agent_ownership_journal::AgentOwnershipJournal;
 use garcon_contract::{
     chat_command_contracts::DeleteChatCommandRequest, chat_id::ChatId, error_codes::ErrorCode,
@@ -8,7 +11,10 @@ use garcon_contract::{
 use garcon_stores::settings::SettingsStore;
 use serde::Serialize;
 
-use crate::{command_validation_error::CommandValidationError, types::ExecutionOperationResult};
+use crate::{
+    command_validation_error::CommandValidationError,
+    types::{ExecutionOperationResult, contained_result},
+};
 
 use super::SessionCommands;
 
@@ -50,10 +56,15 @@ impl SessionCommands {
         self.support.require_chat(&chat_id)?;
         let logger = create_logger("commands:sessions");
         self.ledger.begin_chat_deletion(&chat_id);
+        // Until deletion commits or a rejection path finishes its own rollback, a panic or a
+        // dropped task rolls back a surviving chat.
+        let mut rollback = defer(|| self.abandon_deletion(&chat_id));
 
         let retired = self.queue.abort_for_chat_deletion(&chat_id).await;
         if !matches!(retired, Ok(true)) {
-            self.ledger.cancel_chat_deletion(&chat_id).await?;
+            let cancelled = self.ledger.cancel_chat_deletion(&chat_id).await;
+            rollback.disarm();
+            cancelled?;
             if let Err(error) = retired {
                 logger.warn(&format!("abort before deleting {chat_id} failed: {error}"));
             }
@@ -66,21 +77,34 @@ impl SessionCommands {
             .into());
         }
 
-        // Retirement resolves the agent through the registry entry.
-        if let Err(error) = ownership.delete(&chat_id).await {
+        test_fault::maybe_panic("execution.deletion.retired");
+        // Retirement resolves the agent through the registry entry. A panic takes the
+        // rejected-deletion path: roll back a surviving chat, else leave it to the journal.
+        let deleted = contain_future("execution.deletion.journal", async {
+            test_fault::maybe_panic("execution.deletion.journal");
+            ownership.delete(&chat_id).await
+        })
+        .await;
+        test_fault::maybe_panic("execution.deletion.settle");
+        if let Err(error) = contained_result(&logger, "chat deletion failed", deleted) {
             if self.support.chats.has_chat(&chat_id) {
                 if let Err(error) = self.queue.rollback_chat_deletion(&chat_id) {
                     logger.warn(&format!(
                         "queue: deletion rollback drain failed for {chat_id}: {error}"
                     ));
                 }
-                self.ledger.cancel_chat_deletion(&chat_id).await?;
+                let cancelled = self.ledger.cancel_chat_deletion(&chat_id).await;
+                rollback.disarm();
+                cancelled?;
                 return Err(error);
             }
+            rollback.disarm();
             logger.warn(&format!(
                 "deletion cleanup for {chat_id} will resume from the ownership journal: {error}"
             ));
         }
+        rollback.disarm();
+        drop(rollback);
         let _ = tokio::join!(
             self.queue.delete_chat_queue_file(&chat_id),
             settings.remove_from_all_order_lists(&chat_id),
@@ -90,5 +114,32 @@ impl SessionCommands {
             success: true,
             chat_id,
         })
+    }
+
+    fn abandon_deletion(&self, chat_id: &str) {
+        let _ = contain_sync("execution.deletion.rollback", || {
+            // A removed chat belongs to ownership-journal recovery.
+            if !self.support.chats.has_chat(chat_id) {
+                return;
+            }
+            let logger = create_logger("commands:sessions");
+            if let Err(error) = self.queue.rollback_chat_deletion(chat_id) {
+                logger.warn(&format!(
+                    "queue: deletion rollback drain failed for {chat_id}: {error}"
+                ));
+            }
+            // The LocalSet owns the asynchronous fence release. If the LocalSet is dropped
+            // first, the process is exiting; the fence is in-memory command-ledger state and
+            // the durable ownership journal is never touched here.
+            let ledger = self.ledger.clone();
+            let chat_id = chat_id.to_owned();
+            tokio::task::spawn_local(async move {
+                if let Err(error) = ledger.cancel_chat_deletion(&chat_id).await {
+                    logger.warn(&format!(
+                        "deletion fence release failed for {chat_id}: {error}"
+                    ));
+                }
+            });
+        });
     }
 }

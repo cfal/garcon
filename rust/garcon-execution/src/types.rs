@@ -6,9 +6,11 @@
 use garcon_base::{
     domain_error::DomainError,
     errors::{DiagnosticError, ErrorInput, ErrorMetadata},
+    log::Logger,
+    panic_containment::PanicReport,
 };
 use garcon_contract::{chat_stop::ChatStopOutcome, error_codes::ErrorCode};
-use std::{error::Error, future::Future, pin::Pin, rc::Rc};
+use std::{cell::Cell, error::Error, fmt, future::Future, pin::Pin, rc::Rc};
 
 use async_trait::async_trait;
 use garcon_contract::{
@@ -594,11 +596,82 @@ pub struct DirectTurnReservation {
     pub execution_admission: Rc<ExecutionAdmission>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TranscriptSnapshotReservation {
     pub chat_id: String,
     pub reservation_id: String,
+    #[serde(skip)]
+    pub(crate) release: Option<Rc<SnapshotReleaseGuard>>,
+}
+
+impl TranscriptSnapshotReservation {
+    pub fn new(chat_id: String, reservation_id: String) -> Self {
+        Self {
+            chat_id,
+            reservation_id,
+            release: None,
+        }
+    }
+}
+
+impl fmt::Debug for TranscriptSnapshotReservation {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("TranscriptSnapshotReservation")
+            .field("chat_id", &self.chat_id)
+            .field("reservation_id", &self.reservation_id)
+            .finish()
+    }
+}
+
+impl PartialEq for TranscriptSnapshotReservation {
+    fn eq(&self, other: &Self) -> bool {
+        self.chat_id == other.chat_id && self.reservation_id == other.reservation_id
+    }
+}
+
+impl Eq for TranscriptSnapshotReservation {}
+
+/// Logs a contained panic once and answers its caller with a generic internal error.
+pub(crate) fn contained_result<T>(
+    logger: &dyn Logger,
+    context: &str,
+    result: Result<ExecutionOperationResult<T>, PanicReport>,
+) -> ExecutionOperationResult<T> {
+    result.unwrap_or_else(|report| {
+        report.log(logger, context);
+        Err(contained_panic_error().into())
+    })
+}
+
+pub(crate) fn contained_panic_error() -> DomainError {
+    DomainError::new(
+        ErrorCode::INTERNAL_ERROR,
+        "Internal server error",
+        500,
+        true,
+    )
+}
+
+pub(crate) struct SnapshotReleaseGuard(Cell<Option<Box<dyn FnOnce()>>>);
+
+impl SnapshotReleaseGuard {
+    pub(crate) fn new(release: impl FnOnce() + 'static) -> Self {
+        Self(Cell::new(Some(Box::new(release))))
+    }
+
+    pub(crate) fn disarm(&self) {
+        self.0.take();
+    }
+}
+
+impl Drop for SnapshotReleaseGuard {
+    fn drop(&mut self) {
+        if let Some(release) = self.0.get_mut().take() {
+            release();
+        }
+    }
 }
 
 #[async_trait(?Send)]

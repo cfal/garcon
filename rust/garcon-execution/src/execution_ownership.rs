@@ -1,7 +1,12 @@
 //! Tracks exclusive execution ownership, not the user-visible processing projection.
 //! Only the coordinator may combine this owner state with the provider's running state.
 
-use std::{cell::RefCell, collections::HashSet, error::Error, rc::Rc};
+use std::{
+    cell::RefCell,
+    collections::HashSet,
+    error::Error,
+    rc::{Rc, Weak},
+};
 
 use async_trait::async_trait;
 use garcon_interface::{execution::AgentExecutionAdmission, resources::ExecutorResult};
@@ -16,8 +21,8 @@ use crate::turn_finalization_tracker::{
 };
 use crate::turn_identity::TurnIdentity;
 use crate::types::{
-    DirectTurnReservation, DrainSuppressionReason, TranscriptSnapshotReservation,
-    execution_turn_identity,
+    DirectTurnReservation, DrainSuppressionReason, SnapshotReleaseGuard,
+    TranscriptSnapshotReservation, execution_turn_identity,
 };
 
 #[derive(Default)]
@@ -40,13 +45,18 @@ struct OwnedTurn {
     admission: Rc<ExecutionAdmission>,
 }
 
+struct RepairSnapshot {
+    reservation_id: String,
+    release: Weak<SnapshotReleaseGuard>,
+}
+
 #[derive(Default)]
 struct ChatExecutionState {
     owner: ChatOwner,
     turn: Option<OwnedTurn>,
     drain_requested: bool,
     suppressions: HashSet<DrainSuppressionReason>,
-    repair_snapshot: Option<TranscriptSnapshotReservation>,
+    repair_snapshot: Option<RepairSnapshot>,
 }
 
 impl ChatExecutionState {
@@ -230,10 +240,7 @@ impl ExecutionOwnership {
         if self.has_owner(chat_id) {
             return Err(ExecutionOwnershipError::TranscriptSnapshotAlreadyOwned);
         }
-        let reservation = TranscriptSnapshotReservation {
-            chat_id: chat_id.to_owned(),
-            reservation_id: (self.new_id)(),
-        };
+        let reservation = TranscriptSnapshotReservation::new(chat_id.to_owned(), (self.new_id)());
         self.chats
             .borrow_mut()
             .entry(chat_id.to_owned())
@@ -254,10 +261,18 @@ impl ExecutionOwnership {
         &self,
         reservation: &TranscriptSnapshotReservation,
     ) -> Result<(), ExecutionOwnershipError> {
+        self.release_matching_snapshot(reservation).map(|_| ())
+    }
+
+    /// Reports whether this reservation still held a snapshot slot.
+    pub(crate) fn release_matching_snapshot(
+        &self,
+        reservation: &TranscriptSnapshotReservation,
+    ) -> Result<bool, ExecutionOwnershipError> {
         {
             let mut chats = self.chats.borrow_mut();
             let Some(state) = chats.get_mut(&reservation.chat_id) else {
-                return Ok(());
+                return Ok(false);
             };
             if state
                 .repair_snapshot
@@ -271,7 +286,7 @@ impl ExecutionOwnership {
                 }
             } else {
                 let ChatOwner::Snapshot { reservation_id } = &state.owner else {
-                    return Ok(());
+                    return Ok(false);
                 };
                 if reservation_id != &reservation.reservation_id {
                     return Err(ExecutionOwnershipError::StaleTranscriptSnapshot);
@@ -280,7 +295,7 @@ impl ExecutionOwnership {
             }
         }
         self.gc(&reservation.chat_id);
-        Ok(())
+        Ok(true)
     }
 
     pub fn replace_turn_with_transcript_snapshot(
@@ -294,14 +309,35 @@ impl ExecutionOwnership {
             return None;
         }
         if let Some(repair) = &state.repair_snapshot {
-            return Some(repair.clone());
+            return Some(TranscriptSnapshotReservation::new(
+                chat_id.to_owned(),
+                repair.reservation_id.clone(),
+            ));
         }
-        let reservation = TranscriptSnapshotReservation {
-            chat_id: chat_id.to_owned(),
-            reservation_id: (self.new_id)(),
-        };
-        state.repair_snapshot = Some(reservation.clone());
+        let reservation = TranscriptSnapshotReservation::new(chat_id.to_owned(), (self.new_id)());
+        state.repair_snapshot = Some(RepairSnapshot {
+            reservation_id: reservation.reservation_id.clone(),
+            release: Weak::new(),
+        });
         Some(reservation)
+    }
+
+    pub(crate) fn track_repair_snapshot(
+        &self,
+        reservation: &mut TranscriptSnapshotReservation,
+        release: impl FnOnce() -> Rc<SnapshotReleaseGuard>,
+    ) {
+        if let Some(repair) = self
+            .chats
+            .borrow_mut()
+            .get_mut(&reservation.chat_id)
+            .and_then(|state| state.repair_snapshot.as_mut())
+            .filter(|repair| repair.reservation_id == reservation.reservation_id)
+        {
+            let cleanup = repair.release.upgrade().unwrap_or_else(release);
+            repair.release = Rc::downgrade(&cleanup);
+            reservation.release = Some(cleanup);
+        }
     }
 
     pub fn reserve_direct(

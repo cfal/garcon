@@ -20,8 +20,12 @@ use futures::{
     future::{LocalBoxFuture, Shared, join_all, try_join_all},
 };
 use garcon_base::{
-    domain_error::DomainError, listener_set::ListenerSet, log::Logger,
-    reference_retention::RetainReferences, subscription::Subscription,
+    domain_error::DomainError,
+    listener_set::ListenerSet,
+    log::Logger,
+    panic_containment::{contain_future, defer, test_fault},
+    reference_retention::RetainReferences,
+    subscription::Subscription,
 };
 use garcon_contract::{
     error_codes::ErrorCode,
@@ -59,7 +63,7 @@ use crate::{
     },
     reference_writes::ExecutorReferenceWrites,
     remote_client::cli_dispatcher::ControllerCliDispatcher,
-    types::ExecutionOperationResult,
+    types::{ExecutionOperationResult, contained_result},
 };
 
 type Integrations = Rc<IndexMap<String, Rc<AgentIntegration>>>;
@@ -560,23 +564,56 @@ impl ExecutorManager {
                 assert_current()?;
             }
             let changing = Rc::new(RefCell::new(None));
-            let result = operation(manager.clone(), changing.clone()).await;
+            let cleanup = defer(|| {
+                if let Some(id) = changing.take() {
+                    manager.changing.borrow_mut().remove(&id);
+                }
+            });
+            let result = manager
+                .contain_mutation("execution.executor_mutation.operation", async {
+                    operation(manager.clone(), changing.clone()).await
+                })
+                .await;
             let applied = if manager.disposed.get() {
                 Ok(())
             } else {
-                manager.apply_config().await
+                manager
+                    .contain_mutation("execution.executor_mutation.reconcile", async {
+                        test_fault::maybe_panic("execution.executor_mutation.reconcile");
+                        manager.apply_config().await
+                    })
+                    .await
             };
-            if let Some(id) = changing.take() {
-                manager.changing.borrow_mut().remove(&id);
-                if manager.is_ready(&id) {
-                    manager.publish_availability(&id, ExecutorAvailability::Ready);
-                }
-            }
-            manager.changed();
+            let id = changing.borrow().clone();
+            test_fault::maybe_panic("execution.executor_mutation.cleanup");
+            cleanup.run_now();
+            manager
+                .contain_mutation("execution.executor_mutation.notify", async {
+                    if let Some(id) = id
+                        && manager.is_ready(&id)
+                    {
+                        manager.publish_availability(&id, ExecutorAvailability::Ready);
+                    }
+                    manager.changed();
+                    Ok(())
+                })
+                .await?;
             applied?;
             result
         });
         async move { task.await? }
+    }
+
+    async fn contain_mutation<T>(
+        &self,
+        site: &'static str,
+        operation: impl Future<Output = ExecutionOperationResult<T>>,
+    ) -> ExecutionOperationResult<T> {
+        contained_result(
+            self.logger.as_ref(),
+            "executor configuration failed",
+            contain_future(site, operation).await,
+        )
     }
 
     fn require_idle(
@@ -589,6 +626,7 @@ impl ExecutorManager {
         assert_idle(id)?;
         self.changing.borrow_mut().insert(id.to_owned());
         changing.replace(Some(id.to_owned()));
+        test_fault::maybe_panic("execution.executor_mutation.changing");
         Ok(())
     }
 

@@ -1098,6 +1098,7 @@ async fn trace(scenario: &str) -> Value {
                 | "seed-notice-retry"
                 | "seed-producer-replacement"
                 | "seed-steerable"
+                | "seed-steerable-panic"
         ))
     .then(|| {
         let commands = Rc::new(
@@ -1552,6 +1553,48 @@ async fn trace(scenario: &str) -> Value {
             ledger.active_run_id(CHAT).as_deref(),
             Some("synthetic-turn")
         );
+    }
+    if scenario == "seed-steerable-panic" {
+        let notified = Rc::new(Cell::new(0));
+        let _off = registry.events().on_run_steerable(Rc::new({
+            let notified = notified.clone();
+            move |_| {
+                notified.set(notified.get() + 1);
+                match notified.get() {
+                    1 => panic!("synthetic steerable prefix panic"),
+                    2 => ListenerWork::Pending(Box::pin(async {
+                        tokio::task::yield_now().await;
+                        panic!("synthetic steerable continuation panic")
+                    })),
+                    _ => ListenerWork::Synchronous(Ok(())),
+                }
+            }
+        }));
+        let announce = || {
+            peer.emit(AgentProducerNotificationEvent::Control(
+                AgentProducerControlEvent::Steerable {
+                    run_id: "synthetic-turn".into(),
+                },
+            ))
+        };
+        // Each notification returns to the link callback normally.
+        announce();
+        announce();
+        for _ in 0..3 {
+            tokio::task::yield_now().await;
+        }
+        announce();
+        assert_eq!(
+            notified.get(),
+            3,
+            "a later notification still reaches its chat"
+        );
+        assert_eq!(
+            ledger.active_run_id(CHAT).as_deref(),
+            Some("synthetic-turn"),
+            "a panicked notification does not complete its run"
+        );
+        finish_test_turn(&peer, "synthetic-turn");
     }
     if scenario == "seed-steerable" {
         let reported = Rc::new(RefCell::new(Vec::new()));
@@ -2194,6 +2237,15 @@ async fn routes_steering_through_its_facet_without_replacing_the_active_run() {
 #[tokio::test]
 async fn reports_only_the_active_run_as_steerable() {
     let result = LocalSet::new().run_until(trace("seed-steerable")).await;
+    assert!(result["error"].is_null(), "{result}");
+    assert!(result["active"].is_null());
+}
+
+#[tokio::test]
+async fn steerable_notification_panics_stay_inside_their_notification() {
+    let result = LocalSet::new()
+        .run_until(trace("seed-steerable-panic"))
+        .await;
     assert!(result["error"].is_null(), "{result}");
     assert!(result["active"].is_null());
 }
