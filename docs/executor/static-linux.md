@@ -13,7 +13,8 @@ The executor's own hostname lookup uses `/etc/hosts` and DNS configured through
 sources. If user accounts come from NSS plugins, set `HOME`, `--config-dir`, and
 `--project-base-dir` explicitly. Set `GARCON_TERMINAL_SHELL=/bin/sh` if the host has
 no Bash or other desired shell. Executable scripts launched directly by the worker
-need a shebang. For an internal TLS CA, configure the normal trust inputs, such
+need a shebang: without one, Git, GH and provider CLIs fail to start with an exec
+format error, and a terminal shell starts and exits at once with code 1. For an internal TLS CA, configure the normal trust inputs, such
 as `NODE_EXTRA_CA_CERTS`, rather than disabling verification.
 
 ## Build And Copy
@@ -122,8 +123,9 @@ Do not change the product or update goldens to make a check pass.
    Require x86-64, no `INTERP` program header and no `NEEDED` tag. A static PIE
    may still have a dynamic section. Run the mixed-process smoke with
    `bun scripts/smoke-rust-processes.js "$host" --static-executor "$static"`
-   (PTY starts via a script on PATH with a shebang, then fails after the
-   shebang is removed). Run the ordinary smoke with `"$host"` alone as control.
+   (a terminal shell on PATH runs with a shebang; without it the terminal is
+   created and exits at once with code 1, and Git through a shebang-less wrapper
+   on PATH fails with an exec format error). Run the ordinary smoke with `"$host"` alone as control.
 3. For each of `$host/garcon-executor` and `$static`, run:
 
    ```bash
@@ -158,7 +160,7 @@ Do not change the product or update goldens to make a check pass.
    `NODE_EXTRA_CA_CERTS` on the dialer. Compare child PATH resolution using a
    temporary first-on-PATH directory and a shebang-bearing `git` wrapper that
    records an invocation and execs the actual Git; both workers must pick the
-   wrapper for Git status. Keep the shebang-less refusal scoped to musl.
+   wrapper for Git status. Only the musl worker refuses shebang-less text.
 6. Copy only the static binary into a disposable `FROM scratch` image with
    `COPY garcon-executor-linux-x86_64-musl /garcon-executor` and
    `ENTRYPOINT ["/garcon-executor"]`. Run `docker run --rm <smoke-image> --help`.
