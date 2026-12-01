@@ -211,7 +211,6 @@ async fn run_front_door(config: FrontDoorConfig) -> std::io::Result<ExitCode> {
 }
 
 fn main() -> ExitCode {
-    garcon_controller::server::install_panic_hook();
     if std::env::var_os("GARCON_RS_CONTROLLER").is_some_and(|mode| mode == "native") {
         let mut args = std::env::args().skip(1);
         if args.next().as_deref() == Some("executor") {

@@ -8,10 +8,12 @@
 //! slot, even if it ignores cancellation, so retired threads cannot pile up.
 
 use std::{
+    any::Any,
     cell::RefCell,
     error::Error,
     future::{Future, pending},
     io,
+    panic::{AssertUnwindSafe, catch_unwind},
     rc::{Rc, Weak},
     sync::{Arc, mpsc},
     thread,
@@ -25,7 +27,6 @@ use crate::{
     domain_error::DomainError,
     errors::{NamedError, error_metadata},
     keyed_lock::LockAborted,
-    panic_containment::{contain_sync, panic_logger, test_fault},
 };
 
 const MAX_QUEUED_TASKS: usize = 8;
@@ -341,14 +342,8 @@ fn spawn_worker<T: Send + 'static, I: Send + 'static, O: Send + 'static>(
             if token.is_cancelled() {
                 break;
             }
-            let result = contain_sync("task_worker.job", || {
-                test_fault::maybe_panic("task_worker.job");
-                handler(task, items, &token)
-            })
-            .map_err(|report| {
-                report.log(&panic_logger("task-worker"), "worker job");
-                report.message
-            });
+            let result = catch_unwind(AssertUnwindSafe(|| handler(task, items, &token)))
+                .map_err(|panic| panic_message(panic.as_ref()).to_owned());
             // The controller retains the permits until it processes the outcome.
             let retire = result.is_err() || token.is_cancelled();
             let sent = reply
@@ -363,6 +358,14 @@ fn spawn_worker<T: Send + 'static, I: Send + 'static, O: Send + 'static>(
         }
     })?;
     Ok(send)
+}
+
+fn panic_message(value: &(dyn Any + Send)) -> &str {
+    value
+        .downcast_ref::<String>()
+        .map(String::as_str)
+        .or_else(|| value.downcast_ref::<&'static str>().copied())
+        .unwrap_or("worker panicked")
 }
 
 #[cfg(test)]

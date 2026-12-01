@@ -10,13 +10,12 @@ use futures::future::{FutureExt, LocalBoxFuture, Shared, join_all};
 use garcon_base::{
     event_loop_stalls::ActivityTracker,
     log::{Logger, ScopedLogger, create_logger},
-    panic_containment::{PanicReport, contain_future, contain_sync, defer},
 };
 use garcon_interface::resources::ExecutorResult;
 use tokio::sync::oneshot;
 
 pub(super) type Completion = Shared<LocalBoxFuture<'static, ()>>;
-type FanoutContinuation = Box<dyn FnOnce(&ChatTaskQueue)>;
+type FanoutContinuation = Box<dyn FnOnce()>;
 
 #[derive(Default)]
 struct Pending {
@@ -91,20 +90,10 @@ impl ChatTaskQueue {
             .after_fanout
             .entry(id)
             .or_default()
-            .push(Box::new(move |queue| {
-                let _ = send.send(queue.run_after_fanout(work));
+            .push(Box::new(move || {
+                let _ = send.send(work());
             }));
         async move { receive.await? }.boxed_local()
-    }
-
-    fn run_after_fanout(&self, work: impl FnOnce() -> ExecutorResult<()>) -> ExecutorResult<()> {
-        match contain_sync("event_wiring.after_fanout", work) {
-            Ok(result) => result,
-            Err(report) => {
-                self.record_panic("fanout continuation", report);
-                Err("Transcript fanout continuation failed".into())
-            }
-        }
     }
 
     pub(super) fn track(
@@ -141,75 +130,45 @@ impl ChatTaskQueue {
         pending.active.insert(id, completion.clone());
         drop(pending);
 
-        let has_chat = chat_id.is_some();
-        let settled = defer({
-            let queue = Rc::clone(self);
-            move || {
-                queue.settle(id, chat_id.as_deref(), fanout);
-                let _ = send.send(());
-            }
-        });
         let queue = Rc::clone(self);
         tokio::task::spawn_local(async move {
-            let result = contain_future("event_wiring.chat_task", async {
-                if let Some(previous) = previous {
-                    previous.await;
-                }
-                if has_chat {
-                    queue
-                        .activities
-                        .with_activity(&format!("chat task {activity}"), task)
-                        .await
-                } else {
-                    task.await
-                }
-            })
-            .await;
-            match result {
-                Ok(Err(error)) => {
-                    queue
-                        .logger
-                        .warn(&format!("server-events: {activity} failed: {error}"));
-                    queue.pending.borrow_mut().first_error.get_or_insert(error);
-                }
-                Err(report) => queue.record_panic(activity, report),
-                Ok(Ok(())) => {}
+            if let Some(previous) = previous {
+                previous.await;
             }
-            settled.run_now();
-        });
-        completion
-    }
-
-    fn record_panic(&self, activity: &str, report: PanicReport) {
-        self.pending
-            .borrow_mut()
-            .first_error
-            .get_or_insert_with(|| format!("server-events: {activity} panicked").into());
-        // This can run while the settlement guard is unwinding.
-        let _ = contain_sync("event_wiring.panic_log", || {
-            report.log(&self.logger, activity)
-        });
-    }
-
-    fn settle(&self, id: u64, chat_id: Option<&str>, fanout: bool) {
-        let after_fanout = {
-            let mut pending = self.pending.borrow_mut();
+            let result = if chat_id.is_some() {
+                queue
+                    .activities
+                    .with_activity(&format!("chat task {activity}"), task)
+                    .await
+            } else {
+                task.await
+            };
+            if let Err(error) = result {
+                queue
+                    .logger
+                    .warn(&format!("server-events: {activity} failed: {error}"));
+                queue.pending.borrow_mut().first_error.get_or_insert(error);
+            }
+            let mut pending = queue.pending.borrow_mut();
             pending.active.remove(&id);
             if let Some(chat_id) = chat_id {
-                if pending.chat_tails.get(chat_id) == Some(&id) {
-                    pending.chat_tails.remove(chat_id);
+                if pending.chat_tails.get(&chat_id) == Some(&id) {
+                    pending.chat_tails.remove(&chat_id);
                 }
-                if fanout && pending.fanout_tails.get(chat_id) == Some(&id) {
-                    pending.fanout_tails.remove(chat_id);
+                if fanout && pending.fanout_tails.get(&chat_id) == Some(&id) {
+                    pending.fanout_tails.remove(&chat_id);
                 }
             }
-            pending.after_fanout.remove(&id)
-        };
-        if let Some(work) = after_fanout {
-            for run in work {
-                run(self);
+            let after_fanout = pending.after_fanout.remove(&id);
+            drop(pending);
+            if let Some(work) = after_fanout {
+                for run in work {
+                    run();
+                }
             }
-        }
+            let _ = send.send(());
+        });
+        completion
     }
 
     pub(super) async fn wait_for_idle(&self) -> Result<(), Box<dyn Error>> {
@@ -231,8 +190,6 @@ impl ChatTaskQueue {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use garcon_base::panic_containment::test_fault;
-    use std::time::Duration;
 
     #[tokio::test]
     async fn commit_fanout_precedes_terminal_events_without_blocking_other_chats() {
@@ -307,86 +264,6 @@ mod tests {
                 );
                 queue.wait_for_idle().await.unwrap();
                 assert!(queue.pending.borrow().chat_tails.is_empty());
-            })
-            .await;
-    }
-
-    #[tokio::test(start_paused = true)]
-    async fn chat_task_panic_unblocks_after_fanout_and_wait_for_idle() {
-        tokio::task::LocalSet::new()
-            .run_until(async {
-                let queue = ChatTaskQueue::new(Rc::default());
-                let events = Rc::new(RefCell::new(Vec::new()));
-                let (entered, running) = oneshot::channel();
-                let (release, hold) = oneshot::channel();
-                let _fault = test_fault::arm_times("event_wiring.test.fanout", 2);
-                queue.schedule_fanout("chat", async move {
-                    entered.send(()).unwrap();
-                    hold.await?;
-                    test_fault::maybe_panic("event_wiring.test.fanout");
-                    Ok(())
-                });
-                running.await.unwrap();
-                let failed = queue.after_fanout("chat", || {
-                    test_fault::maybe_panic("event_wiring.test.fanout");
-                    Ok(())
-                });
-                let healthy = queue.after_fanout("chat", {
-                    let events = events.clone();
-                    move || {
-                        events.borrow_mut().push("after-fanout");
-                        Ok(())
-                    }
-                });
-                let successor = queue.schedule("chat", "terminal lifecycle", {
-                    let events = events.clone();
-                    async move {
-                        events.borrow_mut().push("same-chat successor");
-                        Ok(())
-                    }
-                });
-                let other = queue.schedule("other", "independent lifecycle", {
-                    let events = events.clone();
-                    async move {
-                        events.borrow_mut().push("other chat");
-                        Ok(())
-                    }
-                });
-                other.await;
-                assert_eq!(*events.borrow(), ["other chat"]);
-                release.send(()).unwrap();
-                tokio::time::timeout(Duration::from_millis(500), async {
-                    assert_eq!(
-                        failed.await.unwrap_err().to_string(),
-                        "Transcript fanout continuation failed"
-                    );
-                    healthy.await.unwrap();
-                    successor.await;
-                })
-                .await
-                .expect("panic must not strand the fanout continuations or successor");
-                assert_eq!(
-                    *events.borrow(),
-                    ["other chat", "after-fanout", "same-chat successor"]
-                );
-                {
-                    // Fail before polling the shutdown future if a regression would spin it.
-                    let pending = queue.pending.borrow();
-                    assert!(pending.active.is_empty());
-                    assert!(pending.chat_tails.is_empty());
-                    assert!(pending.fanout_tails.is_empty());
-                    assert!(pending.after_fanout.is_empty());
-                }
-                assert_eq!(
-                    queue
-                        .wait_for_idle()
-                        .now_or_never()
-                        .unwrap()
-                        .unwrap_err()
-                        .to_string(),
-                    "server-events: transcript commit fanout panicked",
-                );
-                queue.wait_for_idle().await.unwrap();
             })
             .await;
     }
