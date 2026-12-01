@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import { parseKnownDifferences } from '../known-differences.js';
 import { compareSuiteTrace, trackTraceRegressions } from '../suite-trace-check.js';
 import { traceGroup } from '../trace-unstable.js';
-import { groupTrace, type Traces } from '../traces.js';
+import { groupTrace, mergeTraces, strictGolden, type Traces } from '../traces.js';
 import type { TraceRecord } from '../trace-sink.js';
 import { isObject, type Json } from '../wildcard.js';
 
@@ -137,7 +137,9 @@ test('allows reordered free frames but compares payload, same-type order, and de
   const distinct = capture(v1, title1, v2, revised, title2, deleted);
   expect(strict(distinct, revised, v2, v1, title1, title2, deleted).problems).toEqual([]);
   expect(strict(distinct, v2, v1, title1, title2, deleted).problems[0]?.difference).toMatchObject({ path, kind: 'length', expected: '3 items' });
-  expect(strict(capture(v1, v2, v1, title1, deleted), v2, v1, title1, deleted).problems[0]?.difference).toMatchObject({ path, kind: 'length', expected: '3 items' });
+  expect(strict(capture(v1, v2, v1, title1, deleted), v1, v1, v2, title1, deleted)).toMatchObject({
+    problems: [], republications: [{ path, expected: 1, actual: 1 }],
+  });
 });
 
 test('does not impose the original exceptions as ordering invariants', () => {
@@ -237,11 +239,46 @@ test('requires every order-free frame exactly once on each socket', () => {
   expect(contract(two, capture(settings(1), settings(2), settings(3))).problems[0]?.difference).toMatchObject({ path, kind: 'length', expected: '2 items' });
   expect(contract(two, capture(settings(1), settings(2), settings(2, 'unapproved'))).problems[0]?.difference).toMatchObject({ path, kind: 'length', expected: '2 items' });
   expect(contract(three, capture(settings(1), settings(2), settings(2))).problems[0]?.difference).toMatchObject({ path, kind: 'length', expected: '3 items' });
-  expect(contract(capture(settings(1), settings(2), settings(1)), capture(settings(2), settings(1))).problems[0]?.difference)
-    .toMatchObject({ path, kind: 'length', expected: '3 items' });
+  expect(contract(capture(settings(1), settings(2), settings(1)), capture(settings(2), settings(1)))).toMatchObject({
+    problems: [], republications: [{ path, expected: 1, actual: 0 }],
+  });
   expect(contract(two, capture(settings(2), settings(1))).problems).toEqual([]);
   expect(contract(capture(settings(1)), capture(settings(1), settings(1)))).toMatchObject({ problems: [],
     republications: [{ path, expected: 0, actual: 1 }] });
+});
+
+test('pairs stateless broadcasts as a multiset without collapsing repeated notifications', () => {
+  const a = frame(null, 'chat-list-refresh-requested', { reason: 'chat-added' });
+  const b = frame(null, 'chat-list-refresh-requested', { reason: 'pinned-toggled' });
+  const invalidated = frame(null, 'api-providers-invalidated');
+  const read = frame('chat-a', 'chat-read-updated-v1', { lastReadAt: '{{timestamp}}' });
+  const unversioned = frame(null, 'settings-changed', { settings: {} });
+  const contract = (goldens: Traces, actual: Traces) => compareSuiteTrace(suite, { goldens, known: [], exclusions: [] }, actual, 'rust');
+  expect(contract(capture(a, a, b), capture(b, a))).toMatchObject({
+    problems: [{ difference: { kind: 'length', expected: '3 items' } }], republications: [],
+  });
+  expect(contract(capture(a, b, a), capture(a, a, b))).toMatchObject({ problems: [], republications: [] });
+  for (const event of [invalidated, read, unversioned]) {
+    expect(contract(capture(event, event), capture(event))).toMatchObject({
+      problems: [{ difference: { kind: 'length', expected: '2 items' } }], republications: [],
+    });
+  }
+});
+
+test('records an unordered notification multiset only if the original runs agree on counts', () => {
+  const a = frame(null, 'chat-list-refresh-requested', { reason: 'chat-added' });
+  const b = frame(null, 'chat-list-refresh-requested', { reason: 'pinned-toggled' });
+  const sample = capture(a, b, a);
+  const permuted = capture(a, a, b);
+  const fewer = capture(b, a);
+  const stable = strictGolden([sample, permuted], mergeTraces([sample, permuted]).golden);
+  expect(stable.unstable).toEqual([]);
+  const fixtures = { goldens: stable.golden, known: [], exclusions: [] };
+  expect(compareSuiteTrace(suite, fixtures, permuted, 'rust').problems).toEqual([]);
+  expect(compareSuiteTrace(suite, fixtures, fewer, 'rust').problems[0]?.difference.kind).toBe('length');
+  const unstable = strictGolden([sample, fewer], mergeTraces([sample, fewer]).golden);
+  expect(unstable.unstable[0]?.difference.kind).toBe('length');
+  expect(unstable.golden.get(suite)?.[title]).not.toHaveProperty('projection');
 });
 
 test('keeps the session lifetime across every turn of one chat', () => {
@@ -335,6 +372,22 @@ test('compares distinct consecutive processing and activity values, not re-publi
     .republications).toMatchObject([{ path: '$.chatOrder["chat-activity-updated"]["1"]["chat-a"]', expected: 0, actual: 1 }]);
   expect(contract(edited([detailed(1)]), edited([detailed(1), detailed(2)])).problems[0]?.difference.path)
     .toStartWith('$.chatOrder["chat-activity-updated"]');
+});
+
+test('only collapses identical processing, activity, and reload progress payloads', () => {
+  const processing = frame('chat-a', 'chat-processing-updated', { phase: 'running' });
+  const activity = frame('chat-a', 'chat-activity-updated', { activityStatus: 'working' });
+  const progress = { stream: 'replies' as const, socket: 1, request: 'r1',
+    value: { type: 'chat-reload-progress', chatId: 'chat-a', phase: 'saving', rows: 1 } };
+  for (const event of [processing, activity, progress]) {
+    const fixtures = { goldens: capture(event), known: [], exclusions: [] };
+    const changed = { ...event, value: { ...event.value, chatId: 'chat-b' } };
+    const extra = { ...event, value: { ...event.value, unexpected: true } };
+    for (const repeat of [changed, extra]) {
+      const { problems } = compareSuiteTrace(suite, fixtures, capture(event, repeat), 'rust');
+      expect(problems[0]?.difference.path).toStartWith(event.stream === 'replies' ? '$.replyPayloads' : '$.broadcasts');
+    }
+  }
 });
 
 test('frees the stored position of a controller notice written outside a turn, within the order constraints', () => {

@@ -770,16 +770,22 @@ once and then repeat the latest phase and row count every second as a
 heartbeat, so only consecutive progress frames with the same phase and counts
 are collapsed.
 A changed value, a missing phase, and progress after the reply still fail.
-Order-free frames follow the same rule: a frame whose whole payload, revision
-included, equals the previous frame of its type for that chat on that socket
-is a re-publication. A frame that differs in any field is never collapsed,
-and every remaining frame pairs exactly once with a frame on the other side.
+The entire gated processing, activity, or reload progress payload must
+match the last value, not just the phase or row count. Order-free
+re-publication is limited to execution-control and settings snapshots and
+revisioned board, chat-preamble, ticket, and review invalidations. Compare
+their complete payload, revision included, and drop repeats regardless of
+where they arrive on the same socket. Stateless notifications and normalized
+read receipts keep their full multiplicity. Every retained broadcast pairs
+exactly once with a frame on the other side.
 The `transcript-search-status` cadence (A3) repeats a whole pulse at a time:
 both implementations publish phase edges at once and coalesce same-phase
 progress for 250 ms, so the number of pulses varies with timing. A pulse
 whose payloads equal the pulse before it is dropped and counted. The first
 occurrence of each payload, a payload that appears on one side only, the
-final payload, and same-type order stay exact.
+final payload, and same-type order stay exact. Two mutations of an already
+indexed chat can emit identical pulses, so this rule cannot detect a missed
+wake from the pulse count alone.
 
 Controller notices outside a turn. A transcript notice the controller writes
 outside a provider turn (`independentNotices` in

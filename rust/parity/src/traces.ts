@@ -383,14 +383,31 @@ export function strictGolden(samples: readonly Traces[], legacyTraces: Traces): 
       // A broadcast group that the runs disagree on only by re-publications is compared like the others.
       const groups = (Array.isArray(legacy.unstableBroadcasts) ? legacy.unstableBroadcasts : []).flatMap(entry =>
         isObject(entry) && typeof entry.group === 'string' ? [entry.group] : []);
-      const payloadsOf = (group: string): Json[] => traces.map(trace => collapseRepublications(
-        isObject(trace.broadcasts) ? trace.broadcasts[group] : undefined, ['broadcasts', group]) ?? null);
-      const stable = groups.filter(group => !differing(payloadsOf(group)));
-      if (stable.length) {
+      const stable = new Map<string, Json[]>();
+      let unstableNotification: Difference | null = null;
+      for (const group of groups) {
+        const type = broadcastType(['broadcasts', group, 'socket']);
+        const payloads = traces.map(trace => collapseRepublications(
+          isObject(trace.broadcasts) ? trace.broadcasts[group] : undefined, ['broadcasts', group]) ?? null);
+        const unordered = type !== undefined && orderFreeFrame(type);
+        const ordered = unordered ? payloads.map(payload => isObject(payload)
+          ? Object.fromEntries(Object.entries(payload).map(([socket, frames]) => [socket,
+            Array.isArray(frames) ? [...frames].sort((left, right) => stableJson(left).localeCompare(stableJson(right))) : frames,
+          ])) as Json : payload) : payloads;
+        const difference = differing(ordered, childPath('$.broadcasts', group));
+        if (!difference) stable.set(group, ordered);
+        else if (unordered && !revisionedFrame(type!)) unstableNotification ??= difference;
+      }
+      if (unstableNotification) {
+        unstable.push({ suite, test, difference: unstableNotification });
+        recorded[test] = legacy;
+        continue;
+      }
+      if (stable.size) {
         const broadcasts = isObject(legacy.broadcasts) ? { ...legacy.broadcasts } : {};
-        for (const group of stable) broadcasts[group] = mergedAcross(payloadsOf(group));
+        for (const [group, payloads] of stable) broadcasts[group] = mergedAcross(payloads);
         streams.broadcasts = broadcasts;
-        const remaining = (legacy.unstableBroadcasts as Json[]).filter(entry => !isObject(entry) || !stable.includes(entry.group as string));
+        const remaining = (legacy.unstableBroadcasts as Json[]).filter(entry => !isObject(entry) || !stable.has(entry.group as string));
         if (remaining.length) streams.unstableBroadcasts = remaining;
         else delete streams.unstableBroadcasts;
       }
@@ -569,15 +586,28 @@ export type RepublicationCount = { suite: string; test: string; path: string; ex
 export type StaleGolden = { suite: string; test: string; found: number | null };
 
 // ADR-033, re-publication of an unchanged value: these frame types carry the latest value of their track.
-const latestValueFrames = new Map<string, (frame: Json) => string>([
-  ['chat-processing-updated', frame => stableJson([payloadField(frame, 'phase')])],
-  ['chat-activity-updated', frame => stableJson([payloadField(frame, 'activityStatus')])],
-  ['chat-reload-progress', frame => stableJson([payloadField(frame, 'phase'), payloadField(frame, 'rows')])],
+const latestValueFrames = new Set(['chat-processing-updated', 'chat-activity-updated', 'chat-reload-progress']);
+const revisionedInvalidations = new Set([
+  'chat-boards-invalidated', 'chat-preambles-invalidated', 'tickets-invalidated', 'pull-request-reviews-invalidated',
 ]);
-const payloadField = (value: Json, key: string): Json => isObject(value) ? value[key] ?? null : null;
-const republished = (type: string): boolean => orderFreeFrame(type) || latestValueFrames.has(type);
+const revisionedFrame = (type: string) => revisionedInvalidations.has(type)
+  || type === 'chat-execution-control-updated' || type === 'settings-changed';
 const single = { period: 1, interrupted: true };
 const pulse = { period: 2, interrupted: true };
+const identity: RepublicationRule = { ...single, unique: true };
+
+function broadcastType(path: readonly string[]): string | undefined {
+  if (path[0] !== 'broadcasts' || path.length !== 3) return;
+  try {
+    const encoded: unknown = JSON.parse(path[1]!);
+    if (Array.isArray(encoded) && typeof encoded[1] === 'string') return encoded[1];
+  } catch { /* Not a broadcast group. */ }
+}
+
+function frameRevision(value: Record<string, Json>, type: string): Json | undefined {
+  const snapshot = type === 'settings-changed' ? value.settings : type === 'chat-execution-control-updated' ? value.control : undefined;
+  return revisionedInvalidations.has(type) ? value.revision : isObject(snapshot) ? snapshot.version : undefined;
+}
 
 // A search status is re-published a whole pulse at a time (ADR-033, A3); every other re-publication is one
 // frame. Processing and activity frames repeat the last value of their track across the run ends between.
@@ -586,10 +616,8 @@ function republicationRule(path: readonly string[]): RepublicationRule {
     if (path[1] === 'transcript-search-status') return pulse;
     return path[1] === 'processing' || path[1] === 'chat-activity-updated' ? { period: 1, interrupted: false } : single;
   }
-  if (path[0] !== 'broadcasts' || path.length !== 3) return single;
-  let encoded: unknown;
-  try { encoded = JSON.parse(path[1]!); } catch { return single; }
-  return Array.isArray(encoded) && encoded[1] === 'transcript-search-status' ? pulse : single;
+  const type = broadcastType(path);
+  return type === 'transcript-search-status' ? pulse : type && revisionedFrame(type) ? identity : single;
 }
 
 function latestValueKey(value: Json, path: readonly string[]): string | undefined {
@@ -598,16 +626,13 @@ function latestValueKey(value: Json, path: readonly string[]): string | undefine
     const type = path[1] === 'processing' ? 'chat-processing-updated' : path[1] === 'reload' ? 'chat-reload-progress' : path[1];
     return isObject(value) && value.type === type ? stableJson([value.detail ?? null]) : undefined;
   }
-  if (path[0] === 'broadcasts' && path.length === 3) {
-    let encoded: unknown;
-    try { encoded = JSON.parse(path[1]!); } catch { return undefined; }
-    const type = Array.isArray(encoded) && typeof encoded[1] === 'string' ? encoded[1] : undefined;
-    // An order-free frame repeats only when its whole payload repeats, revision included.
-    if (type === 'transcript-search-status' || type !== undefined && orderFreeFrame(type)) return isObject(value) ? stableJson(value) : undefined;
-    return type === undefined ? undefined : latestValueFrames.get(type)?.(value);
-  }
-  return path[0] === 'replyPayloads' && path.length === 3 && isObject(value) && value.type === 'chat-reload-progress'
-    ? latestValueFrames.get('chat-reload-progress')!(value) : undefined;
+  if (!isObject(value)) return;
+  const type = broadcastType(path);
+  if (type === 'transcript-search-status' || type && latestValueFrames.has(type)) return stableJson(value);
+  const revision = type && revisionedFrame(type) ? frameRevision(value, type) : undefined;
+  if (typeof revision === 'number' && Number.isSafeInteger(revision) && revision >= 0) return stableJson(value);
+  return path[0] === 'replyPayloads' && path.length === 3 && value.type === 'chat-reload-progress'
+    ? stableJson(value) : undefined;
 }
 
 // Drops re-publications from the arrays that share a key path on both sides. A re-publication repeats the
@@ -615,11 +640,14 @@ function latestValueKey(value: Json, path: readonly string[]): string | undefine
 function withoutRepublications<T>(values: readonly T[], keyOf: (value: T) => string | undefined, rule: RepublicationRule) {
   const retained: T[] = [];
   const kept = new Map<number, number>();
+  const seen = rule.unique ? new Set<string>() : undefined;
   // The frame or pulse a repeat is measured against. An interrupted track resets it on any other frame, as a
   // reload reply ends its progress; the processing track holds the client's last value across run ends.
   const anchors: T[] = [];
   for (let index = 0; index < values.length;) {
-    const repeats = anchors.length === rule.period && index + rule.period <= values.length
+    const value = values[index]!;
+    const key = keyOf(value);
+    const repeats = seen ? key !== undefined && seen.has(key) : anchors.length === rule.period && index + rule.period <= values.length
       && values.slice(index, index + rule.period).every((value, offset) => {
         const key = keyOf(value);
         return key !== undefined && key === keyOf(anchors[offset]!);
@@ -628,9 +656,10 @@ function withoutRepublications<T>(values: readonly T[], keyOf: (value: T) => str
       index += rule.period;
       continue;
     }
-    const value = values[index]!;
-    if (rule.period === 1 && !rule.interrupted) {
-      if (keyOf(value) !== undefined) anchors[0] = value;
+    if (seen) {
+      if (key !== undefined) seen.add(key);
+    } else if (rule.period === 1 && !rule.interrupted) {
+      if (key !== undefined) anchors[0] = value;
     } else {
       anchors.push(value);
       if (anchors.length > rule.period) anchors.shift();
@@ -642,7 +671,7 @@ function withoutRepublications<T>(values: readonly T[], keyOf: (value: T) => str
   return { retained, kept, dropped: values.length - retained.length };
 }
 
-type RepublicationRule = { period: number; interrupted: boolean };
+type RepublicationRule = { period: number; interrupted: boolean; unique?: true };
 
 function alignLatestValues(
   before: Json | undefined, after: Json | undefined, path: readonly string[],
@@ -698,7 +727,8 @@ function alignRepublications(
 }
 
 const receiveKey = (event: Json): string | undefined => Array.isArray(event) && typeof event[1] === 'string'
-  && (event[1] === 'transcript-search-status' || republished(event[1])) ? JSON.stringify(event) : undefined;
+  && (event[1] === 'transcript-search-status' || latestValueFrames.has(event[1])
+    || revisionedFrame(event[1]) && typeof event[2] === 'number') ? JSON.stringify(event) : undefined;
 
 // Re-published frames change the inventory without changing the contract, so the inventory check leaves them
 // out. A socket receives other frames between them, so each chat and type is collapsed on its own.
@@ -712,8 +742,11 @@ function withoutLatestValues(order: Json | undefined): Json | undefined {
       const group = JSON.stringify(event.slice(0, 2));
       groups.set(group, [...(groups.get(group) ?? []), event]);
     }
-    const collapsed = [...groups].flatMap(([group, series]) => withoutRepublications(series, receiveKey,
-      JSON.parse(group)[1] === 'transcript-search-status' ? pulse : single).retained);
+    const collapsed = [...groups].flatMap(([group, series]) => {
+      const [, type] = JSON.parse(group);
+      return withoutRepublications(series, receiveKey, type === 'transcript-search-status' ? pulse
+        : revisionedFrame(type) ? identity : single).retained;
+    });
     return [socket, [...events.filter(event => receiveKey(event) === undefined), ...collapsed]];
   }));
 }
