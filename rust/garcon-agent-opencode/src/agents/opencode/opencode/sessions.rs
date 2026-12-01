@@ -385,6 +385,21 @@ impl OpenCodeRuntime {
         turn: &super::super::turn_events::OpenCodeTurnContext,
     ) -> bool {
         let runtime = self;
+        {
+            let mut data = session.borrow_mut();
+            if data.turn != *turn {
+                return false;
+            }
+            let current_session = runtime.is_current_session(id, session);
+            if !current_session || data.status != SessionStatus::Running {
+                data.aborting = Some(false);
+                // Stream loss can end a turn while its provider is still running.
+                if !current_session || runtime.instance.borrow().is_none() {
+                    data.provider_work_requires_quiescence = false;
+                }
+                return false;
+            }
+        }
         let result: ExecutorResult<()> = async {
             let client = runtime.get_client().await?;
             let scope = OpenCodeRequestScope {

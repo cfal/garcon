@@ -323,6 +323,9 @@ impl OpenCodeGlobalEventListener {
         directory: Option<String>,
         instance_generation: &mut Option<u64>,
     ) -> ExecutorResult<()> {
+        if !self.is_current(attempt.generation) {
+            return Ok(());
+        }
         let client = (self.options.get_client)().await?;
         if !self.is_current(attempt.generation) {
             return Err(error(
