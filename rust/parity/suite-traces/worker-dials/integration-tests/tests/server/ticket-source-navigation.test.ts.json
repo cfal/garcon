@@ -1,5 +1,397 @@
 {
   "resolves the exact visible outcome across restart and refuses replaced, missing, or deleted sources": {
+    "projection": 4,
+    "broadcastOrder": {
+      "1": {
+        "{{chatId1}}": [
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          }
+        ]
+      },
+      "2": {
+        "{{chatId1}}": [
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-session-stopped"
+          },
+          {
+            "type": "chat-processing-updated"
+          }
+        ]
+      }
+    },
     "broadcasts": {
       "[\"{{chatId1}}\",\"agent-run-finished\"]": {
         "1": [
@@ -3086,11 +3478,6 @@
             {
               "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "running"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
               "detail": null
             },
             {
@@ -3121,11 +3508,6 @@
               "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
               "detail": null
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
             }
           ]
         }
@@ -3141,37 +3523,12 @@
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "complete"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
               "detail": "complete"
             },
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
               "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "complete"
             },
             {
               "type": "chat-activity-updated",
@@ -3182,21 +3539,6 @@
         },
         "2": {
           "{{chatId1}}": [
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
-            },
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
@@ -6610,6 +6952,26 @@
           ]
         }
       },
+      "lifetime": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-session-created",
+              "chat": "{{chatId1}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn1}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn2}}"
+            }
+          ]
+        }
+      },
       "reload": {
         "2": {
           "{{requestOnSocket2-2}}": [
@@ -6681,100 +7043,6 @@
             }
           ]
         }
-      }
-    },
-    "replyPayloads": {
-      "1": {
-        "{{requestOnSocket1-1}}": [
-          {
-            "serverTime": "{{timestamp}}",
-            "processing": {
-              "outcome": "snapshot",
-              "chats": []
-            },
-            "serverInstanceId": "{{uuid}}",
-            "type": "ws-pong"
-          }
-        ]
-      },
-      "2": {
-        "{{requestOnSocket2-1}}": [
-          {
-            "serverTime": "{{timestamp}}",
-            "processing": {
-              "outcome": "snapshot",
-              "chats": []
-            },
-            "serverInstanceId": "{{uuid}}",
-            "type": "ws-pong"
-          }
-        ],
-        "{{requestOnSocket2-2}}": [
-          {
-            "chatId": "{{chatId1}}",
-            "phase": "preparing",
-            "rows": 0,
-            "type": "chat-reload-progress"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "phase": "reading",
-            "rows": 0,
-            "type": "chat-reload-progress"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "phase": "saving",
-            "rows": 4,
-            "type": "chat-reload-progress"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "transcriptViewId": "{{uuid}}",
-            "messages": [
-              {
-                "ordinal": 2,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "content": "Synthetic source navigation instruction.",
-                  "type": "user-message"
-                }
-              },
-              {
-                "ordinal": 4,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "content": "Created ticket G-1",
-                  "detail": {
-                    "type": "ticket-command-outcome",
-                    "command": "create",
-                    "ref": "synthetic-source",
-                    "ticketId": "G-1",
-                    "requestViewId": "{{uuid}}",
-                    "requestOrdinal": 3,
-                    "status": "ok",
-                    "revision": 1
-                  },
-                  "type": "transcript-notice"
-                }
-              },
-              {
-                "ordinal": 5,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "content": "Synthetic source acknowledgment.",
-                  "type": "assistant-message"
-                }
-              }
-            ],
-            "lastOrdinal": 5,
-            "pageOldestOrdinal": 2,
-            "pageNewestOrdinal": 5,
-            "nextBeforeOrdinal": null,
-            "hasMore": false,
-            "type": "chat-reloaded"
-          }
-        ]
       }
     },
     "receiveOrder": {
@@ -7681,6 +7949,100 @@
           "chat-session-deleted"
         ]
       ]
+    },
+    "replyPayloads": {
+      "1": {
+        "{{requestOnSocket1-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ]
+      },
+      "2": {
+        "{{requestOnSocket2-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ],
+        "{{requestOnSocket2-2}}": [
+          {
+            "chatId": "{{chatId1}}",
+            "phase": "preparing",
+            "rows": 0,
+            "type": "chat-reload-progress"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "phase": "reading",
+            "rows": 0,
+            "type": "chat-reload-progress"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "phase": "saving",
+            "rows": 4,
+            "type": "chat-reload-progress"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "transcriptViewId": "{{uuid}}",
+            "messages": [
+              {
+                "ordinal": 2,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "content": "Synthetic source navigation instruction.",
+                  "type": "user-message"
+                }
+              },
+              {
+                "ordinal": 4,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "content": "Created ticket G-1",
+                  "detail": {
+                    "type": "ticket-command-outcome",
+                    "command": "create",
+                    "ref": "synthetic-source",
+                    "ticketId": "G-1",
+                    "requestViewId": "{{uuid}}",
+                    "requestOrdinal": 3,
+                    "status": "ok",
+                    "revision": 1
+                  },
+                  "type": "transcript-notice"
+                }
+              },
+              {
+                "ordinal": 5,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "content": "Synthetic source acknowledgment.",
+                  "type": "assistant-message"
+                }
+              }
+            ],
+            "lastOrdinal": 5,
+            "pageOldestOrdinal": 2,
+            "pageNewestOrdinal": 5,
+            "nextBeforeOrdinal": null,
+            "hasMore": false,
+            "type": "chat-reloaded"
+          }
+        ]
+      }
     }
   }
 }

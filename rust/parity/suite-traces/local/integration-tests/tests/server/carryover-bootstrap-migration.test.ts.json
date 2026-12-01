@@ -1,6 +1,6 @@
 {
   "carryover bootstrap migration > [TLV5-ADOPT.09-SERVER-MULTI-SEGMENT-01] boots a v3 workspace with its complete ordered ownership history": {
-    "projection": 2,
+    "projection": 4,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
@@ -199,7 +199,7 @@
     }
   },
   "carryover bootstrap migration > boots after quarantining a chat whose linked manifest is missing": {
-    "projection": 2,
+    "projection": 4,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
@@ -398,7 +398,7 @@
     }
   },
   "carryover bootstrap migration > refuses rollback between boots after the registry gains a chat": {
-    "projection": 2,
+    "projection": 4,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
@@ -597,7 +597,7 @@
     }
   },
   "carryover bootstrap migration > resumes a schema-%s checkpoint without closing the carryover rollback window": {
-    "projection": 2,
+    "projection": 4,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
@@ -996,7 +996,7 @@
     }
   },
   "carryover bootstrap migration > resumes an interrupted rollback before the version ladder": {
-    "projection": 2,
+    "projection": 4,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {

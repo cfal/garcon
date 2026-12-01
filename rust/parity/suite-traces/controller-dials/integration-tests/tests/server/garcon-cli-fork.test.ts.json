@@ -1,6 +1,6 @@
 {
   "garcon-cli fork > creates bare and prompted forks through the atomic server contracts": {
-    "projection": 2,
+    "projection": 4,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

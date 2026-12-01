@@ -1,6 +1,6 @@
 {
   "Clear before a note keeps its suffix and native Reload restores all notes": {
-    "projection": 2,
+    "projection": 4,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1621,7 +1621,7 @@
     }
   },
   "cold Clear previews never substitute a later input when bounded reconstruction is unavailable": {
-    "projection": 2,
+    "projection": 4,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3611,7 +3611,7 @@
     }
   },
   "ledger clear preserves Shell cwd/session and native Reload restores history": {
-    "projection": 2,
+    "projection": 4,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -5405,7 +5405,7 @@
     }
   },
   "rejects Clear for conversational agents without changing history or native context": {
-    "projection": 2,
+    "projection": 4,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

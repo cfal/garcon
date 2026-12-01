@@ -1,6 +1,6 @@
 {
   "startup and ledger reads do not require native history (in-process)": {
-    "projection": 2,
+    "projection": 4,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1923,7 +1923,7 @@
     }
   },
   "startup and ledger reads do not require native history (remote-controller-dials)": {
-    "projection": 2,
+    "projection": 4,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -4261,7 +4261,7 @@
     }
   },
   "startup and ledger reads do not require native history (remote-executor-dials)": {
-    "projection": 2,
+    "projection": 4,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
