@@ -98,15 +98,17 @@ impl CliAdmissionLease {
         }
         let mut state = self.state.borrow_mut();
         let State { executors, total } = &mut *state;
-        // INFALLIBLE: counts are retained until the last acquired lease releases.
-        let counts = executors
-            .get_mut(&self.executor_id)
-            .expect("the executor still has a lease");
-        *counts.pool(self.pool) -= 1;
         *total.pool(self.pool) -= 1;
         if self.bulk_short {
-            counts.bulk_short -= 1;
             total.bulk_short -= 1;
+        }
+        // Counts are retained until the last acquired lease releases.
+        let Some(counts) = executors.get_mut(&self.executor_id) else {
+            return;
+        };
+        *counts.pool(self.pool) -= 1;
+        if self.bulk_short {
+            counts.bulk_short -= 1;
         }
         if counts.short == 0 && counts.long == 0 {
             executors.remove(&self.executor_id);
@@ -114,9 +116,51 @@ impl CliAdmissionLease {
     }
 }
 
+impl Drop for CliAdmissionLease {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use garcon_base::panic_containment::contain_sync;
+
     use super::*;
+
+    #[test]
+    fn a_lease_dropped_while_unwinding_returns_its_admission_once() {
+        let admission = CliAdmission::default();
+        let totals = || {
+            let total = admission.state.borrow().total;
+            (total.short, total.long, total.bulk_short)
+        };
+        let unwound = contain_sync("test.cli_admission", || {
+            let _short = admission
+                .acquire("synthetic", CliPool::Short, RpcLane::Bulk)
+                .unwrap();
+            let _long = admission
+                .acquire("synthetic", CliPool::Long, RpcLane::Primary)
+                .unwrap();
+            panic!("synthetic failure while admitted");
+        });
+        assert!(unwound.is_err());
+        assert_eq!(totals(), (0, 0, 0));
+        assert!(admission.state.borrow().executors.is_empty());
+
+        let released = admission
+            .acquire("synthetic", CliPool::Short, RpcLane::Bulk)
+            .unwrap();
+        let held = admission
+            .acquire("synthetic", CliPool::Short, RpcLane::Bulk)
+            .unwrap();
+        released.release();
+        drop(released);
+        assert_eq!(totals(), (1, 0, 1));
+        drop(held);
+        assert_eq!(totals(), (0, 0, 0));
+        assert!(admission.state.borrow().executors.is_empty());
+    }
 
     #[test]
     fn bulk_short_work_preserves_primary_capacity_and_long_has_its_own_pool() {

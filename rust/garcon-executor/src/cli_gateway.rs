@@ -325,10 +325,9 @@ impl Gateway {
                 .is_some_and(|current| Rc::ptr_eq(&current, connection))
     }
 
-    fn admit(&self, pool: CliPool, lane: RpcLane) -> GatewayResult<CallLease> {
+    fn admit(&self, pool: CliPool, lane: RpcLane) -> GatewayResult<CliAdmissionLease> {
         self.admission
             .acquire("gateway", pool, lane)
-            .map(CallLease)
             .map_err(shared_error)
     }
 }
@@ -542,14 +541,6 @@ fn json_response(status: StatusCode, value: &impl Serialize) -> GatewayResult<Re
         HeaderValue::from_static("application/json;charset=utf-8"),
     );
     Ok(response)
-}
-
-struct CallLease(CliAdmissionLease);
-
-impl Drop for CallLease {
-    fn drop(&mut self) {
-        self.0.release();
-    }
 }
 
 #[derive(Default)]

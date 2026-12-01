@@ -809,11 +809,7 @@ const RELEASED_WITHOUT_DROP: [(&str, &str); 5] = [
 ];
 
 /// Lease and guard types whose owners are adding a `Drop`. This list only shrinks.
-const AWAITING_DROP: [(&str, &str); 3] = [
-    ("garcon-link", "CliAdmissionLease"),
-    ("garcon-link", "SocketAdmissionLease"),
-    ("garcon-execution", "DecisionGuard"),
-];
+const AWAITING_DROP: [(&str, &str); 1] = [("garcon-execution", "DecisionGuard")];
 
 /// A lease or guard that releases nothing when a panic unwinds past it leaks
 /// what it holds, so each type with such a name implements `Drop`. Types are
