@@ -1,5 +1,19 @@
 [
   {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-model.test.ts",
+    "test": "OpenCode against a scripted model > completes concurrent chats in two project directories without cross-attribution",
+    "path": "$.broadcasts",
+    "reason": "Concurrent starts admit either path first. Socket 1's recent-path snapshots in original runs 1 and 3 list [project/b] then [project/a, project/b]; run 2 lists [project/a] then [project/b, project/a]. Both snapshots are delivered and contain the right paths for the winning admission order."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-model.test.ts",
+    "test": "OpenCode against a scripted model > completes concurrent chats in two project directories without cross-attribution",
+    "path": "$.broadcasts",
+    "reason": "Concurrent starts admit either path first. Socket 1's recent-path snapshots in original runs 1 and 2 list [project/a] then [project/b, project/a]; run 3 lists [project/b] then [project/a, project/b]. Both snapshots are delivered and contain the right paths for the winning admission order."
+  },
+  {
     "lane": "local",
     "suite": "integration-tests/tests/server/shell-authoring.test.ts",
     "test": "agent commands can start and resume Shell tasks",
