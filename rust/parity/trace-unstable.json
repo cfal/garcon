@@ -461,11 +461,6 @@
     "reason": "The duplicate interrupt-and-send in session-commands.ts reads control before successor dispatch in runs 1, 2, 3 and 6 (version 1) and after dispatch in runs 4 and 5 (version 2)."
   },
   {
-    "suite": "integration-tests/tests/server/chat-sort.test.ts",
-    "test": "chat sort presets atomically reorder every persisted group and survive restart",
-    "reason": "The session snapshot alternates between complete and null; cause not yet identified."
-  },
-  {
     "suite": "integration-tests/tests/server/chat-reorder.test.ts",
     "test": "chat placements persist across sections and emit only changed invalidations",
     "reason": "The session snapshot alternates between complete and null; cause not yet identified."
