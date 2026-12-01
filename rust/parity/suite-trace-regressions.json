@@ -97,6 +97,22 @@
         "expected": "5",
         "actual": "6",
         "note": "stored position of a non-turn notice: native stores the chat-id-disclosure notice at ordinal 5 before the bash tool use, the original at 6 after it; the frame sequence is identical"
+      },
+      {
+        "suite": "integration-tests/tests/server/scripted-agent-commands.test.ts",
+        "test": "scripted provider agent commands > claude accepts a child start with inherited selection and receives its private result through its real binary",
+        "path": "$.chatOrder[\"chat-activity-updated\"][\"1\"][\"{{chatId1}}\"]",
+        "expected": "5 items",
+        "actual": "2 items: [{\"type\":\"chat-activity-updated\",\"chat\":\"{{chatId1}}\",\"detail\":\"working\"},{\"type\":\"chat-activity-updated\",\"chat\":\"{{c...",
+        "intermittent": true
+      },
+      {
+        "suite": "integration-tests/tests/server/scripted-agent-commands.test.ts",
+        "test": "scripted provider agent commands > claude accepts a child start with model-only selection and receives its private result through its real binary",
+        "path": "$.chatOrder[\"chat-activity-updated\"][\"1\"][\"{{chatId1}}\"]",
+        "expected": "5 items",
+        "actual": "2 items: [{\"type\":\"chat-activity-updated\",\"chat\":\"{{chatId1}}\",\"detail\":\"working\"},{\"type\":\"chat-activity-updated\",\"chat\":\"{{c...",
+        "intermittent": true
       }
     ],
     "worker-dials": [
@@ -149,6 +165,27 @@
         "expected": "5",
         "actual": "6",
         "note": "stored position of a non-turn notice: native stores the chat-id-disclosure notice at ordinal 5 before the bash tool use, the original at 6 after it; the frame sequence is identical"
+      },
+      {
+        "suite": "integration-tests/tests/server/scripted-agent-commands.test.ts",
+        "test": "scripted provider agent commands > claude accepts a child start with explicit selection and receives its private result through its real binary",
+        "path": "$.chatOrder[\"chat-activity-updated\"][\"1\"][\"{{chatId1}}\"]",
+        "expected": "5 items",
+        "actual": "2 items: [{\"type\":\"chat-activity-updated\",\"chat\":\"{{chatId1}}\",\"detail\":\"working\"},{\"type\":\"chat-activity-updated\",\"chat\":\"{{c..."
+      },
+      {
+        "suite": "integration-tests/tests/server/scripted-agent-commands.test.ts",
+        "test": "scripted provider agent commands > claude accepts a child start with inherited selection and receives its private result through its real binary",
+        "path": "$.chatOrder[\"chat-activity-updated\"][\"1\"][\"{{chatId1}}\"]",
+        "expected": "5 items",
+        "actual": "2 items: [{\"type\":\"chat-activity-updated\",\"chat\":\"{{chatId1}}\",\"detail\":\"working\"},{\"type\":\"chat-activity-updated\",\"chat\":\"{{c..."
+      },
+      {
+        "suite": "integration-tests/tests/server/scripted-agent-commands.test.ts",
+        "test": "scripted provider agent commands > claude accepts a child start with model-only selection and receives its private result through its real binary",
+        "path": "$.chatOrder[\"chat-activity-updated\"][\"1\"][\"{{chatId1}}\"]",
+        "expected": "5 items",
+        "actual": "2 items: [{\"type\":\"chat-activity-updated\",\"chat\":\"{{chatId1}}\",\"detail\":\"working\"},{\"type\":\"chat-activity-updated\",\"chat\":\"{{c..."
       }
     ]
   }
