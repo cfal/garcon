@@ -34,6 +34,15 @@ describe('transcript corruption isolation', () => {
       await captureFixtureSettingsBeforeRestart(fixture.client);
       await fixture.restartGarcon({
         observeStartupEvents: true,
+        beforeConnect: process.env.GARCON_TEST_TRACE_DIR ? async (client) => {
+          // Wait for the restarted catalog to finish, not the initial degraded phase.
+          await client.waitForSearchPhase(['degraded'], {
+            timeoutMs: 10_000,
+            trace: 'omit',
+            matches: ({ chats, queuedJobs, resync }) =>
+              chats.failed === 1 && chats.indexed === 1 && chats.pending === 0 && queuedJobs === 0 && resync === null,
+          });
+        } : undefined,
         beforeStart: () => writeFile(
           join(
             fixture.dirs.workspace,
