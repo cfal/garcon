@@ -934,11 +934,12 @@ impl StartedChatSurface {
     pub(crate) async fn abort_for_shutdown(
         &self,
         quiesced: &mut QuiescedChatSurface,
+        timeout: std::time::Duration,
     ) -> ExecutorResult<()> {
         abort_execution_on_shutdown(
             &self.execution.runtime,
             std::mem::take(&mut quiesced.reserved),
-            SHUTDOWN_TIMEOUT,
+            timeout,
             &self.logger,
         )
         .await
@@ -949,7 +950,9 @@ impl StartedChatSurface {
         let ledger = self.ledger.clone();
         let persistence = self.persistence();
         let mut flushes = Vec::new();
-        let mut result = self.dispose_with_flushes(quiesced, &mut flushes).await;
+        let mut result = self
+            .dispose_with_flushes(quiesced, &mut flushes, crate::server::TEST_SHUTDOWN_TIMEOUT)
+            .await;
         for flush in flushes {
             let flushed = flush.await?;
             if result.is_ok() {
@@ -967,6 +970,7 @@ impl StartedChatSurface {
         mut self,
         quiesced: QuiescedChatSurface,
         flushes: &mut Vec<tokio::task::JoinHandle<ExecutorResult<()>>>,
+        timeout: std::time::Duration,
     ) -> ExecutorResult<()> {
         let metadata_closed = quiesced.metadata_closed;
         let mut error = None;
@@ -978,7 +982,7 @@ impl StartedChatSurface {
                 Ok(())
             }),
         }
-        .wait(SHUTDOWN_TIMEOUT, &mut error, self.logger.as_ref())
+        .wait(timeout, &mut error, self.logger.as_ref())
         .await;
         for persistence in self.persistence() {
             persistence.seal();
@@ -1000,7 +1004,7 @@ impl StartedChatSurface {
         self.execution.runtime.unsubscribe();
         settle_shutdown_cleanups(
             [
-                Box::pin(self.search.close(SHUTDOWN_TIMEOUT)),
+                Box::pin(self.search.close(timeout)),
                 Box::pin(async {
                     self.carryover.close();
                     Ok(())
@@ -1013,7 +1017,7 @@ impl StartedChatSurface {
                 ),
                 Box::pin(async { self.ledger.close_for_shutdown() }),
                 Box::pin(async {
-                    let deadline = tokio::time::Instant::now() + SHUTDOWN_TIMEOUT;
+                    let deadline = tokio::time::Instant::now() + timeout;
                     let closed = tokio::time::timeout_at(deadline, metadata_closed).await;
                     let metadata = self.metadata.clone();
                     let mut flush = tokio::task::spawn_local(async move {
@@ -1048,7 +1052,7 @@ impl StartedChatSurface {
                 let flush = self.chats.flush_on_shutdown();
                 let mut flush =
                     tokio::task::spawn_local(async move { flush.await.map_err(Into::into) });
-                match tokio::time::timeout(SHUTDOWN_TIMEOUT, &mut flush).await {
+                match tokio::time::timeout(timeout, &mut flush).await {
                     Ok(result) => result.map_err(Into::into).and_then(|result| result),
                     Err(_) => {
                         self.chats.cancel_save_waits();

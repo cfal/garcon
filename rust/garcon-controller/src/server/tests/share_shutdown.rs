@@ -65,6 +65,7 @@ async fn shutdown_keeps_the_lease_for_a_revoke_held_past_chat_disposal() {
     LocalSet::new()
         .run_until(async {
             let (_root, workspace, controller) = start_with_http_chats(&[CHAT]).await;
+            let controller = controller.with_test_shutdown_timeout(SHUTDOWN_TIMEOUT);
             let (shares, _) = controller.chats().share_test_handles()();
             let share = shares.publish(CHAT, share_publication(), vec![], None).await.unwrap();
             let artifact = shares.get_text_path(&share.share_token).await.unwrap().unwrap();
@@ -151,6 +152,7 @@ async fn shutdown_keeps_the_lease_for_a_registry_triggered_share_revoke() {
             }
 
             let closed = controller.resources.closed.clone();
+            let controller = controller.with_test_shutdown_timeout(SHUTDOWN_TIMEOUT);
             let mut shutdown = Box::pin(controller.shutdown());
             tokio::time::pause();
             let early = tokio::time::timeout(SHUTDOWN_TIMEOUT * 6, &mut shutdown).await;
@@ -284,6 +286,7 @@ async fn shutdown_bounds_a_parked_share_creation() {
     LocalSet::new()
         .run_until(async {
             let (_root, _, _, controller) = start_with_chats(&[CHAT]).await;
+            let controller = controller.with_test_shutdown_timeout(SHUTDOWN_TIMEOUT);
             let (shares, writes) = controller.chats().share_test_handles()();
             let (release, creation) = park_share_creation(&controller).await;
 

@@ -3,7 +3,7 @@ use std::{cell::Cell, rc::Rc, time::Duration};
 use garcon_contract::chat_id::ChatId;
 use tokio::{sync::oneshot, task::LocalSet, time::timeout};
 
-use super::start_with_chats;
+use super::{SHUTDOWN_TIMEOUT, start_with_chats};
 
 #[tokio::test]
 async fn returns_earlier_failures_after_running_later_drain_phases() {
@@ -12,6 +12,7 @@ async fn returns_earlier_failures_after_running_later_drain_phases() {
     LocalSet::new()
         .run_until(async {
             let (_root, _workspace, local, controller) = start_with_chats(&[CHAT]).await;
+            let controller = controller.with_test_shutdown_timeout(SHUTDOWN_TIMEOUT);
             let support = controller
                 .chats()
                 .execution

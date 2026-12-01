@@ -175,7 +175,13 @@ async fn shutdown_refuses_read_body_released_after_chat_disposal() {
     .await;
 }
 
-async fn assert_parked_write_keeps_lease(path: &str, body: Value, file: &str, drain: &str) {
+async fn assert_parked_write_keeps_lease(
+    path: &str,
+    body: Value,
+    file: &str,
+    closed_phase: &str,
+    timeout_error: &str,
+) {
     LocalSet::new()
         .run_until(async {
             let (_root, workspace, controller) = start_with_http_chats(&[]).await;
@@ -199,12 +205,13 @@ async fn assert_parked_write_keeps_lease(path: &str, body: Value, file: &str, dr
             wait_for_held_rename(&mut client, &mut rename).await;
             let lock = workspace.join(WORKSPACE_LOCK_NAME);
             let closed = controller.resources.closed.clone();
+            let controller = controller.with_test_shutdown_timeout(SHUTDOWN_TIMEOUT);
             let mut shutdown = Box::pin(controller.shutdown());
             tokio::time::pause();
             let premature = timeout(SHUTDOWN_TIMEOUT * 6, &mut shutdown).await;
             tokio::time::resume();
             let lease_held = lock.exists();
-            let drain_finished = closed.borrow().contains(&drain);
+            let drain_finished = closed.borrow().contains(&closed_phase);
             rename.release.send(Ok(())).unwrap();
             assert!(
                 premature.is_err(),
@@ -212,10 +219,10 @@ async fn assert_parked_write_keeps_lease(path: &str, body: Value, file: &str, dr
             );
             assert!(
                 drain_finished,
-                "shutdown never reached the {drain} deadline"
+                "shutdown never reached the {closed_phase} deadline"
             );
             assert!(lease_held, "the workspace was reusable before the rename");
-            let _ = shutdown.await;
+            assert_eq!(shutdown.await.unwrap_err().to_string(), timeout_error);
             assert!(!lock.exists());
             let saved = tokio::fs::read_to_string(&file).await.unwrap();
             assert!(saved.contains("Synthetic held write"), "{saved}");
@@ -230,6 +237,7 @@ async fn shutdown_keeps_the_lease_under_a_parked_folder_rename() {
         json!({"name": "Synthetic held write"}),
         "project-settings.json",
         "chat settings",
+        "server: chat settings drain timed out",
     )
     .await;
 }
@@ -241,6 +249,7 @@ async fn shutdown_keeps_the_lease_under_a_parked_board_rename() {
         json!({"name": "Synthetic held write", "expectedRevision": 0}),
         "chat-boards.json",
         "boards",
+        "server: board drain timed out",
     )
     .await;
 }

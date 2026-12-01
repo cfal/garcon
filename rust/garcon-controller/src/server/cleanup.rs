@@ -4,7 +4,7 @@
 //! admitted controller write has settled, including background writers. Local
 //! runtime disposal owns settlement of provider writes under the same lease.
 
-use std::{error::Error, future::Future, rc::Rc};
+use std::{error::Error, future::Future, rc::Rc, time::Duration};
 
 use garcon_base::{event_loop_stalls::ActivityTracker, log::Logger, subscription::Subscription};
 use garcon_http::{routes::auth::AuthRoutes, ws::ExecutorSockets};
@@ -49,6 +49,8 @@ pub(super) struct ControllerResources {
     pub workspace_route_inventory: Vec<(String, bool)>,
     #[cfg(test)]
     pub clock: Option<Rc<dyn garcon_js::Clock>>,
+    #[cfg(test)]
+    pub shutdown_timeout: Option<Duration>,
 }
 
 impl ControllerResources {
@@ -57,6 +59,16 @@ impl ControllerResources {
         listener: Option<RunningListener>,
         logger: &dyn Logger,
     ) -> Result<(), Box<dyn Error>> {
+        let timeout = SHUTDOWN_TIMEOUT;
+        #[cfg(test)]
+        let timeout = if listener.is_some() {
+            // Ordinary fixture teardown does not measure filesystem latency.
+            self.shutdown_timeout
+                .unwrap_or(super::TEST_SHUTDOWN_TIMEOUT)
+        } else {
+            timeout
+        };
+
         macro_rules! closed {
             ($name:expr) => {
                 #[cfg(test)]
@@ -76,7 +88,7 @@ impl ControllerResources {
         let mut flushes = Vec::new();
         macro_rules! drain {
             ($name:literal, $work:expr) => {
-                if let Err(error) = drain_phase(logger, $name, $work).await {
+                if let Err(error) = drain_phase(logger, $name, timeout, $work).await {
                     drain_error.get_or_insert(error);
                 }
             };
@@ -116,7 +128,7 @@ impl ControllerResources {
                 features.stop();
             }
             if let (Some(chats), Some(quiesced)) = (&self.chats, &mut quiesced)
-                && let Err(error) = chats.abort_for_shutdown(quiesced).await
+                && let Err(error) = chats.abort_for_shutdown(quiesced, timeout).await
             {
                 logger.warn(&format!("server: shutdown cleanup error: {error}"));
                 drain_error.get_or_insert(error);
@@ -152,7 +164,9 @@ impl ControllerResources {
             Some((chats, quiesced)) => {
                 let retained = (chats.boards.clone(), chats.settings.clone(), chats.ledger());
                 persistence.extend(chats.persistence());
-                let result = chats.dispose_with_flushes(quiesced, &mut flushes).await;
+                let result = chats
+                    .dispose_with_flushes(quiesced, &mut flushes, timeout)
+                    .await;
                 closed!("chats");
                 (result, Some(retained))
             }
@@ -240,13 +254,12 @@ impl ControllerResources {
 async fn drain_phase(
     logger: &dyn Logger,
     name: &str,
+    timeout: Duration,
     work: impl Future<Output = ()>,
 ) -> Result<(), Box<dyn Error>> {
-    tokio::time::timeout(SHUTDOWN_TIMEOUT, work)
-        .await
-        .map_err(|_| {
-            let message = format!("server: {name} timed out");
-            logger.warn(&message);
-            message.into()
-        })
+    tokio::time::timeout(timeout, work).await.map_err(|_| {
+        let message = format!("server: {name} timed out");
+        logger.warn(&message);
+        message.into()
+    })
 }
