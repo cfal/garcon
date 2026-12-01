@@ -1,6 +1,6 @@
 {
   "reviews a pull request in a chat and posts it once through the executor's gh (remote-controller-dials)": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -786,51 +786,47 @@
             "type": "pull-request-reviews-invalidated"
           },
           {
-            "revision": "[..]",
+            "revision": 9,
             "type": "pull-request-reviews-invalidated"
           },
           {
-            "revision": "[..]",
+            "revision": 10,
             "type": "pull-request-reviews-invalidated"
           },
           {
-            "revision": "[..]",
+            "revision": 11,
             "type": "pull-request-reviews-invalidated"
           },
           {
-            "revision": "[..]",
+            "revision": 14,
             "type": "pull-request-reviews-invalidated"
           },
           {
-            "revision": "[..]",
+            "revision": 15,
             "type": "pull-request-reviews-invalidated"
           },
           {
-            "revision": "[..]",
+            "revision": 17,
             "type": "pull-request-reviews-invalidated"
           },
           {
-            "revision": "[..]",
+            "revision": 18,
             "type": "pull-request-reviews-invalidated"
           },
           {
-            "revision": "[..]",
+            "revision": 21,
             "type": "pull-request-reviews-invalidated"
           },
           {
-            "revision": "[..]",
+            "revision": 22,
             "type": "pull-request-reviews-invalidated"
           },
           {
-            "revision": "[..]",
+            "revision": 23,
             "type": "pull-request-reviews-invalidated"
           },
           {
-            "revision": "[..]",
-            "type": "pull-request-reviews-invalidated"
-          },
-          {
-            "revision": "[..]",
+            "revision": 25,
             "type": "pull-request-reviews-invalidated"
           }
         ]
@@ -2058,7 +2054,7 @@
     }
   },
   "reviews a pull request in a chat and posts it once through the executor's gh (remote-executor-dials)": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2844,51 +2840,47 @@
             "type": "pull-request-reviews-invalidated"
           },
           {
-            "revision": "[..]",
+            "revision": 8,
             "type": "pull-request-reviews-invalidated"
           },
           {
-            "revision": "[..]",
+            "revision": 9,
             "type": "pull-request-reviews-invalidated"
           },
           {
-            "revision": "[..]",
+            "revision": 10,
             "type": "pull-request-reviews-invalidated"
           },
           {
-            "revision": "[..]",
+            "revision": 12,
             "type": "pull-request-reviews-invalidated"
           },
           {
-            "revision": "[..]",
+            "revision": 13,
             "type": "pull-request-reviews-invalidated"
           },
           {
-            "revision": "[..]",
+            "revision": 15,
             "type": "pull-request-reviews-invalidated"
           },
           {
-            "revision": "[..]",
+            "revision": 16,
             "type": "pull-request-reviews-invalidated"
           },
           {
-            "revision": "[..]",
+            "revision": 19,
             "type": "pull-request-reviews-invalidated"
           },
           {
-            "revision": "[..]",
+            "revision": 20,
             "type": "pull-request-reviews-invalidated"
           },
           {
-            "revision": "[..]",
+            "revision": 21,
             "type": "pull-request-reviews-invalidated"
           },
           {
-            "revision": "[..]",
-            "type": "pull-request-reviews-invalidated"
-          },
-          {
-            "revision": "[..]",
+            "revision": 23,
             "type": "pull-request-reviews-invalidated"
           }
         ]
