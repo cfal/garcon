@@ -2,8 +2,9 @@
 
 use std::{future::Future, time::Duration};
 
-use garcon_base::{abort_signal::AbortSignal, errors::abort_error};
+use garcon_base::errors::abort_error;
 use garcon_contract::chat_modes::ThinkingMode;
+use garcon_interface::abort_signal::AbortSignal;
 use garcon_interface::resources::ExecutorResult;
 
 pub const DEFAULT_DIRECT_SINGLE_QUERY_TIMEOUT_MS: u64 = 30_000;

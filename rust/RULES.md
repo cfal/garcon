@@ -238,6 +238,9 @@ the user corrects how a port behaves, the correction is added under
   or an equivalent explicit boundary. Check the call chain before removing
   an existing hop. Elsewhere prefer the simplest correct form; do not add
   hops to reproduce independent interleavings.
+  After a primary `rows` or `run-ended` notification the Noise receive drive
+  gives runnable fanout one `yield_to_event_loop` before the next message.
+  Do not add per-site hops for that ordering; other traffic keeps its hop.
 - A contract that the original expresses as an interface with async methods
   and that is used through a reference to the interface is a trait with
   `#[async_trait(?Send)]`, held as `Rc<dyn Trait>`.

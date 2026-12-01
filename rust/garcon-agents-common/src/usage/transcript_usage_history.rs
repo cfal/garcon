@@ -1,12 +1,13 @@
 use std::rc::Rc;
 
 use async_trait::async_trait;
-use garcon_base::{abort_signal::AbortSignal, event_loop::EventLoopSteps};
+use garcon_base::event_loop::EventLoopSteps;
 use garcon_contract::usage::{
     AgentUsageReport, AgentUsageReportStatus, MAX_USAGE_BUCKETS, UsageReadRequest,
     UsageSourceCounts, parse_usage_read_request,
 };
 use garcon_interface::{
+    abort_signal::AbortSignal,
     errors::{AgentIntegrationError, AgentIntegrationErrorCode},
     resources::ExecutorResult,
     usage_history::{AgentUsageHistory, AgentUsageReadRequest},

@@ -156,7 +156,7 @@ impl ShellExecution {
         };
         let assert_open = || match admission.as_deref() {
             Some(admission) => assert_execution_open(admission),
-            None => signal.as_ref().map_or(Ok(()), check_signal),
+            None => check_signal(signal.as_ref()),
         };
         assert_open()?;
         if has_extra_input || request.context.endpoint.is_some() {
@@ -397,7 +397,7 @@ impl State {
             Ok(log) => {
                 let result = match log
                     .reconcile()
-                    .and_then(|()| check_signal(&invocation.cancellation))
+                    .and_then(|()| check_signal(Some(&invocation.cancellation)))
                 {
                     Err(error) => Ok(invocation_failure(
                         invocation,

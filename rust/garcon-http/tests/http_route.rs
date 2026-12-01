@@ -454,13 +454,7 @@ async fn wraps_the_handler_after_auth_and_preserves_route_headers_on_failure() {
             assert!(result.starts_with("HTTP/1.1 500 "), "{result}");
             assert!(result.contains("x-fixture: always"), "{result}");
             assert!(result.contains("INTERNAL_ERROR"), "{result}");
-            let result = exchange(
-                addr,
-                "POST",
-                "/tools/private-fixture",
-                "Host: a b\r\n",
-            )
-            .await;
+            let result = exchange(addr, "POST", "/tools/private-fixture", "Host: a b\r\n").await;
             assert!(result.starts_with("HTTP/1.1 401 "), "{result}");
             let result = exchange(
                 addr,
@@ -816,8 +810,7 @@ async fn redirects_the_bare_mount_without_auth_and_honors_subsequent_shutdown() 
                 base_path: "/tools/garcon".into(),
                 ..options(closing.clone(), false)
             };
-            let router =
-                HttpRouter::new(compose_routes::RouteMap::new(), config, auth.clone());
+            let router = HttpRouter::new(compose_routes::RouteMap::new(), config, auth.clone());
             let (addr, shutdown) = start(router).await;
             // The mount registers GET alone, so another method is not found.
             assert_eq!(

@@ -21,6 +21,16 @@ async function waitForOutcome(fixture: IntegrationFixture, chatId: string, type:
   return notice.detail;
 }
 
+async function waitForAssistantTerminal(fixture: IntegrationFixture, chatId: string, content: string, cursor: number) {
+  const reply = await fixture.client.waitForEvent(
+    (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === chatId
+      && event.messages.some(({ message }) => message.type === 'assistant-message' && message.content === content),
+    'final assistant message', { afterIndex: cursor },
+  );
+  const afterIndex = fixture.client.events().lastIndexOf(reply) + 1;
+  expect((await fixture.client.waitForTurnTerminal(chatId, undefined, { afterIndex })).type).toBe('agent-run-finished');
+}
+
 describe('assistant start and schedule commands', () => {
   test.each(['inherited', 'model-only', 'provider-model', 'native-only'])('resolves delegated %s selection through the server and persistence', async (selection) => {
     await withIntegrationFixture(`agent-command-selection-${selection}`, async (fixture) => {
@@ -148,6 +158,10 @@ describe('assistant start and schedule commands', () => {
         .toEqual(['Schedule the synthetic action.', '<garcon-schedule-action />']);
       expect((await fixture.client.listChats()).sessions).toHaveLength(1);
       expect((await fixture.client.getScheduledPrompts()).prompts).toEqual([]);
+      if (process.env.GARCON_TEST_TRACE_DIR) {
+        await waitForAssistantTerminal(fixture, source, 'Scheduled action complete.', cursor);
+        await fixture.client.ping();
+      }
     });
   }, 120_000);
   test.each([['false', false], ['true', true]] as const)('creates one independent child with persisted parentage and schedules wrapped input in the source chat (held acknowledgment: %s)', async (_label, holdAcknowledgment) => {
@@ -252,6 +266,13 @@ describe('assistant start and schedule commands', () => {
       const persisted: ChatRegistrySnapshot = JSON.parse(await readFile(join(fixture.dirs.workspace, 'chats.json'), 'utf8'));
       const registry = persisted.sessions[outcome.chatId]!;
       expect(registry.preambleSelection).toEqual({ revision: 0, orderedPreambleIds: [] });
+      if (process.env.GARCON_TEST_TRACE_DIR) {
+        await Promise.all([
+          waitForAssistantTerminal(fixture, source, `echo:${garconCommandResultContent(outcome)}`, cursor),
+          fixture.client.waitForTurnTerminal(outcome.chatId, undefined, { afterIndex: cursor }),
+        ]);
+        await fixture.client.ping();
+      }
     });
   }, 60_000);
 });

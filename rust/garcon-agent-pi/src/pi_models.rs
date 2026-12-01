@@ -12,6 +12,7 @@ use futures::{FutureExt, future::LocalBoxFuture};
 #[cfg(unix)]
 use garcon_agents_common::lifecycle::process_control::{TerminationSignal, signal_group};
 use garcon_agents_common::{
+    execution::admission::check_signal,
     shared::shared_probe::{InFlightProbes, shared_probe, wait_unless_aborted},
     spawn_failure::spawn_failure,
 };
@@ -129,7 +130,7 @@ pub async fn get_pi_available_models(
     binary: &str,
     signal: &CancellationToken,
 ) -> ExecutorResult<Vec<AgentModelOption>> {
-    check_abort(signal)?;
+    check_signal(Some(signal))?;
     let mut env = build_pi_cli_env(Some(&IndexMap::from_iter([(
         "NO_COLOR".to_owned(),
         "1".to_owned(),
@@ -174,11 +175,11 @@ pub async fn get_pi_available_models(
     stop_discovery_process(&mut child, pid, &stopped).await?;
     if output_limit_reached.get() {
         // Bun's maxBuffer kills the process and reports its exit, not a pipe error.
-        check_abort(signal)?;
+        check_signal(Some(signal))?;
         return Err(discovery_exit_error(exit_code(child.wait().await?)));
     }
     let (stdout, stderr, status) = result?;
-    check_abort(signal)?;
+    check_signal(Some(signal))?;
     let code = exit_code(status);
     if code != 0 {
         return Err(discovery_exit_error(code));
@@ -322,10 +323,10 @@ impl PiModelCatalogService {
         signal: Option<&CancellationToken>,
     ) -> ExecutorResult<Vec<AgentModelOption>> {
         if let Some(signal) = signal {
-            check_abort(signal)?;
+            check_signal(Some(signal))?;
         }
         let lifetime = self.0.lifetime.borrow().clone();
-        check_abort(&lifetime)?;
+        check_signal(Some(&lifetime))?;
         let now = self.0.clock.now_ms();
         if let Some((until, models)) = &*self.0.cache.borrow()
             && now < *until
@@ -356,9 +357,9 @@ impl PiModelCatalogService {
             Ok(models) => Ok(models),
             Err(error) => {
                 if let Some(signal) = signal {
-                    check_abort(signal)?;
+                    check_signal(Some(signal))?;
                 }
-                check_abort(&self.0.lifetime.borrow())?;
+                check_signal(Some(&self.0.lifetime.borrow()))?;
                 Ok(error
                     .downcast_ref::<ModelDiscoveryUnavailableError>()
                     .map_or_else(|| self.0.stale_models(), |error| error.stale_models.clone()))
@@ -426,7 +427,7 @@ impl State {
                     _ = sleep(Duration::from_millis(delay)) => (),
                 }
             }
-            let result = match check_abort(signal) {
+            let result = match check_signal(Some(signal)) {
                 Ok(()) => (self.discover)(signal.clone()).await,
                 Err(error) => Err(error),
             };
@@ -478,11 +479,4 @@ impl State {
         }
         DiscoveryOutcome::Unavailable(error)
     }
-}
-
-pub(crate) fn check_abort(signal: &CancellationToken) -> ExecutorResult<()> {
-    if signal.is_cancelled() {
-        return Err(abort_error());
-    }
-    Ok(())
 }
