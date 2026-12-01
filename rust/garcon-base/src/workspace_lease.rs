@@ -582,6 +582,113 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_heartbeat_that_ends_without_a_stop_request_reports_compromise() {
+        let root = tempfile::tempdir().unwrap();
+        let reported = Rc::new(RefCell::new(None));
+        let ownership = Rc::new(Cell::new(Ownership::Released));
+        let result = run_heartbeat(
+            Heartbeat {
+                path: root.path().join(WORKSPACE_LOCK_NAME),
+                ownership: ownership.clone(),
+                stale: 30_000,
+                update: 5_000,
+                mtime: 0,
+                precision: MtimePrecision::Milliseconds,
+                last_update: 0,
+                next_update: time::Instant::now(),
+                clock: Rc::new(SystemClock),
+                stop: CancellationToken::new(),
+            },
+            Some(Box::new({
+                let reported = reported.clone();
+                move |error| *reported.borrow_mut() = Some(error.to_string())
+            })),
+        )
+        .await;
+        assert!(result.is_ok());
+        assert_eq!(ownership.get(), Ownership::Compromised);
+        assert_eq!(
+            reported.borrow().as_deref(),
+            Some("Workspace lease heartbeat stopped unexpectedly")
+        );
+    }
+
+    #[test]
+    fn dropping_a_running_heartbeat_reports_compromise_and_keeps_the_lock() {
+        let root = tempfile::tempdir().unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let local = task::LocalSet::new();
+        let reported = Rc::new(RefCell::new(None));
+        let lease = local.block_on(&runtime, async {
+            let lease = acquire_workspace_lease(
+                root.path(),
+                WorkspaceLeaseOptions {
+                    retries: Some(0),
+                    on_compromised: Some(Box::new({
+                        let reported = reported.clone();
+                        move |error| *reported.borrow_mut() = Some(error.to_string())
+                    })),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+            // Lets the heartbeat start and wait for its first update.
+            time::sleep(Duration::from_millis(20)).await;
+            lease
+        });
+        assert!(reported.borrow().is_none());
+        drop(local);
+        assert_eq!(
+            reported.borrow().as_deref(),
+            Some("Workspace lease heartbeat stopped unexpectedly")
+        );
+        let lock = lease.workspace_dir.join(WORKSPACE_LOCK_NAME);
+        drop(lease);
+        assert!(lock.is_dir());
+    }
+
+    #[tokio::test]
+    async fn a_failed_lock_removal_returns_its_error_without_reporting_compromise() {
+        let root = tempfile::tempdir().unwrap();
+        task::LocalSet::new()
+            .run_until(async {
+                let reported = Rc::new(Cell::new(false));
+                let lease = acquire_workspace_lease(
+                    root.path(),
+                    WorkspaceLeaseOptions {
+                        retries: Some(0),
+                        on_compromised: Some(Box::new({
+                            let reported = reported.clone();
+                            move |_| reported.set(true)
+                        })),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap();
+                // A file inside the lock directory makes its removal fail.
+                std::fs::write(
+                    lease
+                        .workspace_dir
+                        .join(WORKSPACE_LOCK_NAME)
+                        .join("blocker"),
+                    "",
+                )
+                .unwrap();
+                assert!(matches!(
+                    lease.release().await,
+                    Err(ReleaseWorkspaceLeaseError::Io(_))
+                ));
+                assert!(!reported.get());
+            })
+            .await;
+    }
+
+    #[tokio::test]
     async fn dropping_a_lease_before_the_local_set_ends_removes_the_lock() {
         let root = tempfile::tempdir().unwrap();
         let lock = root.path().join(WORKSPACE_LOCK_NAME);
