@@ -1,6 +1,6 @@
 {
   "scripted OpenCode fork while running > seeds point and whole-session forks from their native prefixes": {
-    "projection": 2,
+    "projection": 4,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

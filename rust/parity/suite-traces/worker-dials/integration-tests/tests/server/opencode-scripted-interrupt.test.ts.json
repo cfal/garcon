@@ -1,6 +1,6 @@
 {
   "scripted OpenCode interrupt lifecycle > kills the provider process tree before replacing a crashed Garcon": {
-    "projection": 2,
+    "projection": 4,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -988,7 +988,7 @@
     }
   },
   "scripted OpenCode interrupt lifecycle > stops a held active model turn exactly once and recovers on the next turn": {
-    "projection": 2,
+    "projection": 4,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2064,7 +2064,7 @@
     }
   },
   "scripted OpenCode interrupt lifecycle > stops an active shell tool and preserves the stopped transcript shape": {
-    "projection": 2,
+    "projection": 4,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3452,7 +3452,7 @@
     }
   },
   "scripted OpenCode unrequested native abort > surfaces the failure and recovers on the next turn": {
-    "projection": 2,
+    "projection": 4,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
