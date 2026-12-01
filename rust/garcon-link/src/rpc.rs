@@ -1235,10 +1235,16 @@ impl ExecutorRpc {
                     .get("seq")
                     .and_then(positive_sequence)
                     .ok_or_else(|| protocol_error("Invalid producer sequence"))?;
-                return handler(AgentProducerFrame {
-                    seq,
-                    notification: opaque_field(&frame, "notification"),
-                });
+                let notification = opaque_field(&frame, "notification");
+                let commits_transcript = matches!(
+                    notification["event"]["type"].as_str(),
+                    Some("rows" | "run-ended")
+                );
+                handler(AgentProducerFrame { seq, notification })?;
+                if commits_transcript {
+                    self.transport.defer_after_producer_message();
+                }
+                return Ok(());
             }
             "producer-ack" => {
                 let acknowledgements = parse_producer_ack(&frame)
