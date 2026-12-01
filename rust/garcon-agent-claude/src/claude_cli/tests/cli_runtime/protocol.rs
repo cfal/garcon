@@ -287,7 +287,10 @@ async fn a_rejected_failed_start_event_is_logged_without_unwinding() {
         assert!(events.types().is_empty());
         let rejected = fixture.logger.at("error");
         assert_eq!(rejected.len(), 1);
-        assert_eq!(rejected[0].0, "Claude publisher rejected a failed start event");
+        assert_eq!(
+            rejected[0].0,
+            "Claude publisher rejected a failed start event"
+        );
         fixture.runtime.shutdown().await.unwrap();
     })
     .await;

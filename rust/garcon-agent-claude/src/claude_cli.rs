@@ -842,8 +842,7 @@ impl ClaudeCli {
                 },
                 working_directory: None,
             };
-            if let Err(report) =
-                contain_sync("claude.turn.publish", || (operation.publish)(ended))
+            if let Err(report) = contain_sync("claude.turn.publish", || (operation.publish)(ended))
             {
                 log_panic(
                     self.logger.as_ref(),

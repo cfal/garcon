@@ -549,7 +549,12 @@ impl ClaudeProcessTransport {
             match contain_future("claude.transport.retire", process.retire(shutdown)).await {
                 Ok(result) => result,
                 Err(report) => {
-                    log_panic(process.logger.as_ref(), "Claude CLI retirement failed", &report, []);
+                    log_panic(
+                        process.logger.as_ref(),
+                        "Claude CLI retirement failed",
+                        &report,
+                        [],
+                    );
                     Err("Claude CLI retirement panicked".to_owned())
                 }
             }
