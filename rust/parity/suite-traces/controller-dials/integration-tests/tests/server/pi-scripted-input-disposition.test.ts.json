@@ -1,5 +1,6 @@
 {
   "uses the real CLI handled steering disposition without replaying the input": {
+    "projection": 2,
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
         "1": [
@@ -920,6 +921,26 @@
             }
           ]
         }
+      },
+      "lifetime": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-session-created",
+              "chat": "{{chatId1}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn1}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn2}}"
+            }
+          ]
+        }
       }
     },
     "replyPayloads": {
@@ -1131,6 +1152,7 @@
     }
   },
   "uses the real CLI independent steering disposition without replaying the input": {
+    "projection": 2,
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
         "1": [
@@ -2098,6 +2120,26 @@
               "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": "{{view1}}"
+            }
+          ]
+        }
+      },
+      "lifetime": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-session-created",
+              "chat": "{{chatId1}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn1}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn2}}"
             }
           ]
         }
@@ -2318,6 +2360,7 @@
     }
   },
   "uses the real CLI transformed steering disposition without replaying the input": {
+    "projection": 2,
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
         "1": [
@@ -3288,6 +3331,26 @@
             }
           ]
         }
+      },
+      "lifetime": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-session-created",
+              "chat": "{{chatId1}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn1}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn2}}"
+            }
+          ]
+        }
       }
     },
     "replyPayloads": {
@@ -3505,6 +3568,7 @@
     }
   },
   "settles a real handled steer acknowledgement after its target run ends": {
+    "projection": 2,
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
         "1": [
@@ -4422,6 +4486,26 @@
               "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": "{{view1}}"
+            }
+          ]
+        }
+      },
+      "lifetime": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-session-created",
+              "chat": "{{chatId1}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn1}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn2}}"
             }
           ]
         }
@@ -4636,6 +4720,7 @@
     }
   },
   "settles a real queued steer acknowledgement after its target run ends": {
+    "projection": 2,
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
         "1": [
@@ -5556,6 +5641,26 @@
             }
           ]
         }
+      },
+      "lifetime": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-session-created",
+              "chat": "{{chatId1}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn1}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn2}}"
+            }
+          ]
+        }
       }
     },
     "replyPayloads": {
@@ -5767,6 +5872,7 @@
     }
   },
   "retires post-settlement work before the next turn (independent settled=false)": {
+    "projection": 2,
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
         "1": [
@@ -6684,6 +6790,26 @@
               "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": "{{view1}}"
+            }
+          ]
+        }
+      },
+      "lifetime": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-session-created",
+              "chat": "{{chatId1}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn1}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn2}}"
             }
           ]
         }
@@ -6898,6 +7024,7 @@
     }
   },
   "retires post-settlement work before the next turn (independent settled=true)": {
+    "projection": 2,
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
         "1": [
@@ -7815,6 +7942,26 @@
               "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": "{{view1}}"
+            }
+          ]
+        }
+      },
+      "lifetime": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-session-created",
+              "chat": "{{chatId1}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn1}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn2}}"
             }
           ]
         }

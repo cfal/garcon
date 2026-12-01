@@ -1,5 +1,6 @@
 {
   "reloads a long Pi active path and retains compaction edits while serving other requests": {
+    "projection": 2,
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
         "1": [

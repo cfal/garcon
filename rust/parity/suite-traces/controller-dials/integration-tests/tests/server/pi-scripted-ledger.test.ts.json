@@ -1,5 +1,6 @@
 {
   "commits input before Pi starts and stores session and provider events in order": {
+    "projection": 2,
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
         "1": [
@@ -967,6 +968,26 @@
             }
           ]
         }
+      },
+      "lifetime": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-session-created",
+              "chat": "{{chatId1}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn1}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn2}}"
+            }
+          ]
+        }
       }
     },
     "replyPayloads": {
@@ -1179,6 +1200,7 @@
     }
   },
   "commits exact steer input before the real Pi input hook": {
+    "projection": 2,
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
         "1": [
@@ -2011,6 +2033,7 @@
     }
   },
   "records one core interruption before a held Pi turn can finish": {
+    "projection": 2,
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
         "1": [
@@ -2918,6 +2941,7 @@
     }
   },
   "keeps an established Pi source after a fresh start fails": {
+    "projection": 2,
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
         "1": [
@@ -3978,6 +4002,26 @@
           ]
         }
       },
+      "lifetime": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-session-created",
+              "chat": "{{chatId1}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn1}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn2}}"
+            }
+          ]
+        }
+      },
       "deletion": {
         "1": {
           "{{chatId2}}": [
@@ -4240,6 +4284,7 @@
     }
   },
   "keeps a Pi failure and recovery on their own ledger while another source is active": {
+    "projection": 2,
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
         "1": [
@@ -5570,6 +5615,22 @@
               "type": "agent-run-finished",
               "chat": "{{chatId1}}",
               "detail": "{{turn1}}"
+            }
+          ],
+          "{{chatId2}}": [
+            {
+              "type": "chat-session-created",
+              "chat": "{{chatId2}}"
+            },
+            {
+              "type": "agent-run-failed",
+              "chat": "{{chatId2}}",
+              "detail": "{{turn1}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId2}}",
+              "detail": "{{turn2}}"
             }
           ]
         }
