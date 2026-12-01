@@ -41,9 +41,10 @@ libc = "0.2"
 nix = { version = "0.28", features = ["process", "signal"] }
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem", "Win32_System_Threading"] }
 
 [dev-dependencies]
+garcon-base = { workspace = true, features = ["test-support"] }
 garcon-cases.workspace = true
 rcgen = { version = "0.14", default-features = false, features = ["pem", "ring"] }
 tokio = { workspace = true, features = ["test-util"] }
