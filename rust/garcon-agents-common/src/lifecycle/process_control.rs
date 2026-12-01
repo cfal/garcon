@@ -1,4 +1,4 @@
-use std::{future::Future, io, process::ExitStatus, time::Duration};
+use std::{ffi::OsStr, future::Future, io, process::ExitStatus, time::Duration};
 
 #[cfg(unix)]
 use nix::{
@@ -14,6 +14,67 @@ use tokio::{
 pub enum TerminationSignal {
     Sigterm,
     Sigkill,
+}
+
+/// Launches a command whose configuration sets the child's PATH explicitly.
+/// Absolute candidates let GNU/Linux use posix_spawn instead of a full fork.
+/// The configuration may be called more than once if a candidate does not launch.
+pub fn spawn_with_child_path(
+    binary: impl AsRef<OsStr>,
+    path: Option<&OsStr>,
+    configure: impl Fn(&mut Command),
+) -> io::Result<Child> {
+    let binary = binary.as_ref();
+    let build = |program: &OsStr| {
+        let mut command = Command::new(program);
+        configure(&mut command);
+        command
+    };
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    if !binary.is_empty()
+        && !binary.as_encoded_bytes().contains(&b'/')
+        && let Some(path) = path
+    {
+        let mut entries = std::env::split_paths(path).peekable();
+        while let Some(directory) = entries.next() {
+            if !directory.is_absolute() {
+                break;
+            }
+            // A script's interpreter sees the exec filename as $0, slashes included.
+            let mut candidate = directory.into_os_string();
+            candidate.push("/");
+            candidate.push(binary);
+            match build(&candidate).arg0(binary).spawn() {
+                Err(error)
+                    if matches!(error.raw_os_error(), Some(libc::ENOENT | libc::ENOTDIR)) =>
+                {
+                    if entries.peek().is_none() {
+                        return Err(error);
+                    }
+                }
+                Err(error)
+                    if matches!(
+                        error.raw_os_error(),
+                        Some(
+                            libc::EACCES
+                                | libc::ENOEXEC
+                                | libc::ENAMETOOLONG
+                                | libc::ESTALE
+                                | libc::ENODEV
+                                | libc::ETIMEDOUT
+                        )
+                    ) =>
+                {
+                    break;
+                }
+                result => return result,
+            }
+        }
+    }
+    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+    let _ = path;
+    // Keep execvp's CWD-relative search, errno precedence, and script fallback.
+    build(binary).spawn()
 }
 
 /// Spawns a detached session leader on Unix.
@@ -100,6 +161,136 @@ mod tests {
     use std::{cell::RefCell, future::ready};
 
     use super::*;
+
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    mod child_path {
+        use super::*;
+        use std::{
+            ffi::OsString,
+            fs,
+            os::unix::{ffi::OsStringExt, fs::symlink},
+            path::Path,
+            process::Stdio,
+        };
+
+        use crate::spawn_failure::spawn_failure_in;
+        use garcon_cases::fixtures::write_executable;
+
+        const TOOL: &str = "synthetic-path-tool";
+
+        fn configure(command: &mut Command, path: &OsStr, cwd: &Path) {
+            command
+                .args(["-c", "printf '%s:%s' \"$0\" \"$SYNTHETIC\""])
+                .current_dir(cwd)
+                .env_clear()
+                .env("PATH", path)
+                .env("SYNTHETIC", "child")
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped());
+        }
+
+        async fn compare(path: &OsStr, cwd: &Path) -> Vec<u8> {
+            let found = spawn_with_child_path(TOOL, Some(path), |command| {
+                configure(command, path, cwd);
+            })
+            .unwrap()
+            .wait_with_output()
+            .await
+            .unwrap();
+            let mut original = Command::new(TOOL);
+            configure(&mut original, path, cwd);
+            let expected = original.output().await.unwrap();
+            assert!(expected.status.success(), "{:?}", expected.stderr);
+            assert_eq!(found.status, expected.status);
+            assert_eq!(found.stderr, expected.stderr);
+            assert_eq!(found.stdout, expected.stdout);
+            found.stdout
+        }
+
+        #[tokio::test]
+        async fn uses_the_child_path_in_order_without_changing_argv_zero() {
+            let cwd = tempfile::tempdir().unwrap();
+            let first = cwd.path().join(OsString::from_vec(b"first-\xff".to_vec()));
+            let second = cwd.path().join("second");
+            fs::create_dir(&first).unwrap();
+            fs::create_dir(&second).unwrap();
+            symlink("/bin/sh", first.join(TOOL)).unwrap();
+            write_executable(&second.join(TOOL), b"#!/bin/sh\necho wrong\n", 0o755).unwrap();
+            let path = std::env::join_paths([cwd.path().join("missing"), first, second]).unwrap();
+            assert_eq!(
+                compare(&path, cwd.path()).await,
+                b"synthetic-path-tool:child"
+            );
+        }
+
+        #[tokio::test]
+        async fn preserves_the_missing_executable_diagnostic_and_retries_lookup_next_time() {
+            let cwd = tempfile::tempdir().unwrap();
+            let path = cwd.path().as_os_str();
+            let lookup = || {
+                spawn_with_child_path(TOOL, Some(path), |command| {
+                    configure(command, path, cwd.path());
+                })
+            };
+            let error = lookup().unwrap_err();
+            assert_eq!(error.raw_os_error(), Some(libc::ENOENT));
+            assert_eq!(
+                spawn_failure_in(TOOL, Some(path), error).to_string(),
+                "Executable not found in $PATH: \"synthetic-path-tool\"",
+            );
+            symlink("/bin/sh", cwd.path().join(TOOL)).unwrap();
+            assert!(lookup().unwrap().wait().await.unwrap().success());
+        }
+
+        #[tokio::test]
+        async fn preserves_relative_and_empty_entries_in_the_child_working_directory() {
+            let cwd = tempfile::tempdir().unwrap();
+            let relative = cwd.path().join("relative");
+            fs::create_dir(&relative).unwrap();
+            for directory in [cwd.path(), &relative] {
+                write_executable(
+                    &directory.join(TOOL),
+                    b"#!/bin/sh\nprintf '%s' \"$0\"\n",
+                    0o755,
+                )
+                .unwrap();
+            }
+            assert_eq!(
+                compare(OsStr::new("relative:"), cwd.path()).await,
+                b"relative/synthetic-path-tool"
+            );
+            assert_eq!(
+                compare(OsStr::new(":relative"), cwd.path()).await,
+                b"synthetic-path-tool"
+            );
+            let mut absolute = cwd.path().as_os_str().to_os_string();
+            absolute.push("/");
+            let output = compare(&absolute, cwd.path()).await;
+            absolute.push("/synthetic-path-tool");
+            assert_eq!(output, absolute.as_encoded_bytes());
+        }
+
+        #[tokio::test]
+        async fn preserves_execvp_permission_and_script_fallback() {
+            let cwd = tempfile::tempdir().unwrap();
+            let blocked = cwd.path().join("blocked");
+            fs::create_dir(&blocked).unwrap();
+            write_executable(&blocked.join(TOOL), b"not executable", 0o644).unwrap();
+            let error = spawn_with_child_path(TOOL, Some(blocked.as_os_str()), |command| {
+                configure(command, blocked.as_os_str(), cwd.path());
+            })
+            .unwrap_err();
+            assert_eq!(error.raw_os_error(), Some(libc::EACCES));
+            write_executable(&cwd.path().join(TOOL), b"printf fallback\n", 0o755).unwrap();
+            assert_eq!(
+                compare(cwd.path().as_os_str(), cwd.path()).await,
+                b"fallback"
+            );
+            let path = std::env::join_paths([&blocked, cwd.path()]).unwrap();
+            assert_eq!(compare(&path, cwd.path()).await, b"fallback");
+        }
+    }
 
     #[tokio::test(start_paused = true)]
     async fn sends_term_immediately_and_gives_each_signal_its_grace() {

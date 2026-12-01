@@ -10,6 +10,7 @@ use base64::{
     Engine, alphabet,
     engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig},
 };
+use garcon_agents_common::lifecycle::process_control::spawn_with_child_path;
 use garcon_agents_common::shared::shared_probe::wait_unless_aborted;
 use garcon_agents_common::spawn_failure::spawn_failure_in;
 use garcon_interface::{
@@ -23,7 +24,6 @@ use garcon_js::{
 };
 use indexmap::IndexMap;
 use serde::Serialize;
-use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -244,25 +244,27 @@ async fn run_codex_login_status(
     tokio::fs::create_dir_all(config.home()?).await?;
     let env = effective_codex_environment(config, environment())?;
     let resolved = resolve_codex_cli(env.get("GARCON_CODEX_CLI").map(String::as_str))?;
-    let child = Command::new(&resolved.command)
-        .args(["login", "status"])
-        .env_clear()
-        .envs(&env)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(cfg!(not(unix)))
-        .spawn()
-        .map_err(|error| -> Box<dyn std::error::Error> {
-            let path = env.get("PATH").or_else(|| env.get("Path")).map(OsStr::new);
-            let error = spawn_failure_in(&resolved.command, path, error);
-            if error.kind() == io::ErrorKind::NotFound {
-                AgentIntegrationError::new(Code::PROVIDER_FAILURE, CODEX_CLI_NOT_FOUND, false, None)
-                    .into()
-            } else {
-                error.into()
-            }
-        })?;
+    let path = env.get("PATH").map(OsStr::new);
+    let child = spawn_with_child_path(&resolved.command, path, |command| {
+        command
+            .args(["login", "status"])
+            .env_clear()
+            .envs(&env)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(cfg!(not(unix)));
+    })
+    .map_err(|error| -> Box<dyn std::error::Error> {
+        let diagnostic_path = path.or_else(|| env.get("Path").map(OsStr::new));
+        let error = spawn_failure_in(&resolved.command, diagnostic_path, error);
+        if error.kind() == io::ErrorKind::NotFound {
+            AgentIntegrationError::new(Code::PROVIDER_FAILURE, CODEX_CLI_NOT_FOUND, false, None)
+                .into()
+        } else {
+            error.into()
+        }
+    })?;
     let (stdout, stderr, code) =
         super::app_server::cli_process::collect_codex_command(child).await?;
     let output = [trim(&stdout), trim(&stderr)]

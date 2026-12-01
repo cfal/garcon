@@ -2,6 +2,7 @@
 
 use std::{
     cell::{Cell, RefCell},
+    ffi::OsStr,
     io,
     process::{ExitStatus, Stdio},
     rc::Rc,
@@ -13,6 +14,7 @@ use futures::{FutureExt, future::LocalBoxFuture};
 use garcon_agents_common::lifecycle::process_control::{TerminationSignal, signal_group};
 use garcon_agents_common::{
     execution::admission::check_signal,
+    lifecycle::process_control::spawn_with_child_path,
     shared::shared_probe::{InFlightProbes, shared_probe, wait_unless_aborted},
     spawn_failure::spawn_failure,
 };
@@ -23,9 +25,11 @@ use garcon_interface::{
 };
 use garcon_js::{Clock, SystemClock, trim, trim_end, utf16};
 use indexmap::IndexMap;
+#[cfg(windows)]
+use tokio::process::Command;
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
-    process::{Child, Command},
+    process::Child,
     time::sleep,
 };
 use tokio_util::sync::CancellationToken;
@@ -136,20 +140,20 @@ pub async fn get_pi_available_models(
         "1".to_owned(),
     )])));
     env.shift_remove("FORCE_COLOR");
-    let mut command = Command::new(binary);
-    command
-        .arg("--list-models")
-        .env_clear()
-        .envs(env)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    #[cfg(unix)]
-    command.process_group(0);
-    let mut child = command
-        .spawn()
-        .map_err(|error| spawn_failure(binary, error))?;
+    let path = env.get("PATH").map(OsStr::new);
+    let mut child = spawn_with_child_path(binary, path, |command| {
+        command
+            .arg("--list-models")
+            .env_clear()
+            .envs(&env)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        #[cfg(unix)]
+        command.process_group(0);
+    })
+    .map_err(|error| spawn_failure(binary, error))?;
     let pid = child.id();
     let mut stdout = child.stdout.take();
     let mut stderr = child.stderr.take();
