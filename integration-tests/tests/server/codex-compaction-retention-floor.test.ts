@@ -5,6 +5,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { restartWithSeededChat } from '../../support/persisted-chat.js';
+import { captureFixtureSettingsBeforeRestart } from '../../support/startup-preferences-barrier.js';
 
 const FIRST_PROMPT = 'pre-compaction prompt';
 const FIRST_ANSWER = 'pre-compaction answer';
@@ -65,6 +66,7 @@ describe('Codex compaction interleaving', () => {
     });
 
     await withIntegrationFixture('codex-compaction-interleaving', async (fixture) => {
+      await captureFixtureSettingsBeforeRestart(fixture.client);
       await restartWithSeededChat(fixture, chatId, {
         agentId: 'codex', model: 'gpt-5.6-sol', agentSessionId,
         nativeSession: { ownerId: 'codex', schemaVersion: 1, value: { path: nativePath, agentSessionId } },
