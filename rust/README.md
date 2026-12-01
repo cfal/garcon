@@ -823,6 +823,27 @@ bun rust/parity/cli.ts suites --lanes controller-dials,worker-dials --require-tr
   --left original,original,original --right rust,rust,original "${suites[@]}"
 ```
 
+`traces record --strict` also records the client-dependent order: `projection`
+names the projection that recorded the golden, `chatOrder` gates the order
+tracks, and `receiveOrder` with `replyPayloads` diagnoses interleavings. The
+comparer refuses a golden whose stamp is missing or older than
+`PROJECTION_VERSION` in `src/chat-order.ts`. The suite runner gives that file
+its own `stale-golden` status and lists each title as `TRACE STALE GOLDEN`;
+`traces compare` and `traces replay` report it the same way. That is neither a
+match nor a difference, and the run fails until the golden is recorded again.
+Re-publications are collapsed before the recorded runs are
+compared, so a value the original repeated a different number of times
+keeps one contract. As with the legacy streams, a value the runs disagree
+on becomes a wildcard. A title whose frames or their order differ between the
+runs stays legacy only and is reported as `UNSTABLE CONTRACT`. Bump the constant whenever the
+projection changes what a golden holds.
+
+Set `GARCON_PARITY_RAW_TRACES` to a directory to keep each sample's raw JSONL
+beside its JUnit report, in `<directory>/<lane>/<suite>/<stack>-record-<run>/`
+for the recorder and `<directory>/<lane>/<suite>/<stack>-compare-<side>/` for
+the runner. A kept capture projects a golden again with a later projection
+without a new run.
+
 `--require-traces` checks every selected lane and file for a golden or a
 whole-test unstable-original declaration before starting tests. The projection
 retains each socket's broadcast payloads and its per-chat order of row,
