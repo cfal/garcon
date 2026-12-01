@@ -163,6 +163,7 @@ pub fn create_scheduled_prompt_routes(
                     .await?
             }
         })
+        .workspace_mutation()
     };
     let base = "/api/v1/scheduled-prompts";
     let mut routes = RouteMap::from([(base.into(), [(Method::GET, get)].into())]);
@@ -209,7 +210,8 @@ pub fn create_scheduled_prompt_routes(
                     })
                     .await?
             }
-        });
+        })
+        .workspace_mutation();
         routes.entry(path.into()).or_default().insert(method, route);
     }
     routes

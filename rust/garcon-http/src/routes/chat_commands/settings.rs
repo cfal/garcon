@@ -67,6 +67,7 @@ pub fn create_chat_settings_routes(
                 }
             }
         })
+        .workspace_mutation()
     };
     let project = Route::new(Default::default(), move |request, _, context| {
         let commands = commands.clone();
@@ -89,7 +90,8 @@ pub fn create_chat_settings_routes(
                 Err(error) => command_error(error.as_ref()),
             }
         }
-    });
+    })
+    .workspace_mutation();
     RouteMap::from([
         (
             "/api/v1/chats/execution-settings".into(),

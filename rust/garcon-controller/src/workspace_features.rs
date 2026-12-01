@@ -81,6 +81,7 @@ pub struct WorkspaceFeatures {
     notifier: Rc<TelegramNotifier>,
     telegram_requests: TrackedTasks,
     telegram_writes: tokio_util::task::TaskTracker,
+    telegram_persistence: garcon_base::persistence::Persistence,
     observers: Observers,
     routes: RouteMap<Route>,
 }
@@ -212,6 +213,7 @@ pub fn compose_workspace_features(
     };
     let telegram_requests = TrackedTasks::default();
     let telegram_writes = tokio_util::task::TaskTracker::new();
+    let telegram_persistence = telegram.persistence();
     let routes = compose_routes([
         &create_pull_request_review_routes(reviews.clone()),
         &create_app_settings_routes(settings.clone(), remote_settings.clone()),
@@ -229,6 +231,7 @@ pub fn compose_workspace_features(
         notifier,
         telegram_requests,
         telegram_writes,
+        telegram_persistence,
         observers,
         routes,
     })
@@ -302,6 +305,10 @@ impl WorkspaceFeatures {
         self.telegram_requests.wait().await;
         self.telegram_writes.close();
         self.telegram_writes.wait().await;
+    }
+
+    pub(crate) fn telegram_persistence(&self) -> garcon_base::persistence::Persistence {
+        self.telegram_persistence.clone()
     }
 
     pub fn close(&self) {

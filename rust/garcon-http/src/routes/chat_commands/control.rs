@@ -71,6 +71,7 @@ pub fn create_chat_stop_routes(
                 }
             }
         })
+        .workspace_mutation()
     };
     let interrupt = Route::new(Default::default(), move |request, _, context| {
         let commands = commands.clone();
@@ -92,7 +93,8 @@ pub fn create_chat_stop_routes(
                 Err(error) => command_error(error.as_ref()),
             }
         }
-    });
+    })
+    .workspace_mutation();
     RouteMap::from([
         ("/api/v1/chats/stop".into(), [(Method::POST, stop)].into()),
         (
@@ -128,7 +130,8 @@ pub fn create_chat_permission_routes(
                 Err(error) => command_error(error.as_ref()),
             }
         }
-    });
+    })
+    .workspace_mutation();
     RouteMap::from([(
         "/api/v1/chats/permissions/decision".into(),
         [(Method::POST, decision)].into(),
@@ -157,7 +160,8 @@ pub fn create_chat_compact_routes(
                 Err(error) => command_error(error.as_ref()),
             }
         }
-    });
+    })
+    .workspace_mutation();
     RouteMap::from([(
         "/api/v1/chats/compact".into(),
         [(Method::POST, compact)].into(),
@@ -215,6 +219,7 @@ pub fn create_chat_delete_routes(
                 Err(error) => command_error(error.as_ref()),
             }
         }
-    });
+    })
+    .workspace_mutation();
     RouteMap::from([("/api/v1/chats".into(), [(Method::DELETE, delete)].into())])
 }

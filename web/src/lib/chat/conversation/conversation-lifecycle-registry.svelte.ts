@@ -1,4 +1,4 @@
-import type { ChatProcessingPhase } from '$shared/chat-types';
+import { isStopSatisfied, type ChatProcessingPhase } from '$shared/chat-types';
 import type { ChatSessionsPort } from '$lib/chat/sessions/chat-sessions-contract.js';
 import type { ConversationUiPort } from './conversation-ui-state.svelte.js';
 import {
@@ -35,7 +35,9 @@ export class ConversationLifecycleRegistry implements ConversationLifecyclePort 
 	readonly #byChatId = $state.raw<Record<string, ConversationLifecycleState>>({});
 	readonly #removeProcessingPresentation: () => void;
 	readonly #removeTerminalListeners: readonly (() => void)[];
-	readonly #turnReplies = new ConversationTurnReplies((chatId) => this.beginTurn(chatId));
+	readonly #turnReplies = new ConversationTurnReplies((chatId) =>
+		this.forChat(chatId).beginTurnFromReply(chatId),
+	);
 
 	constructor(options: {
 		sessions: Pick<ChatSessionsPort, 'processingPhase'>;
@@ -46,6 +48,7 @@ export class ConversationLifecycleRegistry implements ConversationLifecyclePort 
 		this.#removeProcessingPresentation = options.processing.addPresentation({
 			currentChatId: null,
 			matchesChat: () => true,
+			reconnectChatIds: () => this.pendingReplyChatIds(),
 			applyProcessingPhase: (chatId, phase) => this.applyProcessingPhase(chatId, phase),
 			applyProcessingSnapshotPhase: (chatId, phase, sentAt) =>
 				this.applyProcessingSnapshotPhase(chatId, phase, sentAt),
@@ -58,6 +61,9 @@ export class ConversationLifecycleRegistry implements ConversationLifecyclePort 
 				this.#turnReplies.recordTerminal(chatId, turnId)),
 			options.pushEvents.onMessageType('agent-run-failed', ({ chatId, turnId }) =>
 				this.#turnReplies.recordTerminal(chatId, turnId)),
+			options.pushEvents.onMessageType('chat-session-stopped', ({ chatId, outcome }) => {
+				if (isStopSatisfied(outcome)) this.#turnReplies.recordStopped(chatId);
+			}),
 		];
 	}
 
@@ -107,6 +113,7 @@ export class ConversationLifecycleRegistry implements ConversationLifecyclePort 
 
 	applyProcessingPhase(chatId: string, phase: ChatProcessingPhase | null): void {
 		if (phase === null) {
+			this.#turnReplies.recordStopped(chatId);
 			this.get(chatId)?.applyProcessingPhase(chatId, null);
 			return;
 		}
@@ -119,6 +126,7 @@ export class ConversationLifecycleRegistry implements ConversationLifecyclePort 
 		sentAt: number | null,
 	): void {
 		if (phase === null) {
+			this.#turnReplies.recordStopped(chatId);
 			this.get(chatId)?.applyProcessingSnapshotPhase(chatId, null, sentAt);
 			return;
 		}

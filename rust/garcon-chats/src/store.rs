@@ -2,6 +2,7 @@
 
 mod mutations;
 
+use garcon_base::persistence::Persistence;
 use garcon_base::reference_retention::{ReferenceLease, RetainReferences};
 use std::{
     cell::RefCell,
@@ -195,6 +196,7 @@ pub struct ChatRegistry {
     loaded_from_disk: bool,
     options: ChatRegistryOptions,
     write_lock: Mutex<()>,
+    persistence: Persistence,
     listeners: ListenerSet<RegistryCallback>,
     writes: tokio_util::task::TaskTracker,
 }
@@ -258,6 +260,7 @@ impl ChatRegistry {
             loaded_from_disk,
             options,
             write_lock: Mutex::new(()),
+            persistence: Persistence::default(),
             listeners: ListenerSet::default(),
             writes: tokio_util::task::TaskTracker::new(),
             state: RefCell::new(State {

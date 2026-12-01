@@ -202,7 +202,7 @@ async fn public_lifecycle_purges_idle_sources_and_shuts_down_the_live_peer() {
                 assert!(!root.path().join("retired-peer").exists());
                 fixture.mark("peer-output-peer").await;
                 published.notified().await;
-                runtime.shutdown();
+                runtime.shutdown().await;
                 wait_for_marker(root.path(), "retired-peer").await;
                 peer.await.unwrap();
                 assert!(runtime.running_sessions().is_empty());
@@ -248,6 +248,88 @@ async fn fences_another_turn_until_exit_independent_of_stdout_eof() {
         })
         .await;
     }
+}
+
+#[tokio::test]
+async fn shutdown_joins_current_and_previously_retired_native_writers() {
+    for released in [false, true] {
+        scenario(async move {
+            let runtime = Runtime::new();
+            let running = runtime.begin(runtime.request("hold-exit"));
+            runtime.seen("first-ready").await;
+            if released {
+                runtime
+                    .factory
+                    .release_session("synthetic-chat", Some("synthetic"));
+                assert!(runtime.factory.running_sessions().is_empty());
+            }
+            let mut stop = pin!(runtime.factory.shutdown());
+            let waited = futures::poll!(&mut stop).is_pending();
+            runtime.seen("term-seen").await;
+            runtime.assert_not_seen("exit-journal");
+            runtime.mark("allow-exit").await;
+            if waited {
+                stop.await;
+                assert!(runtime.root.path().join("exit-journal").exists());
+            }
+            running.await.unwrap().unwrap();
+            assert!(
+                waited,
+                "shutdown returned while the child could still write"
+            );
+        })
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn shutdown_retires_the_provisional_source_before_it_can_activate() {
+    scenario(async {
+        let runtime = Runtime::new();
+        let activated = Rc::new(Cell::new(false));
+        let mut request = runtime.request("hold-before-init").start;
+        request.on_session_activated = Some(Rc::new({
+            let activated = activated.clone();
+            move |_| {
+                activated.set(true);
+                Ok(())
+            }
+        }));
+        let start = tokio::task::spawn_local({
+            let factory = runtime.factory.clone();
+            async move { factory.start_session(request).await }
+        });
+        runtime.seen("provisional-ready").await;
+        assert!(runtime.factory.running_sessions().is_empty());
+        let mut stop = pin!(runtime.factory.shutdown());
+        let waited = futures::poll!(&mut stop).is_pending();
+        let terminated = timeout(Duration::from_secs(2), runtime.seen("provisional-term"))
+            .await
+            .is_ok();
+        runtime.assert_not_seen("provisional-journal");
+        runtime.mark("allow-exit").await;
+        if waited {
+            stop.await;
+            assert!(runtime.root.path().join("provisional-journal").exists());
+        }
+        let result = start.await.unwrap();
+        assert!(
+            terminated,
+            "shutdown did not signal the provisional Factory source"
+        );
+        assert!(
+            waited,
+            "shutdown returned while the provisional child could still write"
+        );
+        let Err(error) = result else {
+            panic!("Factory accepted the retired provisional start");
+        };
+        assert_eq!(error.to_string(), "Factory session source retired");
+        assert!(!activated.get());
+        assert!(runtime.events.borrow().is_empty());
+        assert!(runtime.factory.running_sessions().is_empty());
+    })
+    .await;
 }
 
 #[tokio::test]

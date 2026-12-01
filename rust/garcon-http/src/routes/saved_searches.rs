@@ -70,6 +70,7 @@ fn create_saved_search_routes_with_id(
                 }
             }
         })
+        .workspace_mutation()
     };
     RouteMap::from([
         (

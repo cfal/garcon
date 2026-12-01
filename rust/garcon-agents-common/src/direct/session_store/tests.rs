@@ -68,6 +68,27 @@ impl Fixture {
         Self::observing_directory_sync(|_| Box::pin(async { Ok(()) }))
     }
 
+    pub(in crate::direct) async fn hold_session(
+        store: DirectSessionStore,
+        id: String,
+        locked: tokio::sync::oneshot::Sender<()>,
+        release: tokio::sync::oneshot::Receiver<()>,
+    ) {
+        store
+            .0
+            .operations
+            .run_exclusive(
+                &id,
+                || async {
+                    locked.send(()).unwrap();
+                    release.await.unwrap();
+                },
+                None,
+            )
+            .await
+            .unwrap();
+    }
+
     fn observing_directory_sync(
         observe: impl Fn(String) -> LocalBoxFuture<'static, ExecutorResult<()>> + 'static,
     ) -> Self {

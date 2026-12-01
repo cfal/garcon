@@ -40,6 +40,7 @@ pub fn create_preamble_mutation_routes(preambles: &Rc<PreambleService>) -> Route
                 }
             }
         })
+        .workspace_mutation()
     };
     RouteMap::from([
         (

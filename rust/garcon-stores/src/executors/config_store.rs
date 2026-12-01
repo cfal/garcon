@@ -11,6 +11,7 @@ use garcon_base::executor_connection_url::{
     ExecutorSocketUrlOptions, create_executor_secret, executor_connection_url,
     parse_connection_url, validate_executor_socket_url,
 };
+use garcon_base::persistence::Persistence;
 use garcon_base::{
     domain_error::DomainError,
     event_loop::{microtask_hop, spawn_started},
@@ -173,6 +174,7 @@ pub struct ExecutorConfigStore {
     path: String,
     state: RefCell<State>,
     lock: KeyedLock,
+    persistence: Persistence,
     writes: TaskTracker,
     writer: Rc<dyn ConfigWriter>,
     executor_id: fn() -> String,
@@ -180,6 +182,10 @@ pub struct ExecutorConfigStore {
 }
 
 impl ExecutorConfigStore {
+    pub fn persistence(&self) -> Persistence {
+        self.persistence.clone()
+    }
+
     pub async fn open(workspace: &str) -> Result<Rc<Self>> {
         Self::open_with(
             workspace,
@@ -209,6 +215,7 @@ impl ExecutorConfigStore {
                 ..Default::default()
             }),
             lock: KeyedLock::new(),
+            persistence: Persistence::default(),
             writes: TaskTracker::new(),
             writer,
             executor_id,
@@ -386,19 +393,15 @@ impl ExecutorConfigStore {
         // A disconnected caller must not release the write lock before a rename settles.
         spawn_started(self.writes.track_future(async move {
             store
-                .lock
-                .run_exclusive(
-                    WRITE_LOCK,
-                    || async {
-                        // The original registers its `.then` synchronously, but runs it later.
-                        microtask_hop().await;
-                        if store.state.borrow().uncertain_executor_id.is_some() {
-                            return Err(unavailable().into());
-                        }
-                        operation(store.clone()).await
-                    },
-                    None,
-                )
+                .persistence
+                .run_exclusive(&store.lock, WRITE_LOCK, || async {
+                    // The original registers its `.then` synchronously, but runs it later.
+                    microtask_hop().await;
+                    if store.state.borrow().uncertain_executor_id.is_some() {
+                        return Err(unavailable().into());
+                    }
+                    operation(store.clone()).await
+                })
                 .await?
         }))
         .await?

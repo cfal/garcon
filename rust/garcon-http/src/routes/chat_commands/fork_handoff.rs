@@ -117,7 +117,8 @@ pub fn create_fork_handoff_routes(commands: ForkHandoffRoutes) -> RouteMap<Route
                     command_error_response(command, error.as_ref())
                 })
             }
-        });
+        })
+        .workspace_mutation();
         (path.into(), [(Method::POST, route)].into())
     })
     .collect()

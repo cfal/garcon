@@ -92,8 +92,8 @@ impl AntigravityAccount {
         }
     }
 
-    pub fn stop(&self) {
-        self.login.stop();
+    pub fn stop(&self) -> impl std::future::IntoFuture<Output = ()> + '_ {
+        self.login.stop()
     }
 }
 

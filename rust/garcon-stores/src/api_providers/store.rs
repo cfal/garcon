@@ -6,6 +6,7 @@ use std::future::Future;
 use std::io;
 use std::rc::Rc;
 
+use garcon_base::persistence::Persistence;
 use garcon_base::{
     domain_error::DomainError, errors::NamedError, event_loop::spawn_started,
     json_file_store::JsonFileStore, keyed_lock::KeyedLock, listener_set::ListenerSet,
@@ -175,6 +176,7 @@ pub struct ApiProviderStore {
     snapshot: RefCell<Snapshot>,
     unavailable: Cell<bool>,
     lock: KeyedLock,
+    persistence: Persistence,
     tasks: TaskTracker,
     references: Rc<ApiProviderReferenceWrites>,
     listeners: ListenerSet<Listener>,
@@ -182,6 +184,10 @@ pub struct ApiProviderStore {
 }
 
 impl ApiProviderStore {
+    pub fn persistence(&self) -> Persistence {
+        self.persistence.clone()
+    }
+
     pub async fn open(config_dir: &str, clock: Rc<dyn Clock>) -> Result<Rc<Self>> {
         Self::open_with_writer(config_dir, clock, Rc::new(JsonFileStore::default())).await
     }
@@ -204,6 +210,7 @@ impl ApiProviderStore {
             snapshot: RefCell::new(Snapshot::default()),
             unavailable: Cell::new(false),
             lock: KeyedLock::new(),
+            persistence: Persistence::default(),
             tasks: TaskTracker::new(),
             references: Rc::new(ApiProviderReferenceWrites::default()),
             listeners: ListenerSet::default(),
@@ -414,15 +421,11 @@ impl ApiProviderStore {
         let store = self.clone();
         self.run_detached(async move {
             store
-                .lock
-                .run_exclusive(
-                    WRITE_LOCK,
-                    || async {
-                        store.assert_available()?;
-                        operation(store.clone()).await
-                    },
-                    None,
-                )
+                .persistence
+                .run_exclusive(&store.lock, WRITE_LOCK, || async {
+                    store.assert_available()?;
+                    operation(store.clone()).await
+                })
                 .await?
         })
         .await
