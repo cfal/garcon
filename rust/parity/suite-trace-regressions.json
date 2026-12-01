@@ -100,6 +100,14 @@
         "expected": "1 items",
         "actual": "0 items: []",
         "note": "Non-turn notice placement (ADR-033), pending projection update: Bun puts agent-start-outcome and agent-resume-outcome before the respective hidden run-ended rows on this lane, 3/3. Bun Local 3/3 puts both after, like native. The gap-free transcript and outcome payloads are unchanged."
+      },
+      {
+        "suite": "integration-tests/tests/server/executor-rpc-continuity.test.ts",
+        "test": "a new chat start into a silent link fails in time without creating the chat (remote-controller-dials)",
+        "path": "$.broadcasts[\"[null,\\\"executors-changed\\\"]\"][\"1\"]",
+        "expected": "3 items",
+        "actual": "4 items: [{\"executors\":[{\"id\":\"local\",\"label\":\"Local\",\"kind\":\"local\",\"enabled\":true,\"direction\":null,\"allowControllerCli\":true...",
+        "note": "Both sockets receive an extra bulk-reconnecting state and retain EXECUTOR_BULK_UNAVAILABLE, which Bun does not set. Reproduced in both release samples of this lane at 662398497."
       }
     ],
     "worker-dials": [
@@ -152,6 +160,14 @@
         "expected": "1 items",
         "actual": "0 items: []",
         "note": "Non-turn notice placement (ADR-033), pending projection update: Bun puts agent-start-outcome and agent-resume-outcome before the respective hidden run-ended rows on this lane, 3/3. Bun Local 3/3 puts both after, like native. The gap-free transcript and outcome payloads are unchanged."
+      },
+      {
+        "suite": "integration-tests/tests/server/executor-rpc-continuity.test.ts",
+        "test": "a new chat start into a silent link fails in time without creating the chat (remote-executor-dials)",
+        "path": "$.broadcasts[\"[null,\\\"executors-changed\\\"]\"][\"1\"]",
+        "expected": "3 items",
+        "actual": "4 items: [{\"executors\":[{\"id\":\"local\",\"label\":\"Local\",\"kind\":\"local\",\"enabled\":true,\"direction\":null,\"allowControllerCli\":true...",
+        "note": "Both sockets receive an extra bulk-reconnecting state and retain EXECUTOR_BULK_UNAVAILABLE, which Bun does not set. Reproduced in both release samples of this lane at 662398497."
       }
     ]
   }
