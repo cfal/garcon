@@ -266,7 +266,7 @@ async fn drive<S>(
         }
         // One hop lets what the message queued run. A continuation chain with several hops of its
         // own is not covered: it resumes after the next message.
-        if delivered {
+        if delivered && !aborted.is_cancelled() {
             if socket.take_post_receive_turn() {
                 // Producer rows can queue runnable fanout behind a continuation's first hop.
                 yield_to_event_loop().await;
@@ -358,6 +358,55 @@ mod tests {
             "queued bytes: {}",
             buffered.get()
         );
+    }
+
+    #[tokio::test]
+    async fn a_receive_that_aborts_the_transport_does_not_spend_a_pending_turn() {
+        LocalSet::new()
+            .run_until(async {
+                let (local, remote) = duplex(4096);
+                let stream = WebSocketStream::from_raw_socket(local, Role::Server, None).await;
+                let mut peer = WebSocketStream::from_raw_socket(remote, Role::Client, None).await;
+                let socket = NoiseConnection::new(
+                    false,
+                    NoiseOptions {
+                        psk: vec![7; 32],
+                        context: "synthetic-abort".into(),
+                        limits: None,
+                        on_message: Rc::new(|_, _| Ok(())),
+                        on_open: None,
+                        on_error: None,
+                        on_close: None,
+                    },
+                    None,
+                )
+                .unwrap();
+                let (outgoing, signals) = unbounded();
+                let buffered = Rc::new(Cell::new(0));
+                let aborted = CancellationToken::new();
+                socket.attach(Rc::new(WebSocketTransport {
+                    outgoing,
+                    buffered: buffered.clone(),
+                    aborted: aborted.clone(),
+                }));
+                socket.defer_next_message();
+                // The invalid frame aborts the attached transport from inside receive.
+                peer.send(Message::Text("not a Noise frame".into()))
+                    .await
+                    .unwrap();
+                let mut task = std::pin::pin!(drive(
+                    socket,
+                    stream,
+                    signals,
+                    buffered,
+                    aborted.clone(),
+                    Side::Server
+                ));
+                let result = futures::poll!(&mut task);
+                assert!(aborted.is_cancelled());
+                assert!(result.is_ready(), "an aborted receive must not yield");
+            })
+            .await;
     }
 
     #[tokio::test]
