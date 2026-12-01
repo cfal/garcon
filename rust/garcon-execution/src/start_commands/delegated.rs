@@ -1,4 +1,4 @@
-use std::{error::Error, rc::Rc};
+use std::{error::Error, future::Future, rc::Rc};
 
 use super::{
     ChatStartInput, ChatStartOrigin, CommandRoutingOverrides, CommandStatus,
@@ -38,6 +38,7 @@ use garcon_interface::execution::AgentExecutionAdmission;
 use garcon_ledger::{
     contracts::{LedgerRowDraft, TranscriptViewId},
     projection::frozen_conversation_drafts,
+    service::TranscriptLedgerService,
     store::{TranscriptReadSignal, TranscriptWatermark},
 };
 use tokio::sync::oneshot;
@@ -45,6 +46,8 @@ use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 #[cfg(test)]
 mod action_tests;
+#[cfg(test)]
+mod launch_tests;
 
 pub struct DelegatedStartCommands {
     commands: Rc<StartCommands>,
@@ -296,39 +299,58 @@ pub(super) async fn dispatch(
         admission.signal().clone(),
         launch.progress_tasks,
     )?;
-    let result = async {
+    let ready: ExecutionOperationResult<()> = async {
         launch.ready.await.map_err(|_| LockAborted)?;
         assert_execution_admission_open(Some(admission.as_ref()), || Box::new(LockAborted))?;
-        progress.report(AgentStartProgressPhase::PreparingContext, None)?;
-        options.on_context_preparation = Some(Rc::new({
-            let progress = progress.clone();
-            move |phase| {
-                progress.report(
-                    match phase {
-                        ContextPreparationPhase::CompactingContext => {
-                            AgentStartProgressPhase::CompactingContext
-                        }
-                        ContextPreparationPhase::StartingAgent => {
-                            AgentStartProgressPhase::StartingAgent
-                        }
-                    },
-                    None,
-                )
-            }
-        }));
-        options.execution_admission = Some(Rc::new(ProgressAdmission {
-            admission,
-            progress: progress.clone(),
-        }));
-        let result = owner.runner.start_session(&chat, &command, options).await;
-        // The runner can commit a terminal and reject in the same poll. Its
-        // original promise gives commit listeners precedence over the fallback.
-        microtask_hop().await;
-        result
+        progress.report(AgentStartProgressPhase::PreparingContext, None)
     }
     .await;
-    if let Err(error) = &result {
+    if let Err(error) = ready {
         progress.fail(error.as_ref());
+        return Err(error);
+    }
+    options.on_context_preparation = Some(Rc::new({
+        let progress = progress.clone();
+        move |phase| {
+            progress.report(
+                match phase {
+                    ContextPreparationPhase::CompactingContext => {
+                        AgentStartProgressPhase::CompactingContext
+                    }
+                    ContextPreparationPhase::StartingAgent => {
+                        AgentStartProgressPhase::StartingAgent
+                    }
+                },
+                None,
+            )
+        }
+    }));
+    options.execution_admission = Some(Rc::new(ProgressAdmission {
+        admission,
+        progress: progress.clone(),
+    }));
+    settle_launch(
+        &owner.transcript_service,
+        &chat,
+        &progress,
+        owner.runner.start_session(&chat, &command, options),
+    )
+    .await
+}
+
+async fn settle_launch(
+    ledger: &TranscriptLedgerService,
+    chat: &str,
+    progress: &Rc<AgentStartProgress>,
+    launch: impl Future<Output = ExecutionOperationResult<()>>,
+) -> ExecutionOperationResult<()> {
+    let result = launch.await;
+    if let Err(error) = &result {
+        // The original queues the already-committed terminal's listeners before startSession rejects.
+        ledger.capture_after_commit_dispatch(chat, || ()).await;
+        progress.fail(error.as_ref());
+    } else {
+        microtask_hop().await;
     }
     result
 }

@@ -487,7 +487,7 @@ fn transcript_message_instance(mut message: Value) -> Value {
 #[test]
 fn ws_event_wire_bytes_match_bun() {
     use garcon_contract::ws_events::{is_chat_list_invalidation_reason, parse_server_ws_message};
-    let inputs = include_str!("inputs/common/ws-events.jsonl");
+    let inputs = include_str!("../inputs/common/ws-events.jsonl");
     let bun = pinned_bun_stdout(
         r#"import { parseServerWsMessage, isChatListInvalidationReason } from "./common/ws-events.ts";
            for (const line of process.argv[1].trimEnd().split("\n")) {
@@ -1945,7 +1945,7 @@ fn execution_defaults_preserve_the_original_settings_wire_format() {
     use garcon_contract::execution_defaults::execution_defaults_for_agent;
     use garcon_contract::settings::RemoteExecutionDefaults;
 
-    let input = include_str!("inputs/common/execution-defaults.jsonl")
+    let input = include_str!("../inputs/common/execution-defaults.jsonl")
         .lines()
         .last()
         .unwrap();
@@ -2395,7 +2395,7 @@ fn setting_updates_keep_javascript_index_key_order() {
            }"#,
         &[],
     );
-    let calls = include_str!("inputs/common/agent-settings.jsonl")
+    let calls = include_str!("../inputs/common/agent-settings.jsonl")
         .lines()
         .map(|line| garcon_js::json::from_str::<Value>(line).unwrap())
         .filter(|call| {

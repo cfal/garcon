@@ -705,9 +705,10 @@ fn forwards_canonical_controls_through_every_single_query_integration() {
         }
         adapters += 1;
         assert!(
-            sources
-                .iter()
-                .any(|source| source.contains("single_query_runtime_options(")),
+            sources.iter().any(|source| {
+                source.contains("single_query_runtime_options(")
+                    || source.contains("single_query_cli_options(")
+            }),
             "{root:?}"
         );
     }

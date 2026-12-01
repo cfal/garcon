@@ -116,12 +116,9 @@ pub struct RouteMetadata {
 }
 
 #[derive(Clone)]
-pub enum Route {
-    Ported {
-        metadata: RouteMetadata,
-        handler: RouteHandler,
-    },
-    Unported(RouteMetadata),
+pub struct Route {
+    pub metadata: RouteMetadata,
+    pub handler: RouteHandler,
 }
 
 impl Route {
@@ -141,7 +138,7 @@ impl Route {
         F: Fn(HttpRequest, Url, HttpRouteContext) -> R + 'static,
         R: Future<Output = FileRouteResult> + 'static,
     {
-        Self::Ported {
+        Self {
             metadata,
             handler: Rc::new(move |request, url, context| Box::pin(handler(request, url, context))),
         }

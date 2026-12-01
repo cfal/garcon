@@ -22,7 +22,7 @@ use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::protocol::{CloseFrame, WebSocketConfig};
 use tokio_util::sync::CancellationToken;
 
-use garcon_base::event_loop::microtask_hop;
+use garcon_base::event_loop::{microtask_hop, yield_to_event_loop};
 
 use super::connection::{NoiseConnection, NoiseFrame, NoiseTransport, RejectedWrite};
 use super::errors::NoiseErrorCode;
@@ -267,7 +267,12 @@ async fn drive<S>(
         // One hop lets what the message queued run. A continuation chain with several hops of its
         // own is not covered: it resumes after the next message.
         if delivered {
-            microtask_hop().await;
+            if socket.take_post_receive_turn() {
+                // Producer rows can queue runnable fanout behind a continuation's first hop.
+                yield_to_event_loop().await;
+            } else {
+                microtask_hop().await;
+            }
         }
     };
     match end {
@@ -299,6 +304,7 @@ async fn drive<S>(
 mod tests {
     use super::*;
     use crate::noise_ws::{NoiseMessage, NoiseOptions};
+    use std::cell::RefCell;
     use tokio::io::duplex;
     use tokio::task::LocalSet;
     use tokio_tungstenite::tungstenite::protocol::Role;
@@ -356,24 +362,52 @@ mod tests {
 
     #[tokio::test]
     async fn what_a_message_queues_runs_before_the_next_message_of_the_same_read_is_applied() {
-        LocalSet::new().run_until(two_messages_in_one_read()).await;
+        LocalSet::new()
+            .run_until(async {
+                let order = two_messages_in_one_read(|_, queued| {
+                    spawn_local(async move {
+                        queued.borrow_mut().push("queued".to_owned());
+                    });
+                })
+                .await;
+                assert_eq!(order, ["first", "queued", "second"]);
+            })
+            .await;
     }
 
-    async fn two_messages_in_one_read() {
+    #[tokio::test]
+    async fn a_producer_turn_runs_a_second_queued_task_before_the_next_message() {
+        LocalSet::new()
+            .run_until(async {
+                let order = two_messages_in_one_read(|socket, queued| {
+                    socket.defer_next_message();
+                    spawn_local(async move {
+                        microtask_hop().await;
+                        spawn_local(async move {
+                            queued.borrow_mut().push("queued".to_owned());
+                        });
+                    });
+                })
+                .await;
+                assert_eq!(order, ["first", "queued", "second"]);
+            })
+            .await;
+    }
+
+    type ReceivedOrder = Rc<RefCell<Vec<String>>>;
+
+    async fn two_messages_in_one_read(
+        queue_first: impl Fn(&Rc<NoiseConnection>, ReceivedOrder) + 'static,
+    ) -> Vec<String> {
         let (local, remote) = duplex(64 * 1024);
         let stream = WebSocketStream::from_raw_socket(local, Role::Client, None).await;
         let peer = WebSocketStream::from_raw_socket(remote, Role::Server, None).await;
-        let order = Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+        let order = Rc::new(RefCell::new(Vec::<String>::new()));
         let received = {
             let order = Rc::clone(&order);
-            Rc::new(move |_: &Rc<NoiseConnection>, message: NoiseMessage| {
-                let queued = Rc::clone(&order);
+            Rc::new(move |socket: &Rc<NoiseConnection>, message: NoiseMessage| {
                 if order.borrow().is_empty() {
-                    spawn_local(async move {
-                        queued
-                            .borrow_mut()
-                            .push("what the first message queued".to_owned());
-                    });
+                    queue_first(socket, Rc::clone(&order));
                 }
                 let NoiseMessage::Text(text) = message else {
                     panic!("a text message");
@@ -414,9 +448,6 @@ mod tests {
         })
         .await
         .unwrap();
-        assert_eq!(
-            *order.borrow(),
-            ["first", "what the first message queued", "second"]
-        );
+        order.take()
     }
 }

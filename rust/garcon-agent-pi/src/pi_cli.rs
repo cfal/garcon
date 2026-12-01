@@ -7,11 +7,10 @@ use garcon_agents_common::shared::{
     single_query_input::capture_single_query_input_failure,
 };
 use garcon_agents_common::spawn_failure::spawn_failure;
-use garcon_base::abort_signal::AbortSignal;
 use garcon_contract::chat_modes::{
     DEFAULT_THINKING_MODE, PermissionMode, ThinkingMode, normalize_thinking_mode,
 };
-use garcon_interface::{host::AgentLogger, resources::ExecutorResult};
+use garcon_interface::{abort_signal::AbortSignal, host::AgentLogger, resources::ExecutorResult};
 use garcon_js::{trim, utf16};
 use indexmap::IndexMap;
 use serde_json::{Value, json};

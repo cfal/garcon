@@ -231,52 +231,78 @@ async fn ends_stdin_before_close_returns_when_the_writer_is_idle() {
         .unwrap();
 }
 
-async fn supervise_cat(runtime: &AmpCliRuntime, id: &str, turn: &Turn) -> Rc<AmpChild> {
-    let mut child = Command::new("cat")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap();
-    *turn.stdin.lock().await = child.stdin.take();
-    let process = Rc::new(AmpChild::supervise(child));
-    turn.process.replace(Some(process.clone()));
-    runtime.0.sessions.borrow()[id]
-        .sources
-        .borrow_mut()
-        .push(turn.clone());
-    process
-}
-
 #[tokio::test]
-async fn tlv5_l07_10_amp_retires_sources_and_acknowledgements_without_disturbing_a_peer() {
+async fn tlv5_l07_10_amp_releases_activation_and_retires_sources_without_disturbing_a_peer() {
     LocalSet::new()
         .run_until(timeout(Duration::from_secs(15), async {
+            const RETIRED_ID: &str = "T-00000000-0000-4000-8000-000000000001";
+            const PEER_ID: &str = "T-00000000-0000-4000-8000-000000000002";
             let root = tempfile::tempdir().unwrap();
             let runtime = make_runtime(root.path());
+            let project_path = root.path().display().to_string();
+            let request = |chat_id: String, publish: Rc<dyn Fn(AgentRuntimeEvent)>| AmpStartRequest {
+                command: "hold".into(),
+                on_session_activated: None,
+                execution: AmpExecutionRequest {
+                    operation: AgentRuntimeOperation { run_id: chat_id.clone(), publish },
+                    chat_id,
+                    project_path: project_path.clone(),
+                    model: String::new(),
+                    permission_mode: PermissionMode::Default,
+                    attachments: Vec::new(),
+                    admission: None,
+                },
+            };
             let peer_rows = Rc::new(Cell::new(0));
-            let peer = active_turn(&runtime, "peer", Rc::new({
+            let peer_ready = Rc::new(tokio::sync::Notify::new());
+            let peer_start = request("peer-chat".into(), Rc::new({
                 let peer_rows = peer_rows.clone();
-                move |event| {
-                    if matches!(event, AgentRuntimeEvent::Rows { .. }) {
-                        peer_rows.set(peer_rows.get() + 1);
-                    }
+                let peer_ready = peer_ready.clone();
+                move |event| match event {
+                    AgentRuntimeEvent::Rows { .. } => peer_rows.set(peer_rows.get() + 1),
+                    AgentRuntimeEvent::Steerable => peer_ready.notify_one(),
+                    _ => {}
                 }
             }));
-            let peer_session = runtime.0.sessions.borrow()["peer"].clone();
-            let peer_process = supervise_cat(&runtime, "peer", &peer).await;
+            let peer_run = tokio::task::spawn_local({
+                let runtime = runtime.clone();
+                async move {
+                    runtime.run_turn(AmpResumeRequest {
+                        agent_session_id: PEER_ID.into(), start: peer_start,
+                    }).await.unwrap();
+                }
+            });
+            peer_ready.notified().await;
+            let peer_session = runtime.0.sessions.borrow()[PEER_ID].clone();
+            let peer = peer_session.active.borrow().clone().unwrap();
+            let peer_process = peer.process.borrow().clone().unwrap();
             let row = json!({"type":"user","message":{"content":[{"type":"text","text":"synthetic row"}]}});
 
             for round in 1..=8 {
-                let id = format!("retired-{round}");
                 let callback = Rc::new(Cell::new(0));
                 let weak_callback = Rc::downgrade(&callback);
-                let turn = active_turn(&runtime, &id, Rc::new({
+                let mut start = request(format!("retired-{round}"), Rc::new({
                     let callback = callback.clone();
                     move |_| callback.set(callback.get() + 1)
                 }));
+                let activated = Rc::new(Cell::new(0));
+                let activate: crate::runtime_types::OnSessionActivated = Rc::new({
+                    let activated = activated.clone();
+                    move |session| {
+                        assert_eq!(session.agent_session_id, RETIRED_ID);
+                        activated.set(activated.get() + 1);
+                        Ok(())
+                    }
+                });
+                let weak_activation = Rc::downgrade(&activate);
+                start.on_session_activated = Some(activate);
+                let id = runtime.start_session(start).await.unwrap().agent_session_id;
+                assert_eq!(activated.get(), 1);
+                assert!(weak_activation.upgrade().is_none(), "Amp activation callback survived start");
                 let old = runtime.0.sessions.borrow()[&id].clone();
-                let process = supervise_cat(&runtime, &id, &turn).await;
+                let turn = old.active.borrow().clone().unwrap();
+                let process = turn.process.borrow().clone().unwrap();
+                let weak_turn = Rc::downgrade(&turn);
                 let weak_process = Rc::downgrade(&process);
                 let target = runtime.capture_steer_target(&id).unwrap();
                 let (acknowledge, confirmed) = oneshot::channel();
@@ -286,6 +312,7 @@ async fn tlv5_l07_10_amp_retires_sources_and_acknowledgements_without_disturbing
                     text: "synthetic steer".to_owned(), acknowledge: Some(acknowledge), identity: Some(echo),
                 });
 
+                let published = callback.get();
                 runtime.release_session(&old.chat_id, Some(&id));
                 assert!(runtime.0.exits.assert_clear(&id).is_err());
                 assert!(matches!(confirmed.await.unwrap(), AgentSteerResult::Failed { outcome: AgentSteerFailureOutcome::Unknown, .. }));
@@ -303,10 +330,15 @@ async fn tlv5_l07_10_amp_retires_sources_and_acknowledgements_without_disturbing
                     client_message_id: "stale".to_owned(), prepare_delivery: Rc::new(|| panic!("prepared a retired steer")),
                 }).await.unwrap(), AgentSteerResult::Rejected { .. }));
                 runtime.route_message(&old, &turn, &row);
-                assert_eq!(callback.get(), 0);
+                assert_eq!(activated.get(), 1);
+                assert_eq!(callback.get(), published);
                 assert!(old.sources.borrow().is_empty());
                 assert!(turn.process.borrow().is_none());
                 drop((old, turn, process, callback));
+                // The stdout reader retains the turn until it drains.
+                while weak_turn.strong_count() != 0 {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
                 assert!(weak_callback.upgrade().is_none());
                 assert!(weak_process.upgrade().is_none());
 
@@ -316,10 +348,11 @@ async fn tlv5_l07_10_amp_retires_sources_and_acknowledgements_without_disturbing
                 runtime.route_message(&peer_session, &peer, &row);
                 assert_eq!(peer_rows.get(), round);
             }
-            runtime.release_session(&peer_session.chat_id, Some("peer"));
+            runtime.release_session(&peer_session.chat_id, Some(PEER_ID));
             let termination = peer.termination.borrow().clone().unwrap();
             assert!(termination.await);
             assert!(peer_process.exited.borrow().is_some());
+            peer_run.await.unwrap();
         }))
         .await
         .unwrap();

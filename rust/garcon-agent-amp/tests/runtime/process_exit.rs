@@ -1,5 +1,9 @@
 use std::{future::Future, pin::pin};
 
+use garcon_agents_common::shared::idle_session_purger::{
+    DEFAULT_IDLE_SESSION_MAX_AGE_MS, DEFAULT_IDLE_SESSION_PURGE_INTERVAL_MS,
+};
+
 use super::*;
 
 const TIMINGS: TerminationTimings = TerminationTimings {
@@ -10,6 +14,7 @@ const TIMINGS: TerminationTimings = TerminationTimings {
 struct Runtime {
     root: tempfile::TempDir,
     amp: AmpCliRuntime,
+    clock: Rc<ManualClock>,
     events: Rc<RefCell<Vec<AgentRuntimeEvent>>>,
 }
 
@@ -17,15 +22,12 @@ impl Runtime {
     fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
         let host = conformance_host("amp", root.path()).unwrap();
-        let amp = AmpCliRuntime::new(
-            config(root.path()),
-            host.logger,
-            Rc::new(ManualClock::new(0)),
-            TIMINGS,
-        );
+        let clock = Rc::new(ManualClock::new(0));
+        let amp = AmpCliRuntime::new(config(root.path()), host.logger, clock.clone(), TIMINGS);
         Self {
             root,
             amp,
+            clock,
             events: Rc::default(),
         }
     }
@@ -68,6 +70,122 @@ async fn scenario(test: impl Future<Output = ()>) {
         .run_until(timeout(Duration::from_secs(12), test))
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn public_lifecycle_purges_idle_sources_and_shuts_down_the_live_peer() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Runtime::new();
+            let Runtime {
+                root,
+                amp: runtime,
+                clock,
+                ..
+            } = &fixture;
+            let request = |chat: &str, command, terminal| {
+                let mut start = request(root.path(), command, Rc::default(), terminal);
+                start.execution.chat_id = chat.to_owned();
+                start
+            };
+            let ended = Rc::new(Notify::new());
+            let published = Rc::new(Notify::new());
+            let mut peer = request("peer-chat", "release-peer", Rc::default());
+            peer.execution.operation.publish = Rc::new({
+                let published = published.clone();
+                move |event| {
+                    if let AgentRuntimeEvent::Rows { rows } = event
+                        && rows.iter().any(|row| {
+                            matches!(&row.message, ChatMessage::Assistant(message)
+                            if message.content == "live peer output")
+                        })
+                    {
+                        published.notify_one();
+                    }
+                }
+            });
+            let activation = Rc::new(RefCell::new(Vec::new()));
+            let mut start = request("owner-chat", "release-idle", ended.clone());
+            start.on_session_activated = Some(Rc::new({
+                let activation = activation.clone();
+                move |session| {
+                    activation
+                        .borrow_mut()
+                        .push(session.agent_session_id.clone());
+                    Ok(())
+                }
+            }));
+            let (id, peer) = timeout(Duration::from_secs(10), async {
+                let started = runtime.start_session(start).await.unwrap();
+                ended.notified().await;
+                assert_eq!(
+                    activation.borrow().as_slice(),
+                    std::slice::from_ref(&started.agent_session_id)
+                );
+                let runtime = runtime.clone();
+                let peer = tokio::task::spawn_local(async move {
+                    runtime
+                        .run_turn(AmpResumeRequest {
+                            agent_session_id: SIBLING_ID.into(),
+                            start: peer,
+                        })
+                        .await
+                        .unwrap();
+                });
+                wait_for_marker(root.path(), &format!("ready-{SIBLING_ID}")).await;
+                (started.agent_session_id, peer)
+            })
+            .await
+            .unwrap();
+            let reuse = |chat| AmpResumeRequest {
+                agent_session_id: id.clone(),
+                start: request(chat, "fence-next", Rc::default()),
+            };
+            tokio::time::pause();
+            let tick = Duration::from_millis(DEFAULT_IDLE_SESSION_PURGE_INTERVAL_MS + 1);
+            runtime.start_purge_timer();
+            clock.set(DEFAULT_IDLE_SESSION_MAX_AGE_MS - 1);
+            tokio::time::advance(tick).await;
+            tokio::task::yield_now().await;
+            assert_eq!(
+                runtime
+                    .run_turn(reuse("replacement-chat"))
+                    .await
+                    .unwrap_err()
+                    .to_string(),
+                "Chat ID mismatch"
+            );
+            clock.advance(1);
+            tokio::time::advance(tick).await;
+            tokio::task::yield_now().await;
+            tokio::time::resume();
+
+            timeout(Duration::from_secs(10), async {
+                wait_for_marker(root.path(), &format!("retired-{id}")).await;
+                runtime.run_turn(reuse("replacement-chat")).await.unwrap();
+                assert!(root.path().join("next-ready").exists());
+                runtime.release_session("owner-chat", Some(&id));
+                assert_eq!(
+                    runtime
+                        .run_turn(reuse("owner-chat"))
+                        .await
+                        .unwrap_err()
+                        .to_string(),
+                    "Chat ID mismatch"
+                );
+                assert_eq!(runtime.running_sessions()[0].agent_session_id, SIBLING_ID);
+                assert!(!root.path().join(format!("retired-{SIBLING_ID}")).exists());
+                fixture.mark(&format!("peer-output-{SIBLING_ID}")).await;
+                published.notified().await;
+                runtime.shutdown();
+                wait_for_marker(root.path(), &format!("retired-{SIBLING_ID}")).await;
+                peer.await.unwrap();
+                assert!(runtime.running_sessions().is_empty());
+            })
+            .await
+            .unwrap();
+        })
+        .await;
 }
 
 #[tokio::test]

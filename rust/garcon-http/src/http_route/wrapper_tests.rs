@@ -72,7 +72,6 @@ fn post_router(route: Route) -> HttpRouter {
         options(Rc::default()),
         Rc::new(FixtureAuth),
     )
-    .unwrap()
 }
 
 async fn json_reply(router: &HttpRouter, request: HttpRequest) -> (StatusCode, Value) {
@@ -112,8 +111,7 @@ async fn rechecks_shutdown_after_deferred_authentication_before_invoking_a_route
         [("/post".into(), [(Method::POST, route)].into())].into(),
         options(shutting_down.clone()),
         auth.clone(),
-    )
-    .unwrap();
+    );
     let ((status, body), ()) = tokio::time::timeout(Duration::from_secs(3), async {
         tokio::join!(
             json_reply(&router, buffered_post("/tools/post", b"{}")),
@@ -222,8 +220,7 @@ async fn wrap_routes_applies_wrapping_to_each_route_method() {
         .into(),
         options(Rc::default()),
         Rc::new(FixtureAuth),
-    )
-    .unwrap();
+    );
     let mut request = buffered_post("/tools/post", b"{}");
     request.headers_mut().remove("authorization");
     *request.method_mut() = Method::PUT;
@@ -241,13 +238,7 @@ fn marks_handlers_with_explicit_no_auth_metadata() {
         no_auth: true,
         ..Default::default()
     };
-    let Route::Ported {
-        metadata: marked, ..
-    } = Route::new(metadata, noauth_by_name)
-    else {
-        panic!("expected a ported route");
-    };
-    assert!(marked.no_auth);
+    assert!(Route::new(metadata, noauth_by_name).metadata.no_auth);
     assert!(!RouteMetadata::default().no_auth);
 }
 
@@ -317,7 +308,7 @@ async fn preserves_route_and_method_registration_order_at_mount() {
         });
         let mut options = options(Rc::default());
         options.base_path = mount.into();
-        let router = HttpRouter::from_routes(
+        let router = HttpRouter::new(
             [
                 (
                     "/api/public".into(),

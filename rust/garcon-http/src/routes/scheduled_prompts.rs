@@ -627,9 +627,7 @@ mod tests {
             .body(RequestBody::buffered(bytes, CancellationToken::new()))
             .unwrap();
         let url = request_url(&request).unwrap();
-        let Route::Ported { handler, .. } = &routes[path][&method] else {
-            panic!("{method} {path} is mounted");
-        };
+        let handler = &routes[path][&method].handler;
         json_body(
             handler(
                 request,
@@ -903,10 +901,7 @@ mod tests {
             ))
             .unwrap();
         let url = request_url(&request).unwrap();
-        let Route::Ported { handler, .. } = &routes["/api/v1/scheduled-prompts"][&Method::POST]
-        else {
-            panic!("create is mounted");
-        };
+        let handler = &routes["/api/v1/scheduled-prompts"][&Method::POST].handler;
         handler.clone()(
             request,
             url,

@@ -300,8 +300,7 @@ async fn keeps_no_store_on_production_wrapped_authentication_failures_for_every_
             auth,
             "fixture-local-capability".into(),
         )),
-    )
-    .unwrap();
+    );
 
     for (path, method) in requests {
         for authorization in [None, Some("Bearer synthetic-invalid-token")] {

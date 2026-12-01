@@ -6,10 +6,10 @@ use std::error::Error;
 
 use async_trait::async_trait;
 use futures::{TryStreamExt, stream::LocalBoxStream};
-use garcon_agents_common::shared::provider_http::{self, Method, Response, StatusCode, header};
 use garcon_base::errors::{ErrorInput, NamedError, error_message};
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{encode_uri_component, json::is_truthy};
+use garcon_outbound::provider_http::{self, Method, Response, StatusCode, header};
 use serde_json::{Map, Value, json};
 
 use super::sdk_result::OpenCodeSdkResult;

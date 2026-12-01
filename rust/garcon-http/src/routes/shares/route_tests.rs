@@ -291,8 +291,7 @@ async fn preserves_unavailable_status_for_s_s() {
             (page::SHARED_PAGE_PATH, format!("/shared/{token}"), Method::GET, true),
             (page::SHARED_TEXT_PATH, format!("/shared/llm/{token}"), Method::GET, true),
         ] {
-            let Route::Ported { metadata, .. } = &f.routes[route][&method] else { panic!("expected native route"); };
-            assert_eq!(metadata.no_auth, public);
+            assert_eq!(f.routes[route][&method].metadata.no_auth, public);
             let response = f.call(route, &path, method.clone()).await;
             let body = json_body(&response);
             assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE, "{path}: {body}");
@@ -463,8 +462,7 @@ async fn adds_the_public_headers_to_unexpected_failures_and_shutdown_responses()
                     unported_log: None,
                 },
                 Rc::new(NoAuth),
-            )
-            .unwrap();
+            );
             for (stop, status) in [
                 (false, StatusCode::INTERNAL_SERVER_ERROR),
                 (true, StatusCode::SERVICE_UNAVAILABLE),

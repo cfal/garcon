@@ -424,7 +424,7 @@ test('[TLV5-SEARCH.10-GATE-01] production-shape cold start remains available and
     expect(afterRestart.status).toBe(200);
     expect(afterRestart.body.results.length).toBeGreaterThan(0);
     expect(fixture.garcon.capturedOutput()).not.toMatch(RESTART_LOG_PATTERN);
-  });
+  }, { observeStartupEvents: true });
 }, 900_000);
 
 test('[TLV5-SEARCH.10-GATE-04] compact prefix stays bounded across 525 short chats', async () => {
@@ -747,7 +747,7 @@ test('[TLV5-SEARCH.10-GATE-02] one corrupt ledger degrades only its chat', async
     expect(result.index.failedChatCount).toBeGreaterThanOrEqual(1);
     expect(fixture.garcon.capturedOutput()).toContain('Transcript search indexing job failed');
     expect(fixture.garcon.capturedOutput()).not.toMatch(RESTART_LOG_PATTERN);
-  });
+  }, { observeStartupEvents: true });
 }, 120_000);
 
 test('[TLV5-SEARCH.10-GATE-03] oversized-chat build and deletion preserve liveness', async () => {
@@ -809,5 +809,5 @@ test('[TLV5-SEARCH.10-GATE-03] oversized-chat build and deletion preserve livene
     const settled = await fixture.client.searchChats({ query: corpus.markerTerm, limit: 20 });
     expect(settled.results.some((entry) => entry.chatId === oversizedChatId)).toBe(false);
     expect(fixture.garcon.capturedOutput()).not.toMatch(/WORKER_TIMEOUT|SEARCH_(?:READER|INDEXER)_RESTARTED/);
-  });
+  }, { observeStartupEvents: true });
 }, 300_000);

@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 use std::time::Duration;
 
-use garcon_base::{errors::NamedError, provider_discovery::MODEL_DISCOVERY_TIMEOUT_MS};
+use garcon_base::errors::NamedError;
 use garcon_contract::{
     agents::AgentModelOption,
     api_providers::{ApiProviderModelDiscoveryResponse, ModelDiscoveryKind},
@@ -203,6 +203,7 @@ pub async fn discover_api_provider_models(
     request: ApiProviderDiscoveryRequest,
     options: Option<ExecutorCallOptions>,
 ) -> ExecutorResult<ApiProviderModelDiscoveryResponse> {
+    const MODEL_DISCOVERY_TIMEOUT_MS: u64 = 10_000;
     let options = options.unwrap_or_default();
     let timeout_ms = options
         .timeout_ms

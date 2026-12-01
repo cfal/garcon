@@ -24,6 +24,8 @@ use garcon_agents_common::execution::runtime_events::{
     AgentRuntimeEvent, AgentRuntimeOperation, ProviderRunOutcome, RuntimeSteerRequest,
     RuntimeSteerTarget,
 };
+pub use garcon_agents_common::test_support::LogLevel as Level;
+use garcon_agents_common::test_support::RecordingLogger;
 use garcon_contract::{
     agent_execution::AgentAttachment,
     chat_modes::{PermissionMode, ThinkingMode},
@@ -33,7 +35,7 @@ use garcon_interface::{
     producer::AgentRunFailureDetail,
     resources::ExecutorResult,
 };
-use garcon_js::{clock::SystemClock, json::Opaque};
+use garcon_js::clock::SystemClock;
 use indexmap::IndexMap;
 use serde_json::{Value, json};
 use tokio::{
@@ -761,76 +763,6 @@ pub fn assert_contains(value: &Value, text: &str) {
         value.contains(text),
         "expected {value:?} to contain {text:?}"
     );
-}
-
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Level {
-    Debug,
-    Info,
-    Warn,
-    Error,
-}
-
-/// Keeps every log call of a run so tests can assert on diagnostics.
-#[derive(Default)]
-pub struct RecordingLogger {
-    calls: RefCell<Vec<(Level, String, Value)>>,
-}
-
-impl AgentLogger for RecordingLogger {
-    fn debug(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
-        self.record(Level::Debug, message, fields);
-    }
-
-    fn info(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
-        self.record(Level::Info, message, fields);
-    }
-
-    fn warn(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
-        self.record(Level::Warn, message, fields);
-    }
-
-    fn error(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
-        self.record(Level::Error, message, fields);
-    }
-}
-
-impl RecordingLogger {
-    fn record(&self, level: Level, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
-        let fields = fields.map(|fields| {
-            Value::Object(
-                fields
-                    .iter()
-                    .map(|(key, value)| (key.clone(), value.as_value().clone()))
-                    .collect(),
-            )
-        });
-        self.calls
-            .borrow_mut()
-            .push((level, message.to_owned(), fields.unwrap_or(Value::Null)));
-    }
-
-    pub fn calls(&self) -> Vec<(Level, String, Value)> {
-        self.calls.borrow().clone()
-    }
-
-    pub fn warnings(&self) -> Vec<(String, Value)> {
-        self.calls()
-            .iter()
-            .filter(|(level, _, _)| *level == Level::Warn)
-            .map(|(_, message, fields)| (message.clone(), fields.clone()))
-            .collect()
-    }
-
-    /// Every log call of every level as one JSON document.
-    pub fn diagnostics(&self) -> String {
-        let calls = self.calls.borrow();
-        let calls = calls
-            .iter()
-            .map(|(level, message, fields)| json!([format!("{level:?}"), message, fields]))
-            .collect::<Vec<_>>();
-        serde_json::to_string(&calls).unwrap()
-    }
 }
 
 /// Lets the event loop and the process pipes drain, like the original

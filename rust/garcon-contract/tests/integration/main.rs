@@ -1,0 +1,11 @@
+mod ask_user_question_validation;
+mod chat_message_parsing;
+mod chat_view_paging;
+mod command_output_projection;
+mod garcon_agent_prompt;
+mod permission_message_contracts;
+mod provider_tool_contracts;
+mod reconnect_state_wire;
+mod transcript_anchor_page;
+mod transcript_entry_categories;
+mod ws_transcript_replay;

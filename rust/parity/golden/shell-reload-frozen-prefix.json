@@ -38,14 +38,14 @@
               "parentChatId": null,
               "permissionMode": "default",
               "preview": {
-                "firstMessage": "printf 'Synthetic predecessor output\\n'",
-                "lastMessage": "printf 'Synthetic predecessor output\\n'"
+                "firstMessage": "while [ ! -d release-shell-predecessor ]; do /bin/sleep 0.05; done; printf 'Synthetic predecessor output\\n'",
+                "lastMessage": "while [ ! -d release-shell-predecessor ]; do /bin/sleep 0.05; done; printf 'Synthetic predecessor output\\n'"
               },
               "processingPhase": "running",
               "projectPath": "{{projectDir}}",
               "tags": [],
               "thinkingMode": "none",
-              "title": "printf 'Synthetic predecessor output\\n'"
+              "title": "while [ ! -d release-shell-predecessor ]; do /bin/sleep 0.05; done; printf 'Synthetic predecessor output\\n'"
             },
             "chatId": "1000000000000001",
             "clientRequestId": "predecessor-run",
@@ -69,6 +69,31 @@
           "path": "/api/v1/chats/start"
         },
         "status": 202
+      },
+      "noise": []
+    },
+    {
+      "name": "release-predecessor",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "name": "release-shell-predecessor",
+            "path": "{{projectDir}}/release-shell-predecessor",
+            "type": "directory"
+          }
+        },
+        "headers": {
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "POST",
+          "path": "/api/v1/files/directories?path={{projectDir}}"
+        },
+        "status": 201
       },
       "noise": []
     },
@@ -147,7 +172,7 @@
             },
             "chatId": "1000000000000001",
             "createdAt": "{{timestamp}}",
-            "firstMessage": "printf 'Synthetic predecessor output\\n'",
+            "firstMessage": "while [ ! -d release-shell-predecessor ]; do /bin/sleep 0.05; done; printf 'Synthetic predecessor output\\n'",
             "lastActivityAt": "{{timestamp}}",
             "transcriptSource": {
               "kind": "filesystem-path",
@@ -207,14 +232,14 @@
               "parentChatId": null,
               "permissionMode": "default",
               "preview": {
-                "firstMessage": "printf 'Synthetic predecessor output\\n'",
+                "firstMessage": "while [ ! -d release-shell-predecessor ]; do /bin/sleep 0.05; done; printf 'Synthetic predecessor output\\n'",
                 "lastMessage": "{{root}}/bin/sh: 0: can't access tty; job control turned off"
               },
               "processingPhase": null,
               "projectPath": "{{projectDir}}",
               "tags": [],
               "thinkingMode": "none",
-              "title": "printf 'Synthetic predecessor output\\n'"
+              "title": "while [ ! -d release-shell-predecessor ]; do /bin/sleep 0.05; done; printf 'Synthetic predecessor output\\n'"
             },
             "chatId": "1000000000000001",
             "success": true
@@ -342,7 +367,7 @@
             },
             "chatId": "1000000000000001",
             "createdAt": "{{timestamp}}",
-            "firstMessage": "printf 'Synthetic predecessor output\\n'",
+            "firstMessage": "while [ ! -d release-shell-predecessor ]; do /bin/sleep 0.05; done; printf 'Synthetic predecessor output\\n'",
             "lastActivityAt": "{{timestamp}}",
             "transcriptSource": null
           }
@@ -419,7 +444,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "printf 'Synthetic predecessor output\\n'",
+                  "content": "while [ ! -d release-shell-predecessor ]; do /bin/sleep 0.05; done; printf 'Synthetic predecessor output\\n'",
                   "metadata": {
                     "clientMessageId": "predecessor-input",
                     "contentFormat": "plain",
@@ -552,7 +577,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "printf 'Synthetic predecessor output\\n'",
+                  "content": "while [ ! -d release-shell-predecessor ]; do /bin/sleep 0.05; done; printf 'Synthetic predecessor output\\n'",
                   "metadata": {
                     "clientMessageId": "predecessor-input",
                     "contentFormat": "plain",
@@ -763,8 +788,8 @@
                 [
                   1,
                   "{{old-view-rejected.body.messages[1].message.commandId}}",
-                  "{\"timestamp\":\"{{timestamp}}\",\"content\":\"printf 'Synthetic predecessor output\\\\n'\",\"metadata\":{\"contentMode\":\"literal\",\"contentFormat\":\"plain\",\"clientMessageId\":\"predecessor-input\"},\"type\":\"user-message\"}",
-                  "{\"source\":\"printf 'Synthetic predecessor output\\\\n'\",\"format\":\"plain\",\"family\":\"sh\",\"executable\":\"{{root}}/bin/sh\",\"projectPath\":\"{{projectDir}}\",\"executorId\":\"local\"}"
+                  "{\"timestamp\":\"{{timestamp}}\",\"content\":\"while [ ! -d release-shell-predecessor ]; do /bin/sleep 0.05; done; printf 'Synthetic predecessor output\\\\n'\",\"metadata\":{\"contentMode\":\"literal\",\"contentFormat\":\"plain\",\"clientMessageId\":\"predecessor-input\"},\"type\":\"user-message\"}",
+                  "{\"source\":\"while [ ! -d release-shell-predecessor ]; do /bin/sleep 0.05; done; printf 'Synthetic predecessor output\\\\n'\",\"format\":\"plain\",\"family\":\"sh\",\"executable\":\"{{root}}/bin/sh\",\"projectPath\":\"{{projectDir}}\",\"executorId\":\"local\"}"
                 ],
                 [
                   2,
@@ -820,7 +845,7 @@
                 "{{predecessor-run.body.chat.id}}": {
                   "chatId": "{{predecessor-run.body.chat.id}}",
                   "createdAt": "{{timestamp}}",
-                  "firstMessage": "printf 'Synthetic predecessor output\\n'",
+                  "firstMessage": "while [ ! -d release-shell-predecessor ]; do /bin/sleep 0.05; done; printf 'Synthetic predecessor output\\n'",
                   "lastActivity": "{{timestamp}}",
                   "lastMessage": "printf 'Synthetic current output\\n'",
                   "source": "live",
@@ -862,7 +887,7 @@
                   "modelProtocol": null,
                   "nativeSeedReceipt": {
                     "agentSessionId": "{{current-binding.body.agentSessionId}}",
-                    "codeUnitLength": 737,
+                    "codeUnitLength": 805,
                     "format": "v3-xml",
                     "placement": "user-prefix",
                     "sha256": "[..hex:64]"
@@ -1439,7 +1464,7 @@
                   "user-input",
                   "{{timestamp}}",
                   "predecessor-input",
-                  "{\"providerMeta\":null,\"value\":{\"attachments\":[],\"clientMessageId\":\"predecessor-input\",\"message\":{\"content\":\"printf 'Synthetic predecessor output\\\\n'\",\"metadata\":{\"contentFormat\":\"plain\",\"contentMode\":\"literal\"},\"timestamp\":\"{{timestamp}}\",\"type\":\"user-message\"},\"preambleBoundary\":null,\"preamblePrefixReceipt\":null,\"steer\":false}}"
+                  "{\"providerMeta\":null,\"value\":{\"attachments\":[],\"clientMessageId\":\"predecessor-input\",\"message\":{\"content\":\"while [ ! -d release-shell-predecessor ]; do /bin/sleep 0.05; done; printf 'Synthetic predecessor output\\\\n'\",\"metadata\":{\"contentFormat\":\"plain\",\"contentMode\":\"literal\"},\"timestamp\":\"{{timestamp}}\",\"type\":\"user-message\"},\"preambleBoundary\":null,\"preamblePrefixReceipt\":null,\"steer\":false}}"
                 ],
                 [
                   "{{original-view.body.transcriptViewId}}",
@@ -1447,7 +1472,7 @@
                   "session",
                   "{{timestamp}}",
                   null,
-                  "{\"providerMeta\":null,\"value\":{\"agentSessionId\":\"{{current-binding.body.agentSessionId}}\",\"nativeSeedReceipt\":{\"agentSessionId\":\"{{current-binding.body.agentSessionId}}\",\"codeUnitLength\":737,\"format\":\"v3-xml\",\"placement\":\"user-prefix\",\"sha256\":\"[..]-project/{{current-binding.body.agentSessionId}}.jsonl\"}}}}"
+                  "{\"providerMeta\":null,\"value\":{\"agentSessionId\":\"{{current-binding.body.agentSessionId}}\",\"nativeSeedReceipt\":{\"agentSessionId\":\"{{current-binding.body.agentSessionId}}\",\"codeUnitLength\":805,\"format\":\"v3-xml\",\"placement\":\"user-prefix\",\"sha256\":\"[..]-project/{{current-binding.body.agentSessionId}}.jsonl\"}}}}"
                 ],
                 [
                   "{{original-view.body.transcriptViewId}}",
@@ -1565,7 +1590,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "printf 'Synthetic predecessor output\\n'",
+                  "content": "while [ ! -d release-shell-predecessor ]; do /bin/sleep 0.05; done; printf 'Synthetic predecessor output\\n'",
                   "metadata": {
                     "clientMessageId": "predecessor-input",
                     "contentFormat": "plain",
@@ -1776,8 +1801,8 @@
                 [
                   1,
                   "{{old-view-rejected.body.messages[1].message.commandId}}",
-                  "{\"timestamp\":\"{{timestamp}}\",\"content\":\"printf 'Synthetic predecessor output\\\\n'\",\"metadata\":{\"contentMode\":\"literal\",\"contentFormat\":\"plain\",\"clientMessageId\":\"predecessor-input\"},\"type\":\"user-message\"}",
-                  "{\"source\":\"printf 'Synthetic predecessor output\\\\n'\",\"format\":\"plain\",\"family\":\"sh\",\"executable\":\"{{root}}/bin/sh\",\"projectPath\":\"{{projectDir}}\",\"executorId\":\"local\"}"
+                  "{\"timestamp\":\"{{timestamp}}\",\"content\":\"while [ ! -d release-shell-predecessor ]; do /bin/sleep 0.05; done; printf 'Synthetic predecessor output\\\\n'\",\"metadata\":{\"contentMode\":\"literal\",\"contentFormat\":\"plain\",\"clientMessageId\":\"predecessor-input\"},\"type\":\"user-message\"}",
+                  "{\"source\":\"while [ ! -d release-shell-predecessor ]; do /bin/sleep 0.05; done; printf 'Synthetic predecessor output\\\\n'\",\"format\":\"plain\",\"family\":\"sh\",\"executable\":\"{{root}}/bin/sh\",\"projectPath\":\"{{projectDir}}\",\"executorId\":\"local\"}"
                 ],
                 [
                   2,
@@ -1833,7 +1858,7 @@
                 "{{predecessor-run.body.chat.id}}": {
                   "chatId": "{{predecessor-run.body.chat.id}}",
                   "createdAt": "{{timestamp}}",
-                  "firstMessage": "printf 'Synthetic predecessor output\\n'",
+                  "firstMessage": "while [ ! -d release-shell-predecessor ]; do /bin/sleep 0.05; done; printf 'Synthetic predecessor output\\n'",
                   "lastActivity": "{{timestamp}}",
                   "lastMessage": "printf 'Synthetic current output\\n'",
                   "source": "live",
@@ -1876,7 +1901,7 @@
                   "modelProtocol": null,
                   "nativeSeedReceipt": {
                     "agentSessionId": "{{current-binding.body.agentSessionId}}",
-                    "codeUnitLength": 737,
+                    "codeUnitLength": 805,
                     "format": "v3-xml",
                     "placement": "user-prefix",
                     "sha256": "[..hex:64]"
@@ -2453,7 +2478,7 @@
                   "user-input",
                   "{{timestamp}}",
                   "predecessor-input",
-                  "{\"providerMeta\":null,\"value\":{\"attachments\":[],\"clientMessageId\":\"predecessor-input\",\"message\":{\"content\":\"printf 'Synthetic predecessor output\\\\n'\",\"metadata\":{\"contentFormat\":\"plain\",\"contentMode\":\"literal\"},\"timestamp\":\"{{timestamp}}\",\"type\":\"user-message\"},\"preambleBoundary\":null,\"preamblePrefixReceipt\":null,\"steer\":false}}"
+                  "{\"providerMeta\":null,\"value\":{\"attachments\":[],\"clientMessageId\":\"predecessor-input\",\"message\":{\"content\":\"while [ ! -d release-shell-predecessor ]; do /bin/sleep 0.05; done; printf 'Synthetic predecessor output\\\\n'\",\"metadata\":{\"contentFormat\":\"plain\",\"contentMode\":\"literal\"},\"timestamp\":\"{{timestamp}}\",\"type\":\"user-message\"},\"preambleBoundary\":null,\"preamblePrefixReceipt\":null,\"steer\":false}}"
                 ],
                 [
                   "{{reloaded-view.body.transcriptViewId}}",
@@ -2461,7 +2486,7 @@
                   "session",
                   "{{timestamp}}",
                   null,
-                  "{\"providerMeta\":null,\"value\":{\"agentSessionId\":\"{{current-binding.body.agentSessionId}}\",\"nativeSeedReceipt\":{\"agentSessionId\":\"{{current-binding.body.agentSessionId}}\",\"codeUnitLength\":737,\"format\":\"v3-xml\",\"placement\":\"user-prefix\",\"sha256\":\"[..]-project/{{current-binding.body.agentSessionId}}.jsonl\"}}}}"
+                  "{\"providerMeta\":null,\"value\":{\"agentSessionId\":\"{{current-binding.body.agentSessionId}}\",\"nativeSeedReceipt\":{\"agentSessionId\":\"{{current-binding.body.agentSessionId}}\",\"codeUnitLength\":805,\"format\":\"v3-xml\",\"placement\":\"user-prefix\",\"sha256\":\"[..]-project/{{current-binding.body.agentSessionId}}.jsonl\"}}}}"
                 ],
                 [
                   "{{reloaded-view.body.transcriptViewId}}",
