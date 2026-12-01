@@ -947,7 +947,7 @@ impl AmpCliRuntime {
             .set(turn.delivery_reservations.get() + 1);
         let result = async {
             let prepared = (request.prepare_delivery)().await;
-            // The original resumes after each of these awaits in a microtask, on failure too.
+            // Preparation and writing keep the original's microtask boundary, including on failure.
             microtask_hop().await;
             prepared?;
             if let Some(result) = self.reject_steer(&request, target) {
@@ -971,9 +971,7 @@ impl AmpCliRuntime {
                 });
                 return Ok(unknown_steer(error.to_string()));
             }
-            let acknowledgement = confirmed.await;
-            microtask_hop().await;
-            Ok(acknowledgement.unwrap_or_else(|_| {
+            Ok(confirmed.await.unwrap_or_else(|_| {
                 unknown_steer("Amp process exited before acknowledging steering".to_owned())
             }))
         }

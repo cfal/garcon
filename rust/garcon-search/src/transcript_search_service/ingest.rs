@@ -5,7 +5,7 @@ use std::{
 };
 
 use async_trait::async_trait;
-use garcon_base::event_loop::{microtask_hop, spawn_started};
+use garcon_base::event_loop::microtask_hop;
 use garcon_contract::chat_search::TranscriptSearchActiveChat;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
@@ -22,6 +22,9 @@ use crate::{
 };
 
 use super::{REQUEST_TIMEOUT, SearchResult, SearchServiceError, TranscriptSearchService};
+
+#[cfg(test)]
+mod tests;
 
 const MAINTENANCE_PASSES: usize = 4;
 
@@ -149,7 +152,7 @@ impl TranscriptSearchService {
         if let Some(first) = first {
             let service = self.clone();
             let life = self.lifecycle_token();
-            spawn_started(async move {
+            tokio::task::spawn_local(async move {
                 service.drain_ingest(first, life).await;
             });
         }
@@ -174,6 +177,7 @@ impl TranscriptSearchService {
                 () = life.cancelled() => Err(SearchServiceError::Unavailable),
                 result = self.run_job(&job.work, &life) => result,
             };
+            // An unavailable worker can fail the entire queued backlog without suspending.
             microtask_hop().await;
             let _ = job.answer.send(outcome);
             let next = {
@@ -217,9 +221,8 @@ impl TranscriptSearchService {
                         error_code: error_code.clone(),
                     },
                 )
-                .await;
-                microtask_hop().await;
-                require_ack(reply?)
+                .await?;
+                require_ack(reply)
             }
         }
     }
@@ -360,12 +363,10 @@ impl TranscriptSearchService {
                 chat_id: chat_id.into(),
             },
         )
-        .await;
-        microtask_hop().await;
-        require_ack(deleted?)?;
+        .await?;
+        require_ack(deleted)?;
         self.note_durable();
         let checkpoint = request_worker(worker, IndexerRequest::Checkpoint).await;
-        microtask_hop().await;
         if !matches!(checkpoint, Ok(IndexerEvent::CheckpointComplete { busy: 0 })) {
             self.warn(
                 "Transcript search checkpoint deferred.",
@@ -375,7 +376,6 @@ impl TranscriptSearchService {
         }
         for _ in 0..MAINTENANCE_PASSES {
             let maintained = request_worker(worker, IndexerRequest::Maintenance).await;
-            microtask_hop().await;
             if !matches!(maintained, Ok(IndexerEvent::Ack)) {
                 break;
             }
@@ -404,7 +404,7 @@ async fn phase(
     input: IndexerRequest,
     matches: impl Fn(&IndexerEvent) -> bool,
 ) -> SearchResult<IndexerEvent> {
-    let reply = session
+    Ok(session
         .request([input], None, REQUEST_TIMEOUT, |event| {
             if matches(event) {
                 Response::Complete
@@ -412,9 +412,7 @@ async fn phase(
                 Response::Continue
             }
         })
-        .await;
-    microtask_hop().await;
-    Ok(reply?)
+        .await?)
 }
 
 fn require_ack(event: IndexerEvent) -> SearchResult<()> {
