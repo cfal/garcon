@@ -6,6 +6,7 @@ use std::error::Error;
 use std::rc::Rc;
 use std::time::Duration;
 
+use futures::future::LocalBoxFuture;
 use garcon_base::subscription::Subscription;
 use garcon_js::is_safe_integer;
 use tokio::task::{JoinHandle, spawn_local};
@@ -29,6 +30,10 @@ pub trait SessionSocket {
     fn close(&self);
     fn can_send(&self, _bytes: usize) -> bool {
         true
+    }
+    /// Waits for capacity, returning false on retirement. Manual test sockets may omit this.
+    fn wait_writable(&self) -> Option<LocalBoxFuture<'_, bool>> {
+        None
     }
 }
 
@@ -399,7 +404,7 @@ impl MessageSession {
                 return Ok(());
             };
             if !socket.can_send(bytes) {
-                self.schedule_retry();
+                self.schedule_retry(socket);
                 return Ok(());
             }
             let message = {
@@ -415,15 +420,22 @@ impl MessageSession {
         }
     }
 
-    fn schedule_retry(self: &Rc<Self>) {
+    fn schedule_retry(self: &Rc<Self>, socket: Rc<dyn SessionSocket>) {
         let mut state = self.state.borrow_mut();
         if state.retry.is_none() && state.failure.is_none() {
             let session = Rc::clone(self);
             let deadline = Instant::now() + Duration::from_millis(10);
             state.retry = Some(spawn_local(async move {
-                sleep_until(deadline).await;
+                let ready = if let Some(wait) = socket.wait_writable() {
+                    wait.await
+                } else {
+                    sleep_until(deadline).await;
+                    true
+                };
                 session.state.borrow_mut().retry = None;
-                session.flush();
+                if ready {
+                    session.flush();
+                }
             }));
         }
     }

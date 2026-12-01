@@ -4,8 +4,10 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::time::Duration;
 
+use futures::future::LocalBoxFuture;
+use tokio::sync::Notify;
 use tokio::task::{JoinHandle, spawn_local};
-use tokio::time::{Instant, sleep_until};
+use tokio::time::Instant;
 
 use crate::message_session::{MessageContinuityError, SessionError, SessionSocket};
 use crate::noise_ws::{NoiseConnection, NoiseMessage};
@@ -13,6 +15,7 @@ use crate::noise_ws::{NoiseConnection, NoiseMessage};
 pub const SESSION_MESSAGE_BYTES: usize = 16 * 1024 * 1024;
 const FRAGMENT_BYTES: usize = 32 * 1024;
 pub const SESSION_SOCKET_BUFFER_BYTES: usize = 512 * 1024;
+const FALLBACK_RETRY: Duration = Duration::from_millis(10);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("Session socket is not writable")]
@@ -34,6 +37,7 @@ struct Frames {
     disconnect: Disconnect,
     write_failed: Option<WriteFailed>,
     state: RefCell<State>,
+    packet_queued: Notify,
 }
 
 pub struct SessionSocketFrames(Rc<Frames>);
@@ -49,6 +53,7 @@ impl SessionSocketFrames {
             disconnect,
             write_failed,
             state: RefCell::default(),
+            packet_queued: Notify::new(),
         }))
     }
 
@@ -65,6 +70,25 @@ impl SessionSocket for SessionSocketFrames {
     fn can_send(&self, _bytes: usize) -> bool {
         self.0.state.borrow().sending.is_none()
             && self.0.socket.buffered_amount() < SESSION_SOCKET_BUFFER_BYTES
+    }
+
+    fn wait_writable(&self) -> Option<LocalBoxFuture<'_, bool>> {
+        Some(Box::pin(async {
+            while self.0.state.borrow().sending.is_some() {
+                tokio::select! {
+                    biased;
+                    _ = self.0.socket.closed() => return false,
+                    _ = self.0.packet_queued.notified() => {}
+                }
+            }
+            self.0
+                .socket
+                .wait_for_write_capacity(
+                    SESSION_SOCKET_BUFFER_BYTES,
+                    Instant::now() + FALLBACK_RETRY,
+                )
+                .await
+        }))
     }
 
     fn send(&self, encoded: String) -> Result<(), SessionError> {
@@ -122,11 +146,12 @@ impl Frames {
         }
         state.sending = None;
         state.received = Vec::new();
+        self.packet_queued.notify_waiters();
     }
 
     fn flush(self: &Rc<Self>) {
         while self.socket.buffered_amount() < SESSION_SOCKET_BUFFER_BYTES {
-            let frame = {
+            let (frame, complete) = {
                 let mut state = self.state.borrow_mut();
                 let Some(sending) = &state.sending else {
                     return;
@@ -140,7 +165,7 @@ impl Frames {
                 if complete {
                     state.sending = None;
                 }
-                fragment
+                (fragment, complete)
             };
             if let Err(error) = self.socket.send(NoiseMessage::Binary(frame)) {
                 self.dispose();
@@ -151,15 +176,23 @@ impl Frames {
                 }
                 return;
             }
+            if complete {
+                self.packet_queued.notify_waiters();
+            }
         }
         let mut state = self.state.borrow_mut();
         if state.sending.is_some() {
             let frames = Rc::clone(self);
-            let deadline = Instant::now() + Duration::from_millis(10);
+            let deadline = Instant::now() + FALLBACK_RETRY;
             state.retry = Some(spawn_local(async move {
-                sleep_until(deadline).await;
+                let ready = frames
+                    .socket
+                    .wait_for_write_capacity(SESSION_SOCKET_BUFFER_BYTES, deadline)
+                    .await;
                 frames.state.borrow_mut().retry = None;
-                frames.flush();
+                if ready {
+                    frames.flush();
+                }
             }));
         }
     }

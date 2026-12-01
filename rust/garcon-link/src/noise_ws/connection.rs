@@ -12,6 +12,7 @@ use std::time::Duration;
 use futures::FutureExt;
 use futures::channel::oneshot;
 use futures::future::Shared;
+use tokio::sync::Notify;
 use tokio::task::{JoinHandle, spawn_local};
 use tokio::time::{Instant, sleep_until};
 use zeroize::Zeroizing;
@@ -40,6 +41,10 @@ pub enum NoiseReadyState {
 /// Internal adapter contract. A successful write includes queued bytes, never a dropped frame.
 pub trait NoiseTransport {
     fn buffered_amount(&self) -> usize;
+    /// Signals a reduction in buffered bytes. Manually driven transports may poll instead.
+    fn write_drain(&self) -> Option<&Notify> {
+        None
+    }
     /// Queues one frame. `Err` is a transport that rejected the write.
     fn write(&self, frame: Vec<u8>) -> Result<(), RejectedWrite>;
     fn close(&self);
@@ -259,6 +264,25 @@ impl NoiseConnection {
 
     pub fn buffered_amount(&self) -> usize {
         self.state.borrow().buffered_amount()
+    }
+
+    pub(crate) async fn wait_for_write_capacity(&self, limit: usize, retry_at: Instant) -> bool {
+        let transport = self.state.borrow().transport.clone();
+        let Some(transport) = transport else {
+            return false;
+        };
+        if let Some(drain) = transport.write_drain() {
+            while transport.buffered_amount() >= limit {
+                tokio::select! {
+                    biased;
+                    _ = self.closed() => return false,
+                    _ = drain.notified() => {}
+                }
+            }
+        } else if transport.buffered_amount() >= limit {
+            sleep_until(retry_at).await;
+        }
+        self.ready_state() == NoiseReadyState::Open
     }
 
     pub fn ready(&self) -> Ready {
