@@ -1,6 +1,6 @@
 {
   "delegated startup progress > preserves committed preparation rows across a crash without replaying startup": {
-    "projection": 6,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1787,11 +1787,11 @@
               "ui": {
                 "agentSwitchCompaction": {
                   "agentId": "direct-openai-compatible",
-                  "apiProviderId": "{{token1}}",
+                  "apiProviderId": "synthetic_startup_compaction_{{token1}}",
                   "contextWindowTokens": 200000,
                   "enabled": true,
                   "model": "synthetic-startup-summary",
-                  "modelEndpointId": "{{token2}}",
+                  "modelEndpointId": "synthetic_startup_compaction_{{token1}}_openai",
                   "modelProtocol": "openai-compatible",
                   "thinkingMode": "none"
                 },
@@ -1802,12 +1802,12 @@
               "uiEffective": {
                 "agentSwitchCompaction": {
                   "agentId": "direct-openai-compatible",
-                  "apiProviderId": "{{token1}}",
+                  "apiProviderId": "synthetic_startup_compaction_{{token1}}",
                   "contextWindowTokens": 200000,
                   "enabled": true,
                   "executorId": "local",
                   "model": "synthetic-startup-summary",
-                  "modelEndpointId": "{{token2}}",
+                  "modelEndpointId": "synthetic_startup_compaction_{{token1}}_openai",
                   "modelProtocol": "openai-compatible",
                   "source": "manual",
                   "thinkingMode": "none"
@@ -3287,7 +3287,15 @@
             {
               "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "turn",
+                    30
+                  ]
+                ]
+              ]
             }
           ]
         }
@@ -3325,7 +3333,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -3375,7 +3384,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -3923,7 +3933,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          3
         ],
         [
           "{{chatId1}}",
@@ -4132,21 +4143,7 @@
           "apiProviderId"
         ],
         "slot": 0,
-        "kind": "base64:35"
-      },
-      {
-        "path": [
-          "broadcasts",
-          "[null,\"settings-changed\"]",
-          "1",
-          2,
-          "settings",
-          "ui",
-          "agentSwitchCompaction",
-          "modelEndpointId"
-        ],
-        "slot": 0,
-        "kind": "base64:42"
+        "kind": "hex:6/lower"
       }
     ]
   }
