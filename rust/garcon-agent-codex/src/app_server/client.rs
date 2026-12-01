@@ -346,9 +346,7 @@ impl CodexAppServerClient {
         params: Option<&impl Serialize>,
         timeout: Option<Duration>,
     ) -> ExecutorResult<Opaque> {
-        let connected = self.connect().await;
-        microtask_hop().await;
-        connected?;
+        self.connect().await?;
         let started = performance_now_ms();
         let result = self.send_request(method, params, timeout).await;
         self.emit_request_metric(method, started, result.is_ok())?;
@@ -469,10 +467,7 @@ impl CodexAppServerClient {
     async fn start(&self) -> ExecutorResult<Opaque> {
         let started = performance_now_ms();
         let options = &self.0.options;
-        let resolved = (options.resolve_cli)(&options.env).await;
-        // Cold callers enter CLI resolution immediately; process launch follows its await.
-        microtask_hop().await;
-        let resolved = resolved?;
+        let resolved = (options.resolve_cli)(&options.env).await?;
         if self.0.state.borrow().shutdown_requested {
             return Err(message("Codex app-server client is shut down"));
         }

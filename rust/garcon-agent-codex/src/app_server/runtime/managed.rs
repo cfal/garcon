@@ -12,7 +12,7 @@ use garcon_agents_common::{
         purge_idle_sessions,
     },
 };
-use garcon_base::event_loop::{microtask_hop, spawn_started};
+use garcon_base::event_loop::spawn_started;
 use garcon_contract::chat_types::{ChatMessage, ErrorMessage};
 use garcon_interface::{
     execution::AgentRunningSession,
@@ -1069,9 +1069,7 @@ impl CodexAppServerRuntime {
     }
 
     async fn shutdown_client(&self, client: &CodexAppServerClient) {
-        let result = client.shutdown().await;
-        microtask_hop().await;
-        if let Err(error) = result {
+        if let Err(error) = client.shutdown().await {
             self.log_error("Codex app-server shutdown failed", error.as_ref());
         }
         self.0.clients.borrow_mut().shift_remove(&client.identity());
