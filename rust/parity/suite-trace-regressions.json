@@ -58,24 +58,6 @@
         "actual": "21 items: [{\"type\":\"chat-processing-updated\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-messages\"},{\"type..."
       },
       {
-        "suite": "integration-tests/tests/server/anthropic-provider-failures.test.ts",
-        "test": "Anthropic provider failures > reports protocol failures without fabricating assistant turns and recovers",
-        "path": "$.chatOrder.processing[\"1\"][\"{{chatId2}}\"][1].detail",
-        "expected": "\"running\"",
-        "actual": "null",
-        "intermittent": true,
-        "note": "duplicate processing publication"
-      },
-      {
-        "suite": "integration-tests/tests/server/openai-responses-chat-lifecycle.test.ts",
-        "test": "OpenAI Responses chat lifecycle > rejects Responses failures without persisting partial assistant output",
-        "path": "$.chatOrder.processing[\"1\"][\"{{chatId4}}\"][1].detail",
-        "expected": "\"running\"",
-        "actual": "null",
-        "intermittent": true,
-        "note": "duplicate processing publication"
-      },
-      {
         "suite": "integration-tests/tests/server/pi-long-history.test.ts",
         "test": "reloads a long Pi active path and retains compaction edits while serving other requests",
         "path": "$.chatOrder.reload[\"1\"][\"{{requestOnSocket1-4}}\"]",
@@ -125,28 +107,18 @@
         "path": "$.chatOrder[\"chat-activity-updated\"][\"1\"][\"{{chatId1}}\"][3].detail",
         "expected": "\"working\"",
         "actual": "null"
+      },
+      {
+        "suite": "integration-tests/tests/server/claude-scripted-chat-id-discovery.test.ts",
+        "test": "scripted Claude chat ID discovery > [TLV5-CHAT-ID-DISCOVERY.05-CLAUDE-SCRIPTED-01] immediately steers the requested chat ID without a user or queue input",
+        "path": "$.chatOrder.turnRows[\"1\"][\"{{chatId1}}\"][3].detail[1]",
+        "expected": "5",
+        "actual": "6",
+        "note": "stored position of a non-turn notice: native stores the chat-id-disclosure notice at ordinal 5 before the bash tool use, the original at 6 after it; the frame sequence is identical"
       }
     ],
     "worker-dials": [
       {
-        "suite": "integration-tests/tests/server/anthropic-provider-failures.test.ts",
-        "test": "Anthropic provider failures > reports protocol failures without fabricating assistant turns and recovers",
-        "path": "$.chatOrder.processing[\"1\"][\"{{chatId2}}\"][1].detail",
-        "expected": "\"running\"",
-        "actual": "null",
-        "intermittent": true,
-        "note": "duplicate processing publication"
-      },
-      {
-        "suite": "integration-tests/tests/server/openai-responses-chat-lifecycle.test.ts",
-        "test": "OpenAI Responses chat lifecycle > rejects Responses failures without persisting partial assistant output",
-        "path": "$.chatOrder.processing[\"1\"][\"{{chatId3}}\"][1].detail",
-        "expected": "\"running\"",
-        "actual": "null",
-        "intermittent": true,
-        "note": "duplicate processing publication"
-      },
-      {
         "suite": "integration-tests/tests/server/pi-long-history.test.ts",
         "test": "reloads a long Pi active path and retains compaction edits while serving other requests",
         "path": "$.chatOrder.reload[\"1\"][\"{{requestOnSocket1-4}}\"]",
@@ -196,6 +168,14 @@
         "path": "$.chatOrder[\"chat-activity-updated\"][\"1\"][\"{{chatId1}}\"][3].detail",
         "expected": "\"working\"",
         "actual": "null"
+      },
+      {
+        "suite": "integration-tests/tests/server/claude-scripted-chat-id-discovery.test.ts",
+        "test": "scripted Claude chat ID discovery > [TLV5-CHAT-ID-DISCOVERY.05-CLAUDE-SCRIPTED-01] immediately steers the requested chat ID without a user or queue input",
+        "path": "$.chatOrder.turnRows[\"1\"][\"{{chatId1}}\"][3].detail[1]",
+        "expected": "5",
+        "actual": "6",
+        "note": "stored position of a non-turn notice: native stores the chat-id-disclosure notice at ordinal 5 before the bash tool use, the original at 6 after it; the frame sequence is identical"
       }
     ]
   }
