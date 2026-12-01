@@ -793,45 +793,51 @@ fn the_public_integration_contract_does_not_load_runtime_or_storage_services() {
     }
 }
 
-/// Lease and guard types released by something other than their own `Drop`.
-const RELEASED_WITHOUT_DROP: [&str; 5] = [
+/// Lease and guard types released by something other than their own `Drop`,
+/// by crate directory and type name.
+const RELEASED_WITHOUT_DROP: [(&str, &str); 5] = [
     // Its MutexGuard and TaskTrackerToken fields release on drop.
-    "WriteGuard",
+    ("garcon-base", "WriteGuard"),
     // Its WriteGuard field releases on drop.
-    "CatalogRevisionLease",
+    ("garcon-stores", "CatalogRevisionLease"),
     // Its CatalogRevisionLease field releases on drop.
-    "BoardLease",
+    ("garcon-controller", "BoardLease"),
     // Its WorkspaceLease fields release on drop.
-    "ControllerLease",
+    ("garcon-controller", "ControllerLease"),
     // Core closes it explicitly; its documentation says why it has no Drop.
-    "ProducerLease",
+    ("garcon-ledger", "ProducerLease"),
 ];
 
 /// Lease and guard types whose owners are adding a `Drop`. This list only shrinks.
-const AWAITING_DROP: [&str; 4] = [
-    "RpcAdmissionLease",
-    "CliAdmissionLease",
-    "SocketAdmissionLease",
-    "DecisionGuard",
+const AWAITING_DROP: [(&str, &str); 4] = [
+    ("garcon-link", "RpcAdmissionLease"),
+    ("garcon-link", "CliAdmissionLease"),
+    ("garcon-link", "SocketAdmissionLease"),
+    ("garcon-execution", "DecisionGuard"),
 ];
 
 /// A lease or guard that releases nothing when a panic unwinds past it leaks
-/// what it holds, so each type with such a name implements `Drop`. Names are
-/// matched across the workspace's `src` trees, outside `#[cfg(test)]` modules.
+/// what it holds, so each type with such a name implements `Drop`. Types are
+/// read from the workspace's `src` trees, outside `#[cfg(test)]` modules, and
+/// keyed by crate as well as name, since a `Drop` impl lives in its type's crate.
 #[test]
 fn lease_and_guard_types_release_on_drop() {
+    type Key = (String, String);
+
     #[derive(Default)]
     struct Types {
+        krate: String,
         file: PathBuf,
-        declared: Vec<(String, PathBuf)>,
-        dropped: BTreeSet<String>,
+        declared: Vec<(Key, PathBuf)>,
+        dropped: BTreeSet<Key>,
     }
 
     impl Types {
         fn declare(&mut self, ident: &syn::Ident) {
             let name = ident.to_string();
             if name.ends_with("Lease") || name.ends_with("Guard") {
-                self.declared.push((name, self.file.clone()));
+                self.declared
+                    .push(((self.krate.clone(), name), self.file.clone()));
             }
         }
     }
@@ -866,18 +872,29 @@ fn lease_and_guard_types_release_on_drop() {
                 && let syn::Type::Path(self_type) = &*item.self_ty
                 && let Some(segment) = self_type.path.segments.last()
             {
-                self.dropped.insert(segment.ident.to_string());
+                self.dropped
+                    .insert((self.krate.clone(), segment.ident.to_string()));
             }
             syn::visit::visit_item_impl(self, item);
         }
     }
 
+    fn key((krate, name): &Key) -> (&str, &str) {
+        (krate, name)
+    }
+
     let mut types = Types::default();
     for entry in workspace_root().read_dir().unwrap() {
-        let source_root = entry.unwrap().path().join("src");
+        let crate_root = entry.unwrap().path();
+        let source_root = crate_root.join("src");
         if !source_root.is_dir() {
             continue;
         }
+        types.krate = crate_root
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
         for path in rust_sources(&source_root) {
             let source = std::fs::read_to_string(&path).unwrap();
             let ast = syn::parse_file(&source)
@@ -887,33 +904,38 @@ fn lease_and_guard_types_release_on_drop() {
         }
     }
 
-    let allowed: BTreeSet<&str> = RELEASED_WITHOUT_DROP
+    let dropped: BTreeSet<_> = types.dropped.iter().map(key).collect();
+    let allowed: BTreeSet<_> = RELEASED_WITHOUT_DROP
         .into_iter()
         .chain(AWAITING_DROP)
         .collect();
     let leaking: Vec<_> = types
         .declared
         .iter()
-        .filter(|(name, _)| !types.dropped.contains(name) && !allowed.contains(name.as_str()))
-        .map(|(name, path)| format!("{name} in {}", path.display()))
+        .filter(|(declared, _)| {
+            !dropped.contains(&key(declared)) && !allowed.contains(&key(declared))
+        })
+        .map(|((krate, name), path)| format!("{krate} {name} in {}", path.display()))
         .collect();
     assert!(
         leaking.is_empty(),
         "these types release nothing on drop: {leaking:?}"
     );
-    for name in allowed {
+    for (krate, name) in allowed {
         assert!(
-            types.declared.iter().any(|(declared, _)| declared == name),
-            "{name} is listed but no longer declared; remove it"
+            types
+                .declared
+                .iter()
+                .any(|(declared, _)| key(declared) == (krate, name)),
+            "{krate} {name} is listed but no longer declared; remove it"
         );
         assert!(
-            !types.dropped.contains(name),
-            "{name} now implements Drop; remove it from the list"
+            !dropped.contains(&(krate, name)),
+            "{krate} {name} now implements Drop; remove it from the list"
         );
     }
 }
 
-/// The single-role binaries of ADR-023.
 /// The single-role binaries of ADR-023.
 const THIN_MAINS: [&str; 2] = [
     "garcon-executor/src/main.rs",
