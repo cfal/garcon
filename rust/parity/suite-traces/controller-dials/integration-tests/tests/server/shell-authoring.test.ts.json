@@ -1,6 +1,6 @@
 {
   "Shell permits explicit title generation, prose refinement, and scheduled chat ID templates": {
-    "projection": 4,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1280,7 +1280,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -1320,7 +1321,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -1382,7 +1384,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          3
         ],
         [
           null,
@@ -1492,7 +1495,7 @@
     }
   },
   "Shell uses configured automatic title generation (remote-controller-dials)": {
-    "projection": 4,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2291,7 +2294,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -2331,7 +2335,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -2410,7 +2415,7 @@
     }
   },
   "conversation starts trim execution input while exact retries preserve request identity": {
-    "projection": 4,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3046,7 +3051,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -3096,7 +3102,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",

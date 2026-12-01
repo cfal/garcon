@@ -1,6 +1,6 @@
 {
   "delegated startup progress > preserves committed preparation rows across a crash without replaying startup": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1835,6 +1835,30 @@
             "type": "settings-changed"
           }
         ]
+      },
+      "[null,\"transcript-search-status\"]": {
+        "1": [
+          {
+            "status": {
+              "activeChat": null,
+              "backlogRows": 0,
+              "chats": {
+                "failed": 0,
+                "indexed": 0,
+                "pending": 0,
+                "total": 0,
+                "unindexed": 0
+              },
+              "lastErrorCode": null,
+              "phase": "disabled",
+              "queuedJobs": 0,
+              "resync": null,
+              "updatedAt": "{{timestamp}}",
+              "version": 1
+            },
+            "type": "transcript-search-status"
+          }
+        ]
       }
     },
     "chatOrder": {
@@ -3256,6 +3280,17 @@
           ]
         }
       },
+      "transcript-search-status": {
+        "1": {
+          "global": [
+            {
+              "type": "transcript-search-status",
+              "chat": null,
+              "detail": "disabled"
+            }
+          ]
+        }
+      },
       "chat-title-updated": {
         "1": {
           "{{chatId2}}": [
@@ -3273,7 +3308,15 @@
             {
               "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "turn",
+                    30
+                  ]
+                ]
+              ]
             }
           ]
         }
@@ -3311,7 +3354,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -3361,7 +3405,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -3742,6 +3787,11 @@
           "working"
         ],
         [
+          null,
+          "transcript-search-status",
+          "disabled"
+        ],
+        [
           "{{chatId1}}",
           "chat-messages",
           21,
@@ -3909,7 +3959,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          3
         ],
         [
           "{{chatId1}}",
@@ -4137,7 +4188,7 @@
     ]
   },
   "delegated startup progress > retains the accepted child and returns its failed turn when compaction exhausts retries": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -6123,6 +6174,30 @@
             "type": "settings-changed"
           }
         ]
+      },
+      "[null,\"transcript-search-status\"]": {
+        "1": [
+          {
+            "status": {
+              "activeChat": null,
+              "backlogRows": 0,
+              "chats": {
+                "failed": 0,
+                "indexed": 0,
+                "pending": 0,
+                "total": 0,
+                "unindexed": 0
+              },
+              "lastErrorCode": null,
+              "phase": "disabled",
+              "queuedJobs": 0,
+              "resync": null,
+              "updatedAt": "{{timestamp}}",
+              "version": 1
+            },
+            "type": "transcript-search-status"
+          }
+        ]
       }
     },
     "chatOrder": {
@@ -7621,6 +7696,17 @@
           ]
         }
       },
+      "transcript-search-status": {
+        "1": {
+          "global": [
+            {
+              "type": "transcript-search-status",
+              "chat": null,
+              "detail": "disabled"
+            }
+          ]
+        }
+      },
       "chat-title-updated": {
         "1": {
           "{{chatId2}}": [
@@ -7638,12 +7724,28 @@
             {
               "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "turn",
+                    30
+                  ]
+                ]
+              ]
             },
             {
               "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "fixed",
+                    35
+                  ]
+                ]
+              ]
             }
           ]
         }
@@ -7681,7 +7783,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -7731,7 +7834,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -8228,6 +8332,11 @@
           "working"
         ],
         [
+          null,
+          "transcript-search-status",
+          "disabled"
+        ],
+        [
           "{{chatId1}}",
           "chat-processing-updated",
           "running"
@@ -8279,7 +8388,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          3
         ],
         [
           "{{chatId1}}",
@@ -8579,7 +8689,7 @@
     ]
   },
   "delegated startup progress > stops compaction promptly and reports interruption for the accepted child": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -10601,6 +10711,30 @@
             "type": "settings-changed"
           }
         ]
+      },
+      "[null,\"transcript-search-status\"]": {
+        "1": [
+          {
+            "status": {
+              "activeChat": null,
+              "backlogRows": 0,
+              "chats": {
+                "failed": 0,
+                "indexed": 0,
+                "pending": 0,
+                "total": 0,
+                "unindexed": 0
+              },
+              "lastErrorCode": null,
+              "phase": "disabled",
+              "queuedJobs": 0,
+              "resync": null,
+              "updatedAt": "{{timestamp}}",
+              "version": 1
+            },
+            "type": "transcript-search-status"
+          }
+        ]
       }
     },
     "chatOrder": {
@@ -12099,6 +12233,17 @@
           ]
         }
       },
+      "transcript-search-status": {
+        "1": {
+          "global": [
+            {
+              "type": "transcript-search-status",
+              "chat": null,
+              "detail": "disabled"
+            }
+          ]
+        }
+      },
       "chat-title-updated": {
         "1": {
           "{{chatId2}}": [
@@ -12116,12 +12261,28 @@
             {
               "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "turn",
+                    30
+                  ]
+                ]
+              ]
             },
             {
               "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "fixed",
+                    35
+                  ]
+                ]
+              ]
             }
           ]
         }
@@ -12159,7 +12320,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -12209,7 +12371,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -12757,7 +12920,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          3
         ],
         [
           "{{chatId1}}",
@@ -12789,6 +12953,11 @@
           "{{chatId1}}",
           "chat-activity-updated",
           "working"
+        ],
+        [
+          null,
+          "transcript-search-status",
+          "disabled"
         ],
         [
           "{{chatId1}}",
