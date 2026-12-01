@@ -106,7 +106,7 @@ async fn probe_claude_cli_version(
             cwd,
             environment: std::env::vars_os().collect(),
         },
-        Stdio::null(),
+        Stdio::null,
     )
     .map_err(|error| error.to_string())?;
     let stdout = tokio::task::spawn_local(read_probe_output(process.stdout));

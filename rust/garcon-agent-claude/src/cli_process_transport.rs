@@ -12,7 +12,9 @@ use std::{
 use futures::future::{FutureExt, LocalBoxFuture, Shared};
 #[cfg(unix)]
 use garcon_agents_common::lifecycle::process_control::signal_process;
-use garcon_agents_common::lifecycle::process_control::terminate_gracefully;
+use garcon_agents_common::lifecycle::process_control::{
+    spawn_with_child_path, terminate_gracefully,
+};
 use garcon_agents_common::spawn_failure::spawn_failure_in;
 use garcon_interface::{host::AgentLogger, resources::ExecutorResult};
 use garcon_js::{
@@ -25,7 +27,6 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
-    process::Command,
     sync::{mpsc, oneshot},
     time::Instant,
 };
@@ -175,7 +176,7 @@ pub struct ClaudeProcessOptions {
 }
 
 pub fn spawn_claude_subprocess(options: ClaudeProcessOptions) -> io::Result<ClaudeSubprocess> {
-    spawn_claude_subprocess_with_stdin(options, Stdio::piped())
+    spawn_claude_subprocess_with_stdin(options, Stdio::piped)
 }
 
 #[cfg(all(test, unix))]
@@ -202,7 +203,7 @@ pub(crate) fn override_subprocess_spawn(spawn: Rc<SpawnOverride>) -> impl Drop {
 
 pub(crate) fn spawn_claude_subprocess_with_stdin(
     options: ClaudeProcessOptions,
-    stdin: Stdio,
+    stdin: impl Fn() -> Stdio,
 ) -> io::Result<ClaudeSubprocess> {
     #[cfg(all(test, unix))]
     if let Some(spawn) = SUBPROCESS_SPAWN.with(|slot| slot.borrow().clone()) {
@@ -213,17 +214,18 @@ pub(crate) fn spawn_claude_subprocess_with_stdin(
         (key == b"PATH" || cfg!(windows) && key.eq_ignore_ascii_case(b"PATH"))
             .then_some(value.as_os_str())
     });
-    let mut child = Command::new(&options.executable)
-        .args(options.arguments)
-        .current_dir(options.cwd)
-        .env_clear()
-        .envs(&options.environment)
-        .stdin(stdin)
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|error| spawn_failure_in(&options.executable, path, error))?;
+    let mut child = spawn_with_child_path(&options.executable, path, |command| {
+        command
+            .args(&options.arguments)
+            .current_dir(&options.cwd)
+            .env_clear()
+            .envs(&options.environment)
+            .stdin(stdin())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+    })
+    .map_err(|error| spawn_failure_in(&options.executable, path, error))?;
     let pid = child.id();
     let stdin = child
         .stdin

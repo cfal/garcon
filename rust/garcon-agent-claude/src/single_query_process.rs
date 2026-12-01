@@ -49,7 +49,7 @@ pub async fn run_claude_single_query_process(
             cwd: options.cwd,
             environment,
         },
-        Stdio::null(),
+        Stdio::null,
     )?;
     let exited = process.exited.shared();
     let result = {

@@ -6,6 +6,7 @@ mod tests;
 use std::{
     cell::{Cell, RefCell},
     collections::HashSet,
+    ffi::OsStr,
     process::Stdio,
     rc::Rc,
 };
@@ -18,6 +19,7 @@ use garcon_agents_common::{
         AgentRuntimeEvent, ProviderRunOutcome, RuntimeSteerRequest, RuntimeSteerTarget,
         publish_contained, runtime_event_type, runtime_rows,
     },
+    lifecycle::process_control::spawn_with_child_path,
     shared::{
         idle_session_purger::{
             DEFAULT_IDLE_SESSION_MAX_AGE_MS, DEFAULT_IDLE_SESSION_PURGE_INTERVAL_MS,
@@ -48,7 +50,7 @@ use garcon_interface::{
 use garcon_js::{Clock, SystemClock, json::Opaque, path::native, to_iso_string, trim_start, utf16};
 use indexmap::IndexMap;
 use serde_json::{Map, Value, json};
-use tokio::{process::Command, sync::oneshot};
+use tokio::sync::oneshot;
 
 use crate::{
     config::PiConfig,
@@ -512,17 +514,20 @@ impl PiRpcRuntime {
             resume.map(|(_, path)| path),
         )?;
         let (binary, args) = argv.split_first().ok_or("Pi CLI command is empty")?;
-        let mut proc = Command::new(binary)
-            .args(args)
-            .current_dir(&request.project_path)
-            .env_clear()
-            .envs(build_pi_cli_env(request.env_overrides.as_ref()))
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .map_err(|error| spawn_failure(binary, error))?;
+        let env = build_pi_cli_env(request.env_overrides.as_ref());
+        let path = env.get("PATH").map(OsStr::new);
+        let mut proc = spawn_with_child_path(binary, path, |command| {
+            command
+                .args(args)
+                .current_dir(&request.project_path)
+                .env_clear()
+                .envs(&env)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .kill_on_drop(true);
+        })
+        .map_err(|error| spawn_failure(binary, error))?;
         let stdin = proc
             .stdin
             .take()

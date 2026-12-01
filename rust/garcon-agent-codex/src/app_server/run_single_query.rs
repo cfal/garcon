@@ -1,5 +1,6 @@
 use std::{ffi::OsStr, io, path::Path, process::Stdio};
 
+use garcon_agents_common::lifecycle::process_control::spawn_with_child_path;
 use garcon_agents_common::shared::{
     single_query_control::{SingleQueryControlOptions, with_single_query_control},
     single_query_input::capture_single_query_input_failure,
@@ -11,7 +12,6 @@ use garcon_interface::resources::ExecutorResult;
 use garcon_js::trim;
 use indexmap::IndexMap;
 use serde_json::Value;
-use tokio::process::Command;
 use tokio_util::sync::CancellationToken;
 
 use crate::{history_profile::check_aborted, runtime_types::CodexProviderConfig};
@@ -176,19 +176,21 @@ async fn run_codex_exec(
     }
     let executable = resolve_codex_cli(env.get("GARCON_CODEX_CLI").map(String::as_str))?;
     check_aborted(signal)?;
-    let mut child = Command::new(&executable.command)
-        .args(args)
-        .env_clear()
-        .envs(&env)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(cfg!(not(unix)))
-        .spawn()
-        .map_err(|error| {
-            let path = env.get("PATH").or_else(|| env.get("Path")).map(OsStr::new);
-            spawn_failure_in(&executable.command, path, error)
-        })?;
+    let path = env.get("PATH").map(OsStr::new);
+    let mut child = spawn_with_child_path(&executable.command, path, |command| {
+        command
+            .args(&args)
+            .env_clear()
+            .envs(&env)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(cfg!(not(unix)));
+    })
+    .map_err(|error| {
+        let diagnostic_path = path.or_else(|| env.get("Path").map(OsStr::new));
+        spawn_failure_in(&executable.command, diagnostic_path, error)
+    })?;
     let mut stdin = child.stdin.take();
     let write = async {
         let _ = capture_single_query_input_failure(stdin.as_mut(), Some(prompt), "Codex").await;

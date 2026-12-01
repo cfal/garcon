@@ -7,7 +7,7 @@ use std::{
 use garcon_agents_common::direct::conformance_host::conformance_host;
 use garcon_interface::host::AgentEnvironmentReader;
 use garcon_js::ManualClock;
-use tokio::{sync::Notify, task::LocalSet, time::sleep};
+use tokio::{process::Command, sync::Notify, task::LocalSet, time::sleep};
 
 use super::*;
 

@@ -31,7 +31,7 @@ use garcon_agents_common::{
     },
     lifecycle::{
         cli_session_table::{remove_current, session_for_chat, take_session_sources},
-        process_control::TerminationSignal,
+        process_control::{TerminationSignal, spawn_with_child_path},
         process_exit_fence::{
             DEFAULT_TIMINGS, ProcessExitFence, TerminatingProcess, TerminationTimings,
             UnconfirmedProcessExit,
@@ -76,7 +76,7 @@ use serde_json::{Value, json};
 use tokio::{
     fs,
     io::{AsyncBufReadExt, AsyncReadExt, BufReader},
-    process::{Child, ChildStdout, Command},
+    process::{Child, ChildStdout},
     sync::{mpsc, oneshot, watch},
     task::spawn_local,
     time::timeout,
@@ -292,16 +292,19 @@ async fn run_factory_exec(
     airgap: bool,
 ) -> ExecutorResult<String> {
     let binary = config.binary()?;
-    let mut child = Command::new(&binary)
-        .args(args)
-        .env_clear()
-        .envs(build_factory_environment(config, airgap)?)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|error| spawn_failure(&binary, error))?;
+    let env = build_factory_environment(config, airgap)?;
+    let path = env.get(OsStr::new("PATH")).map(OsString::as_os_str);
+    let mut child = spawn_with_child_path(&binary, path, |command| {
+        command
+            .args(args)
+            .env_clear()
+            .envs(&env)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+    })
+    .map_err(|error| spawn_failure(&binary, error))?;
     let mut stdin = child.stdin.take();
     let (output, failed) = tokio::join!(child.wait_with_output(), async move {
         capture_single_query_input_failure(stdin.as_mut(), Some(prompt), "Factory").await
@@ -721,20 +724,23 @@ impl FactoryCliRuntime {
         }
         let binary = self.0.config.binary()?;
         self.0.exits.assert_clear(&session.exit_key())?;
-        let mut child = Command::new(&binary)
-            .args(args)
-            .current_dir(&execution.project_path)
-            .env_clear()
-            .envs(build_factory_environment(
-                &self.0.config,
-                should_airgap_factory_invocation(&execution.model, resume),
-            )?)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .spawn()
-            .map_err(|error| spawn_failure(&binary, error))?;
+        let env = build_factory_environment(
+            &self.0.config,
+            should_airgap_factory_invocation(&execution.model, resume),
+        )?;
+        let path = env.get(OsStr::new("PATH")).map(OsString::as_os_str);
+        let mut child = spawn_with_child_path(&binary, path, |command| {
+            command
+                .args(args)
+                .current_dir(&execution.project_path)
+                .env_clear()
+                .envs(&env)
+                .stdin(Stdio::piped())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .kill_on_drop(true);
+        })
+        .map_err(|error| spawn_failure(&binary, error))?;
         let mut stdin = child.stdin.take();
         let stdout = child
             .stdout

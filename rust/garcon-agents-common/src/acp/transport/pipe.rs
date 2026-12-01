@@ -19,7 +19,7 @@ use futures::FutureExt;
 use futures::future::{LocalBoxFuture, Shared};
 use garcon_interface::resources::ExecutorResult;
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::process::{Child, ChildStdin, Command};
+use tokio::process::{Child, ChildStdin};
 #[cfg(windows)]
 use tokio_util::sync::CancellationToken;
 
@@ -29,6 +29,7 @@ use super::{
 use crate::acp::errors::boxed;
 #[cfg(unix)]
 use crate::lifecycle::process_control::signal_process;
+use crate::lifecycle::process_control::spawn_with_child_path;
 use crate::spawn_failure::spawn_failure_in;
 
 type Waited = Shared<LocalBoxFuture<'static, Result<i32, Rc<io::Error>>>>;
@@ -37,24 +38,28 @@ const BUN_STDIN_CHUNK: usize = 4096;
 /// `defaultSpawn`: the command over three pipes, in its working directory
 /// and environment.
 pub(super) fn spawn(spec: &AcpSpawnSpec) -> ExecutorResult<Box<dyn AcpProcess>> {
-    let mut command = Command::new(&spec.command);
-    command
-        .args(&spec.args)
-        .current_dir(&spec.cwd)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .env_clear();
-    for (name, value) in &spec.env {
-        if let Some(value) = value {
-            command.env(name, value);
+    let get = |name| {
+        spec.env
+            .get(name)
+            .and_then(Option::as_deref)
+            .map(OsStr::new)
+    };
+    let path = get("PATH");
+    let child = spawn_with_child_path(&spec.command, path, |command| {
+        command
+            .args(&spec.args)
+            .current_dir(&spec.cwd)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .env_clear();
+        for (name, value) in &spec.env {
+            if let Some(value) = value {
+                command.env(name, value);
+            }
         }
-    }
-    let child = command.spawn().map_err(|error| {
-        let get = |name| spec.env.get(name).and_then(Option::as_deref);
-        let path = get("PATH").or_else(|| get("Path")).map(OsStr::new);
-        spawn_failure_in(&spec.command, path, error)
-    })?;
+    })
+    .map_err(|error| spawn_failure_in(&spec.command, path.or_else(|| get("Path")), error))?;
     Ok(from_child(child))
 }
 

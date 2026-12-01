@@ -1,7 +1,8 @@
 //! Ports `server-agents/pi/src/agents/pi/pi-cli.ts`.
 
-use std::process::Stdio;
+use std::{ffi::OsStr, process::Stdio};
 
+use garcon_agents_common::lifecycle::process_control::spawn_with_child_path;
 use garcon_agents_common::shared::{
     single_query_control::{SingleQueryControlOptions, with_single_query_control},
     single_query_input::capture_single_query_input_failure,
@@ -15,7 +16,6 @@ use garcon_js::{trim, utf16};
 use indexmap::IndexMap;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncRead, BufReader};
-use tokio::process::Command;
 
 use crate::config::PiConfig;
 use crate::pi_process_lifecycle::exit_code;
@@ -161,25 +161,26 @@ async fn run_pi_command(
     input: Option<&str>,
 ) -> ExecutorResult<String> {
     let binary = config.binary()?;
-    let mut command = Command::new(&binary);
-    command
-        .args(args)
-        .env_clear()
-        .envs(build_pi_cli_env(None))
-        .stdin(if input.is_some() {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    if let Some(cwd) = cwd.filter(|cwd| !cwd.is_empty()) {
-        command.current_dir(cwd);
-    }
-    let mut process = command
-        .spawn()
-        .map_err(|error| spawn_failure(&binary, error))?;
+    let env = build_pi_cli_env(None);
+    let path = env.get("PATH").map(OsStr::new);
+    let mut process = spawn_with_child_path(&binary, path, |command| {
+        command
+            .args(args)
+            .env_clear()
+            .envs(&env)
+            .stdin(if input.is_some() {
+                Stdio::piped()
+            } else {
+                Stdio::null()
+            })
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        if let Some(cwd) = cwd.filter(|cwd| !cwd.is_empty()) {
+            command.current_dir(cwd);
+        }
+    })
+    .map_err(|error| spawn_failure(&binary, error))?;
     let mut stdin = process.stdin.take();
     let write =
         async move { capture_single_query_input_failure(stdin.as_mut(), input, "Pi").await };
