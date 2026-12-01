@@ -1,6 +1,6 @@
 {
   "Codex partial answers remain visible without becoming terminal response text": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

@@ -1,6 +1,6 @@
 {
   "persistent Tickets integration > fences requests captured before replacement of the ticket database": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
@@ -223,7 +223,7 @@
     }
   },
   "persistent Tickets integration > resolves one default across a repository, linked worktree and nested directory": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
@@ -403,7 +403,7 @@
     }
   },
   "persistent Tickets integration > shares attributed mutations, invalidates after commit, and retries across restart and chat deletion": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

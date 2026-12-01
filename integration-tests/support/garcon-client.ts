@@ -435,7 +435,7 @@ export class GarconTestClient {
     socket.addEventListener('error', () => opened.reject(new Error(`WebSocket failed to connect: ${wsUrl}`)));
     socket.addEventListener('message', (event) => {
       if (this.#socket !== socket) return;
-      this.#scheduleReceive((event as MessageEvent).data);
+      this.#scheduleReceive(socket, (event as MessageEvent).data);
     });
     await withTimeout(opened.promise, 10_000, () => `Timed out connecting WebSocket: ${wsUrl}`);
   }
@@ -1232,12 +1232,17 @@ export class GarconTestClient {
     body?: unknown,
     options?: RequestTraceOptions,
   ): Promise<{ response: Response; parsed: unknown }> {
+    const socket = this.#socket;
+    const observeReply = options?.trace !== 'omit'
+      ? this.#trace?.beginAction(method, path, body, socket?.readyState === WEB_SOCKET_OPEN)
+      : undefined;
     const response = await this.fetch(path, {
       method,
       headers: body === undefined ? undefined : { 'content-type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
     }, options);
     const parsed = await responseBody(response);
+    observeReply?.(response.ok, parsed, this.#socket === socket && socket?.readyState === WEB_SOCKET_OPEN);
     this.#exchanges.push({
       method,
       path,
@@ -1264,8 +1269,8 @@ export class GarconTestClient {
     this.#socket.send(JSON.stringify(message));
   }
 
-  #scheduleReceive(data: string | ArrayBuffer | Blob): void {
-    const task = this.#receiveMessage(data).finally(() => this.#receiveTasks.delete(task));
+  #scheduleReceive(socket: GarconWebSocket, data: string | ArrayBuffer | Blob): void {
+    const task = this.#receiveMessage(socket, data).finally(() => this.#receiveTasks.delete(task));
     this.#receiveTasks.add(task);
   }
 
@@ -1275,7 +1280,7 @@ export class GarconTestClient {
     }
   }
 
-  async #receiveMessage(data: string | ArrayBuffer | Blob): Promise<void> {
+  async #receiveMessage(socket: GarconWebSocket, data: string | ArrayBuffer | Blob): Promise<void> {
     try {
       const text = typeof data === 'string'
         ? data
@@ -1286,7 +1291,7 @@ export class GarconTestClient {
       if (!isRecord(raw)) throw new Error(`WebSocket payload is not an object: ${text}`);
       const parsed = parseServerWsMessage(raw);
       if (!parsed) throw new Error(`Unknown or malformed WebSocket payload: ${text}`);
-      this.#trace?.receive(raw);
+      if (this.#socket === socket) this.#trace?.receive(raw);
       const index = this.#eventRecords.length;
       this.#eventRecords.push({ raw, parsed, receivedAt: Date.now() });
       for (const waiter of this.#waiters) {

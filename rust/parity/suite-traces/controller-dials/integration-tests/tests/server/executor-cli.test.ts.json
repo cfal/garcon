@@ -1,6 +1,6 @@
 {
   "worker PTY and provider inherit the resolved executor discovery environment (remote-controller-dials)": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
