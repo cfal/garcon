@@ -1016,7 +1016,7 @@ impl StartedChatSurface {
                     let deadline = tokio::time::Instant::now() + SHUTDOWN_TIMEOUT;
                     let closed = tokio::time::timeout_at(deadline, metadata_closed).await;
                     let metadata = self.metadata.clone();
-                    let mut flush = spawn_started(async move {
+                    let mut flush = tokio::task::spawn_local(async move {
                         metadata.drain_saves().await;
                         metadata.flush_on_shutdown().await
                     });
@@ -1038,18 +1038,16 @@ impl StartedChatSurface {
         )
         .await;
         let carryover = self.carryover.clone();
-        flushes.push(spawn_started(async move {
+        flushes.push(tokio::task::spawn_local(async move {
             carryover.drain().await;
             Ok(())
         }));
         record_error(
             &mut error,
             {
-                let chats = self.chats.clone();
-                let mut flush = spawn_started(async move {
-                    chats.drain().await;
-                    chats.flush_on_shutdown().await.map_err(Into::into)
-                });
+                let flush = self.chats.flush_on_shutdown();
+                let mut flush =
+                    tokio::task::spawn_local(async move { flush.await.map_err(Into::into) });
                 match tokio::time::timeout(SHUTDOWN_TIMEOUT, &mut flush).await {
                     Ok(result) => result.map_err(Into::into).and_then(|result| result),
                     Err(_) => {
