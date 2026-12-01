@@ -3,7 +3,6 @@
 //! an ACP process without a process that speaks the agy 1.5 shapes the runtime
 //! depends on. Each spawn is a fresh process and later frames go to the newest
 //! one; the test shapes its replies, pipes and exit.
-#![allow(dead_code)] // Each test binary uses a different subset of the fake.
 
 use std::{
     cell::{Cell, RefCell},

@@ -8,7 +8,7 @@ use garcon_cases::{CaseError, replay, text, unknown};
 use serde::Serialize;
 use serde_json::{Value, json};
 
-#[path = "support/event_text_runs.rs"]
+#[path = "../support/event_text_runs.rs"]
 mod event_text_runs;
 
 fn wire(value: impl Serialize) -> Result<Value, CaseError> {

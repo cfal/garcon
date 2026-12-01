@@ -1,17 +1,10 @@
-#![cfg(unix)]
-
-#[path = "support/acp_runtime_harness.rs"]
-mod acp_runtime_harness;
-#[path = "support/fake_antigravity_agent.rs"]
-mod fake_antigravity_agent;
-#[path = "support/mod.rs"]
-#[expect(dead_code, reason = "only the scripted-peer tests write an executable")]
-mod support;
-
 use std::{rc::Rc, time::Duration};
 
-use acp_runtime_harness::*;
-use fake_antigravity_agent::{CancelReply, Deferred};
+use crate::{
+    acp_runtime_harness::*,
+    fake_antigravity_agent::{CancelReply, Deferred},
+    support,
+};
 use garcon_agents_common::acp::runtime_types::{AcpResumeRequest, AcpStartRequest};
 use garcon_contract::chat_modes::PermissionMode;
 use serde_json::json;

@@ -1,17 +1,10 @@
-#![cfg(unix)]
-
-#[path = "support/acp_runtime_harness.rs"]
-mod acp_runtime_harness;
-#[path = "support/fake_antigravity_agent.rs"]
-mod fake_antigravity_agent;
-#[path = "support/mod.rs"]
-#[expect(dead_code, reason = "only the scripted-peer tests write an executable")]
-mod support;
-
 use std::{cell::Cell, rc::Rc};
 
-use acp_runtime_harness::*;
-use fake_antigravity_agent::{AGY_STEER_REFUSAL, CancelReply, Deferred};
+use crate::{
+    acp_runtime_harness::*,
+    fake_antigravity_agent::{AGY_STEER_REFUSAL, CancelReply, Deferred},
+    support,
+};
 use futures::future::LocalBoxFuture;
 use garcon_interface::{resources::ExecutorResult, services::AgentSteerResult};
 use serde_json::{Value, json};
