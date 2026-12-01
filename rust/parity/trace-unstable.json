@@ -1314,5 +1314,47 @@
     "test": "startup and ledger reads do not require native history (remote-controller-dials)",
     "path": "$.broadcasts",
     "reason": "Re-enabling the controller dial can race the old worker's exit. Socket 2 reports TRANSPORT_CLOSED then TRANSPORT_ERROR if the dial closes before a session attaches. If it attaches first, describe fails after the close and inserts an offline setup-error snapshot between those two errors. Three of thirteen native release runs saw the second variant; four original samples saw the first. Accepted shared admission race; see Accepted interleaving in known-differences.md."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/scripted-agent-commands.test.ts",
+    "test": "scripted provider agent commands > claude accepts a child start with explicit selection and receives its private result through its real binary",
+    "path": "$.broadcasts",
+    "reason": "Control disposition race (known-differences.md#accepted-interleaving): all three Bun samples queue (parent ordinals 5-7: terminal, acknowledgment, terminal); standalone release a62704b29 steers (ordinals 5-6: acknowledgment, terminal). Both deliver the acknowledgment once. No single golden represents both branches."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/scripted-agent-commands.test.ts",
+    "test": "scripted provider agent commands > claude accepts a child start with inherited selection and receives its private result through its real binary",
+    "path": "$.broadcasts",
+    "reason": "Control disposition race (known-differences.md#accepted-interleaving): parent ordinals 5-7 are terminal, acknowledgment, terminal when queued; ordinals 5-6 are acknowledgment, terminal when steered. Both deliver the acknowledgment once. No single golden represents both branches."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/scripted-agent-commands.test.ts",
+    "test": "scripted provider agent commands > claude accepts a child start with model-only selection and receives its private result through its real binary",
+    "path": "$.broadcasts",
+    "reason": "Control disposition race (known-differences.md#accepted-interleaving): parent ordinals 5-7 are terminal, acknowledgment, terminal when queued; ordinals 5-6 are acknowledgment, terminal when steered. Bun itself took the steered branch in one of three samples. No single golden represents both branches."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/scripted-agent-commands.test.ts",
+    "test": "scripted provider agent commands > claude accepts a child start with explicit selection and receives its private result through its real binary",
+    "path": "$.broadcasts",
+    "reason": "Control disposition race (known-differences.md#accepted-interleaving): parent ordinals 5-7 are terminal, acknowledgment, terminal when queued; ordinals 5-6 are acknowledgment, terminal when steered. Both deliver the acknowledgment once. No single golden represents both branches."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/scripted-agent-commands.test.ts",
+    "test": "scripted provider agent commands > claude accepts a child start with inherited selection and receives its private result through its real binary",
+    "path": "$.broadcasts",
+    "reason": "Control disposition race (known-differences.md#accepted-interleaving): parent ordinals 5-7 are terminal, acknowledgment, terminal when queued; ordinals 5-6 are acknowledgment, terminal when steered. Both deliver the acknowledgment once. No single golden represents both branches."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/scripted-agent-commands.test.ts",
+    "test": "scripted provider agent commands > claude accepts a child start with model-only selection and receives its private result through its real binary",
+    "path": "$.broadcasts",
+    "reason": "Control disposition race (known-differences.md#accepted-interleaving): parent ordinals 5-7 are terminal, acknowledgment, terminal when queued; ordinals 5-6 are acknowledgment, terminal when steered. Both deliver the acknowledgment once. No single golden represents both branches."
   }
 ]
