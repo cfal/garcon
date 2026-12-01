@@ -8,8 +8,6 @@ use garcon_contract::chat_types::ChatMessage;
 use garcon_interface::{
     host::AgentLogger, native_message_source::NativeSourced, producer::AgentRunFailureDetail,
 };
-use garcon_js::json::Opaque;
-use indexmap::IndexMap;
 use serde_json::{Value, json};
 
 use crate::active_turn::ClaudeActiveTurn;
@@ -115,16 +113,8 @@ pub(crate) fn log_panic(
     report: &PanicReport,
     context_fields: impl IntoIterator<Item = (&'static str, Value)>,
 ) {
-    let fields = IndexMap::from_iter(
-        [
-            ("error", json!(report.summary())),
-            ("location", json!(report.location)),
-            ("backtrace", json!(report.backtrace)),
-        ]
-        .into_iter()
-        .chain(context_fields)
-        .map(|(key, value)| (key.to_owned(), Opaque::from_value(value))),
-    );
+    let context_fields: Vec<_> = context_fields.into_iter().collect();
+    let fields = report.log_fields(&context_fields);
     // A failing logger must not undo the boundary that is reporting the panic.
     let _ = contain_sync("claude.panic_log", || logger.error(context, Some(&fields)));
 }

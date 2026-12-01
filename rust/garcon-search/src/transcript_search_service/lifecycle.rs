@@ -2,8 +2,6 @@ use std::{future::Future, io::ErrorKind, pin::Pin, rc::Rc, time::Duration};
 
 use garcon_base::panic_containment::{PanicReport, contain_future, contain_sync};
 use garcon_contract::chat_search::TranscriptSearchPhase;
-use garcon_js::json::Opaque;
-use indexmap::IndexMap;
 use serde_json::json;
 use tokio::time::{Instant, sleep};
 use tokio_util::sync::CancellationToken;
@@ -295,14 +293,7 @@ impl TranscriptSearchService {
     }
 
     pub(super) fn log_panic(&self, message: &str, report: &PanicReport) {
-        let fields: IndexMap<String, Opaque> = [
-            ("error", json!(report.summary())),
-            ("location", json!(report.location)),
-            ("backtrace", json!(report.backtrace)),
-        ]
-        .into_iter()
-        .map(|(key, value)| (key.to_owned(), Opaque::from_value(value)))
-        .collect();
+        let fields = report.log_fields(&[]);
         // A failing logger must not undo the boundary that is reporting the panic.
         let _ = contain_sync("search.panic_log", || {
             self.logger.error(message, Some(&fields));
