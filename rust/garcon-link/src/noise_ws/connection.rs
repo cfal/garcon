@@ -1,7 +1,7 @@
 //! Ports `@cfal/noise-ws/src/connection.ts`: the state machine of one
 //! encrypted connection, over any transport that hands it whole binary frames.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
@@ -139,6 +139,7 @@ impl Future for Closed {
 
 pub struct NoiseConnection {
     state: RefCell<State>,
+    post_receive_turn: Cell<bool>,
     handlers: RefCell<Option<Handlers>>,
     ready: Shared<oneshot::Receiver<Result<(), NoiseError>>>,
     closed: Shared<oneshot::Receiver<NoiseCloseInfo>>,
@@ -221,6 +222,7 @@ impl NoiseConnection {
         let (ready_sender, ready_receiver) = oneshot::channel();
         let (closed_sender, closed_receiver) = oneshot::channel();
         let connection = Rc::new(Self {
+            post_receive_turn: Cell::new(false),
             state: RefCell::new(State {
                 crypto,
                 transport: None,
@@ -317,6 +319,14 @@ impl NoiseConnection {
                 self.fail(NoiseErrorCode::ProtocolError);
             }
         }
+    }
+
+    pub(crate) fn defer_next_message(&self) {
+        self.post_receive_turn.set(true);
+    }
+
+    pub(super) fn take_post_receive_turn(&self) -> bool {
+        self.post_receive_turn.take()
     }
 
     /// Adapter lifecycle: raw, complete binary WebSocket messages only.
