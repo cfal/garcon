@@ -14,7 +14,7 @@ use garcon_base::executor_connection_url::{
 use garcon_base::persistence::Persistence;
 use garcon_base::{
     domain_error::DomainError,
-    event_loop::{microtask_hop, spawn_started},
+    event_loop::spawn_started,
     json_file_store::{JsonFileStore, JsonWriteOptions, ReadJsonStateError, WriteFileError},
     keyed_lock::KeyedLock,
     private_file::assert_private_file,
@@ -395,8 +395,6 @@ impl ExecutorConfigStore {
             store
                 .persistence
                 .run_exclusive(&store.lock, WRITE_LOCK, || async {
-                    // The original registers its `.then` synchronously, but runs it later.
-                    microtask_hop().await;
                     if store.state.borrow().uncertain_executor_id.is_some() {
                         return Err(unavailable().into());
                     }
