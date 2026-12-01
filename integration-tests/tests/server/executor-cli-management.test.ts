@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ExecutorConnection, ExecutorSnapshot } from '../../../common/executors.js';
+import { ApiProvidersInvalidatedMessage, SettingsChangedMessage } from '../../../common/ws-events.js';
 import { discoverRuntime } from '../../../cli/discovery.js';
 import { GarconClient } from '../../../cli/garcon-client.js';
 import { withCliFixture, runCli } from '../../support/cli-fixture.js';
@@ -90,7 +91,19 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
         expect((await invoke(['list'])).executors.some((entry: ExecutorSnapshot) => entry.id === id)).toBe(true);
         await fixture.client.patch(`/api/v1/executors/${origin}`, { allowExecutorManagement: true });
       }
+      const afterIndex = fixture.client.markEvents();
       expect(await invoke(['delete', id])).toEqual({ id, deleted: true });
+      await Promise.all([
+        fixture.client.waitForEvent(
+          (event): event is SettingsChangedMessage => event instanceof SettingsChangedMessage,
+          'executor preference cleanup after deletion', { afterIndex },
+        ),
+        fixture.client.waitForEvent(
+          (event): event is ApiProvidersInvalidatedMessage => event instanceof ApiProvidersInvalidatedMessage,
+          'provider assignment invalidation after deletion', { afterIndex },
+        ),
+      ]);
+      await fixture.client.ping();
     }, { executionBackend });
   }, 60_000);
 
