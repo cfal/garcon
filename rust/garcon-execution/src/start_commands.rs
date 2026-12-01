@@ -10,9 +10,7 @@ use std::{cell::Cell, rc::Rc};
 use async_trait::async_trait;
 use futures::future::LocalBoxFuture;
 use garcon_base::{
-    domain_error::DomainError,
-    event_loop::{microtask_hop, spawn_started},
-    interactive_deadline::read_before,
+    domain_error::DomainError, event_loop::microtask_hop, interactive_deadline::read_before,
     log::Logger,
 };
 use garcon_chats::{
@@ -206,9 +204,7 @@ impl StartCommands {
         deadline: f64,
     ) -> ExecutionOperationResult<StartChatResponse> {
         let id = input.chat_id.clone();
-        let replay = self.replay_start(&input, None).await;
-        microtask_hop().await;
-        if let Some(record) = replay? {
+        if let Some(record) = self.replay_start(&input, None).await? {
             return self.response(id, record, CommandStatus::Duplicate).await;
         }
         let input = self.normalize_start(input, deadline, None).await?;
@@ -620,11 +616,11 @@ impl StartCommands {
         let generator = self.title_generator.clone();
         let chat = chat_id.clone();
         let prompt = prompt.to_owned();
-        spawn_started(self.support.tasks.track_future(async move {
+        self.support.tasks.spawn_local(async move {
             generator
                 .maybe_generate_chat_title(&chat, &prompt, None)
                 .await;
-        }));
+        });
     }
 
     async fn response(

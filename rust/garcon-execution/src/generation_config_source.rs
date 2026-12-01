@@ -4,10 +4,7 @@ use std::{error::Error, rc::Rc};
 
 use async_trait::async_trait;
 use futures::future::try_join_all;
-use garcon_base::{
-    event_loop::{microtask_hop, spawn_started},
-    log::{Logger, create_logger},
-};
+use garcon_base::log::{Logger, create_logger};
 use garcon_contract::{
     agent_execution::{AgentAuthSource, AgentAuthStatus},
     agents::{AgentCatalogEntry, AgentGeneration, AgentModelOption},
@@ -17,6 +14,7 @@ use garcon_js::trim;
 use indexmap::IndexMap;
 use serde::Serialize;
 use serde_json::Value;
+use tokio::task::spawn_local;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -85,16 +83,13 @@ impl AgentGenerationSource {
             .list(executor_id)?
             .into_iter()
             .map(|integration| {
-                let task = spawn_started(async move {
-                    let status = integration_auth_status(&integration).await;
-                    microtask_hop().await;
-                    let status = status?;
+                let task = spawn_local(async move {
+                    let status = integration_auth_status(&integration).await?;
                     Ok::<_, Box<dyn Error>>((integration.descriptor.id.clone(), status))
                 });
                 async move { task.await? }
             });
         let statuses = try_join_all(probes).await;
-        microtask_hop().await;
         Ok(statuses?.into_iter().collect())
     }
 
@@ -108,11 +103,9 @@ impl AgentGenerationSource {
             let catalog = self.catalog.clone();
             let executor = executor_id.map(str::to_owned);
             let status = auth.get(&integration.descriptor.id).cloned();
-            let task = spawn_started(async move {
+            let task = spawn_local(async move {
                 let entry = if let Some(readiness) = &integration.readiness {
-                    let availability = readiness.status(CancellationToken::new()).await;
-                    microtask_hop().await;
-                    let availability = availability?;
+                    let availability = readiness.status(CancellationToken::new()).await?;
                     AgentReadinessEntry {
                         ready: availability.ready,
                         native_ready: availability.ready,
@@ -144,7 +137,6 @@ impl AgentGenerationSource {
             async move { task.await? }
         });
         let readiness = try_join_all(probes).await;
-        microtask_hop().await;
         Ok(readiness?.into_iter().collect())
     }
 }
@@ -189,10 +181,8 @@ pub async fn resolve_generation_context(
         source.get_agent_catalog_entries(),
         source.get_agent_auth_status_map(),
     );
-    microtask_hop().await;
     let auth = discovery_result(auth, "auth");
     let readiness = source.get_agent_readiness_map(&auth).await;
-    microtask_hop().await;
     let readiness = discovery_result(readiness, "readiness");
     let mut context = GenerationContext {
         auth_by_agent: auth
@@ -286,7 +276,7 @@ async fn discover(
         return Ok(resolve_generation_context(source.as_ref()).await);
     };
     // Cancellation stops the wait, not the already-started discovery.
-    let discovery = spawn_started(async move { resolve_generation_context(source.as_ref()).await });
+    let discovery = spawn_local(async move { resolve_generation_context(source.as_ref()).await });
     tokio::select! {
         biased;
         _ = signal.token().cancelled() => Err(signal.abort_error()),

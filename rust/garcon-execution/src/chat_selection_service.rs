@@ -2,11 +2,7 @@
 
 use std::rc::Rc;
 
-use garcon_base::{
-    KeyedLock,
-    domain_error::DomainError,
-    event_loop::{microtask_hop, spawn_started},
-};
+use garcon_base::{KeyedLock, domain_error::DomainError, event_loop::spawn_started};
 use garcon_chats::{
     agent_ownership_journal::AgentOwnershipJournal,
     registry_contracts::ChatRegistryEntry,
@@ -204,15 +200,7 @@ impl ChatPreambleSelectionService {
                         service
                             .deps
                             .selection_admission_lock
-                            .run_exclusive(
-                                &key,
-                                || async {
-                                    let result = service.update_locked(input).await;
-                                    microtask_hop().await;
-                                    result
-                                },
-                                None,
-                            )
+                            .run_exclusive(&key, || service.update_locked(input), None)
                             .await?
                     },
                     None,
@@ -229,9 +217,7 @@ impl ChatPreambleSelectionService {
         use PreambleSelectionUpdateStatus::{Duplicate, Unchanged, Updated};
         let chat_id = &input.chat_id;
         let session = self.require_chat(chat_id)?;
-        let view = self.view(chat_id, None).await;
-        microtask_hop().await;
-        let view = view?;
+        let view = self.view(chat_id, None).await?;
         if view.view_id.as_str() != input.transcript_view_id {
             return Err(stale_view().into());
         }

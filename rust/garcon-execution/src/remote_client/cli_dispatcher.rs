@@ -285,7 +285,7 @@ impl ControllerCliDispatcher {
                             true,
                         )
                     })?;
-                // The original awaits the handler before it reads the reply.
+                // A ready handler must not publish its reply in the dispatching poll.
                 microtask_hop().await;
                 encode_response(response, policy, &*publication).await
             });
@@ -303,8 +303,6 @@ impl ControllerCliDispatcher {
                 () = timer => { signal.cancel(); let _ = reply.send(Err(interrupted(policy).into())); let _ = work.await; }
             }
         });
-        // The original awaits the handler race even when the handler has already settled.
-        microtask_hop().await;
         received.await.map_err(|_| interrupted(policy))?
     }
 }
@@ -321,8 +319,6 @@ async fn encode_response(
             oversized(policy).into()
         })
         .await;
-    // A string-backed reply body also resolves in a later microtask.
-    microtask_hop().await;
     let text = match read {
         Ok(text) => text,
         Err(error)
