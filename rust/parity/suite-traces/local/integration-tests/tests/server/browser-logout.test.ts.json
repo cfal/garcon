@@ -1,6 +1,6 @@
 {
   "logout revokes only the browser session and preserves execution (in-process)": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1103,7 +1103,7 @@
     }
   },
   "logout revokes only the browser session and preserves execution (remote-controller-dials)": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2220,7 +2220,7 @@
     }
   },
   "logout revokes only the browser session and preserves execution (remote-executor-dials)": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

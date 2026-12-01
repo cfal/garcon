@@ -1,6 +1,6 @@
 {
   "scripted Claude conversation reset > [TLV5-CONVERSATION-RESET.01-CLAUDE-SCRIPTED-01] fails a clearing turn and resumes the unchanged native binding": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1061,7 +1061,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -1111,7 +1112,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -1294,7 +1296,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -1308,7 +1310,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       }
     ]
   }

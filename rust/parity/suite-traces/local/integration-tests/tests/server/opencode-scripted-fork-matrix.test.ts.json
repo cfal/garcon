@@ -1,6 +1,6 @@
 {
   "scripted OpenCode fork matrix > [TLV5-A15-OPENCODE-SCRIPTED-01] controller crash before fork registration leaves only a native orphan (remote-controller-dials)": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -798,7 +798,7 @@
     }
   },
   "scripted OpenCode fork matrix > [TLV5-A15-OPENCODE-SCRIPTED-01] controller crash before fork registration leaves only a native orphan (remote-executor-dials)": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1596,7 +1596,7 @@
     }
   },
   "scripted OpenCode fork matrix > forks a never-run chat as an unmaterialized child that starts fresh": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "2": {
         "{{chatId2}}": [
@@ -2250,7 +2250,7 @@
     }
   },
   "scripted OpenCode fork matrix > forks immediately after start while the first model request is held": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3344,7 +3344,7 @@
     }
   },
   "scripted OpenCode fork matrix > forks immediately after the first turn settles and reforks the child": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

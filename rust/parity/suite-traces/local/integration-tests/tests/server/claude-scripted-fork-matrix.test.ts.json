@@ -1,6 +1,6 @@
 {
   "scripted Claude fork lifecycle matrix > does not inherit task notification state from an outstanding fork task": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -193,17 +193,17 @@
                   "content": {
                     "items": [
                       {
-                        "text": "Async agent launched successfully. (This tool result is internal metadata — never quote or paste any part of it, including the agentId below, into a user-facing reply.)\nagentId: {{token1}} (internal ID - do not mention to user. Use SendMessage with to: '{{token1}}', summary: '<5-10 word recap>' to continue this agent.)\nThe agent is working in the background. You will be notified automatically when it completes. You know nothing about its results until that notification arrives — do not report, assume, or predict them; continue other work or respond to the user in the meantime.\nDo not duplicate this agent's work — avoid working with the same files or topics it is using.\noutput_file: {{fixture1}}/home/tmp/claude-1001/-tmp-garcon-integration-{{token2}}-project/{{uuid}}/tasks/{{token1}}.output\nDo NOT Read or tail this file via the shell tool — it is the full subagent JSONL transcript and reading it will overflow your context. If the user asks for progress, say the agent is still running; you'll get a completion notification.",
+                        "text": "Async agent launched successfully. (This tool result is internal metadata — never quote or paste any part of it, including the agentId below, into a user-facing reply.)\nagentId: a{{token1}} (internal ID - do not mention to user. Use SendMessage with to: 'a{{token1}}', summary: '<5-10 word recap>' to continue this agent.)\nThe agent is working in the background. You will be notified automatically when it completes. You know nothing about its results until that notification arrives — do not report, assume, or predict them; continue other work or respond to the user in the meantime.\nDo not duplicate this agent's work — avoid working with the same files or topics it is using.\noutput_file: {{fixture1}}/home/tmp/claude-1001/-tmp-garcon-integration-{{token2}}-project/{{uuid}}/tasks/a{{token1}}.output\nDo NOT Read or tail this file via the shell tool — it is the full subagent JSONL transcript and reading it will overflow your context. If the user asks for progress, say the agent is still running; you'll get a completion notification.",
                         "type": "text"
                       }
                     ],
                     "toolUseResult": {
-                      "agentId": "{{token1}}",
+                      "agentId": "a{{token1}}",
                       "canContinueAgent": true,
                       "canReadOutputFile": true,
                       "description": "Synthetic outstanding fork",
                       "isAsync": true,
-                      "outputFile": "{{fixture1}}/home/tmp/claude-1001/-tmp-garcon-integration-{{token2}}-project/{{uuid}}/tasks/{{token1}}.output",
+                      "outputFile": "{{fixture1}}/home/tmp/claude-1001/-tmp-garcon-integration-{{token2}}-project/{{uuid}}/tasks/a{{token1}}.output",
                       "prompt": "Synthetic held fork directive",
                       "resolvedModel": "claude-haiku-5-5",
                       "status": "async_launched"
@@ -1079,7 +1079,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -1129,7 +1130,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -1326,7 +1328,7 @@
           "text"
         ],
         "slot": 0,
-        "kind": "hex:17"
+        "kind": "hex:16/lower"
       },
       {
         "path": [
@@ -1348,7 +1350,7 @@
     ]
   },
   "scripted Claude fork lifecycle matrix > does not inherit task notification state from an outstanding monitor task": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2509,7 +2511,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -2559,7 +2562,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -2771,7 +2775,7 @@
     ]
   },
   "scripted Claude fork lifecycle matrix > does not inherit task notification state from an outstanding shell task": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3840,7 +3844,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -3890,7 +3895,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -4105,7 +4111,7 @@
     ]
   },
   "scripted Claude fork lifecycle matrix > forks a never-run chat as an unmaterialized child that starts fresh": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "2": {
         "{{chatId2}}": [
@@ -4758,7 +4764,7 @@
     }
   },
   "scripted Claude fork lifecycle matrix > forks a transcript containing microcompaction re-appends": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -5708,7 +5714,7 @@
     }
   },
   "scripted Claude fork lifecycle matrix > forks and reforks a transcript whose hook parent appears later in the file": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -7014,7 +7020,7 @@
     }
   },
   "scripted Claude fork lifecycle matrix > forks immediately after start while the first model request is held": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -8106,7 +8112,7 @@
     }
   },
   "scripted Claude fork lifecycle matrix > forks immediately after the first turn settles": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -9056,7 +9062,7 @@
     }
   },
   "scripted Claude fork lifecycle matrix > forks while the first turn is running a tool": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -9950,7 +9956,7 @@
     }
   },
   "scripted Claude fork lifecycle matrix > forks while the second turn is running a tool": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -11143,7 +11149,7 @@
     }
   },
   "scripted Claude fork lifecycle matrix > requires consent before substituting an unmaterialized whole-chat fork": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {},
     "broadcasts": {
       "[\"{{chatId2}}\",\"chat-list-refresh-requested\"]": {

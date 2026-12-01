@@ -1,6 +1,6 @@
 {
   "read-fenced activity cannot block mandatory run settlement or leak admission": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -627,7 +627,7 @@
     }
   },
   "restart activity recovery accepts deeply nested valid transcript JSON": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1704,7 +1704,7 @@
     }
   },
   "restart recovers failed activity even when bounded text previews are unavailable": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

@@ -1,6 +1,6 @@
 {
   "Shell folder changes retain native identity and apply to the next command": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

@@ -1,6 +1,6 @@
 {
   "scheduled prompt minute recurrence > persists a 360-minute cadence through HTTP, edits, and restart": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
@@ -221,7 +221,7 @@
     }
   },
   "scheduled prompt minute recurrence > persists a 5-minute cadence through HTTP, edits, and restart": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
@@ -442,7 +442,7 @@
     }
   },
   "scheduled prompt minute recurrence > persists a 90-minute cadence through HTTP, edits, and restart": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {

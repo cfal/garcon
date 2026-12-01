@@ -1,6 +1,6 @@
 {
   "unchanged connection updates preserve busy work while disabling is rejected (remote-controller-dials)": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

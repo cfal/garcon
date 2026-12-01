@@ -2494,7 +2494,7 @@
     }
   },
   "Claude scripted steering conformance > keeps accepted guidance durable across best-effort stop": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3644,7 +3644,7 @@
     }
   },
   "Claude scripted steering conformance > uses queue position 0 as same-turn steering input exactly once": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -5073,7 +5073,7 @@
     }
   },
   "Claude scripted steering conformance > uses queue position 1 as same-turn steering input exactly once": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -6502,7 +6502,7 @@
     }
   },
   "Codex scripted steering conformance > keeps accepted guidance durable across best-effort stop": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -7652,7 +7652,7 @@
     }
   },
   "Codex scripted steering conformance > uses queue position 0 as same-turn steering input exactly once": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -9025,7 +9025,7 @@
     }
   },
   "Codex scripted steering conformance > uses queue position 1 as same-turn steering input exactly once": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -10398,7 +10398,7 @@
     }
   },
   "OpenCode scripted steering conformance > keeps accepted guidance durable across best-effort stop": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -11380,7 +11380,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -11430,7 +11431,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -11604,7 +11606,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -11618,7 +11620,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -11632,7 +11634,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -11646,7 +11648,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -11660,12 +11662,12 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       }
     ]
   },
   "OpenCode scripted steering conformance > uses queue position 0 as same-turn steering input exactly once": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -12881,7 +12883,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -12931,7 +12934,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -13106,7 +13110,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -13121,7 +13125,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -13135,7 +13139,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -13149,7 +13153,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -13163,7 +13167,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -13177,12 +13181,12 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       }
     ]
   },
   "OpenCode scripted steering conformance > uses queue position 1 as same-turn steering input exactly once": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -14398,7 +14402,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -14448,7 +14453,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -14623,7 +14629,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -14638,7 +14644,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -14652,7 +14658,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -14666,7 +14672,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -14680,7 +14686,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -14694,7 +14700,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       }
     ]
   }

@@ -1,6 +1,6 @@
 {
   "scripted OpenCode persistence > carries the chat permission mode into the forked native session": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -989,7 +989,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -1039,7 +1040,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -1181,7 +1183,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -1195,7 +1197,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -1209,7 +1211,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -1223,12 +1225,12 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       }
     ]
   },
   "scripted OpenCode persistence > fails resume when the fixture-owned native database no longer contains the session": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2078,7 +2080,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -2128,7 +2131,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -2278,7 +2282,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -2292,7 +2296,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -2306,12 +2310,12 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       }
     ]
   },
   "scripted OpenCode persistence > forks the whole session and isolates later source and fork turns": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3471,7 +3475,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -3521,7 +3526,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -3720,7 +3726,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -3734,7 +3740,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -3748,7 +3754,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -3762,7 +3768,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -3776,7 +3782,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -3790,12 +3796,12 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       }
     ]
   },
   "scripted OpenCode persistence > indexes settled OpenCode transcripts for provider-neutral search": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -4755,7 +4761,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           null,
@@ -4779,7 +4786,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           null,
@@ -4849,7 +4857,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          3
         ],
         [
           null,
@@ -4928,7 +4937,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -4942,12 +4951,12 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       }
     ]
   },
   "scripted OpenCode persistence > keeps native identity and transcript stable across graceful restart": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -5846,7 +5855,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -5896,7 +5906,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -6042,7 +6053,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -6056,7 +6067,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -6070,7 +6081,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -6084,12 +6095,12 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       }
     ]
   },
   "scripted OpenCode persistence > restarts with empty execution state after crash and resumes the same provider session": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -6988,7 +6999,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -7038,7 +7050,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -7184,7 +7197,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -7198,7 +7211,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -7212,7 +7225,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -7226,12 +7239,12 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       }
     ]
   },
   "scripted OpenCode persistence > terminates the old supervised OpenCode process before crash replacement": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -8130,7 +8143,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -8180,7 +8194,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -8326,7 +8341,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -8340,7 +8355,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -8354,7 +8369,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -8368,7 +8383,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       }
     ]
   }

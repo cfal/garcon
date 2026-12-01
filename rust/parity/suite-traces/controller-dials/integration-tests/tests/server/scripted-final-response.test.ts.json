@@ -1,6 +1,6 @@
 {
   "claude markup start and resume return finals without commentary": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3066,7 +3066,7 @@
     }
   },
   "claude start and resume receipts contain only final text, including CLI wait": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -4544,7 +4544,7 @@
     }
   },
   "codex markup start and resume return finals without commentary": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -7433,7 +7433,7 @@
     }
   },
   "codex start and resume receipts contain only final text, including CLI wait": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -8605,7 +8605,7 @@
     }
   },
   "opencode markup start and resume return finals without commentary": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -11565,7 +11565,7 @@
     }
   },
   "opencode start and resume receipts contain only final text, including CLI wait": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -12937,7 +12937,7 @@
     }
   },
   "pi markup start and resume return finals without commentary": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -15907,7 +15907,7 @@
     }
   },
   "pi start and resume receipts contain only final text, including CLI wait": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

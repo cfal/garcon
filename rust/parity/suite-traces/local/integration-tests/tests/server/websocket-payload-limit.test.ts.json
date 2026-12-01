@@ -1,6 +1,6 @@
 {
   "the primary payload limit does not constrain the executor channel (remote-controller-dials)": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -756,7 +756,7 @@
     }
   },
   "the primary payload limit does not constrain the executor channel (remote-executor-dials)": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

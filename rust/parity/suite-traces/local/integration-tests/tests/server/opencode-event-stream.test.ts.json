@@ -1,6 +1,6 @@
 {
   "OpenCode global event stream through a real proxy > [TLV5-HANDOFF.02-OPENCODE-SCRIPTED-01] fences pending handoff admission and publication without blocking reads": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1374,7 +1374,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -1388,7 +1388,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -1402,12 +1402,12 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       }
     ]
   },
   "OpenCode global event stream through a real proxy > [TLV5-L05.03-OPENCODE-SCRIPTED-01] [TLV5-L07.06-OPENCODE-SCRIPTED-01] [TLV5-TEST.03-OPENCODE-SCRIPTED-01] commits buffered native output after the Garcon interrupt terminal": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2771,7 +2771,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -2785,7 +2785,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -2799,7 +2799,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -2813,12 +2813,12 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       }
     ]
   },
   "OpenCode global event stream through a real proxy > [TLV5-L07.05-OPENCODE-SCRIPTED-01] [TLV5-TEST.09-OPENCODE-SCRIPTED-01] drops real native content with no Garcon operation identity": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3862,7 +3862,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -3876,7 +3876,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -3890,7 +3890,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -3904,12 +3904,12 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       }
     ]
   },
   "OpenCode global event stream through a real proxy > [TLV5-L07.08-OPENCODE-CROSS-CHAT-SCRIPTED-01] [TLV5-TEST.03-OPENCODE-SCRIPTED-02] absorbs a stale publish without failing another chat": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -5667,7 +5667,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -5681,7 +5681,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -5695,7 +5695,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -5709,7 +5709,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -5723,12 +5723,12 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       }
     ]
   },
   "OpenCode global event stream through a real proxy > [TLV5-L07.08-OPENCODE-SCRIPTED-01] fails an active turn before reconnect and ignores late events from the retired turn": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -6718,7 +6718,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -6732,7 +6732,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -6746,12 +6746,12 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       }
     ]
   },
   "OpenCode global event stream through a real proxy > does not create a session or prompt before the global connected frame": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -7496,7 +7496,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -7510,7 +7510,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       }
     ]
   }

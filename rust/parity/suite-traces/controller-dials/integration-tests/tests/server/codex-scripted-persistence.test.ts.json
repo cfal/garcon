@@ -1,6 +1,6 @@
 {
   "scripted Codex persistence > restores a tool turn from native history after restart": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

@@ -1,6 +1,6 @@
 {
   "Claude against a scripted model > [TLV5-L11.03-CLAUDE-SCRIPTED-01] isolates a failed provider stream from another active chat": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1274,7 +1274,7 @@
     }
   },
   "Claude against a scripted model > completes a scripted tool turn end to end": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2015,7 +2015,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -2065,7 +2066,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -2141,7 +2143,7 @@
           "command"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -2155,12 +2157,12 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       }
     ]
   },
   "Claude against a scripted model > fails the turn after a stream-error despite a successful retry response": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2890,7 +2892,7 @@
     }
   },
   "Claude against a scripted model > fails the turn after a truncated-stream despite a successful retry response": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3620,7 +3622,7 @@
     }
   },
   "Claude against a scripted model > holds a model request while the chat remains processing": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -4249,7 +4251,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -4299,7 +4302,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           null,
@@ -4383,12 +4387,12 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       }
     ]
   },
   "Claude against a scripted model > pins Explore subagents to the selected custom endpoint model with suffix \"\"": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -4544,7 +4548,7 @@
                       }
                     ],
                     "toolUseResult": {
-                      "agentId": "{{token2}}",
+                      "agentId": "a{{token2}}",
                       "agentType": "Explore",
                       "canContinueAgent": true,
                       "content": [
@@ -4829,9 +4833,9 @@
               "recentAgentSettings": [
                 {
                   "agentId": "claude",
-                  "apiProviderId": "{{token5}}",
+                  "apiProviderId": "integration_custom_claude_{{token5}}",
                   "model": "integration-custom-claude-model",
-                  "modelEndpointId": "{{token6}}",
+                  "modelEndpointId": "integration_custom_claude_{{token5}}_anthropic",
                   "modelProtocol": "anthropic-messages"
                 }
               ],
@@ -5177,7 +5181,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           null,
@@ -5235,7 +5240,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -5314,7 +5320,7 @@
           "text"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -5330,7 +5336,7 @@
           "agentId"
         ],
         "slot": 0,
-        "kind": "hex:17"
+        "kind": "hex:16/lower"
       },
       {
         "path": [
@@ -5346,7 +5352,7 @@
           "harnessSectionHash"
         ],
         "slot": 0,
-        "kind": "hex:16"
+        "kind": "hex:16/lower"
       },
       {
         "path": [
@@ -5360,7 +5366,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -5374,26 +5380,12 @@
           "apiProviderId"
         ],
         "slot": 0,
-        "kind": "base64:32"
-      },
-      {
-        "path": [
-          "broadcasts",
-          "[null,\"settings-changed\"]",
-          "1",
-          1,
-          "settings",
-          "recentAgentSettings",
-          0,
-          "modelEndpointId"
-        ],
-        "slot": 0,
-        "kind": "base64:42"
+        "kind": "hex:6/lower"
       }
     ]
   },
   "Claude against a scripted model > pins Explore subagents to the selected custom endpoint model with suffix \"[922k]\"": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -5549,7 +5541,7 @@
                       }
                     ],
                     "toolUseResult": {
-                      "agentId": "{{token2}}",
+                      "agentId": "a{{token2}}",
                       "agentType": "Explore",
                       "canContinueAgent": true,
                       "content": [
@@ -5834,9 +5826,9 @@
               "recentAgentSettings": [
                 {
                   "agentId": "claude",
-                  "apiProviderId": "{{token5}}",
+                  "apiProviderId": "integration_custom_claude_{{token5}}",
                   "model": "integration-custom-claude-model[922k]",
-                  "modelEndpointId": "{{token6}}",
+                  "modelEndpointId": "integration_custom_claude_{{token5}}_anthropic",
                   "modelProtocol": "anthropic-messages"
                 }
               ],
@@ -6182,7 +6174,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           null,
@@ -6240,7 +6233,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -6319,7 +6313,7 @@
           "text"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -6335,7 +6329,7 @@
           "agentId"
         ],
         "slot": 0,
-        "kind": "hex:17"
+        "kind": "hex:16/lower"
       },
       {
         "path": [
@@ -6351,7 +6345,7 @@
           "harnessSectionHash"
         ],
         "slot": 0,
-        "kind": "hex:16"
+        "kind": "hex:16/lower"
       },
       {
         "path": [
@@ -6365,7 +6359,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -6379,26 +6373,12 @@
           "apiProviderId"
         ],
         "slot": 0,
-        "kind": "base64:32"
-      },
-      {
-        "path": [
-          "broadcasts",
-          "[null,\"settings-changed\"]",
-          "1",
-          1,
-          "settings",
-          "recentAgentSettings",
-          0,
-          "modelEndpointId"
-        ],
-        "slot": 0,
-        "kind": "base64:42"
+        "kind": "hex:6/lower"
       }
     ]
   },
   "Claude against a scripted model > pins fork subagents to the selected custom endpoint model with suffix \"\"": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -6552,17 +6532,17 @@
                   "content": {
                     "items": [
                       {
-                        "text": "Async agent launched successfully. (This tool result is internal metadata — never quote or paste any part of it, including the agentId below, into a user-facing reply.)\nagentId: {{token1}} (internal ID - do not mention to user. Use SendMessage with to: '{{token1}}', summary: '<5-10 word recap>' to continue this agent.)\nThe agent is working in the background. You will be notified automatically when it completes. You know nothing about its results until that notification arrives — do not report, assume, or predict them; continue other work or respond to the user in the meantime.\nDo not duplicate this agent's work — avoid working with the same files or topics it is using.\noutput_file: {{fixture1}}/home/tmp/claude-1001/-tmp-garcon-integration-{{token2}}-project/{{uuid}}/tasks/{{token1}}.output\nDo NOT Read or tail this file via the shell tool — it is the full subagent JSONL transcript and reading it will overflow your context. If the user asks for progress, say the agent is still running; you'll get a completion notification.",
+                        "text": "Async agent launched successfully. (This tool result is internal metadata — never quote or paste any part of it, including the agentId below, into a user-facing reply.)\nagentId: a{{token1}} (internal ID - do not mention to user. Use SendMessage with to: 'a{{token1}}', summary: '<5-10 word recap>' to continue this agent.)\nThe agent is working in the background. You will be notified automatically when it completes. You know nothing about its results until that notification arrives — do not report, assume, or predict them; continue other work or respond to the user in the meantime.\nDo not duplicate this agent's work — avoid working with the same files or topics it is using.\noutput_file: {{fixture1}}/home/tmp/claude-1001/-tmp-garcon-integration-{{token2}}-project/{{uuid}}/tasks/a{{token1}}.output\nDo NOT Read or tail this file via the shell tool — it is the full subagent JSONL transcript and reading it will overflow your context. If the user asks for progress, say the agent is still running; you'll get a completion notification.",
                         "type": "text"
                       }
                     ],
                     "toolUseResult": {
-                      "agentId": "{{token1}}",
+                      "agentId": "a{{token1}}",
                       "canContinueAgent": true,
                       "canReadOutputFile": true,
                       "description": "Inspect the scripted project",
                       "isAsync": true,
-                      "outputFile": "{{fixture1}}/home/tmp/claude-1001/-tmp-garcon-integration-{{token2}}-project/{{uuid}}/tasks/{{token1}}.output",
+                      "outputFile": "{{fixture1}}/home/tmp/claude-1001/-tmp-garcon-integration-{{token2}}-project/{{uuid}}/tasks/a{{token1}}.output",
                       "prompt": "Inspect the scripted project {{uuid}}.",
                       "resolvedModel": "integration-custom-claude-model",
                       "status": "async_launched"
@@ -6829,9 +6809,9 @@
               "recentAgentSettings": [
                 {
                   "agentId": "claude",
-                  "apiProviderId": "{{token4}}",
+                  "apiProviderId": "integration_custom_claude_{{token4}}",
                   "model": "integration-custom-claude-model",
-                  "modelEndpointId": "{{token5}}",
+                  "modelEndpointId": "integration_custom_claude_{{token4}}_anthropic",
                   "modelProtocol": "anthropic-messages"
                 }
               ],
@@ -7206,7 +7186,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           null,
@@ -7264,7 +7245,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -7349,7 +7331,7 @@
           "text"
         ],
         "slot": 0,
-        "kind": "hex:17"
+        "kind": "hex:16/lower"
       },
       {
         "path": [
@@ -7380,7 +7362,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -7394,26 +7376,12 @@
           "apiProviderId"
         ],
         "slot": 0,
-        "kind": "base64:32"
-      },
-      {
-        "path": [
-          "broadcasts",
-          "[null,\"settings-changed\"]",
-          "1",
-          1,
-          "settings",
-          "recentAgentSettings",
-          0,
-          "modelEndpointId"
-        ],
-        "slot": 0,
-        "kind": "base64:42"
+        "kind": "hex:6/lower"
       }
     ]
   },
   "Claude against a scripted model > pins fork subagents to the selected custom endpoint model with suffix \"[922k]\"": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -7567,17 +7535,17 @@
                   "content": {
                     "items": [
                       {
-                        "text": "Async agent launched successfully. (This tool result is internal metadata — never quote or paste any part of it, including the agentId below, into a user-facing reply.)\nagentId: {{token1}} (internal ID - do not mention to user. Use SendMessage with to: '{{token1}}', summary: '<5-10 word recap>' to continue this agent.)\nThe agent is working in the background. You will be notified automatically when it completes. You know nothing about its results until that notification arrives — do not report, assume, or predict them; continue other work or respond to the user in the meantime.\nDo not duplicate this agent's work — avoid working with the same files or topics it is using.\noutput_file: {{fixture1}}/home/tmp/claude-1001/-tmp-garcon-integration-{{token2}}-project/{{uuid}}/tasks/{{token1}}.output\nDo NOT Read or tail this file via the shell tool — it is the full subagent JSONL transcript and reading it will overflow your context. If the user asks for progress, say the agent is still running; you'll get a completion notification.",
+                        "text": "Async agent launched successfully. (This tool result is internal metadata — never quote or paste any part of it, including the agentId below, into a user-facing reply.)\nagentId: a{{token1}} (internal ID - do not mention to user. Use SendMessage with to: 'a{{token1}}', summary: '<5-10 word recap>' to continue this agent.)\nThe agent is working in the background. You will be notified automatically when it completes. You know nothing about its results until that notification arrives — do not report, assume, or predict them; continue other work or respond to the user in the meantime.\nDo not duplicate this agent's work — avoid working with the same files or topics it is using.\noutput_file: {{fixture1}}/home/tmp/claude-1001/-tmp-garcon-integration-{{token2}}-project/{{uuid}}/tasks/a{{token1}}.output\nDo NOT Read or tail this file via the shell tool — it is the full subagent JSONL transcript and reading it will overflow your context. If the user asks for progress, say the agent is still running; you'll get a completion notification.",
                         "type": "text"
                       }
                     ],
                     "toolUseResult": {
-                      "agentId": "{{token1}}",
+                      "agentId": "a{{token1}}",
                       "canContinueAgent": true,
                       "canReadOutputFile": true,
                       "description": "Inspect the scripted project",
                       "isAsync": true,
-                      "outputFile": "{{fixture1}}/home/tmp/claude-1001/-tmp-garcon-integration-{{token2}}-project/{{uuid}}/tasks/{{token1}}.output",
+                      "outputFile": "{{fixture1}}/home/tmp/claude-1001/-tmp-garcon-integration-{{token2}}-project/{{uuid}}/tasks/a{{token1}}.output",
                       "prompt": "Inspect the scripted project {{uuid}}.",
                       "resolvedModel": "integration-custom-claude-model[1m]",
                       "status": "async_launched"
@@ -7844,9 +7812,9 @@
               "recentAgentSettings": [
                 {
                   "agentId": "claude",
-                  "apiProviderId": "{{token4}}",
+                  "apiProviderId": "integration_custom_claude_{{token4}}",
                   "model": "integration-custom-claude-model[922k]",
-                  "modelEndpointId": "{{token5}}",
+                  "modelEndpointId": "integration_custom_claude_{{token4}}_anthropic",
                   "modelProtocol": "anthropic-messages"
                 }
               ],
@@ -8221,7 +8189,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           null,
@@ -8279,7 +8248,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -8364,7 +8334,7 @@
           "text"
         ],
         "slot": 0,
-        "kind": "hex:17"
+        "kind": "hex:16/lower"
       },
       {
         "path": [
@@ -8395,7 +8365,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -8409,26 +8379,12 @@
           "apiProviderId"
         ],
         "slot": 0,
-        "kind": "base64:32"
-      },
-      {
-        "path": [
-          "broadcasts",
-          "[null,\"settings-changed\"]",
-          "1",
-          1,
-          "settings",
-          "recentAgentSettings",
-          0,
-          "modelEndpointId"
-        ],
-        "slot": 0,
-        "kind": "base64:42"
+        "kind": "hex:6/lower"
       }
     ]
   },
   "Claude against a scripted model > preserves escaped control and format characters through live output and native reload": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -9330,7 +9286,7 @@
     }
   },
   "Claude against a scripted model > resumes the same native session through the publisher issued after transcript reload": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -10291,7 +10247,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -10341,7 +10298,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -10552,7 +10510,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "uuid:36"
+        "kind": "uuid:36/lower"
       },
       {
         "path": [
@@ -10566,7 +10524,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "uuid:36"
+        "kind": "uuid:36/lower"
       },
       {
         "path": [
@@ -10580,7 +10538,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "uuid:36"
+        "kind": "uuid:36/lower"
       },
       {
         "path": [
@@ -10594,12 +10552,12 @@
           "content"
         ],
         "slot": 0,
-        "kind": "uuid:36"
+        "kind": "uuid:36/lower"
       }
     ]
   },
   "Claude against a scripted model > retries a transient HTTP error": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -11228,7 +11186,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -11278,7 +11237,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -11342,7 +11302,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       }
     ]
   }

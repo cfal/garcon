@@ -1,6 +1,6 @@
 {
   "advertised URL edits preserve a busy executor and its running turn": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -819,7 +819,7 @@
     }
   },
   "unchanged connection updates preserve busy work while disabling is rejected (remote-executor-dials)": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

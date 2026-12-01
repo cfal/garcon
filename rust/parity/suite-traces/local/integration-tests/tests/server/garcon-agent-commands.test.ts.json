@@ -1,6 +1,6 @@
 {
   "assistant start and schedule commands > creates one independent child with persisted parentage and schedules wrapped input in the source chat (held acknowledgment: false)": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1873,7 +1873,7 @@
     }
   },
   "assistant start and schedule commands > creates one independent child with persisted parentage and schedules wrapped input in the source chat (held acknowledgment: true)": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3557,7 +3557,7 @@
     }
   },
   "assistant start and schedule commands > delivers an empty scheduled action through the actual UTC cron job as ordinary same-chat input": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -4890,7 +4890,7 @@
     }
   },
   "assistant start and schedule commands > resolves delegated native-only selection through the server and persistence": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -6238,7 +6238,7 @@
     ]
   },
   "assistant start and schedule commands > resolves provider display names before child admission (ambiguous: false)": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -7428,7 +7428,7 @@
     }
   },
   "assistant start and schedule commands > resolves provider display names before child admission (ambiguous: true)": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -8267,7 +8267,7 @@
     }
   },
   "assistant start and schedule commands > starts without preambles even when enabled defaults would block a slash command": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

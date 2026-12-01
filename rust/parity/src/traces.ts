@@ -10,7 +10,7 @@ import { comparableTerminalOrder, terminalStreamProjections } from './terminal-t
 import { aliasRetainedOpenCodeTurnMarkers, CLAUDE_BACKGROUND_SETTLE_SUITE, CLAUDE_SCRIPTED_MODEL_SUITE,
   normalizeClaudeCronTime, normalizeClaudeMalformedLatency, normalizePiCodemodeWallTime, PI_SCRIPTED_TOOLS_SUITE } from './trace-literals.js';
 import { variableTraceLeaf } from './trace-variation.js';
-import { applyTraceTokens, learnTraceTokens } from './trace-tokens.js';
+import { alignTokenView, applyTraceTokens, learnTraceTokens, readTokenAnchors, storedTokenAnchors } from './trace-tokens.js';
 import { RESTART_METADATA_REFRESH, isReceiveOrderPath, isUnstableOriginal, traceGroup, type TraceExclusion } from './trace-unstable.js';
 import { childPath, firstDifference, isObject, mergeRecordings, wildcardPaths, type Difference, type Json } from './wildcard.js';
 import type { TraceRecord } from './trace-sink.js';
@@ -533,9 +533,11 @@ export function strictGolden(samples: readonly Traces[], legacyTraces: Traces): 
   return { golden, unstable, noise };
 }
 
-function tokenView(trace: Record<string, Json>): Record<string, Json> {
+function tokenView(trace: Json | undefined): Record<string, Json> {
+  const scoped = scopedPayloads(trace).projected;
+  if (!isObject(scoped)) return {};
   return Object.fromEntries(['broadcasts', 'replyPayloads', 'chatOrder'].map(field =>
-    [field, collapseRepublications(trace[field], [field]) ?? null]));
+    [field, collapseRepublications(scoped[field], [field]) ?? null]));
 }
 
 export function recordStrictTraces(runs: [Traces, Traces, ...Traces[]], exclusions: readonly TraceExclusion[] = []) {
@@ -546,14 +548,12 @@ export function recordStrictTraces(runs: [Traces, Traces, ...Traces[]], exclusio
     const { suite, test } = issue;
     const raw = runs.map(run => run.get(suite)?.[test]);
     if (!raw.every(isObject)) { unstable.push(issue); continue; }
-    const views = raw.map(tokenView);
-    const { anchors, traces } = learnTraceTokens(raw, views);
+    const declarations = suiteExclusions(exclusions, suite);
+    const groups = new Set(declarations.groups.keys());
+    const paths = declarations.paths.get(test);
+    const views = raw.map(trace => tokenView(withoutPaths(withoutGroups(trace, groups), paths)));
+    const { anchors, traces } = learnTraceTokens(raw, views.map(view => alignTokenView(views[0]!, view)));
     if (!anchors.length) { unstable.push(issue); continue; }
-    const tokenAnchors = anchors.map(anchor => ({ path: anchor.path, slot: anchor.slot, kind: anchor.kind }));
-    if (raw.some((trace, run) => stableJson(applyTraceTokens(trace, views[run]!, tokenAnchors)) !== stableJson(traces[run]!))) {
-      unstable.push(issue);
-      continue;
-    }
     const [first, second, ...rest] = traces.map(trace => new Map([[suite, { [test]: trace }]]));
     const samples: [Traces, Traces, ...Traces[]] = [first!, second!, ...rest];
     const retry = mergeTraces(samples, exclusions);
@@ -569,6 +569,13 @@ export function recordStrictTraces(runs: [Traces, Traces, ...Traces[]], exclusio
     const missing = (Array.isArray(golden.unstableBroadcasts) ? golden.unstableBroadcasts : []).some(entry =>
       isObject(entry) && !excluded.some(group => isObject(group) && group.group === entry.group));
     if (missing) { unstable.push(issue); continue; }
+    const reference = tokenView(withoutPaths(withoutGroups(golden, groups), paths));
+    const tokenAnchors = storedTokenAnchors(reference, anchors);
+    if (!tokenAnchors || raw.some((trace, run) => stableJson(applyTraceTokens(trace,
+      alignTokenView(reference, views[run]!, tokenAnchors), tokenAnchors)) !== stableJson(traces[run]!))) {
+      unstable.push(issue);
+      continue;
+    }
     strict.golden.get(suite)![test] = { ...golden, tokenAnchors };
   }
   const noise = [...strict.golden].flatMap(([suite, tests]) => Object.entries(tests).flatMap(([test, trace]) =>
@@ -1111,11 +1118,9 @@ export function compareTraces(expected: Traces, actual: Traces, known: readonly 
           groups.add(entry.group);
         }
       }
-      let received = Object.hasOwn(after, test) ? after[test] : undefined;
-      if (isObject(expectedTest) && expectedTest.tokenAnchors !== undefined) {
-        if (isObject(received)) received = applyTraceTokens(received, tokenView(received), expectedTest.tokenAnchors);
-        expectedTest = withoutFields(expectedTest, ['tokenAnchors']);
-      }
+      const received = Object.hasOwn(after, test) ? after[test] : undefined;
+      const tokenAnchors = isObject(expectedTest) ? readTokenAnchors(expectedTest.tokenAnchors) : [];
+      expectedTest = withoutFields(expectedTest, ['tokenAnchors']);
       const paths = declarations.paths.get(test);
       let projectedExpected = withoutPaths(withoutGroups(expectedTest, groups), paths);
       let projectedActual = withoutPaths(withoutGroups(received, groups), paths);
@@ -1126,6 +1131,10 @@ export function compareTraces(expected: Traces, actual: Traces, known: readonly 
       let coalescedDifference: Difference | null = null;
       const freeCount = (count: Omit<FreeFrameCount, 'suite' | 'test'>) => freeFrameCounts.push({ suite, test, ...count });
       if (contract) {
+        if (tokenAnchors.length && isObject(projectedActual)) {
+          const view = alignTokenView(tokenView(projectedExpected), tokenView(projectedActual), tokenAnchors);
+          projectedActual = applyTraceTokens(projectedActual, view, tokenAnchors);
+        }
         const beforePayloads = scopedPayloads(projectedExpected);
         const afterPayloads = scopedPayloads(projectedActual);
         if (beforePayloads.notices && afterPayloads.notices && isObject(projectedExpected) && isObject(projectedActual)) {

@@ -1,6 +1,6 @@
 {
   "external provider edits take effect after controller restart, not during execution": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
@@ -199,7 +199,7 @@
     }
   },
   "provider grants survive restart and fence every new admission (remote-executor-dials)": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2221,7 +2221,7 @@
     }
   },
   "provider saves apply draft executor sets, including offline hosts (remote-executor-dials)": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {

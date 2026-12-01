@@ -1120,7 +1120,7 @@
     }
   },
   "scripted Pi queue lifecycle > drains queued turns in FIFO order after the active turn": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2567,7 +2567,7 @@
     }
   },
   "scripted Pi queue lifecycle > holds queued entries while paused and dispatches on resume": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3716,7 +3716,7 @@
     }
   },
   "scripted Pi queue lifecycle > never sends a cancelled queue entry to the model": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -4880,7 +4880,7 @@
     }
   },
   "scripted Pi queue lifecycle > rejects a duplicate queued clientRequestId without an extra turn": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
