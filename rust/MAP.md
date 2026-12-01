@@ -494,7 +494,8 @@ still mounting into:
 
 - Typed errors across crates in place of `Box<dyn Error>` with a downcast table in `garcon-base` and per-route `downcast_ref` ladders. Pulled forward only if a remaining route fails its replay on an unmapped domain error.
 - `garcon-controller` back to a composition root: pull-request reviews, search, Telegram and attention tracking into their own crates; `remote_client` out of `garcon-execution`; Git generation and the terminal controller out of `garcon-http`; shares in one crate.
-- Module visibility: about 260 modules are `pub` only for the 235 `tests/*.rs` binaries.
+- Module visibility: the review found about 260 modules made `pub` for
+  standalone `tests/*.rs` binaries. Reassess after test consolidation.
 - Single-implementation traits without a test double, the carryover type parameter threaded through the ledger, chat identifiers passed as `&str` in signatures.
 - At `remove-fallback`: the seven front-door modules of `garcon-server` go, and `AssetCache` becomes single-threaded.
 
@@ -504,7 +505,7 @@ A structure review at ed2c7afb3 (303,000 production lines, 193,000 test lines,
 
 - Before the lift: the remote-client scenarios now share one `garcon-server` test binary, and session setup runs in `garcon-link`'s WebSocket link tests (interface). The remaining tests that write an executable in the test process use `garcon_cases::fixtures::write_executable` (link, agent-codex); raw evidence logs are ignored (harness).
 - At the lift, with the front door: the remaining unsupported-request markers, the front-door replay report, and the benchmark's front-door mode.
-- After the lift: about 264 `tests/*.rs` binaries consolidated to at most two per crate; one shared Bun oracle helper in `garcon-cases` in place of 165 copies of the spawn; the four thread-local test hooks replaced by constructor hooks; `garcon-agent-opencode`'s nested `src/agents/opencode` flattened; 57 `mod.rs` files converted; the crates grouped into role directories that match the structure test; the seven sidecar coverage inventories retired in favour of the tables.
+- After the lift: finish consolidating the remaining standalone test binaries to at most two per crate; one shared Bun oracle helper in `garcon-cases` in place of 165 copies of the spawn; the four thread-local test hooks replaced by constructor hooks; `garcon-agent-opencode`'s nested `src/agents/opencode` flattened; 57 `mod.rs` files converted; the crates grouped into role directories that match the structure test; the seven sidecar coverage inventories retired in favour of the tables.
 
 <a id="open-questions"></a>
 

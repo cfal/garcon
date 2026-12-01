@@ -365,7 +365,10 @@ the user corrects how a port behaves, the correction is added under
   `tests/*.rs` file links the whole crate graph again. Assets that are not
   Rust live under `tests/cases`, `tests/inputs`, `tests/oracles` or
   `tests/fixtures`, and `tests/unit-coverage.md` is the crate's only coverage
-  table. Existing files are consolidated in the reshape pass, not piecemeal.
+  table. Consolidate existing files crate by crate and update workflows,
+  rerun commands, and coverage citations in the same change. Filter by the
+  module prefix after `--` to preserve a former target's test selection;
+  selecting the consolidated binary alone runs its other modules too.
 - A disposition row states what is true, and `rust/parity/src/unit-coverage.ts`
   checks it. `tests`, `recording` and `suite` mean every original title is
   covered and every cited Rust test, case directory and suite file exists.
