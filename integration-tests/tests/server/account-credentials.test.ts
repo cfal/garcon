@@ -11,6 +11,8 @@ import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { GarconTestClient } from '../../support/garcon-client.js';
 import { GarconProcess } from '../../support/garcon-process.js';
 
+const shellPrompt = 'credential-shell> ';
+
 for (const backend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   test(`credential rotation preserves tickets, shells, and running execution (${backend})`, async () => {
     await withIntegrationFixture(`account-credentials-${backend}`, async fixture => {
@@ -75,10 +77,17 @@ for (const backend of ['in-process', 'remote-controller-dials', 'remote-executor
           await replacement.waitForEvent((message): message is Extract<PrimaryWsServerMessage, { type: 'terminal-attached' }> =>
             message.type === 'terminal-attached' && message.attachmentId === attachmentId, 'same shell reattachment');
           const marker = `verified-${operation}`;
-          replacement.sendTerminal({ type: 'terminal-input', terminalId: terminal.terminalId, attachmentId,
+          const terminalClient = replacement;
+          const afterIndex = terminalClient.markEvents();
+          terminalClient.sendTerminal({ type: 'terminal-input', terminalId: terminal.terminalId, attachmentId,
             data: `printf '${marker}\\n'\r` });
-          await replacement.waitForEvent((message): message is Extract<PrimaryWsServerMessage, { type: 'terminal-output' }> =>
-            message.type === 'terminal-output' && message.attachmentId === attachmentId && message.data.includes(marker), 'same shell output');
+          await terminalClient.waitForEvent((message): message is Extract<PrimaryWsServerMessage, { type: 'terminal-output' }> => {
+            if (message.type !== 'terminal-output' || message.attachmentId !== attachmentId) return false;
+            const output = terminalClient.eventRecords().slice(afterIndex).flatMap(({ parsed }) =>
+              parsed.type === 'terminal-output' && parsed.attachmentId === attachmentId ? [parsed.data] : []).join('');
+            return output.includes(`${marker}\r\n${shellPrompt}`);
+          }, 'same shell output and prompt', { afterIndex });
+          if (process.env.GARCON_TEST_TRACE_DIR) await terminalClient.ping();
         }
         expect((await retired).code).toBe(4001);
         for (const login of [credentials, { username: 'owner-after', password: credentials.password }]) {
@@ -112,6 +121,6 @@ for (const backend of ['in-process', 'remote-controller-dials', 'remote-executor
           expect((await request('/api/v1/auth/user', 'GET', undefined, originalToken)).status).toBe(401);
         } finally { await restarted.stop(); }
       } finally { held.releaseEcho(); socket.close(); await replacement?.close(); }
-    }, { executionBackend: backend, serverEnvironment: { GARCON_TERMINAL_SHELL: '/bin/sh' } });
+    }, { executionBackend: backend, serverEnvironment: { GARCON_TERMINAL_SHELL: '/bin/sh', PS1: shellPrompt } });
   }, 120_000);
 }
