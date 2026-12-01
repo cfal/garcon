@@ -840,10 +840,11 @@ bun rust/parity/cli.ts traces record --strict --from-raw "$HOME/tmp/kept-traces"
   --out "$HOME/tmp/rebuilt"
 ```
 
-The rebuild requires complete passing JUnit reports and, on dial lanes,
-proof of an original worker launch. Newly retained captures keep the launch
-set in `capture.json` and flag rejected runs; a legacy JUnit sidecar ending in
-`.launches` is also accepted as launch proof. A rerun replaces the prior
+Live recording and offline rebuilding require an original controller launch
+on every lane, an original worker launch on dial lanes, and no non-original
+launches. Rebuilding also requires complete passing JUnit reports. Retained
+captures keep the launch set in `capture.json` and flag rejected runs; a legacy
+JUnit sidecar ending in `.launches` is also accepted. A rerun replaces the prior
 sample directory rather than mixing files from two attempts. The rebuild
 uses the live recorder's projection and merge, not native samples.
 

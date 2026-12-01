@@ -553,6 +553,8 @@ test('a remote rebuild requires proof, and a rejected rerun replaces stale raw f
     expect(await Bun.file(join(kept, 'trace/previous.jsonl')).exists()).toBeFalse();
     await expect(retainedOriginalSample(kept, 'controller-dials')).rejects.toThrow('Rejected original capture');
     await rm(join(kept, 'capture.json'));
+    await expect(retainedOriginalSample(kept, 'controller-dials')).rejects.toThrow('No original controller launch');
+    await writeFile(join(kept, 'junit.xml.launches'), 'controller:original\n');
     await expect(retainedOriginalSample(kept, 'controller-dials')).rejects.toThrow('No original worker launch');
     await writeFile(join(kept, 'junit.xml.launches'), 'controller:original\nworker:original\n');
     expect(await retainedOriginalSample(kept, 'controller-dials')).toBe(join(kept, 'trace'));
@@ -562,6 +564,29 @@ test('a remote rebuild requires proof, and a rejected rerun replaces stale raw f
     await rm(root, { recursive: true, force: true });
   }
 });
+
+for (const [name, lane, launches, error] of [
+  ['empty Local proof', 'local', [], 'No original controller launch'],
+  ['Rust Local controller', 'local', ['controller:rust'], 'Non-original launch "controller:rust"'],
+  ['mixed dial capture', 'controller-dials', ['controller:rust', 'worker:original'], 'Non-original launch "controller:rust"'],
+  ['other implementation beside original roles', 'worker-dials', ['controller:original', 'worker:original', 'cli:shadow'],
+    'Non-original launch "cli:shadow"'],
+] as const) {
+  test(`the offline recorder rejects ${name} in both proof formats`, async () => {
+    const root = await mkdtemp(join(tmpdir(), 'garcon-original-launch-proof-'));
+    try {
+      await writeFile(join(root, 'junit.xml'), '<testsuites><testsuite><testcase name="one" /></testsuite></testsuites>');
+      const manifest = join(root, 'capture.json');
+      await writeFile(manifest, JSON.stringify({ launches }));
+      await expect(retainedOriginalSample(root, lane)).rejects.toThrow(error);
+      await rm(manifest);
+      await writeFile(join(root, 'junit.xml.launches'), launches.join('\n') + '\n');
+      await expect(retainedOriginalSample(root, lane)).rejects.toThrow(error);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+}
 
 test('the recorder writes a stamped strict golden and the runner lists a golden without the stamp', async () => {
   const root = await mkdtemp(join(tmpdir(), 'garcon-strict-recording-'));

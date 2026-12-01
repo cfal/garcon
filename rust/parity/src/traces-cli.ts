@@ -63,6 +63,14 @@ function recordArgs(args: string[]): { suites: string[]; output: string; runs: n
   return { suites, output: resolve(output), runs, lane, rawRoot };
 }
 
+function originalLaunchRejection(launches: ReadonlySet<string>, lane: Lane, context: string): string | undefined {
+  for (const launch of launches) {
+    if (!launch.endsWith(':original')) return `Non-original launch ${JSON.stringify(launch)} in ${context}`;
+  }
+  if (!launches.has('controller:original')) return `No original controller launch in ${context}`;
+  if (lane !== 'local' && !launches.has('worker:original')) return `No original worker launch in ${context}`;
+}
+
 export async function retainedOriginalSample(directory: string, lane: Lane): Promise<string> {
   const optionalText = (path: string) => readFile(path, 'utf8').catch((error: NodeJS.ErrnoException) => {
     if (error.code !== 'ENOENT') throw error;
@@ -87,10 +95,9 @@ export async function retainedOriginalSample(directory: string, lane: Lane): Pro
   if (!/<\/testsuites>\s*$/.test(xml) || !parseJunit(xml, failures).size || failures.length) {
     throw new Error(`Incomplete or failing original capture in ${directory}`);
   }
-  launches ??= (await optionalText(`${junit}.launches`))?.split('\n') ?? [];
-  if (lane !== 'local' && !launches.includes('worker:original')) {
-    throw new Error(`No original worker launch in ${directory}`);
-  }
+  launches ??= (await optionalText(`${junit}.launches`))?.split('\n').filter(Boolean) ?? [];
+  const rejection = originalLaunchRejection(new Set(launches), lane, directory);
+  if (rejection !== undefined) throw new Error(rejection);
   return join(directory, 'trace');
 }
 
@@ -130,11 +137,10 @@ async function record(repoRoot: string, args: string[]): Promise<number> {
           sample = join(directory!, String(index));
           const junit = join(directory!, `${index}.xml`);
           const run = await runSuite(cwd, file, junit, { ...env, GARCON_TEST_TRACE_DIR: sample });
+          const launches = run.launches ?? new Set<string>();
           const rejection = run.error ?? (run.failures?.length ? run.stderr ?? 'Suite failed during trace recording'
-            : lane !== 'local' && !run.launches?.has('worker:original')
-              ? `No original worker launch in ${lane} recording run ${index + 1}` : undefined);
-          const kept = await retainRawCapture(lane, name, ['original'], `record-${index + 1}`, sample, junit,
-            { launches: run.launches ?? new Set(), rejection });
+            : originalLaunchRejection(launches, lane, `${lane} recording run ${index + 1}`));
+          const kept = await retainRawCapture(lane, name, ['original'], `record-${index + 1}`, sample, junit, { launches, rejection });
           if (kept) console.log(`Raw capture kept in ${kept}`);
           if (rejection !== undefined) throw new Error(rejection);
         }
