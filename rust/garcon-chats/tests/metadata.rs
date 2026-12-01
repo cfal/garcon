@@ -9,7 +9,7 @@ use std::{
 
 use async_trait::async_trait;
 use futures::stream;
-use garcon_base::{json_file_store::JsonFileStore, panic_containment::test_fault};
+use garcon_base::{json_file_store::JsonFileStore, log::Logger, panic_containment::test_fault};
 use garcon_chats::{
     chat_activity_outcomes::ChatActivityOutcomes,
     chat_list_projector::{ChatListProjector, ChatListProjectorDeps, ChatListSettings},
@@ -915,15 +915,30 @@ impl MetadataOutcomeReader for PanickingOutcome {
     }
 }
 
+/// Records the error lines of the index's repair reports.
+#[derive(Default)]
+struct RepairReports(RefCell<Vec<String>>);
+
+impl Logger for RepairReports {
+    fn debug(&self, _: &str) {}
+    fn info(&self, _: &str) {}
+    fn warn(&self, _: &str) {}
+    fn error(&self, message: &str) {
+        self.0.borrow_mut().push(message.to_owned());
+    }
+}
+
 async fn panicking_repair_index(
     root: &Path,
 ) -> (
     Rc<MetadataIndex>,
     oneshot::Receiver<()>,
     oneshot::Sender<()>,
+    Rc<RepairReports>,
 ) {
     let (entered, at_read) = oneshot::channel();
     let (release, proceed) = oneshot::channel();
+    let reports = Rc::new(RepairReports::default());
     let index = MetadataIndex::open(
         registry(root).await,
         Rc::new(Transcript::default()),
@@ -931,11 +946,12 @@ async fn panicking_repair_index(
             outcome_reader: Some(Rc::new(PanickingOutcome {
                 gate: RefCell::new(Some((entered, proceed))),
             })),
+            repair_logger: reports.clone(),
             ..Default::default()
         },
     )
     .await;
-    (index, at_read, release)
+    (index, at_read, release, reports)
 }
 
 #[tokio::test]
@@ -943,7 +959,7 @@ async fn a_panicked_repair_releases_coalesced_waiters_and_close() {
     LocalSet::new()
         .run_until(async {
             let root = workspace();
-            let (index, at_read, release) = panicking_repair_index(root.path()).await;
+            let (index, at_read, release, reports) = panicking_repair_index(root.path()).await;
             let _fault = test_fault::arm_once(REPAIR_FAULT);
             let first = tokio::task::spawn_local({
                 let index = index.clone();
@@ -963,7 +979,16 @@ async fn a_panicked_repair_releases_coalesced_waiters_and_close() {
                     .unwrap();
             first.unwrap();
             tokio::time::timeout(wait, index.close()).await.unwrap();
-            assert_eq!(index.get_run_outcome(&id(LOCAL)), None);
+            let reports = reports.0.borrow();
+            assert_eq!(reports.len(), 1);
+            let (message, fields) = reports[0].split_once(" {").unwrap();
+            assert_eq!(message, "metadata: repair stopped");
+            let fields: serde_json::Value =
+                garcon_js::json::from_str(&format!("{{{fields}")).unwrap();
+            assert_eq!(
+                fields["error"],
+                "metadata.repair panicked: test fault at metadata.test.outcome_reader"
+            );
         })
         .await;
 }
@@ -974,7 +999,7 @@ async fn a_dropped_repair_task_releases_close() {
     let tasks = LocalSet::new();
     let (index, _release) = tasks
         .run_until(async {
-            let (index, at_read, release) = panicking_repair_index(root.path()).await;
+            let (index, at_read, release, _) = panicking_repair_index(root.path()).await;
             tokio::task::spawn_local({
                 let index = index.clone();
                 async move { index.repair().await }
@@ -997,7 +1022,7 @@ async fn a_repair_after_a_panicked_repair_restores_outcomes() {
     LocalSet::new()
         .run_until(async {
             let root = workspace();
-            let (index, at_read, release) = panicking_repair_index(root.path()).await;
+            let (index, at_read, release, _) = panicking_repair_index(root.path()).await;
             let _fault = test_fault::arm_once(REPAIR_FAULT);
             let first = tokio::task::spawn_local({
                 let index = index.clone();

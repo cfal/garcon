@@ -142,6 +142,8 @@ pub struct MetadataIndexOptions {
     pub clock: Rc<dyn Clock>,
     pub outcome_reader: Option<Rc<dyn MetadataOutcomeReader>>,
     pub writer: Rc<dyn MetadataWriter>,
+    /// Receives the report of a background repair that panicked.
+    pub repair_logger: Rc<dyn Logger>,
 }
 
 impl Default for MetadataIndexOptions {
@@ -152,6 +154,7 @@ impl Default for MetadataIndexOptions {
             clock: Rc::new(SystemClock),
             outcome_reader: None,
             writer: Rc::new(JsonFileStore::default()),
+            repair_logger: Rc::new(create_logger("chats:metadata-store")),
         }
     }
 }
@@ -360,7 +363,7 @@ impl MetadataIndex {
                 let repair = index.repair_from_transcripts();
                 if let Err(report) = contain_future("metadata.repair", repair).await {
                     report.log(
-                        &create_logger("chats:metadata-store"),
+                        index.options.repair_logger.as_ref(),
                         "metadata: repair stopped",
                     );
                 }
