@@ -457,9 +457,6 @@ async fn bind_controller(
         CatalogConfiguration::open(&lease.workspace_dir().to_string_lossy(), clock.as_ref())
             .await?,
     );
-    let unported_log = std::env::var_os("GARCON_RS_UNPORTED_LOG")
-        .filter(|value| !value.is_empty())
-        .map(PathBuf::from);
     if !garcon_js::is_integer(config.max_ws_clients.0) || config.max_ws_clients.0 < 1.0 {
         return Err("WebSocket maximum must be a positive integer".into());
     }
@@ -503,15 +500,13 @@ async fn bind_controller(
             bind_browser: Box::new({
                 let instance_id = runtime.identity.instance_id.clone();
                 let activities = activities.clone();
-                let (auth, clock, unported_log) =
-                    (auth.clone(), clock.clone(), unported_log.clone());
+                let (auth, clock) = (auth.clone(), clock.clone());
                 move |chat, terminals| {
                     BrowserSockets::new_with_chat_services(
                         socket_options,
                         auth,
                         instance_id,
                         clock,
-                        unported_log,
                         chat,
                         terminals,
                         activities,
@@ -640,10 +635,10 @@ async fn bind_controller(
     let tickets = resources.tickets.insert(Rc::new(initialize_tickets(
         lease.workspace_dir(),
         TicketServiceOptions {
-            chat_exists: Some(Rc::new({
+            chat_exists: Rc::new({
                 let registry = chats.registry();
                 move |chat_id| registry.has_chat(chat_id)
-            })),
+            }),
             commands_enabled: Rc::new(move || {
                 let commands = settings.feature_settings().agent_commands;
                 commands.enabled && commands.tickets
@@ -732,7 +727,7 @@ async fn bind_controller(
             .collect();
     }
     let cli_routes = Rc::new(
-        HttpControllerCliRoutes::new(&routes, unported_log.clone())
+        HttpControllerCliRoutes::new(&routes)
             .with_workspace_writes(chats.http_workspace_writes.clone()),
     );
     let router = HttpRouter::new(
@@ -743,7 +738,6 @@ async fn bind_controller(
             compression_enabled: config.http_compression_enabled,
             server_instance_id: Some(runtime.identity.instance_id.clone()),
             shutting_down: shutting_down.clone(),
-            unported_log,
         },
         Rc::new(HttpAuthentication::new(
             auth,
@@ -1800,7 +1794,6 @@ mod tests {
                             compression_enabled: false,
                             server_instance_id: None,
                             shutting_down: Rc::new(Cell::new(false)),
-                            unported_log: None,
                         },
                         Rc::new(LocalPrincipal),
                     ),

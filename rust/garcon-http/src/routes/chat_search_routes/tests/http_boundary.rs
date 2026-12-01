@@ -618,7 +618,7 @@ async fn completes_beyond_a_short_bun_idle_timeout() {
         let Wire {_root, routes} = Wire::new(Some(index.clone()),Some(index.clone())).await;
         let router = Rc::new(HttpRouter::new(routes,HttpRouteOptions {
             auth_disabled:true,compression_enabled:false,base_path:String::new(),
-            shutting_down:Rc::new(Cell::new(false)),server_instance_id:None,unported_log:None,
+            shutting_down:Rc::new(Cell::new(false)),server_instance_id:None,
         },Rc::new(NoAuth)));
         let listener = Listener::bind("0.0.0.0",0,4096,1).await.unwrap();
         let address = SocketAddr::from(([127,0,0,1],listener.local_addr().unwrap().port()));

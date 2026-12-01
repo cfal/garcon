@@ -121,10 +121,6 @@ pub enum RouteBody {
     File(FileResponseBody),
 }
 
-#[derive(Debug, thiserror::Error)]
-#[error("not ported")]
-pub(crate) struct UnportedRequest;
-
 #[derive(Default, Clone)]
 pub struct RouteMetadata {
     pub no_auth: bool,

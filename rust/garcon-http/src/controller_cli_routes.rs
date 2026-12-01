@@ -1,6 +1,6 @@
 //! Invokes allowlisted application handlers without the listener or HTTP authentication.
 
-use std::{error::Error, future::ready, net::SocketAddr, path::PathBuf};
+use std::{error::Error, future::ready, net::SocketAddr};
 
 use async_trait::async_trait;
 use bytes::Bytes;
@@ -22,24 +22,22 @@ use url::Url;
 
 use crate::{
     compose_routes::RouteMap,
-    http_route::{invoke_raw_route, mark_unported, unhandled_route_error},
-    http_route_types::{HttpRouteContext, Route, RouteBody, RouteResponse, UnportedRequest},
+    http_route::{invoke_raw_route, unhandled_route_error},
+    http_route_types::{HttpRouteContext, Route, RouteBody, RouteResponse},
     listener::RequestBody,
 };
 
 pub struct HttpControllerCliRoutes {
     routes: RouteMap<Route>,
     logger: ScopedLogger,
-    unported_log: Option<PathBuf>,
     workspace_writes: Option<TaskTracker>,
 }
 
 impl HttpControllerCliRoutes {
-    pub fn new(routes: &RouteMap<Route>, unported_log: Option<PathBuf>) -> Self {
+    pub fn new(routes: &RouteMap<Route>) -> Self {
         Self {
             routes: routes.clone(),
             logger: create_logger("lib:http-route"),
-            unported_log,
             workspace_writes: None,
         }
     }
@@ -55,13 +53,20 @@ impl HttpControllerCliRoutes {
         raw_body: Option<&str>,
         context: HttpRouteContext,
         signal: CancellationToken,
-    ) -> Result<RouteResponse, Box<dyn Error>> {
+    ) -> Result<Option<RouteResponse>, Box<dyn Error>> {
         let (method, template) = request
             .operation
             .as_str()
             .split_once(' ')
             .ok_or("Invalid registered CLI operation")?;
         let method = Method::from_bytes(method.as_bytes())?;
+        let Some(route) = self
+            .routes
+            .get(template)
+            .and_then(|methods| methods.get(&method))
+        else {
+            return Ok(None);
+        };
         let mut url = Url::parse("http://controller.invalid")?;
         if let Some(id) = &request.executor_id {
             url.set_path(&template.replace(":executorId", id));
@@ -72,19 +77,6 @@ impl HttpControllerCliRoutes {
             url.query_pairs_mut()
                 .extend_pairs(request.query.iter().map(|[name, value]| (name, value)));
         }
-        let Some(route) = self
-            .routes
-            .get(template)
-            .and_then(|methods| methods.get(&method))
-        else {
-            return Ok(mark_unported(
-                self.unported_log.as_deref(),
-                &self.logger,
-                &method,
-                url.path(),
-            )
-            .await);
-        };
         let body = if request.body.is_null() {
             Bytes::new()
         } else if let Some(raw_body) = raw_body {
@@ -94,30 +86,19 @@ impl HttpControllerCliRoutes {
         };
         // The original builds its Request from a string, whose text resolves in a later microtask.
         let http = Request::builder()
-            .method(method.clone())
+            .method(method)
             .uri(url.as_str())
             .header(ACCEPT, "application/json")
             .header(CONTENT_TYPE, "application/json")
             .body(RequestBody::deferred(body, signal))?;
-        let pathname = url.path().to_owned();
-        match invoke_raw_route(route, http, url, context).await {
-            Err(error) if error.is::<UnportedRequest>() => Ok(mark_unported(
-                self.unported_log.as_deref(),
-                &self.logger,
-                &method,
-                &pathname,
-            )
-            .await),
-            Ok(reply) => {
-                let (parts, body) = reply.into_parts();
-                match body {
-                    RouteBody::Buffered(body) => Ok(http::Response::from_parts(parts, body)),
-                    RouteBody::Cached(..) | RouteBody::File(_) => {
-                        Err("Forwarded CLI routes must return buffered JSON".into())
-                    }
-                }
+        let (parts, body) = invoke_raw_route(route, http, url, context)
+            .await?
+            .into_parts();
+        match body {
+            RouteBody::Buffered(body) => Ok(Some(http::Response::from_parts(parts, body))),
+            RouteBody::Cached(..) | RouteBody::File(_) => {
+                Err("Forwarded CLI routes must return buffered JSON".into())
             }
-            Err(error) => Err(error),
         }
     }
 }
@@ -138,10 +119,13 @@ impl ControllerCliRoutes for HttpControllerCliRoutes {
                 move || context.assert_current()
             })
             .with_workspace_writes(self.workspace_writes.clone());
-        let response = self
+        let response = match self
             .dispatch(request, raw_body, route_context, signal)
             .await
-            .unwrap_or_else(|error| unhandled_route_error(&self.logger, error.as_ref()));
+        {
+            Ok(response) => response?,
+            Err(error) => unhandled_route_error(&self.logger, error.as_ref()),
+        };
         Some(CliRouteResponse {
             status: response.status().as_u16(),
             retry_after: fetch_header_value(response.headers(), &RETRY_AFTER),
@@ -235,16 +219,13 @@ mod tests {
             );
             Err(MalformedJsonError.into())
         });
-        let router = HttpControllerCliRoutes::new(
-            &RouteMap::from([
-                (
-                    "/api/v1/executors/:executorId/connection".into(),
-                    [(Method::GET, connection)].into(),
-                ),
-                ("/api/v1/chats".into(), [(Method::GET, query)].into()),
-            ]),
-            None,
-        );
+        let router = HttpControllerCliRoutes::new(&RouteMap::from([
+            (
+                "/api/v1/executors/:executorId/connection".into(),
+                [(Method::GET, connection)].into(),
+            ),
+            ("/api/v1/chats".into(), [(Method::GET, query)].into()),
+        ]));
         let response = router
             .dispatch(
                 request(
@@ -258,6 +239,7 @@ mod tests {
                 CancellationToken::new(),
             )
             .await
+            .unwrap()
             .unwrap();
         assert!(called.get());
         assert_eq!(response.status(), StatusCode::OK);
@@ -274,6 +256,7 @@ mod tests {
                 CancellationToken::new(),
             )
             .await
+            .unwrap()
             .unwrap();
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
         assert_eq!(
@@ -289,9 +272,7 @@ mod tests {
             )
             .await
             .unwrap();
-        assert_eq!(response.status(), StatusCode::NOT_IMPLEMENTED);
-        assert_eq!(response.headers()["x-garcon-rs-unported"], "1");
-        assert_eq!(response.into_body().unwrap(), r#"{"error":"not ported"}"#);
+        assert!(response.is_none());
     }
 
     #[tokio::test]
@@ -300,13 +281,13 @@ mod tests {
         let tickets = Rc::new(initialize_tickets(
             workspace.path(),
             TicketServiceOptions {
-                chat_exists: None,
+                chat_exists: Rc::new(|_| false),
                 commands_enabled: Rc::new(|| false),
                 on_invalidated: None,
                 clock: Rc::new(SystemClock),
             },
         ));
-        let router = HttpControllerCliRoutes::new(&create_ticket_routes(&tickets), None);
+        let router = HttpControllerCliRoutes::new(&create_ticket_routes(&tickets));
         let response = router
             .dispatch(
                 request(
@@ -320,6 +301,7 @@ mod tests {
                 CancellationToken::new(),
             )
             .await
+            .unwrap()
             .unwrap();
         let object: Value = json::from_slice(&response.into_body().unwrap()).unwrap();
         let store = object["storeId"].as_str().unwrap();
@@ -339,6 +321,7 @@ mod tests {
             let response = router
                 .dispatch(request, Some(&raw), context(), CancellationToken::new())
                 .await
+                .unwrap()
                 .unwrap();
             let status = response.status();
             let object: Value = json::from_slice(&response.into_body().unwrap()).unwrap();
@@ -370,10 +353,10 @@ mod tests {
                 }
             }
         });
-        let router = HttpControllerCliRoutes::new(
-            &RouteMap::from([("/api/v1/chats/rows".into(), [(Method::POST, route)].into())]),
-            None,
-        );
+        let router = HttpControllerCliRoutes::new(&RouteMap::from([(
+            "/api/v1/chats/rows".into(),
+            [(Method::POST, route)].into(),
+        )]));
         let mut dispatch = std::pin::pin!(router.dispatch(
             request(
                 "POST /api/v1/chats/rows",
@@ -391,7 +374,7 @@ mod tests {
             pending,
             "a deferred body settled inside the handler's first read"
         );
-        dispatch.await.unwrap();
+        assert!(dispatch.await.unwrap().is_some());
         assert_eq!(reads.get(), 1);
     }
 }

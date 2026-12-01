@@ -269,7 +269,6 @@ async fn inherits_authenticated_route_wrapping_and_rejects_missing_credentials()
             compression_enabled: false,
             server_instance_id: None,
             shutting_down: Rc::new(Cell::new(false)),
-            unported_log: None,
         },
         Rc::new(MissingCredentials),
     );

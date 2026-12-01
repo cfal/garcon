@@ -329,7 +329,7 @@ fn tickets_runtime(
     Rc::new(initialize_tickets(
         &directory,
         TicketServiceOptions {
-            chat_exists: Some(context.replies.chat_exists.clone()),
+            chat_exists: context.replies.chat_exists.clone(),
             commands_enabled: context.is_enabled.clone(),
             clock: context.replies.clock.clone(),
             on_invalidated: Some(Rc::new(move |_| {

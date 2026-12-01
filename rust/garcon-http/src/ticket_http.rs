@@ -14,7 +14,7 @@ use garcon_contract::{
     tickets::{TICKET_LIMITS, Ticket, TicketComment},
 };
 use garcon_js::{json, trim};
-use garcon_stores::tickets::errors::{MissingChatAuthority, ticket_error};
+use garcon_stores::tickets::errors::ticket_error;
 use http::{
     HeaderValue, StatusCode,
     header::{CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE},
@@ -26,7 +26,7 @@ use serde_json::{Value, json};
 
 use crate::{
     http_route::response,
-    http_route_types::{HttpRouteContext, RouteResult, ServerPrincipal, UnportedRequest},
+    http_route_types::{HttpRouteContext, RouteResult, ServerPrincipal},
     listener::HttpRequest,
 };
 
@@ -58,10 +58,6 @@ pub(super) fn ticket_json(value: &impl Serialize, status: StatusCode) -> RouteRe
 }
 
 pub(super) fn ticket_error_response(error: &(dyn Error + 'static)) -> RouteResult {
-    // An unavailable owner is distinct from a database fault or a missing chat.
-    if error.is::<MissingChatAuthority>() {
-        return Err(Box::new(UnportedRequest));
-    }
     if let Some(domain) = as_domain_error(error) {
         #[derive(Serialize)]
         #[serde(rename_all = "camelCase")]

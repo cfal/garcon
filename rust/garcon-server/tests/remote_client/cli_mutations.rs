@@ -173,7 +173,6 @@ async fn both_cli_transports(mutation: Mutation) {
                     compression_enabled: false,
                     server_instance_id: Some(CONTROLLER.into()),
                     shutting_down: Rc::default(),
-                    unported_log: None,
                 },
                 Rc::new(TestAuth),
             ));
@@ -201,10 +200,7 @@ async fn both_cli_transports(mutation: Mutation) {
     });
     in_both_directions_with_reverse_requests(bind, async |fixture| {
         let stores = Stores::new().await;
-        let dispatch = bind_dispatcher(Rc::new(HttpControllerCliRoutes::new(
-            &stores.routes(),
-            None,
-        )));
+        let dispatch = bind_dispatcher(Rc::new(HttpControllerCliRoutes::new(&stores.routes())));
         for rpc in endpoints.take() {
             dispatch(rpc);
         }

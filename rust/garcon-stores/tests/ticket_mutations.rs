@@ -63,7 +63,7 @@ fn options(
     clock: Rc<ManualClock>,
 ) -> TicketServiceOptions {
     TicketServiceOptions {
-        chat_exists: Some(Rc::new(move |id| chats.borrow().contains(&id))),
+        chat_exists: Rc::new(move |id| chats.borrow().contains(&id)),
         commands_enabled: Rc::new(move || commands_enabled.get()),
         on_invalidated: Some(Rc::new(move |revision| {
             if listener_failure.get() {

@@ -459,7 +459,6 @@ async fn adds_the_public_headers_to_unexpected_failures_and_shutdown_responses()
                     compression_enabled: false,
                     server_instance_id: None,
                     shutting_down: stopping.clone(),
-                    unported_log: None,
                 },
                 Rc::new(NoAuth),
             );

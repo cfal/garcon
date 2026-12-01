@@ -3,7 +3,6 @@
 use std::cell::{Cell, RefCell};
 use std::error::Error;
 use std::future::poll_fn;
-use std::path::PathBuf;
 use std::pin::Pin;
 use std::rc::Rc;
 use std::task::{Context, Waker};
@@ -147,30 +146,11 @@ pub struct BrowserSockets {
 }
 
 impl BrowserSockets {
-    pub fn new(
-        options: BrowserSocketOptions,
-        auth: Rc<AuthService>,
-        instance_id: String,
-        clock: Rc<dyn Clock>,
-        unported_log: Option<PathBuf>,
-    ) -> Result<Rc<Self>, Box<dyn Error>> {
-        Self::with_handler(
-            options,
-            auth,
-            Rc::new(PrimaryHandler::new(instance_id, clock, unported_log)),
-        )
-    }
-
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "binds the primary browser socket services"
-    )]
     pub fn new_with_chat_services(
         options: BrowserSocketOptions,
         auth: Rc<AuthService>,
         instance_id: String,
         clock: Rc<dyn Clock>,
-        unported_log: Option<PathBuf>,
         chat: BrowserChatServices,
         terminals: Rc<TerminalController>,
         activities: Rc<ActivityTracker>,
@@ -179,7 +159,7 @@ impl BrowserSockets {
             options,
             auth,
             Rc::new(
-                PrimaryHandler::new(instance_id, clock.clone(), unported_log)
+                PrimaryHandler::new(instance_id, clock.clone())
                     .with_chat_services(chat)
                     .with_terminal_streams(TerminalStreams::new(terminals, clock))
                     .with_activity_tracker(activities),
@@ -637,7 +617,6 @@ mod tests {
                     compression_enabled: true,
                     server_instance_id: None,
                     shutting_down: closing,
-                    unported_log: None,
                 },
                 Rc::new(HttpAuthentication::new(
                     auth.clone(),
@@ -874,7 +853,7 @@ mod tests {
         LocalSet::new()
             .run_until(async {
                 let (write, mut records) = mpsc::unbounded_channel();
-                let handler = PrimaryHandler::new("fixture".into(), Rc::new(SystemClock), None)
+                let handler = PrimaryHandler::new("fixture".into(), Rc::new(SystemClock))
                     .with_chat_log_sink(RecordedLog(write));
                 let fixture = Fixture::with_primary(
                     true,
@@ -1343,7 +1322,7 @@ mod tests {
             .run_until(async {
                 let (_root, controller, service) = stream_fixture().await;
                 let clock: Rc<dyn Clock> = Rc::new(SystemClock);
-                let primary = PrimaryHandler::new("fixture".into(), clock.clone(), None)
+                let primary = PrimaryHandler::new("fixture".into(), clock.clone())
                     .with_terminal_streams(TerminalStreams::new(controller.clone(), clock));
                 let fixture = Fixture::with_primary(
                     true,
@@ -1701,40 +1680,6 @@ mod tests {
                 fixture.stop().await;
             })
             .await;
-    }
-
-    #[tokio::test]
-    async fn edge_review_marks_and_logs_unported_terminal_messages() {
-        use tokio::io::AsyncWriteExt;
-        LocalSet::new().run_until(async {
-            let root = tempfile::tempdir().unwrap();
-            let log = root.path().join("unported.log");
-            let handler = Rc::new(PrimaryHandler::new("fixture".into(), Rc::new(SystemClock), Some(log.clone())));
-            let fixture = Fixture::with_primary(true, "", 1, Rc::new(JsonFileStore::default()), handler).await;
-            let (mut stream, head) = upgrade_wire(fixture.address, "/ws", HANDSHAKE).await;
-            assert!(head.starts_with("HTTP/1.1 101 "), "{head}");
-            for payload in [
-                r#"{"type":"terminal-attach","terminalId":"t","clientId":"c","afterSequence":0,"intent":"restore"}"#,
-                r#"{"type":"terminal-input","terminalId":"t","data":"input"}"#,
-                r#"{"type":"terminal-resize","terminalId":"t","cols":80,"rows":24}"#,
-                r#"{"type":"terminal-detach","terminalId":"t"}"#,
-            ] {
-                assert!(garcon_contract::terminal::parse_terminal_stream_client_message(&garcon_js::json::parse(payload).unwrap()).is_some());
-                stream.write_all(&client_frame(1, payload.as_bytes())).await.unwrap();
-                let (opcode, value) = tokio::time::timeout(Duration::from_secs(2), server_frame(&mut stream))
-                    .await.expect("the terminal request was silently ignored");
-                assert_eq!(opcode, 0x81);
-                let value: Value = garcon_js::json::from_slice(&value).unwrap();
-                assert_eq!(value, serde_json::json!({"type":"ws-fault","error":"not ported","garconRsUnported":true}));
-            }
-            fixture.stop().await;
-            let written = tokio::fs::read_to_string(log).await.unwrap();
-            let mut actual: Vec<_> = written.lines().collect();
-            actual.sort_unstable();
-            assert_eq!(actual, [
-                "WS terminal-attach", "WS terminal-detach", "WS terminal-input", "WS terminal-resize",
-            ]);
-        }).await;
     }
 
     #[tokio::test]
