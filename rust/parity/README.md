@@ -70,6 +70,13 @@ normalization stay literal. Comparison accepts both digest and literal goldens
 without changing the projection stamp. JSON below nesting depth 12 is written
 without indentation, preserving the same values without quadratic whitespace.
 
+The gate compares goldens against literal captures. Comparing a long wildcard
+pattern against a compact golden instead can report a false difference because
+the digest does not contain the text the wildcard needs. `mergeRecordings`
+also requires literal inputs: recover digested strings from the raw captures
+or use the uncompressed recordings before merging stored goldens. Reading a
+compact file does not recover the original strings.
+
 For standalone `traces compare` against an original-controller raw capture,
 pass `--controller original`. It reports late failed terminals as diagnostics
 and does not apply Rust's known differences. The default is `rust`.

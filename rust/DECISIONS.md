@@ -803,8 +803,10 @@ by turn ID instead of marking a terminal turn running again.
 
 **Re-publication.** Processing and activity collapse consecutive equal
 values per socket and chat, including a repeated processing value across a
-run end. Moving an equal repeat is indistinguishable from one chat omitting
-it and the other independently publishing it.
+run end. A repeat after the outcome can be dropped, but the first copy before
+the outcome cannot be dropped if that moves the transition past the outcome.
+Moving an equal repeat between chats is indistinguishable from one chat
+omitting it and the other independently publishing it.
 The deletion track omits and reports consecutive processing frames immediately
 after the deletion only while their full payload equals the last pre-deletion
 processing payload for that chat on that socket. The first different payload

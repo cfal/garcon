@@ -541,6 +541,18 @@ test('only collapses identical processing, activity, and reload progress payload
   }
 });
 
+test('an idle repeat after a run outcome cannot replace the idle transition before it', () => {
+  const phase = (value: string | null) => frame('chat-a', 'chat-processing-updated', { phase: value });
+  const running = phase('running');
+  const idle = phase(null);
+  const finished = frame('chat-a', 'agent-run-finished', { turnId: 'turn' });
+  const goldens = capture(running, idle, finished, idle);
+  const compare = (actual: Traces) => compareSuiteTrace(suite, { goldens, known: [], exclusions: [] }, actual, 'rust');
+  expect(compare(capture(running, idle, finished)).problems).toEqual([]);
+  expect(compare(capture(running, finished, idle)).problems[0]?.difference.path)
+    .toBe('$.chatOrder.processing["1"]["chat-a"][1].detail');
+});
+
 test('frees the stored position of a controller notice written outside a turn, within the order constraints', () => {
   const notice = (ordinal: number, kind = 'chat-id-disclosure', content = 'Sent chat ID {{chatId1}} to agent.') => frame('chat-a', 'chat-messages', {
     firstOrdinal: ordinal, lastOrdinal: ordinal, transcriptViewId: 'view', messages: [{ ordinal,
