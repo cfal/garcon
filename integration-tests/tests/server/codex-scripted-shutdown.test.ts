@@ -1,4 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import type { SettingsChangedMessage } from '../../../common/ws-events.js';
 import {
   assistantContents,
   countUserContent,
@@ -54,6 +55,14 @@ describe('scripted Codex shutdown', () => {
         afterIndex: cursor,
       });
 
+      if (process.env.GARCON_TEST_TRACE_DIR) {
+        await fixture.client.waitForEvent(
+          (event): event is SettingsChangedMessage =>
+            event.type === 'settings-changed' && event.settings.version === 2,
+          'Codex startup defaults and recents before restart',
+          { afterIndex: cursor },
+        );
+      }
       await fixture.restartGarcon();
       const restored = await fixture.client.getMessages(chatId);
       const bash = messagesOfType(restored.messages, 'bash-tool-use').find(
