@@ -3184,3 +3184,42 @@ async fn a_drain_dropped_before_its_first_poll_still_ends_its_owner() {
         })
         .await;
 }
+
+#[tokio::test]
+async fn an_explicitly_released_snapshot_resumes_a_pending_drain_once() {
+    LocalSet::new()
+        .run_until(async {
+            let (execution, ports) = fixture("snapshot-error-path");
+            let commands: &dyn ChatExecutionCommands = execution.as_ref();
+            let snapshot = commands.reserve_transcript_snapshot(CHAT).unwrap();
+            let held = snapshot.clone();
+            execution
+                .create_chat_queue_entry(CHAT, "after failed mutation".into(), None)
+                .await
+                .unwrap();
+            execution.trigger_drain(CHAT).await.unwrap();
+            // A holder's ordinary error path still releases explicitly, as the original's finally does.
+            let (released, settled) = within(async {
+                tokio::join!(
+                    commands.release_transcript_snapshot(&snapshot),
+                    settle_launched(&execution, &ports)
+                )
+            })
+            .await;
+            released.unwrap();
+            settled.unwrap();
+            within(execution.wait_for_execution_owners()).await;
+            drop((snapshot, held));
+            execution
+                .create_chat_queue_entry(CHAT, "not drained by a late drop".into(), None)
+                .await
+                .unwrap();
+            tokio::task::yield_now().await;
+            assert_eq!(
+                runs(&ports),
+                [json!("after failed mutation")],
+                "dropping a released token does not resume the drain again"
+            );
+        })
+        .await;
+}
