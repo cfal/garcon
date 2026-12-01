@@ -3,6 +3,14 @@
   "lanes": {
     "local": [
       {
+        "suite": "integration-tests/tests/server/pi-scripted-persistence.test.ts",
+        "test": "scripted Pi persistence > indexes Pi transcripts for provider-neutral search after turns settle",
+        "path": "$.chatOrder[\"transcript-search-status\"][\"1\"].global",
+        "expected": "7 items",
+        "actual": "5 items: [{\"type\":\"transcript-search-status\",\"chat\":null,\"detail\":\"opening\"},{\"type\":\"transcript-search-status\",\"chat\":null,\"d...",
+        "classification": "contract: missing degraded and rebuilding startup phases"
+      },
+      {
         "suite": "integration-tests/tests/server/delegated-start-progress.test.ts",
         "test": "delegated startup progress > retains the accepted child and returns its failed turn when compaction exhausts retries",
         "path": "$.broadcasts[\"[\\\"{{chatId2}}\\\",\\\"chat-messages\\\"]\"][\"1\"][4].messages[0].message.content",
