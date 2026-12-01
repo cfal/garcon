@@ -42,6 +42,7 @@ use garcon_link::message_session::SessionError;
 use garcon_link::rpc::{ExecutorRpc, RpcCallOptions, RpcTimeout};
 use garcon_link::rpc_connection::ExecutorRpcConnection;
 use garcon_link::rpc_lane::RpcLane;
+use garcon_link::rpc_protocol::method;
 use http_body_util::BodyExt;
 use hyper::body::{Body, Frame, Incoming, SizeHint};
 use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
@@ -220,7 +221,7 @@ impl Gateway {
                 .primary
                 .call(
                     "",
-                    "controllerCli.describe",
+                    method::CONTROLLER_CLI_DESCRIBE,
                     Opaque::from_value(serde_json::Value::Null),
                     rpc_options(abort, Some(5_000)),
                 )
@@ -277,7 +278,7 @@ impl Gateway {
         let result = match raw_request {
             Some(raw_request) => rpc.call_controller_cli_raw(raw_request, options).await,
             None => {
-                rpc.call("", "controllerCli.request", envelope, options)
+                rpc.call("", method::CONTROLLER_CLI_REQUEST, envelope, options)
                     .await
             }
         }?;
