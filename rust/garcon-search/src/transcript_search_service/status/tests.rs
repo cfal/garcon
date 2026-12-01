@@ -209,3 +209,58 @@ async fn a_failed_count_readback_never_publishes_ready_before_retry() {
         })
         .await;
 }
+
+#[tokio::test]
+async fn a_panicked_status_refresh_lets_the_next_note_publish_counts() {
+    use garcon_base::panic_containment::test_fault;
+
+    LocalSet::new()
+        .run_until(async {
+            let dir = directory();
+            let service = service(dir.path(), Rc::new(Logs::default()));
+            let totals = Rc::new(RefCell::new(Vec::new()));
+            let listener = totals.clone();
+            let _listen = service.on_status_changed(Rc::new(move |status| {
+                listener.borrow_mut().push(status.chats.total);
+            }));
+            service.enable(&CancellationToken::new()).await.unwrap();
+            service.begin_resync(0).unwrap().complete().unwrap();
+            eventually(|| service.status().phase == TranscriptSearchPhase::Ready).await;
+            eventually(|| !service.status.borrow().active).await;
+            {
+                let _fault = test_fault::arm_once("search.status_refresh");
+                service.note_durable();
+                assert!(service.status.borrow().active);
+                eventually(|| !service.status.borrow().active).await;
+            }
+            assert!(service.status.borrow().counts_dirty);
+            service.set_catalog_chat_total(3).unwrap();
+            eventually(|| totals.borrow().last() == Some(&3)).await;
+            assert!(!service.status.borrow().counts_dirty);
+            service.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_panicking_status_listener_does_not_starve_later_listeners() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = directory();
+            let service = service(dir.path(), Rc::new(Logs::default()));
+            let _failing =
+                service.on_status_changed(Rc::new(|_| panic!("Synthetic status listener panic")));
+            let phases = Rc::new(RefCell::new(Vec::new()));
+            let listener = phases.clone();
+            let _listen = service.on_status_changed(Rc::new(move |status| {
+                listener.borrow_mut().push(status.phase);
+            }));
+            service.enable(&CancellationToken::new()).await.unwrap();
+            service.begin_resync(0).unwrap().complete().unwrap();
+            eventually(|| phases.borrow().last() == Some(&TranscriptSearchPhase::Ready)).await;
+            assert_eq!(phases.borrow()[0], TranscriptSearchPhase::Opening);
+            assert!(!service.status.borrow().active);
+            service.close().await;
+        })
+        .await;
+}

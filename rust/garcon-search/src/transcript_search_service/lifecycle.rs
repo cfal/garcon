@@ -1,6 +1,9 @@
 use std::{future::Future, io::ErrorKind, pin::Pin, rc::Rc, time::Duration};
 
+use garcon_base::panic_containment::{PanicReport, contain_future, contain_sync};
 use garcon_contract::chat_search::TranscriptSearchPhase;
+use garcon_js::json::Opaque;
+use indexmap::IndexMap;
 use serde_json::json;
 use tokio::time::{Instant, sleep};
 use tokio_util::sync::CancellationToken;
@@ -222,10 +225,16 @@ impl TranscriptSearchService {
                     if !service.running() {
                         return;
                     }
-                    let recreated = match service.admit(role, &life).await {
-                        Ok(recreated) => recreated,
-                        Err(_) if life.is_cancelled() => return,
-                        Err(_) => {
+                    let admitted =
+                        contain_future("search.worker_restart", service.admit(role, &life));
+                    let recreated = match admitted.await {
+                        Ok(Ok(recreated)) => recreated,
+                        Ok(Err(_)) if life.is_cancelled() => return,
+                        failed => {
+                            if let Err(report) = failed {
+                                service
+                                    .log_panic("Transcript search worker restart failed.", &report);
+                            }
                             service.logger.warn(
                                 "Transcript search worker restart failed.",
                                 Some(&Self::log_fields(role.failure_code(), [])),
@@ -253,11 +262,17 @@ impl TranscriptSearchService {
                         }
                         let handler = service.resync_handler.borrow().clone();
                         if let Some(handler) = handler {
-                            let result = tokio::select! { biased;
-                                () = life.cancelled() => return,
-                                result = handler() => result,
+                            let result = match contain_sync("search.resync", &*handler) {
+                                Ok(resync) => tokio::select! { biased;
+                                    () = life.cancelled() => return,
+                                    result = contain_future("search.resync", resync) => result,
+                                },
+                                Err(report) => Err(report),
                             };
-                            if result.is_err() {
+                            if let Err(report) = &result {
+                                service.log_panic("Transcript search resync failed.", report);
+                            }
+                            if !matches!(result, Ok(Ok(()))) {
                                 service.logger.warn(
                                     "Transcript search worker restart failed.",
                                     Some(&Self::log_fields(role.failure_code(), [])),
@@ -277,6 +292,18 @@ impl TranscriptSearchService {
                 }
             }
         });
+    }
+
+    pub(super) fn log_panic(&self, message: &str, report: &PanicReport) {
+        let fields: IndexMap<String, Opaque> = [
+            ("panic", json!(report.summary())),
+            ("location", json!(report.location)),
+            ("backtrace", json!(report.backtrace)),
+        ]
+        .into_iter()
+        .map(|(key, value)| (key.to_owned(), Opaque::from_value(value)))
+        .collect();
+        self.logger.error(message, Some(&fields));
     }
 
     async fn stop_workers(&self) {

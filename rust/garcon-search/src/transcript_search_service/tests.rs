@@ -1545,3 +1545,130 @@ async fn publishes_the_first_status_even_when_it_equals_the_one_it_starts_with()
         })
         .await;
 }
+
+#[tokio::test]
+async fn a_resync_panic_keeps_supervising_the_restarted_indexer() {
+    use garcon_base::panic_containment::test_fault;
+
+    const FAULT: &str = "search.test.resync";
+    LocalSet::new()
+        .run_until(async {
+            let dir = directory();
+            let logs = Rc::new(Logs::default());
+            let service = service(dir.path(), logs.clone());
+            let signal = CancellationToken::new();
+            service.enable(&signal).await.unwrap();
+            let resyncs = Rc::new(Cell::new(0));
+            let count = resyncs.clone();
+            service.set_resync_handler(Rc::new(move || {
+                count.set(count.get() + 1);
+                test_fault::maybe_panic(FAULT);
+                Box::pin(async { Ok(()) })
+            }));
+            {
+                let _fault = test_fault::arm_once(FAULT);
+                service.indexer.retire();
+                eventually(|| resyncs.get() == 1).await;
+            }
+            let failures = || {
+                logs.0
+                    .borrow()
+                    .iter()
+                    .filter(|code| *code == "SEARCH_INDEXER_RESTART_FAILED")
+                    .count()
+            };
+            assert_eq!(failures(), 1);
+            service.indexer.retire();
+            eventually(|| resyncs.get() == 2 && service.indexer.worker().is_some()).await;
+            assert_eq!(failures(), 1);
+            service
+                .sync_chat(sync_request(
+                    CHAT,
+                    1,
+                    vec![TranscriptSearchSyncFrame {
+                        rows: vec![row(1, "Synthetic #731.")],
+                        advance_to: 1,
+                    }],
+                ))
+                .await
+                .unwrap();
+            let found = service
+                .search(search_request(CHAT, 1, &signal))
+                .await
+                .unwrap();
+            assert_eq!(found.page.total, 1);
+            service.close().await;
+        })
+        .await;
+}
+
+/// Yields its first frame, then panics on the next poll.
+struct PanicsAfterFirstFrame(Option<TranscriptSearchSyncFrame>);
+
+#[async_trait(?Send)]
+impl SearchFrameSource for PanicsAfterFirstFrame {
+    async fn next(&mut self) -> Result<Option<TranscriptSearchSyncFrame>, Box<dyn Error>> {
+        match self.0.take() {
+            Some(frame) => Ok(Some(frame)),
+            None => panic!("Synthetic frame source panic"),
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_panicked_ingest_job_fails_alone_and_the_queue_drains() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = directory();
+            let service = service(dir.path(), Rc::new(Logs::default()));
+            let signal = CancellationToken::new();
+            service.enable(&signal).await.unwrap();
+            let mut panicking = sync_request(CHAT, 2, Vec::new());
+            panicking.source = Rc::new(|_| {
+                Box::new(PanicsAfterFirstFrame(Some(TranscriptSearchSyncFrame {
+                    rows: vec![row(1, "Synthetic #731.")],
+                    advance_to: 1,
+                })))
+            });
+            let following = sync_request(
+                OTHER,
+                1,
+                vec![TranscriptSearchSyncFrame {
+                    rows: vec![row(1, "Synthetic #731.")],
+                    advance_to: 1,
+                }],
+            );
+            let (first, second) =
+                tokio::join!(service.sync_chat(panicking), service.sync_chat(following));
+            assert!(matches!(first, Err(SearchServiceError::Unavailable)));
+            second.unwrap();
+            assert_eq!(service.ingest.borrow().queued(), 0);
+            assert!(service.ingest.borrow().progress.is_none());
+            let states = service.chat_states().await.unwrap();
+            let state = states.iter().find(|state| state.chat_id == CHAT).unwrap();
+            assert_eq!(state.indexed_through, 1);
+            assert_ne!(state.status, SearchChatStatus::Indexed);
+
+            let resumed_after = Rc::new(Cell::new(None));
+            let mut retry = sync_request(CHAT, 2, Vec::new());
+            retry.source = Rc::new({
+                let resumed_after = resumed_after.clone();
+                move |after| {
+                    resumed_after.set(Some(after));
+                    Box::new(Frames(VecDeque::from([TranscriptSearchSyncFrame {
+                        rows: vec![row(2, "Synthetic follow-up.")],
+                        advance_to: 2,
+                    }])))
+                }
+            });
+            service.sync_chat(retry).await.unwrap();
+            assert_eq!(resumed_after.get(), Some(1));
+            let found = service
+                .search(search_request(CHAT, 2, &signal))
+                .await
+                .unwrap();
+            assert_eq!(found.page.total, 1);
+            service.close().await;
+        })
+        .await;
+}

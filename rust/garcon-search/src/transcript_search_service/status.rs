@@ -4,7 +4,10 @@ use std::{
 };
 
 use garcon_base::{
-    event_loop::spawn_started, listener_set::ListenerSet, subscription::Subscription,
+    event_loop::spawn_started,
+    listener_set::ListenerSet,
+    panic_containment::{contain_future, contain_sync, test_fault},
+    subscription::Subscription,
 };
 use garcon_contract::chat_search::{
     TranscriptSearchChatCounts, TranscriptSearchPhase, TranscriptSearchResync,
@@ -240,7 +243,12 @@ impl TranscriptSearchService {
             let life = self.lifecycle_token();
             // The initial counts request precedes the controller's ChatStates request.
             spawn_started(async move {
-                service.refresh_status(&life).await;
+                let refresh =
+                    contain_future("search.status_refresh", service.refresh_status(&life));
+                if let Err(report) = refresh.await {
+                    service.status.borrow_mut().active = false;
+                    service.log_panic("Transcript search status refresh failed.", &report);
+                }
             });
         } else {
             self.publish_status();
@@ -273,6 +281,7 @@ impl TranscriptSearchService {
                     // Do not let the later ChatStates reply overtake this snapshot.
                     reply = self.request_indexer(IndexerRequest::StatusSnapshot) => reply,
                 };
+                test_fault::maybe_panic("search.status_refresh");
                 let Ok(IndexerEvent::Status { counts }) = event else {
                     self.status.borrow_mut().active = false;
                     self.schedule_retry();
@@ -476,7 +485,9 @@ impl TranscriptSearchService {
         }
         let listeners = self.status.borrow().listeners.clone();
         for listener in listeners.iter_live() {
-            listener(&snapshot);
+            if let Err(report) = contain_sync("search.status_listener", || listener(&snapshot)) {
+                self.log_panic("Transcript search status listener failed.", &report);
+            }
         }
     }
 }

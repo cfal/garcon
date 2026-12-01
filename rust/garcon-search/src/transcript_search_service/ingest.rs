@@ -5,7 +5,7 @@ use std::{
 };
 
 use async_trait::async_trait;
-use garcon_base::event_loop::microtask_hop;
+use garcon_base::{event_loop::microtask_hop, panic_containment::contain_future};
 use garcon_contract::chat_search::TranscriptSearchActiveChat;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
@@ -173,9 +173,13 @@ impl TranscriptSearchService {
 
     async fn drain_ingest(self: &Rc<Self>, mut job: Job, mut life: CancellationToken) {
         loop {
+            let run = contain_future("search.ingest_job", self.run_job(&job.work, &life));
             let outcome = tokio::select! { biased;
                 () = life.cancelled() => Err(SearchServiceError::Unavailable),
-                result = self.run_job(&job.work, &life) => result,
+                result = run => result.unwrap_or_else(|report| {
+                    self.log_panic("Transcript search job failed.", &report);
+                    Err(SearchServiceError::Unavailable)
+                }),
             };
             // An unavailable worker can fail the entire queued backlog without suspending.
             microtask_hop().await;
