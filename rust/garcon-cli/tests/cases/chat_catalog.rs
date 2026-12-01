@@ -8,7 +8,7 @@ use serde_json::json;
 
 #[test]
 fn chat_catalog_filters_paginates_and_formats_like_the_original() {
-    let raw = garcon_js::json::from_str(include_str!("fixtures/chat-catalog.json")).unwrap();
+    let raw = garcon_js::json::from_str(include_str!("../fixtures/chat-catalog.json")).unwrap();
     let response = parse_chat_list_response(&raw).unwrap();
     replay(
         concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cases/chat-catalog"),

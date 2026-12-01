@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 #[test]
 fn catalog_listings_match_the_original() {
     let catalog: Value =
-        garcon_js::json::from_str(include_str!("fixtures/catalog-query.json")).unwrap();
+        garcon_js::json::from_str(include_str!("../fixtures/catalog-query.json")).unwrap();
     replay(
         concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cases/catalog-query"),
         |function, args| {
