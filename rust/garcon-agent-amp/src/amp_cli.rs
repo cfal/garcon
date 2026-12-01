@@ -17,6 +17,7 @@ use futures::{
 };
 use garcon_agents_common::{
     chats::artificial_native_path::create_artificial_native_path,
+    execution::admission::check_signal,
     execution::runtime_events::{
         AgentRuntimeEvent, AgentRuntimeOperation, ProviderRunOutcome, RuntimeSteerRequest,
         RuntimeSteerTarget, publish_contained, runtime_event_type, runtime_rows,
@@ -121,13 +122,6 @@ pub fn parse_amp_thread_id(raw: &str) -> Option<&str> {
         })
 }
 
-pub(crate) fn check_abort(signal: Option<&CancellationToken>) -> ExecutorResult<()> {
-    if signal.is_some_and(CancellationToken::is_cancelled) {
-        return Err(abort_error());
-    }
-    Ok(())
-}
-
 async fn run_amp_command(
     args: &[&str],
     cwd: Option<&str>,
@@ -209,7 +203,7 @@ pub async fn export_thread(
     if id.is_empty() {
         return Err("threadId is required".into());
     }
-    check_abort(signal)?;
+    check_signal(signal)?;
     let mut args = vec!["threads", "export"];
     args.extend_from_slice(AMP_DEFAULT_FLAGS);
     args.push(id);
@@ -246,7 +240,7 @@ pub async fn export_thread(
         },
         None => wait.await?,
     };
-    check_abort(signal)?;
+    check_signal(signal)?;
     let stdout = fs::read(&path).await?;
     let stdout = String::from_utf8_lossy(&stdout);
     check_exit(

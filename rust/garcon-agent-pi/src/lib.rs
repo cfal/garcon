@@ -31,7 +31,8 @@ use garcon_agents_common::{
     },
     errors::has_node_error_code,
     execution::{
-        control_adapters::create_agent_steering, producer_adapter::create_agent_producer_adapter,
+        admission::check_signal, control_adapters::create_agent_steering,
+        producer_adapter::create_agent_producer_adapter,
         project_path_adapter::create_agent_project_path_updates,
     },
     lifecycle::integration_lifecycle::{IntegrationLifecycle, IntegrationLifecycleOptions},
@@ -78,7 +79,7 @@ use crate::{
     native_activity::create_pi_native_activity_probe,
     pi_auth::get_pi_auth_status,
     pi_cli::run_single_query,
-    pi_models::{PiModelCatalogService, check_abort},
+    pi_models::PiModelCatalogService,
     pi_rpc_runtime::PiRpcRuntime,
     pi_session_paths::find_pi_session_file_by_session_id,
 };
@@ -137,7 +138,7 @@ impl AgentIntegrationClass for PiAgentIntegration {
             host.scope,
             Rc::new(|request| {
                 async move {
-                    check_abort(&request.signal)?;
+                    check_signal(Some(&request.signal))?;
                     Ok(None)
                 }
                 .boxed_local()
@@ -303,7 +304,7 @@ struct PiAuth {
 #[async_trait(?Send)]
 impl AgentAuth for PiAuth {
     async fn status(&self, signal: CancellationToken) -> ExecutorResult<AgentAuthStatus> {
-        check_abort(&signal)?;
+        check_signal(Some(&signal))?;
         get_pi_auth_status(&self.models, Some(&signal)).await
     }
 
@@ -398,7 +399,7 @@ impl PiNativeEvidence {
         &self,
         request: AgentHistoryImportRequest,
     ) -> ExecutorResult<AgentNativeEvidenceSnapshot> {
-        check_abort(&request.signal)?;
+        check_signal(Some(&request.signal))?;
         let loaded = async {
             let path = self
                 .resolve_history_path(&self.reference(&request.chat)?)
@@ -425,11 +426,11 @@ impl AgentNativeEvidenceSource for PiNativeEvidence {
         &self,
         request: AgentHistoryImportRequest,
     ) -> ExecutorResult<AgentNativeEvidenceSnapshot> {
-        check_abort(&request.signal)?;
+        check_signal(Some(&request.signal))?;
         let path = self
             .resolve_history_path(&self.reference(&request.chat)?)
             .await?;
-        check_abort(&request.signal)?;
+        check_signal(Some(&request.signal))?;
         let Some(path) = path else {
             return Err(AgentIntegrationError::new(
                 AgentIntegrationErrorCode::TRANSCRIPT_UNAVAILABLE,
@@ -451,7 +452,7 @@ impl AgentNativeSessionAccess for PiNativeEvidence {
         &self,
         request: AgentHistoryImportRequest,
     ) -> ExecutorResult<Option<AgentNativeSessionRef>> {
-        check_abort(&request.signal)?;
+        check_signal(Some(&request.signal))?;
         let reference = self.reference(&request.chat)?;
         let path = self.resolve_history_path(&reference).await?.or_else(|| {
             create_artificial_native_path(Some(ID), reference.agent_session_id.as_deref())
@@ -467,7 +468,7 @@ impl AgentNativeSessionAccess for PiNativeEvidence {
         &self,
         request: AgentHistoryImportRequest,
     ) -> ExecutorResult<Option<AgentTranscriptSourceLocation>> {
-        check_abort(&request.signal)?;
+        check_signal(Some(&request.signal))?;
         let reference = self.reference(&request.chat)?;
         if let Some(value) = self.resolve_history_path(&reference).await? {
             return Ok(Some(AgentTranscriptSourceLocation::FilesystemPath {
@@ -481,7 +482,7 @@ impl AgentNativeSessionAccess for PiNativeEvidence {
     }
 
     async fn release(&self, request: AgentNativeSessionReleaseRequest) -> ExecutorResult<()> {
-        check_abort(&request.request.signal)?;
+        check_signal(Some(&request.request.signal))?;
         let chat = request.request.chat;
         let reference = self.reference(&chat)?;
         self.runtime

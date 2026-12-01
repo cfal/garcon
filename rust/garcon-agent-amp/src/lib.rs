@@ -20,7 +20,8 @@ use garcon_agents_common::{
         create_artificial_native_path, get_artificial_agent_session_id,
     },
     execution::{
-        control_adapters::create_agent_steering, producer_adapter::create_agent_producer_adapter,
+        admission::check_signal, control_adapters::create_agent_steering,
+        producer_adapter::create_agent_producer_adapter,
     },
     lifecycle::{
         integration_lifecycle::{IntegrationLifecycle, IntegrationLifecycleOptions},
@@ -67,7 +68,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     amp_auth::get_amp_auth_status,
-    amp_cli::{AmpCliRuntime, check_abort, run_single_query},
+    amp_cli::{AmpCliRuntime, run_single_query},
     config::{AmpConfig, create_amp_config},
     execution::AmpExecution,
     history_loader::load_amp_chat_messages,
@@ -242,7 +243,7 @@ struct AmpAuth(Rc<AmpConfig>);
 #[async_trait(?Send)]
 impl AgentAuth for AmpAuth {
     async fn status(&self, signal: CancellationToken) -> ExecutorResult<AgentAuthStatus> {
-        check_abort(Some(&signal))?;
+        check_signal(Some(&signal))?;
         Ok(get_amp_auth_status(&self.0).await)
     }
 
@@ -309,7 +310,7 @@ impl AmpNativeEvidence {
         request: AgentHistoryImportRequest,
         required: bool,
     ) -> ExecutorResult<AgentNativeEvidenceSnapshot> {
-        check_abort(Some(&request.signal))?;
+        check_signal(Some(&request.signal))?;
         let id = self.thread_id(&request.chat)?.filter(|id| !id.is_empty());
         let Some(id) = id else {
             return if required {
@@ -350,7 +351,7 @@ impl AgentNativeSessionAccess for AmpNativeEvidence {
         &self,
         request: AgentHistoryImportRequest,
     ) -> ExecutorResult<Option<AgentNativeSessionRef>> {
-        check_abort(Some(&request.signal))?;
+        check_signal(Some(&request.signal))?;
         Ok(self
             .thread_id(&request.chat)?
             .filter(|id| !id.is_empty())
@@ -367,7 +368,7 @@ impl AgentNativeSessionAccess for AmpNativeEvidence {
         &self,
         request: AgentHistoryImportRequest,
     ) -> ExecutorResult<Option<AgentTranscriptSourceLocation>> {
-        check_abort(Some(&request.signal))?;
+        check_signal(Some(&request.signal))?;
         Ok(self
             .thread_id(&request.chat)?
             .filter(|id| !id.is_empty())
@@ -376,7 +377,7 @@ impl AgentNativeSessionAccess for AmpNativeEvidence {
 
     async fn release(&self, request: AgentNativeSessionReleaseRequest) -> ExecutorResult<()> {
         let request = request.request;
-        check_abort(Some(&request.signal))?;
+        check_signal(Some(&request.signal))?;
         self.runtime.release_session(
             &request.chat.chat_id,
             self.thread_id(&request.chat)?.as_deref(),

@@ -9,6 +9,10 @@ with a parameterized title's placeholder removed. `Missing` lists the original
 titles that have no Rust test of that name; a file named with its test count
 stands for the original file without carrying every title by name.
 
+Raw cancellation-token checks use
+[`garcon-agents-common::execution::admission::check_signal`](../../garcon-agents-common/src/execution/admission.rs).
+The provider tests below still exercise their original cancellation boundaries.
+
 | Original file | Tests | Status | Coverage |
 | --- | ---: | --- | --- |
 | server-agents/factory/src/__tests__/legacy-history-import.test.js | 3 | tests | `tests/history_import.rs`: `tlv5_adopt_07_factory_read_failure_unit_01_retries_the_same_source_after_an_unreadable_legacy_file`, `tlv5_adopt_07_factory_unit_01_rejects_invalid_events_and_recognized_content_payloads_before_retry`, `tlv5_adopt_08_factory_native_unit_01_rejects_selected_source_failures_and_incomplete_content_payloads`. |

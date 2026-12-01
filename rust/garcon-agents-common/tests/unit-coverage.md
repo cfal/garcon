@@ -10,6 +10,10 @@ removed. `Missing` lists the original titles that have no Rust test of that name
 a file named with its test count stands for the original file without carrying
 every title by name.
 
+The shared raw-token guard in [`src/execution/admission.rs`](../src/execution/admission.rs)
+is exercised by `removes_an_untransformed_whole_session_fork_cancelled_during_receipt_verification`
+in `src/forking/jsonl_forking/tests.rs` and by provider cancellation tests.
+
 | Original file | Tests | Status | Coverage |
 | --- | ---: | --- | --- |
 | server-agents/common/src/acp/__tests__/client.test.ts | 4 | tests | All five expanded original cases are in `src/acp/client/tests.rs`: explicit empty list, `uses_the_configured_method_when_the_method_list_is_advertised`, `uses_the_configured_method_when_the_method_list_is_omitted`, refusal to substitute another method, and propagation of the selected method's failure. The tests check the actual initialize, authenticate and initialized frames. |

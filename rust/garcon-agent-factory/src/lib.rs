@@ -21,6 +21,7 @@ use async_trait::async_trait;
 use futures::FutureExt;
 use garcon_agents_common::{
     catalog::model_catalog::ModelCatalog,
+    execution::admission::check_signal,
     execution::producer_adapter::create_agent_producer_adapter,
     lifecycle::integration_lifecycle::{IntegrationLifecycle, IntegrationLifecycleOptions},
     logging::scoped_agent_logger::create_scoped_agent_logger,
@@ -68,7 +69,6 @@ use crate::{
     factory_cli::{FactoryCliRuntime, run_single_query},
     factory_models::FactoryModelCatalogService,
     factory_transcript_source::{FactoryTranscriptReader, FactoryTranscriptReference},
-    history_loader::check_signal,
     native_activity::create_factory_native_activity_probe,
 };
 
