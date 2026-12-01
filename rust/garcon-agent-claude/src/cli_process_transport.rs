@@ -29,7 +29,7 @@ use tokio::{
     sync::{mpsc, oneshot},
     time::Instant,
 };
-use tokio_util::task::TaskTracker;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 pub use garcon_agents_common::lifecycle::process_control::TerminationSignal as ClaudeProcessSignal;
 
@@ -80,10 +80,18 @@ pub type ProcessInput = Pin<Box<dyn AsyncWrite>>;
 pub type ProcessOutput = Pin<Box<dyn AsyncRead>>;
 pub type KillProcess = dyn Fn(ClaudeProcessSignal) -> io::Result<()>;
 
+#[derive(Clone, Debug, thiserror::Error)]
+#[error("Claude CLI exit unconfirmed ({context}): {detail}")]
+pub(crate) struct ClaudeExitUnconfirmed {
+    pub context: &'static str,
+    pub detail: String,
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct ClaudeProbeTasks {
     tasks: TaskTracker,
-    exit_error: Rc<RefCell<Option<String>>>,
+    shutdown: CancellationToken,
+    exit_error: Rc<RefCell<Option<ClaudeExitUnconfirmed>>>,
 }
 
 impl ClaudeProbeTasks {
@@ -98,18 +106,25 @@ impl ClaudeProbeTasks {
         self.tasks.spawn_local(task);
     }
 
-    pub fn observe_exit(&self, exit: ClaudeExitStatus) {
+    pub fn cancellation(&self) -> &CancellationToken {
+        &self.shutdown
+    }
+
+    pub fn observe_exit(&self, context: &'static str, exit: ClaudeExitStatus) {
         let error = self.exit_error.clone();
         self.spawn(async move {
             // The probe can time out without having observed the actual child exit.
-            if let Err(message) = exit.await {
-                error.borrow_mut().get_or_insert(message);
+            if let Err(detail) = exit.await {
+                error
+                    .borrow_mut()
+                    .get_or_insert(ClaudeExitUnconfirmed { context, detail });
             }
         });
     }
 
     pub async fn shutdown(&self) -> ExecutorResult<()> {
         self.tasks.close();
+        self.shutdown.cancel();
         self.tasks.wait().await;
         if let Some(error) = self.exit_error.borrow().clone() {
             return Err(error.into());
@@ -428,13 +443,24 @@ impl ClaudeProcessTransport {
     }
 
     pub fn retire(&self) -> Retirement {
+        self.retire_with_shutdown(None)
+    }
+
+    pub(crate) fn retire_probe(&self, shutdown: &CancellationToken) -> Retirement {
+        // Discovery disables session persistence, so shutdown need not wait for an EOF flush.
+        self.retire_with_shutdown(Some(shutdown.clone()))
+    }
+
+    fn retire_with_shutdown(&self, shutdown: Option<CancellationToken>) -> Retirement {
         if let Some(retirement) = self.0.retirement.borrow().as_ref() {
             return retirement.clone();
         }
         self.0.retiring.set(true);
         let _ = self.0.writer.send(WriteCommand::End);
         let process = self.0.clone();
-        let retirement = async move { process.retire().await }.boxed_local().shared();
+        let retirement = async move { process.retire(shutdown).await }
+            .boxed_local()
+            .shared();
         self.0.retirement.replace(Some(retirement.clone()));
         let retirement_task = retirement.clone();
         tokio::task::spawn_local(async move {
@@ -480,8 +506,18 @@ impl Inner {
             .warn("Claude CLI emitted non-JSON stdout", Some(&fields));
     }
 
-    async fn retire(&self) -> Result<(), String> {
-        if wait_for_exit(self.exited.clone(), PROCESS_EXIT_GRACE).await {
+    async fn retire(&self, shutdown: Option<CancellationToken>) -> Result<(), String> {
+        let grace = wait_for_exit(self.exited.clone(), PROCESS_EXIT_GRACE);
+        let exited = if let Some(shutdown) = shutdown {
+            tokio::select! {
+                biased;
+                exited = grace => exited,
+                () = shutdown.cancelled() => false,
+            }
+        } else {
+            grace.await
+        };
+        if exited {
             return Ok(());
         }
         let exit = terminate_gracefully(

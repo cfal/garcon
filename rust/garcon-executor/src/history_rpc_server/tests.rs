@@ -493,6 +493,44 @@ async fn queued_pages_and_late_batches_do_not_advance_a_closed_reader() {
 }
 
 #[tokio::test]
+async fn ready_history_batches_let_other_tasks_run_while_filling_a_page() {
+    timeout(
+        Duration::from_secs(5),
+        LocalSet::new().run_until(async {
+            let observed = Rc::new(Cell::new(0));
+            let fixture = Fixture::new({
+                let observed = observed.clone();
+                move |_| {
+                    let polled = Rc::new(Cell::new(0));
+                    let observed = observed.clone();
+                    Box::pin(stream::iter(0..32).map(move |batch| {
+                        polled.set(batch + 1);
+                        if batch == 0 {
+                            let (polled, observed) = (polled.clone(), observed.clone());
+                            tokio::task::spawn_local(async move { observed.set(polled.get()) });
+                        }
+                        Ok(Vec::new())
+                    }))
+                }
+            });
+            let reader = fixture.open().await.unwrap().unwrap();
+            let page = fixture
+                .call("history.next", json!({"reader": reader, "page": 0}))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(page["done"], true);
+            assert!(
+                (1..32).contains(&observed.get()),
+                "all ready history batches ran before another local task"
+            );
+        }),
+    )
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
 async fn closes_unread_streams_and_yields_a_row_larger_than_the_target_on_its_own() {
     LocalSet::new().run_until(timeout(Duration::from_secs(5), async {
         let returned = Rc::new(Cell::new(0));

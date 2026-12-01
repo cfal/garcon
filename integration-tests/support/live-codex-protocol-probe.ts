@@ -63,6 +63,7 @@ async function readProbeEntries(path: string): Promise<LiveCodexProbeEntry[]> {
 
 export function createLiveCodexProtocolProbe(
   serverEnvironment: Record<string, string>,
+  options: { chatIdSteerAfterCommandStarts?: readonly string[] } = {},
 ): LiveCodexProtocolProbe {
   const realBinary = serverEnvironment.GARCON_CODEX_CLI;
   if (!realBinary) throw new Error('Live Codex protocol probe requires the Codex binary.');
@@ -98,6 +99,9 @@ exec "$GARCON_LIVE_CODEX_BUN_BINARY" "$GARCON_LIVE_CODEX_FORWARDER" "$@"
       serverEnvironment.GARCON_LIVE_CODEX_FORWARDER = FORWARDER_PATH;
       serverEnvironment.GARCON_LIVE_CODEX_REAL_BINARY = realBinary;
       serverEnvironment.GARCON_LIVE_CODEX_APPROVAL_PATH = approvalPath;
+      if (options.chatIdSteerAfterCommandStarts?.length) {
+        serverEnvironment.GARCON_LIVE_CODEX_CHAT_ID_STEER_GATES = JSON.stringify(options.chatIdSteerAfterCommandStarts);
+      }
       serverEnvironment.GARCON_CODEX_CLI = wrapperPath;
     },
     readApprovalRequests,

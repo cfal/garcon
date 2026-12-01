@@ -468,6 +468,15 @@ the executor's main grows beyond a call into its library. The composition
 root moves out of the binary into `garcon-controller`, so the `garcon-server`
 main is a dispatch between the two at the lift.
 
+### Shutdown ownership
+
+After an owner's close returns, its tasks may no longer write, publish, or
+start a process. Shutdown seals admission and settles admitted writes and
+child exits before releasing the workspace lease. The accepted residual is
+a child whose exit the OS cannot confirm: the drain still waits for every
+other child, and the executor logs the provider and the failed exit
+observation at error level. An unconfirmed exit is not a successful reap.
+
 ## ADR-023: Three binaries
 
 Status: accepted (2026-11-27)
@@ -863,6 +872,10 @@ aligned by their literal structure and token shapes. Excluded or ambiguous
 frames do not establish a binding. The golden stores the addresses and
 shapes, not the raw tokens. A stamp lift for a title without bindings changes
 only its stamp.
+
+For Claude fixture task output paths, comparison aliases the SDK's UID
+and dash-encoded temp root on both sides. The fixture nonce, session and
+task identities, and surrounding tool result text remain compared.
 
 The JavaScript-ordered executor will not be built. The architecture report
 *Scoping Report: JavaScript-Ordered Current-Thread Executor in `garcon-base`*

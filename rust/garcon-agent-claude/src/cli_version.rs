@@ -112,19 +112,23 @@ async fn probe_claude_cli_version(
     let stdout = tokio::task::spawn_local(read_probe_output(process.stdout));
     let stderr = tokio::task::spawn_local(read_probe_output(process.stderr));
     let exited = process.exited.shared();
-    tasks.observe_exit(exited.clone());
-    let exit_code =
-        match wait_for_version_exit(exited.clone(), Instant::now() + VERSION_PROBE_TIMEOUT).await {
-            Some(exit_code) => exit_code?,
-            None => terminate_gracefully(
-                VERSION_PROBE_EXIT_GRACE,
-                VERSION_PROBE_EXIT_GRACE,
-                |signal| (process.kill)(signal).map_err(|error| error.to_string()),
-                |deadline| wait_for_version_exit(exited.clone(), deadline),
-            )
-            .await?
-            .ok_or_else(|| "Claude CLI version probe did not exit after SIGKILL".to_owned())??,
-        };
+    tasks.observe_exit("version probe", exited.clone());
+    let status = tokio::select! {
+        biased;
+        status = wait_for_version_exit(exited.clone(), Instant::now() + VERSION_PROBE_TIMEOUT) => status,
+        () = tasks.cancellation().cancelled() => None,
+    };
+    let exit_code = match status {
+        Some(exit_code) => exit_code?,
+        None => terminate_gracefully(
+            VERSION_PROBE_EXIT_GRACE,
+            VERSION_PROBE_EXIT_GRACE,
+            |signal| (process.kill)(signal).map_err(|error| error.to_string()),
+            |deadline| wait_for_version_exit(exited.clone(), deadline),
+        )
+        .await?
+        .ok_or_else(|| "Claude CLI version probe did not exit after SIGKILL".to_owned())??,
+    };
     let (output, error_output) = tokio::try_join!(
         async { stdout.await.map_err(|error| error.to_string())? },
         async { stderr.await.map_err(|error| error.to_string())? },
@@ -252,6 +256,56 @@ mod tests {
                         .await
                         .is_err()
                 );
+            })
+            .await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(start_paused = true)]
+    async fn shutdown_signals_a_hung_version_probe_without_waiting_for_the_timeout() {
+        use crate::cli_process_transport::{
+            ClaudeProcessSignal, ClaudeSubprocess, override_subprocess_spawn,
+        };
+        use tokio::sync::oneshot;
+
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (child, status) = oneshot::channel();
+                let status = RefCell::new(Some(status));
+                let term = Rc::new(std::cell::Cell::new(None));
+                let _spawn = override_subprocess_spawn(Rc::new({
+                    let term = term.clone();
+                    move |_| {
+                        let status = status.take().unwrap();
+                        let term = term.clone();
+                        Ok(ClaudeSubprocess {
+                            stdin: None,
+                            stdout: None,
+                            stderr: None,
+                            exited: Box::pin(async move { Ok(status.await.unwrap()) }),
+                            pid: None,
+                            kill: Rc::new(move |signal| {
+                                assert_eq!(signal, ClaudeProcessSignal::Sigterm);
+                                term.set(Some(Instant::now()));
+                                Ok(())
+                            }),
+                        })
+                    }
+                }));
+                let probe = ClaudeCliVersionProbe::default();
+                let mut waiting = Box::pin(probe.assert_compatible(OsStr::new("fake-claude")));
+                assert!(futures::poll!(&mut waiting).is_pending());
+                drop(waiting);
+                let start = Instant::now();
+                let mut shutdown = std::pin::pin!(probe.shutdown());
+                assert!(futures::poll!(&mut shutdown).is_pending());
+                for _ in 0..8 {
+                    tokio::task::yield_now().await;
+                }
+                assert_eq!(term.get(), Some(start));
+                assert!(futures::poll!(&mut shutdown).is_pending());
+                child.send(0).unwrap();
+                shutdown.await.unwrap();
             })
             .await;
     }

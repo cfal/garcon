@@ -6,7 +6,8 @@ import { backendsForTrace, remoteBackendsForTrace } from '../../../../integratio
 import { junitTestIdentity, parseJunit } from '../../compare-junit.js';
 import originalOnlyTests from '../../suite-original-only.json';
 import { PIN } from '../bun-version.js';
-import { compareTraces, formatTraceDifferences, groupTrace, mergeTraces, readTraces, writeTraces, type ExcludedFrames, type Traces } from '../traces.js';
+import { compareTraces, formatTraceDifferences, groupTrace, mergeTraces, readTraces, recordStrictTraces, writeTraces,
+  type ExcludedFrames, type Traces } from '../traces.js';
 import { contractHeaders } from '../capture.js';
 import { runSuite, suitesCli } from '../suites-cli.js';
 import { originalOnlyTitle, type OriginalOnlyTest } from '../suite-outcomes.js';
@@ -378,6 +379,44 @@ test('normalizes only the measured times in the Claude malformed-response error'
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test('compares Claude task output paths across fixture temp roots and UIDs without re-recording', () => {
+  const suite = CLAUDE_BACKGROUND_SETTLE_SUITE;
+  const test = 'fixture task output paths';
+  const sample = (root: string, uid: number, nonce: string, change?: 'text' | 'raw' | 'outputFile' | 'session' | 'task'): Traces => {
+    const task = change === 'task' ? 'a123456789abcdef0' : 'a0123456789abcdef';
+    const session = change === 'session' ? 'other-session' : '{{uuid}}';
+    const outputFile = `{{fixture1}}/worker-home/tmp/claude-${uid}/${root}-garcon-integration-${nonce}-project/${session}/tasks/${task}.output`;
+    const messages: Json[] = [{
+      ordinal: 1,
+      message: { type: 'tool-result', content: {
+        items: [{ type: 'text', text: `Task output is ${change === 'text' ? 'missing' : 'available'} at: ${outputFile}.` }],
+        toolUseResult: { outputFile: change === 'outputFile' ? outputFile.replace('-project/', '-another-project/') : outputFile },
+      } },
+    }, {
+      ordinal: 2,
+      message: { type: 'tool-result', content: {
+        raw: `Command running in ${change === 'raw' ? 'foreground' : 'background'}. Output is being written to: ${outputFile}. Follow up.`,
+      } },
+    }];
+    return new Map([[suite, groupTrace([
+      { test, order: 1, stream: 'broadcasts', socket: 1, group: traceGroup('chat', 'chat-messages'),
+        value: { type: 'chat-messages', chatId: 'chat', firstOrdinal: 1, lastOrdinal: 2, messages } },
+      { test, order: 2, stream: 'replies', socket: 1, request: 'reload',
+        value: { type: 'chat-reloaded', chatId: 'chat', messages } },
+    ], true)]]);
+  };
+  const { golden, unstable } = recordStrictTraces([sample('-tmp', 1001, 'Abc123'), sample('-tmp', 1001, 'Def456')]);
+  const stored = JSON.stringify(golden.get(suite)?.[test]);
+  expect(unstable).toEqual([]);
+  expect(stored).toContain('/claude-1001/-tmp-garcon-integration-{{token1}}-project');
+  expect(stored).toContain('replyPayloads');
+  expect(compareTraces(golden, sample('-home-build-tmp-vm.4', 2070, 'Vwx789')).problems).toEqual([]);
+  for (const change of ['text', 'raw', 'outputFile', 'session', 'task'] as const) {
+    expect(compareTraces(golden, sample('-home-build-tmp-vm.4', 2070, 'Vwx789', change)).problems).toHaveLength(1);
+  }
+  expect(JSON.stringify(golden.get(suite)?.[test])).toBe(stored);
 });
 
 test('keeps the first bulk-ready snapshot when a socket receives it', () => {

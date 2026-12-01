@@ -441,6 +441,9 @@ impl ClaudeCli {
         } = request;
         let admission = execution.execution_admission.as_deref();
         assert_claude_execution_open(admission)?;
+        if self.shutting_down.get() {
+            return Err("Claude runtime is shutting down".into());
+        }
         resolve_claude_model(&execution.model)?;
         if execution.chat_id.is_empty() {
             return Err("chatId is required when starting a Claude session".into());
@@ -459,6 +462,9 @@ impl ClaudeCli {
         let version = async {
             if let Some(previous) = previous {
                 self.retire_session(&previous).await?;
+            }
+            if self.shutting_down.get() {
+                return Err("Claude runtime is shutting down".into());
             }
             if !self.is_current_session(&session) {
                 return Ok(None);

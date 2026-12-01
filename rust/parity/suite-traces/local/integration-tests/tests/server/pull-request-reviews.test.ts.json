@@ -763,6 +763,78 @@
           }
         ]
       },
+      "[null,\"pull-request-reviews-invalidated\"]": {
+        "1": [
+          {
+            "revision": 1,
+            "type": "pull-request-reviews-invalidated"
+          },
+          {
+            "revision": 3,
+            "type": "pull-request-reviews-invalidated"
+          },
+          {
+            "revision": 5,
+            "type": "pull-request-reviews-invalidated"
+          },
+          {
+            "revision": 6,
+            "type": "pull-request-reviews-invalidated"
+          },
+          {
+            "revision": 7,
+            "type": "pull-request-reviews-invalidated"
+          },
+          {
+            "revision": 8,
+            "type": "pull-request-reviews-invalidated"
+          },
+          {
+            "revision": 9,
+            "type": "pull-request-reviews-invalidated"
+          },
+          {
+            "revision": 10,
+            "type": "pull-request-reviews-invalidated"
+          },
+          {
+            "revision": 12,
+            "type": "pull-request-reviews-invalidated"
+          },
+          {
+            "revision": 13,
+            "type": "pull-request-reviews-invalidated"
+          },
+          {
+            "revision": 15,
+            "type": "pull-request-reviews-invalidated"
+          },
+          {
+            "revision": 16,
+            "type": "pull-request-reviews-invalidated"
+          },
+          {
+            "revision": 19,
+            "type": "pull-request-reviews-invalidated"
+          },
+          {
+            "revision": 19,
+            "type": "pull-request-reviews-invalidated"
+          },
+          {
+            "revision": 20,
+            "type": "pull-request-reviews-invalidated"
+          },
+          {
+            "revision": 21,
+            "type": "pull-request-reviews-invalidated"
+          },
+          {
+            "revision": 23,
+            "type": "pull-request-reviews-invalidated"
+          }
+        ]
+      },
       "[null,\"settings-changed\"]": {
         "1": [
           {
@@ -860,74 +932,6 @@
               "version": 1
             },
             "type": "settings-changed"
-          }
-        ]
-      },
-      "[null,\"pull-request-reviews-invalidated\"]": {
-        "1": [
-          {
-            "revision": 1,
-            "type": "pull-request-reviews-invalidated"
-          },
-          {
-            "revision": 3,
-            "type": "pull-request-reviews-invalidated"
-          },
-          {
-            "revision": 5,
-            "type": "pull-request-reviews-invalidated"
-          },
-          {
-            "revision": 6,
-            "type": "pull-request-reviews-invalidated"
-          },
-          {
-            "revision": 7,
-            "type": "pull-request-reviews-invalidated"
-          },
-          {
-            "revision": 8,
-            "type": "pull-request-reviews-invalidated"
-          },
-          {
-            "revision": 9,
-            "type": "pull-request-reviews-invalidated"
-          },
-          {
-            "revision": 10,
-            "type": "pull-request-reviews-invalidated"
-          },
-          {
-            "revision": 12,
-            "type": "pull-request-reviews-invalidated"
-          },
-          {
-            "revision": 13,
-            "type": "pull-request-reviews-invalidated"
-          },
-          {
-            "revision": 15,
-            "type": "pull-request-reviews-invalidated"
-          },
-          {
-            "revision": 16,
-            "type": "pull-request-reviews-invalidated"
-          },
-          {
-            "revision": 19,
-            "type": "pull-request-reviews-invalidated"
-          },
-          {
-            "revision": 20,
-            "type": "pull-request-reviews-invalidated"
-          },
-          {
-            "revision": 21,
-            "type": "pull-request-reviews-invalidated"
-          },
-          {
-            "revision": 23,
-            "type": "pull-request-reviews-invalidated"
           }
         ]
       }
@@ -4896,10 +4900,6 @@
             "type": "pull-request-reviews-invalidated"
           },
           {
-            "revision": 8,
-            "type": "pull-request-reviews-invalidated"
-          },
-          {
             "revision": 9,
             "type": "pull-request-reviews-invalidated"
           },
@@ -4908,11 +4908,11 @@
             "type": "pull-request-reviews-invalidated"
           },
           {
-            "revision": 12,
+            "revision": 11,
             "type": "pull-request-reviews-invalidated"
           },
           {
-            "revision": 13,
+            "revision": 14,
             "type": "pull-request-reviews-invalidated"
           },
           {
@@ -4920,15 +4920,11 @@
             "type": "pull-request-reviews-invalidated"
           },
           {
-            "revision": 16,
+            "revision": 17,
             "type": "pull-request-reviews-invalidated"
           },
           {
-            "revision": 19,
-            "type": "pull-request-reviews-invalidated"
-          },
-          {
-            "revision": 20,
+            "revision": 18,
             "type": "pull-request-reviews-invalidated"
           },
           {
@@ -4936,7 +4932,15 @@
             "type": "pull-request-reviews-invalidated"
           },
           {
+            "revision": 22,
+            "type": "pull-request-reviews-invalidated"
+          },
+          {
             "revision": 23,
+            "type": "pull-request-reviews-invalidated"
+          },
+          {
+            "revision": 25,
             "type": "pull-request-reviews-invalidated"
           }
         ]
@@ -5901,11 +5905,6 @@
         [
           null,
           "pull-request-reviews-invalidated",
-          8
-        ],
-        [
-          null,
-          "pull-request-reviews-invalidated",
           9
         ],
         [
@@ -5916,12 +5915,12 @@
         [
           null,
           "pull-request-reviews-invalidated",
-          12
+          11
         ],
         [
           null,
           "pull-request-reviews-invalidated",
-          13
+          14
         ],
         [
           null,
@@ -5931,7 +5930,12 @@
         [
           null,
           "pull-request-reviews-invalidated",
-          16
+          17
+        ],
+        [
+          null,
+          "pull-request-reviews-invalidated",
+          18
         ],
         [
           "{{chatId2}}",
@@ -5982,65 +5986,6 @@
         [
           "{{chatId2}}",
           "chat-session-created"
-        ],
-        [
-          null,
-          "pull-request-reviews-invalidated",
-          19
-        ],
-        [
-          null,
-          "pull-request-reviews-invalidated",
-          19
-        ],
-        [
-          "{{chatId2}}",
-          "chat-messages",
-          3,
-          3
-        ],
-        [
-          "{{chatId2}}",
-          "chat-messages",
-          4,
-          4
-        ],
-        [
-          "{{chatId2}}",
-          "chat-messages",
-          5,
-          5
-        ],
-        [
-          "{{chatId2}}",
-          "chat-messages",
-          6,
-          6
-        ],
-        [
-          "{{chatId2}}",
-          "chat-activity-updated",
-          "complete"
-        ],
-        [
-          "{{chatId2}}",
-          "chat-processing-updated",
-          null
-        ],
-        [
-          "{{chatId2}}",
-          "chat-activity-updated",
-          "complete"
-        ],
-        [
-          "{{chatId2}}",
-          "agent-run-finished",
-          "finished"
-        ],
-        [
-          null,
-          "pull-request-reviews-invalidated",
-          20
         ],
         [
           null,
@@ -6048,6 +5993,65 @@
           21
         ],
         [
+          null,
+          "pull-request-reviews-invalidated",
+          21
+        ],
+        [
+          "{{chatId2}}",
+          "chat-messages",
+          3,
+          3
+        ],
+        [
+          "{{chatId2}}",
+          "chat-messages",
+          4,
+          4
+        ],
+        [
+          "{{chatId2}}",
+          "chat-messages",
+          5,
+          5
+        ],
+        [
+          "{{chatId2}}",
+          "chat-messages",
+          6,
+          6
+        ],
+        [
+          "{{chatId2}}",
+          "chat-activity-updated",
+          "complete"
+        ],
+        [
+          "{{chatId2}}",
+          "chat-processing-updated",
+          null
+        ],
+        [
+          "{{chatId2}}",
+          "chat-activity-updated",
+          "complete"
+        ],
+        [
+          "{{chatId2}}",
+          "agent-run-finished",
+          "finished"
+        ],
+        [
+          null,
+          "pull-request-reviews-invalidated",
+          22
+        ],
+        [
+          null,
+          "pull-request-reviews-invalidated",
+          23
+        ],
+        [
           "{{chatId3}}",
           "chat-processing-updated",
           "running"
@@ -6144,7 +6148,7 @@
         [
           null,
           "pull-request-reviews-invalidated",
-          23
+          25
         ]
       ]
     },

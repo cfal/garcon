@@ -5,7 +5,7 @@ use garcon_agent_pi::lazy_runtime::PiRuntime;
 use serde_json::json;
 use tokio::{fs, task::LocalSet};
 
-use crate::harness::{
+use super::harness::{
     ExecutionOptions, Harness, SESSION_ID, assert_contains, assert_matches, assistant, joined,
     matches, run_ended, settle_io, settled, spawn_turn, wait_until,
 };

@@ -1,10 +1,6 @@
 use std::{cell::RefCell, path::Path, rc::Rc};
 
-use garcon_base::{
-    event_loop::{microtask_hop, spawn_started},
-    log::Logger,
-    subscription::Subscription,
-};
+use garcon_base::{event_loop::spawn_started, log::Logger, subscription::Subscription};
 use garcon_chats::{
     chat_list_projector::ChatListProjector,
     handoff_artifact::HandoffArtifactService,
@@ -132,7 +128,6 @@ impl TranscriptArtifactRoutes {
                 let logger = logger.clone();
                 spawn_started(artifacts.writes.track_future(async move {
                     if let Err(error) = shares.revoke_share_by_chat_id(&chat).await {
-                        microtask_hop().await;
                         logger.warn(&format!(
                             "share-store: failed to revoke share on chat removal: {error}"
                         ));

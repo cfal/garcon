@@ -284,7 +284,7 @@ async fn probe_claude_slash_commands(
         }),
         max_stdout_frame_bytes: None,
     });
-    tasks.observe_exit(transport.exited());
+    tasks.observe_exit("slash-command probe", transport.exited());
     let request = json!({ "type": "control_request", "request_id": request_id, "request": { "subtype": "initialize" } });
     let write = transport.write_line(request.to_string(), Default::default());
     tokio::task::spawn_local(async move {
@@ -292,9 +292,15 @@ async fn probe_claude_slash_commands(
             finish(Err(error.to_string()));
         }
     });
-    let commands = match tokio::time::timeout(PROBE_TIMEOUT, response).await {
-        Ok(Ok(Ok(commands))) => commands,
-        Ok(Ok(Err(error))) => {
+    let response = tokio::select! {
+        biased;
+        () = tasks.cancellation().cancelled() => None,
+        result = tokio::time::timeout(PROBE_TIMEOUT, response) => Some(result),
+    };
+    let commands = match response {
+        None => Vec::new(),
+        Some(Ok(Ok(Ok(commands)))) => commands,
+        Some(Ok(Ok(Err(error)))) => {
             log_probe_error(
                 logger.as_ref(),
                 "Claude slash-command probe failed",
@@ -303,7 +309,7 @@ async fn probe_claude_slash_commands(
             );
             Vec::new()
         }
-        Ok(Err(error)) => {
+        Some(Ok(Err(error))) => {
             log_probe_error(
                 logger.as_ref(),
                 "Claude slash-command probe rejected",
@@ -312,7 +318,7 @@ async fn probe_claude_slash_commands(
             );
             Vec::new()
         }
-        Err(_) => {
+        Some(Err(_)) => {
             log_probe_error(
                 logger.as_ref(),
                 "Claude slash-command probe failed",
@@ -322,7 +328,7 @@ async fn probe_claude_slash_commands(
             Vec::new()
         }
     };
-    if let Err(error) = transport.retire().await {
+    if let Err(error) = transport.retire_probe(tasks.cancellation()).await {
         log_probe_error(
             logger.as_ref(),
             "Claude slash-command probe teardown failed",
@@ -362,22 +368,36 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn shutdown_joins_the_discovery_child_and_blocks_new_probes() {
-        use crate::cli_process_transport::{ClaudeSubprocess, override_subprocess_spawn};
+        use crate::cli_process_transport::{
+            ClaudeProcessSignal, ClaudeSubprocess, override_subprocess_spawn,
+        };
+        use std::cell::Cell;
+        use tokio::time::Instant;
 
         LocalSet::new()
             .run_until(async {
                 let (child, status) = oneshot::channel();
                 let status = RefCell::new(Some(status));
-                let _spawn = override_subprocess_spawn(Rc::new(move |_| {
-                    let status = status.take().expect("only one probe can start");
-                    Ok(ClaudeSubprocess {
-                        stdin: None,
-                        stdout: None,
-                        stderr: None,
-                        exited: Box::pin(async move { Ok(status.await.unwrap()) }),
-                        pid: None,
-                        kill: Rc::new(|_| Ok(())),
-                    })
+                let term = Rc::new(Cell::new(None));
+                let _spawn = override_subprocess_spawn(Rc::new({
+                    let term = term.clone();
+                    move |_| {
+                        let status = status.take().expect("only one probe can start");
+                        let term = term.clone();
+                        Ok(ClaudeSubprocess {
+                            stdin: Some(Box::pin(tokio::io::sink())),
+                            stdout: None,
+                            stderr: None,
+                            exited: Box::pin(async move { Ok(status.await.unwrap()) }),
+                            pid: None,
+                            kill: Rc::new(move |signal| {
+                                if signal == ClaudeProcessSignal::Sigterm {
+                                    term.set(Some(Instant::now()));
+                                }
+                                Ok(())
+                            }),
+                        })
+                    }
                 }));
                 let discovery = ClaudeSlashCommandDiscovery::new(
                     Rc::new(|| Ok("fake-claude".into())),
@@ -388,10 +408,21 @@ mod tests {
                 assert!(futures::poll!(&mut pending).is_pending());
                 // The caller can cancel its wait without releasing ownership of the child.
                 drop(pending);
+                let start = Instant::now();
                 let mut shutdown = std::pin::pin!(discovery.shutdown());
                 assert!(futures::poll!(&mut shutdown).is_pending());
                 assert!(discovery.discover("different-project").await.is_err());
-                tokio::time::sleep(Duration::from_secs(60)).await;
+                for _ in 0..8 {
+                    tokio::task::yield_now().await;
+                }
+                assert_eq!(term.get(), Some(start));
+                for grace in [
+                    crate::cli_process_transport::PROCESS_EXIT_TERM,
+                    crate::cli_process_transport::PROCESS_EXIT_KILL,
+                ] {
+                    tokio::time::advance(grace).await;
+                    tokio::task::yield_now().await;
+                }
                 assert!(futures::poll!(&mut shutdown).is_pending());
                 child.send(0).unwrap();
                 shutdown.await.unwrap();

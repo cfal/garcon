@@ -31,12 +31,23 @@ for (const executionBackend of ['remote-controller-dials', 'remote-executor-dial
       });
       const terminalId = terminal.terminalId;
       const attachmentId = crypto.randomUUID();
+      const attachCursor = client.markEvents();
       client.sendTerminal({
         type: 'terminal-attach', terminalId, attachmentId, attachmentEpoch: inventory.attachmentEpoch,
         clientId: 'synthetic-browser', afterSequence: 0, intent: 'restore',
       });
-      await client.waitForEvent((message): message is Extract<TerminalStreamServerMessage, { type: 'terminal-attached' }> =>
-        message.type === 'terminal-attached' && message.attachmentId === attachmentId, 'terminal attached');
+      const attached = await client.waitForEvent(
+        (message): message is Extract<TerminalStreamServerMessage, { type: 'terminal-attached' }> =>
+          message.type === 'terminal-attached' && message.attachmentId === attachmentId,
+        'terminal attached', { afterIndex: attachCursor },
+      );
+      if (!attached.replay.some(chunk => chunk.data.length > 0)) {
+        await client.waitForEvent(
+          (message): message is Extract<TerminalStreamServerMessage, { type: 'terminal-output' }> =>
+            message.type === 'terminal-output' && message.attachmentId === attachmentId && message.data.length > 0,
+          'terminal shell startup output', { afterIndex: attachCursor },
+        );
+      }
       const chatId = fixture.newChatId();
       const held = fixture.fakeProviders.openAi.holdNext({ model: directAgents.openAi.provider.model });
       const accepted = await client.startDirectChat({ chatId, projectPath: project, content: 'Synthetic mixed service turn', agent: directAgents.openAi });

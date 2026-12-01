@@ -7,7 +7,7 @@ use garcon_agent_pi::{lazy_runtime::PiRuntime, runtime_types::PiStartRequest};
 use serde_json::json;
 use tokio::{process::Command, task::LocalSet};
 
-use crate::harness::{ExecutionOptions, Harness, SESSION_ID, runtime_with_binary, settle_io};
+use super::harness::{ExecutionOptions, Harness, SESSION_ID, runtime_with_binary, settle_io};
 
 #[tokio::test]
 async fn a_missing_handshake_model_does_not_match_the_literal_model_unknown() {

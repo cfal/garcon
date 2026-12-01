@@ -21,6 +21,27 @@
     "reason": "Bun originals differ on whether socket 1 receives the delegated child's chat-session-created publication. Its absence cannot be recorded as an excluded strict broadcast group."
   },
   {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/opencode-scripted-model.test.ts",
+    "test": "OpenCode against a scripted model > completes concurrent chats in two project directories without cross-attribution",
+    "path": "$.broadcasts[\"[null,\\\"settings-changed\\\"]\"][\"1\"][1].settings.paths.recentProjectPaths[0]",
+    "reason": "Either concurrent start can win admission; see OpenCode recent-path admission in known-differences.md. Compare both snapshot frames and their list lengths."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/opencode-scripted-model.test.ts",
+    "test": "OpenCode against a scripted model > completes concurrent chats in two project directories without cross-attribution",
+    "path": "$.broadcasts[\"[null,\\\"settings-changed\\\"]\"][\"1\"][2].settings.paths.recentProjectPaths[0]",
+    "reason": "The newest path depends on the winner of concurrent admission, as witnessed by the originals on both dial lanes."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/opencode-scripted-model.test.ts",
+    "test": "OpenCode against a scripted model > completes concurrent chats in two project directories without cross-attribution",
+    "path": "$.broadcasts[\"[null,\\\"settings-changed\\\"]\"][\"1\"][2].settings.paths.recentProjectPaths[1]",
+    "reason": "The older path is the other concurrent admission. All other settings fields and the title's transcript and lifetime stay strict."
+  },
+  {
     "lane": "controller-dials",
     "suite": "integration-tests/tests/server/opencode-scripted-model.test.ts",
     "test": "OpenCode against a scripted model > completes concurrent chats in two project directories without cross-attribution",
@@ -461,19 +482,11 @@
     "reason": "The duplicate interrupt-and-send in session-commands.ts reads control before successor dispatch in runs 1, 2, 3 and 6 (version 1) and after dispatch in runs 4 and 5 (version 2)."
   },
   {
-    "suite": "integration-tests/tests/server/chat-sort.test.ts",
-    "test": "chat sort presets atomically reorder every persisted group and survive restart",
-    "reason": "The session snapshot alternates between complete and null; cause not yet identified."
-  },
-  {
-    "suite": "integration-tests/tests/server/chat-reorder.test.ts",
-    "test": "chat placements persist across sections and emit only changed invalidations",
-    "reason": "The session snapshot alternates between complete and null; cause not yet identified."
-  },
-  {
+    "lane": "local",
     "suite": "integration-tests/tests/server/chat-reorder.test.ts",
     "test": "root and child moves persist single-ID priorities without rewriting delegation",
-    "reason": "The session snapshot alternates between complete and null; cause not yet identified."
+    "path": "$.broadcasts",
+    "reason": "On socket 1 before restart, the second async child-start outcome on {{chatId1}} lands at ordinal 7 before assistant row 8 in originals 1 and 3 and all three repeat originals, but at ordinal 9 after assistant row 7 in original 2. The first outcome is at ordinal 6 in both variants. Release runs 1 and 2 reproduce the before and after variants respectively."
   },
   {
     "lane": "local",
@@ -933,13 +946,6 @@
   {
     "lane": "local",
     "suite": "integration-tests/tests/server/codex-scripted-steer.test.ts",
-    "test": "scripted Codex strict steering > [TLV5-CHAT-ID-DISCOVERY.05-CODEX-SCRIPTED-01] immediately steers sequential chat ID requests in one run without creating user input",
-    "path": "$.broadcasts",
-    "reason": "2 orders in three original samples (runs 1/3 vs 2). Run 1 vs 2, socket 1 index 7: settings-changed vs chat-processing-updated for chat 1 (running) (changed span [7,10) vs [7,10); 36/36 total)."
-  },
-  {
-    "lane": "local",
-    "suite": "integration-tests/tests/server/codex-scripted-steer.test.ts",
     "test": "scripted Codex strict steering > delivers concurrent steers in committed ledger order",
     "path": "$.broadcasts",
     "reason": "2 orders in three original samples (runs 1/3 vs 2). Run 1 vs 2, socket 1 index 17: chat-messages for chat 1 (3,3) vs settings-changed (changed span [17,20) vs [17,20); 28/28 total)."
@@ -950,20 +956,6 @@
     "test": "scripted Codex strict steering > steers the active turn once ahead of a paused future queue",
     "path": "$.broadcasts",
     "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 7: chat-processing-updated for chat 1 (running) vs settings-changed (changed span [7,10) vs [7,10); 48/48 total). Run 1 vs 3, socket 1 index 7: chat-processing-updated for chat 1 (running) vs settings-changed (changed span [7,19) vs [7,19); 48/48 total)."
-  },
-  {
-    "lane": "controller-dials",
-    "suite": "integration-tests/tests/server/codex-scripted-steer.test.ts",
-    "test": "scripted Codex strict steering > [TLV5-CHAT-ID-DISCOVERY.05-CODEX-SCRIPTED-01] immediately steers sequential chat ID requests in one run without creating user input",
-    "path": "$.broadcasts",
-    "reason": "2 orders in three original samples (runs 1 vs 2/3). Run 1 vs 2/3, socket 1 index 7: chat-processing-updated for chat 1 (running) vs settings-changed (changed span [7,36) vs [7,35); 37/36 total)."
-  },
-  {
-    "lane": "worker-dials",
-    "suite": "integration-tests/tests/server/codex-scripted-steer.test.ts",
-    "test": "scripted Codex strict steering > [TLV5-CHAT-ID-DISCOVERY.05-CODEX-SCRIPTED-01] immediately steers sequential chat ID requests in one run without creating user input",
-    "path": "$.broadcasts",
-    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 7: chat-processing-updated for chat 1 (running) vs settings-changed (changed span [7,36) vs [7,35); 37/36 total). Run 1 vs 3, socket 1 index 7: chat-processing-updated for chat 1 (running) vs settings-changed (changed span [7,36) vs [7,35); 37/36 total)."
   },
   {
     "lane": "worker-dials",

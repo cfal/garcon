@@ -6,7 +6,6 @@ use std::rc::Rc;
 
 use async_trait::async_trait;
 use garcon_base::errors::ErrorInput;
-use garcon_base::event_loop::{microtask_hop, spawn_started};
 use garcon_base::executor_path::{to_executor_path, to_native_path};
 use garcon_base::log::{Logger, create_logger};
 use garcon_base::path_boundary::{
@@ -40,7 +39,7 @@ use garcon_js::{Number, path::native};
 use indexmap::{IndexMap, IndexSet};
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
-use tokio::{fs, sync::oneshot, time::Instant};
+use tokio::{fs, sync::oneshot, task::spawn_local, time::Instant};
 use tokio_util::sync::CancellationToken;
 
 use crate::ChildEnvironment;
@@ -171,9 +170,8 @@ impl Admission {
         let state = self.runtime.clone();
         let (sender, receiver) = oneshot::channel();
         // A lost reply cannot release a lock or capacity while subprocesses are active.
-        spawn_started(async move {
+        spawn_local(async move {
             let result = work.await;
-            microtask_hop().await;
             drop(self);
             if let Err(Err(error)) = sender.send(result) {
                 state.unhandled.report(ErrorInput::Error(error.as_ref()));
@@ -555,10 +553,7 @@ impl GitRuntimeState {
         path: &str,
         options: &ExecutorCallOptions,
     ) -> ExecutorResult<String> {
-        let available = self.available(Some(options));
-        // Admission is polled inline; repository validation resumes after Bun's realpath await.
-        microtask_hop().await;
-        available?;
+        self.available(Some(options))?;
         let project = match self.boundary.assert_project_path_allowed(path).await {
             Err(error)
                 if error

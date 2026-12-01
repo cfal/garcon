@@ -22,6 +22,7 @@ const scheduledTask = /^([\da-f]{8})(?= \u2014 \d)/dg;
 const temp = /(?:\/claude-attachments-|[-/_]garcon-[\w-]+?-)([\da-zA-Z]{6})(?=(?:-project)?[\/._\s"']|$)/dg;
 const base64 = /(?<![\w/+=\-])([\da-zA-Z+/]+={0,2})(?![\w/+=\-])/dg;
 const image = /^data:[^;,]+;base64,([\da-zA-Z+/]+={0,2})$/d;
+const minTextBase64Length = 28;
 const contractFields = new Set([
   'type', 'status', 'phase', 'activityStatus', 'outcome', 'intent', 'code', 'errorCode', 'reason', 'kind',
   'revision', 'version', 'firstOrdinal', 'lastOrdinal', 'ordinal', 'transientRevision', 'rows', 'sequence',
@@ -36,6 +37,9 @@ function binaryIdentity(value: string): string | undefined {
 }
 
 const tokenShapeKind = (kind: string) => kind.split('/')[0]!;
+const binaryShape = (value: string) => `${value.length}:${value.match(/=+$/)?.[0].length ?? 0}`;
+const isShortBinary = (kind: string) => kind.startsWith('binary:') && Number(kind.split(':')[1]) < minTextBase64Length;
+const isImageData = (path: Path) => path.at(-1) === 'data' && path.at(-3) === 'images';
 const caseClass = (value: string) => /[a-f]/.test(value) ? /[A-F]/.test(value) ? 'mixed' : 'lower'
   : /[A-F]/.test(value) ? 'upper' : 'neutral';
 
@@ -44,7 +48,7 @@ function matchesKind(expected: string, actual: string): boolean {
     && (expected.endsWith('/neutral') || actual.endsWith('/neutral'));
 }
 
-function tokens(text: string, path: Path): Token[] {
+function tokens(text: string, path: Path, anchoredImageData?: ReadonlySet<string>): Token[] {
   const field = path.at(-1);
   if (typeof field === 'string' && contractFields.has(field)) return [];
   if (path[0] === 'chatOrder' && (path[1] !== 'chat-title-updated' || field !== 'detail')) return [];
@@ -57,14 +61,14 @@ function tokens(text: string, path: Path): Token[] {
     const value = text.slice(start, end);
     const identity = identify ? identify(value) : value;
     if (identity === undefined) return;
-    const shape = category === 'binary' ? `${value.length}:${value.match(/=+$/)?.[0].length ?? 0}`
+    const shape = category === 'binary' ? binaryShape(value)
       : category === 'task' && value.length === 9 ? `${value[0]}9` : value.length;
     const kind = `${category}:${shape}`;
     if (category === 'uuid' || category === 'hex') {
       out.push({ start, end, kind: `${kind}/${caseClass(value)}`, identity: `${kind}:${identity}`, core: `${kind}:${value.toLowerCase()}` });
     } else out.push({ start, end, kind, identity: `${kind}:${identity}` });
   };
-  if (field === 'data' && path.at(-3) === 'images') {
+  if (isImageData(path)) {
     const match = image.exec(text);
     if (match) add(match, 'binary', binaryIdentity);
     return out;
@@ -83,8 +87,14 @@ function tokens(text: string, path: Path): Token[] {
   }
   for (const match of text.matchAll(base64)) {
     const value = match[1]!;
-    if (value.endsWith('=') || (value.length >= 28 && /\d/.test(value) && /[a-z]/.test(value) && /[A-Z]/.test(value)
-      && !/^[\da-f]+$/i.test(value))) add(match, 'binary', binaryIdentity);
+    if (value.length >= minTextBase64Length && (value.endsWith('=') || /\d/.test(value) && /[a-z]/.test(value)
+      && /[A-Z]/.test(value) && !/^[\da-f]+$/i.test(value))) add(match, 'binary', binaryIdentity);
+    else if (value.length < minTextBase64Length && anchoredImageData?.size) {
+      add(match, 'binary', value => {
+        const identity = binaryIdentity(value);
+        return identity !== undefined && anchoredImageData.has(`binary:${binaryShape(value)}:${identity}`) ? identity : undefined;
+      });
+    }
   }
   for (const match of text.matchAll(hex)) add(match, 'hex');
   return out.sort((a, b) => a.start - b.start);
@@ -164,6 +174,7 @@ export function storedTokenAnchors(view: Record<string, Json>, learned: readonly
     if (typeof value === 'string') {
       for (const [slot, token] of templateTokens(value, path, learned).entries()) {
         if (!token.identity.startsWith('alias:')) continue;
+        if (isShortBinary(token.kind) && !isImageData(path)) continue;
         const alias = Number(token.identity.slice('alias:'.length));
         if (!found.has(alias)) found.set(alias, { ...learned[alias - 1]!, path, slot });
       }
@@ -175,11 +186,11 @@ export function storedTokenAnchors(view: Record<string, Json>, learned: readonly
   return learned.map((_, index) => found.get(index + 1)!);
 }
 
-function rewrite(value: Json, aliases: ReadonlyMap<string, number>, path: Path): Json {
+function rewrite(value: Json, aliases: ReadonlyMap<string, number>, path: Path, anchoredImageData: ReadonlySet<string>): Json {
   if (typeof value === 'string') {
     const chunks = [];
     let last = 0;
-    for (const token of tokens(value, path)) {
+    for (const token of tokens(value, path, anchoredImageData)) {
       const alias = aliases.get(token.identity);
       if (alias === undefined) continue;
       chunks.push(value.slice(last, token.start).replace(reservedAlias, '\\$&'), `{{token${alias}}}`);
@@ -187,15 +198,16 @@ function rewrite(value: Json, aliases: ReadonlyMap<string, number>, path: Path):
     }
     return chunks.join('') + value.slice(last).replace(reservedAlias, '\\$&');
   }
-  if (Array.isArray(value)) return value.map((item, index) => rewrite(item, aliases, [...path, index]));
+  if (Array.isArray(value)) return value.map((item, index) => rewrite(item, aliases, [...path, index], anchoredImageData));
   if (isObject(value)) return Object.fromEntries(Object.entries(value).map(([key, item]) =>
-    [key, rewrite(item, aliases, [...path, key])]));
+    [key, rewrite(item, aliases, [...path, key], anchoredImageData)]));
   return value;
 }
 
 function rewriteStreams(trace: Record<string, Json>, aliases: ReadonlyMap<string, number>): Record<string, Json> {
   const result = { ...trace };
-  for (const field of fields) if (trace[field] !== undefined) result[field] = rewrite(trace[field], aliases, [field]);
+  const anchoredImageData = new Set([...aliases.keys()].filter(isShortBinary));
+  for (const field of fields) if (trace[field] !== undefined) result[field] = rewrite(trace[field], aliases, [field], anchoredImageData);
   return result;
 }
 
@@ -203,6 +215,7 @@ export function learnTraceTokens(raw: readonly Record<string, Json>[], views: re
   const mappings = views.map(() => new Map<string, number>());
   const cores = views.map(() => new Map<string, number>());
   const anchors: TokenAnchor[] = [];
+  const neutralRuns = new Set<number>();
   function visit(values: Json[], path: Path): void {
     const first = values[0];
     if (typeof first === 'string' && values.every(value => typeof value === 'string')) {
@@ -214,14 +227,20 @@ export function learnTraceTokens(raw: readonly Record<string, Json>[], views: re
         const peers = slots.map(series => series[slot]!);
         const identities = peers.map(peer => peer.identity);
         if (identities.every(identity => identity === token.identity)) continue;
-        if (identities.some((identity, run) => mappings[run]!.has(identity))) continue;
+        const bound = identities.map((identity, run) => mappings[run]!.get(identity));
+        if (bound.every(alias => alias !== undefined)) continue;
         const kind = peers.find(peer => !peer.kind.endsWith('/neutral'))?.kind ?? token.kind;
         if (!peers.every(peer => matchesKind(kind, peer.kind))) continue;
         const links = peers.map((peer, run) => peer.core === undefined ? undefined : cores[run]!.get(peer.core));
         const sameCoreAs = links[0];
         if (links.some(link => link !== sameCoreAs)) continue;
+        if (bound.some((alias, run) => alias !== undefined
+          && (alias !== sameCoreAs || !peers[run]!.kind.endsWith('/neutral')))) continue;
         const alias = anchors.push({ path, slot, kind, ...(sameCoreAs === undefined ? {} : { sameCoreAs }) });
-        identities.forEach((identity, run) => mappings[run]!.set(identity, alias));
+        identities.forEach((identity, run) => {
+          if (bound[run] !== undefined) neutralRuns.add(run);
+          else mappings[run]!.set(identity, alias);
+        });
         if (sameCoreAs === undefined) peers.forEach((peer, run) => {
           if (peer.core !== undefined) cores[run]!.set(peer.core, alias);
         });
@@ -238,7 +257,7 @@ export function learnTraceTokens(raw: readonly Record<string, Json>[], views: re
   for (const field of fields) if (views.every(view => view[field] !== undefined)) {
     visit(views.map(view => view[field]!), [field]);
   }
-  return { anchors, traces: anchors.length ? raw.map((trace, run) => rewriteStreams(trace, mappings[run]!)) : raw };
+  return { anchors, neutralRuns, traces: anchors.length ? raw.map((trace, run) => rewriteStreams(trace, mappings[run]!)) : raw };
 }
 
 export function readTokenAnchors(value: Json | undefined): TokenAnchor[] {
@@ -255,9 +274,10 @@ export function readTokenAnchors(value: Json | undefined): TokenAnchor[] {
   return anchors;
 }
 
-export function applyTraceTokens(raw: Record<string, Json>, view: Record<string, Json>, anchors: readonly TokenAnchor[]): Record<string, Json> {
+export function applyTraceTokens(raw: Record<string, Json>, view: Record<string, Json>, anchors: readonly TokenAnchor[]) {
   const aliases = new Map<string, number>();
   const cores = new Map<string, number>();
+  const neutralAliases = new Map<number, number>();
   for (const [index, anchor] of anchors.entries()) {
     const path = anchor.path;
     let value: Json | undefined = view;
@@ -267,10 +287,32 @@ export function applyTraceTokens(raw: Record<string, Json>, view: Record<string,
     }
     if (typeof value !== 'string') continue;
     const token = tokens(value, path)[anchor.slot];
-    if (!token || !matchesKind(anchor.kind, token.kind) || aliases.has(token.identity)) continue;
+    if (!token || !matchesKind(anchor.kind, token.kind) || isShortBinary(anchor.kind) && !isImageData(path)) continue;
     if (token.core === undefined ? anchor.sameCoreAs !== undefined : cores.get(token.core) !== anchor.sameCoreAs) continue;
+    const bound = aliases.get(token.identity);
+    if (bound !== undefined) {
+      // A digit-only spelling has no case; the witnessed occurrences are the same value.
+      if (token.kind.endsWith('/neutral') && bound === anchor.sameCoreAs) neutralAliases.set(index + 1, bound);
+      continue;
+    }
     aliases.set(token.identity, index + 1);
     if (token.core !== undefined && anchor.sameCoreAs === undefined) cores.set(token.core, index + 1);
   }
-  return rewriteStreams(raw, aliases);
+  return { trace: rewriteStreams(raw, aliases), neutralAliases };
+}
+
+export function collapseNeutralAliases(expected: Record<string, Json>, aliases: ReadonlyMap<number, number>): Record<string, Json> {
+  if (!aliases.size) return expected;
+  function visit(value: Json): Json {
+    if (typeof value === 'string') return value.replace(/(?<!\\)\{\{token(\d+)\}\}/g, (whole, index: string) => {
+      const alias = aliases.get(Number(index));
+      return alias === undefined ? whole : `{{token${alias}}}`;
+    });
+    if (Array.isArray(value)) return value.map(visit);
+    if (isObject(value)) return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, visit(item)]));
+    return value;
+  }
+  const result = { ...expected };
+  for (const field of fields) if (expected[field] !== undefined) result[field] = visit(expected[field]);
+  return result;
 }

@@ -10,8 +10,9 @@ import nativeCounterparts from '../suite-native-counterparts.json';
 import originalOnlyTests from '../suite-original-only.json';
 import { bunCheck, pinnedBunVersion } from './bun-version.js';
 import { prepareEvidenceAttempt, retainSuiteEvidence, writeSuiteReport } from './suite-evidence.js';
+import { originalTraceEvidence } from './suite-evidence-census.js';
 import { laneBackends, parseLane, type Lane } from './suite-lanes.js';
-import { compareSuite, originalOnlyKey, stackEvidence, suiteFailures, type OriginalOnlyTest, type SuiteRun } from './suite-outcomes.js';
+import { compareSuite, originalLaunchRejection, originalOnlyKey, stackEvidence, suiteFailures, type OriginalOnlyTest, type SuiteRun } from './suite-outcomes.js';
 import { compareSuiteTrace, hasSuiteTrace, loadSuiteTraces, originalOnlyTraceStatus, trackTraceRegressions } from './suite-trace-check.js';
 import { PROJECTION_VERSION } from './chat-order.js';
 import { formatReceiveOrderObservation, retainRawCapture, readTraces, type ExcludedFrames } from './traces.js';
@@ -233,7 +234,7 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
           const location = `${lane} ${suite}`;
           const tests = originalOnly.get(file);
           let traceFailed = false;
-        let outdated = false;
+          let outdated = false;
           let traceRegression = false;
           const restartRefreshFrames = { left: 0, right: 0 };
           const unstableOriginal = new Map<string, string>();
@@ -242,15 +243,20 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
             const traceDir = join(directory, 'trace');
             await rm(traceDir, { recursive: true, force: true });
             const result = await runSuite(cwd, file, xml[side], { ...env, GARCON_TEST_TRACE_DIR: traceDir });
-            const kept = await retainRawCapture(lane, suite, stack, `compare-${side}`, traceDir, xml[side], {
-              launches: result.launches ?? new Set(),
-              rejection: result.error ?? (result.failures?.length ? 'Suite assertions failed' : undefined),
-            });
+            const kept = await retainRawCapture(lane, suite, stack, `compare-${side}`, traceDir, xml[side],
+              result.error ?? (result.failures?.length ? 'Suite assertions failed' : undefined));
             if (kept) details.push(`TRACE CAPTURE KEPT ${location} (${side}): ${kept}`);
             const excluded: ExcludedFrames = { restartMetadataRefresh: 0 };
             const actual = await readTraces(traceDir, 'jsonl', true, excluded);
             restartRefreshFrames[side] = excluded.restartMetadataRefresh;
             const comparison = compareSuiteTrace(suite, traces, actual, stack[0], tests);
+            if (evidence && stack.every(part => part === 'original')) {
+              const passed = !result.error && !result.failures?.length
+                && !originalLaunchRejection(result.launches ?? new Set(), lane, location);
+              const receipt = originalTraceEvidence(lane, suite, side, traces.goldens.get(suite) ?? {},
+                actual.get(suite) ?? {}, comparison.problems, passed);
+              if (receipt) details.push(receipt);
+            }
             for (const { test, nativeCounterpart } of comparison.notCompared) {
               details.push(`TRACE NOT COMPARED ${location} :: ${test} (${side}): ${originalOnlyTraceStatus(nativeCounterpart)}`);
             }
@@ -323,8 +329,7 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
               if (excerpt) details.push(`ASSERTION ${location} :: ${test} (${side}): ${excerpt}`);
             }
           }
-          if (evidence && (rerun || traceFailed || traceRegression || result.status === 'differing'
-            || before.stderr !== undefined || after.stderr !== undefined)) {
+          if (evidence) {
             const raw = await retainSuiteEvidence(evidence, lane, file, {
               left: { xml: xml.left, stderr: before.stderr },
               right: { xml: xml.right, stderr: after.stderr },

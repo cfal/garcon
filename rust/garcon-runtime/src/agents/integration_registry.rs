@@ -141,8 +141,6 @@ impl IntegrationRegistry {
             let integrations = self.list();
             let handle = spawn_started(async move {
                 let result = start_all(integrations).await;
-                // The original clears its shared promise in a finally continuation.
-                microtask_hop().await;
                 let mut state = lifecycle.borrow_mut();
                 state.started = result.is_ok();
                 state.start = None;
@@ -171,7 +169,6 @@ impl IntegrationRegistry {
             let handle = spawn_started(async move {
                 let started = if let Some(start) = start {
                     let _ = start.await;
-                    microtask_hop().await;
                     std::mem::take(&mut lifecycle.borrow_mut().started)
                 } else {
                     started
@@ -181,6 +178,7 @@ impl IntegrationRegistry {
                 } else {
                     Ok(())
                 };
+                // Concurrent callers share even a shutdown that failed without suspending.
                 microtask_hop().await;
                 lifecycle.borrow_mut().stop = None;
                 result
@@ -225,9 +223,7 @@ async fn start_all(integrations: Vec<Rc<AgentIntegration>>) -> ExecutorResult<()
             let migration = integration.lifecycle.migrate_owned_storage().await;
             microtask_hop().await;
             migration?;
-            let start = integration.lifecycle.start().await;
-            microtask_hop().await;
-            start
+            integration.lifecycle.start().await
         }
         .await;
         if let Err(cause) = result {
@@ -248,15 +244,16 @@ async fn start_all(integrations: Vec<Rc<AgentIntegration>>) -> ExecutorResult<()
 }
 
 async fn stop_in_reverse(integrations: &[Rc<AgentIntegration>]) -> Vec<Box<dyn Error>> {
-    let stopped = join_all(
+    join_all(
         integrations
             .iter()
             .rev()
             .map(|integration| integration.lifecycle.stop()),
     )
-    .await;
-    microtask_hop().await;
-    stopped.into_iter().filter_map(Result::err).collect()
+    .await
+    .into_iter()
+    .filter_map(Result::err)
+    .collect()
 }
 
 async fn stop_all(integrations: Vec<Rc<AgentIntegration>>) -> ExecutorResult<()> {

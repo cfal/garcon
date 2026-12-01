@@ -28,7 +28,7 @@ export function isSuiteTracePath(path: string): boolean {
 export const isReceiveOrderPath = (path: string): boolean => /^\$\.receiveOrder(?:[.\[]|$)/.test(path);
 
 export function broadcastExclusions(entries: readonly TraceExclusion[]): TraceExclusion[] {
-  return entries.filter(entry => !('test' in entry) || entry.path !== undefined && isSuiteTracePath(entry.path));
+  return entries.filter(entry => !('test' in entry) || entry.path === undefined || isSuiteTracePath(entry.path));
 }
 
 export async function readTraceExclusions(repoRoot: string, lane: Lane): Promise<TraceExclusion[]> {
@@ -37,7 +37,9 @@ export async function readTraceExclusions(repoRoot: string, lane: Lane): Promise
   return entries.map((entry, index) => {
     if (isObject(entry) && typeof entry.suite === 'string' && entry.suite && typeof entry.reason === 'string' && entry.reason.trim()) {
       const { suite, reason } = entry;
-      const scope = entry.lane === undefined ? 'local' : typeof entry.lane === 'string' ? parseLane(entry.lane) : undefined;
+      // A pathless exclusion without a lane declares the whole test unstable on every lane.
+      const scope = entry.lane === undefined ? (typeof entry.test === 'string' && !Object.hasOwn(entry, 'path') ? 'all' : 'local')
+        : typeof entry.lane === 'string' ? parseLane(entry.lane) : undefined;
       if (scope === undefined) throw new Error(`Invalid trace exclusion lane at index ${index}`);
       if (typeof entry.test === 'string' && entry.test && !Object.hasOwn(entry, 'type') && !Object.hasOwn(entry, 'chat')) {
         if (!Object.hasOwn(entry, 'path')) return { suite, reason, test: entry.test, scope };
@@ -53,5 +55,5 @@ export async function readTraceExclusions(repoRoot: string, lane: Lane): Promise
       }
     }
     throw new Error(`Invalid trace exclusion at index ${index}`);
-  }).filter(entry => entry.scope === lane).map(({ scope: _scope, ...exclusion }) => exclusion);
+  }).filter(entry => entry.scope === lane || entry.scope === 'all').map(({ scope: _scope, ...exclusion }) => exclusion);
 }

@@ -7,7 +7,7 @@ import { compareNamedTrace, compareSuiteTrace, hasSuiteTrace, loadSuiteTraces, o
 import type { TraceRecord } from '../trace-sink.js';
 import { broadcastExclusions, readTraceExclusions, traceGroup } from '../trace-unstable.js';
 import { PROJECTION_VERSION } from '../chat-order.js';
-import { groupTrace, mergeTraces, writeTraces, type Traces } from '../traces.js';
+import { compareTraces, groupTrace, mergeTraces, readTraces, recordStrictTraces, writeTraces, type Traces } from '../traces.js';
 import { isObject } from '../wildcard.js';
 
 test('loads lane goldens and detects omitted or reordered browser broadcasts', async () => {
@@ -40,6 +40,66 @@ test('loads lane goldens and detects omitted or reordered browser broadcasts', a
     expect(compareSuiteTrace(suite, workerDials!, sample([1, 3]), 'rust').problems).toHaveLength(1);
     expect(compareSuiteTrace(suite, traces!, new Map(), 'rust').problems).toHaveLength(1);
     expect(compareSuiteTrace(suite, traces!, sample([2, 1]), 'rust').problems[0]?.difference.path).toContain('ordinal');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('a suite approval is neither required nor applied outside its declared lanes', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'garcon-suite-known-lanes-'));
+  const suite = 'integration-tests/tests/server/known-lanes.test.ts';
+  const local = 'keeps notes (local)';
+  const remote = 'keeps notes (remote)';
+  const trace = (label: string, status: string) => ({ broadcasts: { notes: [label, status] } });
+  const original: Traces = new Map([[suite, { [local]: trace('notes', 'original') }]]);
+  const native: Traces = new Map([[suite, { [local]: trace('notes', 'native') }]]);
+  const path = '$.broadcasts.notes[1]';
+  const approval = { suite, path, result: 'native', reason: 'Fixture difference', lanes: ['controller-dials'] };
+  try {
+    await writeTraces(join(root, 'rust/parity/suite-traces/local'), original);
+    const dialGolden: Traces = new Map([[suite, { ...original.get(suite), [remote]: trace('notes', 'original') }]]);
+    const dialNative: Traces = new Map([[suite, { ...native.get(suite), [remote]: trace('notes', 'native') }]]);
+    await writeTraces(join(root, 'rust/parity/suite-traces/controller-dials'), dialGolden);
+    await writeFile(join(root, 'rust/parity/known-differences.json'), JSON.stringify([
+      { ...approval, case: local }, { ...approval, case: remote },
+    ]));
+    await writeFile(join(root, 'rust/parity/trace-unstable.json'), '[]');
+    await writeFile(join(root, 'rust/parity/suite-trace-regressions.json'), '{"lanes":{}}');
+    const localFixtures = (await loadSuiteTraces(root, 'local'))!;
+    expect(compareSuiteTrace(suite, localFixtures, original, 'rust').problems).toEqual([]);
+    expect(compareSuiteTrace(suite, localFixtures, native, 'rust').problems).toMatchObject([
+      { test: local, difference: { path, actual: '"native"' } },
+    ]);
+    const dialFixtures = (await loadSuiteTraces(root, 'controller-dials'))!;
+    expect(compareSuiteTrace(suite, dialFixtures, dialNative, 'rust').problems).toEqual([]);
+    expect(compareSuiteTrace(suite, dialFixtures, dialNative, 'original').problems).toHaveLength(2);
+    expect(compareSuiteTrace(suite, { ...dialFixtures, goldens: original }, native, 'rust').problems).toMatchObject([
+      { test: remote, difference: { path, actual: '(case no longer recorded)' } },
+    ]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('a pathless exclusion cannot hide a strict golden on any lane it covers', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'garcon-excluded-strict-golden-'));
+  const suite = 'integration-tests/tests/server/test-level-exclusion.test.ts';
+  const stamp = { projection: PROJECTION_VERSION, chatOrder: {}, broadcasts: {} };
+  const expected: Traces = new Map([[suite, { 'excluded title': stamp, other: stamp }]]);
+  const declaration = { suite, test: 'excluded title', reason: 'Synthetic original variation.' };
+  const directory = join(root, 'rust/parity/suite-traces/worker-dials');
+  try {
+    await writeTraces(directory, expected);
+    const registry = join(root, 'rust/parity/trace-unstable.json');
+    await writeFile(registry, JSON.stringify([declaration]));
+    for (const lane of ['local', 'controller-dials', 'worker-dials'] as const) {
+      const exclusions = broadcastExclusions(await readTraceExclusions(root, lane));
+      await expect(readTraces(directory, 'json', exclusions)).rejects.toThrow(`${suite} > excluded title`);
+      expect(() => compareTraces(expected, expected, [], exclusions)).toThrow('Strict goldens have test-level exclusions');
+      expect(recordStrictTraces([expected, expected], exclusions).golden.get(suite)).not.toHaveProperty('excluded title');
+    }
+    await writeFile(registry, JSON.stringify([{ ...declaration, lane: 'local' }]));
+    expect(await readTraces(directory, 'json', await readTraceExclusions(root, 'worker-dials'))).toEqual(expected);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

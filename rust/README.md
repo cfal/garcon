@@ -660,10 +660,12 @@ even when outcomes differ; `--report` then names the Markdown file in that
 directory (default `suite-outcomes.md`). Pass the SHA explicitly because the
 build-machine mirror has no `.git`. Pull the evidence directory back through
 the wrapper and commit only the generated Markdown outcome reports (`*.md`).
-For a failing or differing suite, the report shows the first lines of each
-failure and points to `raw/<report>/<attempt>/<lane>/<suite>/`. That ignored directory
-keeps each stack's JUnit XML and the Bun stderr log of any failed or incomplete
-run.
+For every suite and side, the report points to
+`raw/<report>/<attempt>/<lane>/<suite>/`. That ignored directory keeps the
+runner's JUnit XML and verbatim `.xml.launches` file when produced, even for
+passing suites. It also keeps Bun stderr for failed or incomplete runs and
+summarizes assertion failures in the report. Check the final candidate's
+reports with the [original trace completeness census](parity/README.md).
 
 The first evidence report and its raw diagnostics are not overwritten. To
 investigate a flake, reuse its `--evidence` SHA and `--report` name with
@@ -840,12 +842,15 @@ bun rust/parity/cli.ts traces record --strict --from-raw "$HOME/tmp/kept-traces"
   --out "$HOME/tmp/rebuilt"
 ```
 
-The rebuild requires complete passing JUnit reports and, on dial lanes,
-proof of an original worker launch. Newly retained captures keep the launch
-set in `capture.json` and flag rejected runs; a legacy JUnit sidecar ending in
-`.launches` is also accepted as launch proof. A rerun replaces the prior
-sample directory rather than mixing files from two attempts. The rebuild
-uses the live recorder's projection and merge, not native samples.
+Live recording and offline rebuilding require an original controller launch
+on every lane, an original worker launch on dial lanes, and no non-original
+launches. Rebuilding requires complete passing JUnit reports, the verbatim
+`.launches` file, and capture-time SHA-256 digests for the log, JUnit and
+JSONL in `capture.json`. A rerun replaces the prior sample directory rather
+than mixing files from two attempts. The rebuild uses the live recorder's
+projection and merge, not native samples. See [recording provenance](parity/README.md)
+for the trust boundary, the approved legacy cohorts, and the corrections to
+the stamp-7 and stamp-8 evidence.
 
 Fresh raw captures include where the fixture parsed a new turn's HTTP
 acceptance relative to parsed frames on the same socket. This is diagnostic,
@@ -955,8 +960,10 @@ The edge replay uses these entries only with `--build`. A scenario approval
 may include `"buildLabels": ["native"]`: run the named build with `--label native`
 to apply it. Other labels compare against the golden with no approval or
 staleness check for that entry. Without `buildLabels`, the approval applies
-to all build labels. The trace comparer checks entries for the suites it
-compares.
+to all build labels. A suite approval may include
+`"lanes": ["controller-dials", "worker-dials"]`; other lanes neither apply
+the approval nor require that case to be present. Without `lanes`, it applies
+on all suite lanes.
 
 For a recorded unit, use `known-differences.jsonl` beside its manifest.
 Each line has `fn`, the recorded `args`, the exact encoded Rust `result`,
