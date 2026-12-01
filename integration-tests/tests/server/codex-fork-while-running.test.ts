@@ -5,7 +5,6 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { restartWithSeededChat } from '../../support/persisted-chat.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
-import { captureFixtureSettingsBeforeRestart } from '../../support/startup-preferences-barrier.js';
 
 const HISTORY_PROMPT = 'settled prompt';
 const HISTORY_ANSWER = 'settled answer';
@@ -29,7 +28,6 @@ describe('Codex fork while a turn is running', () => {
     };
 
     await withIntegrationFixture('codex-fork-while-running', async (fixture) => {
-      await captureFixtureSettingsBeforeRestart(fixture.client);
       await restartWithSeededChat(fixture, sourceChatId, {
         agentId: 'codex', model: 'gpt-5.6-sol', agentSessionId: sourceAgentSessionId,
         nativeSession: { ownerId: 'codex', schemaVersion: 1, value: { path: sourceNativePath, agentSessionId: sourceAgentSessionId } },

@@ -2129,6 +2129,10 @@
           null,
           "settings-changed",
           1
+        ],
+        [
+          null,
+          "ws-pong"
         ]
       ],
       "2": [
@@ -2223,6 +2227,17 @@
     "replyPayloads": {
       "1": {
         "{{requestOnSocket1-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ],
+        "{{requestOnSocket1-2}}": [
           {
             "serverTime": "{{timestamp}}",
             "processing": {
