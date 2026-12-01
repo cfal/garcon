@@ -386,7 +386,7 @@ impl OpenCodeRuntime {
     ) -> bool {
         let runtime = self;
         let result: ExecutorResult<()> = async {
-            let client = await_promise(runtime.get_client()).await?;
+            let client = runtime.get_client().await?;
             let scope = OpenCodeRequestScope {
                 directory: session.borrow().directory.clone(),
             };

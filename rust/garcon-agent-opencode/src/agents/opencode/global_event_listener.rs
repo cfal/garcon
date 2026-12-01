@@ -21,7 +21,7 @@ use tokio::{
 };
 
 use super::{
-    request_control::{OpenCodeTimeoutError, await_promise},
+    request_control::OpenCodeTimeoutError,
     sdk_client::OpenCodeClient,
     sse_events::{SseEvent, stream_global_events},
 };
@@ -323,7 +323,7 @@ impl OpenCodeGlobalEventListener {
         directory: Option<String>,
         instance_generation: &mut Option<u64>,
     ) -> ExecutorResult<()> {
-        let client = await_promise((self.options.get_client)()).await?;
+        let client = (self.options.get_client)().await?;
         if !self.is_current(attempt.generation) {
             return Err(error(
                 "Error",

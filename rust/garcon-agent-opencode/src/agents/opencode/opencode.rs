@@ -394,11 +394,13 @@ impl OpenCodeRuntime {
         let runtime = self.clone();
         // Teardown continues even if the caller stops waiting.
         spawn_local(async move {
-            await_promise(runtime.endpoint.wait_for_protected_native_work(
-                runtime.options.shutdown_native_fork_grace_ms,
-                || runtime.pending_session_deletions.borrow().len(),
-            ))
-            .await;
+            runtime
+                .endpoint
+                .wait_for_protected_native_work(
+                    runtime.options.shutdown_native_fork_grace_ms,
+                    || runtime.pending_session_deletions.borrow().len(),
+                )
+                .await;
             runtime.close_instance();
             if let Some(startup) = startup {
                 let _ = startup.await;
