@@ -1414,6 +1414,13 @@
     "reason": "The original reload can store the parallel tool results in either completion order: SCRIPTED_PARALLEL_ALPHA then SCRIPTED_PARALLEL_BETA, or BETA then ALPHA. Both literal results are present; no single strict golden represents both orders."
   },
   {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/antigravity-scripted-model.test.ts",
+    "test": "scripted Antigravity > fails only the rejected model turn and continues the same chat",
+    "path": "$.broadcasts",
+    "reason": "Socket 1 settings-changed revisions by original run: 1 -> [1, 2]; 2 -> [1, 2]; 3 -> [1]. Revision 2 adds the executor's recent project path and Antigravity model settings. The test does not wait for that publication, so no single golden represents these capture windows."
+  },
+  {
     "lane": "worker-dials",
     "suite": "integration-tests/tests/server/shell-continuity.test.ts",
     "test": "Shell output and side effects survive reconnect without replay (remote-executor-dials)",
