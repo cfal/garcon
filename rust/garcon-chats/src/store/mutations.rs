@@ -1,7 +1,7 @@
 use std::rc::Rc;
 
 use garcon_base::domain_error::DomainError;
-use garcon_base::event_loop::{microtask_hop, spawn_started};
+use garcon_base::event_loop::spawn_started;
 use garcon_base::reference_retention::{ReferenceLease, RetainReferences};
 use garcon_contract::{
     agent_integration::AgentSettingsEnvelope,
@@ -499,7 +499,6 @@ impl ChatRegistry {
             inherited.iter().map(String::as_str),
         )?;
         let write = self.options.writer.write(&self.path, snapshot).await;
-        microtask_hop().await;
         match write {
             Ok(()) => {
                 let mut state = self.state.borrow_mut();
@@ -538,9 +537,7 @@ impl ChatRegistry {
     async fn flush_ordered(&self) -> Result<(), RegistryError> {
         self.cancel_save();
         let _lock = self.write_lock.lock().await;
-        let result = self.flush_current().await;
-        microtask_hop().await;
-        result
+        self.flush_current().await
     }
 
     async fn flush_current(&self) -> Result<(), RegistryError> {
@@ -704,7 +701,6 @@ impl ChatRegistry {
         self.cancel_save();
         let _lock = self.write_lock.lock().await;
         let flushed = self.flush_current().await;
-        microtask_hop().await;
         if let Err(error) = flushed {
             let mut state = self.state.borrow_mut();
             if state.chat_revisions.get(&entry.id) == Some(&revision) {
@@ -862,8 +858,6 @@ impl ChatRegistry {
     ) -> Result<Option<PhasedChatUpdate>, RegistryError> {
         let _lock = self.write_lock.lock().await;
         let written = self.write_phased_locked(id, update).await;
-        // KeyedPromiseLock does not release the lock inline for a ready callback.
-        microtask_hop().await;
         let Some((result, events)) = written? else {
             return Ok(None);
         };
