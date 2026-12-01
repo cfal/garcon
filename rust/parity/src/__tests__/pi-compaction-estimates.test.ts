@@ -64,6 +64,17 @@ test('rejects out-of-range or invalid Pi estimates at compare and record time', 
   expect(recordStrictTraces([base, low, high]).problems[0]?.difference.path).toEndWith('.message.postTokens');
 });
 
+test('rejects swapped or tied Pi estimates even when each is within tolerance', () => {
+  const original = sample(failures, { preTokens: 1384, postTokens: 1378 });
+  for (const fields of [{ preTokens: 1378, postTokens: 1384 }, { preTokens: 1381, postTokens: 1381 }]) {
+    const changed = sample(failures, fields);
+    const problem = compareTraces(original, changed).problems[0]?.difference;
+    expect(problem?.path).toEndWith('.message');
+    expect(problem?.expected).toBe('preTokens/postTokens ordered as 1384/1378');
+    expect(recordStrictTraces([original, changed]).problems[0]?.difference).toEqual(problem);
+  }
+});
+
 test('keeps other providers, row types, fields and streams exact', () => {
   for (const [suite, type, stream] of [
     [nonPi, 'compaction', 'broadcasts'],

@@ -881,9 +881,15 @@ In the Pi provider-failures and scripted-model suites, `chat-messages`
 compaction rows require non-negative integer `preTokens` and `postTokens`.
 Both estimates may include cwd text in Pi 1.6.0; 256 characters of path
 can shift the estimate by 64 tokens. Recording requires all captured pairs
-to be within 64 tokens per field and keeps the first sample's literal
-values. Comparison applies the same bound against the stored values.
-Other row types, providers, fields, and streams still compare exactly.
+to be within 64 tokens per field with the same sign of `preTokens - postTokens`
+and keeps the first sample's literal values. Comparison applies both checks
+against the stored values, so exchanging the estimates fails even within
+the tolerance. The exception is keyed to the two suite names, the compaction
+row type, and these fields. New Pi suites need an explicit entry in
+[`pi-compaction-estimates.ts`](parity/src/pi-compaction-estimates.ts); other
+suites compare the estimates exactly. Only broadcast rows are aligned.
+A compaction row in a reload reply would compare exactly; no golden records
+one today.
 
 The JavaScript-ordered executor will not be built. The architecture report
 *Scoping Report: JavaScript-Ordered Current-Thread Executor in `garcon-base`*

@@ -64,6 +64,13 @@ export function alignPiCompactionEstimates(suite: string, samples: (Json | undef
         }
       }
     }
+    const deltaSign = (row: Row) => Math.sign((row.preTokens as number) - (row.postTokens as number));
+    const changed = peers.find(row => deltaSign(row) !== deltaSign(first));
+    if (changed) {
+      return { values: samples, difference: { path, kind: 'value',
+        expected: `preTokens/postTokens ordered as ${first.preTokens}/${first.postTokens}`,
+        actual: `${changed.preTokens}/${changed.postTokens}` } };
+    }
     peers.forEach((row, index) => {
       if (fields.some(field => row[field] !== first[field])) {
         replacements[index]!.set(row, { ...row, preTokens: first.preTokens!, postTokens: first.postTokens! });
