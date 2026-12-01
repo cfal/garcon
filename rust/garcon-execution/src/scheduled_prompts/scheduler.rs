@@ -418,20 +418,26 @@ impl ScheduledPromptScheduler {
         self.tasks.wait().await;
     }
 
+    async fn with_schedule_lock<T, F>(&self, work: impl FnOnce() -> F) -> ExecutorResult<T>
+    where
+        F: Future<Output = ExecutorResult<T>>,
+    {
+        self.deps
+            .store
+            .persistence()
+            .run_exclusive(&self.lock, SCHEDULER_LOCK, work)
+            .await?
+    }
+
     pub async fn snapshot_after_reconciliation(
         self: &Rc<Self>,
     ) -> ExecutorResult<ScheduledPromptsSnapshot> {
-        self.lock
-            .run_exclusive(
-                SCHEDULER_LOCK,
-                || async {
-                    self.reconcile_missed(self.deps.clock.now_ms(), false)
-                        .await?;
-                    Ok(self.snapshot())
-                },
-                None,
-            )
-            .await?
+        self.with_schedule_lock(|| async {
+            self.reconcile_missed(self.deps.clock.now_ms(), false)
+                .await?;
+            Ok(self.snapshot())
+        })
+        .await
     }
 
     pub async fn create(
@@ -454,20 +460,15 @@ impl ScheduledPromptScheduler {
         if let ScheduledPromptTarget::NewChat(target) = &definition.target {
             self.validate_new_chat_target(target).await?;
         }
-        self.lock
-            .run_exclusive(
-                SCHEDULER_LOCK,
-                || async {
-                    self.reconcile_missed(self.deps.clock.now_ms(), false)
-                        .await?;
-                    let now = self.deps.clock.now_ms();
-                    let validated = self.validate_normalized_definition(definition, now)?;
-                    self.create_definition(validated, now, expected_revision)
-                        .await
-                },
-                None,
-            )
-            .await?
+        self.with_schedule_lock(|| async {
+            self.reconcile_missed(self.deps.clock.now_ms(), false)
+                .await?;
+            let now = self.deps.clock.now_ms();
+            let validated = self.validate_normalized_definition(definition, now)?;
+            self.create_definition(validated, now, expected_revision)
+                .await
+        })
+        .await
     }
 
     pub async fn schedule_in(
@@ -485,36 +486,32 @@ impl ScheduledPromptScheduler {
         fixed_now: Option<i64>,
         raw_prompt: Option<String>,
     ) -> ExecutorResult<ScheduledPromptCreationResult> {
-        self.lock
-            .run_exclusive(
-                SCHEDULER_LOCK,
-                || async {
-                    self.reconcile_missed(
-                        fixed_now.unwrap_or_else(|| self.deps.clock.now_ms()),
-                        false,
-                    )
-                    .await?;
-                    let now = fixed_now.unwrap_or_else(|| self.deps.clock.now_ms());
-                    let chat_id = trim(request["chatId"].as_str().unwrap_or_default());
-                    let prompt = request["prompt"].as_str().unwrap_or_default();
-                    let duration =
-                        parse_schedule_duration(request["duration"].as_str().unwrap_or_default())
-                            .map_err(schedule_duration_domain_error)?;
-                    let at = schedule_in_run_at(now, duration.minutes as f64)?;
-                    let mut target =
-                        json!({"type": "existing-chat", "chatId": chat_id, "busyBehavior": "skip"});
-                    if let Some(selection) = request.get("expectedSelection") {
-                        target["expectedSelection"] = selection.clone();
-                    }
-                    let definition = self.validate_definition_with_raw_prompt(&json!({
-                "schedule": {"type": "once", "runAtUtc": at}, "target": target, "prompt": prompt
-            }), now, raw_prompt)?;
-                    self.create_definition(definition, now, self.deps.store.revision())
-                        .await
-                },
-                None,
-            )
-            .await?
+        self.with_schedule_lock(|| async {
+            self.reconcile_missed(fixed_now.unwrap_or_else(|| self.deps.clock.now_ms()), false)
+                .await?;
+            let now = fixed_now.unwrap_or_else(|| self.deps.clock.now_ms());
+            let chat_id = trim(request["chatId"].as_str().unwrap_or_default());
+            let prompt = request["prompt"].as_str().unwrap_or_default();
+            let duration =
+                parse_schedule_duration(request["duration"].as_str().unwrap_or_default())
+                    .map_err(schedule_duration_domain_error)?;
+            let at = schedule_in_run_at(now, duration.minutes as f64)?;
+            let mut target =
+                json!({"type": "existing-chat", "chatId": chat_id, "busyBehavior": "skip"});
+            if let Some(selection) = request.get("expectedSelection") {
+                target["expectedSelection"] = selection.clone();
+            }
+            let definition = self.validate_definition_with_raw_prompt(
+                &json!({
+                    "schedule": {"type": "once", "runAtUtc": at}, "target": target, "prompt": prompt
+                }),
+                now,
+                raw_prompt,
+            )?;
+            self.create_definition(definition, now, self.deps.store.revision())
+                .await
+        })
+        .await
     }
 
     pub async fn schedule_for_chat(
@@ -522,7 +519,7 @@ impl ScheduledPromptScheduler {
         request: &ScheduleForChatRequest,
         fixed_now: Option<i64>,
     ) -> ExecutorResult<ScheduledPromptCreationResult> {
-        self.lock.run_exclusive(SCHEDULER_LOCK, || async {
+        self.with_schedule_lock(|| async {
             let now = fixed_now.unwrap_or_else(|| self.deps.clock.now_ms());
             assert_valid_schedule_for_chat_request(request)?;
             self.reconcile_missed(now, false).await?;
@@ -545,7 +542,7 @@ impl ScheduledPromptScheduler {
                 "prompt": request.prompt,
             }), now)?;
             self.create_definition(definition, now, self.deps.store.revision()).await
-        }, None).await?
+        }).await
     }
 
     pub async fn update(
@@ -570,109 +567,97 @@ impl ScheduledPromptScheduler {
         if let ScheduledPromptTarget::NewChat(target) = &definition.target {
             self.validate_new_chat_target(target).await?;
         }
-        self.lock
-            .run_exclusive(
-                SCHEDULER_LOCK,
-                || async {
-                    self.reconcile_missed(self.deps.clock.now_ms(), false)
-                        .await?;
-                    let previous = self.deps.store.get(id).ok_or_else(prompt_not_found)?;
-                    let mut validated =
-                        self.validate_normalized_definition(definition, self.deps.clock.now_ms())?;
-                    match (&mut validated.target, &previous.target) {
-                        (
-                            ScheduledPromptTarget::ExistingChat(target),
-                            ScheduledPromptTarget::ExistingChat(previous),
-                        ) if target.chat_id == previous.chat_id
-                            && previous.expected_selection.is_some() =>
-                        {
-                            target
-                                .expected_selection
-                                .clone_from(&previous.expected_selection);
-                        }
-                        _ => self.assert_current_selection(&validated.target)?,
-                    }
-                    let mut replacement = prompt_from_definition(
-                        id.into(),
-                        validated,
-                        self.deps.clock.now_ms(),
-                        Some(previous.created_at.clone()),
-                    )?;
-                    replacement.enabled = previous.enabled;
-                    let (next_executors, next_providers) = target_references(&replacement.target);
-                    let (previous_executors, previous_providers) =
-                        target_references(&previous.target);
-                    let _executors = self
-                        .deps
-                        .store
-                        .retain_executors(&next_executors, &previous_executors)?;
-                    let _providers = self
-                        .deps
-                        .store
-                        .retain_providers(&next_providers, &previous_providers)?;
-                    self.replace_and_register(previous, replacement, expected_revision)
-                        .await?;
-                    self.emit_invalidated(ScheduledPromptsInvalidationReason::Updated);
-                    Ok(self.snapshot())
-                },
-                None,
-            )
-            .await?
+        self.with_schedule_lock(|| async {
+            self.reconcile_missed(self.deps.clock.now_ms(), false)
+                .await?;
+            let previous = self.deps.store.get(id).ok_or_else(prompt_not_found)?;
+            let mut validated =
+                self.validate_normalized_definition(definition, self.deps.clock.now_ms())?;
+            match (&mut validated.target, &previous.target) {
+                (
+                    ScheduledPromptTarget::ExistingChat(target),
+                    ScheduledPromptTarget::ExistingChat(previous),
+                ) if target.chat_id == previous.chat_id
+                    && previous.expected_selection.is_some() =>
+                {
+                    target
+                        .expected_selection
+                        .clone_from(&previous.expected_selection);
+                }
+                _ => self.assert_current_selection(&validated.target)?,
+            }
+            let mut replacement = prompt_from_definition(
+                id.into(),
+                validated,
+                self.deps.clock.now_ms(),
+                Some(previous.created_at.clone()),
+            )?;
+            replacement.enabled = previous.enabled;
+            let (next_executors, next_providers) = target_references(&replacement.target);
+            let (previous_executors, previous_providers) = target_references(&previous.target);
+            let _executors = self
+                .deps
+                .store
+                .retain_executors(&next_executors, &previous_executors)?;
+            let _providers = self
+                .deps
+                .store
+                .retain_providers(&next_providers, &previous_providers)?;
+            self.replace_and_register(previous, replacement, expected_revision)
+                .await?;
+            self.emit_invalidated(ScheduledPromptsInvalidationReason::Updated);
+            Ok(self.snapshot())
+        })
+        .await
     }
 
     pub async fn set_enabled(
         self: &Rc<Self>,
         request: SetScheduledPromptEnabledRequest,
     ) -> ExecutorResult<ScheduledPromptsSnapshot> {
-        self.lock
-            .run_exclusive(
-                SCHEDULER_LOCK,
-                || async {
-                    let previous = self
-                        .deps
-                        .store
-                        .get(&request.id)
-                        .ok_or_else(prompt_not_found)?;
-                    let now = self.deps.clock.now_ms();
-                    let mut replacement = previous.clone();
-                    replacement.enabled = request.enabled;
-                    replacement.updated_at = to_iso_string(now)?;
-                    if request.enabled && !previous.enabled {
-                        let earliest = next_minute(now);
-                        if let Some(scheduled_at) = date_parse(next_run_at(&replacement.schedule))
-                            && scheduled_at < earliest
-                        {
-                            let ScheduledPromptSchedule::Recurring(schedule) =
-                                &mut replacement.schedule
-                            else {
-                                return Err(validation_error(
-                                    "Choose a future run time before enabling this one-off prompt.",
-                                )
-                                .into());
-                            };
-                            let interval_ms = schedule.interval_minutes as i64 * MINUTE_MS;
-                            let next = to_iso_string(
-                                scheduled_at
-                                    + ((earliest - scheduled_at + interval_ms - 1) / interval_ms)
-                                        * interval_ms,
-                            )?;
-                            if schedule.end_at.as_ref().is_some_and(|end| &next > end) {
-                                return Err(validation_error(
-                                    "Update the end date before enabling this expired prompt.",
-                                )
-                                .into());
-                            }
-                            schedule.next_run_at = next;
-                        }
+        self.with_schedule_lock(|| async {
+            let previous = self
+                .deps
+                .store
+                .get(&request.id)
+                .ok_or_else(prompt_not_found)?;
+            let now = self.deps.clock.now_ms();
+            let mut replacement = previous.clone();
+            replacement.enabled = request.enabled;
+            replacement.updated_at = to_iso_string(now)?;
+            if request.enabled && !previous.enabled {
+                let earliest = next_minute(now);
+                if let Some(scheduled_at) = date_parse(next_run_at(&replacement.schedule))
+                    && scheduled_at < earliest
+                {
+                    let ScheduledPromptSchedule::Recurring(schedule) = &mut replacement.schedule
+                    else {
+                        return Err(validation_error(
+                            "Choose a future run time before enabling this one-off prompt.",
+                        )
+                        .into());
+                    };
+                    let interval_ms = schedule.interval_minutes as i64 * MINUTE_MS;
+                    let next = to_iso_string(
+                        scheduled_at
+                            + ((earliest - scheduled_at + interval_ms - 1) / interval_ms)
+                                * interval_ms,
+                    )?;
+                    if schedule.end_at.as_ref().is_some_and(|end| &next > end) {
+                        return Err(validation_error(
+                            "Update the end date before enabling this expired prompt.",
+                        )
+                        .into());
                     }
-                    self.replace_and_register(previous, replacement, request.expected_revision)
-                        .await?;
-                    self.emit_invalidated(ScheduledPromptsInvalidationReason::Updated);
-                    Ok(self.snapshot())
-                },
-                None,
-            )
-            .await?
+                    schedule.next_run_at = next;
+                }
+            }
+            self.replace_and_register(previous, replacement, request.expected_revision)
+                .await?;
+            self.emit_invalidated(ScheduledPromptsInvalidationReason::Updated);
+            Ok(self.snapshot())
+        })
+        .await
     }
 
     async fn replace_and_register(
@@ -698,46 +683,36 @@ impl ScheduledPromptScheduler {
         self: &Rc<Self>,
         request: RemoveScheduledPromptRequest,
     ) -> ExecutorResult<ScheduledPromptsSnapshot> {
-        self.lock
-            .run_exclusive(
-                SCHEDULER_LOCK,
-                || async {
-                    self.reconcile_missed(self.deps.clock.now_ms(), false)
-                        .await?;
-                    let id = trim(&request.id);
-                    self.deps
-                        .store
-                        .remove(id, request.expected_revision)
-                        .await?;
-                    self.stop_job(id);
-                    self.emit_invalidated(ScheduledPromptsInvalidationReason::Removed);
-                    Ok(self.snapshot())
-                },
-                None,
-            )
-            .await?
+        self.with_schedule_lock(|| async {
+            self.reconcile_missed(self.deps.clock.now_ms(), false)
+                .await?;
+            let id = trim(&request.id);
+            self.deps
+                .store
+                .remove(id, request.expected_revision)
+                .await?;
+            self.stop_job(id);
+            self.emit_invalidated(ScheduledPromptsInvalidationReason::Removed);
+            Ok(self.snapshot())
+        })
+        .await
     }
 
     pub async fn reorder(
         self: &Rc<Self>,
         request: ReorderScheduledPromptsRequest,
     ) -> ExecutorResult<ScheduledPromptsSnapshot> {
-        self.lock
-            .run_exclusive(
-                SCHEDULER_LOCK,
-                || async {
-                    self.reconcile_missed(self.deps.clock.now_ms(), false)
-                        .await?;
-                    self.deps
-                        .store
-                        .reorder(&request.ordered_prompt_ids, request.expected_revision)
-                        .await?;
-                    self.emit_invalidated(ScheduledPromptsInvalidationReason::Reordered);
-                    Ok(self.snapshot())
-                },
-                None,
-            )
-            .await?
+        self.with_schedule_lock(|| async {
+            self.reconcile_missed(self.deps.clock.now_ms(), false)
+                .await?;
+            self.deps
+                .store
+                .reorder(&request.ordered_prompt_ids, request.expected_revision)
+                .await?;
+            self.emit_invalidated(ScheduledPromptsInvalidationReason::Reordered);
+            Ok(self.snapshot())
+        })
+        .await
     }
 
     fn validate_definition(
@@ -1030,31 +1005,25 @@ impl ScheduledPromptScheduler {
         self.stop_job(prompt_id);
         if now.div_euclid(MINUTE_MS) != expected_ms.div_euclid(MINUTE_MS) {
             return self
-                .lock
-                .run_exclusive(SCHEDULER_LOCK, || self.reconcile_missed(now, false), None)
-                .await?;
+                .with_schedule_lock(|| self.reconcile_missed(now, false))
+                .await;
         }
         let claim = self
-            .lock
-            .run_exclusive(
-                SCHEDULER_LOCK,
-                || async {
-                    let claim = self
-                        .deps
-                        .store
-                        .claim_occurrence(prompt_id, expected)
-                        .await?;
-                    if let Some(next) = claim
-                        .as_ref()
-                        .and_then(|claim| claim.next_scheduled_prompt.as_ref())
-                    {
-                        self.register(next)?;
-                    }
-                    Ok::<_, Box<dyn std::error::Error>>(claim)
-                },
-                None,
-            )
-            .await??;
+            .with_schedule_lock(|| async {
+                let claim = self
+                    .deps
+                    .store
+                    .claim_occurrence(prompt_id, expected)
+                    .await?;
+                if let Some(next) = claim
+                    .as_ref()
+                    .and_then(|claim| claim.next_scheduled_prompt.as_ref())
+                {
+                    self.register(next)?;
+                }
+                Ok::<_, Box<dyn std::error::Error>>(claim)
+            })
+            .await?;
         let Some(claim) = claim else {
             return Ok(());
         };
@@ -1085,17 +1054,9 @@ impl ScheduledPromptScheduler {
 
     async fn reconcile_hourly(self: &Rc<Self>) {
         let result = self
-            .lock
-            .run_exclusive(
-                SCHEDULER_LOCK,
-                || self.reconcile_missed(self.deps.clock.now_ms(), false),
-                None,
-            )
+            .with_schedule_lock(|| self.reconcile_missed(self.deps.clock.now_ms(), false))
             .await;
-        if let Err(error) = result
-            .map_err(|error| -> Box<dyn std::error::Error> { Box::new(error) })
-            .and_then(|result| result)
-        {
+        if let Err(error) = result {
             create_logger("scheduled-prompts")
                 .error(&format!("hourly reconciliation failed: {error}"));
             let _ = self.append_log(

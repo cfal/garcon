@@ -96,9 +96,7 @@ export class ConversationForkHandoffService {
 				deps.sessions.upsertServerChat(response.chat);
 				deps.sessions.setSelectedChatId(response.chat.id);
 				deps.navigation.navigateToChat?.(response.chat.id);
-				if (response.status === 'accepted') {
-					pendingReply.beginTurn(response.turnId, response.chat.id);
-				}
+				pendingReply.apply(response);
 				return 'accepted';
 			} catch (error) {
 				// An ambiguous transport outcome may have already created the target and
@@ -219,9 +217,7 @@ export class ConversationForkHandoffService {
 				}
 				deps.sessions.upsertServerChat(response.chat);
 				deps.navigation.openForkedChat(response.chat.id, sourceChatId);
-				if (response.status === 'accepted') {
-					pendingReply.beginTurn(response.turnId, response.chat.id);
-				}
+				pendingReply.apply(response);
 				return 'accepted';
 			} catch (error) {
 				const outcomeUnknown = error instanceof CommandOutcomeUnknownError;

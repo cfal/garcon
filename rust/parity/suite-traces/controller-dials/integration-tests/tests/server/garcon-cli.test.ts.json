@@ -1,6 +1,6 @@
 {
   "garcon-cli > authenticates through the runtime capability when normal auth is enabled": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "2": {
         "{{chatId1}}": [
@@ -709,7 +709,7 @@
     }
   },
   "garcon-cli > detects a replacement Garcon instance on the same address": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1230,7 +1230,7 @@
     }
   },
   "garcon-cli > discovers the selected runtime through config-root and data-directory aliases": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
@@ -1491,7 +1491,7 @@
     }
   },
   "garcon-cli > emits settled JSON envelopes for synchronous lifecycle commands": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2480,7 +2480,7 @@
     }
   },
   "garcon-cli > emits stable JSON envelopes for asynchronous lifecycle commands": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3507,7 +3507,7 @@
     }
   },
   "garcon-cli > garcon-cli stop interrupts a CLI-attached turn and pauses its queue": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -4513,7 +4513,7 @@
     }
   },
   "garcon-cli > garcon-cli stop treats an idle chat as already-idle": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -5268,7 +5268,7 @@
     }
   },
   "garcon-cli > looks up the exact current native session through the authenticated server": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "2": {
         "{{chatId1}}": [
@@ -5977,7 +5977,7 @@
     }
   },
   "garcon-cli > reattaches to an exact turn after the original CLI is interrupted": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -6667,7 +6667,7 @@
     }
   },
   "garcon-cli > repeated metadata commands converge without toggling or reordering state": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -7633,7 +7633,7 @@
     }
   },
   "garcon-cli > reports SPA stops and deletions as interruptions": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -8800,7 +8800,7 @@
     }
   },
   "garcon-cli > reports missing chats and inspects chats whose project path disappeared": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -9556,7 +9556,7 @@
     }
   },
   "garcon-cli > resolves provider names in catalog queries and starts, rejecting duplicate names": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -10260,7 +10260,7 @@
     }
   },
   "garcon-cli > resume-async delivers a new turn to an idle non-CLI chat and exits before it settles": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -11382,7 +11382,7 @@
     }
   },
   "garcon-cli > resume-async without --allow-steer reports busy without queueing": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -12072,7 +12072,7 @@
     }
   },
   "garcon-cli > resumes through A to B to A as visible fenced handoffs": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -13727,7 +13727,7 @@
     }
   },
   "garcon-cli > resuming a non-CLI chat never adds the cli tag": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -14845,7 +14845,7 @@
     }
   },
   "garcon-cli > returns provider failures without printing partial success output": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -15477,7 +15477,7 @@
     }
   },
   "garcon-cli > start-async returns after acceptance while the visible turn keeps running": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -16167,7 +16167,7 @@
     }
   },
   "garcon-cli > starts a delegated child with durable parentage": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -17302,7 +17302,7 @@
     }
   },
   "garcon-cli > starts and resumes a visible tagged chat through a named workspace": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -18374,7 +18374,7 @@
     }
   },
   "garcon-cli > suppresses preambles explicitly and does not inherit a parent automation tag or selection": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

@@ -64,6 +64,10 @@ impl ChatBoardService {
         self.store.drain().await;
     }
 
+    pub fn persistence(&self) -> garcon_base::persistence::Persistence {
+        self.store.persistence()
+    }
+
     pub async fn create(
         self: &Rc<Self>,
         request: CreateChatBoardRequest,

@@ -238,6 +238,7 @@ impl TranscriptSearchService {
         if refresh {
             let service = self.clone();
             let life = self.lifecycle_token();
+            // The initial counts request precedes the controller's ChatStates request.
             spawn_started(async move {
                 service.refresh_status(&life).await;
             });

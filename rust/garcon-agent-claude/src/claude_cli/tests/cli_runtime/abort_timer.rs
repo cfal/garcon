@@ -42,7 +42,7 @@ async fn rolls_back_a_synchronous_resume_spawn_failure_so_the_session_can_retry(
             recovered.terminal(),
             [("run-retry".into(), Outcome::Finished(Some("done".into())))]
         );
-        runtime.shutdown().await;
+        runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -74,7 +74,7 @@ async fn rejects_an_active_interrupt_on_name() {
             assert!(error.to_string().contains(expected), "{error}");
             turn.await.unwrap().unwrap();
             assert!(!running(&fixture.runtime, SESSION));
-            fixture.runtime.shutdown().await;
+            fixture.runtime.shutdown().await.unwrap();
         })
         .await;
     }
@@ -141,7 +141,7 @@ async fn records_provider_ownership_before_killing_a_process_whose_prompt_write_
         assert_eq!(admission.starts.get(), 1);
         assert_eq!(fixture.fake.end_count(), 1);
         assert!(!running(&fixture.runtime, SESSION));
-        fixture.runtime.shutdown().await;
+        fixture.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -168,7 +168,7 @@ async fn settles_a_pre_start_abort_from_the_interrupt_cancellation_receipt() {
         assert!(published.failures().is_empty());
         assert_eq!(published.terminal().len(), 1);
         assert!(!fixture.fake.killed());
-        fixture.runtime.shutdown().await;
+        fixture.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -199,7 +199,7 @@ async fn reports_a_submitted_input_that_remains_queued_as_an_unacknowledged_inte
             [("run-queued".into(), Outcome::Finished(Some("done".into())))]
         );
         assert!(!fixture.fake.killed());
-        fixture.runtime.shutdown().await;
+        fixture.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -221,7 +221,7 @@ async fn retires_the_process_immediately_when_the_interrupt_control_fails() {
         turn.await.unwrap().unwrap();
         assert!(fixture.fake.killed());
         assert_eq!(published.failures(), ["Claude CLI interrupt request failed."]);
-        fixture.runtime.shutdown().await;
+        fixture.runtime.shutdown().await.unwrap();
     }).await;
 }
 
@@ -252,7 +252,7 @@ async fn rejects_the_interrupt_and_reports_a_genuine_crash_during_the_abort_wind
             ["Claude CLI process exited with code 137"]
         );
         assert!(!fixture.fake.killed());
-        fixture.runtime.shutdown().await;
+        fixture.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -295,7 +295,7 @@ async fn retires_a_replaced_session_before_the_replacement_version_probe_resolve
         assert_eq!(spawner.count(), 2);
         assert_eq!(published.contents(), [Some("replacement output".into())]);
         assert_eq!(published.terminal(), [("run-replacement".into(), Outcome::Finished(Some("replacement output".into())))]);
-        runtime.shutdown().await;
+        runtime.shutdown().await.unwrap();
     }).await;
 }
 
@@ -351,7 +351,7 @@ async fn settles_s_as_a_clean_acknowledged_interrupt() {
             assert!(published.failures().is_empty());
             assert_eq!(published.terminal().len(), 1);
             assert!(!fixture.fake.killed());
-            fixture.runtime.shutdown().await;
+            fixture.runtime.shutdown().await.unwrap();
         })
         .await;
     }
@@ -369,7 +369,7 @@ async fn keeps_an_interrupt_acknowledged_when_its_turn_settles_before_the_receip
         assert!(interrupt.await.unwrap().unwrap());
         turn.await.unwrap().unwrap();
         assert!(!fixture.fake.killed());
-        fixture.runtime.shutdown().await;
+        fixture.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -387,7 +387,7 @@ async fn settles_an_active_interrupt_as_unacknowledged_when_the_turn_finishes_be
         acknowledge(&fixture.fake, request);
         tokio::time::advance(Duration::from_secs(16)).await;
         assert!(!fixture.fake.killed());
-        fixture.runtime.shutdown().await;
+        fixture.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -411,7 +411,7 @@ async fn settles_an_active_interrupt_as_unacknowledged_when_a_provider_failure_w
             published.failures(),
             ["synthetic provider failure before interrupt acknowledgement"]
         );
-        fixture.runtime.shutdown().await;
+        fixture.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -433,7 +433,7 @@ async fn cancels_a_queued_submitted_input_when_an_internal_turn_is_interrupted()
         assert!(!fixture.fake.killed());
         assert_eq!(published.terminal().len(), 1);
         assert!(published.failures().is_empty());
-        fixture.runtime.shutdown().await;
+        fixture.runtime.shutdown().await.unwrap();
     }).await;
 }
 
@@ -451,7 +451,7 @@ async fn does_not_acknowledge_a_pre_start_interrupt_without_matching_cancellatio
         until(|| turn.is_finished()).await;
         turn.await.unwrap().unwrap();
         assert!(fixture.fake.killed());
-        fixture.runtime.shutdown().await;
+        fixture.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -482,7 +482,7 @@ async fn assert_missing_receipt_kills(input_started: bool) {
             published.failures(),
             ["Claude CLI did not confirm the interrupt."]
         );
-        fixture.runtime.shutdown().await;
+        fixture.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -529,7 +529,7 @@ async fn assert_completion_deadline(result_before_idle: bool) {
             published.failures(),
             ["Claude CLI did not confirm the interrupt."]
         );
-        fixture.runtime.shutdown().await;
+        fixture.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -572,7 +572,7 @@ async fn does_not_apply_a_late_interrupt_receipt_to_a_replacement_turn() {
             resumed_events.terminal(),
             [("run-resume".into(), Outcome::Finished(Some("done".into())))]
         );
-        fixture.runtime.shutdown().await;
+        fixture.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -596,7 +596,7 @@ async fn rejects_a_resume_while_the_initial_turn_is_still_active() {
         normal_result(&fixture.fake);
         turn.await.unwrap().unwrap();
         assert_eq!(fixture.fake.user_messages().len(), 1);
-        fixture.runtime.shutdown().await;
+        fixture.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -619,7 +619,7 @@ async fn waits_for_an_interrupted_turn_to_settle_before_resuming_the_session() {
         enqueue_result(&fixture.fake).await;
         resumed.await.unwrap().unwrap();
         assert_eq!(fixture.spawner.count(), 1);
-        fixture.runtime.shutdown().await;
+        fixture.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -648,7 +648,7 @@ async fn rejects_concurrent_resumes_instead_of_queueing_inside_the_provider() {
         first.await.unwrap().unwrap();
         assert_eq!(fixture.fake.user_messages().len(), 2);
         assert_eq!(fixture.spawner.count(), 1);
-        fixture.runtime.shutdown().await;
+        fixture.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -700,7 +700,7 @@ async fn does_not_retire_the_winning_turn_when_concurrent_model_updates_interlea
         first.await.unwrap().unwrap();
         assert_eq!(fake.user_messages().len(), 2);
         assert_eq!(spawner.count(), 1);
-        runtime.shutdown().await;
+        runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -725,7 +725,7 @@ async fn does_not_kill_a_process_reused_by_a_new_turn_sent_right_after_an_abort(
         normal_result(&fixture.fake);
         next.await.unwrap().unwrap();
         assert_eq!(fixture.spawner.count(), 1);
-        fixture.runtime.shutdown().await;
+        fixture.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -778,7 +778,7 @@ async fn settles_cleanly_when_an_interrupt_ends_a_fenced_background_wait() {
         enqueue_result(&next).await;
         resumed.await.unwrap().unwrap();
         assert_eq!(fixture.spawner.count(), 2);
-        fixture.runtime.shutdown().await;
+        fixture.runtime.shutdown().await.unwrap();
     })
     .await;
 }

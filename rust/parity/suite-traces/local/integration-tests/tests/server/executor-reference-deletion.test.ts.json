@@ -1,6 +1,6 @@
 {
   "concurrent executor deletion fences publication while preserving already-saved selections": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
@@ -1741,7 +1741,7 @@
     }
   },
   "executor removal cannot abandon failed controller-ledger deletion": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2846,7 +2846,7 @@
     }
   },
   "unknown persisted executors do not prevent chat deletion or handoff to Local": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

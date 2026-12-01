@@ -1,6 +1,6 @@
 {
   "[TLV5-HANDOFF.03-SERVER-01] restores the source after a crash during predecision planning": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

@@ -1100,7 +1100,7 @@
     }
   },
   "scripted OpenCode steering > batches concurrent FIFO steers after a held reply without a restart": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2332,7 +2332,7 @@
     }
   },
   "scripted OpenCode steering > delivers a steer at the tool boundary without changing a paused future queue": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

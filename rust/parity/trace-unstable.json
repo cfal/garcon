@@ -1414,6 +1414,13 @@
     "reason": "The original reload can store the parallel tool results in either completion order: SCRIPTED_PARALLEL_ALPHA then SCRIPTED_PARALLEL_BETA, or BETA then ALPHA. Both literal results are present; no single strict golden represents both orders."
   },
   {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/antigravity-scripted-model.test.ts",
+    "test": "scripted Antigravity > fails only the rejected model turn and continues the same chat",
+    "path": "$.broadcasts",
+    "reason": "Socket 1 settings-changed revisions by original run: 1 -> [1, 2]; 2 -> [1, 2]; 3 -> [1]. Revision 2 adds the executor's recent project path and Antigravity model settings. The test does not wait for that publication, so no single golden represents these capture windows."
+  },
+  {
     "lane": "worker-dials",
     "suite": "integration-tests/tests/server/shell-continuity.test.ts",
     "test": "Shell output and side effects survive reconnect without replay (remote-executor-dials)",
@@ -1426,5 +1433,19 @@
     "test": "scripted provider agent commands > claude reports exact snapshot-child results and repairs a malformed resume with literal prompts through its real binary",
     "path": "$.broadcasts",
     "reason": "Control disposition race (known-differences.md#accepted-interleaving): three Bun runs queue the start and resume acknowledgments after their source terminals, ending parent turns at ordinals 6, 11, 13, 18. Activity is working, complete, null, working, complete, working, complete, null, working, complete. Two release native captures steer both acknowledgments into the running turns, ending at 10 and 16 with activity working, complete, working, complete. Both deliver each accepted and completed result exactly once; both capture the final terminal. No single golden represents both turn structures."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/executor-rpc-continuity.test.ts",
+    "test": "a new chat start into a silent link fails in time without creating the chat (remote-controller-dials)",
+    "path": "$.broadcasts",
+    "reason": "Primary versus bulk heartbeat phase is not ordered (known-differences.md#accepted-interleaving). Socket 1 tuples are (primary status, primary error, bulk status, bulk error), with P=EXECUTOR_UNAVAILABLE, B=EXECUTOR_BULK_UNAVAILABLE, -=null. Primary-first: (ready,P,ready,-), (ready,P,offline,-), (reconnecting,P,offline,-), seen in 3/3 Bun and 3/3 release native samples at 669db7685. The same heartbeat race also admits bulk-first: (ready,-,reconnecting,B), (ready,P,reconnecting,B), (ready,P,offline,B), (reconnecting,P,offline,B), observed in Bun on worker-dials only. Both fail the start with 503 without creating a chat."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/executor-rpc-continuity.test.ts",
+    "test": "a new chat start into a silent link fails in time without creating the chat (remote-executor-dials)",
+    "path": "$.broadcasts",
+    "reason": "Primary versus bulk heartbeat phase is not ordered (known-differences.md#accepted-interleaving). Socket 1 tuples are (primary status, primary error, bulk status, bulk error), with P=EXECUTOR_UNAVAILABLE, B=EXECUTOR_BULK_UNAVAILABLE, -=null. Primary-first: (ready,P,ready,-), (ready,P,offline,-), (reconnecting,P,offline,-), seen in 2/3 Bun and 3/3 release native samples at 669db7685. Bulk-first: (ready,-,reconnecting,B), (ready,P,reconnecting,B), (ready,P,offline,B), (reconnecting,P,offline,B), seen in 1/3 Bun samples. Both fail the start with 503 without creating a chat."
   }
 ]

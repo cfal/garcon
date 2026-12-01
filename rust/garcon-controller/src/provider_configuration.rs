@@ -132,6 +132,13 @@ impl ProviderConfiguration {
         self.access.store.drain().await;
         self.access.assignments.drain().await;
     }
+
+    pub(crate) fn persistence(&self) -> [garcon_base::persistence::Persistence; 2] {
+        [
+            self.access.store.persistence(),
+            self.access.assignments.persistence(),
+        ]
+    }
 }
 
 struct LocalCredentials(Rc<ApiProviderAccess>);

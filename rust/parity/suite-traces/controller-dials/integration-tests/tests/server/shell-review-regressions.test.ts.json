@@ -1,5 +1,42 @@
 {
   "Shell cwd settlement failure remains visible after controller restart (remote-controller-dials)": {
+    "projection": 8,
+    "broadcastOrder": {
+      "1": {
+        "{{chatId1}}": [
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-failed"
+          }
+        ]
+      }
+    },
     "broadcasts": {
       "[\"{{chatId1}}\",\"agent-run-failed\"]": {
         "1": [
@@ -457,11 +494,6 @@
             {
               "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "running"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
               "detail": null
             },
             {
@@ -479,21 +511,6 @@
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
               "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "complete"
             },
             {
               "type": "chat-activity-updated",
@@ -696,34 +713,6 @@
         }
       }
     },
-    "replyPayloads": {
-      "1": {
-        "{{requestOnSocket1-1}}": [
-          {
-            "serverTime": "{{timestamp}}",
-            "processing": {
-              "outcome": "snapshot",
-              "chats": []
-            },
-            "serverInstanceId": "{{uuid}}",
-            "type": "ws-pong"
-          }
-        ]
-      },
-      "2": {
-        "{{requestOnSocket2-1}}": [
-          {
-            "serverTime": "{{timestamp}}",
-            "processing": {
-              "outcome": "snapshot",
-              "chats": []
-            },
-            "serverInstanceId": "{{uuid}}",
-            "type": "ws-pong"
-          }
-        ]
-      }
-    },
     "receiveOrder": {
       "1": [
         [
@@ -756,7 +745,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -796,7 +786,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -858,9 +849,95 @@
           "ws-pong"
         ]
       ]
+    },
+    "replyPayloads": {
+      "1": {
+        "{{requestOnSocket1-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ]
+      },
+      "2": {
+        "{{requestOnSocket2-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ]
+      }
     }
   },
   "Shell native Reload retains plain submission identity (remote-controller-dials)": {
+    "projection": 8,
+    "broadcastOrder": {
+      "1": {
+        "{{chatId1}}": [
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-processing-updated"
+          }
+        ]
+      }
+    },
     "broadcasts": {
       "[\"{{chatId1}}\",\"agent-run-finished\"]": {
         "1": [
@@ -1418,11 +1495,6 @@
             {
               "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "running"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
               "detail": null
             },
             {
@@ -1484,21 +1556,6 @@
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "complete"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
               "detail": "complete"
             },
             {
@@ -1509,11 +1566,6 @@
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": null
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
               "detail": "working"
             },
             {
@@ -1525,16 +1577,6 @@
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
               "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
             },
             {
               "type": "chat-activity-updated",
@@ -1864,181 +1906,6 @@
         }
       }
     },
-    "replyPayloads": {
-      "1": {
-        "{{requestOnSocket1-1}}": [
-          {
-            "serverTime": "{{timestamp}}",
-            "processing": {
-              "outcome": "snapshot",
-              "chats": []
-            },
-            "serverInstanceId": "{{uuid}}",
-            "type": "ws-pong"
-          }
-        ],
-        "{{requestOnSocket1-2}}": [
-          {
-            "chatId": "{{chatId1}}",
-            "phase": "preparing",
-            "rows": 0,
-            "type": "chat-reload-progress"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "phase": "reading",
-            "rows": 0,
-            "type": "chat-reload-progress"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "phase": "saving",
-            "rows": 3,
-            "type": "chat-reload-progress"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "transcriptViewId": "{{uuid}}",
-            "messages": [
-              {
-                "ordinal": 2,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "content": "printf x >> side-effects",
-                  "metadata": {
-                    "contentMode": "literal",
-                    "contentFormat": "plain",
-                    "clientMessageId": "{{uuid}}"
-                  },
-                  "type": "user-message"
-                }
-              },
-              {
-                "ordinal": 3,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "commandId": "{{uuid}}",
-                  "channel": "stderr",
-                  "format": "plain",
-                  "content": "/usr/bin/sh: 0: can't access tty; job control turned off\n",
-                  "context": {
-                    "executorId": "{{uuid}}",
-                    "projectPath": "{{fixture1}}/project"
-                  },
-                  "offset": 0,
-                  "type": "command-output"
-                }
-              },
-              {
-                "ordinal": 4,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "commandId": "{{uuid}}",
-                  "result": {
-                    "outcome": "finished",
-                    "exitCode": 0,
-                    "signal": null,
-                    "capture": "complete",
-                    "cwd": {
-                      "kind": "reported",
-                      "path": "{{fixture1}}/project"
-                    }
-                  },
-                  "type": "command-result",
-                  "content": "Completed"
-                }
-              }
-            ],
-            "lastOrdinal": 4,
-            "pageOldestOrdinal": 2,
-            "pageNewestOrdinal": 4,
-            "nextBeforeOrdinal": null,
-            "hasMore": false,
-            "type": "chat-reloaded"
-          }
-        ],
-        "{{requestOnSocket1-3}}": [
-          {
-            "chatId": "{{chatId1}}",
-            "phase": "preparing",
-            "rows": 0,
-            "type": "chat-reload-progress"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "phase": "reading",
-            "rows": 0,
-            "type": "chat-reload-progress"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "phase": "saving",
-            "rows": 3,
-            "type": "chat-reload-progress"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "transcriptViewId": "{{uuid}}",
-            "messages": [
-              {
-                "ordinal": 2,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "content": "printf x >> side-effects",
-                  "metadata": {
-                    "contentMode": "literal",
-                    "contentFormat": "plain",
-                    "clientMessageId": "{{uuid}}"
-                  },
-                  "type": "user-message"
-                }
-              },
-              {
-                "ordinal": 3,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "commandId": "{{uuid}}",
-                  "channel": "stderr",
-                  "format": "plain",
-                  "content": "/usr/bin/sh: 0: can't access tty; job control turned off\n",
-                  "context": {
-                    "executorId": "{{uuid}}",
-                    "projectPath": "{{fixture1}}/project"
-                  },
-                  "offset": 0,
-                  "type": "command-output"
-                }
-              },
-              {
-                "ordinal": 4,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "commandId": "{{uuid}}",
-                  "result": {
-                    "outcome": "finished",
-                    "exitCode": 0,
-                    "signal": null,
-                    "capture": "complete",
-                    "cwd": {
-                      "kind": "reported",
-                      "path": "{{fixture1}}/project"
-                    }
-                  },
-                  "type": "command-result",
-                  "content": "Completed"
-                }
-              }
-            ],
-            "lastOrdinal": 4,
-            "pageOldestOrdinal": 2,
-            "pageNewestOrdinal": 4,
-            "nextBeforeOrdinal": null,
-            "hasMore": false,
-            "type": "chat-reloaded"
-          }
-        ]
-      }
-    },
     "receiveOrder": {
       "1": [
         [
@@ -2071,7 +1938,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -2111,7 +1979,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -2308,9 +2177,254 @@
           null
         ]
       ]
+    },
+    "replyPayloads": {
+      "1": {
+        "{{requestOnSocket1-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ],
+        "{{requestOnSocket1-2}}": [
+          {
+            "chatId": "{{chatId1}}",
+            "phase": "preparing",
+            "rows": 0,
+            "type": "chat-reload-progress"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "phase": "reading",
+            "rows": 0,
+            "type": "chat-reload-progress"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "phase": "saving",
+            "rows": 3,
+            "type": "chat-reload-progress"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "transcriptViewId": "{{uuid}}",
+            "messages": [
+              {
+                "ordinal": 2,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "content": "printf x >> side-effects",
+                  "metadata": {
+                    "contentMode": "literal",
+                    "contentFormat": "plain",
+                    "clientMessageId": "{{uuid}}"
+                  },
+                  "type": "user-message"
+                }
+              },
+              {
+                "ordinal": 3,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "commandId": "{{uuid}}",
+                  "channel": "stderr",
+                  "format": "plain",
+                  "content": "/usr/bin/sh: 0: can't access tty; job control turned off\n",
+                  "context": {
+                    "executorId": "{{uuid}}",
+                    "projectPath": "{{fixture1}}/project"
+                  },
+                  "offset": 0,
+                  "type": "command-output"
+                }
+              },
+              {
+                "ordinal": 4,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "commandId": "{{uuid}}",
+                  "result": {
+                    "outcome": "finished",
+                    "exitCode": 0,
+                    "signal": null,
+                    "capture": "complete",
+                    "cwd": {
+                      "kind": "reported",
+                      "path": "{{fixture1}}/project"
+                    }
+                  },
+                  "type": "command-result",
+                  "content": "Completed"
+                }
+              }
+            ],
+            "lastOrdinal": 4,
+            "pageOldestOrdinal": 2,
+            "pageNewestOrdinal": 4,
+            "nextBeforeOrdinal": null,
+            "hasMore": false,
+            "type": "chat-reloaded"
+          }
+        ],
+        "{{requestOnSocket1-3}}": [
+          {
+            "chatId": "{{chatId1}}",
+            "phase": "preparing",
+            "rows": 0,
+            "type": "chat-reload-progress"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "phase": "reading",
+            "rows": 0,
+            "type": "chat-reload-progress"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "phase": "saving",
+            "rows": 3,
+            "type": "chat-reload-progress"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "transcriptViewId": "{{uuid}}",
+            "messages": [
+              {
+                "ordinal": 2,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "content": "printf x >> side-effects",
+                  "metadata": {
+                    "contentMode": "literal",
+                    "contentFormat": "plain",
+                    "clientMessageId": "{{uuid}}"
+                  },
+                  "type": "user-message"
+                }
+              },
+              {
+                "ordinal": 3,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "commandId": "{{uuid}}",
+                  "channel": "stderr",
+                  "format": "plain",
+                  "content": "/usr/bin/sh: 0: can't access tty; job control turned off\n",
+                  "context": {
+                    "executorId": "{{uuid}}",
+                    "projectPath": "{{fixture1}}/project"
+                  },
+                  "offset": 0,
+                  "type": "command-output"
+                }
+              },
+              {
+                "ordinal": 4,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "commandId": "{{uuid}}",
+                  "result": {
+                    "outcome": "finished",
+                    "exitCode": 0,
+                    "signal": null,
+                    "capture": "complete",
+                    "cwd": {
+                      "kind": "reported",
+                      "path": "{{fixture1}}/project"
+                    }
+                  },
+                  "type": "command-result",
+                  "content": "Completed"
+                }
+              }
+            ],
+            "lastOrdinal": 4,
+            "pageOldestOrdinal": 2,
+            "pageNewestOrdinal": 4,
+            "nextBeforeOrdinal": null,
+            "hasMore": false,
+            "type": "chat-reloaded"
+          }
+        ]
+      }
     }
   },
   "Shell native Reload retains styled submission identity (remote-controller-dials)": {
+    "projection": 8,
+    "broadcastOrder": {
+      "1": {
+        "{{chatId1}}": [
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-processing-updated"
+          }
+        ]
+      }
+    },
     "broadcasts": {
       "[\"{{chatId1}}\",\"agent-run-finished\"]": {
         "1": [
@@ -2914,11 +3028,6 @@
             {
               "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "running"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
               "detail": null
             },
             {
@@ -3000,21 +3109,6 @@
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "complete"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
               "detail": "complete"
             },
             {
@@ -3025,11 +3119,6 @@
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": null
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
               "detail": "working"
             },
             {
@@ -3051,16 +3140,6 @@
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
               "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
             },
             {
               "type": "chat-activity-updated",
@@ -3400,193 +3479,6 @@
         }
       }
     },
-    "replyPayloads": {
-      "1": {
-        "{{requestOnSocket1-1}}": [
-          {
-            "serverTime": "{{timestamp}}",
-            "processing": {
-              "outcome": "snapshot",
-              "chats": []
-            },
-            "serverInstanceId": "{{uuid}}",
-            "type": "ws-pong"
-          }
-        ],
-        "{{requestOnSocket1-2}}": [
-          {
-            "chatId": "{{chatId1}}",
-            "phase": "preparing",
-            "rows": 0,
-            "type": "chat-reload-progress"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "phase": "reading",
-            "rows": 0,
-            "type": "chat-reload-progress"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "phase": "saving",
-            "rows": 3,
-            "type": "chat-reload-progress"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "transcriptViewId": "{{uuid}}",
-            "messages": [
-              {
-                "ordinal": 2,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "content": "printf x >> side-effects",
-                  "metadata": {
-                    "contentMode": "literal",
-                    "contentFormat": "plain",
-                    "clientMessageId": "{{uuid}}"
-                  },
-                  "presentation": {
-                    "origin": "cli",
-                    "style": "notice",
-                    "title": "Synthetic command",
-                    "disclosure": "collapsed"
-                  },
-                  "type": "user-message"
-                }
-              },
-              {
-                "ordinal": 3,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "commandId": "{{uuid}}",
-                  "channel": "stderr",
-                  "format": "plain",
-                  "content": "/usr/bin/sh: 0: can't access tty; job control turned off\n",
-                  "context": {
-                    "executorId": "{{uuid}}",
-                    "projectPath": "{{fixture1}}/project"
-                  },
-                  "offset": 0,
-                  "type": "command-output"
-                }
-              },
-              {
-                "ordinal": 4,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "commandId": "{{uuid}}",
-                  "result": {
-                    "outcome": "finished",
-                    "exitCode": 0,
-                    "signal": null,
-                    "capture": "complete",
-                    "cwd": {
-                      "kind": "reported",
-                      "path": "{{fixture1}}/project"
-                    }
-                  },
-                  "type": "command-result",
-                  "content": "Completed"
-                }
-              }
-            ],
-            "lastOrdinal": 4,
-            "pageOldestOrdinal": 2,
-            "pageNewestOrdinal": 4,
-            "nextBeforeOrdinal": null,
-            "hasMore": false,
-            "type": "chat-reloaded"
-          }
-        ],
-        "{{requestOnSocket1-3}}": [
-          {
-            "chatId": "{{chatId1}}",
-            "phase": "preparing",
-            "rows": 0,
-            "type": "chat-reload-progress"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "phase": "reading",
-            "rows": 0,
-            "type": "chat-reload-progress"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "phase": "saving",
-            "rows": 3,
-            "type": "chat-reload-progress"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "transcriptViewId": "{{uuid}}",
-            "messages": [
-              {
-                "ordinal": 2,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "content": "printf x >> side-effects",
-                  "metadata": {
-                    "contentMode": "literal",
-                    "contentFormat": "plain",
-                    "clientMessageId": "{{uuid}}"
-                  },
-                  "presentation": {
-                    "origin": "cli",
-                    "style": "notice",
-                    "title": "Synthetic command",
-                    "disclosure": "collapsed"
-                  },
-                  "type": "user-message"
-                }
-              },
-              {
-                "ordinal": 3,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "commandId": "{{uuid}}",
-                  "channel": "stderr",
-                  "format": "plain",
-                  "content": "/usr/bin/sh: 0: can't access tty; job control turned off\n",
-                  "context": {
-                    "executorId": "{{uuid}}",
-                    "projectPath": "{{fixture1}}/project"
-                  },
-                  "offset": 0,
-                  "type": "command-output"
-                }
-              },
-              {
-                "ordinal": 4,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "commandId": "{{uuid}}",
-                  "result": {
-                    "outcome": "finished",
-                    "exitCode": 0,
-                    "signal": null,
-                    "capture": "complete",
-                    "cwd": {
-                      "kind": "reported",
-                      "path": "{{fixture1}}/project"
-                    }
-                  },
-                  "type": "command-result",
-                  "content": "Completed"
-                }
-              }
-            ],
-            "lastOrdinal": 4,
-            "pageOldestOrdinal": 2,
-            "pageNewestOrdinal": 4,
-            "nextBeforeOrdinal": null,
-            "hasMore": false,
-            "type": "chat-reloaded"
-          }
-        ]
-      }
-    },
     "receiveOrder": {
       "1": [
         [
@@ -3619,7 +3511,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -3659,7 +3552,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -3896,6 +3790,193 @@
           null
         ]
       ]
+    },
+    "replyPayloads": {
+      "1": {
+        "{{requestOnSocket1-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ],
+        "{{requestOnSocket1-2}}": [
+          {
+            "chatId": "{{chatId1}}",
+            "phase": "preparing",
+            "rows": 0,
+            "type": "chat-reload-progress"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "phase": "reading",
+            "rows": 0,
+            "type": "chat-reload-progress"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "phase": "saving",
+            "rows": 3,
+            "type": "chat-reload-progress"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "transcriptViewId": "{{uuid}}",
+            "messages": [
+              {
+                "ordinal": 2,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "content": "printf x >> side-effects",
+                  "metadata": {
+                    "contentMode": "literal",
+                    "contentFormat": "plain",
+                    "clientMessageId": "{{uuid}}"
+                  },
+                  "presentation": {
+                    "origin": "cli",
+                    "style": "notice",
+                    "title": "Synthetic command",
+                    "disclosure": "collapsed"
+                  },
+                  "type": "user-message"
+                }
+              },
+              {
+                "ordinal": 3,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "commandId": "{{uuid}}",
+                  "channel": "stderr",
+                  "format": "plain",
+                  "content": "/usr/bin/sh: 0: can't access tty; job control turned off\n",
+                  "context": {
+                    "executorId": "{{uuid}}",
+                    "projectPath": "{{fixture1}}/project"
+                  },
+                  "offset": 0,
+                  "type": "command-output"
+                }
+              },
+              {
+                "ordinal": 4,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "commandId": "{{uuid}}",
+                  "result": {
+                    "outcome": "finished",
+                    "exitCode": 0,
+                    "signal": null,
+                    "capture": "complete",
+                    "cwd": {
+                      "kind": "reported",
+                      "path": "{{fixture1}}/project"
+                    }
+                  },
+                  "type": "command-result",
+                  "content": "Completed"
+                }
+              }
+            ],
+            "lastOrdinal": 4,
+            "pageOldestOrdinal": 2,
+            "pageNewestOrdinal": 4,
+            "nextBeforeOrdinal": null,
+            "hasMore": false,
+            "type": "chat-reloaded"
+          }
+        ],
+        "{{requestOnSocket1-3}}": [
+          {
+            "chatId": "{{chatId1}}",
+            "phase": "preparing",
+            "rows": 0,
+            "type": "chat-reload-progress"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "phase": "reading",
+            "rows": 0,
+            "type": "chat-reload-progress"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "phase": "saving",
+            "rows": 3,
+            "type": "chat-reload-progress"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "transcriptViewId": "{{uuid}}",
+            "messages": [
+              {
+                "ordinal": 2,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "content": "printf x >> side-effects",
+                  "metadata": {
+                    "contentMode": "literal",
+                    "contentFormat": "plain",
+                    "clientMessageId": "{{uuid}}"
+                  },
+                  "presentation": {
+                    "origin": "cli",
+                    "style": "notice",
+                    "title": "Synthetic command",
+                    "disclosure": "collapsed"
+                  },
+                  "type": "user-message"
+                }
+              },
+              {
+                "ordinal": 3,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "commandId": "{{uuid}}",
+                  "channel": "stderr",
+                  "format": "plain",
+                  "content": "/usr/bin/sh: 0: can't access tty; job control turned off\n",
+                  "context": {
+                    "executorId": "{{uuid}}",
+                    "projectPath": "{{fixture1}}/project"
+                  },
+                  "offset": 0,
+                  "type": "command-output"
+                }
+              },
+              {
+                "ordinal": 4,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "commandId": "{{uuid}}",
+                  "result": {
+                    "outcome": "finished",
+                    "exitCode": 0,
+                    "signal": null,
+                    "capture": "complete",
+                    "cwd": {
+                      "kind": "reported",
+                      "path": "{{fixture1}}/project"
+                    }
+                  },
+                  "type": "command-result",
+                  "content": "Completed"
+                }
+              }
+            ],
+            "lastOrdinal": 4,
+            "pageOldestOrdinal": 2,
+            "pageNewestOrdinal": 4,
+            "nextBeforeOrdinal": null,
+            "hasMore": false,
+            "type": "chat-reloaded"
+          }
+        ]
+      }
     }
   },
   "Shell source, cwd failure, and incomplete export regressions (remote-controller-dials)": {
@@ -6193,6 +6274,40 @@
     }
   },
   "existing-chat schedules survive cold controller startup without remote inventory": {
+    "projection": 8,
+    "broadcastOrder": {
+      "1": {
+        "{{chatId1}}": [
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          }
+        ]
+      }
+    },
     "broadcasts": {
       "[\"{{chatId1}}\",\"agent-run-finished\"]": {
         "1": [
@@ -6722,11 +6837,6 @@
             {
               "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "running"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
               "detail": null
             },
             {
@@ -6744,21 +6854,6 @@
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
               "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "complete"
             },
             {
               "type": "chat-activity-updated",
@@ -6948,38 +7043,27 @@
           "global": [
             {
               "type": "executors-changed",
-              "chat": null
+              "chat": null,
+              "detail": [
+                [
+                  "local",
+                  "ready",
+                  null
+                ],
+                [
+                  "{{uuid}}",
+                  "ready",
+                  "ready"
+                ],
+                [
+                  "{{uuid}}",
+                  "offline",
+                  "offline"
+                ]
+              ]
             }
           ]
         }
-      }
-    },
-    "replyPayloads": {
-      "1": {
-        "{{requestOnSocket1-1}}": [
-          {
-            "serverTime": "{{timestamp}}",
-            "processing": {
-              "outcome": "snapshot",
-              "chats": []
-            },
-            "serverInstanceId": "{{uuid}}",
-            "type": "ws-pong"
-          }
-        ]
-      },
-      "2": {
-        "{{requestOnSocket2-1}}": [
-          {
-            "serverTime": "{{timestamp}}",
-            "processing": {
-              "outcome": "snapshot",
-              "chats": []
-            },
-            "serverInstanceId": "{{uuid}}",
-            "type": "ws-pong"
-          }
-        ]
       }
     },
     "receiveOrder": {
@@ -7014,7 +7098,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -7054,7 +7139,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -7125,9 +7211,107 @@
           "updated"
         ]
       ]
+    },
+    "replyPayloads": {
+      "1": {
+        "{{requestOnSocket1-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ]
+      },
+      "2": {
+        "{{requestOnSocket2-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ]
+      }
     }
   },
   "Shell native Reload retains collapsed submission identity (remote-controller-dials)": {
+    "projection": 8,
+    "broadcastOrder": {
+      "1": {
+        "{{chatId1}}": [
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-processing-updated"
+          }
+        ]
+      }
+    },
     "broadcasts": {
       "[\"{{chatId1}}\",\"agent-run-finished\"]": {
         "1": [
@@ -7729,11 +7913,6 @@
             {
               "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "running"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
               "detail": null
             },
             {
@@ -7815,21 +7994,6 @@
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "complete"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
               "detail": "complete"
             },
             {
@@ -7840,11 +8004,6 @@
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": null
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
               "detail": "working"
             },
             {
@@ -7866,16 +8025,6 @@
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
               "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
             },
             {
               "type": "chat-activity-updated",
@@ -8215,189 +8364,6 @@
         }
       }
     },
-    "replyPayloads": {
-      "1": {
-        "{{requestOnSocket1-1}}": [
-          {
-            "serverTime": "{{timestamp}}",
-            "processing": {
-              "outcome": "snapshot",
-              "chats": []
-            },
-            "serverInstanceId": "{{uuid}}",
-            "type": "ws-pong"
-          }
-        ],
-        "{{requestOnSocket1-2}}": [
-          {
-            "chatId": "{{chatId1}}",
-            "phase": "preparing",
-            "rows": 0,
-            "type": "chat-reload-progress"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "phase": "reading",
-            "rows": 0,
-            "type": "chat-reload-progress"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "phase": "saving",
-            "rows": 3,
-            "type": "chat-reload-progress"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "transcriptViewId": "{{uuid}}",
-            "messages": [
-              {
-                "ordinal": 2,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "content": "printf x >> side-effects",
-                  "metadata": {
-                    "contentMode": "literal",
-                    "contentFormat": "plain",
-                    "clientMessageId": "{{uuid}}"
-                  },
-                  "presentation": {
-                    "origin": "cli",
-                    "disclosure": "collapsed"
-                  },
-                  "type": "user-message"
-                }
-              },
-              {
-                "ordinal": 3,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "commandId": "{{uuid}}",
-                  "channel": "stderr",
-                  "format": "plain",
-                  "content": "/usr/bin/sh: 0: can't access tty; job control turned off\n",
-                  "context": {
-                    "executorId": "{{uuid}}",
-                    "projectPath": "{{fixture1}}/project"
-                  },
-                  "offset": 0,
-                  "type": "command-output"
-                }
-              },
-              {
-                "ordinal": 4,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "commandId": "{{uuid}}",
-                  "result": {
-                    "outcome": "finished",
-                    "exitCode": 0,
-                    "signal": null,
-                    "capture": "complete",
-                    "cwd": {
-                      "kind": "reported",
-                      "path": "{{fixture1}}/project"
-                    }
-                  },
-                  "type": "command-result",
-                  "content": "Completed"
-                }
-              }
-            ],
-            "lastOrdinal": 4,
-            "pageOldestOrdinal": 2,
-            "pageNewestOrdinal": 4,
-            "nextBeforeOrdinal": null,
-            "hasMore": false,
-            "type": "chat-reloaded"
-          }
-        ],
-        "{{requestOnSocket1-3}}": [
-          {
-            "chatId": "{{chatId1}}",
-            "phase": "preparing",
-            "rows": 0,
-            "type": "chat-reload-progress"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "phase": "reading",
-            "rows": 0,
-            "type": "chat-reload-progress"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "phase": "saving",
-            "rows": 3,
-            "type": "chat-reload-progress"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "transcriptViewId": "{{uuid}}",
-            "messages": [
-              {
-                "ordinal": 2,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "content": "printf x >> side-effects",
-                  "metadata": {
-                    "contentMode": "literal",
-                    "contentFormat": "plain",
-                    "clientMessageId": "{{uuid}}"
-                  },
-                  "presentation": {
-                    "origin": "cli",
-                    "disclosure": "collapsed"
-                  },
-                  "type": "user-message"
-                }
-              },
-              {
-                "ordinal": 3,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "commandId": "{{uuid}}",
-                  "channel": "stderr",
-                  "format": "plain",
-                  "content": "/usr/bin/sh: 0: can't access tty; job control turned off\n",
-                  "context": {
-                    "executorId": "{{uuid}}",
-                    "projectPath": "{{fixture1}}/project"
-                  },
-                  "offset": 0,
-                  "type": "command-output"
-                }
-              },
-              {
-                "ordinal": 4,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "commandId": "{{uuid}}",
-                  "result": {
-                    "outcome": "finished",
-                    "exitCode": 0,
-                    "signal": null,
-                    "capture": "complete",
-                    "cwd": {
-                      "kind": "reported",
-                      "path": "{{fixture1}}/project"
-                    }
-                  },
-                  "type": "command-result",
-                  "content": "Completed"
-                }
-              }
-            ],
-            "lastOrdinal": 4,
-            "pageOldestOrdinal": 2,
-            "pageNewestOrdinal": 4,
-            "nextBeforeOrdinal": null,
-            "hasMore": false,
-            "type": "chat-reloaded"
-          }
-        ]
-      }
-    },
     "receiveOrder": {
       "1": [
         [
@@ -8430,7 +8396,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -8470,7 +8437,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -8707,6 +8675,189 @@
           null
         ]
       ]
+    },
+    "replyPayloads": {
+      "1": {
+        "{{requestOnSocket1-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ],
+        "{{requestOnSocket1-2}}": [
+          {
+            "chatId": "{{chatId1}}",
+            "phase": "preparing",
+            "rows": 0,
+            "type": "chat-reload-progress"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "phase": "reading",
+            "rows": 0,
+            "type": "chat-reload-progress"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "phase": "saving",
+            "rows": 3,
+            "type": "chat-reload-progress"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "transcriptViewId": "{{uuid}}",
+            "messages": [
+              {
+                "ordinal": 2,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "content": "printf x >> side-effects",
+                  "metadata": {
+                    "contentMode": "literal",
+                    "contentFormat": "plain",
+                    "clientMessageId": "{{uuid}}"
+                  },
+                  "presentation": {
+                    "origin": "cli",
+                    "disclosure": "collapsed"
+                  },
+                  "type": "user-message"
+                }
+              },
+              {
+                "ordinal": 3,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "commandId": "{{uuid}}",
+                  "channel": "stderr",
+                  "format": "plain",
+                  "content": "/usr/bin/sh: 0: can't access tty; job control turned off\n",
+                  "context": {
+                    "executorId": "{{uuid}}",
+                    "projectPath": "{{fixture1}}/project"
+                  },
+                  "offset": 0,
+                  "type": "command-output"
+                }
+              },
+              {
+                "ordinal": 4,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "commandId": "{{uuid}}",
+                  "result": {
+                    "outcome": "finished",
+                    "exitCode": 0,
+                    "signal": null,
+                    "capture": "complete",
+                    "cwd": {
+                      "kind": "reported",
+                      "path": "{{fixture1}}/project"
+                    }
+                  },
+                  "type": "command-result",
+                  "content": "Completed"
+                }
+              }
+            ],
+            "lastOrdinal": 4,
+            "pageOldestOrdinal": 2,
+            "pageNewestOrdinal": 4,
+            "nextBeforeOrdinal": null,
+            "hasMore": false,
+            "type": "chat-reloaded"
+          }
+        ],
+        "{{requestOnSocket1-3}}": [
+          {
+            "chatId": "{{chatId1}}",
+            "phase": "preparing",
+            "rows": 0,
+            "type": "chat-reload-progress"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "phase": "reading",
+            "rows": 0,
+            "type": "chat-reload-progress"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "phase": "saving",
+            "rows": 3,
+            "type": "chat-reload-progress"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "transcriptViewId": "{{uuid}}",
+            "messages": [
+              {
+                "ordinal": 2,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "content": "printf x >> side-effects",
+                  "metadata": {
+                    "contentMode": "literal",
+                    "contentFormat": "plain",
+                    "clientMessageId": "{{uuid}}"
+                  },
+                  "presentation": {
+                    "origin": "cli",
+                    "disclosure": "collapsed"
+                  },
+                  "type": "user-message"
+                }
+              },
+              {
+                "ordinal": 3,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "commandId": "{{uuid}}",
+                  "channel": "stderr",
+                  "format": "plain",
+                  "content": "/usr/bin/sh: 0: can't access tty; job control turned off\n",
+                  "context": {
+                    "executorId": "{{uuid}}",
+                    "projectPath": "{{fixture1}}/project"
+                  },
+                  "offset": 0,
+                  "type": "command-output"
+                }
+              },
+              {
+                "ordinal": 4,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "commandId": "{{uuid}}",
+                  "result": {
+                    "outcome": "finished",
+                    "exitCode": 0,
+                    "signal": null,
+                    "capture": "complete",
+                    "cwd": {
+                      "kind": "reported",
+                      "path": "{{fixture1}}/project"
+                    }
+                  },
+                  "type": "command-result",
+                  "content": "Completed"
+                }
+              }
+            ],
+            "lastOrdinal": 4,
+            "pageOldestOrdinal": 2,
+            "pageNewestOrdinal": 4,
+            "nextBeforeOrdinal": null,
+            "hasMore": false,
+            "type": "chat-reloaded"
+          }
+        ]
+      }
     }
   }
 }

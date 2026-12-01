@@ -143,7 +143,7 @@ impl DirectCompatibleRuntime for Runtime {
     fn start_purge_timer(&self) {
         self.called("purge");
     }
-    fn shutdown(&self) {
+    async fn shutdown(&self) {
         self.called("shutdown");
     }
 }

@@ -1,6 +1,6 @@
 {
   "OpenCode scripted provider preamble boundaries > [TLV5-PREAMBLE.03-OPENCODE-SCRIPTED-01] applies ordered OpenCode preambles once after a blocked boundary input": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1193,7 +1193,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           null,
@@ -1484,7 +1485,7 @@
     }
   },
   "OpenCode scripted provider preamble boundaries > [TLV5-PREAMBLE.04-OPENCODE-SCRIPTED-01] reconstructs preamble receipts from real OpenCode history on reload and fork": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2634,7 +2635,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           null,
@@ -2689,7 +2691,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -3043,7 +3046,7 @@
     }
   },
   "OpenCode scripted provider preamble boundaries > [TLV5-PREAMBLE.04-OPENCODE-SCRIPTED-02] [TLV5-ADOPT.08-OPENCODE-SCRIPTED-02] refuses a native OpenCode fork without the completed preamble occurrence, then reconstructs it on retry": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3735,7 +3738,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           null,
@@ -3790,7 +3794,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -3852,7 +3857,7 @@
     }
   },
   "OpenCode scripted provider preamble boundaries > [TLV5-PREAMBLE.09-OPENCODE-SCRIPTED-01] [TLV5-FORK.04-OPENCODE-SCRIPTED-01] delivers inherited preambles and only the selected frozen history to OpenCode": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -5982,7 +5987,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           null,
@@ -6042,7 +6048,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -6435,21 +6442,12 @@
     }
   },
   "scripted provider preamble boundaries > delivers and reconstructs preambles across native boundaries": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
           {
-            "type": "chat-processing-updated"
-          },
-          {
             "type": "chat-messages"
-          },
-          {
-            "type": "chat-messages"
-          },
-          {
-            "type": "chat-processing-updated"
           },
           {
             "type": "chat-messages"
@@ -6458,15 +6456,12 @@
             "type": "chat-messages"
           },
           {
-            "type": "chat-processing-updated"
+            "type": "chat-messages"
           },
           {
             "type": "agent-run-finished"
           },
           {
-            "type": "chat-processing-updated"
-          },
-          {
             "type": "chat-messages"
           },
           {
@@ -6479,16 +6474,10 @@
             "type": "chat-messages"
           },
           {
-            "type": "chat-processing-updated"
-          },
-          {
             "type": "chat-messages"
           },
           {
             "type": "chat-messages"
-          },
-          {
-            "type": "chat-processing-updated"
           },
           {
             "type": "agent-run-finished"
@@ -6566,80 +6555,6 @@
             "outcome": "finished",
             "turnId": "{{uuid}}",
             "type": "agent-run-finished"
-          }
-        ]
-      },
-      "[\"{{chatId1}}\",\"chat-activity-updated\"]": {
-        "1": [
-          {
-            "activityStatus": "working",
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
-          },
-          {
-            "activityStatus": "working",
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
-          },
-          {
-            "activityStatus": "working",
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
-          },
-          {
-            "activityStatus": "complete",
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
-          },
-          {
-            "activityStatus": "complete",
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
-          },
-          {
-            "activityStatus": null,
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
-          },
-          {
-            "activityStatus": null,
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
-          },
-          {
-            "activityStatus": "working",
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
-          },
-          {
-            "activityStatus": "working",
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
-          },
-          {
-            "activityStatus": "working",
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
-          },
-          {
-            "activityStatus": "complete",
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
-          },
-          {
-            "activityStatus": "complete",
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
-          },
-          {
-            "activityStatus": null,
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
-          },
-          {
-            "activityStatus": null,
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
           }
         ]
       },
@@ -6850,40 +6765,6 @@
             "transcriptViewId": "{{uuid}}",
             "turnId": "{{uuid}}",
             "type": "chat-messages"
-          }
-        ]
-      },
-      "[\"{{chatId1}}\",\"chat-processing-updated\"]": {
-        "1": [
-          {
-            "chatId": "{{chatId1}}",
-            "phase": "running",
-            "type": "chat-processing-updated"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "phase": "running",
-            "type": "chat-processing-updated"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "phase": null,
-            "type": "chat-processing-updated"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "phase": "running",
-            "type": "chat-processing-updated"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "phase": "running",
-            "type": "chat-processing-updated"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "phase": null,
-            "type": "chat-processing-updated"
           }
         ]
       },
@@ -7522,6 +7403,64 @@
               "version": 2
             },
             "type": "settings-changed"
+          }
+        ]
+      },
+      "[\"{{chatId1}}\",\"chat-activity-updated\"]": {
+        "1": [
+          {
+            "chatId": "{{chatId1}}",
+            "activityStatus": "working",
+            "type": "chat-activity-updated"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "activityStatus": "complete",
+            "type": "chat-activity-updated"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "activityStatus": null,
+            "type": "chat-activity-updated"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "activityStatus": "working",
+            "type": "chat-activity-updated"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "activityStatus": "complete",
+            "type": "chat-activity-updated"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "activityStatus": null,
+            "type": "chat-activity-updated"
+          }
+        ]
+      },
+      "[\"{{chatId1}}\",\"chat-processing-updated\"]": {
+        "1": [
+          {
+            "chatId": "{{chatId1}}",
+            "phase": "running",
+            "type": "chat-processing-updated"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "phase": null,
+            "type": "chat-processing-updated"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "phase": "running",
+            "type": "chat-processing-updated"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "phase": null,
+            "type": "chat-processing-updated"
           }
         ]
       }
@@ -8438,7 +8377,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           null,
@@ -8493,7 +8433,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",

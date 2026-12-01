@@ -1,6 +1,6 @@
 {
   "preamble snippet short names > expands named preambles with preamble semantics and enforces one namespace": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
@@ -175,7 +175,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           null,

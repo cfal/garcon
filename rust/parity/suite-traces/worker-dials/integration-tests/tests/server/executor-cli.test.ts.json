@@ -1,6 +1,6 @@
 {
   "a real permission-approved Claude tool inherits worker CLI discovery and calls back over the same channel": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1203,7 +1203,7 @@
     }
   },
   "worker PTY and provider inherit the resolved executor discovery environment (remote-executor-dials)": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {

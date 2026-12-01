@@ -56,7 +56,8 @@ fn ticket_source_routes(
                 Ok(reply)
             }
         },
-    );
+    )
+    .workspace_mutation();
     RouteMap::from([(
         "/api/v1/chats/ticket-source".into(),
         [(Method::GET, get)].into(),

@@ -1,5 +1,6 @@
 //! Ports `server/controller/preambles/store.ts`.
 
+use garcon_base::persistence::Persistence;
 use garcon_base::reference_retention::RetainReferences;
 use std::{
     cell::{Cell, RefCell},
@@ -275,6 +276,7 @@ pub struct BundledPreambleInstallResult {
 pub struct PreambleStore {
     path: String,
     lock: KeyedLock,
+    persistence: Persistence,
     file: RefCell<PreamblesFile>,
     unknown_durability: Cell<bool>,
     tasks: TaskTracker,
@@ -282,6 +284,10 @@ pub struct PreambleStore {
 }
 
 impl PreambleStore {
+    pub fn persistence(&self) -> Persistence {
+        self.persistence.clone()
+    }
+
     pub async fn open(workspace_dir: &str) -> Result<Rc<Self>> {
         Self::open_with_writer(workspace_dir, Rc::new(JsonFileStore::default())).await
     }
@@ -321,6 +327,7 @@ impl PreambleStore {
         Ok(Rc::new(Self {
             path,
             lock: KeyedLock::new(),
+            persistence: Persistence::default(),
             file: RefCell::new(file),
             unknown_durability: Cell::new(false),
             tasks: TaskTracker::new(),
@@ -533,7 +540,7 @@ impl PreambleStore {
     ) -> Result<()> {
         let store = self.clone();
         spawn_started(self.tasks.track_future(async move {
-            store.lock.run_exclusive(LOCK, || async {
+            store.persistence.run_exclusive(&store.lock, LOCK, || async {
                 if store.unknown_durability.get() {
                     return Err(PreambleDomainError::new(PreambleErrorCode::CATALOG_SAVE_UNKNOWN,
                         "The preambles catalog has an unconfirmed save; restart the server before further catalog changes.", 503).into());
@@ -574,7 +581,7 @@ impl PreambleStore {
                 }
                 drop(release);
                 result
-            }, None).await?
+            }).await?
         })).await?
     }
 }

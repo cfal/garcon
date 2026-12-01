@@ -154,6 +154,7 @@ impl AgentRuntimeExecution for ClaudeExecution {
                     ("error".into(), json!(message).into()),
                 ]);
                 logger.error("Claude session start failed", Some(&fields));
+                // The producer adapter rejects publication on the closed binding.
                 runtime.fail_claude_internal_session(&agent_session_id, message, operation);
                 if let Some(activated) = activated.take() {
                     let _ = activated.send(Err(error));
@@ -798,7 +799,7 @@ mod tests {
                 )
                 .await;
                 assert!(provider.running_sessions().is_empty());
-                provider.runtime.shutdown().await;
+                provider.runtime.shutdown().await.unwrap();
             })
             .await;
     }
@@ -864,7 +865,7 @@ mod tests {
                     "synthetic session launch refusal"
                 );
                 assert!(attempted.get());
-                provider.runtime.shutdown().await;
+                provider.runtime.shutdown().await.unwrap();
             })
             .await;
     }
@@ -901,7 +902,7 @@ mod tests {
                 assert_failed_start(&mut events, "synthetic-run", "The operation was aborted.")
                     .await;
                 assert!(provider.running_sessions().is_empty());
-                provider.runtime.shutdown().await;
+                provider.runtime.shutdown().await.unwrap();
             })
             .await;
     }
@@ -989,7 +990,7 @@ mod tests {
                 .await;
                 assert!(first_events.try_recv().is_err());
                 assert!(provider.running_sessions().is_empty());
-                provider.runtime.shutdown().await;
+                provider.runtime.shutdown().await.unwrap();
             })
             .await;
     }

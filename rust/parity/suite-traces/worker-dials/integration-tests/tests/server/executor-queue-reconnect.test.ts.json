@@ -1,6 +1,6 @@
 {
   "a queue resumed while its executor reconnects holds its turn until the executor is ready (remote-executor-dials)": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

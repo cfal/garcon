@@ -91,7 +91,7 @@ pub fn create_agent_routes(services: Rc<AgentCatalogRoutes>) -> RouteMap<Route> 
         routes
             .entry(path.into())
             .or_default()
-            .insert(Method::POST, route);
+            .insert(Method::POST, route.workspace_mutation());
     }
     routes
 }

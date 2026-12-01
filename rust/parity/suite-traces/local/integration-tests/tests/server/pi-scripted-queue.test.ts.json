@@ -1,6 +1,6 @@
 {
   "scripted Pi queue lifecycle > [TLV5-CHAT-ID-DISCOVERY.05-PI-SCRIPTED-01] immediately steers a requested chat ID without creating user input": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -50,40 +50,6 @@
             "outcome": "finished",
             "turnId": "{{uuid}}",
             "type": "agent-run-finished"
-          }
-        ]
-      },
-      "[\"{{chatId1}}\",\"chat-activity-updated\"]": {
-        "1": [
-          {
-            "activityStatus": "working",
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
-          },
-          {
-            "activityStatus": "working",
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
-          },
-          {
-            "activityStatus": "working",
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
-          },
-          {
-            "activityStatus": "complete",
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
-          },
-          {
-            "activityStatus": "complete",
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
-          },
-          {
-            "activityStatus": null,
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
           }
         ]
       },
@@ -509,6 +475,25 @@
               "version": 2
             },
             "type": "settings-changed"
+          }
+        ]
+      },
+      "[\"{{chatId1}}\",\"chat-activity-updated\"]": {
+        "1": [
+          {
+            "chatId": "{{chatId1}}",
+            "activityStatus": "working",
+            "type": "chat-activity-updated"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "activityStatus": "complete",
+            "type": "chat-activity-updated"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "activityStatus": null,
+            "type": "chat-activity-updated"
           }
         ]
       }
@@ -1009,6 +994,11 @@
           "{{chatId1}}",
           "chat-activity-updated",
           null
+        ],
+        [
+          "{{chatId1}}",
+          "chat-activity-updated",
+          null
         ]
       ]
     },
@@ -1123,7 +1113,7 @@
     }
   },
   "scripted Pi queue lifecycle > drains queued turns in FIFO order after the active turn": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2563,7 +2553,7 @@
     }
   },
   "scripted Pi queue lifecycle > holds queued entries while paused and dispatches on resume": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3705,7 +3695,7 @@
     }
   },
   "scripted Pi queue lifecycle > never sends a cancelled queue entry to the model": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -4862,7 +4852,7 @@
     }
   },
   "scripted Pi queue lifecycle > rejects a duplicate queued clientRequestId without an extra turn": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

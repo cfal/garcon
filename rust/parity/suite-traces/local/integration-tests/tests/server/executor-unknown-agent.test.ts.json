@@ -1,6 +1,6 @@
 {
   "starts on never-connected or unknown executors report executor unavailability": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
@@ -334,7 +334,7 @@
     }
   },
   "unknown-agent discovery preserves client responses (remote-controller-dials)": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
@@ -595,7 +595,7 @@
     }
   },
   "unknown-agent discovery preserves client responses (remote-executor-dials)": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {

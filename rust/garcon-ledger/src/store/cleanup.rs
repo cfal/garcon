@@ -63,17 +63,34 @@ impl TranscriptLedgerStore {
         }
         .await;
         // One blocking sweep also picks up directories left by an interrupted deletion.
-        tokio::task::spawn_blocking(move || sweep_trash(&root.join(TRASH_DIRECTORY)));
+        let pending = self.trash_removals.token();
+        let sweep = tokio::task::spawn_blocking(move || {
+            let _pending = pending;
+            sweep_trash(&root.join(TRASH_DIRECTORY));
+        });
+        if result.is_err() {
+            // The caller cannot retain the store when startup fails here.
+            let _ = sweep.await;
+        }
         result
     }
 
     pub fn delete_chat(&self, chat_id: &str) -> LedgerResult<()> {
+        self.require_open()?;
         validate_chat_directory_name(chat_id)?;
         let root = PathBuf::from(&self.state.borrow().connections.root_directory);
         if let Some(target) = self.move_chat_to_trash(&root, chat_id)? {
-            tokio::task::spawn_blocking(move || remove_deleted(&target));
+            let pending = self.trash_removals.token();
+            tokio::task::spawn_blocking(move || {
+                let _pending = pending;
+                remove_deleted(&target);
+            });
         }
         Ok(())
+    }
+
+    pub(crate) async fn wait_for_trash_removals(&self) {
+        self.trash_removals.wait().await;
     }
 
     fn move_chat_to_trash(&self, root: &Path, chat_id: &str) -> LedgerResult<Option<PathBuf>> {

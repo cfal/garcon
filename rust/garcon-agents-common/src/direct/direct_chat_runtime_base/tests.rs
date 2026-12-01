@@ -106,6 +106,76 @@ async fn captures_effort_before_initial_provider_work() {
 }
 
 #[tokio::test]
+async fn shutdown_waits_for_a_finalizing_assistant_append() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new();
+            let (answer, response) = oneshot::channel();
+            let (_, runtime) = runtime(fixture.store.clone(), [Completion::Deferred(response)], 5);
+            let (sink, mut events) = mpsc::unbounded_channel();
+            let start = runtime
+                .start_session(DirectStartRequest {
+                    execution: request("run-start", "first message", sink),
+                    on_session_activated: None,
+                })
+                .await
+                .unwrap();
+            let (locked, wait_locked) = oneshot::channel();
+            let (release, wait_release) = oneshot::channel();
+            let hold = spawn_local(Fixture::hold_session(
+                fixture.store.clone(),
+                start.agent_session_id.clone(),
+                locked,
+                wait_release,
+            ));
+            wait_locked.await.unwrap();
+            answer.send("answer").unwrap();
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while !runtime.0.sessions.borrow()[&start.agent_session_id]
+                    .borrow()
+                    .is_finalizing
+                {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("the assistant append entered finalization");
+
+            let mut shutdown = std::pin::pin!(runtime.shutdown());
+            assert!(futures::poll!(&mut shutdown).is_pending());
+            assert!(events.try_recv().is_err());
+            release.send(()).unwrap();
+            hold.await.unwrap();
+            tokio::time::timeout(Duration::from_secs(5), shutdown)
+                .await
+                .expect("shutdown completed after the append settled");
+
+            let event = events
+                .try_recv()
+                .expect("assistant row published before shutdown returned");
+            assert!(matches!(event, AgentRuntimeEvent::Rows { .. }));
+            assert!(matches!(
+                events.try_recv().unwrap(),
+                AgentRuntimeEvent::RunEnded {
+                    outcome: ProviderRunOutcome::Finished { .. },
+                    ..
+                }
+            ));
+            let snapshot = fixture.store.load(&start.agent_session_id).await.unwrap();
+            assert!(matches!(
+                snapshot.records.as_slice(),
+                [DirectSessionRecordV1::User(_), DirectSessionRecordV1::Assistant(assistant)]
+                    if assistant.content == "answer"
+            ));
+            let settled = tokio::fs::read(&snapshot.path).await.unwrap();
+            tokio::task::yield_now().await;
+            assert_eq!(tokio::fs::read(&snapshot.path).await.unwrap(), settled);
+            assert!(events.try_recv().is_err());
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn activates_a_durable_session_before_starting_provider_work() {
     LocalSet::new()
         .run_until(async {

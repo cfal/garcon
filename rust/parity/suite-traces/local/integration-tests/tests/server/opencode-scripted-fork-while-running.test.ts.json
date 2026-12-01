@@ -1,6 +1,6 @@
 {
   "scripted OpenCode fork while running > seeds point and whole-session forks from their native prefixes": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -919,7 +919,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -969,7 +970,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -1114,7 +1116,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -1128,7 +1130,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -1142,7 +1144,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -1156,7 +1158,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       }
     ]
   }

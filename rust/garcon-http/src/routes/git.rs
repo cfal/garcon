@@ -122,6 +122,11 @@ fn create_git_routes_with(
                 }
             }
         });
+        let route = if is_git_mutation(method) {
+            route.workspace_mutation()
+        } else {
+            route
+        };
         (format!("/api/v1/git/{path}"), [(http, route)].into())
     })
     .collect()

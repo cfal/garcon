@@ -1,6 +1,6 @@
 {
   "scripted Pi steering > batches concurrent FIFO steers on a resumed process after a held final reply": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -253,7 +253,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "SCRIPTED_PI_STEER_BATCH_FIRST_STEER_{{marker4}}",
+                  "content": "{{uuid}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -274,7 +274,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "SCRIPTED_PI_STEER_BATCH_SECOND_STEER_{{marker5}}",
+                  "content": "{{uuid}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -295,7 +295,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "SCRIPTED_PI_STEER_BATCH_FIRST_REPLY_{{marker6}}",
+                  "content": "SCRIPTED_PI_STEER_BATCH_FIRST_REPLY_{{marker4}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -313,7 +313,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "SCRIPTED_PI_STEER_BATCH_STEERED_REPLY_{{marker7}}",
+                  "content": "SCRIPTED_PI_STEER_BATCH_STEERED_REPLY_{{marker5}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -1065,7 +1065,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -1115,7 +1116,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -1278,7 +1280,7 @@
     }
   },
   "scripted Pi steering > delivers a steer at the tool boundary without changing a paused future queue": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2205,7 +2207,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -2255,7 +2258,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",

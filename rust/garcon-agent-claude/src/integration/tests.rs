@@ -275,6 +275,81 @@ async fn environment_errors_surface_at_the_facet_that_reads_them() {
         .await;
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn integration_shutdown_waits_for_a_login_child_to_finish_writing() {
+    use std::time::Duration;
+
+    use garcon_cases::fixtures::write_executable;
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::UnixListener,
+    };
+
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let binary = root.path().join("fake-claude");
+            let socket = root.path().join("release.sock");
+            let account = root.path().join("synthetic-account");
+            let listener = UnixListener::bind(&socket).unwrap();
+            write_executable(
+                &binary,
+                format!(
+                    r#"#!/usr/bin/env bun
+const socket = require('node:net').createConnection({});
+process.on('SIGTERM', () => {{}});
+socket.on('end', () => process.exit(1));
+socket.once('data', () => {{
+    require('node:fs').writeFileSync({}, 'settled');
+    process.exit(0);
+}});
+socket.once('connect', () => console.log('https://example.invalid/login'));
+"#,
+                    json!(socket),
+                    json!(account),
+                ),
+                0o700,
+            )
+            .unwrap();
+            let environment = Rc::new(Environment {
+                values: IndexMap::from([(
+                    "CLAUDE_BINARY".into(),
+                    binary.to_str().unwrap().to_owned(),
+                )]),
+                ..Default::default()
+            });
+            let integration = ClaudeAgentIntegration.create(host(root.path(), environment));
+            integration.lifecycle.start().await.unwrap();
+            let auth = integration.auth.as_ref().unwrap().login_capabilities();
+            let launch = auth.launch_login.unwrap().launch_login().await.unwrap();
+            assert!(launch.launched);
+            let (mut peer, _) = listener.accept().await.unwrap();
+
+            let mut stop = Box::pin(integration.lifecycle.stop());
+            let held = futures::poll!(&mut stop).is_pending();
+            assert!(!account.exists());
+            peer.write_u8(b'x').await.unwrap();
+            assert_eq!(
+                tokio::time::timeout(Duration::from_secs(5), peer.read(&mut [0]))
+                    .await
+                    .expect("the login fixture exited after release")
+                    .unwrap(),
+                0
+            );
+            assert!(
+                held,
+                "shutdown returned before the login child wrote and exited"
+            );
+            tokio::time::timeout(Duration::from_secs(5), stop)
+                .await
+                .expect("shutdown joined the login child")
+                .unwrap();
+            assert_eq!(fs::read(account).await.unwrap(), b"settled");
+        })
+        .await;
+}
+
 #[tokio::test]
 async fn validates_model_annotations_without_a_native_session() {
     use garcon_contract::chat_modes::{PermissionMode, ThinkingMode};

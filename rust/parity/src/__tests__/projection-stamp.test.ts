@@ -306,7 +306,7 @@ test('learns a varying UUID inside literal text and checks its identity across f
   expect(golden).not.toContain(uuid(1));
   expect(compareTraces(merged.golden, sample(uuid(4))).problems).toEqual([]);
   for (const invalid of [sample(uuid(4), uuid(5)), sample(uuid(4), uuid(4), 'stop'),
-    sample(uuid(4), uuid(4), 'steer', uuid(100)), sample('{{token1}}')]) {
+    sample(uuid(4), uuid(4), 'steer', uuid(100)), sample(uuid(4).toUpperCase()), sample('{{token1}}')]) {
     expect(compareTraces(merged.golden, invalid).problems).toHaveLength(1);
   }
   const unstable = recordStrictTraces([sample(uuid(1)), sample(uuid(2), uuid(2), 'stop')]);
@@ -319,7 +319,7 @@ test('correlates image data by bytes without making its media type variable', ()
     { ...rows, messages: [{ ordinal: 1, message: { type: 'user', images: [{ data: first }] } }] },
     { ...rows, firstOrdinal: 2, lastOrdinal: 2, messages: [{ ordinal: 2, message: { type: 'user', images: [{ data: second }] } }] },
   );
-  const merged = recordStrictTraces([sample(data('first')), sample(data('second')), sample(data('third'))]);
+  const merged = recordStrictTraces([sample(data('first')), sample(data('other')), sample(data('third'))]);
   expect(merged.unstable).toEqual([]);
   expect(JSON.stringify(traceOf(merged.golden))).toContain('data:image/png;base64,{{token1}}');
   expect(compareTraces(merged.golden, sample(data('fresh'))).problems).toEqual([]);
@@ -335,10 +335,139 @@ test('does not learn contract discriminants even when they look like tokens', ()
 });
 
 test('recognizes the complete session ID even when its base64 suffix starts with hex', () => {
-  const sample = (id: string) => capture({ chatId: chat, type: 'agent-run-failed', error: `Session not found: ses_${id}` });
+  const sample = (id: string, joined = id) => capture({ chatId: chat, type: 'agent-run-failed',
+    error: `Session not found: ses_${id}; retry_ses_${joined}_now` });
   const result = recordStrictTraces([sample('0123456789abcdefG123456789'), sample('aaaaaa0000000zXABCDE000000')]);
   expect(result.unstable).toEqual([]);
   expect(JSON.stringify(traceOf(result.golden))).toContain('Session not found: ses_{{token1}}');
+  expect(JSON.stringify(traceOf(result.golden))).toContain('retry_ses_{{token1}}_now');
+  expect(compareTraces(result.golden, sample('0123456789abcdefG123456789', 'aaaaaa0000000zXABCDE000000')).problems).toHaveLength(1);
+});
+
+test('keeps literal fixture marker stems and does not mistake identifiers for base64', () => {
+  const sample = (token: string) => capture({ ...rows, messages: [{ ordinal: 1, message: { type: 'user', content: token } }] });
+  const recorded = recordStrictTraces([sample('RESTART_FIRST_PROMPT_12345678'), sample('RESTART_FIRST_PROMPT_abcdefab')]);
+  expect(recorded.unstable).toEqual([]);
+  expect(JSON.stringify(traceOf(recorded.golden))).toContain('RESTART_FIRST_PROMPT_{{token1}}');
+  for (const valid of ['RESTART_FIRST_PROMPT_deadbeef', 'RESTART_FIRST_PROMPT_87654321']) {
+    expect(compareTraces(recorded.golden, sample(valid)).problems).toEqual([]);
+  }
+  for (const invalid of ['RESTART_FIRST_PROMPT_ABCDEFAB', 'RESTART_SECOND_REPLY_abcdefab']) {
+    expect(compareTraces(recorded.golden, sample(invalid)).problems).toHaveLength(1);
+  }
+  for (const joiner of ['_', '-', '/']) {
+    const nonToken = (part: string) => sample(['ordinary', 'snake12', 'or', part, 'identifier'].join(joiner));
+    expect(recordStrictTraces([nonToken('kebab'), nonToken('dashed')]).unstable).toHaveLength(1);
+  }
+});
+
+test('anchors provider suffixes after order-free pairing and correlates the endpoint', () => {
+  const settings = (version: number, hex: string, endpointHex = hex, label = 'named_compaction_provider', protocol = 'anthropic'): Json => {
+    const ui: Record<string, Json> = version === 1 ? { enabled: true } : {
+      apiProviderId: `${label}_${hex}`, modelEndpointId: `${label}_${endpointHex}_${protocol}`,
+    };
+    return { type: 'settings-changed', settings: { version, ui } };
+  };
+  const first = settings(1, 'unused');
+  const sample = (hex: string) => capture(first, settings(2, hex));
+  const recorded = recordStrictTraces([sample('a11bce'), capture(settings(2, 'fedaaa'), first)]);
+  expect(recorded.unstable).toEqual([]);
+  expect(JSON.stringify(traceOf(recorded.golden))).toContain('named_compaction_provider_{{token1}}_anthropic');
+  expect(JSON.stringify(traceOf(recorded.golden))).not.toContain('{{token2}}');
+  expect(compareTraces(recorded.golden, capture(settings(2, '555555', '555555'), first)).problems).toEqual([]);
+  for (const bad of [settings(2, '555555', '666666'), settings(2, '555555', '555555', 'another_compaction_provider'),
+    settings(2, '555555', '555555', 'named_compaction_provider', 'openai')]) {
+    expect(compareTraces(recorded.golden, capture(bad, first)).problems).toHaveLength(1);
+  }
+  const ambiguous = recordStrictTraces([capture(settings(2, 'aaaaaa'), settings(2, 'bbbbbb')),
+    capture(settings(2, 'cccccc'), settings(2, 'dddddd'))]);
+  expect(ambiguous.unstable).toHaveLength(1);
+  expect(traceOf(ambiguous.golden)).not.toHaveProperty('tokenAnchors');
+});
+
+test('links deliberate case variants without accepting a different spelling or a base64 substring as hex', () => {
+  const sample = (uuid: string, hex: string, bytes: string, repeat = uuid.toUpperCase()) => capture({ ...rows, messages: [{
+    ordinal: 1, message: { type: 'user', content: `${uuid} then ${repeat}; RESTART_FIRST_PROMPT_${hex} then RESTART_FIRST_PROMPT_${hex.toUpperCase()}; ${bytes}` },
+  }] });
+  const a = '70f94080-2c13-4eb9-922e-4e4e03aa82b7', b = '70f94080-2c13-4eb9-922e-4e4e03aa82b8';
+  const bytes = (hex: string) => `Qz9x${hex}zSg4Go3KgPxA`;
+  const recorded = recordStrictTraces([sample(a, 'abcdefab', bytes('0123456789abcdef')), sample(b, 'aaaaabbb', bytes('fedcba9876543210'))]);
+  expect(recorded.unstable).toEqual([]);
+  expect(JSON.stringify(traceOf(recorded.golden))).toContain('{{token1}} then {{token2}}; RESTART_FIRST_PROMPT_{{token3}} then RESTART_FIRST_PROMPT_{{token4}}; {{token5}}');
+  expect(traceOf(recorded.golden).tokenAnchors).toMatchObject([
+    { kind: 'uuid:36/lower' }, { kind: 'uuid:36/upper', sameCoreAs: 1 },
+    { kind: 'hex:8/lower' }, { kind: 'hex:8/upper', sameCoreAs: 3 }, { kind: 'binary:32:0' },
+  ]);
+  expect(compareTraces(recorded.golden, sample(a, 'abcdefab', bytes('0123456789abcdef'))).problems).toEqual([]);
+  expect(compareTraces(recorded.golden, sample(a.toUpperCase(), 'abcdefab', bytes('0123456789abcdef'))).problems).toHaveLength(1);
+  expect(compareTraces(recorded.golden, sample(a, 'abcdefab', bytes('0123456789abcdef'), b)).problems).toHaveLength(1);
+  expect(compareTraces(recorded.golden, sample(a, 'abcdefab', bytes('0123456789abcdef'), b.toUpperCase())).problems).toHaveLength(1);
+});
+
+test('preserves path components around a temporary-directory nonce', () => {
+  const sample = (suffix: string, repeat = suffix) => capture({ chatId: chat, type: 'agent-run-failed',
+    error: `Could not read /tmp/garcon-fixture-${suffix}/input; retry hint_garcon-fixture-${repeat}_output` });
+  const recorded = recordStrictTraces([sample('Aa0011'), sample('Zy5420')]);
+  expect(recorded.unstable).toEqual([]);
+  expect(JSON.stringify(traceOf(recorded.golden))).toContain('/tmp/garcon-fixture-{{token1}}/input');
+  expect(compareTraces(recorded.golden, sample('654321')).problems).toEqual([]);
+  expect(compareTraces(recorded.golden, sample('654321', '123456')).problems).toHaveLength(1);
+});
+
+test('preserves the context of provider message IDs, Claude tasks, and scripted permission markers', () => {
+  const sample = (nonce: string, tail: string, child: string, derivedChild = child) => capture(
+    { chatId: chat, type: 'agent-run-failed',
+      error: `Expected Message: msg_${tail}; agentId: ${child}; /tmp/tasks/${derivedChild}.output; SCRIPTED_OPENCODE_PERMISSION_start_${nonce}` },
+    { ...rows, messages: [{ ordinal: 1, message: { type: 'user', content: child } }] },
+  );
+  const first = sample('0123456789abcdef0123456789abcdef', '0123456789abcdefG123456789', 'a0123456789abcdef');
+  const second = sample('abcdef0123456789abcdef0123456789', 'aaaaaa0000000zXABCDE000000', 'aabcdef0123456789');
+  const recorded = recordStrictTraces([first, second]);
+  expect(recorded.unstable).toEqual([]);
+  expect(JSON.stringify(traceOf(recorded.golden))).toContain(
+    'Expected Message: msg_{{token1}}; agentId: a{{token2}}; /tmp/tasks/a{{token2}}.output; SCRIPTED_OPENCODE_PERMISSION_start_{{token3}}');
+  expect(JSON.stringify(traceOf(recorded.golden))).toContain('"content":"a{{token2}}"');
+  expect(compareTraces(recorded.golden, sample('0123456789abcdef0123456789abcdef', '0123456789abcdefG123456789',
+    'a9876543210fedcba')).problems).toEqual([]);
+  expect(compareTraces(recorded.golden, sample('0123456789abcdef0123456789abcdef', '0123456789abcdefG123456789',
+    'a0123456789abcdef', 'aabcdef0123456789')).problems).toHaveLength(1);
+  expect(compareTraces(recorded.golden, sample('0123456789abcdef0123456789abcdef', '0123456789abcdefG123456789',
+    'b0123456789abcdef')).problems).toHaveLength(1);
+});
+
+test('binds one base64 encoding across image data and text and distinguishes invalid padding', () => {
+  const sample = (data: string, text = data) => capture({ ...rows, messages: [{ ordinal: 1, message: { type: 'user',
+    images: [{ data: `data:image/png;base64,${data}` }], content: `Bytes: ${text}` } }] });
+  const recorded = recordStrictTraces([sample('YWI='), sample('YWM=')]);
+  expect(recorded.unstable).toEqual([]);
+  const golden = JSON.stringify(traceOf(recorded.golden));
+  expect(golden).toContain('Bytes: {{token1}}');
+  expect(golden).toContain('data:image/png;base64,{{token1}}');
+  expect(compareTraces(recorded.golden, sample('YWQ=')).problems).toEqual([]);
+  // An unused padding bit changes the string but not its decoded bytes.
+  expect(Buffer.from('YWJ=', 'base64')).toEqual(Buffer.from('YWI=', 'base64'));
+  for (const invalid of [sample('YWI'), sample('YWI', 'YWI='), sample('YWI==', 'YWI='), sample('YWJ='), sample('YWI=', 'YWM=')]) {
+    expect(compareTraces(recorded.golden, invalid).problems).toHaveLength(1);
+  }
+});
+
+test('binds after notice lifting and never anchors to an excluded group', () => {
+  const uuid = (n: number) => `70f94080-2c13-4eb9-922e-${String(n).padStart(12, '0')}`;
+  const batch = { type: 'chat-messages', chatId: chat, transcriptViewId: '{{view1}}' };
+  const notice = (ordinal: number) => ({ ...batch, firstOrdinal: ordinal, lastOrdinal: ordinal, messages: [{ ordinal,
+    message: { type: 'transcript-notice', detail: { type: 'inter-agent-message-outcome' } } }] });
+  const user = (ordinal: number, type: string, token: string) => ({ ...batch, firstOrdinal: ordinal, lastOrdinal: ordinal, messages: [{ ordinal,
+    message: { type, content: `Token: ${token}` } }] });
+  const initial = user(1, 'assistant-message', 'trigger');
+  const ignored = (n: number) => ({ type: 'aaa-excluded', chatId: chat, content: `Token: ${uuid(n)}` });
+  const exclusions = [{ suite, chat, type: 'aaa-excluded', reason: 'not part of the stream' }];
+  const original = (n: number) => capture(ignored(n), initial, notice(2), user(3, 'user-message', uuid(n)));
+  const recorded = recordStrictTraces([original(1), original(2)], exclusions);
+  expect(recorded.unstable).toEqual([]);
+  expect(JSON.stringify(traceOf(recorded.golden).tokenAnchors)).not.toContain('aaa-excluded');
+  const moved = capture(initial, user(2, 'user-message', uuid(3)), notice(3));
+  expect(compareTraces(recorded.golden, moved, [], exclusions).problems).toEqual([]);
+  expect(compareTraces(recorded.golden, capture(initial, user(2, 'user-message', 'invalid'), notice(3)), [], exclusions).problems).toHaveLength(1);
 });
 
 test('a golden recorded by an older projection is re-recorded instead of compared', async () => {

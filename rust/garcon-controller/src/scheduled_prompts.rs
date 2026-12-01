@@ -127,6 +127,10 @@ impl ScheduledPrompts {
         self.scheduler.drain().await;
     }
 
+    pub(crate) fn persistence(&self) -> garcon_base::persistence::Persistence {
+        self.store.persistence()
+    }
+
     /// Runs schedule work the way a route does.
     #[cfg(test)]
     pub(crate) fn spawn_tracked<T: 'static>(

@@ -218,6 +218,57 @@ async fn drains_stdout_while_native_path_discovery_is_held_and_routes_queued_eve
 }
 
 #[tokio::test]
+async fn a_native_path_discovery_finishing_after_shutdown_cannot_activate() {
+    scenario(async {
+        let fixture = Fixture::new(FactoryRuntimeOptions::default());
+        let (entered, lookup) = oneshot::channel();
+        let (release, held) = oneshot::channel();
+        let (finished, returned) = oneshot::channel();
+        let path = fixture
+            .root
+            .path()
+            .join(".factory/sessions/synthetic.jsonl");
+        let input = RefCell::new(Some((entered, held, finished, path)));
+        fixture.install_lookup(Rc::new(move |_| {
+            let (entered, held, finished, path) = input.take().unwrap();
+            async move {
+                entered.send(()).unwrap();
+                held.await.unwrap();
+                finished.send(()).unwrap();
+                Ok(Some(path.to_string_lossy().into_owned()))
+            }
+            .boxed_local()
+        }));
+        let mut request = fixture.request("hold");
+        let activated = Rc::new(Cell::new(false));
+        request.on_session_activated = Some(Rc::new({
+            let activated = activated.clone();
+            move |_| {
+                activated.set(true);
+                Ok(())
+            }
+        }));
+        let runtime = fixture.runtime.clone();
+        let start = tokio::task::spawn_local(async move { runtime.start_session(request).await });
+        lookup.await.unwrap();
+
+        fixture.runtime.shutdown().await;
+        let Err(error) = start.await.unwrap() else {
+            panic!("Factory accepted the retired provisional start");
+        };
+        assert_eq!(error.to_string(), "Factory session source retired");
+        release.send(()).unwrap();
+        returned.await.unwrap();
+        assert!(
+            !activated.get(),
+            "a retired discovery must not activate the session"
+        );
+        assert!(fixture.events.borrow().is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn bounds_native_path_discovery_and_aborts_the_recursive_lookup_on_timeout() {
     scenario(async {
         let fixture = Fixture::new(FactoryRuntimeOptions {

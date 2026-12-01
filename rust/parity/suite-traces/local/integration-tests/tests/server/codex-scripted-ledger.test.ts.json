@@ -1,6 +1,6 @@
 {
   "[TLV5-A01-CODEX-SCRIPTED-01] restores accepted input without inventing held Codex output after a crash": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -563,7 +563,7 @@
     }
   },
   "[TLV5-L04.01-CODEX-SCRIPTED-01] [TLV5-L05.01-CODEX-SCRIPTED-01] [TLV5-L06.02-CODEX-SCRIPTED-01] commits Codex input before dispatch and orders session, tool, reply, and terminal rows": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1665,7 +1665,7 @@
     }
   },
   "[TLV5-L04.02-CODEX-SCRIPTED-01] commits exact steer input before delivering it to Codex": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2537,7 +2537,7 @@
     }
   },
   "[TLV5-L07.07-CODEX-SCRIPTED-01] keeps the established Codex source when another native start fails": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3862,7 +3862,7 @@
     }
   },
   "[TLV5-L10.02-CODEX-SCRIPTED-01] reloads only the bound Codex thread without duplicating the frozen prefix": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -5433,7 +5433,7 @@
     }
   },
   "[TLV5-L11.03-CODEX-SCRIPTED-01] commits a Codex error only to its owning operation while another chat stays live": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -7221,7 +7221,7 @@
     }
   },
   "[TLV5-PERM.01-CODEX-SCRIPTED-02] [TLV5-PERM.02-CODEX-SCRIPTED-01] [TLV5-PERM.04-CODEX-SCRIPTED-02] [TLV5-PERM.06-CODEX-SCRIPTED-01] fences distinct permission occurrences from real Codex clients": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

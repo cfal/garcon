@@ -2,7 +2,7 @@
 
 use std::{collections::HashSet, future::Future, rc::Rc};
 
-use garcon_base::{event_loop::spawn_started, keyed_lock::KeyedLock};
+use garcon_base::{event_loop::spawn_started, keyed_lock::KeyedLock, persistence::Persistence};
 use tokio_util::task::TaskTracker;
 
 use crate::preambles::store::PreambleStore;
@@ -13,6 +13,7 @@ pub struct SnippetShortNameCoordinator {
     snippets: Rc<SnippetStore>,
     preambles: Rc<PreambleStore>,
     lock: KeyedLock,
+    persistence: Persistence,
     tasks: TaskTracker,
 }
 
@@ -22,6 +23,7 @@ impl SnippetShortNameCoordinator {
             snippets,
             preambles,
             lock: KeyedLock::new(),
+            persistence: Persistence::default(),
             tasks: TaskTracker::new(),
         }
     }
@@ -41,8 +43,8 @@ impl SnippetShortNameCoordinator {
         let coordinator = self.clone();
         self.track_mutation(async move {
             coordinator
-                .lock
-                .run_exclusive("snippet-short-names", || work, None)
+                .persistence
+                .run_exclusive(&coordinator.lock, "snippet-short-names", || work)
                 .await?
         })
         .await
@@ -58,6 +60,10 @@ impl SnippetShortNameCoordinator {
     pub async fn drain(&self) {
         self.tasks.close();
         self.tasks.wait().await;
+    }
+
+    pub fn persistence(&self) -> Persistence {
+        self.persistence.clone()
     }
 }
 

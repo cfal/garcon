@@ -1,6 +1,6 @@
 {
   "agent switch compaction > carries a small history in full and records why no compaction ran": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2380,7 +2380,7 @@
     }
   },
   "agent switch compaction > compacts a large Direct-to-native handoff": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -5784,7 +5784,7 @@
     }
   },
   "agent switch compaction > compacts a large native-to-Direct handoff": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -12720,7 +12720,7 @@
     }
   },
   "agent switch compaction > defers compaction through promptless switches, switching back, and restart until Send": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -16531,7 +16531,7 @@
     }
   },
   "agent switch compaction > does not retry when a held compaction is cancelled": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -19652,7 +19652,7 @@
     }
   },
   "agent switch compaction > reports missing compaction configuration on Send without reverting a promptless selection": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -22894,7 +22894,7 @@
     }
   },
   "agent switch compaction > requires compaction for a large history and succeeds after it is enabled": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -26364,7 +26364,7 @@
     }
   },
   "agent switch compaction > retries one invalid result from the original history at a smaller budget": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -30944,7 +30944,7 @@
     }
   },
   "agent switch compaction > stops after two provider failures without changing ownership or transcript": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

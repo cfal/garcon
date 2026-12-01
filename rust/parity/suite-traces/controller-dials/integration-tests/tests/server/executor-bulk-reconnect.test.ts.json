@@ -1,6 +1,6 @@
 {
   "bulk mutation recovery preserves native turns and never reapplies a completed save (remote-controller-dials)": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

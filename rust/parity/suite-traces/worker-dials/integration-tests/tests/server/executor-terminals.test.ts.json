@@ -1,6 +1,6 @@
 {
   "real PTYs preserve identity and jobs through browser/controller replacement (remote-executor-dials)": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {

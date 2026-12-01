@@ -1,9 +1,7 @@
 use std::{cell::RefCell, io};
 
-use tokio::{
-    sync::mpsc,
-    task::{LocalSet, spawn_local},
-};
+use garcon_base::event_loop::spawn_started;
+use tokio::{sync::mpsc, task::LocalSet};
 
 use crate::{
     indexer::IndexerWorker,
@@ -121,7 +119,8 @@ async fn empty_resync_publishes_startup_phases_when_worker_replies_arrive_togeth
                 listener.borrow_mut().push(status.clone());
             }));
             service.enable(&CancellationToken::new()).await.unwrap();
-            let resync = spawn_local({
+            // Start the resync request before the local queue gets another poll.
+            let resync = spawn_started({
                 let service = service.clone();
                 async move {
                     assert!(service.chat_states().await.unwrap().is_empty());
@@ -131,8 +130,8 @@ async fn empty_resync_publishes_startup_phases_when_worker_replies_arrive_togeth
 
             // Both requests are waiting before the controller can poll either reply.
             let counts = held.recv().await.unwrap();
-            let chats = held.recv().await.unwrap();
             assert!(matches!(counts.request, IndexerRequest::StatusSnapshot));
+            let chats = held.recv().await.unwrap();
             assert!(matches!(chats.request, IndexerRequest::ChatStates));
             counts
                 .reply

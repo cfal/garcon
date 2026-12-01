@@ -1,6 +1,6 @@
 {
   "prompt refinement > constrains snippet refinement and rejects changed template tokens": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
@@ -264,11 +264,13 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ]
       ]
     },
@@ -289,7 +291,7 @@
     }
   },
   "prompt refinement > refines prompt using the saved target and complete template": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
@@ -553,11 +555,13 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ]
       ]
     },
@@ -578,7 +582,7 @@
     }
   },
   "prompt refinement > refines ticket-comment using the saved target and complete template": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
@@ -842,11 +846,13 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ]
       ]
     },
@@ -867,7 +873,7 @@
     }
   },
   "prompt refinement > refines ticket-description using the saved target and complete template": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
@@ -1131,11 +1137,13 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ]
       ]
     },

@@ -91,10 +91,10 @@ impl AgentIntegrationClass for ShellIntegration {
         ));
         let lifecycle = IntegrationLifecycle::new(IntegrationLifecycleOptions {
             start: Some(Box::new({
-                let store = store.clone();
+                let runtime = runtime.clone();
                 move || {
-                    let store = store.clone();
-                    async move { store.initialize().await }.boxed_local()
+                    let runtime = runtime.clone();
+                    async move { runtime.start().await }.boxed_local()
                 }
             })),
             stop: Some(Box::new({

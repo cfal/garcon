@@ -83,16 +83,21 @@ enum Body {
 pub fn create_telegram_routes(services: TelegramRouteServices) -> RouteMap<Route> {
     let route = |action, body| {
         let services = services.clone();
-        Route::new(RouteMetadata::default(), move |request, _, _| {
+        let route = Route::new(RouteMetadata::default(), move |request, _, context| {
             let services = services.clone();
             async move {
                 let raw = match body {
                     Body::Ignored => Value::Null,
                     Body::Json => read_json_body(request).await?,
                 };
-                dispatch(services, action, raw).await
+                dispatch(services, action, raw, context).await
             }
-        })
+        });
+        if matches!(action, Action::Test | Action::TokenTest) {
+            route
+        } else {
+            route.workspace_mutation()
+        }
     };
     use Action::*;
     RouteMap::from([
@@ -129,9 +134,14 @@ pub fn create_telegram_routes(services: TelegramRouteServices) -> RouteMap<Route
 
 // A request outlives its client, as in the original. Only shutdown ends it,
 // before it persists anything; what it has already admitted is drained.
-async fn dispatch(services: TelegramRouteServices, action: Action, raw: Value) -> RouteResult {
+async fn dispatch(
+    services: TelegramRouteServices,
+    action: Action,
+    raw: Value,
+    context: crate::http_route_types::HttpRouteContext,
+) -> RouteResult {
     let (requests, writes) = (services.requests.clone(), services.writes.clone());
-    let run = async move { handle(&services, action, &raw).await };
+    let run = async move { handle(&services, action, &raw, &context).await };
     if matches!(
         action,
         Action::DeleteToken | Action::Link | Action::DeleteRecipient
@@ -146,21 +156,26 @@ async fn dispatch(services: TelegramRouteServices, action: Action, raw: Value) -
     }
 }
 
-async fn handle(services: &TelegramRouteServices, action: Action, raw: &Value) -> RouteResult {
+async fn handle(
+    services: &TelegramRouteServices,
+    action: Action,
+    raw: &Value,
+    context: &crate::http_route_types::HttpRouteContext,
+) -> RouteResult {
     use Action::*;
     match action {
         Test => reply_to_test(test(services).await),
         TokenTest => token_test(services, &as_json_body(raw))
             .await
             .or_else(|error| unknown_error_response(error.as_ref())),
-        PutToken => put_token(services, &as_json_body(raw))
+        PutToken => put_token(services, &as_json_body(raw), context)
             .await
             .or_else(|error| unknown_error_response(error.as_ref())),
         DeleteToken => delete_token(services)
             .await
             .or_else(|error| unknown_error_response(error.as_ref())),
         Link => reply_or_corrupt(link(services).await),
-        Resolve => reply_or_corrupt(resolve(services).await),
+        Resolve => reply_or_corrupt(resolve(services, context).await),
         DeleteRecipient => delete_recipient(services)
             .await
             .or_else(|error| unknown_error_response(error.as_ref())),
@@ -293,6 +308,7 @@ struct Changed<'a> {
 async fn put_token(
     services: &TelegramRouteServices,
     body: &Map<String, Value>,
+    context: &crate::http_route_types::HttpRouteContext,
 ) -> ExecutorResult<RouteResponse> {
     let bot_token = bot_token(body);
     if bot_token.is_empty() {
@@ -312,6 +328,7 @@ async fn put_token(
         Err(error) => return token_test_failed(error.as_ref()),
     };
     let bot_token = bot_token.to_owned();
+    context.assert_workspace_write()?;
     persist(services, |services| async move {
         services
             .telegram
@@ -353,7 +370,10 @@ async fn link(services: &TelegramRouteServices) -> ExecutorResult<RouteResponse>
     )?)
 }
 
-async fn resolve(services: &TelegramRouteServices) -> ExecutorResult<RouteResponse> {
+async fn resolve(
+    services: &TelegramRouteServices,
+    context: &crate::http_route_types::HttpRouteContext,
+) -> ExecutorResult<RouteResponse> {
     let Some(pending) = services.telegram.pending_recipient_link() else {
         return Ok(link_changed_response()?);
     };
@@ -367,6 +387,7 @@ async fn resolve(services: &TelegramRouteServices) -> ExecutorResult<RouteRespon
         .await;
     microtask_hop().await;
     let result = result?;
+    context.assert_workspace_write()?;
     persist(services, |services| async move {
         link_result(&services, &pending, result).await
     })

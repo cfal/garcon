@@ -1,6 +1,6 @@
 {
   "ticket CLI public server integration > creates with a captured folder default, shares comments and fields with HTTP, and retries after restart and directory movement": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
@@ -230,7 +230,7 @@
     }
   },
   "ticket CLI public server integration > denies outside-base defaults but permits an explicit project without touching that directory": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {

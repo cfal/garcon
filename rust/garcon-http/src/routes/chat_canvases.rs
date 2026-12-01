@@ -48,6 +48,7 @@ pub fn create_canvas_routes(store: &Rc<CanvasStore>) -> RouteMap<Route> {
             let store = store.clone();
             async move { mutate(&store, request, operation).await }
         })
+        .workspace_mutation()
     };
     RouteMap::from([(
         "/api/v1/chat-canvases".into(),

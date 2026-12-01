@@ -1,6 +1,6 @@
 {
   "refuses an ill-formed Shell queue create before execution": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2207,7 +2207,7 @@
     }
   },
   "refuses an ill-formed Shell queue edit before execution": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -4455,7 +4455,7 @@
     }
   },
   "refuses persisted ill-formed Shell schedules after controller restart": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

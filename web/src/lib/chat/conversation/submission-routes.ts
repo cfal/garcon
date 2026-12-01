@@ -274,7 +274,7 @@ export async function submitDraftRoute(
 		const response = await submission.submit();
 		deps.chatState.markOptimisticUserInputDelivered(context.chatId, submission.clientMessageId);
 		deps.sessions.applyStartEntry(response.chat);
-		if (response.status !== 'accepted' || !pendingReply.beginTurn(response.turnId)) {
+		if (!pendingReply.apply(response)) {
 			deps.startupCoordinator.completeStartup(chatId);
 		}
 		return 'accepted';
@@ -324,7 +324,7 @@ export async function submitRunRoute(
 		const response = await submission.submit();
 		deps.chatState.markOptimisticUserInputDelivered(context.chatId, submission.clientMessageId);
 		deps.chatState.clearResendExclusions();
-		pendingReply.beginTurn(response.turnId);
+		pendingReply.apply(response);
 		if (response.tagMutation) {
 			void deps.sessions.observeCommandTagMutation(context.chatId, response.tagMutation);
 		}

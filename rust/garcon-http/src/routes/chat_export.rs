@@ -65,6 +65,7 @@ fn export_route(
             Ok(reply)
         }
     })
+    .workspace_mutation()
 }
 
 fn export_query(url: &Url) -> Result<TranscriptExportRequest, DomainError> {
