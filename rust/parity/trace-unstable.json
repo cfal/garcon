@@ -925,13 +925,6 @@
   {
     "lane": "local",
     "suite": "integration-tests/tests/server/codex-scripted-steer.test.ts",
-    "test": "scripted Codex strict steering > [TLV5-CHAT-ID-DISCOVERY.05-CODEX-SCRIPTED-01] immediately steers sequential chat ID requests in one run without creating user input",
-    "path": "$.broadcasts",
-    "reason": "2 orders in three original samples (runs 1/3 vs 2). Run 1 vs 2, socket 1 index 7: settings-changed vs chat-processing-updated for chat 1 (running) (changed span [7,10) vs [7,10); 36/36 total)."
-  },
-  {
-    "lane": "local",
-    "suite": "integration-tests/tests/server/codex-scripted-steer.test.ts",
     "test": "scripted Codex strict steering > delivers concurrent steers in committed ledger order",
     "path": "$.broadcasts",
     "reason": "2 orders in three original samples (runs 1/3 vs 2). Run 1 vs 2, socket 1 index 17: chat-messages for chat 1 (3,3) vs settings-changed (changed span [17,20) vs [17,20); 28/28 total)."
@@ -942,20 +935,6 @@
     "test": "scripted Codex strict steering > steers the active turn once ahead of a paused future queue",
     "path": "$.broadcasts",
     "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 7: chat-processing-updated for chat 1 (running) vs settings-changed (changed span [7,10) vs [7,10); 48/48 total). Run 1 vs 3, socket 1 index 7: chat-processing-updated for chat 1 (running) vs settings-changed (changed span [7,19) vs [7,19); 48/48 total)."
-  },
-  {
-    "lane": "controller-dials",
-    "suite": "integration-tests/tests/server/codex-scripted-steer.test.ts",
-    "test": "scripted Codex strict steering > [TLV5-CHAT-ID-DISCOVERY.05-CODEX-SCRIPTED-01] immediately steers sequential chat ID requests in one run without creating user input",
-    "path": "$.broadcasts",
-    "reason": "2 orders in three original samples (runs 1 vs 2/3). Run 1 vs 2/3, socket 1 index 7: chat-processing-updated for chat 1 (running) vs settings-changed (changed span [7,36) vs [7,35); 37/36 total)."
-  },
-  {
-    "lane": "worker-dials",
-    "suite": "integration-tests/tests/server/codex-scripted-steer.test.ts",
-    "test": "scripted Codex strict steering > [TLV5-CHAT-ID-DISCOVERY.05-CODEX-SCRIPTED-01] immediately steers sequential chat ID requests in one run without creating user input",
-    "path": "$.broadcasts",
-    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 7: chat-processing-updated for chat 1 (running) vs settings-changed (changed span [7,36) vs [7,35); 37/36 total). Run 1 vs 3, socket 1 index 7: chat-processing-updated for chat 1 (running) vs settings-changed (changed span [7,36) vs [7,35); 37/36 total)."
   },
   {
     "lane": "worker-dials",
