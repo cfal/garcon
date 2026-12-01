@@ -602,55 +602,6 @@
   },
   {
     "lane": "local",
-    "suite": "integration-tests/tests/server/delegated-start-progress.test.ts",
-    "test": "delegated startup progress > acknowledges before compaction, releases the parent, and replays durable milestones",
-    "path": "$.broadcasts",
-    "reason": "Two of three original full receive orders captured the parent working activity at socket 1 index 181 before restart; one ended after the preceding running frame."
-  },
-  {
-    "lane": "controller-dials",
-    "suite": "integration-tests/tests/server/delegated-start-progress.test.ts",
-    "test": "delegated startup progress > acknowledges before compaction, releases the parent, and replays durable milestones",
-    "path": "$.broadcasts",
-    "reason": "One of three original orders captured the parent running and working frames at socket 1 indices 180-181 and socket 2 indices 16-17 before restart; two ended before both frames."
-  },
-  {
-    "lane": "controller-dials",
-    "suite": "integration-tests/tests/server/delegated-start-progress.test.ts",
-    "test": "delegated startup progress > retains the accepted child and returns its failed turn when compaction exhausts retries",
-    "path": "$.broadcasts",
-    "reason": "One of three original orders captured the parent running and working frames at socket 1 indices 165-166 before restart; two ended before both frames."
-  },
-  {
-    "lane": "controller-dials",
-    "suite": "integration-tests/tests/server/delegated-start-progress.test.ts",
-    "test": "delegated startup progress > stops compaction promptly and reports interruption for the accepted child",
-    "path": "$.broadcasts",
-    "reason": "Two of three original orders captured the parent running and working frames at socket 1 indices 166-167 before teardown; one ended before both frames."
-  },
-  {
-    "lane": "worker-dials",
-    "suite": "integration-tests/tests/server/delegated-start-progress.test.ts",
-    "test": "delegated startup progress > acknowledges before compaction, releases the parent, and replays durable milestones",
-    "path": "$.broadcasts",
-    "reason": "All three original orders differed. One had settings-changed at socket 1 index 23 and no trailing parent running/working frames. Two had it at index 17 and the tails at socket 1 indices 180-181 and socket 2 indices 16-17. One of those two also captured executors-changed at socket 3 index 1 after restart."
-  },
-  {
-    "lane": "worker-dials",
-    "suite": "integration-tests/tests/server/delegated-start-progress.test.ts",
-    "test": "delegated startup progress > retains the accepted child and returns its failed turn when compaction exhausts retries",
-    "path": "$.broadcasts",
-    "reason": "All three original orders differed. One omitted the trailing parent running and working frames at socket 1 indices 165-166; two captured both. Only one of those two received settings-changed at index 17 rather than 18."
-  },
-  {
-    "lane": "worker-dials",
-    "suite": "integration-tests/tests/server/delegated-start-progress.test.ts",
-    "test": "delegated startup progress > stops compaction promptly and reports interruption for the accepted child",
-    "path": "$.broadcasts",
-    "reason": "Two of three original orders captured the parent running and working frames at socket 1 indices 166-167 before teardown; one ended before both frames."
-  },
-  {
-    "lane": "local",
     "suite": "integration-tests/tests/server/garcon-child-results.test.ts",
     "test": "delegated snapshot turns and results > cross-agent snapshot child resumes and reports exact turns",
     "path": "$.broadcasts",

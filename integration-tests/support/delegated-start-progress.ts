@@ -1,6 +1,6 @@
 import type { ApiProviderCatalogEntry } from '../../common/api-providers.js';
 import type { AgentStartOutcomeNoticeDetail } from '../../common/garcon-agent-result.js';
-import type { ChatMessagesMessage } from '../../common/ws-events.js';
+import type { AgentRunFinishedMessage, ChatMessagesMessage } from '../../common/ws-events.js';
 import { messagesOfType } from './chat-assertions.js';
 import type { IntegrationFixture } from './integration-fixture.js';
 import { INTEGRATION_OPENAI_API_KEY } from './openai-test-contract.js';
@@ -57,6 +57,19 @@ export async function waitForStartOutcome(
     .find((message) => message.detail?.type === 'agent-start-outcome' && message.detail.status === status)?.detail;
   if (detail?.type !== 'agent-start-outcome') throw new Error('Missing delegated startup outcome');
   return detail;
+}
+
+// After its request turn, the parent runs a turn for each start outcome it is
+// told about and any turn the test starts. Waiting for the last of them keeps
+// its frames out of the teardown or restart that follows.
+export async function waitForParentTurnsFinished(
+  fixture: IntegrationFixture, parent: string, requestTurnId: string, cursor: number, count: number,
+): Promise<void> {
+  await fixture.client.waitForEventCount(
+    (event): event is AgentRunFinishedMessage => event.type === 'agent-run-finished'
+      && event.chatId === parent && event.turnId !== requestTurnId,
+    count, `parent turns after the request (${count})`, { afterIndex: cursor },
+  );
 }
 
 export async function startupPhases(fixture: IntegrationFixture, chatId: string) {
