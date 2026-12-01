@@ -1,5 +1,9 @@
 # Unit coverage dispositions
 
+Native shutdown barriers are held by `shutdown_drain_waits_for_every_exit_after_bounded_attempts_expire`,
+`closing_a_binding_joins_an_admitted_resume_without_late_publication`,
+`stop_drains_a_pty_spawn_already_in_progress`, and `starts_the_lookup_before_a_caller_can_clear_the_cache`.
+
 One row per original unit test file owned by `garcon-agents-common`, relative to the
 repository root. `Tests` counts the declarations in the file. A status is
 `tests`, `recording`, `suite`, `not applicable` or `unreviewed`; see

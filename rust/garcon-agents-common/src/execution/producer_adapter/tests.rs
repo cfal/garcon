@@ -1055,6 +1055,46 @@ async fn resume_returns_a_handle_before_native_settlement_and_cancels_before_abo
 }
 
 #[tokio::test]
+async fn closing_a_binding_joins_an_admitted_resume_without_late_publication() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new().await;
+            let directory = tempfile::tempdir().unwrap();
+            let journal = directory.path().join("resume-settled");
+            let (release, write) = oneshot::channel();
+            fixture.runtime.resume.replace(Rc::new({
+                let journal = journal.clone();
+                let write = RefCell::new(Some(write));
+                move |request, publish| {
+                    let write = write.take().unwrap();
+                    let journal = journal.clone();
+                    Box::pin(async move {
+                        write.await.unwrap();
+                        assert!(request.context.admission.signal().is_cancelled());
+                        std::fs::write(journal, b"settled")?;
+                        publish(row("late resume"));
+                        Ok(())
+                    })
+                }
+            }));
+            fixture
+                .adapter
+                .resume(resume(&fixture.source), None)
+                .await
+                .unwrap();
+            let mut closing = pin!(fixture.close());
+            assert!(futures::poll!(&mut closing).is_pending());
+            assert!(!journal.exists());
+
+            release.send(()).unwrap();
+            closing.await;
+            assert_eq!(std::fs::read(journal).unwrap(), b"settled");
+            assert!(fixture.wire_events().is_empty());
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn publishes_one_terminal_when_resume_reports_failure_and_then_rejects() {
     LocalSet::new()
         .run_until(async {
