@@ -28,7 +28,7 @@ use super::{
     sdk_client::OpenCodeClient,
     sse_events::{SseEvent, stream_global_events},
 };
-use crate::js::{AbortSignal, SharedError, error, error_of, log_fields, log_panic, shared_error};
+use crate::js::{AbortSignal, SharedError, error, error_of, log_fields, shared_error};
 
 type ReadyResult = Result<(), SharedError>;
 type Ready = Shared<LocalBoxFuture<'static, ReadyResult>>;
@@ -309,10 +309,18 @@ impl OpenCodeGlobalEventListener {
         let directory = state.readiness_directory.clone();
         state.attempt = Some(attempt.clone());
         drop(state);
+        // The instance this generation starts against; the reader refreshes it
+        // once it holds a client. A reader that never got one cannot retire an
+        // instance another caller started meanwhile.
         let reader = ReaderGuard {
             listener: self.clone(),
             attempt: attempt.clone(),
-            instance_generation: Cell::default(),
+            instance_generation: Cell::new(
+                self.options
+                    .instance_generation
+                    .as_ref()
+                    .map(|capture| capture()),
+            ),
             failure: RefCell::default(),
             armed: Cell::new(true),
         };
@@ -361,10 +369,9 @@ impl OpenCodeGlobalEventListener {
                 reader
                     .failure
                     .replace(Some(shared_error("Error", report.summary())));
-                log_panic(
+                report.log_agent(
                     self.options.logger.as_ref(),
                     "OpenCode event stream reader panicked; retiring the instance",
-                    &report,
                     &[],
                 );
             }
@@ -393,6 +400,7 @@ impl OpenCodeGlobalEventListener {
         if !self.is_current(attempt.generation) {
             return Ok(());
         }
+        test_fault::maybe_panic("opencode.global_events.connect");
         let client = (self.options.get_client)().await?;
         if !self.is_current(attempt.generation) {
             return Err(error(
@@ -434,10 +442,9 @@ impl OpenCodeGlobalEventListener {
             match dispatched {
                 Ok(handled) => handled?,
                 // One event's handler is not the stream's state, so the stream continues.
-                Err(report) => log_panic(
+                Err(report) => report.log_agent(
                     self.options.logger.as_ref(),
                     "OpenCode event handler panicked",
-                    &report,
                     &[],
                 ),
             }
@@ -584,20 +591,24 @@ impl OpenCodeGlobalEventListener {
         failure: SharedError,
         instance_generation: Option<u64>,
     ) {
-        attempt.settle(Err(failure.clone()));
-        if !attempt.signal.aborted() {
-            attempt.signal.abort(failure.clone());
-        }
-        if !self.is_current(attempt.generation) {
-            return;
-        }
-        // The reader's state may be torn, so the owner closes this generation
-        // instead of reconnecting the stream to the same instance.
-        let retire = self.options.retire_instance.clone();
+        // Runs from a Drop, possibly while unwinding, where a second panic aborts.
         let _ = contain_sync("opencode.global_events.retire", || {
-            spawn_local(retire(failure, instance_generation));
+            attempt.settle(Err(failure.clone()));
+            if !attempt.signal.aborted() {
+                attempt.signal.abort(failure.clone());
+            }
+            if !self.is_current(attempt.generation) {
+                return;
+            }
+            // The reader's state may be torn, so the owner closes this generation
+            // instead of reconnecting the stream to the same instance.
+            let retire = (self.options.retire_instance)(failure, instance_generation);
+            // Outside a LocalSet the spawn fails, and the listener still closes.
+            let _ = contain_sync("opencode.global_events.retire_spawn", || {
+                spawn_local(retire);
+            });
+            self.close();
         });
-        self.close();
     }
 
     fn is_current(&self, generation: u64) -> bool {

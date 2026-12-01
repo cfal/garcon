@@ -1,3 +1,4 @@
+use garcon_base::panic_containment::{defer, test_fault};
 use garcon_contract::chat_modes::PermissionMode;
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode as Code},
@@ -365,14 +366,24 @@ impl OpenCodeRuntime {
         self.pending_session_aborts
             .borrow_mut()
             .insert(session.clone(), pending.clone());
+        // Armed before the spawn, so an abort task dropped or unwinding before
+        // it settles still lets a later stop request abort the session.
+        let release = defer({
+            let runtime = self.clone();
+            let session = session.clone();
+            move || {
+                runtime
+                    .pending_session_aborts
+                    .borrow_mut()
+                    .shift_remove(&session);
+            }
+        });
         let runtime = self.clone();
         let id = id.to_owned();
         spawn_local(async move {
+            test_fault::maybe_panic("opencode.session_abort");
             let result = runtime.abort_running_session(&id, &session, &turn).await;
-            runtime
-                .pending_session_aborts
-                .borrow_mut()
-                .shift_remove(&session);
+            release.run_now();
             let _ = send.send(result);
         });
         pending.boxed_local()

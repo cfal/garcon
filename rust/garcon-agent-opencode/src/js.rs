@@ -12,7 +12,6 @@ use std::sync::LazyLock;
 
 pub use garcon_base::errors::SharedDiagnosticError as SharedError;
 use garcon_base::errors::{DiagnosticError, ErrorMetadata, NamedError};
-use garcon_base::log::create_logger;
 use garcon_base::panic_containment::{PanicReport, contain_sync};
 pub use garcon_interface::abort_signal::AbortSignal;
 use garcon_interface::host::AgentLogger;
@@ -183,22 +182,16 @@ pub fn log_fields<const N: usize>(entries: [(&str, Value); N]) -> IndexMap<Strin
         .collect()
 }
 
-/// Logs a contained panic through a provider logger without unwinding. The
-/// fields are the report's own followed by `context`; a logger that panics is
-/// contained and the report goes to the process log instead.
-pub fn log_panic(
-    logger: &dyn AgentLogger,
-    message: &str,
-    report: &PanicReport,
-    context: &[(&str, Value)],
-) {
-    let fields = report.log_fields(context);
-    if let Err(failed) = contain_sync("opencode.panic_log", || {
-        logger.error(message, Some(&fields));
-    }) {
-        let process = create_logger("opencode");
-        report.log_with(&process, message, context);
-        failed.log(&process, "Logger panicked while logging a panic report");
+/// Writes an ordinary log line where an unwinding logger would skip work that
+/// must still happen. A logger that panics is reported through `log_agent`,
+/// which falls back to the process log.
+pub fn log_contained(logger: &dyn AgentLogger, message: &str, log: impl FnOnce()) {
+    if let Err(report) = contain_sync("opencode.log", log) {
+        report.log_agent(
+            logger,
+            "OpenCode logger panicked",
+            &[("message", Value::String(message.to_owned()))],
+        );
     }
 }
 

@@ -22,7 +22,7 @@ use super::{
     endpoint_coordinator::OpenCodeEndpointCoordinator,
     turn_events::{OpenCodeSession, SessionStatus},
 };
-use crate::js::{log_fields, log_panic};
+use crate::js::{log_contained, log_fields};
 
 const DEFAULT_RETIREMENT_DELAY_MS: f64 = 30_000.0;
 const DEFAULT_RETIREMENT_CHECK_INTERVAL_MS: f64 = 5_000.0;
@@ -128,10 +128,11 @@ impl OpenCodeIdleLifecycle {
             let retired = self.retire_instance().await;
             test_fault::maybe_panic("opencode.idle_retirement.settled");
             if let Err(error) = retired {
-                self.options.logger.error(
-                    "OpenCode idle retirement check failed",
-                    Some(&log_fields([("error", json!(error.to_string()))])),
-                );
+                let message = "OpenCode idle retirement check failed";
+                let fields = log_fields([("error", json!(error.to_string()))]);
+                log_contained(self.options.logger.as_ref(), message, || {
+                    self.options.logger.error(message, Some(&fields));
+                });
             }
         });
     }
@@ -169,10 +170,9 @@ impl OpenCodeIdleLifecycle {
                         contain_sync("opencode.idle_retirement", || lifecycle.retire_if_idle());
                     // The next tick checks again from the runtime's current state.
                     Ok(retired.unwrap_or_else(|report| {
-                        log_panic(
+                        report.log_agent(
                             lifecycle.options.logger.as_ref(),
                             "OpenCode idle retirement check panicked",
-                            &report,
                             &[],
                         );
                         false
