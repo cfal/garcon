@@ -1329,9 +1329,10 @@ impl ChatExecutionCoordinator {
                         ),
                     };
                 }
-                // A launch reply can outlive the completed turn and its producer.
+                // A committed terminal owns the outcome before settlement. Unlike
+                // Bun's direct catch, this fallback applies its ledger and queue fence.
                 let publish = if reservation.execution_admission.signal().is_cancelled()
-                    || (attempt.is_settled() && attempt.has_terminal_commit())
+                    || attempt.has_terminal_commit()
                 {
                     Ok(())
                 } else {
