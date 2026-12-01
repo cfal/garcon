@@ -9,7 +9,7 @@ use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
 use crate::cli_process_transport::{
-    ClaudeProcessOptions, ClaudeProcessTransport, ClaudeProcessTransportOptions,
+    ClaudeProbeTasks, ClaudeProcessOptions, ClaudeProcessTransport, ClaudeProcessTransportOptions,
     spawn_claude_subprocess,
 };
 
@@ -81,6 +81,7 @@ struct DiscoveryState {
     new_request_id: Rc<dyn Fn() -> String>,
     cache: RefCell<IndexMap<String, CacheEntry>>,
     in_flight: RefCell<IndexMap<String, Discovery>>,
+    tasks: ClaudeProbeTasks,
 }
 
 pub struct ClaudeSlashCommandDiscovery(Rc<DiscoveryState>);
@@ -115,10 +116,12 @@ impl ClaudeSlashCommandDiscovery {
             new_request_id,
             cache: RefCell::default(),
             in_flight: RefCell::default(),
+            tasks: ClaudeProbeTasks::default(),
         }))
     }
 
     pub async fn discover(&self, project_path: &str) -> ExecutorResult<Vec<SlashCommand>> {
+        self.0.tasks.assert_open()?;
         if let Some(cached) = self.0.cache.borrow().get(project_path)
             && cached.expires_at > self.0.clock.now_ms()
         {
@@ -136,9 +139,11 @@ impl ClaudeSlashCommandDiscovery {
         let project_path = project_path.to_owned();
         let probe_path = project_path.clone();
         let state = Rc::downgrade(&self.0);
+        let tasks = self.0.tasks.clone();
         let probe = async move {
             let commands =
-                probe_claude_slash_commands(&probe_path, binary, env_overrides, logger, id).await;
+                probe_claude_slash_commands(&probe_path, binary, env_overrides, logger, id, &tasks)
+                    .await;
             if let Some(state) = state.upgrade() {
                 let ttl = if commands.is_empty() {
                     EMPTY_CACHE_TTL_MS
@@ -163,15 +168,17 @@ impl ClaudeSlashCommandDiscovery {
             .borrow_mut()
             .insert(project_path, probe.clone());
         let driver = probe.clone();
-        tokio::task::spawn_local(async move {
+        self.0.tasks.spawn(async move {
             driver.await;
         });
         Ok(probe.await)
     }
 
-    pub fn clear(&self) {
+    pub async fn shutdown(&self) -> ExecutorResult<()> {
+        let result = self.0.tasks.shutdown().await;
         self.0.cache.borrow_mut().clear();
         self.0.in_flight.borrow_mut().clear();
+        result
     }
 }
 
@@ -181,7 +188,11 @@ async fn probe_claude_slash_commands(
     env_overrides: IndexMap<OsString, OsString>,
     logger: Rc<dyn AgentLogger>,
     request_id: String,
+    tasks: &ClaudeProbeTasks,
 ) -> Vec<SlashCommand> {
+    if tasks.assert_open().is_err() {
+        return Vec::new();
+    }
     let mut environment: IndexMap<_, _> = std::env::vars_os()
         .filter(|(key, _)| key != "CLAUDECODE")
         .collect();
@@ -273,6 +284,7 @@ async fn probe_claude_slash_commands(
         }),
         max_stdout_frame_bytes: None,
     });
+    tasks.observe_exit(transport.exited());
     let request = json!({ "type": "control_request", "request_id": request_id, "request": { "subtype": "initialize" } });
     let write = transport.write_line(request.to_string(), Default::default());
     tokio::task::spawn_local(async move {
@@ -346,6 +358,46 @@ mod tests {
         fn info(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
         fn warn(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
         fn error(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn shutdown_joins_the_discovery_child_and_blocks_new_probes() {
+        use crate::cli_process_transport::{ClaudeSubprocess, override_subprocess_spawn};
+
+        LocalSet::new()
+            .run_until(async {
+                let (child, status) = oneshot::channel();
+                let status = RefCell::new(Some(status));
+                let _spawn = override_subprocess_spawn(Rc::new(move |_| {
+                    let status = status.take().expect("only one probe can start");
+                    Ok(ClaudeSubprocess {
+                        stdin: None,
+                        stdout: None,
+                        stderr: None,
+                        exited: Box::pin(async move { Ok(status.await.unwrap()) }),
+                        pid: None,
+                        kill: Rc::new(|_| Ok(())),
+                    })
+                }));
+                let discovery = ClaudeSlashCommandDiscovery::new(
+                    Rc::new(|| Ok("fake-claude".into())),
+                    Rc::new(|| Ok(IndexMap::new())),
+                    Rc::new(Logger),
+                );
+                let mut pending = Box::pin(discovery.discover("synthetic-project"));
+                assert!(futures::poll!(&mut pending).is_pending());
+                // The caller can cancel its wait without releasing ownership of the child.
+                drop(pending);
+                let mut shutdown = std::pin::pin!(discovery.shutdown());
+                assert!(futures::poll!(&mut shutdown).is_pending());
+                assert!(discovery.discover("different-project").await.is_err());
+                tokio::time::sleep(Duration::from_secs(60)).await;
+                assert!(futures::poll!(&mut shutdown).is_pending());
+                child.send(0).unwrap();
+                shutdown.await.unwrap();
+                assert!(discovery.discover("synthetic-project").await.is_err());
+            })
+            .await;
     }
 
     #[tokio::test]

@@ -29,6 +29,7 @@ use tokio::{
     sync::{mpsc, oneshot},
     time::Instant,
 };
+use tokio_util::task::TaskTracker;
 
 pub use garcon_agents_common::lifecycle::process_control::TerminationSignal as ClaudeProcessSignal;
 
@@ -78,6 +79,44 @@ pub type Retirement = Shared<LocalBoxFuture<'static, Result<(), String>>>;
 pub type ProcessInput = Pin<Box<dyn AsyncWrite>>;
 pub type ProcessOutput = Pin<Box<dyn AsyncRead>>;
 pub type KillProcess = dyn Fn(ClaudeProcessSignal) -> io::Result<()>;
+
+#[derive(Clone, Default)]
+pub(crate) struct ClaudeProbeTasks {
+    tasks: TaskTracker,
+    exit_error: Rc<RefCell<Option<String>>>,
+}
+
+impl ClaudeProbeTasks {
+    pub fn assert_open(&self) -> Result<(), String> {
+        if self.tasks.is_closed() {
+            return Err("Claude CLI probe owner is shut down".to_owned());
+        }
+        Ok(())
+    }
+
+    pub fn spawn(&self, task: impl Future<Output = ()> + 'static) {
+        self.tasks.spawn_local(task);
+    }
+
+    pub fn observe_exit(&self, exit: ClaudeExitStatus) {
+        let error = self.exit_error.clone();
+        self.spawn(async move {
+            // The probe can time out without having observed the actual child exit.
+            if let Err(message) = exit.await {
+                error.borrow_mut().get_or_insert(message);
+            }
+        });
+    }
+
+    pub async fn shutdown(&self) -> ExecutorResult<()> {
+        self.tasks.close();
+        self.tasks.wait().await;
+        if let Some(error) = self.exit_error.borrow().clone() {
+            return Err(error.into());
+        }
+        Ok(())
+    }
+}
 
 pub struct ClaudeSubprocess {
     pub stdin: Option<ProcessInput>,
@@ -142,6 +181,7 @@ pub(crate) fn spawn_claude_subprocess_with_stdin(
         .stdin(stdin)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
+        .kill_on_drop(true)
         .spawn()
         .map_err(|error| spawn_failure_in(&options.executable, path, error))?;
     let pid = child.id();

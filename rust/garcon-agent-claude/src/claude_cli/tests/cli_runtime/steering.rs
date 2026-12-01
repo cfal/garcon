@@ -80,7 +80,7 @@ async fn captures_only_a_started_input_and_prepares_before_one_next_priority_wri
         fixture.fake.push(lifecycle(uuid, "completed"));
         enqueue_provider_state(&fixture.fake, "idle");
         assert_eq!(turn.await.unwrap().unwrap(), SESSION);
-        fixture.runtime.shutdown().await;
+        fixture.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -135,7 +135,7 @@ async fn settles_deferred_provider_idle_after_steering_completes_without_a_new_s
                 Outcome::Finished(Some("steered reply".into()))
             )]
         );
-        fixture.runtime.shutdown().await;
+        fixture.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -210,7 +210,7 @@ async fn keeps_two_native_steering_uuids_fenced_through_their_terminal_lifecycle
                 Outcome::Finished(Some("batched reply".into()))
             )]
         );
-        fixture.runtime.shutdown().await;
+        fixture.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -260,7 +260,7 @@ async fn fails_and_retires_when_accepted_steering_remains_idle_without_starting(
         );
         until(|| fixture.fake.end_count() == 1).await;
         assert_eq!(fixture.fake.end_count(), 1);
-        fixture.runtime.shutdown().await;
+        fixture.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -307,7 +307,7 @@ async fn releases_an_idle_reservation_when_delivery_preparation_fails() {
             )]
         );
         assert_eq!(fixture.fake.user_messages().len(), 1);
-        fixture.runtime.shutdown().await;
+        fixture.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -327,7 +327,7 @@ async fn classifies_attempted_write_failure_as_unknown_and_kills_the_process() {
         turn.await.unwrap().unwrap();
         assert_eq!(fixture.fake.kill_signals(), [ClaudeProcessSignal::Sigterm]);
         assert!(fixture.runtime.steering.capture_target(SESSION).is_none());
-        fixture.runtime.shutdown().await;
+        fixture.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -352,7 +352,7 @@ async fn fails_a_replay_that_was_never_accepted_into_claude_command_lifecycle() 
             published.failures(),
             ["Claude CLI replayed steering input without accepting it into the command queue."]
         );
-        fixture.runtime.shutdown().await;
+        fixture.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -400,7 +400,7 @@ async fn removes_queued_steering_input_from_the_interrupt_receipt_before_stoppin
         turn.await.unwrap().unwrap();
         assert!(!fixture.fake.killed());
         assert!(fixture.runtime.steering.capture_target(SESSION).is_none());
-        fixture.runtime.shutdown().await;
+        fixture.runtime.shutdown().await.unwrap();
     })
     .await;
 }

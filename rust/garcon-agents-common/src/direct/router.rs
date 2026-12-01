@@ -44,7 +44,7 @@ pub trait DirectCompatibleRuntime {
     fn forget_session(&self, agent_session_id: &str) -> ExecutorResult<()>;
     fn get_running_sessions(&self) -> Vec<AgentRunningSession>;
     fn start_purge_timer(&self);
-    fn shutdown(&self);
+    async fn shutdown(&self);
 }
 
 #[async_trait(?Send)]
@@ -73,8 +73,8 @@ impl<P: DirectChatProtocol + 'static> DirectCompatibleRuntime for DirectChatRunt
     fn start_purge_timer(&self) {
         Self::start_purge_timer(self);
     }
-    fn shutdown(&self) {
-        Self::shutdown(self);
+    async fn shutdown(&self) {
+        Self::shutdown(self).await;
     }
 }
 
@@ -99,6 +99,7 @@ pub struct DirectEndpointRouterRuntime<R> {
     runtimes: RefCell<IndexMap<String, Rc<R>>>,
     session_runtime_keys: RefCell<IndexMap<String, String>>,
     purge_timers_started: Cell<bool>,
+    stopped: Cell<bool>,
 }
 
 impl<R: DirectCompatibleRuntime> DirectEndpointRouterRuntime<R> {
@@ -108,6 +109,7 @@ impl<R: DirectCompatibleRuntime> DirectEndpointRouterRuntime<R> {
             runtimes: RefCell::default(),
             session_runtime_keys: RefCell::default(),
             purge_timers_started: Cell::new(false),
+            stopped: Cell::new(false),
         }
     }
 
@@ -118,6 +120,7 @@ impl<R: DirectCompatibleRuntime> DirectEndpointRouterRuntime<R> {
         let key = direct_endpoint_fingerprint(&request.execution.endpoint);
         let runtime = self.runtime_for(&request.execution.endpoint, &key)?;
         let started = runtime.start_session(request).await?;
+        self.assert_open()?;
         self.session_runtime_keys
             .borrow_mut()
             .insert(started.agent_session_id.clone(), key);
@@ -169,11 +172,13 @@ impl<R: DirectCompatibleRuntime> DirectEndpointRouterRuntime<R> {
         endpoint: DirectEndpointRuntime,
         options: DirectSingleQueryOptions,
     ) -> ExecutorResult<String> {
+        self.assert_open()?;
         self.validate_endpoint(&endpoint)?;
         (self.config.run_single_query)(prompt, endpoint, options).await
     }
 
     pub fn start_purge_timer(&self) {
+        self.stopped.set(false);
         if self.purge_timers_started.replace(true) {
             return;
         }
@@ -183,12 +188,11 @@ impl<R: DirectCompatibleRuntime> DirectEndpointRouterRuntime<R> {
         }
     }
 
-    pub fn shutdown(&self) {
+    pub async fn shutdown(&self) {
+        self.stopped.set(true);
         self.purge_timers_started.set(false);
         let runtimes = self.runtimes.borrow().values().cloned().collect::<Vec<_>>();
-        for runtime in runtimes {
-            runtime.shutdown();
-        }
+        futures::future::join_all(runtimes.iter().map(|runtime| runtime.shutdown())).await;
         self.runtimes.borrow_mut().clear();
         self.session_runtime_keys.borrow_mut().clear();
     }
@@ -203,7 +207,15 @@ impl<R: DirectCompatibleRuntime> DirectEndpointRouterRuntime<R> {
         runtimes.into_iter().find(|runtime| runtime.is_running(id))
     }
 
+    fn assert_open(&self) -> ExecutorResult<()> {
+        if self.stopped.get() {
+            return Err("Direct chat router is shut down".into());
+        }
+        Ok(())
+    }
+
     fn runtime_for(&self, endpoint: &DirectEndpointRuntime, key: &str) -> ExecutorResult<Rc<R>> {
+        self.assert_open()?;
         self.validate_endpoint(endpoint)?;
         if let Some(runtime) = self.runtimes.borrow().get(key) {
             return Ok(runtime.clone());

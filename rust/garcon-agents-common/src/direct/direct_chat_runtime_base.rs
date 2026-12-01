@@ -1,7 +1,9 @@
 //! Ports `server-agents/common/src/direct/direct-chat-runtime-base.ts`.
 
 use std::cell::RefCell;
+use std::future::Future;
 use std::rc::Rc;
+use std::task::Poll;
 
 use async_trait::async_trait;
 use garcon_base::errors::{NamedError, error_metadata};
@@ -16,7 +18,7 @@ use garcon_js::clock::{Clock, SystemClock};
 use garcon_js::{to_iso_string, trim};
 use indexmap::IndexMap;
 use tokio::task::spawn_local;
-use tokio_util::sync::CancellationToken;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use crate::execution::runtime_events::{
     AgentRuntimeEvent, AgentRuntimeOperation, ProviderRunOutcome, runtime_rows,
@@ -133,6 +135,7 @@ struct Runtime<P: DirectChatProtocol> {
     max_messages: usize,
     sessions: RefCell<Sessions<P::Message>>,
     idle_purger: IdleSessionPurger,
+    turns: TaskTracker,
 }
 
 pub struct DirectChatRuntimeBase<P: DirectChatProtocol>(Rc<Runtime<P>>);
@@ -156,10 +159,20 @@ impl<P: DirectChatProtocol + 'static> DirectChatRuntimeBase<P> {
             max_messages,
             sessions: RefCell::default(),
             idle_purger: IdleSessionPurger::default(),
+            turns: TaskTracker::new(),
         })))
     }
 
     pub async fn start_session(
+        &self,
+        request: DirectStartRequest,
+    ) -> ExecutorResult<DirectStartedSession> {
+        let runtime = Self(self.0.clone());
+        self.run_owned(async move { runtime.start_session_inner(request).await })
+            .await
+    }
+
+    async fn start_session_inner(
         &self,
         mut request: DirectStartRequest,
     ) -> ExecutorResult<DirectStartedSession> {
@@ -169,7 +182,10 @@ impl<P: DirectChatProtocol + 'static> DirectChatRuntimeBase<P> {
         let snapshot = store
             .create(user_input(&id, &mut request.execution))
             .await?;
-        if let Err(error) = assert_direct_execution_open(&request.execution) {
+        if let Err(error) = self
+            .assert_open()
+            .and_then(|()| assert_direct_execution_open(&request.execution))
+        {
             let _ = store.delete(&id).await;
             return Err(error);
         }
@@ -186,9 +202,9 @@ impl<P: DirectChatProtocol + 'static> DirectChatRuntimeBase<P> {
             on_session_activated(&started)?;
         }
         let owner = Self(self.0.clone());
-        let mut turn = Box::pin(async move {
+        let mut turn = Box::pin(self.0.turns.track_future(async move {
             let _ = owner.run_turn_internal(&session, &request.execution).await;
-        });
+        }));
         // Native admission begins before publishing the asynchronous start reply.
         if futures::poll!(&mut turn).is_pending() {
             spawn_local(turn);
@@ -196,7 +212,13 @@ impl<P: DirectChatProtocol + 'static> DirectChatRuntimeBase<P> {
         Ok(started)
     }
 
-    pub async fn run_turn(&self, mut request: DirectResumeRequest) -> ExecutorResult<()> {
+    pub async fn run_turn(&self, request: DirectResumeRequest) -> ExecutorResult<()> {
+        let runtime = Self(self.0.clone());
+        self.run_owned(async move { runtime.run_turn_inner(request).await })
+            .await
+    }
+
+    async fn run_turn_inner(&self, mut request: DirectResumeRequest) -> ExecutorResult<()> {
         assert_direct_execution_open(&request.execution)?;
         let captured = self
             .0
@@ -208,6 +230,7 @@ impl<P: DirectChatProtocol + 'static> DirectChatRuntimeBase<P> {
             Some(session) => session,
             None => {
                 let records = self.load_required(&request).await?;
+                self.assert_open()?;
                 let session = self.create_runtime_session(
                     request.agent_session_id.clone(),
                     &request.execution,
@@ -243,6 +266,7 @@ impl<P: DirectChatProtocol + 'static> DirectChatRuntimeBase<P> {
                     session.history = records;
                     session.history_needs_refresh = false;
                 }
+                self.assert_open()?;
                 assert_direct_execution_open(&request.execution)?;
             }
             let user = self.append_user(&mut request).await?;
@@ -252,6 +276,7 @@ impl<P: DirectChatProtocol + 'static> DirectChatRuntimeBase<P> {
                 session.messages = self.project_messages(&session.history);
             }
             self.mark_replacement_history_stale(&request.agent_session_id, &session);
+            self.assert_open()?;
             assert_direct_execution_open(&request.execution)?;
             self.run_turn_internal(&session, &request.execution).await
         }
@@ -260,6 +285,26 @@ impl<P: DirectChatProtocol + 'static> DirectChatRuntimeBase<P> {
             session.borrow_mut().mark_idle();
         }
         result
+    }
+
+    async fn run_owned<T: 'static>(
+        &self,
+        work: impl Future<Output = ExecutorResult<T>> + 'static,
+    ) -> ExecutorResult<T> {
+        self.assert_open()?;
+        // The turn still owns its session-store writes when the caller drops the wait.
+        let mut work = Box::pin(self.0.turns.track_future(work));
+        match futures::poll!(&mut work) {
+            Poll::Ready(result) => result,
+            Poll::Pending => spawn_local(work).await?,
+        }
+    }
+
+    fn assert_open(&self) -> ExecutorResult<()> {
+        if self.0.turns.is_closed() {
+            return Err("Direct chat runtime is shut down".into());
+        }
+        Ok(())
     }
 
     pub fn abort(&self, id: &str) -> bool {
@@ -334,7 +379,8 @@ impl<P: DirectChatProtocol + 'static> DirectChatRuntimeBase<P> {
             });
     }
 
-    pub fn shutdown(&self) {
+    pub async fn shutdown(&self) {
+        self.0.turns.close();
         self.0.idle_purger.stop();
         let sessions = self.0.sessions.take();
         for (_, session) in sessions {
@@ -350,6 +396,7 @@ impl<P: DirectChatProtocol + 'static> DirectChatRuntimeBase<P> {
                 abort.cancel();
             }
         }
+        self.0.turns.wait().await;
     }
 
     async fn load_required(
@@ -488,6 +535,7 @@ impl<P: DirectChatProtocol + 'static> DirectChatRuntimeBase<P> {
         operation: &AgentRuntimeOperation,
     ) -> ExecutorResult<()> {
         mark_direct_execution_started(request).await?;
+        self.assert_open()?;
         let stream = session.borrow_mut().stream_view();
         let completion = self.0.protocol.stream_session(stream).await;
         session.borrow_mut().abort_controller = None;
