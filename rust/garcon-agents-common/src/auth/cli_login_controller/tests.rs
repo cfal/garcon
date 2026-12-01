@@ -571,6 +571,56 @@ async fn stop_drains_a_pty_spawn_already_in_progress() {
         .await;
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn stop_kills_and_reaps_a_browser_login_that_ignores_term() {
+    use crate::lifecycle::process_exit_fence::DEFAULT_TIMINGS;
+    use nix::{errno::Errno, sys::signal::kill, unistd::Pid};
+    use tokio::time::timeout;
+
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let mut opts = options(Rc::new(Logger::default()));
+            opts.cwd = Some(root.path().to_path_buf());
+            opts.command = Rc::new(|| {
+                Ok(CliLoginCommand {
+                    executable: "/bin/sh".into(),
+                    args: [
+                        "-c",
+                        "trap '' TERM; printf '%s' \"$$\" > login-pid; \
+                         printf 'Open https://auth.example/login\\n'; exec /bin/sleep 30",
+                    ]
+                    .map(OsString::from)
+                    .into(),
+                })
+            });
+            let controller = CliLoginController::new(opts);
+            assert!(controller.launch().await.unwrap().launched);
+            let pid = std::fs::read_to_string(root.path().join("login-pid"))
+                .unwrap()
+                .parse::<i32>()
+                .unwrap();
+            assert!(kill(Pid::from_raw(pid), None).is_ok());
+
+            let began = tokio::time::Instant::now();
+            let stop = controller.stop().into_future();
+            tokio::pin!(stop);
+            assert!(futures::poll!(stop.as_mut()).is_pending());
+            let term_grace = Duration::from_millis(DEFAULT_TIMINGS.term_ms);
+            let finished = timeout(term_grace + Duration::from_secs(4), stop).await;
+            if finished.is_err() {
+                // The test owns this child even when the escalation regression is planted.
+                let _ = signal_process(pid, TerminationSignal::Sigkill);
+                let _ = timeout(Duration::from_secs(2), controller.stop().into_future()).await;
+            }
+            finished.expect("shutdown did not escalate the browser login to SIGKILL");
+            assert!(began.elapsed() >= term_grace);
+            assert_eq!(kill(Pid::from_raw(pid), None), Err(Errno::ESRCH));
+        })
+        .await;
+}
+
 #[test]
 fn utf8_buffer_only_retains_a_trailing_incomplete_sequence() {
     assert_eq!(complete_utf8_prefix(b"\xe2x\xf0\x9f"), 2);

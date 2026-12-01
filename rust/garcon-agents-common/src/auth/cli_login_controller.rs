@@ -33,7 +33,13 @@ use tokio::{
 use tokio_util::task::TaskTracker;
 
 #[cfg(unix)]
-use crate::lifecycle::process_control::{TerminationSignal, signal_process};
+use tokio::sync::watch;
+
+#[cfg(unix)]
+use crate::lifecycle::{
+    process_control::{TerminationSignal, signal_process},
+    process_exit_fence::{ProcessExitFence, TerminatingProcess},
+};
 use crate::spawn_failure::spawn_failure_in;
 
 const INITIAL_RESPONSE_TIMEOUT: Duration = Duration::from_secs(10);
@@ -743,6 +749,33 @@ fn default_login_environment() -> IndexMap<OsString, OsString> {
     env
 }
 
+#[cfg(unix)]
+struct BrowserLoginChild {
+    pid: Cell<Option<i32>>,
+    exited: watch::Receiver<Option<Result<(), ()>>>,
+}
+
+#[cfg(unix)]
+impl TerminatingProcess for BrowserLoginChild {
+    fn exited(&self) -> LocalBoxFuture<'static, Result<(), ()>> {
+        let mut exited = self.exited.clone();
+        Box::pin(async move {
+            exited
+                .wait_for(Option::is_some)
+                .await
+                .ok()
+                .and_then(|exit| *exit)
+                .unwrap_or(Err(()))
+        })
+    }
+
+    fn kill(&self, signal: TerminationSignal) -> io::Result<()> {
+        self.pid
+            .get()
+            .map_or(Ok(()), |pid| signal_process(pid, signal))
+    }
+}
+
 fn spawn_login_process(
     command: CliLoginCommand,
     options: CliLoginProcessOptions,
@@ -780,19 +813,26 @@ fn spawn_login_process(
     #[cfg(unix)]
     let (kill, exited) = {
         use std::os::unix::process::ExitStatusExt;
-        let pid = Rc::new(Cell::new(
-            process.id().and_then(|pid| i32::try_from(pid).ok()),
-        ));
-        let kill_pid = pid.clone();
-        let kill: TerminateLogin = Rc::new(move || {
-            let Some(pid) = kill_pid.get() else {
-                return Ok(());
-            };
-            signal_process(pid, TerminationSignal::Sigterm)
+        let (observed, exited) = watch::channel(None);
+        let child = Rc::new(BrowserLoginChild {
+            pid: Cell::new(process.id().and_then(|pid| i32::try_from(pid).ok())),
+            exited,
+        });
+        let kill: TerminateLogin = Rc::new({
+            let child = child.clone();
+            let fence = ProcessExitFence::default();
+            let terminating = Cell::new(false);
+            move || {
+                if child.pid.get().is_some() && !terminating.replace(true) {
+                    drop(fence.terminate("browser login", child.clone(), || {}));
+                }
+                Ok(())
+            }
         });
         let exited: LocalBoxFuture<'static, _> = Box::pin(async move {
             let result = process.wait().await;
-            pid.take();
+            child.pid.take();
+            observed.send_replace(Some(result.as_ref().map(|_| ()).map_err(|_| ())));
             let status = result?;
             Ok(status
                 .code()

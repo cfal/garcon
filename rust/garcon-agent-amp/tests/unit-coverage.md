@@ -2,7 +2,8 @@
 
 `tests/runtime/process_exit.rs`: `shutdown_joins_current_and_previously_retired_native_writers`
 holds real fixture children through native shutdown, including after session release.
-`shutdown_joins_thread_creation_without_activating_or_launching_a_turn` covers the pre-session writer.
+`shutdown_joins_thread_creation_without_activating_or_launching_a_turn` holds the pre-session
+writer until shutdown signals it and then confirms exit before releasing the runtime.
 
 One row per original unit test file owned by `garcon-agent-amp`, relative to the
 repository root. `Tests` counts the declarations in the file. A status is
