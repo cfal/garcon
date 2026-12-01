@@ -84,7 +84,7 @@ impl ChatTaskQueue {
         let mut pending = self.pending.borrow_mut();
         let Some(id) = pending.fanout_tails.get(chat_id).copied() else {
             drop(pending);
-            return ready(work()).boxed_local();
+            return ready(self.run_after_fanout(work)).boxed_local();
         };
         let (send, receive) = oneshot::channel();
         pending
@@ -309,6 +309,26 @@ mod tests {
                 assert!(queue.pending.borrow().chat_tails.is_empty());
             })
             .await;
+    }
+
+    #[tokio::test]
+    async fn after_fanout_without_a_pending_fanout_contains_a_panic_as_queued_work_does() {
+        let queue = ChatTaskQueue::new(Rc::default());
+        let _fault = test_fault::arm_once("event_wiring.test.immediate");
+        let failed = queue.after_fanout("chat", || {
+            test_fault::maybe_panic("event_wiring.test.immediate");
+            Ok(())
+        });
+        assert_eq!(
+            failed.await.unwrap_err().to_string(),
+            "Transcript fanout continuation failed"
+        );
+        assert!(queue.after_fanout("chat", || Ok(())).await.is_ok());
+        assert_eq!(
+            queue.wait_for_idle().await.unwrap_err().to_string(),
+            "server-events: fanout continuation panicked"
+        );
+        queue.wait_for_idle().await.unwrap();
     }
 
     #[tokio::test(start_paused = true)]
