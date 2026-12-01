@@ -1316,6 +1316,27 @@
     "reason": "Re-enabling the controller dial can race the old worker's exit. Socket 2 reports TRANSPORT_CLOSED then TRANSPORT_ERROR if the dial closes before a session attaches. If it attaches first, describe fails after the close and inserts an offline setup-error snapshot between those two errors. Three of thirteen native release runs saw the second variant; four original samples saw the first. Accepted shared admission race; see Accepted interleaving in known-differences.md."
   },
   {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/preambles.test.ts",
+    "test": "preambles > applies preambles to scheduled new chats",
+    "path": "$.broadcasts",
+    "reason": "Both scheduled turns reach their terminal and the socket observes a pong. With the same schedule time, runs 1 and 2 assign chatId1 to the defaults chat and chatId2 to the explicit chat; run 3 reverses those aliases. The per-chat preamble order remains correct."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/preambles.test.ts",
+    "test": "preambles > applies preambles to scheduled new chats",
+    "path": "$.broadcasts",
+    "reason": "Both scheduled turns reach their terminal and the socket observes a pong. With the same schedule time, runs 1 and 2 assign chatId1 to the defaults chat and chatId2 to the explicit chat; run 3 reverses those aliases. The per-chat preamble order remains correct."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/preambles.test.ts",
+    "test": "preambles > applies preambles to scheduled new chats",
+    "path": "$.broadcasts",
+    "reason": "Both scheduled turns reach their terminal and the socket observes a pong. With the same schedule time, runs 1 and 3 assign chatId1 to the defaults chat and chatId2 to the explicit chat; run 2 reverses those aliases. The per-chat preamble order remains correct."
+  },
+  {
     "lane": "controller-dials",
     "suite": "integration-tests/tests/server/scripted-agent-commands.test.ts",
     "test": "scripted provider agent commands > claude accepts a child start with explicit selection and receives its private result through its real binary",

@@ -803,6 +803,7 @@ describe('preambles', () => {
       const agent = fixture.directAgents.openAi;
       const initial = await fixture.client.getScheduledPrompts();
       const runAtUtc = nextScheduledRun();
+      const scheduledEvents = fixture.client.markEvents();
       const automatic = await fixture.client.createScheduledPrompt({
         expectedRevision: initial.revision,
         scheduledPrompt: {
@@ -890,6 +891,13 @@ describe('preambles', () => {
       ));
       expect(JSON.stringify(garconOwnedRows)).not.toContain(firstBody);
       expect(JSON.stringify(garconOwnedRows)).not.toContain(secondBody);
+      if (process.env.GARCON_TEST_TRACE_DIR) {
+        // Reading the preamble rows does not establish either turn has finished.
+        await Promise.all([defaultsChat.id, explicitChat.id].map(chatId =>
+          fixture.client.waitForTurnTerminal(chatId, undefined, { afterIndex: scheduledEvents, timeoutMs: 10_000 }),
+        ));
+        await fixture.client.ping();
+      }
     });
   }, 120_000);
 });
