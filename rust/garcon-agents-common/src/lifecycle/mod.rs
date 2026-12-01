@@ -1,3 +1,4 @@
+pub mod child_kill_guard;
 pub mod cli_session_table;
 pub mod integration_lifecycle;
 pub mod process_control;
