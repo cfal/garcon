@@ -1,6 +1,6 @@
 {
   "chat sort presets atomically reorder every persisted group and survive restart": {
-    "projection": 2,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

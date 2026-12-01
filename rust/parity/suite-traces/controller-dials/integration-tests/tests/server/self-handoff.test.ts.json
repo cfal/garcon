@@ -1,6 +1,6 @@
 {
   "self handoff > continues in a new chat carrying the source history": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1210,7 +1210,7 @@
     }
   },
   "self handoff > refuses a target chat id that already exists": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2480,7 +2480,7 @@
     }
   },
   "self handoff > shares collision-based names with forks, reuses gaps, and migrates legacy counters": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

@@ -1,6 +1,6 @@
 {
   "broadcasts drop a slow browser while a healthy subscriber stays connected": {
-    "projection": 2,
+    "projection": 8,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
@@ -13507,7 +13507,7 @@
     }
   },
   "direct replies drop a slow browser at its budget without affecting another browser": {
-    "projection": 2,
+    "projection": 8,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {

@@ -1,6 +1,6 @@
 {
   "Pi RPC lifecycle > fails resume instead of silently creating a session when the native file disappears": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -977,7 +977,7 @@
     }
   },
   "Pi RPC lifecycle > serves journalled rows and resumes after a crash lost native persistence": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

@@ -1,6 +1,6 @@
 {
   "Claude turn correlation > confirms cancellation of a queued input before it starts": {
-    "projection": 2,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -717,7 +717,7 @@
     }
   },
   "Claude turn correlation > does not settle a user turn from an internal Claude result": {
-    "projection": 2,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1449,7 +1449,7 @@
     }
   },
   "Claude turn correlation > fails a submitted input cancelled by Claude before it starts": {
-    "projection": 2,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2123,7 +2123,7 @@
     }
   },
   "Claude turn correlation > fails an active turn on an unexpected CLI process exit": {
-    "projection": 2,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2797,7 +2797,7 @@
     }
   },
   "Claude turn correlation > fails an active turn on malformed CLI output": {
-    "projection": 2,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3471,7 +3471,7 @@
     }
   },
   "Claude turn correlation > keeps a consecutive message in Garcon until the correlated turn finishes": {
-    "projection": 2,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -4547,7 +4547,7 @@
     }
   },
   "Claude turn correlation > keeps queue and fork ownership through a post-result background continuation": {
-    "projection": 2,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -5751,7 +5751,7 @@
     }
   },
   "Claude turn correlation > stops an active correlated input without reporting provider failure": {
-    "projection": 2,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

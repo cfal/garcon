@@ -1,5 +1,6 @@
 {
   "worker PTY and provider inherit the resolved executor discovery environment (remote-controller-dials)": {
+    "projection": 8,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
@@ -152,6 +153,103 @@
             "attachmentId": "{{attachmentId1}}",
             "terminalId": "{{terminalId1}}",
             "type": "terminal-terminated"
+          }
+        ]
+      }
+    },
+    "chatOrder": {
+      "terminal": {
+        "1": {
+          "[\"{{terminalId1}}\",\"{{attachmentId1}}\"]": [
+            {
+              "type": "terminal-attached",
+              "chat": null,
+              "detail": []
+            },
+            {
+              "type": "terminal-output",
+              "chat": null,
+              "detail": 1
+            }
+          ]
+        }
+      },
+      "terminalClosure": {
+        "1": {
+          "[\"{{terminalId1}}\",\"{{attachmentId1}}\"]": [
+            {
+              "type": "terminal-terminated",
+              "chat": null
+            }
+          ]
+        }
+      }
+    },
+    "receiveOrder": {
+      "1": [
+        [
+          null,
+          "ws-pong"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "settings-changed"
+        ],
+        [
+          null,
+          "terminal-attached",
+          "{{terminalId1}}",
+          "running",
+          "attached"
+        ],
+        [
+          null,
+          "terminal-output",
+          "{{terminalId1}}",
+          1
+        ],
+        [
+          null,
+          "terminal-terminated",
+          "{{terminalId1}}"
+        ]
+      ]
+    },
+    "replyPayloads": {
+      "1": {
+        "{{requestOnSocket1-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
           }
         ]
       }

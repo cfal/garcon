@@ -40,3 +40,27 @@ async fn falls_back_to_the_normal_interval_but_stops_at_the_materialization_dead
     assert_eq!(started.elapsed(), timeout);
     assert_eq!(probes[7] - probes[6], interval);
 }
+
+#[tokio::test(start_paused = true)]
+async fn probes_after_a_late_final_wake() {
+    let timeout = Duration::from_millis(1);
+    let appeared_at = timeout - Duration::from_micros(100);
+    let late_wake = timeout + Duration::from_micros(300);
+    let started = Instant::now();
+    let wait = wait_for_materialized_thread_with(
+        "thread-1",
+        Some("rollout.jsonl"),
+        MaterializedThreadOptions {
+            timeout,
+            ..Default::default()
+        },
+        async |_| started.elapsed() >= appeared_at,
+    );
+    tokio::pin!(wait);
+    assert!(futures::poll!(wait.as_mut()).is_pending());
+
+    tokio::time::advance(late_wake).await;
+
+    assert_eq!(wait.await.unwrap(), "rollout.jsonl");
+    assert_eq!(started.elapsed(), late_wake);
+}

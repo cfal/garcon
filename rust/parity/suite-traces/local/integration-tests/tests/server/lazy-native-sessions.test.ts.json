@@ -1,6 +1,6 @@
 {
   "startup and ledger reads do not require native history (in-process)": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1923,7 +1923,7 @@
     }
   },
   "startup and ledger reads do not require native history (remote-executor-dials)": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3699,7 +3699,83 @@
           "global": [
             {
               "type": "executors-changed",
-              "chat": null
+              "chat": null,
+              "detail": [
+                [
+                  "local",
+                  "ready",
+                  null
+                ],
+                [
+                  "{{uuid}}",
+                  "offline",
+                  "offline"
+                ]
+              ]
+            },
+            {
+              "type": "executors-changed",
+              "chat": null,
+              "detail": [
+                [
+                  "local",
+                  "ready",
+                  null
+                ],
+                [
+                  "{{uuid}}",
+                  "offline",
+                  "offline"
+                ]
+              ]
+            },
+            {
+              "type": "executors-changed",
+              "chat": null,
+              "detail": [
+                [
+                  "local",
+                  "ready",
+                  null
+                ],
+                [
+                  "{{uuid}}",
+                  "offline",
+                  "connecting"
+                ]
+              ]
+            },
+            {
+              "type": "executors-changed",
+              "chat": null,
+              "detail": [
+                [
+                  "local",
+                  "ready",
+                  null
+                ],
+                [
+                  "{{uuid}}",
+                  "ready",
+                  "connecting"
+                ]
+              ]
+            },
+            {
+              "type": "executors-changed",
+              "chat": null,
+              "detail": [
+                [
+                  "local",
+                  "ready",
+                  null
+                ],
+                [
+                  "{{uuid}}",
+                  "ready",
+                  "ready"
+                ]
+              ]
             }
           ]
         }

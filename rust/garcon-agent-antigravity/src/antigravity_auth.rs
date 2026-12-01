@@ -162,7 +162,6 @@ async fn authenticate_once(config: &AntigravityConfig) -> ExecutorResult<bool> {
             .collect(),
     };
     let result = client.connect(&spec).await;
-    microtask_hop().await;
     client.close();
     result
         .map(|result| result.authenticated_method_id.is_some())

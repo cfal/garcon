@@ -42,6 +42,9 @@ jobs:
       - name: Test the executor
         run: cargo test --locked --manifest-path rust/Cargo.toml -p garcon-executor --lib
 
+      - name: Test PTY thread start failures
+        run: cargo test --locked --manifest-path rust/Cargo.toml -p garcon-runtime --lib terminals::pty::thread_refusal_tests
+
       - name: Build the controller and executor
         run: cargo build --locked --manifest-path rust/Cargo.toml -p garcon-controller -p garcon-executor
 

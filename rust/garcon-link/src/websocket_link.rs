@@ -1415,11 +1415,24 @@ impl WebSocketLink {
         interval.set_missed_tick_behavior(MissedTickBehavior::Skip);
         connection.state.borrow_mut().heartbeat = Some(spawn_local(async move {
             loop {
-                interval.tick().await;
+                let scheduled = interval.tick().await;
                 let Some((link, connection)) = link.upgrade().zip(weak.upgrade()) else {
                     break;
                 };
-                if connection.state.borrow().last_received_at.elapsed() > Duration::from_secs(15) {
+                // Wake latency must not pull expiry forward by an entire heartbeat interval.
+                // If an interval was missed, check the actual silence on resume.
+                let now = Instant::now();
+                let check_at = if now - scheduled >= every {
+                    now
+                } else {
+                    scheduled
+                };
+                let last_received = connection.state.borrow().last_received_at;
+                if check_at
+                    .saturating_duration_since(last_received)
+                    .as_millis()
+                    > 15_000
+                {
                     link.close(&connection, LinkClosureCause::LivenessTimeout, None);
                     break;
                 }

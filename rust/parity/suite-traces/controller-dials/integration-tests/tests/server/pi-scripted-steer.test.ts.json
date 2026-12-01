@@ -1,6 +1,6 @@
 {
   "scripted Pi steering > batches concurrent FIFO steers on a resumed process after a held final reply": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1278,7 +1278,7 @@
     }
   },
   "scripted Pi steering > delivers a steer at the tool boundary without changing a paused future queue": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

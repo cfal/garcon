@@ -416,52 +416,47 @@ fn start_reader(
     sender: mpsc::Sender<PtyEvent>,
 ) -> io::Result<()> {
     let (done, status) = std::sync::mpsc::sync_channel(1);
-    std::thread::Builder::new()
-        .name("garcon-pty-read".into())
-        .spawn(move || {
-            let mut output = Output::new(sender);
-            let mut buffer = [0; READ_BYTES];
-            let mut delivering = true;
-            loop {
-                match reader.read(&mut buffer) {
-                    Ok(0) => break,
-                    // ClosePseudoConsole can wait for its final output to be drained.
-                    Ok(count) if delivering => delivering = output.data(&buffer[..count], false),
-                    Ok(_) => {}
-                    Err(error) if error.kind() == io::ErrorKind::BrokenPipe => break,
-                    Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-                    Err(error) => {
-                        log_read_error(error);
-                        return;
-                    }
+    start_thread("garcon-pty-read", move || {
+        let mut output = Output::new(sender);
+        let mut buffer = [0; READ_BYTES];
+        let mut delivering = true;
+        loop {
+            match reader.read(&mut buffer) {
+                Ok(0) => break,
+                // ClosePseudoConsole can wait for its final output to be drained.
+                Ok(count) if delivering => delivering = output.data(&buffer[..count], false),
+                Ok(_) => {}
+                Err(error) if error.kind() == io::ErrorKind::BrokenPipe => break,
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(error) => {
+                    log_read_error(error);
+                    return;
                 }
             }
-            if let Ok(Some(code)) = status.recv() {
-                output.exit(code);
-            }
-        })?;
-    std::thread::Builder::new()
-        .name("garcon-pty-wait".into())
-        .spawn(move || {
-            let code = loop {
-                match child.0.try_wait() {
-                    Ok(Some(status)) => break Some(status.exit_code()),
-                    Ok(None) if handles.stopped.is_cancelled() => break None,
-                    Ok(None) => std::thread::sleep(POLL_INTERVAL),
-                    Err(error) => {
-                        log_read_error(error);
-                        break None;
-                    }
+        }
+        if let Ok(Some(code)) = status.recv() {
+            output.exit(code);
+        }
+    })?;
+    start_thread("garcon-pty-wait", move || {
+        let code = loop {
+            match child.0.try_wait() {
+                Ok(Some(status)) => break Some(status.exit_code()),
+                Ok(None) if handles.stopped.is_cancelled() => break None,
+                Ok(None) => std::thread::sleep(POLL_INTERVAL),
+                Err(error) => {
+                    log_read_error(error);
+                    break None;
                 }
-            };
-            drop(child);
-            // Closing ConPTY lets the reader drain and reach EOF, even if the
-            // terminal's retained metadata still holds its control handle.
-            let master = lock(&handles.master).ok().and_then(|mut slot| slot.take());
-            drop(master);
-            let _ = done.send(code);
-        })?;
-    Ok(())
+            }
+        };
+        drop(child);
+        // Closing ConPTY lets the reader drain and reach EOF, even if the
+        // terminal's retained metadata still holds its control handle.
+        let master = lock(&handles.master).ok().and_then(|mut slot| slot.take());
+        drop(master);
+        let _ = done.send(code);
+    })
 }
 
 /// Held by every test that opens a real PTY, so that tests counting PTY threads in this
@@ -469,11 +464,113 @@ fn start_reader(
 #[cfg(all(test, unix))]
 pub(super) static REAL_PTY: Semaphore = Semaphore::const_new(1);
 
+#[cfg(test)]
+mod thread_refusal_tests {
+    use portable_pty::{ChildKiller, ExitStatus};
+    use tokio::sync::Notify;
+    use tokio::time::timeout;
+
+    use super::*;
+
+    #[derive(Clone, Debug)]
+    struct RunningChild {
+        killed: bool,
+        reaped: Arc<Notify>,
+    }
+
+    impl ChildKiller for RunningChild {
+        fn kill(&mut self) -> io::Result<()> {
+            self.killed = true;
+            Ok(())
+        }
+
+        fn clone_killer(&self) -> Box<dyn ChildKiller + Send + Sync> {
+            Box::new(self.clone())
+        }
+    }
+
+    impl Child for RunningChild {
+        fn try_wait(&mut self) -> io::Result<Option<ExitStatus>> {
+            Ok(None)
+        }
+
+        fn wait(&mut self) -> io::Result<ExitStatus> {
+            assert!(
+                self.killed,
+                "the running child must be killed before it can exit"
+            );
+            self.reaped.notify_one();
+            Ok(ExitStatus::with_exit_code(1))
+        }
+
+        fn process_id(&self) -> Option<u32> {
+            None
+        }
+
+        #[cfg(windows)]
+        fn as_raw_handle(&self) -> Option<std::os::windows::io::RawHandle> {
+            None
+        }
+    }
+
+    async fn assert_refused_thread(name: &'static str) {
+        let reaped = Arc::new(Notify::new());
+        let child = ReapChild(Box::new(RunningChild {
+            killed: false,
+            reaped: Arc::clone(&reaped),
+        }));
+        let handles = Arc::new(Handles {
+            master: Mutex::new(None),
+            writer: Mutex::new(Box::new(io::sink())),
+            stopped: CancellationToken::new(),
+        });
+        let (sender, mut receiver) = mpsc::channel(OUTPUT_QUEUE);
+        #[cfg(unix)]
+        let reader = std::fs::File::open("/dev/null").unwrap();
+        #[cfg(windows)]
+        let reader = Box::new(io::empty());
+        REFUSED_THREAD.with(|refused| *refused.borrow_mut() = Some(name));
+        let result = start(Arc::clone(&handles), reader, child, sender);
+        REFUSED_THREAD.with(|refused| *refused.borrow_mut() = None);
+        let Err(error) = result else {
+            handles.stopped.cancel();
+            panic!("the {name} thread start must fail");
+        };
+        assert_eq!(
+            error.to_string(),
+            format!("synthetic refusal of the {name} thread")
+        );
+        assert!(handles.stopped.is_cancelled());
+        timeout(Duration::from_secs(5), async {
+            reaped.notified().await;
+            assert!(receiver.recv().await.is_none());
+        })
+        .await
+        .expect("the child is reaped and no output thread remains");
+    }
+
+    #[tokio::test]
+    async fn a_refused_writer_thread_stops_the_reader_and_reaps_the_child() {
+        #[cfg(unix)]
+        let _real = REAL_PTY.acquire().await.unwrap();
+        assert_refused_thread("garcon-pty-send").await;
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_refused_windows_reader_thread_reaps_the_child() {
+        assert_refused_thread("garcon-pty-read").await;
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_refused_windows_wait_thread_stops_the_reader_and_reaps_the_child() {
+        assert_refused_thread("garcon-pty-wait").await;
+    }
+}
+
 #[cfg(all(test, unix))]
 mod tests {
-    use std::sync::atomic::{AtomicBool, Ordering};
-
-    use portable_pty::ChildKiller;
     use tokio::time::timeout;
 
     use super::*;
@@ -508,73 +605,6 @@ mod tests {
             panic!("the missing PTY shell must not start");
         };
         assert_eq!(error.to_string(), "PTY spawn failed");
-    }
-
-    /// A child that never exits on its own and records whether it was killed.
-    #[derive(Debug)]
-    struct RunningChild(Arc<AtomicBool>);
-
-    impl ChildKiller for RunningChild {
-        fn kill(&mut self) -> io::Result<()> {
-            self.0.store(true, Ordering::SeqCst);
-            Ok(())
-        }
-
-        fn clone_killer(&self) -> Box<dyn ChildKiller + Send + Sync> {
-            Box::new(Self(Arc::clone(&self.0)))
-        }
-    }
-
-    impl Child for RunningChild {
-        fn try_wait(&mut self) -> io::Result<Option<portable_pty::ExitStatus>> {
-            Ok(None)
-        }
-
-        fn wait(&mut self) -> io::Result<portable_pty::ExitStatus> {
-            Err(io::Error::other(
-                "the synthetic child exits only when killed",
-            ))
-        }
-
-        fn process_id(&self) -> Option<u32> {
-            None
-        }
-    }
-
-    #[tokio::test]
-    async fn a_refused_writer_thread_stops_the_reader_and_reaps_the_child() {
-        let _real = REAL_PTY.acquire().await.unwrap();
-        let killed = Arc::new(AtomicBool::new(false));
-        let handles = Arc::new(Handles {
-            master: Mutex::new(None),
-            writer: Mutex::new(Box::new(io::sink())),
-            stopped: CancellationToken::new(),
-        });
-        let (sender, receiver) = mpsc::channel(OUTPUT_QUEUE);
-        REFUSED_THREAD.with(|refused| *refused.borrow_mut() = Some("garcon-pty-send"));
-        // The reader of /dev/null is at once at its end, so it only waits for the child and the
-        // stop signal.
-        let error = start(
-            Arc::clone(&handles),
-            std::fs::File::open("/dev/null").unwrap(),
-            ReapChild(Box::new(RunningChild(Arc::clone(&killed)))),
-            sender,
-        )
-        .expect_err("the start fails");
-        assert!(error.to_string().contains("refusal"), "{error}");
-        assert!(
-            handles.stopped.is_cancelled(),
-            "the stop is signalled for the thread that did start"
-        );
-        // The receiver stays open, so nothing but the stop signal ends the reader.
-        timeout(Duration::from_secs(5), async {
-            while !killed.load(Ordering::SeqCst) {
-                tokio::time::sleep(Duration::from_millis(2)).await;
-            }
-        })
-        .await
-        .expect("the reader reaps the child before it leaves");
-        drop(receiver);
     }
 
     #[tokio::test]

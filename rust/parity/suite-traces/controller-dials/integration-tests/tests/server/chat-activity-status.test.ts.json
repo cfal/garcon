@@ -1,6 +1,6 @@
 {
   "chat list activity follows working, completion, and failure": {
-    "projection": 2,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -260,6 +260,15 @@
             "chatId": "{{chatId1}}",
             "phase": null,
             "type": "chat-processing-updated"
+          }
+        ]
+      },
+      "[\"{{chatId1}}\",\"chat-read-updated-v1\"]": {
+        "1": [
+          {
+            "chatId": "{{chatId1}}",
+            "lastReadAt": "{{timestamp}}",
+            "type": "chat-read-updated-v1"
           }
         ]
       },
@@ -964,6 +973,10 @@
         [
           "{{chatId1}}",
           "agent-run-failed"
+        ],
+        [
+          "{{chatId1}}",
+          "chat-read-updated-v1"
         ]
       ]
     },

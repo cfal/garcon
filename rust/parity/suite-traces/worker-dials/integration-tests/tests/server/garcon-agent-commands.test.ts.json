@@ -1,6 +1,6 @@
 {
   "assistant start and schedule commands > creates one independent child with persisted parentage and schedules wrapped input in the source chat (held acknowledgment: false)": {
-    "projection": 2,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1090,18 +1090,6 @@
                 "{{view1}}",
                 8,
                 8,
-                [
-                  8
-                ]
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                9,
-                9,
                 []
               ]
             },
@@ -1110,10 +1098,10 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                10,
-                10,
+                9,
+                9,
                 [
-                  10
+                  9
                 ]
               ]
             },
@@ -1122,8 +1110,8 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                11,
-                11,
+                10,
+                10,
                 []
               ]
             }
@@ -1267,10 +1255,10 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                8,
-                8,
+                7,
+                7,
                 [
-                  8
+                  7
                 ]
               ]
             },
@@ -1279,8 +1267,8 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                9,
-                9,
+                8,
+                8,
                 []
               ]
             },
@@ -1294,10 +1282,10 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                10,
-                10,
+                9,
+                9,
                 [
-                  10
+                  9
                 ]
               ]
             },
@@ -1306,8 +1294,8 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                11,
-                11,
+                10,
+                10,
                 []
               ]
             },
@@ -1373,11 +1361,6 @@
       "viewMessages": {
         "1": {
           "{{chatId1}}": [
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
-            },
             {
               "type": "chat-messages",
               "chat": "{{chatId1}}",
@@ -1495,6 +1478,17 @@
               "type": "agent-run-finished",
               "chat": "{{chatId2}}",
               "detail": "{{turn1}}"
+            }
+          ]
+        }
+      },
+      "viewNotices": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": "{{view1}}"
             }
           ]
         }
@@ -1876,7 +1870,7 @@
     }
   },
   "assistant start and schedule commands > creates one independent child with persisted parentage and schedules wrapped input in the source chat (held acknowledgment: true)": {
-    "projection": 2,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2888,18 +2882,6 @@
                 "{{view1}}",
                 8,
                 8,
-                [
-                  8
-                ]
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                9,
-                9,
                 []
               ]
             }
@@ -3043,10 +3025,10 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                8,
-                8,
+                7,
+                7,
                 [
-                  8
+                  7
                 ]
               ]
             },
@@ -3055,8 +3037,8 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                9,
-                9,
+                8,
+                8,
                 []
               ]
             },
@@ -3122,11 +3104,6 @@
       "viewMessages": {
         "1": {
           "{{chatId1}}": [
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
-            },
             {
               "type": "chat-messages",
               "chat": "{{chatId1}}",
@@ -3229,6 +3206,17 @@
               "type": "agent-run-finished",
               "chat": "{{chatId2}}",
               "detail": "{{turn1}}"
+            }
+          ]
+        }
+      },
+      "viewNotices": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": "{{view1}}"
             }
           ]
         }
@@ -3563,7 +3551,7 @@
     }
   },
   "assistant start and schedule commands > delivers an empty scheduled action through the actual UTC cron job as ordinary same-chat input": {
-    "projection": 2,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -4903,7 +4891,7 @@
     }
   },
   "assistant start and schedule commands > resolves delegated inherited selection through the server and persistence": {
-    "projection": 2,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -5596,18 +5584,6 @@
                 4,
                 []
               ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                5,
-                5,
-                [
-                  5
-                ]
-              ]
             }
           ],
           "{{chatId2}}": [
@@ -5739,11 +5715,6 @@
               "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": "{{view1}}"
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
             }
           ],
           "{{chatId2}}": [
@@ -5776,6 +5747,17 @@
               "type": "agent-run-finished",
               "chat": "{{chatId1}}",
               "detail": "{{turn1}}"
+            }
+          ]
+        }
+      },
+      "viewNotices": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": "{{view1}}"
             }
           ]
         }
@@ -6512,7 +6494,7 @@
     ]
   },
   "assistant start and schedule commands > resolves delegated native-only selection through the server and persistence": {
-    "projection": 2,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -7074,18 +7056,6 @@
                 4,
                 []
               ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                5,
-                5,
-                [
-                  5
-                ]
-              ]
             }
           ]
         }
@@ -7165,11 +7135,6 @@
               "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": "{{view1}}"
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
             }
           ]
         }
@@ -7185,6 +7150,17 @@
               "type": "agent-run-finished",
               "chat": "{{chatId1}}",
               "detail": "{{turn1}}"
+            }
+          ]
+        }
+      },
+      "viewNotices": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": "{{view1}}"
             }
           ]
         }
@@ -8211,7 +8187,7 @@
     ]
   },
   "assistant start and schedule commands > resolves provider display names before child admission (ambiguous: true)": {
-    "projection": 2,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -8773,18 +8749,6 @@
                 4,
                 []
               ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                5,
-                5,
-                [
-                  5
-                ]
-              ]
             }
           ]
         }
@@ -8864,11 +8828,6 @@
               "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": "{{view1}}"
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
             }
           ]
         }
@@ -8884,6 +8843,17 @@
               "type": "agent-run-finished",
               "chat": "{{chatId1}}",
               "detail": "{{turn1}}"
+            }
+          ]
+        }
+      },
+      "viewNotices": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": "{{view1}}"
             }
           ]
         }
@@ -9053,7 +9023,7 @@
     }
   },
   "assistant start and schedule commands > starts without preambles even when enabled defaults would block a slash command": {
-    "projection": 2,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -9987,18 +9957,6 @@
                 "{{view1}}",
                 6,
                 6,
-                [
-                  6
-                ]
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                7,
-                7,
                 []
               ]
             }
@@ -10142,10 +10100,10 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                6,
-                6,
+                5,
+                5,
                 [
-                  6
+                  5
                 ]
               ]
             },
@@ -10154,8 +10112,8 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                7,
-                7,
+                6,
+                6,
                 []
               ]
             },
@@ -10221,11 +10179,6 @@
       "viewMessages": {
         "1": {
           "{{chatId1}}": [
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
-            },
             {
               "type": "chat-messages",
               "chat": "{{chatId1}}",
@@ -10323,6 +10276,17 @@
               "type": "agent-run-finished",
               "chat": "{{chatId2}}",
               "detail": "{{turn1}}"
+            }
+          ]
+        }
+      },
+      "viewNotices": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": "{{view1}}"
             }
           ]
         }

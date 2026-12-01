@@ -209,6 +209,7 @@ function createDeps(chat = createChat()) {
 		supportsForkWhileRunning: vi.fn(() => false),
 		supportsSteering: vi.fn(() => false),
 	};
+	const beginTurn = vi.fn();
 	const deps = {
 		pendingSettings: vi.fn<ConversationSlashCommandDeps['pendingSettings']>(() => null),
 		moveChatToBoundary: vi.fn<ConversationSlashCommandDeps['moveChatToBoundary']>().mockResolvedValue({
@@ -235,9 +236,13 @@ function createDeps(chat = createChat()) {
 		},
 		composerState,
 		agentState: { model: 'sonnet' },
-		lifecycle: {
-			beginTurn: vi.fn(),
-		},
+		trackTurnReply: () => ({
+			beginTurn: (_turnId: string, chatId?: string) => {
+				beginTurn(chatId);
+				return true;
+			},
+			dispose: () => {},
+		}),
 		modelCatalogForExecutor: vi.fn((_executorId: string) => modelCatalog),
 		navigation: { navigateToChat: vi.fn(), openForkedChat: vi.fn() },
 		refetchTranscript: vi.fn().mockResolvedValue(undefined),
@@ -245,7 +250,7 @@ function createDeps(chat = createChat()) {
 		scrollToBottom: vi.fn(),
 	} satisfies ConversationSlashCommandDeps;
 	return {
-		deps: { ...deps, modelCatalog },
+		deps: { ...deps, modelCatalog, beginTurn },
 		composerState,
 		appendLocalNotice,
 		appendLocalNoticeForChat,
@@ -1230,7 +1235,7 @@ describe('ConversationSlashCommandService', () => {
 		expect(deps.navigation.openForkedChat).toHaveBeenCalledWith('chat-2', 'chat-1');
 		expect(deps.navigation.navigateToChat).not.toHaveBeenCalled();
 		expect(deps.sessions.setSelectedChatId).not.toHaveBeenCalled();
-		expect(deps.lifecycle.beginTurn).toHaveBeenCalledWith('chat-2');
+		expect(deps.beginTurn).toHaveBeenCalledWith('chat-2');
 	});
 
 	it('resolves fork capabilities and models from the target chat executor rather than the selected chat', async () => {
@@ -1364,7 +1369,7 @@ describe('ConversationSlashCommandService', () => {
 			chatId: first.chatId,
 		});
 		expect(deps.navigation.openForkedChat).toHaveBeenCalledWith('chat-2', 'chat-1');
-		expect(deps.lifecycle.beginTurn).toHaveBeenCalledWith('chat-2');
+		expect(deps.beginTurn).toHaveBeenCalledWith('chat-2');
 	});
 
 	it('retries an ambiguous fork response with the same command identity', async () => {

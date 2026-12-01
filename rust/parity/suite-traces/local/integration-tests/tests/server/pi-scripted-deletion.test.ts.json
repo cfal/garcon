@@ -1,6 +1,6 @@
 {
   "scripted Pi deletion > repeatedly deleting active chats exits their Pi processes and preserves the sibling": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -5547,7 +5547,7 @@
     }
   },
   "scripted Pi deletion > repeatedly deleting idle chats exits their Pi processes and preserves the sibling": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

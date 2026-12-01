@@ -1,6 +1,6 @@
 {
   "scripted Claude strict steering > delivers two FIFO steers with distinct message identities": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -926,7 +926,7 @@
     }
   },
   "scripted Claude strict steering > keeps next-priority guidance in one turn ahead of a paused future queue": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

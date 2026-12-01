@@ -208,6 +208,7 @@ impl PullRequestReviewScanner {
                 if let Err(error) = scanner.scan(&repository).await {
                     warn("Pull request review scan stopped.", error.as_ref());
                 }
+                // A ready scan must not recursively dispatch more scans in the eager poll.
                 microtask_hop().await;
                 scanner.state.borrow_mut().scanning.remove(&repository.id);
                 scanner.scan_due();
@@ -454,9 +455,7 @@ impl PullRequestReviewScanner {
                 let Some(before) = before else {
                     break;
                 };
-                let result = scanner.maintain_closed(&id, &before).await;
-                microtask_hop().await;
-                if let Err(error) = result {
+                if let Err(error) = scanner.maintain_closed(&id, &before).await {
                     warn("Review history maintenance failed.", error.as_ref());
                     break;
                 }
@@ -537,9 +536,7 @@ impl PullRequestReviewScanner {
         if !store.is_run_pending_archival(run, chat)? {
             return Ok(());
         }
-        let archived = self.deps.archive.archive_chat(chat).await;
-        microtask_hop().await;
-        archived?;
+        self.deps.archive.archive_chat(chat).await?;
         if !self.running() || !store.available() {
             return Ok(());
         }

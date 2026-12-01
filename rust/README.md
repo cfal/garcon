@@ -507,7 +507,7 @@ ports:
 
 | Original file | Tests | Status | Coverage |
 | --- | ---: | --- | --- |
-| server-agents/codex/src/agents/codex/__tests__/usage-format.test.ts | 26 | tests | `tests/usage_format.rs`: `recorded_codex_usage_lines_match`. |
+| server-agents/codex/src/agents/codex/__tests__/usage-format.test.ts | 26 | tests | `tests/cases/usage_format.rs`: `recorded_codex_usage_lines_match`. |
 | server-agents/codex/src/agents/codex/app-server/__tests__/build-user-input.test.js | 7 | recording | `tests/cases/app-server-request-builders` (184 cases). |
 | server-agents/codex/src/agents/codex/app-server/__tests__/paginated-history-source-long.test.js | 1 | suite | `codex-scripted-paginated-history.test.ts`. |
 | <path> | <count> | partial | <existing evidence and the remaining gaps> |
@@ -628,20 +628,10 @@ Set `GARCON_TEST_RUST_COMBINED_BINARY` with `GARCON_TEST_WORKER=rust` to
 test the combined `garcon-server executor` for serving and credential reveal
 instead of the standalone worker.
 
-```bash
-bun rust/parity/quadrants.ts --original original.xml --rust-worker rust-worker.xml \
-  --rust-controller rust-controller.xml --rust-both rust-both.xml --rust-local rust-local.xml
-```
-
-Use JUnit reports from corresponding runs of the same tests and lanes. The
-quadrant report lists outcome mismatches, including missing tests, and keeps
-shared failures and skips out of the passing totals. It exits 1 on any
-mismatch or shared failure.
-
-Both JUnit comparers keep file, classname, and test name as the identity. If
-Bun emits the same title for several parameterized cases, the comparers pair
-the occurrences in report order and print how many they paired. Different
-occurrence counts still fail, and the report names each unpaired occurrence.
+To compare existing JUnit reports, pass corresponding runs of the same
+tests and lane to `compare-junit.ts`. It pairs by file, classname, and test
+name, using report order for repeated parameterized titles. Missing
+occurrences and shared failures fail the comparison.
 
 To produce quadrant evidence directly, run `cli.ts suites` from the repository
 root on the build machine. Each stack is `controller,worker,cli`, independently
@@ -831,11 +821,11 @@ comparer refuses a golden whose stamp is missing or older than
 its own `stale-golden` status and lists each title as `TRACE STALE GOLDEN`;
 `traces compare` and `traces replay` report it the same way. That is neither a
 match nor a difference, and the run fails until the golden is recorded again.
-Re-publications are collapsed before the recorded runs are
-compared, so a value the original repeated a different number of times
-keeps one contract. As with the legacy streams, a value the runs disagree
-on becomes a wildcard. A title whose frames or their order differ between the
-runs stays legacy only and is reported as `UNSTABLE CONTRACT`. Bump the constant whenever the
+Approved re-publications are collapsed before the recorded runs are
+compared. Only explicitly variable leaves can become wildcards. A title
+with an unresolved broadcast group, payload, or contract-order difference
+stays legacy only and is reported as `UNSTABLE CONTRACT`; a stamped golden
+cannot omit a group marked unstable. Bump the constant whenever the
 projection changes what a golden holds.
 
 Set `GARCON_PARITY_RAW_TRACES` to a directory to keep each sample's raw JSONL
@@ -850,8 +840,19 @@ bun rust/parity/cli.ts traces record --strict --from-raw "$HOME/tmp/kept-traces"
   --out "$HOME/tmp/rebuilt"
 ```
 
-The rebuild requires complete passing JUnit reports and uses the live
-recorder's projection and merge. It does not use native samples as originals.
+The rebuild requires complete passing JUnit reports and, on dial lanes,
+proof of an original worker launch. Newly retained captures keep the launch
+set in `capture.json` and flag rejected runs; a legacy JUnit sidecar ending in
+`.launches` is also accepted as launch proof. A rerun replaces the prior
+sample directory rather than mixing files from two attempts. The rebuild
+uses the live recorder's projection and merge, not native samples.
+
+Fresh raw captures include where the fixture parsed a new turn's HTTP
+acceptance relative to parsed frames on the same socket. This is diagnostic,
+not a difference or a field stored in the golden. Use
+`traces action-order <raw trace dir>` to inspect accepted actions and the
+raw record numbers of their correlated terminals. A `null`
+`replyAfterTerminal` means no terminal could be correlated, not an on-time reply.
 
 `--require-traces` checks every selected lane and file for a golden or a
 whole-test unstable-original declaration before starting tests. The projection
@@ -870,23 +871,15 @@ correlated reply types with chat identity and selected protocol fields. It is
 informational: the report calls a reorder `accepted interleaving` only when
 the payload and `chatOrder` checks pass. A legacy golden without that proof
 produces an unclassified observation instead. All projections respect group
-exclusions and the startup omissions below. The normal record command does
-not opt titles into the additional projections.
+exclusions. When an older receive slot has no revision coordinate, the
+settings and board inventory comes from its stored broadcast payloads; the
+comparer does not invent the missing receive position. The normal record
+command does not opt titles into the additional projections.
 
-The projection leaves out the startup search status frame: the first
-`transcript-search-status` a socket receives, when it carries the empty v1
-disabled payload and no search settings update or rebuild preceded it on that socket.
-The server publishes that frame on a startup timer, so a socket receives it
-only by attaching before the timer fires, and no implementation can promise
-it to a test socket. `STARTUP_SEARCH_STATUS` in `src/trace-unstable.ts`
-records the reason and the tests that pin the publication itself. Every later
-search status frame stays compared in order. Recording, `traces compare` and
-the suite report count the frames left out on each side.
-
-On remote lanes the first observed `executors-changed` in a test may be left
-out if it is the initial worker bulk-ready snapshot and the observing socket
-has not seen chat traffic or an executor mutation. Any executor state broadcast
-closes this window for the whole test, including sockets opened after a flap.
+Traced fixtures fence initial socket attachment on executor readiness and
+search startup. The comparer does not drop initial search status or executor
+bulk-ready frames on live captures. Raw captures from before the fixture fence
+need their original, narrowly scoped startup omissions when reprojected.
 
 On sockets opened by the fixture after a controller restart, the projection
 also leaves out the first list refresh if it is the workspace-wide
@@ -974,9 +967,9 @@ again, so obsolete entries must be removed.
 
 ## Benchmarks
 
-`bun run rust:bench` compares the original with the front door, with its native
-units on and with every request sent to the original, and writes
-[`BENCHMARKS.md`](BENCHMARKS.md). It needs a production web build
+`bun run rust:bench` compares the original with the default front door and
+writes [`BENCHMARKS.md`](BENCHMARKS.md). That checked-in run also records
+the historical all-fallback configuration. The script needs a production web build
 (`bun run build`) and `bun run rust:build`, which also builds the
 `garcon-bench` load generator. Run it on an otherwise idle machine; the load
 generator shares the CPU with the servers.

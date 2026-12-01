@@ -1,6 +1,6 @@
 {
   "claude markup start and resume return finals without commentary": {
-    "projection": 2,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1618,9 +1618,7 @@
                 "{{view1}}",
                 6,
                 6,
-                [
-                  6
-                ]
+                []
               ]
             },
             {
@@ -1640,9 +1638,7 @@
                 "{{view1}}",
                 8,
                 8,
-                [
-                  8
-                ]
+                []
               ]
             },
             {
@@ -1652,7 +1648,9 @@
                 "{{view1}}",
                 9,
                 9,
-                []
+                [
+                  9
+                ]
               ]
             },
             {
@@ -1684,52 +1682,6 @@
                 "{{view1}}",
                 12,
                 12,
-                [
-                  12
-                ]
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                13,
-                13,
-                []
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                14,
-                14,
-                [
-                  14
-                ]
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                15,
-                15,
-                [
-                  15
-                ]
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                16,
-                16,
                 []
               ]
             }
@@ -1979,10 +1931,10 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                6,
-                6,
+                5,
+                5,
                 [
-                  6
+                  5
                 ]
               ]
             },
@@ -1991,8 +1943,8 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                7,
-                7,
+                6,
+                6,
                 []
               ]
             },
@@ -2006,8 +1958,8 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                9,
-                9,
+                7,
+                7,
                 []
               ]
             },
@@ -2016,8 +1968,8 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                10,
-                10,
+                8,
+                8,
                 []
               ]
             },
@@ -2031,10 +1983,10 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                12,
-                12,
+                9,
+                9,
                 [
-                  12
+                  9
                 ]
               ]
             },
@@ -2043,8 +1995,8 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                13,
-                13,
+                10,
+                10,
                 []
               ]
             },
@@ -2058,10 +2010,10 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                15,
-                15,
+                11,
+                11,
                 [
-                  15
+                  11
                 ]
               ]
             },
@@ -2070,8 +2022,8 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                16,
-                16,
+                12,
+                12,
                 []
               ]
             }
@@ -2302,26 +2254,6 @@
               "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": "{{view1}}"
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
             }
           ],
           "{{chatId2}}": [
@@ -2453,6 +2385,64 @@
             }
           ]
         }
+      },
+      "viewNotices": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "turn",
+                    3
+                  ]
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "fixed",
+                    8
+                  ]
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "turn",
+                    7
+                  ]
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "fixed",
+                    14
+                  ]
+                ]
+              ]
+            }
+          ]
+        }
       }
     },
     "receiveOrder": {
@@ -2487,7 +2477,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -2537,7 +2528,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -2987,7 +2979,7 @@
     }
   },
   "claude start and resume receipts contain only final text, including CLI wait": {
-    "projection": 2,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -4378,7 +4370,7 @@
     }
   },
   "codex markup start and resume return finals without commentary": {
-    "projection": 2,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -5864,9 +5856,7 @@
                 "{{view1}}",
                 6,
                 6,
-                [
-                  6
-                ]
+                []
               ]
             },
             {
@@ -5886,9 +5876,7 @@
                 "{{view1}}",
                 8,
                 8,
-                [
-                  8
-                ]
+                []
               ]
             },
             {
@@ -5898,7 +5886,9 @@
                 "{{view1}}",
                 9,
                 9,
-                []
+                [
+                  9
+                ]
               ]
             },
             {
@@ -5930,52 +5920,6 @@
                 "{{view1}}",
                 12,
                 12,
-                [
-                  12
-                ]
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                13,
-                13,
-                []
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                14,
-                14,
-                [
-                  14
-                ]
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                15,
-                15,
-                [
-                  15
-                ]
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                16,
-                16,
                 []
               ]
             }
@@ -6190,10 +6134,10 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                6,
-                6,
+                5,
+                5,
                 [
-                  6
+                  5
                 ]
               ]
             },
@@ -6202,8 +6146,8 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                7,
-                7,
+                6,
+                6,
                 []
               ]
             },
@@ -6217,8 +6161,8 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                9,
-                9,
+                7,
+                7,
                 []
               ]
             },
@@ -6227,8 +6171,8 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                10,
-                10,
+                8,
+                8,
                 []
               ]
             },
@@ -6242,10 +6186,10 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                12,
-                12,
+                9,
+                9,
                 [
-                  12
+                  9
                 ]
               ]
             },
@@ -6254,8 +6198,8 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                13,
-                13,
+                10,
+                10,
                 []
               ]
             },
@@ -6269,10 +6213,10 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                15,
-                15,
+                11,
+                11,
                 [
-                  15
+                  11
                 ]
               ]
             },
@@ -6281,8 +6225,8 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                16,
-                16,
+                12,
+                12,
                 []
               ]
             }
@@ -6478,26 +6422,6 @@
               "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": "{{view1}}"
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
             }
           ],
           "{{chatId2}}": [
@@ -6614,6 +6538,64 @@
             }
           ]
         }
+      },
+      "viewNotices": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "turn",
+                    3
+                  ]
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "fixed",
+                    8
+                  ]
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "turn",
+                    7
+                  ]
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "fixed",
+                    14
+                  ]
+                ]
+              ]
+            }
+          ]
+        }
       }
     },
     "receiveOrder": {
@@ -6648,7 +6630,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -6789,7 +6772,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -7130,7 +7114,7 @@
     }
   },
   "codex start and resume receipts contain only final text, including CLI wait": {
-    "projection": 2,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -8273,7 +8257,7 @@
     }
   },
   "opencode markup start and resume return finals without commentary": {
-    "projection": 2,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -9851,9 +9835,7 @@
                 "{{view1}}",
                 6,
                 6,
-                [
-                  6
-                ]
+                []
               ]
             },
             {
@@ -9873,9 +9855,7 @@
                 "{{view1}}",
                 8,
                 8,
-                [
-                  8
-                ]
+                []
               ]
             },
             {
@@ -9885,7 +9865,9 @@
                 "{{view1}}",
                 9,
                 9,
-                []
+                [
+                  9
+                ]
               ]
             },
             {
@@ -9917,52 +9899,6 @@
                 "{{view1}}",
                 12,
                 12,
-                [
-                  12
-                ]
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                13,
-                13,
-                []
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                14,
-                14,
-                [
-                  14
-                ]
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                15,
-                15,
-                [
-                  15
-                ]
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                16,
-                16,
                 []
               ]
             }
@@ -10190,10 +10126,10 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                6,
-                6,
+                5,
+                5,
                 [
-                  6
+                  5
                 ]
               ]
             },
@@ -10202,8 +10138,8 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                7,
-                7,
+                6,
+                6,
                 []
               ]
             },
@@ -10217,8 +10153,8 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                9,
-                9,
+                7,
+                7,
                 []
               ]
             },
@@ -10227,8 +10163,8 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                10,
-                10,
+                8,
+                8,
                 []
               ]
             },
@@ -10242,10 +10178,10 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                12,
-                12,
+                9,
+                9,
                 [
-                  12
+                  9
                 ]
               ]
             },
@@ -10254,8 +10190,8 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                13,
-                13,
+                10,
+                10,
                 []
               ]
             },
@@ -10269,10 +10205,10 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                15,
-                15,
+                11,
+                11,
                 [
-                  15
+                  11
                 ]
               ]
             },
@@ -10281,8 +10217,8 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                16,
-                16,
+                12,
+                12,
                 []
               ]
             }
@@ -10491,26 +10427,6 @@
               "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": "{{view1}}"
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
             }
           ],
           "{{chatId2}}": [
@@ -10632,6 +10548,64 @@
             }
           ]
         }
+      },
+      "viewNotices": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "turn",
+                    3
+                  ]
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "fixed",
+                    8
+                  ]
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "turn",
+                    7
+                  ]
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "fixed",
+                    14
+                  ]
+                ]
+              ]
+            }
+          ]
+        }
       }
     },
     "receiveOrder": {
@@ -10666,7 +10640,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -10716,7 +10691,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -11154,7 +11130,7 @@
     }
   },
   "opencode start and resume receipts contain only final text, including CLI wait": {
-    "projection": 2,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -12439,7 +12415,7 @@
     }
   },
   "pi markup start and resume return finals without commentary": {
-    "projection": 2,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -14027,9 +14003,7 @@
                 "{{view1}}",
                 6,
                 6,
-                [
-                  6
-                ]
+                []
               ]
             },
             {
@@ -14049,9 +14023,7 @@
                 "{{view1}}",
                 8,
                 8,
-                [
-                  8
-                ]
+                []
               ]
             },
             {
@@ -14061,7 +14033,9 @@
                 "{{view1}}",
                 9,
                 9,
-                []
+                [
+                  9
+                ]
               ]
             },
             {
@@ -14093,52 +14067,6 @@
                 "{{view1}}",
                 12,
                 12,
-                [
-                  12
-                ]
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                13,
-                13,
-                []
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                14,
-                14,
-                [
-                  14
-                ]
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                15,
-                15,
-                [
-                  15
-                ]
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                16,
-                16,
                 []
               ]
             }
@@ -14366,10 +14294,10 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                6,
-                6,
+                5,
+                5,
                 [
-                  6
+                  5
                 ]
               ]
             },
@@ -14378,8 +14306,8 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                7,
-                7,
+                6,
+                6,
                 []
               ]
             },
@@ -14393,8 +14321,8 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                9,
-                9,
+                7,
+                7,
                 []
               ]
             },
@@ -14403,8 +14331,8 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                10,
-                10,
+                8,
+                8,
                 []
               ]
             },
@@ -14418,10 +14346,10 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                12,
-                12,
+                9,
+                9,
                 [
-                  12
+                  9
                 ]
               ]
             },
@@ -14430,8 +14358,8 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                13,
-                13,
+                10,
+                10,
                 []
               ]
             },
@@ -14445,10 +14373,10 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                15,
-                15,
+                11,
+                11,
                 [
-                  15
+                  11
                 ]
               ]
             },
@@ -14457,8 +14385,8 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                16,
-                16,
+                12,
+                12,
                 []
               ]
             }
@@ -14667,26 +14595,6 @@
               "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": "{{view1}}"
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
             }
           ],
           "{{chatId2}}": [
@@ -14808,6 +14716,64 @@
             }
           ]
         }
+      },
+      "viewNotices": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "turn",
+                    3
+                  ]
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "fixed",
+                    8
+                  ]
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "turn",
+                    7
+                  ]
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "fixed",
+                    14
+                  ]
+                ]
+              ]
+            }
+          ]
+        }
       }
     },
     "receiveOrder": {
@@ -14842,7 +14808,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -14892,7 +14859,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -15330,7 +15298,7 @@
     }
   },
   "pi start and resume receipts contain only final text, including CLI wait": {
-    "projection": 2,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

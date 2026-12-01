@@ -1,6 +1,6 @@
 {
   "cli delegated child can be removed while active without a stop reply": {
-    "projection": 2,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -794,7 +794,19 @@
           "global": [
             {
               "type": "executors-changed",
-              "chat": null
+              "chat": null,
+              "detail": [
+                [
+                  "local",
+                  "ready",
+                  null
+                ],
+                [
+                  "{{uuid}}",
+                  "ready",
+                  "ready"
+                ]
+              ]
             }
           ]
         }
@@ -1545,7 +1557,7 @@
     }
   },
   "cli delegated child can be stopped and resumed without a stop reply": {
-    "projection": 2,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2683,7 +2695,19 @@
           "global": [
             {
               "type": "executors-changed",
-              "chat": null
+              "chat": null,
+              "detail": [
+                [
+                  "local",
+                  "ready",
+                  null
+                ],
+                [
+                  "{{uuid}}",
+                  "ready",
+                  "ready"
+                ]
+              ]
             }
           ]
         }
@@ -2991,18 +3015,6 @@
                 "{{view1}}",
                 13,
                 13,
-                [
-                  13
-                ]
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                14,
-                14,
                 []
               ]
             }
@@ -3210,10 +3222,10 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                13,
-                13,
+                12,
+                12,
                 [
-                  13
+                  12
                 ]
               ]
             },
@@ -3222,8 +3234,8 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                14,
-                14,
+                13,
+                13,
                 []
               ]
             },
@@ -3375,11 +3387,6 @@
               "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": "{{view1}}"
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
             }
           ],
           "{{chatId2}}": [
@@ -3461,6 +3468,25 @@
             }
           ]
         }
+      },
+      "viewNotices": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "turn",
+                    10
+                  ]
+                ]
+              ]
+            }
+          ]
+        }
       }
     },
     "receiveOrder": {
@@ -3495,7 +3521,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           null,
@@ -3549,7 +3576,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -3952,7 +3980,7 @@
     }
   },
   "markup delegated child can be removed while active without a stop reply": {
-    "projection": 2,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -5045,7 +5073,19 @@
           "global": [
             {
               "type": "executors-changed",
-              "chat": null
+              "chat": null,
+              "detail": [
+                [
+                  "local",
+                  "ready",
+                  null
+                ],
+                [
+                  "{{uuid}}",
+                  "ready",
+                  "ready"
+                ]
+              ]
             }
           ]
         }
@@ -5294,18 +5334,6 @@
                 "{{view1}}",
                 9,
                 9,
-                [
-                  9
-                ]
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                10,
-                10,
                 []
               ]
             },
@@ -5314,8 +5342,20 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
+                10,
+                10,
+                [
+                  10
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
                 11,
-                11,
+                12,
                 [
                   11
                 ]
@@ -5326,20 +5366,8 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                12,
                 13,
-                [
-                  12
-                ]
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                14,
-                14,
+                13,
                 []
               ]
             }
@@ -5510,10 +5538,10 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                9,
-                9,
+                8,
+                8,
                 [
-                  9
+                  8
                 ]
               ]
             },
@@ -5522,8 +5550,8 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                10,
-                10,
+                9,
+                9,
                 []
               ]
             },
@@ -5537,8 +5565,20 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
+                10,
+                10,
+                [
+                  10
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
                 11,
-                11,
+                12,
                 [
                   11
                 ]
@@ -5549,20 +5589,8 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                12,
                 13,
-                [
-                  12
-                ]
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                14,
-                14,
+                13,
                 []
               ]
             },
@@ -5616,11 +5644,6 @@
       "viewMessages": {
         "1": {
           "{{chatId1}}": [
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
-            },
             {
               "type": "chat-messages",
               "chat": "{{chatId1}}",
@@ -5757,6 +5780,25 @@
           ]
         }
       },
+      "viewNotices": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "turn",
+                    6
+                  ]
+                ]
+              ]
+            }
+          ]
+        }
+      },
       "deletion": {
         "1": {
           "{{chatId2}}": [
@@ -5800,7 +5842,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           null,
@@ -5854,7 +5897,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -6206,7 +6250,7 @@
     }
   },
   "markup delegated child can be stopped and resumed without a stop reply": {
-    "projection": 2,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -7643,7 +7687,19 @@
           "global": [
             {
               "type": "executors-changed",
-              "chat": null
+              "chat": null,
+              "detail": [
+                [
+                  "local",
+                  "ready",
+                  null
+                ],
+                [
+                  "{{uuid}}",
+                  "ready",
+                  "ready"
+                ]
+              ]
             }
           ]
         }
@@ -7972,18 +8028,6 @@
                 "{{view1}}",
                 9,
                 9,
-                [
-                  9
-                ]
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                10,
-                10,
                 []
               ]
             },
@@ -7992,8 +8036,20 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
+                10,
+                10,
+                [
+                  10
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
                 11,
-                11,
+                12,
                 [
                   11
                 ]
@@ -8004,20 +8060,8 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                12,
                 13,
-                [
-                  12
-                ]
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                14,
-                14,
+                13,
                 []
               ]
             },
@@ -8026,11 +8070,21 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                15,
-                15,
+                14,
+                14,
                 [
-                  15
+                  14
                 ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                15,
+                15,
+                []
               ]
             },
             {
@@ -8050,7 +8104,9 @@
                 "{{view1}}",
                 17,
                 17,
-                []
+                [
+                  17
+                ]
               ]
             },
             {
@@ -8060,30 +8116,6 @@
                 "{{view1}}",
                 18,
                 18,
-                [
-                  18
-                ]
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                19,
-                19,
-                [
-                  19
-                ]
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                20,
-                20,
                 []
               ]
             }
@@ -8288,10 +8320,10 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                9,
-                9,
+                8,
+                8,
                 [
-                  9
+                  8
                 ]
               ]
             },
@@ -8300,8 +8332,8 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                10,
-                10,
+                9,
+                9,
                 []
               ]
             },
@@ -8315,8 +8347,20 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
+                10,
+                10,
+                [
+                  10
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
                 11,
-                11,
+                12,
                 [
                   11
                 ]
@@ -8327,20 +8371,8 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                12,
                 13,
-                [
-                  12
-                ]
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                14,
-                14,
+                13,
                 []
               ]
             },
@@ -8354,10 +8386,10 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                15,
-                15,
+                14,
+                14,
                 [
-                  15
+                  14
                 ]
               ]
             },
@@ -8366,8 +8398,8 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                16,
-                16,
+                15,
+                15,
                 []
               ]
             },
@@ -8376,8 +8408,8 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                17,
-                17,
+                16,
+                16,
                 []
               ]
             },
@@ -8391,10 +8423,10 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                19,
-                19,
+                17,
+                17,
                 [
-                  19
+                  17
                 ]
               ]
             },
@@ -8403,8 +8435,8 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                20,
-                20,
+                18,
+                18,
                 []
               ]
             },
@@ -8497,16 +8529,6 @@
       "viewMessages": {
         "1": {
           "{{chatId1}}": [
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
-            },
             {
               "type": "chat-messages",
               "chat": "{{chatId1}}",
@@ -8697,6 +8719,38 @@
             }
           ]
         }
+      },
+      "viewNotices": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "turn",
+                    6
+                  ]
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "turn",
+                    15
+                  ]
+                ]
+              ]
+            }
+          ]
+        }
       }
     },
     "receiveOrder": {
@@ -8731,7 +8785,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           null,
@@ -8785,7 +8840,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -9322,7 +9378,7 @@
     }
   },
   "stop with remove=false releases parent locks before a synchronous child result": {
-    "projection": 2,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -10764,7 +10820,19 @@
           "global": [
             {
               "type": "executors-changed",
-              "chat": null
+              "chat": null,
+              "detail": [
+                [
+                  "local",
+                  "ready",
+                  null
+                ],
+                [
+                  "{{uuid}}",
+                  "ready",
+                  "ready"
+                ]
+              ]
             }
           ]
         }
@@ -11047,9 +11115,7 @@
                 "{{view1}}",
                 5,
                 5,
-                [
-                  5
-                ]
+                []
               ]
             },
             {
@@ -11113,9 +11179,7 @@
                 "{{view1}}",
                 11,
                 11,
-                [
-                  11
-                ]
+                []
               ]
             },
             {
@@ -11125,7 +11189,9 @@
                 "{{view1}}",
                 12,
                 12,
-                []
+                [
+                  12
+                ]
               ]
             },
             {
@@ -11135,40 +11201,6 @@
                 "{{view1}}",
                 13,
                 13,
-                [
-                  13
-                ]
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                14,
-                14,
-                []
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                15,
-                15,
-                [
-                  15
-                ]
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                16,
-                16,
                 []
               ]
             }
@@ -11334,9 +11366,36 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
+                5,
+                5,
+                []
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
                 6,
                 6,
                 []
+              ]
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn2}}"
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                7,
+                7,
+                [
+                  7
+                ]
               ]
             },
             {
@@ -11352,7 +11411,7 @@
             {
               "type": "agent-run-finished",
               "chat": "{{chatId1}}",
-              "detail": "{{turn2}}"
+              "detail": "{{turn3}}"
             },
             {
               "type": "chat-messages",
@@ -11377,39 +11436,12 @@
               ]
             },
             {
-              "type": "agent-run-finished",
-              "chat": "{{chatId1}}",
-              "detail": "{{turn3}}"
-            },
-            {
               "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
                 11,
                 11,
-                [
-                  11
-                ]
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                12,
-                12,
-                []
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                14,
-                14,
                 []
               ]
             },
@@ -11423,10 +11455,10 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                15,
-                15,
+                12,
+                12,
                 [
-                  15
+                  12
                 ]
               ]
             },
@@ -11435,8 +11467,8 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                16,
-                16,
+                13,
+                13,
                 []
               ]
             },
@@ -11529,21 +11561,6 @@
       "viewMessages": {
         "1": {
           "{{chatId1}}": [
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
-            },
             {
               "type": "chat-messages",
               "chat": "{{chatId1}}",
@@ -11709,6 +11726,51 @@
             }
           ]
         }
+      },
+      "viewNotices": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "turn",
+                    3
+                  ]
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "fixed",
+                    7
+                  ]
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "turn",
+                    10
+                  ]
+                ]
+              ]
+            }
+          ]
+        }
       }
     },
     "receiveOrder": {
@@ -11743,7 +11805,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           null,
@@ -11797,7 +11860,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -12291,7 +12355,7 @@
     }
   },
   "stop with remove=true releases parent locks before a synchronous child result": {
-    "projection": 2,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -13291,7 +13355,19 @@
           "global": [
             {
               "type": "executors-changed",
-              "chat": null
+              "chat": null,
+              "detail": [
+                [
+                  "local",
+                  "ready",
+                  null
+                ],
+                [
+                  "{{uuid}}",
+                  "ready",
+                  "ready"
+                ]
+              ]
             }
           ]
         }
@@ -13474,9 +13550,7 @@
                 "{{view1}}",
                 5,
                 5,
-                [
-                  5
-                ]
+                []
               ]
             },
             {
@@ -13496,7 +13570,9 @@
                 "{{view1}}",
                 7,
                 7,
-                []
+                [
+                  7
+                ]
               ]
             },
             {
@@ -13506,30 +13582,6 @@
                 "{{view1}}",
                 8,
                 8,
-                [
-                  8
-                ]
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                9,
-                9,
-                [
-                  9
-                ]
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                10,
-                10,
                 []
               ]
             }
@@ -13661,8 +13713,8 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                6,
-                6,
+                5,
+                5,
                 []
               ]
             },
@@ -13671,8 +13723,8 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                7,
-                7,
+                6,
+                6,
                 []
               ]
             },
@@ -13686,10 +13738,10 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                9,
-                9,
+                7,
+                7,
                 [
-                  9
+                  7
                 ]
               ]
             },
@@ -13698,8 +13750,8 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                10,
-                10,
+                8,
+                8,
                 []
               ]
             },
@@ -13753,16 +13805,6 @@
       "viewMessages": {
         "1": {
           "{{chatId1}}": [
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
-            },
             {
               "type": "chat-messages",
               "chat": "{{chatId1}}",
@@ -13874,6 +13916,38 @@
           ]
         }
       },
+      "viewNotices": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "turn",
+                    3
+                  ]
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "fixed",
+                    8
+                  ]
+                ]
+              ]
+            }
+          ]
+        }
+      },
       "deletion": {
         "1": {
           "{{chatId2}}": [
@@ -13917,7 +13991,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           null,
@@ -13971,7 +14046,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",

@@ -18,6 +18,7 @@ use garcon_interface::{
     terminals::{ExecutionTerminalService, TerminalAttachRequest, TerminalAuthority, TerminalPeer},
 };
 use garcon_js::{Number, json::Opaque};
+use garcon_link::rpc_protocol::method;
 use garcon_link::{
     rpc::{ExecutorRpc, RpcCallOptions},
     rpc_lane::RpcLane,
@@ -191,7 +192,7 @@ impl ExecutionTerminalService for RemoteTerminalService {
             .rpc
             .call(
                 "",
-                "terminals.list",
+                method::TERMINALS_LIST,
                 encode(List { authority })?,
                 held.rpc_options(&options),
             )
@@ -242,7 +243,7 @@ impl ExecutionTerminalService for RemoteTerminalService {
             .rpc
             .call(
                 "",
-                "terminals.create",
+                method::TERMINALS_CREATE,
                 encode(AuthorityCall { request, authority })?,
                 held.rpc_options(&options),
             )
@@ -285,7 +286,7 @@ impl ExecutionTerminalService for RemoteTerminalService {
         })?;
         let reply = self
             .sessions
-            .call("", "terminals.rename", request, options.into())
+            .call("", method::TERMINALS_RENAME, request, options.into())
             .await?;
         reply
             .as_deref()
@@ -315,7 +316,7 @@ impl ExecutionTerminalService for RemoteTerminalService {
         })?;
         let reply = self
             .sessions
-            .call("", "terminals.terminate", request, options.into())
+            .call("", method::TERMINALS_TERMINATE, request, options.into())
             .await?;
         reply
             .as_deref()
@@ -368,9 +369,14 @@ impl ExecutionTerminalService for RemoteTerminalService {
                 authority,
                 attachment_id: id.clone(),
             })?;
-            rpc.call("", "terminals.attach", input, held.rpc_options(&options))
-                .await
-                .map_err(own_rpc_error)?;
+            rpc.call(
+                "",
+                method::TERMINALS_ATTACH,
+                input,
+                held.rpc_options(&options),
+            )
+            .await
+            .map_err(own_rpc_error)?;
             Ok::<(), Box<dyn std::error::Error>>(())
         }
         .await;
@@ -398,9 +404,14 @@ impl ExecutionTerminalService for RemoteTerminalService {
             terminal_id: &terminal_id,
             action: AttachmentAction::Input { data },
         })?;
-        rpc.call("", "terminals.input", request, RpcCallOptions::default())
-            .await
-            .map_err(own_rpc_error)?;
+        rpc.call(
+            "",
+            method::TERMINALS_INPUT,
+            request,
+            RpcCallOptions::default(),
+        )
+        .await
+        .map_err(own_rpc_error)?;
         Ok(())
     }
 
@@ -419,9 +430,14 @@ impl ExecutionTerminalService for RemoteTerminalService {
             terminal_id: &terminal_id,
             action: AttachmentAction::Resize { cols, rows },
         })?;
-        rpc.call("", "terminals.resize", request, RpcCallOptions::default())
-            .await
-            .map_err(own_rpc_error)?;
+        rpc.call(
+            "",
+            method::TERMINALS_RESIZE,
+            request,
+            RpcCallOptions::default(),
+        )
+        .await
+        .map_err(own_rpc_error)?;
         Ok(())
     }
 

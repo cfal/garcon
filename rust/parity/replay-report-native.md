@@ -2,13 +2,13 @@
 
 Build: `native`
 
-Passed: 13413/13413 cases
-Matched natively: 13413/13413 cases
-Matched via fallback: 0/13413 cases
-Unported: 0/13413 cases
-Blocked by an unported step: 0/13413 cases
-After an unported write: 0/13413 cases
-Mismatching: 0/13413 cases
+Passed: 13414/13414 cases
+Matched natively: 13414/13414 cases
+Matched via fallback: 0/13414 cases
+Unported: 0/13414 cases
+Blocked by an unported step: 0/13414 cases
+After an unported write: 0/13414 cases
+Mismatching: 0/13414 cases
 Disk snapshots matched: 129/129 scenarios
 
 ## Scenarios
@@ -121,7 +121,7 @@ Disk snapshots matched: 129/129 scenarios
 | shell-fork-run-surrogate | 11/11 | 11/11 | 0 | 0 | 0 | 0 |
 | shell-handoff-surrogate | 11/11 | 11/11 | 0 | 0 | 0 | 0 |
 | shell-queue-surrogates | 18/18 | 18/18 | 0 | 0 | 0 | 0 |
-| shell-reload-frozen-prefix | 15/15 | 15/15 | 0 | 0 | 0 | 0 |
+| shell-reload-frozen-prefix | 16/16 | 16/16 | 0 | 0 | 0 | 0 |
 | shell-run-surrogate-retries | 18/18 | 18/18 | 0 | 0 | 0 | 0 |
 | shell-scheduled-surrogates | 5/5 | 5/5 | 0 | 0 | 0 | 0 |
 | snippets-count-limit | 50/50 | 50/50 | 0 | 0 | 0 | 0 |

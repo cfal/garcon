@@ -332,6 +332,16 @@ async fn rejects_a_cross_chat_native_session_collision_without_rebinding_either_
                     .expect("cross-chat binding must fail");
                 assert!(error.to_string().contains("already bound to another chat"));
                 wait_for_marker(root.path(), "unverified-child-terminated").await;
+                let reuse = runtime
+                    .run_turn(FactoryResumeRequest {
+                        start: request(root.path(), "fence-next", "chat-b", collision.clone()),
+                        agent_session_id: "synthetic".into(),
+                    })
+                    .await;
+                assert!(
+                    matches!(&reuse, Err(error) if error.to_string() == "Chat ID mismatch"),
+                    "colliding rollback removed the established session: {reuse:?}"
+                );
                 owner.assert_still_publishes(root.path()).await;
                 assert!(collision.borrow().is_empty());
                 runtime.shutdown();

@@ -1,6 +1,6 @@
 {
   "Stop terminates a running Code Mode cell and permits a new turn": {
-    "projection": 2,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
