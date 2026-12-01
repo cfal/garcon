@@ -795,75 +795,9 @@
             "type": "settings-changed"
           }
         ]
-      },
-      "[null,\"transcript-search-status\"]": {
-        "1": [
-          {
-            "status": {
-              "activeChat": null,
-              "backlogRows": 0,
-              "chats": {
-                "failed": 0,
-                "indexed": 0,
-                "pending": 0,
-                "total": 0,
-                "unindexed": 0
-              },
-              "lastErrorCode": null,
-              "phase": "disabled",
-              "queuedJobs": 0,
-              "resync": null,
-              "updatedAt": "{{timestamp}}",
-              "version": 1
-            },
-            "type": "transcript-search-status"
-          }
-        ],
-        "2": [
-          {
-            "status": {
-              "activeChat": null,
-              "backlogRows": 0,
-              "chats": {
-                "failed": 0,
-                "indexed": 0,
-                "pending": 0,
-                "total": 0,
-                "unindexed": 0
-              },
-              "lastErrorCode": null,
-              "phase": "disabled",
-              "queuedJobs": 0,
-              "resync": null,
-              "updatedAt": "{{timestamp}}",
-              "version": 1
-            },
-            "type": "transcript-search-status"
-          }
-        ]
       }
     },
     "chatOrder": {
-      "transcript-search-status": {
-        "1": {
-          "global": [
-            {
-              "type": "transcript-search-status",
-              "chat": null,
-              "detail": "disabled"
-            }
-          ]
-        },
-        "2": {
-          "global": [
-            {
-              "type": "transcript-search-status",
-              "chat": null,
-              "detail": "disabled"
-            }
-          ]
-        }
-      },
       "processing": {
         "1": {
           "{{chatId1}}": [
@@ -1412,11 +1346,6 @@
           1
         ],
         [
-          null,
-          "transcript-search-status",
-          "disabled"
-        ],
-        [
           "{{chatId1}}",
           "chat-processing-updated",
           "running"
@@ -1609,11 +1538,6 @@
           "{{chatId2}}",
           "chat-activity-updated",
           "working"
-        ],
-        [
-          null,
-          "transcript-search-status",
-          "disabled"
         ],
         [
           "{{chatId2}}",
