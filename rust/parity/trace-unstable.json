@@ -1307,5 +1307,12 @@
     "test": "runs Pi codemode worker assets and renders tool discovery with canonical messages",
     "path": "$.broadcasts",
     "reason": "Three original recordings printed a codemode wall time of 0.1 seconds on socket 1; an independent original gate printed 0.2 seconds."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/lazy-native-sessions.test.ts",
+    "test": "startup and ledger reads do not require native history (remote-controller-dials)",
+    "path": "$.broadcasts",
+    "reason": "Re-enabling the controller dial can race the old worker's exit. Socket 2 reports TRANSPORT_CLOSED then TRANSPORT_ERROR if the dial closes before a session attaches. If it attaches first, describe fails after the close and inserts an offline setup-error snapshot between those two errors. Three of thirteen native release runs saw the second variant; four original samples saw the first. Accepted shared admission race; see Accepted interleaving in known-differences.md."
   }
 ]
