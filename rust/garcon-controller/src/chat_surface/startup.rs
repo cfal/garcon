@@ -70,7 +70,7 @@ use garcon_stores::{
     settings::SettingsStore,
     tickets::setup::TicketRuntime,
 };
-use tokio_util::task::TaskTracker;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use crate::scheduled_prompts::ScheduledPrompts;
 
@@ -159,6 +159,8 @@ pub(crate) struct StartedChatSurface {
     settings_changes: Subscription,
     metadata_changes: Subscription,
     order_tasks: TaskTracker,
+    cancel_order_lock_waits: CancellationToken,
+    pub(crate) http_workspace_writes: TaskTracker,
     startup_tasks: TaskTracker,
     logger: Rc<dyn Logger>,
 }
@@ -329,6 +331,7 @@ pub(crate) async fn start_chat_surface(
     let ledger = opened.storage.transcript.service.clone();
     let store = opened.storage.transcript.store.clone();
     let order_tasks = TaskTracker::new();
+    let cancel_order_lock_waits = CancellationToken::new();
     let surface = ChatReadStartup {
         artifacts: artifacts.clone(),
         fitting: opened.carryover.fitting.clone(),
@@ -364,6 +367,7 @@ pub(crate) async fn start_chat_surface(
                 metadata: opened.metadata.clone(),
                 chat_mutation_lock: opened.chat_mutation_lock.clone(),
                 pending: order_tasks.clone(),
+                cancel_lock_waits: cancel_order_lock_waits.clone(),
             })
             .routes(),
             &create_chat_read_routes(&chats, clock.clone()),
@@ -624,6 +628,8 @@ pub(crate) async fn start_chat_surface(
         settings_changes,
         metadata_changes,
         order_tasks,
+        cancel_order_lock_waits,
+        http_workspace_writes: TaskTracker::new(),
         startup_tasks,
         logger,
     })
@@ -823,7 +829,7 @@ impl StartedChatSurface {
 
     pub(crate) fn quiesce_execution(&self) -> QuiescedChatSurface {
         self.agent_commands.shutdown();
-        self.order_tasks.close();
+        self.http_workspace_writes.close();
         self.startup_tasks.close();
         self.carryover.quiesce();
         let metadata = self.metadata.clone();
@@ -932,6 +938,7 @@ impl StartedChatSurface {
         .wait(SHUTDOWN_TIMEOUT, &mut error, self.logger.as_ref())
         .await;
         if drained.is_err() {
+            self.cancel_order_lock_waits.cancel();
             self.artifacts.close_without_draining();
         }
         record_error(
@@ -985,6 +992,8 @@ impl StartedChatSurface {
     }
 
     async fn drain_command_producers(&self) -> ExecutorResult<()> {
+        self.order_tasks.close();
+        self.http_workspace_writes.wait().await;
         self.order_tasks.wait().await;
         self.startup_tasks.wait().await;
         self.execution.runtime.drain_availability().await;

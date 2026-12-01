@@ -14,7 +14,7 @@ use crate::{
 };
 
 pub fn create_chat_parent_routes(service: Rc<ChatParentMutationService>) -> RouteMap<Route> {
-    let route = Route::new(Default::default(), move |request, _, _| {
+    let route = Route::new(Default::default(), move |request, _, context| {
         let service = service.clone();
         async move {
             let body = read_json_body(request).await?;
@@ -26,10 +26,14 @@ pub fn create_chat_parent_routes(service: Rc<ChatParentMutationService>) -> Rout
                     None,
                 ));
             };
-            match service.set(input).await {
-                Ok(value) => Ok(json_response(StatusCode::OK, &value)?),
-                Err(error) => unknown_error_response(error.as_ref()),
-            }
+            context
+                .workspace_write(async move {
+                    match service.set(input).await {
+                        Ok(value) => Ok(json_response(StatusCode::OK, &value)?),
+                        Err(error) => unknown_error_response(error.as_ref()),
+                    }
+                })
+                .await
         }
     });
     RouteMap::from([("/api/v1/chats/parent".into(), [(Method::PUT, route)].into())])
