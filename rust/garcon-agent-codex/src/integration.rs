@@ -31,7 +31,6 @@ use garcon_agents_common::{
     },
     which::which,
 };
-use garcon_base::event_loop::microtask_hop;
 use garcon_contract::{
     agent_auth::{AgentAuthLoginLaunchResult, AgentAuthLoginStatus},
     agent_execution::{AgentAuthSource, AgentAuthStatus, AgentEndpointSelection},
@@ -581,10 +580,7 @@ impl AgentSingleQuery for CodexSingleQuery {
             |signal| async move {
                 let configuration = execution
                     .endpoint_configuration(request.endpoint.as_ref(), signal.token())
-                    .await;
-                // The original yields on endpoint resolution even without an endpoint.
-                microtask_hop().await;
-                let configuration = configuration?;
+                    .await?;
                 // Keeps directory cleanup alive when the caller's wait is cancelled.
                 tokio::task::spawn_local(async move {
                     with_single_query_directory(&signal, |directory| async {
