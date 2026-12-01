@@ -162,6 +162,7 @@ pub struct StartCommands {
     pub runner: Rc<RegisteredTurnRunner>,
     pub preambles: Rc<StoredPreambleSelection>,
     pub title_generator: Rc<TitleGenerator>,
+    pub title_shutdown: CancellationToken,
     pub logger: Rc<dyn Logger>,
     pub new_id: Rc<dyn Fn() -> String>,
 }
@@ -612,13 +613,22 @@ impl StartCommands {
             .unwrap_or(record))
     }
 
+    pub fn cancel_title_generation(&self) {
+        self.title_shutdown.cancel();
+    }
+
     fn generate_title(&self, chat_id: &ChatId, prompt: &str) {
+        if self.title_shutdown.is_cancelled() {
+            return;
+        }
         let generator = self.title_generator.clone();
+        let signal = self.title_shutdown.clone();
         let chat = chat_id.clone();
         let prompt = prompt.to_owned();
-        self.support.tasks.spawn_local(async move {
+        // Shutdown joins admitted settings writes, not this optional discovery or query.
+        tokio::task::spawn_local(async move {
             generator
-                .maybe_generate_chat_title(&chat, &prompt, None)
+                .maybe_generate_chat_title(&chat, &prompt, Some(&signal))
                 .await;
         });
     }

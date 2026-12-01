@@ -29,6 +29,7 @@ use garcon_stores::{
     chat_boards::{service::ChatBoardService, store::CatalogRevisionLease},
     settings::SettingsStore,
 };
+use tokio_util::sync::CancellationToken;
 
 use super::ExecutionRuntimeHandles;
 
@@ -148,6 +149,7 @@ impl ExecutionRuntimeHandles {
             runner: self.turn_runner.clone(),
             preambles: surface.preambles,
             title_generator: self.title_generator.clone(),
+            title_shutdown: CancellationToken::new(),
             logger: Rc::new(create_logger("commands:start")),
             new_id,
         });
