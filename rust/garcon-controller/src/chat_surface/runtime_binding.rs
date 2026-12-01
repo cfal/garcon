@@ -1,11 +1,7 @@
 use std::{rc::Rc, time::Duration};
 
 use futures::{StreamExt, stream::FuturesUnordered};
-use garcon_base::{
-    event_loop::{microtask_hop, spawn_started},
-    keyed_lock::KeyedLock,
-    log::Logger,
-};
+use garcon_base::{event_loop::spawn_started, keyed_lock::KeyedLock, log::Logger};
 use garcon_chats::{
     carryover::compaction::CarryOverCompaction, native_activity::OperationalNotice,
 };
@@ -106,7 +102,6 @@ where
         let logger = logger.clone();
         tasks.push(AbortOnDropHandle::new(spawn_started(async move {
             let outcome = work.await;
-            microtask_hop().await;
             if let Err(error) = outcome {
                 logger.warn(&format!(
                     "server: abort during shutdown failed for {chat}: {error}"
