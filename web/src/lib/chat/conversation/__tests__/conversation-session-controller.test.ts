@@ -828,7 +828,8 @@ function createClearDeps() {
 describe('ConversationSessionController', () => {
 	const turnReplyActions = ['start', 'run', 'fork-run', 'self-handoff', 'plan approval'] as const;
 	it.each(turnReplyActions.flatMap((action) =>
-		(['terminal first', 'reply first'] as const).map((order) => ({ action, order })),
+		(['terminal first', 'reply first', 'running first', 'duplicate reply'] as const)
+			.map((order) => ({ action, order })),
 	))('handles $order for $action without reviving an ended turn', async ({ action, order }) => {
 		const source = createRunningChat({
 			id: '123',
@@ -836,7 +837,7 @@ describe('ConversationSessionController', () => {
 		});
 		const { deps, turnReplies } = createDeps(source);
 		const state = new ConversationLifecycleState();
-		deps.lifecycle.beginTurn.mockImplementation((chatId: string) => state.beginTurn(chatId));
+		deps.lifecycle.beginTurn.mockImplementation((chatId: string) => state.beginTurnFromReply(chatId));
 		const request = deferred<string>();
 		const release = deferred<void>();
 		const settled = deferred<void>();
@@ -862,7 +863,7 @@ describe('ConversationSessionController', () => {
 				clientRequestId: clientRequestId ?? 'synthetic-request',
 				chatId,
 				turnId,
-				status: 'accepted' as const,
+				status: order === 'duplicate reply' ? 'duplicate' as const : 'accepted' as const,
 				acceptedAt: '2026-05-14T00:00:00.000Z',
 				chat: createServerEntry(chatId),
 			};
@@ -896,19 +897,22 @@ describe('ConversationSessionController', () => {
 				break;
 		}
 		const chatId = await request.promise;
+		state.setCurrentChatId(chatId);
 		const terminal = () => {
 			turnReplies.recordTerminal(chatId, turnId);
 			state.applyProcessingPhase(chatId, null);
 		};
 		if (order === 'terminal first') terminal();
 		else turnReplies.recordTerminal(chatId, 'previous-turn');
+		if (order === 'running first') state.applyProcessingPhase(chatId, 'running');
 
 		release.resolve();
 		await settled.promise;
 		if (submission) await expect(submission).resolves.toBe('accepted');
-		if (order === 'reply first') {
+		if (order === 'reply first' || order === 'running first') {
 			expect(deps.lifecycle.beginTurn).toHaveBeenCalledExactlyOnceWith(chatId);
 			expect(state.turnStatus).toBe('running');
+			if (action === 'start') expect(deps.startupCoordinator.completeStartup).not.toHaveBeenCalled();
 			terminal();
 		} else {
 			expect(deps.lifecycle.beginTurn).not.toHaveBeenCalled();
@@ -4233,6 +4237,7 @@ describe('ConversationSessionController', () => {
 		expect(mockRunChat).toHaveBeenCalledTimes(2);
 		expect(mockRunChat.mock.calls[1][0]).toEqual(mockRunChat.mock.calls[0][0]);
 		expect(deps.chatState.optimisticUserInputs).toHaveLength(1);
+		expect(deps.lifecycle.beginTurn).not.toHaveBeenCalled();
 		expect(deps.chatState.appendLocalNotice).not.toHaveBeenCalled();
 	});
 
