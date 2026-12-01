@@ -2,7 +2,6 @@
 
 use std::rc::Rc;
 
-use futures::FutureExt;
 use tokio::net::TcpStream;
 use tokio::task::{spawn_blocking, spawn_local};
 use tokio_tungstenite::{
@@ -97,21 +96,13 @@ pub fn connect_noise_web_socket(
         tls.as_ref().and_then(|tls| tls.ca.as_deref()),
         allow_unverified_tls,
     );
-    let mut connect = Box::pin(async move { dial(&url, move || tls.connector()).await });
-    let first = connect.as_mut().now_or_never();
-    // Publish the outcome from the task even if the inline dial already settled.
     spawn_local({
         let connection = Rc::clone(&connection);
         async move {
             let stream = tokio::select! {
                 // `socket.terminate()` on a socket that is still connecting.
                 _ = connection.closed() => return,
-                stream = async {
-                    match first {
-                        Some(stream) => stream,
-                        None => connect.await,
-                    }
-                } => match stream {
+                stream = dial(&url, move || tls.connector()) => match stream {
                     Err(()) => {
                         connection.fail(NoiseErrorCode::TransportError);
                         return;
