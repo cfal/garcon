@@ -1361,3 +1361,105 @@ async fn a_reader_dropped_before_its_first_poll_still_kills_the_child_and_ends_t
     .await
     .expect("the dropped reader left its child running");
 }
+
+/// Whether the process exists and has not exited; a zombie has exited.
+#[cfg(target_os = "linux")]
+fn process_running(pid: i32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+        stat.rsplit_once(") ")
+            .is_some_and(|(_, fields)| !fields.starts_with('Z'))
+    })
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn the_kill_guard_alone_ends_a_turn_child_when_its_reader_panics() {
+    use garcon_agent_factory::factory_cli::FactoryRuntimeOptions;
+    use garcon_agents_common::lifecycle::process_exit_fence::TerminationTimings;
+    use garcon_base::panic_containment::test_fault;
+
+    LocalSet::new()
+        .run_until(async {
+            timeout(Duration::from_secs(20), async {
+                let root = tempfile::tempdir().unwrap();
+                // A droid stand-in that ignores TERM, so a fence cannot end it
+                // before its minute-long grace, and reports init only after `go`.
+                let binary = root.path().join("droid");
+                let script = r#"#!/bin/sh
+if [ "$1" = exec ] && [ "$2" = --help ]; then
+  printf '%s\n' 'Available Models:' '  claude-opus-4-6              Claude Opus 4.6 (default)'
+  exit 0
+fi
+trap '' TERM
+echo $$ > turn-pid
+cat > /dev/null
+while [ ! -f go ]; do sleep 0.01; done
+printf '%s\n' '{"type":"system","subtype":"init","session_id":"synthetic"}'
+exec sleep 60
+"#;
+                garcon_cases::fixtures::write_executable(&binary, script.as_bytes(), 0o700)
+                    .unwrap();
+                let config = Rc::new(create_factory_config(Rc::new(Environment {
+                    binary: binary.to_str().unwrap().to_owned(),
+                    home: root.path().to_str().unwrap().to_owned(),
+                })));
+                let clock: Rc<dyn Clock> = Rc::new(ManualClock::new(946_684_800_000));
+                let models = Rc::new(FactoryModelCatalogService::new(
+                    config.clone(),
+                    clock.clone(),
+                ));
+                let runtime = FactoryCliRuntime::new(
+                    config,
+                    Rc::new(RecordingLogger::default()),
+                    models,
+                    clock,
+                    FactoryRuntimeOptions {
+                        termination_timings: TerminationTimings {
+                            term_ms: 60_000,
+                            kill_ms: 60_000,
+                        },
+                        ..Default::default()
+                    },
+                );
+                let fault = test_fault::arm_once("factory_cli.route_event");
+                let start = runtime.start_session(request(
+                    root.path(),
+                    "hold",
+                    "synthetic-chat",
+                    Rc::default(),
+                ));
+                let (started, pid) = tokio::join!(start, async {
+                    let path = root.path().join("turn-pid");
+                    let pid = loop {
+                        if let Ok(text) = tokio::fs::read_to_string(&path).await
+                            && let Ok(pid) = text.trim().parse::<i32>()
+                        {
+                            break pid;
+                        }
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    };
+                    assert!(process_running(pid));
+                    tokio::fs::write(root.path().join("go"), "").await.unwrap();
+                    pid
+                });
+                drop(fault);
+                assert_eq!(
+                    started.err().map(|error| error.to_string()),
+                    Some(
+                        "factory_cli.read_stdout panicked: test fault at factory_cli.route_event"
+                            .to_owned()
+                    )
+                );
+                timeout(Duration::from_secs(2), async {
+                    while process_running(pid) {
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                })
+                .await
+                .expect("only the kill guard could have ended the child");
+            })
+            .await
+            .unwrap();
+        })
+        .await;
+}

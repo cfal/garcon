@@ -880,7 +880,16 @@ async fn kills_the_command_session_only_when_its_run_unwinds() {
                 source,
                 &signal,
                 &mut |_, text| {
-                    assert!(!text.contains("ready"), "planted output panic");
+                    if text.contains("ready") {
+                        // The descendant is alive until this unwind.
+                        let orphan = std::fs::read_to_string(root.join("descendant"))
+                            .unwrap()
+                            .trim()
+                            .parse()
+                            .unwrap();
+                        assert!(process_running(orphan));
+                        panic!("planted output panic");
+                    }
                     Ok(())
                 },
             ),

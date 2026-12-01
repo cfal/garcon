@@ -682,7 +682,8 @@ async fn a_panic_after_the_contained_turn_still_settles_the_session() {
             }
         }).await.expect("the unwound turn left its session running");
         drop(fault);
-        while events.try_recv().is_ok() {}
+        // The planted panic preceded the failed run's publication.
+        assert!(events.try_recv().is_err());
 
         runtime.run_turn(DirectResumeRequest { execution: request("run-2", "second", sink), agent_session_id: id, native_session: Some(started.native_session) }).await.unwrap();
         assert!(matches!(published_response(&mut events, "run-2", "second").await, ProviderRunOutcome::Finished { final_response: Some(AgentFinalResponse::Text { text }) } if text == "second"));

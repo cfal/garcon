@@ -1668,3 +1668,164 @@ async fn a_reader_dropped_before_its_first_poll_still_kills_the_child_and_ends_t
     .await
     .expect("the dropped reader left its child running");
 }
+
+/// Whether the process exists and has not exited; a zombie has exited.
+#[cfg(target_os = "linux")]
+fn process_running(pid: i32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+        stat.rsplit_once(") ")
+            .is_some_and(|(_, fields)| !fields.starts_with('Z'))
+    })
+}
+
+/// Waits for a process to end within two seconds, which only the kill guard
+/// can do for a child that ignores TERM under a minute-long fence.
+#[cfg(target_os = "linux")]
+async fn assert_ends_promptly(pid: i32) {
+    timeout(Duration::from_secs(2), async {
+        while process_running(pid) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("only the kill guard could have ended the child");
+}
+
+#[cfg(target_os = "linux")]
+async fn wait_for_pid(root: &Path, name: &str) -> i32 {
+    wait_for_marker(root, name).await;
+    loop {
+        if let Ok(pid) = fs::read_to_string(root.join(name))
+            .await
+            .unwrap()
+            .trim()
+            .parse()
+        {
+            return pid;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+/// An Amp stand-in whose processes ignore TERM, so a fence cannot end them
+/// before its minute-long grace, and whose turn waits for `go` to report init.
+#[cfg(target_os = "linux")]
+fn guard_only_amp(root: &Path) -> Rc<AmpConfig> {
+    let binary = root.join("amp");
+    let script = format!(
+        r#"#!/bin/sh
+trap '' TERM
+if [ "$1" = threads ] && [ "$2" = new ]; then
+  if [ -f hold-creation ]; then
+    echo $$ > creation-pid
+    while :; do sleep 1; done
+  fi
+  echo "Created {ID}"
+  exit 0
+fi
+echo $$ > turn-pid
+while [ ! -f go ]; do sleep 0.01; done
+printf '%s\n' '{{"type":"system","subtype":"init","thread_id":"{ID}"}}'
+exec sleep 60
+"#
+    );
+    garcon_cases::fixtures::write_executable(&binary, script.as_bytes(), 0o700).unwrap();
+    Rc::new(create_amp_config(Rc::new(Fixture(
+        binary.to_str().unwrap().to_owned(),
+    ))))
+}
+
+#[cfg(target_os = "linux")]
+const PATIENT_FENCE: TerminationTimings = TerminationTimings {
+    term_ms: 60_000,
+    kill_ms: 60_000,
+};
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn the_kill_guard_alone_ends_a_turn_child_when_its_reader_panics() {
+    use garcon_base::panic_containment::test_fault;
+
+    LocalSet::new()
+        .run_until(async {
+            timeout(Duration::from_secs(20), async {
+                let root = tempfile::tempdir().unwrap();
+                let runtime = AmpCliRuntime::new(
+                    guard_only_amp(root.path()),
+                    Rc::new(RecordingLogger::default()),
+                    Rc::new(ManualClock::new(0)),
+                    PATIENT_FENCE,
+                );
+                let events = Rc::new(RefCell::new(Vec::new()));
+                let terminal = Rc::new(Notify::new());
+                let fault = test_fault::arm_once("amp_cli.route_message");
+                runtime
+                    .start_session(request(
+                        root.path(),
+                        "hold",
+                        events.clone(),
+                        terminal.clone(),
+                    ))
+                    .await
+                    .unwrap();
+                let pid = wait_for_pid(root.path(), "turn-pid").await;
+                assert!(process_running(pid));
+
+                fs::write(root.path().join("go"), "").await.unwrap();
+                terminal.notified().await;
+                drop(fault);
+                assert_ends_promptly(pid).await;
+            })
+            .await
+            .unwrap();
+        })
+        .await;
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn the_kill_guard_alone_ends_a_thread_creation_child_when_its_scope_panics() {
+    use garcon_base::panic_containment::{contain_future, test_fault};
+
+    LocalSet::new()
+        .run_until(async {
+            timeout(Duration::from_secs(20), async {
+                let root = tempfile::tempdir().unwrap();
+                fs::write(root.path().join("hold-creation"), "")
+                    .await
+                    .unwrap();
+                let runtime = AmpCliRuntime::new(
+                    guard_only_amp(root.path()),
+                    Rc::new(RecordingLogger::default()),
+                    Rc::new(ManualClock::new(0)),
+                    PATIENT_FENCE,
+                );
+                // The creation scope panics right after its spawn, so the child is
+                // found by its command line rather than observed beforehand.
+                let marker = [root.path().to_str().unwrap(), "threads", "new"];
+                let fault = test_fault::arm_once("amp_cli.thread_creation");
+                let unwound = contain_future(
+                    "amp_test.start",
+                    runtime.start_session(request(
+                        root.path(),
+                        "hold",
+                        Rc::default(),
+                        Rc::new(Notify::new()),
+                    )),
+                )
+                .await;
+                drop(fault);
+                assert!(unwound.is_err());
+                timeout(Duration::from_secs(2), async {
+                    while live_processes_naming(&marker) > 0 {
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                })
+                .await
+                .expect("only the kill guard could have ended the creation child");
+            })
+            .await
+            .unwrap();
+        })
+        .await;
+}

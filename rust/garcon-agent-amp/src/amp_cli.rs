@@ -471,6 +471,7 @@ impl AmpCliRuntime {
             kill_on_unwind.as_ref().map(ChildKillGuard::disarm_handle),
         ));
         let created = async {
+            test_fault::maybe_panic("amp_cli.thread_creation");
             let output = async {
                 tokio::join!(process.wait(), read_amp_pipe(stdout), read_amp_pipe(stderr))
             };
