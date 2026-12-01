@@ -6,6 +6,7 @@ use async_trait::async_trait;
 use garcon_agents_common::{
     acp::shutdown::AcpShutdown,
     auth::cli_login_controller::{CliLoginController, CliLoginControllerOptions, CliLoginMode},
+    lifecycle::process_exit_fence::UnconfirmedProcessExit,
 };
 use garcon_contract::{
     agent_auth::{AgentAuthLoginCompleteResult, AgentAuthLoginLaunchResult, AgentAuthLoginStatus},
@@ -95,7 +96,9 @@ impl AntigravityAccount {
         }
     }
 
-    pub fn stop(&self) -> impl std::future::IntoFuture<Output = ()> + '_ {
+    pub fn stop(
+        &self,
+    ) -> impl std::future::IntoFuture<Output = Result<(), UnconfirmedProcessExit>> + '_ {
         self.login.stop()
     }
 }

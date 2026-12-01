@@ -279,7 +279,7 @@ fn create_integration(
                 let login = login.clone();
                 async move {
                     runtime.shutdown().await;
-                    login.stop().await;
+                    login.stop().await?;
                     Ok(())
                 }
                 .boxed_local()
@@ -747,6 +747,7 @@ mod tests {
     use garcon_agents_common::{
         auth::cli_login_controller::{CliLoginPty, CliLoginPtyEvent},
         direct::conformance_host::conformance_host,
+        lifecycle::process_exit_fence::UnconfirmedProcessExit,
     };
     use tokio::{
         sync::{mpsc, oneshot},
@@ -757,6 +758,15 @@ mod tests {
 
     #[tokio::test]
     async fn lifecycle_stop_waits_for_the_device_login_writer_not_its_output() {
+        drive_device_login_stop(true).await;
+    }
+
+    #[tokio::test]
+    async fn lifecycle_stop_reports_an_unconfirmed_device_login_exit() {
+        drive_device_login_stop(false).await;
+    }
+
+    async fn drive_device_login_stop(confirmed: bool) {
         LocalSet::new()
             .run_until(async {
                 let directory = tempfile::tempdir().unwrap();
@@ -798,7 +808,7 @@ mod tests {
                         "Visit https://auth.example/device\n WXYZ-1234\n".into(),
                     ))
                     .unwrap();
-                integration
+                let launched = integration
                     .auth
                     .as_ref()
                     .unwrap()
@@ -814,8 +824,23 @@ mod tests {
 
                 let account = directory.path().join("account-state");
                 std::fs::write(&account, b"final state").unwrap();
-                exit.send(0).unwrap();
-                stop.await.unwrap();
+                if confirmed {
+                    exit.send(0).unwrap();
+                    stop.await.unwrap();
+                } else {
+                    drop(exit);
+                    let error = tokio::time::timeout(std::time::Duration::from_secs(2), stop)
+                        .await
+                        .expect("lost PTY observer blocked Codex shutdown")
+                        .unwrap_err();
+                    assert_eq!(
+                        error
+                            .downcast_ref::<UnconfirmedProcessExit>()
+                            .unwrap()
+                            .keys(),
+                        [format!("PTY login {}", launched.session_id)],
+                    );
+                }
                 assert_eq!(std::fs::read(account).unwrap(), b"final state");
                 assert!(
                     !output.is_closed(),

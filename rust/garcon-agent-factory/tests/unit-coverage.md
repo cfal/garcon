@@ -5,6 +5,8 @@ holds real fixture children through native shutdown, including after session rel
 `shutdown_retires_the_provisional_source_before_it_can_activate` covers the child before session discovery.
 `src/factory_cli/tests.rs`: `a_native_path_discovery_finishing_after_shutdown_cannot_activate`
 holds the path lookup across shutdown to exercise the late callback fence.
+`shutdown_reports_lost_registered_and_provisional_exit_observations` checks
+that shutdown reports both kinds of child when their exit observers fail.
 
 One row per original unit test file owned by `garcon-agent-factory`, relative to the
 repository root. `Tests` counts the declarations in the file. A status is

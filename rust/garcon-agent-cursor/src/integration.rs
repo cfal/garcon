@@ -188,7 +188,7 @@ impl CursorAgentIntegration {
             stop: Some(Box::new(move || {
                 let runtime = runtime.clone();
                 Box::pin(async move {
-                    runtime.shutdown().await;
+                    runtime.shutdown().await?;
                     Ok(())
                 })
             })),

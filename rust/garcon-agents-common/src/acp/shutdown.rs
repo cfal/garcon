@@ -13,7 +13,7 @@ use tokio_util::{
 
 use crate::lifecycle::{
     process_control::TerminationSignal,
-    process_exit_fence::{ProcessExitFence, TerminatingProcess},
+    process_exit_fence::{ProcessExitFence, TerminatingProcess, UnconfirmedProcessExit},
 };
 
 /// Fences process launches and joins pending native work for one integration.
@@ -90,7 +90,7 @@ impl AcpShutdown {
         let id = self.0.next_child.get();
         self.0.next_child.set(id + 1);
         let child = Rc::new(AcpChild {
-            key: id.to_string(),
+            key: format!("ACP child {id}"),
             process: process.clone(),
             exits: self.0.exits.clone(),
             retiring: Cell::new(false),
@@ -130,20 +130,30 @@ impl AcpShutdown {
         }
     }
 
-    pub(crate) async fn drain(&self) {
-        self.0.exits.drain().await;
-        self.0.pending.wait().await;
-        // A pipe failure can send KILL before shutdown. A failed exit observation
-        // must keep that child fenced, just like a failed graceful retirement.
-        if !self.0.live.borrow().is_empty() {
-            std::future::pending::<()>().await;
+    pub(crate) async fn drain(&self) -> Result<(), UnconfirmedProcessExit> {
+        // The registration watcher also covers children force-killed before graceful retirement.
+        let (retirements, ()) = tokio::join!(self.0.exits.drain(), self.0.pending.wait());
+        let mut children: Vec<_> = self
+            .0
+            .live
+            .borrow()
+            .values()
+            .map(|child| child.key.clone())
+            .collect();
+        if let Err(error) = retirements {
+            children.extend_from_slice(error.keys());
+        }
+        if children.is_empty() {
+            Ok(())
+        } else {
+            Err(UnconfirmedProcessExit::new(children))
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use std::{pin::pin, rc::Rc};
+    use std::{pin::pin, rc::Rc, time::Duration};
 
     use futures::future::LocalBoxFuture;
     use serde_json::json;
@@ -151,20 +161,26 @@ mod tests {
 
     use super::*;
     use crate::acp::{
-        testing::FakeAcpProcess,
+        testing::{Deferred, FakeAcpProcess},
         transport::{AcpSpawnSpec, AcpTransport, AcpTransportOptions, StdinReport},
     };
 
-    #[tokio::test]
-    async fn shutdown_keeps_a_force_killed_child_with_an_unconfirmed_exit_fenced() {
-        struct LostExit;
+    #[tokio::test(start_paused = true)]
+    async fn shutdown_reports_every_failed_exit_after_other_children_and_work_drain() {
+        #[derive(Default)]
+        struct Child {
+            exit: Deferred<Result<(), ()>>,
+            signals: RefCell<Vec<TerminationSignal>>,
+        }
 
-        impl TerminatingProcess for LostExit {
+        impl TerminatingProcess for Child {
             fn exited(&self) -> LocalBoxFuture<'static, Result<(), ()>> {
-                Box::pin(std::future::ready(Err(())))
+                let exit = self.exit.shared();
+                Box::pin(async move { exit.await.unwrap() })
             }
 
-            fn kill(&self, _: TerminationSignal) -> std::io::Result<()> {
+            fn kill(&self, signal: TerminationSignal) -> std::io::Result<()> {
+                self.signals.borrow_mut().push(signal);
                 Ok(())
             }
         }
@@ -172,14 +188,38 @@ mod tests {
         LocalSet::new()
             .run_until(async {
                 let scope = AcpShutdown::default();
-                let child = scope.register(Rc::new(LostExit));
-                child.terminate(TerminationSignal::Sigkill);
+                let graceful = Rc::new(Child::default());
+                let forced = Rc::new(Child::default());
+                let observable = Rc::new(Child::default());
+                scope.register(graceful.clone());
+                scope
+                    .register(forced.clone())
+                    .terminate(TerminationSignal::Sigkill);
+                scope.register(observable.clone());
+                let work = scope.admit().unwrap();
                 scope.seal();
                 scope.terminate_children();
-                scope.0.pending.wait().await;
-
                 let mut drain = pin!(scope.drain());
+                assert_eq!(*graceful.signals.borrow(), [TerminationSignal::Sigterm]);
+                assert_eq!(*forced.signals.borrow(), [TerminationSignal::Sigkill]);
+                assert_eq!(*observable.signals.borrow(), [TerminationSignal::Sigterm]);
+
+                graceful.exit.resolve(Err(()));
+                forced.exit.resolve(Err(()));
+                tokio::task::yield_now().await;
                 assert!(futures::poll!(&mut drain).is_pending());
+                observable.exit.resolve(Ok(()));
+                tokio::task::yield_now().await;
+                assert!(futures::poll!(&mut drain).is_pending());
+                drop(work);
+
+                let error = tokio::time::timeout(Duration::from_secs(20), drain)
+                    .await
+                    .expect("lost exit observations must not deadlock the drain")
+                    .unwrap_err();
+                assert_eq!(error.keys(), ["ACP child 0", "ACP child 1"]);
+                scope.restart();
+                assert!(scope.admit().is_err());
             })
             .await;
     }
@@ -211,7 +251,7 @@ mod tests {
                 assert!(futures::poll!(&mut shutdown).is_pending());
                 assert!(!path.exists());
                 release.send(()).unwrap();
-                shutdown.await;
+                shutdown.await.unwrap();
                 assert_eq!(std::fs::read(path).unwrap(), b"settled");
             })
             .await;
@@ -242,7 +282,7 @@ mod tests {
                 scope.seal();
                 transport.close();
                 scope.terminate_children();
-                scope.0.exits.drain().await;
+                scope.0.exits.drain().await.unwrap();
                 while !scope.0.live.borrow().is_empty() {
                     tokio::task::yield_now().await;
                 }
@@ -252,7 +292,7 @@ mod tests {
                     "child exit must not discard an admitted write"
                 );
                 release.send(()).expect("shutdown must not abort the write");
-                shutdown.await;
+                shutdown.await.unwrap();
             })
             .await;
     }

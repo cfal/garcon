@@ -1,6 +1,8 @@
 use std::{cell::RefCell, path::Path, rc::Rc};
 
-use super::ClaudeAgentIntegration;
+use super::{
+    ClaudeAgentIntegration, ClaudeExitUnconfirmed, UnconfirmedProcessExit, combine_login_exit,
+};
 use futures::TryStreamExt;
 use garcon_agents_common::direct::conformance_host::conformance_host;
 use garcon_contract::chat_types::ChatMessage;
@@ -21,6 +23,26 @@ use tokio_util::sync::CancellationToken;
 
 mod forking;
 mod native_import;
+
+#[test]
+fn mixed_shutdown_failures_keep_both_observations_in_the_claude_error() {
+    let native =
+        ClaudeExitUnconfirmed::from_observations(vec![("probe", "lost version exit".into())]);
+    let login = Err(UnconfirmedProcessExit::new(vec![
+        "browser login test".into(),
+    ]));
+
+    let error = combine_login_exit(native, login).unwrap_err();
+    let detail = error
+        .downcast_ref::<ClaudeExitUnconfirmed>()
+        .unwrap()
+        .to_string();
+    assert!(detail.contains("probe: lost version exit"), "{detail}");
+    assert!(
+        detail.contains("login child: Unconfirmed child exit: browser login test"),
+        "{detail}"
+    );
+}
 
 #[derive(Default)]
 struct Environment {

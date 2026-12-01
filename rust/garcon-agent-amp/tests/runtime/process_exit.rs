@@ -177,7 +177,7 @@ async fn public_lifecycle_purges_idle_sources_and_shuts_down_the_live_peer() {
                 assert!(!root.path().join(format!("retired-{SIBLING_ID}")).exists());
                 fixture.mark(&format!("peer-output-{SIBLING_ID}")).await;
                 published.notified().await;
-                runtime.shutdown().await;
+                runtime.shutdown().await.unwrap();
                 wait_for_marker(root.path(), &format!("retired-{SIBLING_ID}")).await;
                 peer.await.unwrap();
                 assert!(runtime.running_sessions().is_empty());
@@ -245,7 +245,7 @@ async fn shutdown_joins_current_and_previously_retired_native_writers() {
             runtime.assert_not_seen("exit-journal");
             runtime.mark("allow-exit").await;
             if waited {
-                stop.await;
+                stop.await.unwrap();
                 assert!(runtime.root.path().join("exit-journal").exists());
             }
             running.await.unwrap().unwrap();
@@ -293,7 +293,7 @@ async fn shutdown_joins_thread_creation_without_activating_or_launching_a_turn()
             "shutdown returned while thread creation could still write"
         );
         runtime.mark("allow-thread-creation").await;
-        stop.await;
+        stop.await.unwrap();
         assert!(runtime.root.path().join("thread-journal").exists());
         let Err(error) = start.await.unwrap() else {
             panic!("a stopped Amp runtime accepted the old start");

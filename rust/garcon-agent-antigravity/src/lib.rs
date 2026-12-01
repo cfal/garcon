@@ -26,7 +26,10 @@ use garcon_agents_common::{
         producer_adapter::create_agent_producer_adapter,
         runtime_events::{RuntimeSteerRequest, RuntimeSteerTarget},
     },
-    lifecycle::integration_lifecycle::{IntegrationLifecycle, IntegrationLifecycleOptions},
+    lifecycle::{
+        integration_lifecycle::{IntegrationLifecycle, IntegrationLifecycleOptions},
+        process_exit_fence::UnconfirmedProcessExit,
+    },
     logging::scoped_agent_logger::create_scoped_agent_logger,
     migration::version_1_record_migration::Version1RecordMigration,
     native_session::path_native_session::{PathNativeSessionCodec, PathNativeSessionValue},
@@ -146,8 +149,14 @@ impl AgentIntegrationClass for AntigravityAgentIntegration {
                     let account = account.clone();
                     Box::pin(async move {
                         let login = account.stop();
-                        tokio::join!(runtime.shutdown(), async { login.await });
-                        Ok(())
+                        let (acp, login) = tokio::join!(runtime.shutdown(), async { login.await });
+                        match (acp, login) {
+                            (Ok(()), result) | (result, Ok(())) => result.map_err(Into::into),
+                            (Err(acp), Err(login)) => Err(UnconfirmedProcessExit::new(
+                                acp.keys().iter().chain(login.keys()).cloned().collect(),
+                            )
+                            .into()),
+                        }
                     })
                 }
             })),

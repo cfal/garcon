@@ -54,7 +54,7 @@ async fn folds_an_accepted_steer_into_the_running_turn_which_ends_when_the_steer
             pick(&run_ended(&h.events)[0], &["outcome", "finalResponse"]),
             json!({ "outcome": "finished", "finalResponse": { "type": "text", "text": "Did both." } })
         );
-        h.runtime.shutdown().await;
+        h.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -96,7 +96,7 @@ async fn delivers_a_steer_whose_turn_finished_while_the_steer_was_being_prepared
             pick(&run_ended(&h.events)[0], &["outcome", "finalResponse"]),
             json!({ "outcome": "finished", "finalResponse": { "type": "text", "text": "Second answer." } })
         );
-        h.runtime.shutdown().await;
+        h.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -135,7 +135,7 @@ async fn begins_preparing_a_steer_in_its_callers_step_and_runs_nothing_past_its_
         let steered = steering.await.unwrap();
         assert_eq!(steer_json(&steered), json!({ "kind": "accepted" }));
         assert_eq!(h.agent.requests("session/prompt").len(), 2);
-        h.runtime.shutdown().await;
+        h.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -163,7 +163,7 @@ async fn keeps_the_original_prompt_in_charge_of_the_turn_when_agy_refuses_a_stee
         );
         assert!(running_after_refusal);
         assert_eq!(run_ended(&h.events)[0]["outcome"], "finished");
-        h.runtime.shutdown().await;
+        h.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -192,7 +192,7 @@ async fn reports_an_unknown_steer_and_fails_the_run_if_its_frame_cannot_be_flush
         let mut shutdown = std::pin::pin!(h.runtime.shutdown());
         assert!(futures::poll!(&mut shutdown).is_pending());
         held.resolve(0);
-        shutdown.await;
+        shutdown.await.unwrap();
     })
     .await;
 }
@@ -239,7 +239,7 @@ async fn resumes_steering_after_a_timed_out_overlap(refused: bool) {
     h.agent.end_prompt("end_turn", None);
     wait_ended(&h.events, 1).await;
     assert_eq!(outcomes(&h.events), ["finished"]);
-    h.runtime.shutdown().await;
+    h.runtime.shutdown().await.unwrap();
 }
 
 #[tokio::test]
@@ -316,7 +316,7 @@ async fn independent_reply(outcome: Overlap) {
     } else if outcome == Overlap::Completed {
         assert_eq!(outcomes(&h.events), ["finished"]);
     }
-    h.runtime.shutdown().await;
+    h.runtime.shutdown().await.unwrap();
 }
 
 #[tokio::test]
@@ -384,7 +384,7 @@ async fn settles_a_steer_before_its_predecessor(outcome: Overlap) {
             }]
         );
     }
-    h.runtime.shutdown().await;
+    h.runtime.shutdown().await.unwrap();
 }
 
 #[tokio::test]
@@ -434,7 +434,7 @@ async fn preserves_a_prompt_failure(rpc: bool) {
     wait_for(|| !run_ended(&h.events).is_empty()).await;
     assert_eq!(h.agent.requests("session/prompt").len(), 1);
     assert_failed_run(&run_ended(&h.events), "Original prompt failed");
-    h.runtime.shutdown().await;
+    h.runtime.shutdown().await.unwrap();
 }
 
 #[tokio::test]
@@ -467,7 +467,7 @@ async fn offers_no_steering_target_while_a_permission_answer_is_pending() {
                 .is_some()
         );
         assert_eq!(count(&h.events, "steerable"), 2);
-        h.runtime.shutdown().await;
+        h.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -522,7 +522,7 @@ impl WireTurn {
     }
 
     async fn shutdown(&self) {
-        self.h.runtime.shutdown().await;
+        self.h.runtime.shutdown().await.unwrap();
     }
 }
 

@@ -124,12 +124,12 @@ fn request(
     }
 }
 
-fn held_runtime() -> (AcpAgentRuntime, FakeAcpControl, Rc<Cell<usize>>) {
+fn held_runtime(policy: AcpAgentPolicy) -> (AcpAgentRuntime, FakeAcpControl, Rc<Cell<usize>>) {
     let (process, control) = FakeAcpProcess::create();
     let process = Rc::new(RefCell::new(Some(process)));
     let spawns = Rc::new(Cell::new(0));
     let runtime = AcpAgentRuntime::new(
-        AcpAgentPolicy::new("synthetic", "synthetic-agent"),
+        policy,
         AcpAgentRuntimeOptions {
             converter: Rc::new(Converter::default()),
             create_transport: Some(Rc::new({
@@ -161,7 +161,8 @@ fn held_runtime() -> (AcpAgentRuntime, FakeAcpControl, Rc<Cell<usize>>) {
 #[tokio::test(start_paused = true)]
 async fn shutdown_signals_a_child_mid_connect_and_confirms_its_exit() {
     bounded(async {
-        let (runtime, control, spawns) = held_runtime();
+        let (runtime, control, spawns) =
+            held_runtime(AcpAgentPolicy::new("synthetic", "synthetic-agent"));
         let exited = Deferred::new();
         control.exit_after_kill(&exited);
         let (events, _received) = unbounded_channel();
@@ -183,8 +184,8 @@ async fn shutdown_signals_a_child_mid_connect_and_confirms_its_exit() {
         assert_eq!(control.kills(), [AcpSignal::Sigterm, AcpSignal::Sigkill]);
         assert!(futures::poll!(&mut shutdown).is_pending());
         exited.resolve(());
-        shutdown.await;
         assert!(starting.await.is_err());
+        shutdown.await.unwrap();
         assert!(control.written().is_empty());
     })
     .await;
@@ -193,7 +194,8 @@ async fn shutdown_signals_a_child_mid_connect_and_confirms_its_exit() {
 #[tokio::test]
 async fn start_is_refused_before_spawn_while_shutdown_is_pending() {
     bounded(async {
-        let (runtime, control, spawns) = held_runtime();
+        let (runtime, control, spawns) =
+            held_runtime(AcpAgentPolicy::new("synthetic", "synthetic-agent"));
         let exited = Deferred::new();
         control.exit_after_kill(&exited);
         let (events, mut received) = unbounded_channel();
@@ -217,8 +219,151 @@ async fn start_is_refused_before_spawn_while_shutdown_is_pending() {
         assert_eq!(spawns.get(), 1);
         assert!(received.try_recv().is_err());
         exited.resolve(());
-        shutdown.await;
         assert!(starting.await.is_err());
+        shutdown.await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn lifecycle_stop_joins_a_resumed_turn_with_an_open_producer() {
+    use garcon_interface::{
+        execution_v5::{AgentExecutionV5, AgentResumeRequestV5},
+        producer::{AgentProducerBindRequest, AgentProducers},
+        resources::AgentResourceScope,
+        services::AgentLifecycle,
+    };
+    use garcon_js::json::Opaque;
+
+    use crate::{
+        acp::execution::AcpExecution,
+        execution::producer_adapter::create_agent_producer_adapter,
+        lifecycle::integration_lifecycle::{IntegrationLifecycle, IntegrationLifecycleOptions},
+        native_session::path_native_session::PathNativeSessionCodec,
+    };
+
+    struct Logger;
+    impl AgentLogger for Logger {
+        fn debug(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
+        fn info(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
+        fn warn(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
+        fn error(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
+    }
+
+    bounded(async {
+        let entered = CancellationToken::new();
+        let release = CancellationToken::new();
+        let mut policy = AcpAgentPolicy::new("synthetic", "synthetic-agent");
+        policy.configure_session = Some(Rc::new({
+            let (entered, release) = (entered.clone(), release.clone());
+            move |_| {
+                let (entered, release) = (entered.clone(), release.clone());
+                Box::pin(async move {
+                    entered.cancel();
+                    release.cancelled().await;
+                    Err("held configuration failure".into())
+                })
+            }
+        }));
+        let (runtime, peer, _) = held_runtime(policy);
+        let directory = tempfile::tempdir().unwrap();
+        let scope = AgentResourceScope {
+            executor_id: "local".into(),
+            instance_id: "synthetic-instance".into(),
+            integration_id: "synthetic".into(),
+        };
+        let execution = create_agent_producer_adapter(
+            Rc::new(AcpExecution {
+                runtime: runtime.clone(),
+                native_sessions: Rc::new(PathNativeSessionCodec::new("synthetic")),
+            }),
+            Rc::new(Logger),
+            scope.clone(),
+            Rc::new(|| "handle".into()),
+        );
+        let lifecycle = IntegrationLifecycle::new(IntegrationLifecycleOptions {
+            stop: Some(Box::new(move || {
+                let stop = runtime.shutdown();
+                Box::pin(async move { stop.await.map_err(Into::into) })
+            })),
+            ..Default::default()
+        });
+        lifecycle.start().await.unwrap();
+        let request: AgentResumeRequestV5 = serde_json::from_value(json!({
+            "chatId": "chat", "projectPath": directory.path(), "model": "default",
+            "permissionMode": "default", "thinkingMode": "none", "runId": "run",
+            "settings": {"ownerId": "synthetic", "schemaVersion": 1, "values": {}},
+            "producerBinding": {
+                "kind": "producer", "id": "binding", "executorId": scope.executor_id,
+                "instanceId": scope.instance_id, "integrationId": scope.integration_id,
+            },
+            "agentSessionId": "saved", "prompt": "must not be sent", "attachments": [],
+        }))
+        .unwrap();
+        execution
+            .bind(
+                AgentProducerBindRequest {
+                    chat_id: request.context.chat_id.clone(),
+                    binding: request.context.producer_binding.clone(),
+                },
+                None,
+            )
+            .await
+            .unwrap();
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let _subscription = execution.subscribe(Rc::new({
+            let events = events.clone();
+            move |event| {
+                events.borrow_mut().push(event);
+                Ok(())
+            }
+        }));
+        execution.resume(request, None).await.unwrap();
+        for (index, (method, result)) in [
+            (
+                "initialize",
+                Some(json!({"protocolVersion": 1, "agentCapabilities": {"loadSession": true}})),
+            ),
+            ("notifications/initialized", None),
+            ("session/load", Some(json!({}))),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let request: Value = loop {
+                if let Some(line) = peer.written().get(index) {
+                    break garcon_js::json::from_str(line).unwrap();
+                }
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            };
+            assert_eq!(request["method"], method);
+            if let Some(result) = result {
+                peer.write_stdout_line(
+                    &json!({"jsonrpc": "2.0", "id": request["id"], "result": result}),
+                );
+            }
+        }
+        entered.cancelled().await;
+
+        let mut stop = std::pin::pin!(lifecycle.stop());
+        assert!(futures::poll!(&mut stop).is_pending());
+        assert_eq!(peer.kills(), [AcpSignal::Sigterm]);
+        assert!(
+            timeout(Duration::from_millis(100), &mut stop)
+                .await
+                .is_err(),
+            "shutdown returned while the producer's resume was held"
+        );
+        release.cancel();
+        stop.await.unwrap();
+        let at_stop = events.borrow().len();
+        tokio::task::yield_now().await;
+        assert_eq!(
+            events.borrow().len(),
+            at_stop,
+            "the open subscriber received a late event"
+        );
+        assert_eq!(peer.written().len(), 3, "no prompt may be sent after stop");
     })
     .await;
 }
@@ -314,7 +459,7 @@ async fn accepts_an_empty_string_id_but_preserves_the_null_reply_type_error() {
             .unwrap();
         assert_eq!(session.agent_session_id, "");
         assert!(session.native_path.is_none());
-        runtime.shutdown().await;
+        runtime.shutdown().await.unwrap();
 
         let (runtime, sender, mut events) = setup(AcpAbortStrategy::Cancel, Some("null"));
         let error = runtime
@@ -379,7 +524,7 @@ async fn the_running_runtime_emits_the_same_rows_and_terminal_outcomes_as_bun() 
             "replies": replies,
         });
         assert_eq!(format!("{}\n", garcon_js::json::stringify(&actual)), String::from_utf8(oracle.stdout).unwrap());
-        runtime.shutdown().await;
+        runtime.shutdown().await.unwrap();
     }).await;
 }
 
@@ -455,7 +600,7 @@ async fn publishes_permission_and_terminal_output_only_for_the_owning_session() 
             late.to_string(),
             "ACP permission occurrence is no longer pending"
         );
-        runtime.shutdown().await;
+        runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -504,7 +649,7 @@ async fn resumes_the_exact_session_and_replaces_only_the_restart_policy_process(
             };
             assert_eq!(text, format!("answer:{prompts}"));
             assert!(!runtime.is_running(&id));
-            runtime.shutdown().await;
+            runtime.shutdown().await.unwrap();
         }
     })
     .await;

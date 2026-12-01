@@ -305,7 +305,7 @@ async fn configures_the_selected_cursor_model_through_acp_config_options_before_
                         || index < prompt
                 )
         );
-        runtime.shutdown().await;
+        runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -330,7 +330,7 @@ async fn fails_before_prompting_when_cursor_reports_a_model_config_mismatch() {
                 let message = serde_json::to_value(&row.message).unwrap();
                 message["type"] == "error" && message["content"].as_str().is_some_and(|message| message.contains(detail))
             }));
-            runtime.shutdown().await;
+            runtime.shutdown().await.unwrap();
         }
     }).await;
 }
@@ -376,7 +376,7 @@ async fn stop_during_configuration_or_prompt_kills_the_process_without_cancel_rp
             wait_for_end(&mut events).await,
             ProviderRunOutcome::Finished { .. }
         ));
-        runtime.shutdown().await;
+        runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -415,7 +415,7 @@ async fn keeps_question_identity_and_project_path_busy_until_the_answered_turn_s
         let response = peer.frames().into_iter().find(|frame| frame["id"] == "permission-1").unwrap();
         assert_eq!(response["result"], json!({"outcome":{"outcome":"answered","answers":[{"questionId":"question-1","selectedOptionIds":["answer-1"]}]}}));
         runtime.prepare_project_path_update(path_change()).await.unwrap();
-        runtime.shutdown().await;
+        runtime.shutdown().await.unwrap();
     }).await;
 }
 
@@ -457,7 +457,7 @@ async fn emits_cursor_create_plan_requests_and_can_reject_them() {
         assert!(matches!(wait_for_end(&mut events).await, ProviderRunOutcome::Finished { .. }));
         let result = peer.frames().into_iter().find(|frame| frame["id"] == "permission-1").unwrap();
         assert_eq!(result["result"], json!({"outcome":{"outcome":"rejected","reason":"User rejected plan"}}));
-        runtime.shutdown().await;
+        runtime.shutdown().await.unwrap();
     }).await;
 }
 
@@ -500,7 +500,7 @@ async fn auto_approves_standard_acp_permission_requests_in_manual_bypass_without
                 .count(),
             1
         );
-        runtime.shutdown().await;
+        runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -709,7 +709,7 @@ async fn matches_bun_runtime_rows_and_outcomes_when_reconnecting_and_loading_a_n
         let expected = String::from_utf8(oracle.stdout).unwrap();
         let actual = json!({"session":{"agentSessionId":session.agent_session_id,"nativePath":session.native_path},"output":output});
         assert_eq!(serde_json::to_string(&actual).unwrap(), expected.trim_end());
-        runtime.shutdown().await;
+        runtime.shutdown().await.unwrap();
     }).await;
 }
 
@@ -772,7 +772,7 @@ async fn one_time_edit_grants_apply_under_accept_edits_but_command_permissions_a
                 .unwrap()["result"],
             json!({"outcome":{"outcome":"selected","optionId":"no"}})
         );
-        runtime.shutdown().await;
+        runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -835,7 +835,7 @@ async fn honors_a_downgrade_during_cursor_load_only_an_edit_offering_a_one_time_
                 lifecycle: AgentProviderPermissionLifecycle::Requested(_), ..
             }));
         }
-        runtime.shutdown().await;
+        runtime.shutdown().await.unwrap();
     }).await;
 }
 
@@ -861,7 +861,7 @@ async fn rejects_image_input_before_spawning_the_cli() {
             "Cursor ACP does not currently support image attachments in Garcon."
         );
         assert!(peer.frames().is_empty());
-        runtime.shutdown().await;
+        runtime.shutdown().await.unwrap();
     })
     .await;
 }

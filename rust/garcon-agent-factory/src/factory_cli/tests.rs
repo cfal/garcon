@@ -113,6 +113,34 @@ async fn scenario(test: impl Future<Output = ()>) {
 }
 
 #[tokio::test]
+async fn shutdown_reports_lost_registered_and_provisional_exit_observations() {
+    scenario(async {
+        let fixture = Fixture::new(FactoryRuntimeOptions::default());
+        let runtime = &fixture.runtime;
+        for id in [ID, ""] {
+            let session = runtime.session(CHAT, id);
+            let turn = runtime.turn(fixture.request("lost").execution.operation, None, None);
+            let (_, exited) = watch::channel(None);
+            turn.process
+                .replace(Some(Rc::new(FactoryChild { pid: None, exited })));
+            session.sources.borrow_mut().push(turn);
+            if id.is_empty() {
+                runtime.0.provisional.borrow_mut().push(session);
+            } else {
+                runtime.0.sessions.borrow_mut().insert(id.into(), session);
+            }
+        }
+
+        let error = runtime.shutdown().await.unwrap_err();
+        assert_eq!(
+            error.keys(),
+            [format!("provisional start for chat {CHAT}"), ID.into()],
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn escalates_retains_unconfirmed_admission_and_recovers_on_late_exit() {
     scenario(async {
         let fixture = Fixture::new(FactoryRuntimeOptions {
@@ -252,7 +280,7 @@ async fn a_native_path_discovery_finishing_after_shutdown_cannot_activate() {
         let start = tokio::task::spawn_local(async move { runtime.start_session(request).await });
         lookup.await.unwrap();
 
-        fixture.runtime.shutdown().await;
+        fixture.runtime.shutdown().await.unwrap();
         let Err(error) = start.await.unwrap() else {
             panic!("Factory accepted the retired provisional start");
         };

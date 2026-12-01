@@ -25,7 +25,9 @@ use garcon_agents_common::{
     lifecycle::{
         cli_session_table::{remove_current, session_for_chat, take_session_sources},
         process_control::TerminationSignal,
-        process_exit_fence::{ProcessExitFence, TerminatingProcess, TerminationTimings},
+        process_exit_fence::{
+            ProcessExitFence, TerminatingProcess, TerminationTimings, UnconfirmedProcessExit,
+        },
         process_input_failure::{PromptInputExitFailure, exit_code_after_input_failure},
     },
     shared::{
@@ -452,8 +454,10 @@ impl AmpCliRuntime {
         Ok(())
     }
 
-    async fn create_runtime_thread(&self, cwd: &str) -> ExecutorResult<String> {
+    async fn create_runtime_thread(&self, cwd: &str, chat_id: &str) -> ExecutorResult<String> {
         self.assert_admitting()?;
+        let key = format!("thread creation for chat {chat_id}");
+        self.0.exits.assert_clear(&key)?;
         let mut child = spawn_amp_command(&create_thread_args(), Some(cwd), false, &self.0.config)?;
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
@@ -464,12 +468,15 @@ impl AmpCliRuntime {
             biased;
             () = self.0.stop_thread_creation.cancelled() => {
                 // Register the native writer before releasing its tracked creation task.
-                drop(self.0.exits.terminate("thread creation", process.clone(), || {}));
+                drop(self.0.exits.terminate(&key, process.clone(), || {}));
                 return Err("Amp runtime has shut down".into());
             }
             output = output => output,
         };
-        let code = code.map_err(|()| io::Error::other("Amp command exit was not observed"))?;
+        let code = code.map_err(|()| {
+            drop(self.0.exits.terminate(&key, process, || {}));
+            io::Error::other("Amp command exit was not observed")
+        })?;
         thread_id_from_output(&read_command_output(code, &stdout?, &stderr?)?)
     }
 
@@ -484,11 +491,12 @@ impl AmpCliRuntime {
             return Err("chatId is required when starting an Amp session".into());
         }
         let cwd = execution.project_path.clone();
+        let chat_id = execution.chat_id.clone();
         let runtime = self.clone();
         let id = spawn_started(
             self.0
                 .thread_creation
-                .track_future(async move { runtime.create_runtime_thread(&cwd).await }),
+                .track_future(async move { runtime.create_runtime_thread(&cwd, &chat_id).await }),
         )
         .await??;
         assert_amp_execution_open(execution)?;
@@ -763,7 +771,11 @@ impl AmpCliRuntime {
                 ),
             }
         }
-        let code = child.wait().await.unwrap_or(1);
+        let exit = child.wait().await;
+        if exit.is_err() && turn.termination.borrow().is_none() {
+            drop(self.0.exits.terminate(&session.id, child, || {}));
+        }
+        let code = exit.unwrap_or(1);
         self.0.logger.info(
             "Amp process exited.",
             Some(&fields([
@@ -1208,7 +1220,9 @@ impl AmpCliRuntime {
             });
     }
 
-    pub fn shutdown(&self) -> impl std::future::Future<Output = ()> + use<> {
+    pub fn shutdown(
+        &self,
+    ) -> impl std::future::Future<Output = Result<(), UnconfirmedProcessExit>> + use<> {
         self.0.thread_creation.close();
         self.0.stop_thread_creation.cancel();
         self.0.idle_purger.stop();
@@ -1218,7 +1232,7 @@ impl AmpCliRuntime {
         let runtime = self.clone();
         async move {
             runtime.0.thread_creation.wait().await;
-            runtime.0.exits.drain().await;
+            runtime.0.exits.drain().await
         }
     }
 }
@@ -1380,7 +1394,7 @@ impl TerminatingProcess for AmpChild {
     }
 
     fn kill(&self, signal: TerminationSignal) -> io::Result<()> {
-        if self.exited.borrow().is_some() {
+        if self.exited.borrow().is_some() || self.exited.has_changed().is_err() {
             return Ok(());
         }
         #[cfg(unix)]

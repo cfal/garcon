@@ -1,7 +1,7 @@
 use std::{
     cell::{Cell, RefCell},
     ffi::{OsStr, OsString},
-    future::{IntoFuture, pending},
+    future::IntoFuture,
     io,
     path::PathBuf,
     pin::Pin,
@@ -35,6 +35,7 @@ use tokio_util::task::TaskTracker;
 #[cfg(unix)]
 use tokio::sync::watch;
 
+use crate::lifecycle::process_exit_fence::UnconfirmedProcessExit;
 #[cfg(unix)]
 use crate::lifecycle::{
     process_control::{TerminationSignal, signal_process},
@@ -183,6 +184,7 @@ struct Inner {
     active: RefCell<Option<Rc<LoginSession>>>,
     terminal: RefCell<IndexMap<String, TerminalStatus>>,
     processes: TaskTracker,
+    unconfirmed_exits: RefCell<Vec<String>>,
 }
 
 #[derive(Clone)]
@@ -195,10 +197,14 @@ impl CliLoginController {
             active: RefCell::default(),
             terminal: RefCell::default(),
             processes: TaskTracker::new(),
+            unconfirmed_exits: RefCell::default(),
         }))
     }
 
     pub async fn launch(&self) -> ExecutorResult<AgentAuthLoginLaunchResult> {
+        if !self.0.unconfirmed_exits.borrow().is_empty() {
+            return Err(SESSION_UNAVAILABLE_ERROR.into());
+        }
         if self.0.processes.is_closed() {
             if !self.0.processes.is_empty() {
                 return Err(SESSION_UNAVAILABLE_ERROR.into());
@@ -323,9 +329,8 @@ impl CliLoginController {
         })
     }
 
-    /// Signals the active login immediately; awaiting this confirms that no
-    /// admitted login process can still write account state.
-    pub fn stop(&self) -> impl IntoFuture<Output = ()> + '_ {
+    /// Signals the active login immediately, then waits for observable exits.
+    pub fn stop(&self) -> impl IntoFuture<Output = Result<(), UnconfirmedProcessExit>> + '_ {
         self.0.processes.close();
         if let Some(active) = self.0.active.take() {
             active.stop_watchdog();
@@ -339,7 +344,15 @@ impl CliLoginController {
         for (_, entry) in self.0.terminal.take() {
             entry.cleanup.abort();
         }
-        self.0.processes.wait()
+        async {
+            self.0.processes.wait().await;
+            let unconfirmed = self.0.unconfirmed_exits.borrow();
+            if unconfirmed.is_empty() {
+                Ok(())
+            } else {
+                Err(UnconfirmedProcessExit::new(unconfirmed.clone()))
+            }
+        }
     }
 }
 
@@ -358,18 +371,20 @@ fn launch_result(
 
 impl Inner {
     fn observe_process_exit(
-        &self,
+        self: &Rc<Self>,
+        key: String,
         exited: LocalBoxFuture<'static, io::Result<i32>>,
     ) -> oneshot::Receiver<io::Result<i32>> {
         let (report, observed) = oneshot::channel();
+        let owner = Rc::downgrade(self);
         self.processes.spawn_local(async move {
             let exit = exited.await;
-            let confirmed = exit.is_ok();
-            let _ = report.send(exit);
-            if !confirmed {
-                // A lost exit observation does not release the account writer.
-                pending::<()>().await;
+            if exit.is_err()
+                && let Some(owner) = owner.upgrade()
+            {
+                owner.unconfirmed_exits.borrow_mut().push(key);
             }
+            let _ = report.send(exit);
         });
         observed
     }
@@ -497,7 +512,7 @@ impl Inner {
             .stdin
             .replace(stdin.map(|input| Rc::new(Mutex::new(input))));
         session.kill.replace(Some(kill));
-        let exited = self.observe_process_exit(exited);
+        let exited = self.observe_process_exit(format!("browser login {}", session.id), exited);
 
         let (url, initial) = oneshot::channel();
         let (initial_finished, initial_processed) = oneshot::channel::<()>();
@@ -597,7 +612,7 @@ impl Inner {
                 exited,
                 kill,
             } = spawn(command, options).await?;
-            drop(inner.observe_process_exit(exited));
+            drop(inner.observe_process_exit(format!("PTY login {}", starting_session.id), exited));
             if !inner.is_current(&starting_session) {
                 kill()?;
                 return Err(SESSION_EXPIRED_ERROR.into());
@@ -818,9 +833,10 @@ fn spawn_login_process(
             pid: Cell::new(process.id().and_then(|pid| i32::try_from(pid).ok())),
             exited,
         });
+        let fence = Rc::new(ProcessExitFence::default());
         let kill: TerminateLogin = Rc::new({
             let child = child.clone();
-            let fence = ProcessExitFence::default();
+            let fence = fence.clone();
             let terminating = Cell::new(false);
             move || {
                 if child.pid.get().is_some() && !terminating.replace(true) {
@@ -833,6 +849,10 @@ fn spawn_login_process(
             let result = process.wait().await;
             child.pid.take();
             observed.send_replace(Some(result.as_ref().map(|_| ()).map_err(|_| ())));
+            if result.is_err() {
+                // The login observer reports the failure after the pending signal attempt.
+                let _ = fence.drain().await;
+            }
             let status = result?;
             Ok(status
                 .code()

@@ -5,11 +5,21 @@ Native shutdown barriers are held by `shutdown_drain_waits_for_every_exit_after_
 `stop_drains_a_pty_spawn_already_in_progress`,
 `stop_kills_and_reaps_a_browser_login_that_ignores_term`, and
 `starts_the_lookup_before_a_caller_can_clear_the_cache`.
+`drain_reports_a_lost_observation_after_joining_the_other_child` and
+`stop_reports_lost_browser_login_exit_after_draining_the_other_process`
+hold the unconfirmed-exit error until a still-observable peer settles.
 
 ACP shutdown holds native work across process exit and caller cancellation
 in `src/acp/shutdown.rs`. The runtime tests in `src/acp/agent_runtime/tests.rs`
 hold an opening child through TERM, KILL, and reap; they also verify that a
 second start cannot spawn while shutdown is pending.
+`lifecycle_stop_joins_a_resumed_turn_with_an_open_producer` exercises the real
+producer adapter and verifies that its open subscriber receives no late event
+when shutdown waits for held ACP configuration.
+`shutdown_reports_every_failed_exit_after_other_children_and_work_drain`
+holds the combined graceful and pre-killed exit errors until an observable
+peer and an admitted task settle. `a_failed_termination_still_joins_the_exit_wait`
+covers the Windows kill/wait race with a held wait and a failed signal.
 
 One row per original unit test file owned by `garcon-agents-common`, relative to the
 repository root. `Tests` counts the declarations in the file. A status is

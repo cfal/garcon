@@ -211,7 +211,7 @@ async fn propagates_lazy_command_and_environment_read_failures_in_both_login_mod
                         "terminal": {"state":"failed", "running":running, "error":terminal_error},
                     }))
                     .unwrap();
-                    controller.stop().await;
+                    controller.stop().await.unwrap();
                     let original = Command::new("bun")
                         .arg(concat!(
                             env!("CARGO_MANIFEST_DIR"),
@@ -282,7 +282,7 @@ async fn owns_one_session_per_controller_and_keeps_stdin_open_while_rejecting_du
                 controller.status(Some(id)),
                 AgentAuthLoginStatus::Succeeded { .. }
             ));
-            controller.stop().await;
+            controller.stop().await.unwrap();
         })
         .await;
 }
@@ -311,7 +311,7 @@ async fn validates_codes_before_writing_and_retains_a_safe_retry_error() {
         let mut stop = std::pin::pin!(controller.stop().into_future());
         assert!(futures::poll!(&mut stop).is_pending());
         fixture.exit.take().unwrap().send(0).unwrap();
-        stop.await;
+        stop.await.unwrap();
     }).await;
 }
 
@@ -444,7 +444,7 @@ async fn drains_real_process_pipes_after_the_url_and_retries_without_closing_std
         controller.complete(&launch.session_id, "complete#suffix").await.unwrap();
         tokio::time::timeout(Duration::from_secs(5), wait_succeeded).await.unwrap().unwrap();
         assert!(matches!(controller.status(Some(&launch.session_id)), AgentAuthLoginStatus::Succeeded { .. }));
-        controller.stop().await;
+        controller.stop().await.unwrap();
     }).await;
 }
 
@@ -517,7 +517,7 @@ async fn parses_device_codes_and_kills_active_processes_during_stop() {
             assert_eq!(kills.get(), 1);
             assert!(futures::poll!(&mut stopping).is_pending());
             exit.send(0).unwrap();
-            stopping.await;
+            stopping.await.unwrap();
             drop(events);
         })
         .await;
@@ -566,7 +566,51 @@ async fn stop_drains_a_pty_spawn_already_in_progress() {
             assert_eq!(kills.get(), 1);
             assert!(futures::poll!(&mut stop).is_pending());
             exit.send(0).unwrap();
-            stop.await;
+            stop.await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn stop_reports_lost_browser_login_exit_after_draining_the_other_process() {
+    LocalSet::new()
+        .run_until(async {
+            let (mut fixture, process) = fixture();
+            let controller = fake_controller(process, options(Rc::new(Logger::default())));
+            fixture.stdout.write_all(URL_LINE).await.unwrap();
+            let launched = controller.launch().await.unwrap();
+            let (reap_peer, peer) = oneshot::channel();
+            drop(controller.0.observe_process_exit(
+                "previous login".into(),
+                Box::pin(async { peer.await.map_err(io::Error::other) }),
+            ));
+
+            let stop = controller.stop().into_future();
+            tokio::pin!(stop);
+            assert_eq!(fixture.kills.get(), 1);
+            drop(fixture.exit.take());
+            tokio::time::timeout(Duration::from_secs(2), async {
+                while controller.0.unconfirmed_exits.borrow().is_empty() {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .expect("the lost observer did not report its failure");
+            assert!(futures::poll!(stop.as_mut()).is_pending());
+            reap_peer.send(0).unwrap();
+
+            let error = tokio::time::timeout(Duration::from_secs(2), stop)
+                .await
+                .expect("the lost observer blocked shutdown after the other exit")
+                .unwrap_err();
+            assert_eq!(
+                error.keys(),
+                [format!("browser login {}", launched.session_id)]
+            );
+            assert_eq!(
+                controller.launch().await.unwrap_err().to_string(),
+                SESSION_UNAVAILABLE_ERROR
+            );
         })
         .await;
 }
@@ -614,7 +658,9 @@ async fn stop_kills_and_reaps_a_browser_login_that_ignores_term() {
                 let _ = signal_process(pid, TerminationSignal::Sigkill);
                 let _ = timeout(Duration::from_secs(2), controller.stop().into_future()).await;
             }
-            finished.expect("shutdown did not escalate the browser login to SIGKILL");
+            finished
+                .expect("shutdown did not escalate the browser login to SIGKILL")
+                .unwrap();
             assert!(began.elapsed() >= term_grace);
             assert_eq!(kill(Pid::from_raw(pid), None), Err(Errno::ESRCH));
         })
@@ -688,7 +734,7 @@ async fn ignores_stale_output_and_exit_callbacks_after_a_stopped_session_is_repl
             let prior = controller.launch().await.unwrap();
             let stop = controller.stop();
             old.exit.take().unwrap().send(1).unwrap();
-            stop.await;
+            stop.await.unwrap();
             next.stdout.write_all(URL_LINE).await.unwrap();
             let later = controller.launch().await.unwrap();
             assert_ne!(prior.session_id, later.session_id);
@@ -711,7 +757,7 @@ async fn ignores_stale_output_and_exit_callbacks_after_a_stopped_session_is_repl
             ));
             let stop = controller.stop();
             next.exit.take().unwrap().send(0).unwrap();
-            stop.await;
+            stop.await.unwrap();
         })
         .await;
 }
@@ -738,7 +784,7 @@ async fn does_not_publish_a_url_after_stop_interrupts_its_discovery() {
                 AgentAuthLoginStatus::Idle { .. }
             ));
             fixture.exit.take().unwrap().send(0).unwrap();
-            stop.await;
+            stop.await.unwrap();
         })
         .await;
 }
