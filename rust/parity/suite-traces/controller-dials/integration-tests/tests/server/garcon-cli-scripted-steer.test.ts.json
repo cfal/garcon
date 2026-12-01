@@ -1,6 +1,6 @@
 {
   "scripted Codex CLI steering > resume-async --allow-steer steers the active Codex turn exactly once": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

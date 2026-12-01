@@ -1,6 +1,6 @@
 {
   "scripted Pi provider failures > compacts an HTTP 413 overflow and continues the same turn": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1146,7 +1146,7 @@
     }
   },
   "scripted Pi provider failures > does not retry a non-transient error containing request id abc503def exceeded 1520421 bytes": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2179,7 +2179,7 @@
     }
   },
   "scripted Pi provider failures > does not retry a non-transient error containing subscription_sharing_workplace_individual_usage_limit_exceeded: rate limit": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3212,7 +3212,7 @@
     }
   },
   "scripted Pi provider failures > keeps the turn active while retrying Connection closed. and publishes only the recovered final response": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -4000,7 +4000,7 @@
     }
   },
   "scripted Pi provider failures > keeps the turn active while retrying The pending stream has been canceled and publishes only the recovered final response": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -4788,7 +4788,7 @@
     }
   },
   "scripted Pi provider failures > keeps the turn active while retrying read ECONNRESET and publishes only the recovered final response": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -5576,7 +5576,7 @@
     }
   },
   "scripted Pi provider failures > keeps the turn active while retrying request to https://synthetic.invalid/token failed, reason: and publishes only the recovered final response": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -6364,7 +6364,7 @@
     }
   },
   "scripted Pi provider failures > keeps the turn active while retrying server_busy and publishes only the recovered final response": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -7152,7 +7152,7 @@
     }
   },
   "scripted Pi provider failures > keeps the turn active while retrying servers are currently busy and publishes only the recovered final response": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -7940,7 +7940,7 @@
     }
   },
   "scripted Pi provider failures > keeps the turn active while retrying stream disconnected before completion: stream closed before response.completed and publishes only the recovered final response": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -8728,7 +8728,7 @@
     }
   },
   "scripted Pi provider failures > keeps the turn active while retrying upstream response was cut short after the reply had begun and publishes only the recovered final response": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -9516,7 +9516,7 @@
     }
   },
   "scripted Pi provider failures > keeps the turn active while retrying upstream_stream_read_error and publishes only the recovered final response": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -10304,7 +10304,7 @@
     }
   },
   "scripted Pi provider failures > kills a retrying process during backoff and admits a clean successor": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -11728,7 +11728,7 @@
     }
   },
   "scripted Pi provider failures > never wedges the chat when the model has no scripted response": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -12929,7 +12929,7 @@
     }
   },
   "scripted Pi provider failures > surfaces a truncated stream the same way and recovers": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -14130,7 +14130,7 @@
     }
   },
   "scripted Pi provider failures > surfaces exhausted HTTP 400 retries (server_busy), fails the turn, and recovers": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -15331,7 +15331,7 @@
     }
   },
   "scripted Pi provider failures > surfaces exhausted HTTP 500 retries (scripted http failure), fails the turn, and recovers": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

@@ -3,7 +3,7 @@ import { isObject, type Json } from './wildcard.js';
 type Payload = Record<string, Json>;
 
 // The original varies where these notices land relative to turn rows (ADR-033), not their relative order.
-const independentNotices = new Set(['inter-agent-message-outcome', 'chat-id-disclosure', 'agent-start-outcome']);
+const independentNotices = new Set(['inter-agent-message-outcome', 'chat-id-disclosure', 'agent-start-outcome', 'agent-resume-outcome']);
 
 function independentNotice(row: Json): boolean {
   return isObject(row) && isObject(row.message) && row.message.type === 'transcript-notice'

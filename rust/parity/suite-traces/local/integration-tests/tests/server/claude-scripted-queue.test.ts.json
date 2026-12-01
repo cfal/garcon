@@ -1,6 +1,6 @@
 {
   "scripted Claude queue lifecycle > drains a queued turn after a running tool turn": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

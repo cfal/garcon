@@ -1,6 +1,6 @@
 {
   "scripted Claude interrupt lifecycle > [TLV5-L05.03-CLAUDE-SCRIPTED-01] [TLV5-L07.06-CLAUDE-SCRIPTED-01] commits held Claude output after the core interruption": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1132,7 +1132,7 @@
     }
   },
   "scripted Claude interrupt lifecycle > [TLV5-L07.03-CLAUDE-SCRIPTED-01] fences a held Claude reply at the applicable Reload boundary": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1973,7 +1973,7 @@
     }
   },
   "scripted Claude interrupt lifecycle > interrupts an active command and sends its queued successor exactly once": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3182,7 +3182,7 @@
     }
   },
   "scripted Claude interrupt lifecycle > stops an active command and preserves later delivery": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

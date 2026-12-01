@@ -1,6 +1,6 @@
 {
   "OpenCode scripted ledger > [TLV5-A01-OPENCODE-SCRIPTED-01] [TLV5-L09.05-OPENCODE-SCRIPTED-01] warns after a crash before publishing a persisted reply and only imports it on Reload": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1118,7 +1118,7 @@
     }
   },
   "OpenCode scripted ledger > [TLV5-L01.01-OPENCODE-SCRIPTED-01] [TLV5-L02.04-OPENCODE-SCRIPTED-01] keeps live addresses and carryover ledger-only across a handoff with native drift": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3453,7 +3453,7 @@
     }
   },
   "OpenCode scripted ledger > [TLV5-L04.01-OPENCODE-SCRIPTED-01] commits exact input before OpenCode start and resume dispatch": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -4562,7 +4562,7 @@
     }
   },
   "OpenCode scripted ledger > [TLV5-L04.02-OPENCODE-SCRIPTED-01] commits exact steer input before OpenCode prompt-async dispatch": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -5441,7 +5441,7 @@
     }
   },
   "OpenCode scripted ledger > [TLV5-L05.05-OPENCODE-SCRIPTED-01] does not recover a model delta lost before OpenCode persisted it": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -6324,7 +6324,7 @@
     }
   },
   "OpenCode scripted ledger > [TLV5-L07.04-OPENCODE-SCRIPTED-01] routes equal replies on one worker stream by native session (remote-controller-dials)": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -7594,7 +7594,7 @@
     }
   },
   "OpenCode scripted ledger > [TLV5-L07.07-OPENCODE-SCRIPTED-01] preserves an established worker source after a second create is refused (remote-controller-dials)": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -8912,7 +8912,7 @@
     }
   },
   "OpenCode scripted ledger > [TLV5-L07.07-OPENCODE-SCRIPTED-02] [TLV5-TEST.02-OPENCODE-SCRIPTED-01] rejects mounted duplicate Start before a second native call": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -9651,7 +9651,7 @@
     }
   },
   "OpenCode scripted ledger > [TLV5-L07.10-OPENCODE-SCRIPTED-01] [TLV5-TEST.07-OPENCODE-SCRIPTED-01] retires repeated OpenCode bindings without replacing the held peer source": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -13149,7 +13149,7 @@
     }
   },
   "OpenCode scripted ledger > [TLV5-L10.02-OPENCODE-SCRIPTED-01] reloads only the current OpenCode session after switching away and back": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -14981,7 +14981,7 @@
     }
   },
   "OpenCode scripted ledger > [TLV5-L11.03-OPENCODE-SCRIPTED-01] settles a peer OpenCode turn while a separate handoff compaction is held and fails": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

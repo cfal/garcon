@@ -1,6 +1,6 @@
 {
   "retries a refused project-path change after restoring native history without restarting": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

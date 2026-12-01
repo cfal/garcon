@@ -1,6 +1,6 @@
 {
   "Shell literal execution, cwd continuity, queue pause and native Reload (in-process)": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -8806,7 +8806,7 @@
     }
   },
   "Shell literal execution, cwd continuity, queue pause and native Reload (remote-controller-dials)": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -17687,7 +17687,7 @@
     }
   },
   "Shell literal execution, cwd continuity, queue pause and native Reload (remote-executor-dials)": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

@@ -1,6 +1,6 @@
 {
   "scripted OpenCode queue lifecycle > cancels a queued turn before any model request": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1157,7 +1157,7 @@
     }
   },
   "scripted OpenCode queue lifecycle > deduplicates a repeated client request identity": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2233,7 +2233,7 @@
     }
   },
   "scripted OpenCode queue lifecycle > dispatches queued turns FIFO after a held active turn": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3673,7 +3673,7 @@
     }
   },
   "scripted OpenCode queue lifecycle > pauses and resumes without sending paused entries to OpenCode": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -4815,7 +4815,7 @@
     }
   },
   "scripted OpenCode queue lifecycle > removes a failed head and pauses the remaining queue": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
