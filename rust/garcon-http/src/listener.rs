@@ -2,7 +2,7 @@ use std::cell::{Cell, RefCell};
 use std::convert::Infallible;
 use std::error::Error;
 use std::future::{Future, poll_fn};
-use std::io;
+use std::io::{self, IoSlice};
 use std::net::SocketAddr;
 use std::pin::Pin;
 use std::rc::Rc;
@@ -319,6 +319,23 @@ impl AsyncWrite for ActivitySocket {
         result
     }
 
+    fn is_write_vectored(&self) -> bool {
+        self.socket.is_write_vectored()
+    }
+
+    fn poll_write_vectored(
+        self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bufs: &[IoSlice<'_>],
+    ) -> Poll<io::Result<usize>> {
+        let socket = self.get_mut();
+        let result = Pin::new(&mut socket.socket).poll_write_vectored(cx, bufs);
+        if matches!(result, Poll::Ready(Ok(written)) if written > 0) {
+            socket.idle.activity();
+        }
+        result
+    }
+
     fn poll_flush(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
         Pin::new(&mut self.get_mut().socket).poll_flush(cx)
     }
@@ -462,6 +479,7 @@ mod tests {
     use super::*;
     use http_body_util::BodyExt;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpSocket;
     use tokio::task::LocalSet;
 
     async fn exchange(addr: SocketAddr, request: impl AsRef<[u8]>) -> String {
@@ -654,6 +672,71 @@ mod tests {
                 Duration::from_secs(effective)
             );
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn vectored_writes_refresh_idle_only_on_progress_and_preserve_backpressure() {
+        let listener = TcpSocket::new_v4().unwrap();
+        listener.set_recv_buffer_size(4096).unwrap();
+        listener.bind(([127, 0, 0, 1], 0).into()).unwrap();
+        let listener = listener.listen(1).unwrap();
+        let sender = TcpSocket::new_v4().unwrap();
+        sender.set_send_buffer_size(4096).unwrap();
+        let socket = sender
+            .connect(listener.local_addr().unwrap())
+            .await
+            .unwrap();
+        let (mut peer, _) = listener.accept().await.unwrap();
+        let idle = Arc::new(ConnectionIdle {
+            timeout: Duration::from_secs(1),
+            start: Instant::now(),
+            deadline_millis: AtomicU64::new(0),
+        });
+        idle.reset();
+        let mut stream = ActivitySocket {
+            socket,
+            idle: Arc::clone(&idle),
+        };
+        assert!(stream.is_write_vectored());
+
+        let start_deadline = idle.deadline();
+        tokio::time::advance(Duration::from_millis(10)).await;
+        let bufs = [IoSlice::new(b"head"), IoSlice::new(b"body")];
+        assert_eq!(stream.write_vectored(&bufs).await.unwrap(), 8);
+        assert!(idle.deadline() > start_deadline);
+        let mut received = [0; 8];
+        peer.read_exact(&mut received).await.unwrap();
+        assert_eq!(&received, b"headbody");
+
+        let deadline = idle.deadline_millis.load(Ordering::Relaxed);
+        tokio::time::advance(Duration::from_millis(10)).await;
+        assert_eq!(
+            stream.write_vectored(&[IoSlice::new(b"")]).await.unwrap(),
+            0
+        );
+        assert_eq!(idle.deadline_millis.load(Ordering::Relaxed), deadline);
+
+        let batch = [0; 4096];
+        let bufs = [IoSlice::new(&batch), IoSlice::new(&batch)];
+        poll_fn(|cx| {
+            // The peer stops reading; a full send buffer must return Pending.
+            for _ in 0..64 {
+                idle.deadline_millis.store(deadline, Ordering::Relaxed);
+                match Pin::new(&mut stream).poll_write_vectored(cx, &bufs) {
+                    Poll::Ready(Ok(written)) => {
+                        assert!(written > 0);
+                        assert!(idle.deadline_millis.load(Ordering::Relaxed) > deadline);
+                    }
+                    Poll::Ready(Err(error)) => panic!("vectored write failed: {error}"),
+                    Poll::Pending => {
+                        assert_eq!(idle.deadline_millis.load(Ordering::Relaxed), deadline);
+                        return Poll::Ready(());
+                    }
+                }
+            }
+            panic!("vectored writes did not observe backpressure");
+        })
+        .await;
     }
 
     #[tokio::test]
