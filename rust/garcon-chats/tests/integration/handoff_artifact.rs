@@ -157,7 +157,7 @@ async fn handoff_artifacts_match_bun_on_ledgers_from_both_writers() {
 }
 
 #[tokio::test]
-#[ignore = "release-build responsiveness measurement"]
+#[ignore = "release-only 30,000-row comparison with Bun, run with --include-ignored by the rust-parity.yml release step and the gate; the event-loop gap is printed, not asserted"]
 async fn long_handoff_matches_bun() {
     let root = tempfile::tempdir().unwrap();
     let expected = bun(root.path(), "write", 30_000);

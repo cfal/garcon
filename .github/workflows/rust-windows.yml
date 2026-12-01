@@ -45,6 +45,13 @@ jobs:
       - name: Test PTY thread start failures
         run: cargo test --locked --manifest-path rust/Cargo.toml -p garcon-runtime --lib terminals::pty::thread_refusal_tests
 
+      - name: Test Win32 error code mapping
+        shell: bash
+        run: |
+          cargo test --locked --manifest-path rust/Cargo.toml -p garcon-base --test integration \
+            errors_fs_interop::maps_win32_codes_to_buns_diagnostic_names -- --exact | tee "$RUNNER_TEMP/win32-codes.log"
+          grep -q '^test result: ok\. 1 passed' "$RUNNER_TEMP/win32-codes.log"
+
       - name: Build the controller and executor
         run: cargo build --locked --manifest-path rust/Cargo.toml -p garcon-controller -p garcon-executor
 

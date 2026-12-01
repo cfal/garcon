@@ -614,7 +614,7 @@ async fn repairs_permissions_on_an_existing_share_index_directory_and_snapshot()
 }
 
 #[tokio::test]
-#[ignore = "release-build responsiveness measurement"]
+#[ignore = "release-only 30,000-row comparison with Bun, run with --include-ignored by the rust-parity.yml release step and the gate; the event-loop gap is printed, not asserted"]
 async fn long_share_render_matches_bun() {
     let root = tempfile::tempdir().unwrap();
     let expected =

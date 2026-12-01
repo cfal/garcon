@@ -23,12 +23,18 @@ fn cli_arguments_match_the_original() {
     // The recorded empty HOME falls back to the process home in both implementations.
     const HOME: &str = "/synthetic/home";
     if std::env::var("HOME").as_deref() != Ok(HOME) {
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "cli_arguments_match_the_original"])
             .env("HOME", HOME)
-            .status()
+            .output()
             .unwrap();
-        assert!(status.success(), "CLI argument replay exited with {status}");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "CLI argument replay exited with {}:\n{stdout}\n{}",
+            output.status,
+            String::from_utf8_lossy(&output.stderr)
+        );
         return;
     }
     let options = ReplayOptions {

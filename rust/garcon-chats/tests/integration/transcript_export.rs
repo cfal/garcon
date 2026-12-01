@@ -219,7 +219,7 @@ async fn preserves_the_row_decode_code_through_the_worker_for_the_read_fence() {
 }
 
 #[tokio::test]
-#[ignore = "release-build responsiveness measurement"]
+#[ignore = "release-only 30,000-row comparison with Bun, run with --include-ignored by the rust-parity.yml release step and the gate; the event-loop gap is printed, not asserted"]
 async fn long_transcript_render_responsiveness_matches_bun() {
     let root = tempfile::tempdir().unwrap();
     let expected = bun_export(root.path(), "write", 30_000);
