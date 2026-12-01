@@ -418,7 +418,7 @@ pub mod test_fault {
             fault.as_ref().is_some_and(|(target, remaining)| {
                 target == site
                     && remaining
-                        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
+                        .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1))
                         .is_ok()
             })
         }
@@ -553,7 +553,11 @@ mod tests {
             assert_eq!(stderr.matches("unhandled-hook-test").count(), 1, "{stderr}");
             assert!(stderr.contains("[test] handler: test.hook panicked: caught-hook-test"));
             assert!(stderr.contains("[panic] process: uncontained panicked: unhandled-hook-test"));
-            assert_eq!(stderr.matches("backtrace:").count(), 2, "{stderr}");
+            assert_eq!(
+                stderr.lines().filter(|line| *line == "backtrace:").count(),
+                2,
+                "{stderr}"
+            );
             return;
         }
 
