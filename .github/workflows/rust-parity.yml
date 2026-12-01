@@ -64,7 +64,11 @@ jobs:
         run: cargo test --locked --manifest-path rust/Cargo.toml --release
 
       - name: Run the long transcript render comparisons
-        run: cargo test --locked --manifest-path rust/Cargo.toml --release -p garcon-chats --test integration -- --include-ignored long_
+        shell: bash
+        run: |
+          cargo test --locked --manifest-path rust/Cargo.toml --release -p garcon-chats --test integration \
+            -- --include-ignored long_ | tee "$RUNNER_TEMP/long-renders.log"
+          grep -q '^test result: ok\. 3 passed' "$RUNNER_TEMP/long-renders.log"
 
       - name: Build the Rust workspace
         run: cargo build --locked --manifest-path rust/Cargo.toml --release --workspace
