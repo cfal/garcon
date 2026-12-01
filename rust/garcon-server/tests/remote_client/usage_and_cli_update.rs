@@ -9,15 +9,13 @@ use std::{
 
 use async_trait::async_trait;
 use futures::poll;
-use garcon_base::{
-    abort_signal::AbortSignal,
-    errors::{abort_error_with_message, share_error},
-};
+use garcon_base::errors::{abort_error_with_message, share_error};
 use garcon_contract::{
     agent_cli_update::AgentCliUpdateStatus,
     usage::{AgentUsageReport, UsageReadRequest},
 };
 use garcon_interface::{
+    abort_signal::AbortSignal,
     cli_updates::{AgentCliUpdateStatusRequest, AgentCliUpdates},
     errors::{AgentCallError, AgentIntegrationError, AgentIntegrationErrorCode},
     integration::AgentIntegration,

@@ -12,6 +12,7 @@ import { runSuite, suitesCli } from '../suites-cli.js';
 import { originalOnlyTitle, type OriginalOnlyTest } from '../suite-outcomes.js';
 import type { TraceRecord } from '../trace-sink.js';
 import { namedTracePattern, tracesCli } from '../traces-cli.js';
+import { CLAUDE_BACKGROUND_SETTLE_SUITE, CLAUDE_SCRIPTED_MODEL_SUITE, PI_SCRIPTED_TOOLS_SUITE } from '../trace-literals.js';
 import { RESTART_METADATA_REFRESH, traceGroup } from '../trace-unstable.js';
 import type { Json } from '../wildcard.js';
 
@@ -250,6 +251,135 @@ test('orders HTTP and replies separately from arrival within each chat and event
   });
 });
 
+test('normalizes only the Pi codemode header timing when projecting raw captures', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'garcon-pi-codemode-trace-'));
+  const name = 'codemode result';
+  const chatId = '{{chatId1}}';
+  const group = traceGroup(chatId, 'chat-messages');
+  const file = join(root, PI_SCRIPTED_TOOLS_SUITE + '.jsonl');
+  const header = (seconds: string) => `Script completed\nWall time ${seconds} seconds\nOutput:\n`;
+  const read = async (seconds: string, output = header('0.1'), toolId = 'execute') => {
+    const record: TraceRecord = {
+      test: name, order: 1, stream: 'broadcasts', group, socket: 1,
+      value: {
+        type: 'chat-messages', chatId, firstOrdinal: 6, lastOrdinal: 6,
+        messages: [{ ordinal: 6, message: {
+          type: 'tool-result', toolId, isError: false,
+          content: { items: [{ type: 'text', text: header(seconds) }, { type: 'text', text: output }] },
+        } }],
+      },
+    };
+    const raw = JSON.stringify(record) + '\n';
+    await writeFile(file, raw);
+    const trace = await readTraces(root, 'jsonl', true);
+    expect(await readFile(file, 'utf8')).toBe(raw);
+    return trace;
+  };
+  try {
+    await mkdir(dirname(file), { recursive: true });
+    const baseline = await read('0.1');
+    expect(baseline.get(PI_SCRIPTED_TOOLS_SUITE)?.[name]).toMatchObject({
+      broadcasts: { [group]: { 1: [{ messages: [{ message: {
+        content: { items: [{ text: header('{{piCodemodeWallTime}}') }, { text: header('0.1') }] },
+      } }] }] } },
+    });
+    expect(compareTraces(baseline, await read('0.2')).problems).toEqual([]);
+    expect(compareTraces(baseline, await read('0.2', header('0.2'))).problems[0]?.difference.path)
+      .toEndWith('.messages[0].message.content.items[1].text');
+    expect(compareTraces(await read('0.1', header('0.1'), 'another-tool'),
+      await read('0.2', header('0.1'), 'another-tool')).problems[0]?.difference.path)
+      .toEndWith('.messages[0].message.content.items[0].text');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('reprojects retained OpenCode queue and interrupt markers across streams', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'garcon-opencode-turn-trace-'));
+  const suite = 'integration-tests/tests/server/opencode-scripted-queue.test.ts';
+  const file = join(root, suite + '.jsonl');
+  const queue = `SCRIPTED_OPENCODE_QUEUE_FIRST_${'a'.repeat(32)}`;
+  const interrupt = `SCRIPTED_OPENCODE_INTERRUPT_SECOND_${'b'.repeat(32)}`;
+  const name = 'replays the same marker';
+  const raw = [
+    { test: name, order: 1, stream: 'replies', socket: 1, request: '{{request1}}', value: { type: 'ws-pong', marker: queue } },
+    { test: name, order: 2, stream: 'broadcasts', socket: 1, group: traceGroup(null, 'agent-run-failed'),
+      value: { type: 'agent-run-failed', error: `${queue}: ${interrupt}` } },
+  ].map(frame => JSON.stringify(frame)).join('\n') + '\n';
+  try {
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, raw);
+    const traces = await readTraces(root, 'jsonl', true);
+    expect(traces.get(suite)?.[name]).toMatchObject({
+      broadcasts: { [traceGroup(null, 'agent-run-failed')]: { 1: [
+        { error: 'SCRIPTED_OPENCODE_QUEUE_FIRST_{{marker1}}: SCRIPTED_OPENCODE_INTERRUPT_SECOND_{{marker2}}' },
+      ] } },
+      replyPayloads: { 1: { '{{request1}}': [{ marker: 'SCRIPTED_OPENCODE_QUEUE_FIRST_{{marker1}}' }] } },
+    });
+    expect(await readFile(file, 'utf8')).toBe(raw);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('normalizes the Claude one-shot Cron clock without hiding a schedule or result change', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'garcon-claude-cron-'));
+  const suite = CLAUDE_BACKGROUND_SETTLE_SUITE;
+  const file = join(root, suite + '.jsonl');
+  const read = async (time: string, cron = '0 9 1 1 *', result = 'Review fixture') => {
+    const test = 'cron results';
+    const rows = [
+      `Scheduled one-shot task 0123abcd (${cron}). Next run: Jan 1 ${time}. Session-only (not written to disk).`,
+      `0123abcd \u2014 ${cron} (one-shot) [session-only], next run Jan 1 ${time}: ${result}`,
+    ].map((raw, index) => ({ ordinal: index + 1, message: { type: 'tool-result', content: { raw } } }));
+    const frames: TraceRecord[] = [
+      { test, order: 1, stream: 'broadcasts', socket: 1, group: traceGroup('chat', 'chat-messages'),
+        value: { type: 'chat-messages', chatId: 'chat', firstOrdinal: 1, lastOrdinal: 2, messages: rows } },
+      { test, order: 2, stream: 'replies', socket: 1, request: 'reload',
+        value: { type: 'chat-reloaded', chatId: 'chat', messages: rows } },
+    ];
+    await writeFile(file, frames.map(frame => JSON.stringify(frame)).join('\n') + '\n');
+    return readTraces(root, 'jsonl', true);
+  };
+  try {
+    await mkdir(dirname(file), { recursive: true });
+    const before = await read('8:59am');
+    expect(compareTraces(before, await read('9:00am')).problems).toEqual([]);
+    expect(compareTraces(before, await read('9:00am', '0 8 1 1 *')).problems).toHaveLength(1);
+    expect(compareTraces(before, await read('9:00am', '0 9 1 1 *', 'Different output')).problems).toHaveLength(1);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('normalizes only the measured times in the Claude malformed-response error', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'garcon-claude-malformed-latency-'));
+  const suite = CLAUDE_SCRIPTED_MODEL_SUITE;
+  const file = join(root, suite + '.jsonl');
+  const read = async (latency: number, last = 1, bytes = 857) => {
+    const test = 'malformed response';
+    const error = 'API Error: API returned an empty or malformed response (HTTP 200) \u2014 check for a proxy or gateway intercepting the request. '
+      + `Response: ${bytes} bytes. This was the non-streaming retry, which failed with: no_events, StreamNoEventsError; 1 stream event received, first after ${latency} ms, none in the final ${last} ms.`;
+    const frames: TraceRecord[] = [
+      { test, order: 1, stream: 'broadcasts', socket: 1, group: traceGroup('chat', 'agent-run-failed'),
+        value: { type: 'agent-run-failed', chatId: 'chat', error } },
+      { test, order: 2, stream: 'broadcasts', socket: 1, group: traceGroup('chat', 'chat-messages'),
+        value: { type: 'chat-messages', chatId: 'chat', firstOrdinal: 1, lastOrdinal: 1,
+          messages: [{ ordinal: 1, message: { type: 'assistant-message', content: error } }] } },
+    ];
+    await writeFile(file, frames.map(frame => JSON.stringify(frame)).join('\n') + '\n');
+    return readTraces(root, 'jsonl', true);
+  };
+  try {
+    await mkdir(dirname(file), { recursive: true });
+    const before = await read(9);
+    expect(compareTraces(before, await read(10, 2)).problems).toEqual([]);
+    expect(compareTraces(before, await read(10, 2, 900)).problems).toHaveLength(1);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('keeps the first bulk-ready snapshot when a socket receives it', () => {
   const group = traceGroup(null, 'executors-changed');
   const ready: TraceRecord = {
@@ -467,6 +597,9 @@ test('the opt-in client writes one named trace with HTTP, replies and attributed
             'SCRIPTED_PI_PERSIST_SEARCHABLE_{{marker6}}',
             `SCRIPTED_PI_SEARCH_PROMPT_${'e'.repeat(31)}`,
             'SCRIPTED_PI_FAILURES_HTTP500_PROMPT_{{marker7}}',
+            'SCRIPTED_OPENCODE_QUEUE_FIRST_{{marker8}}',
+            'SCRIPTED_OPENCODE_INTERRUPT_SECOND_{{marker9}}',
+            'SCRIPTED_OPENCODE_QUEUE_FIRST_{{marker8}}',
           ],
         }] },
       },

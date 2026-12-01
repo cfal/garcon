@@ -100,8 +100,7 @@ impl Fixture {
                 unported_log: None,
             },
             Rc::new(HttpAuthentication::new(service, CAPABILITY.into())),
-        )
-        .unwrap();
+        );
         Self {
             _root: root,
             router,

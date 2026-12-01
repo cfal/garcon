@@ -11,10 +11,10 @@ References in the table:
   [original titles](../src/server_event_wiring/lifecycle/tests/original_titles.rs),
   [wiring contract](../src/server_event_wiring/lifecycle/tests/wiring_contract.rs), and
   [activity recovery](../src/server_event_wiring/lifecycle/tests/activity_recovery.rs) modules.
-- [Availability](../../garcon-execution/tests/executor_manager/availability.rs),
-  [executor routes](../../garcon-controller/tests/executor_routes.rs),
+- [Availability](../../garcon-execution/tests/integration/executor_manager/availability.rs),
+  [executor routes](../../garcon-controller/tests/integration/executor_routes.rs),
   [search controller](../../garcon-controller/src/search/controller/tests.rs),
-  and [execution coordinator](../../garcon-execution/tests/execution_coordinator.rs).
+  and [execution coordinator](../../garcon-execution/tests/integration/execution_coordinator.rs).
 - [Metadata](../../garcon-chats/tests/metadata.rs),
   [attention](../../garcon-controller/src/attention_tracker/tests.rs), and
   [share shutdown](../../garcon-controller/src/server/tests/share_shutdown.rs).
@@ -46,7 +46,7 @@ References in the table:
 | settles ${method} during pre-run failure settlement and fences its successor | Original titles: `settles_stop_and_interrupt_during_pre_run_failure_settlement_and_fences_its_successor`, both methods while failure settlement is held. |
 | preserves a committed %s receipt when ${method} precedes terminal publication | Original titles: `preserves_a_committed_receipt_when_stop_or_interrupt_precedes_terminal_publication`, both methods crossed with finished with output, finished without output, and failed. |
 | settles Stop before a run exists and fences delayed startup from its successor | Original titles: `settles_stop_before_a_run_exists_and_fences_delayed_startup_from_its_successor`. |
-| broadcasts revisioned Chat Board invalidations without catalog content | `garcon-controller/tests/chat_boards.rs::broadcasts_board_revision_after_persisting_the_catalog`. |
+| broadcasts revisioned Chat Board invalidations without catalog content | `garcon-controller/tests/integration/chat_boards.rs::broadcasts_board_revision_after_persisting_the_catalog`. |
 | broadcasts preamble catalog invalidations without catalog content | Controller composition: `broadcasts_preamble_catalog_invalidations_without_catalog_content`, compares the raw browser payload. |
 | [TLV5-SEARCH.09-WS-03] broadcasts workspace transcript search status | Controller composition: `tlv5_search_09_ws_03_broadcasts_workspace_transcript_search_status`, after enabled search changes the index status. |
 | broadcasts the selection-change notice before its per-chat invalidation | Lifecycle: `preamble_invalidation_waits_for_chat_messages_and_skips_deleted_chats`. |

@@ -5,11 +5,11 @@ use serde_json::Value;
 
 static DRIVE_PATH: LazyLock<Regex> = LazyLock::new(|| {
     // INFALLIBLE: Constant pattern.
-    Regex::new(r"(?i)^[a-z]:[\\/]").unwrap()
+    Regex::new(r"(?i)^[a-z]:[\\/]").expect("valid drive path pattern")
 });
 static UNC_PATH: LazyLock<Regex> = LazyLock::new(|| {
     // INFALLIBLE: Constant pattern.
-    Regex::new(r"^\\\\[^\\]+\\[^\\]+(?:\\|$)").unwrap()
+    Regex::new(r"^\\\\[^\\]+\\[^\\]+(?:\\|$)").expect("valid UNC path pattern")
 });
 
 pub fn is_absolute_executor_path(value: &Value) -> bool {

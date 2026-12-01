@@ -5,11 +5,11 @@
 use std::error::Error;
 
 use async_trait::async_trait;
-use futures::stream::LocalBoxStream;
-use garcon_agents_common::shared::provider_http::{self, Method, Response, StatusCode, header};
+use futures::{TryStreamExt, stream::LocalBoxStream};
 use garcon_base::errors::{ErrorInput, NamedError, error_message};
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{encode_uri_component, json::is_truthy};
+use garcon_outbound::provider_http::{self, Method, Response, StatusCode, header};
 use serde_json::{Map, Value, json};
 
 use super::sdk_result::OpenCodeSdkResult;
@@ -274,7 +274,12 @@ impl OpenCodeClient for OpenCodeSdkClient {
         if matches!(status, StatusCode::NO_CONTENT | StatusCode::RESET_CONTENT) {
             return Err(error("Error", "No body in SSE response"));
         }
-        Ok(read_sdk_events(response.bytes_stream(), signal.clone()))
+        Ok(read_sdk_events(
+            response
+                .bytes_stream()
+                .map_err(provider_http::interrupted_body_error),
+            signal.clone(),
+        ))
     }
 
     fn supports_config_providers(&self) -> bool {
@@ -318,7 +323,11 @@ async fn decode_response(
                 }
             }
             Some(media) if media.starts_with("text/") => {
-                Value::String(decode_text(&response.bytes().await?).into_owned())
+                let bytes = response
+                    .bytes()
+                    .await
+                    .map_err(provider_http::interrupted_body_error)?;
+                Value::String(decode_text(&bytes).into_owned())
             }
             Some(media)
                 if (media.starts_with("application/json") || media.ends_with("+json"))
@@ -326,7 +335,10 @@ async fn decode_response(
                         .iter()
                         .any(|prefix| media.starts_with(prefix)) =>
             {
-                let bytes = response.bytes().await?;
+                let bytes = response
+                    .bytes()
+                    .await
+                    .map_err(provider_http::interrupted_body_error)?;
                 if operation == OpenCodeRequest::SessionMessages {
                     // This endpoint can return an entire transcript in one JSON array.
                     tokio::task::spawn_blocking(move || decode_json_body(&bytes)).await??
@@ -339,7 +351,10 @@ async fn decode_response(
         };
         return Ok(OpenCodeSdkResult::success(data, status.as_u16()));
     }
-    let bytes = response.bytes().await?;
+    let bytes = response
+        .bytes()
+        .await
+        .map_err(provider_http::interrupted_body_error)?;
     let text = decode_text(&bytes);
     let body = match garcon_js::json::parse(&text) {
         Ok(body) if !body.is_null() => body,
@@ -376,13 +391,131 @@ pub(super) mod tests {
 
     use futures::StreamExt;
     use tokio::{
-        io::{AsyncReadExt, AsyncWriteExt},
+        io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
         net::TcpListener,
+        sync::oneshot,
         task::JoinHandle,
     };
 
     use super::*;
     use crate::agents::opencode::sse_events::stream_global_events;
+
+    // The pinned SDK on Bun 1.4.3 reports this for interrupted text, JSON and error bodies.
+    pub(in crate::agents::opencode) const CONNECTION_CLOSED: &str = "ECONNRESET: The socket connection was closed unexpectedly. For more information, pass `verbose: true` in the second argument to fetch()";
+
+    #[derive(Clone, Copy, Debug)]
+    pub(in crate::agents::opencode) enum BodyFault {
+        Reset,
+        Truncated,
+        InvalidChunk,
+    }
+
+    pub(in crate::agents::opencode) async fn serve_held_chunked_body(
+        status: &str,
+        media: &str,
+        first_chunk: &str,
+        fault: BodyFault,
+    ) -> (String, oneshot::Sender<()>, JoinHandle<()>) {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let (release, hold) = oneshot::channel();
+        let response = format!(
+            "HTTP/1.1 {status}\r\nContent-Type: {media}\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n{first_chunk}\r\n",
+            first_chunk.len()
+        );
+        let server = tokio::spawn(async move {
+            let (mut socket, _) = listener.accept().await.unwrap();
+            let mut reader = BufReader::new(&mut socket);
+            loop {
+                let mut line = String::new();
+                assert_ne!(reader.read_line(&mut line).await.unwrap(), 0);
+                if line == "\r\n" {
+                    break;
+                }
+            }
+            socket.write_all(response.as_bytes()).await.unwrap();
+            hold.await.unwrap();
+            match fault {
+                BodyFault::Reset => socket.set_zero_linger().unwrap(),
+                BodyFault::Truncated => socket.shutdown().await.unwrap(),
+                BodyFault::InvalidChunk => {
+                    socket.write_all(b"Z\r\n").await.unwrap();
+                    socket.shutdown().await.unwrap();
+                }
+            }
+        });
+        (format!("http://{address}"), release, server)
+    }
+
+    async fn assert_body_failure(
+        status: &str,
+        media: &str,
+        fragment: &str,
+        fault: BodyFault,
+        expected: &str,
+    ) {
+        let (url, release, server) = serve_held_chunked_body(status, media, fragment, fault).await;
+        let response = provider_http::send(Method::GET, &url, header::HeaderMap::new(), None)
+            .await
+            .unwrap();
+        let mut read = std::pin::pin!(decode_response(OpenCodeRequest::SessionMessages, response));
+        assert!(futures::poll!(&mut read).is_pending());
+        release.send(()).unwrap();
+        let failure = tokio::time::timeout(std::time::Duration::from_secs(2), read)
+            .await
+            .unwrap()
+            .expect_err("interrupted response");
+        assert_eq!(failure.to_string(), expected);
+        server.await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn reports_a_reset_during_a_successful_json_body() {
+        assert_body_failure(
+            "200 OK",
+            "application/json",
+            "[{\"id\":",
+            BodyFault::Reset,
+            CONNECTION_CLOSED,
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn reports_premature_eof_during_a_successful_text_body() {
+        assert_body_failure(
+            "200 OK",
+            "text/plain",
+            "partial text",
+            BodyFault::Truncated,
+            CONNECTION_CLOSED,
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn reports_a_reset_during_an_http_error_body() {
+        assert_body_failure(
+            "500 Internal Server Error",
+            "application/json",
+            "{\"error\":",
+            BodyFault::Reset,
+            CONNECTION_CLOSED,
+        )
+        .await;
+    }
+
+    #[tokio::test]
+    async fn retains_an_unrelated_http_body_failure() {
+        assert_body_failure(
+            "200 OK",
+            "application/json",
+            "[{\"id\":",
+            BodyFault::InvalidChunk,
+            "error decoding response body",
+        )
+        .await;
+    }
 
     pub(in crate::agents::opencode) async fn serve_once(
         status: &str,

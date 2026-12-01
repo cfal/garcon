@@ -1,5 +1,6 @@
 {
   "commit generation keeps repository and model executors independent (remote-controller-dials)": {
+    "projection": 8,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
@@ -202,6 +203,94 @@
               "version": 1
             },
             "type": "settings-changed"
+          }
+        ]
+      }
+    },
+    "chatOrder": {
+      "executors-changed": {
+        "1": {
+          "global": [
+            {
+              "type": "executors-changed",
+              "chat": null,
+              "detail": [
+                [
+                  "local",
+                  "ready",
+                  null
+                ],
+                [
+                  "{{uuid}}",
+                  "ready",
+                  "ready"
+                ],
+                [
+                  "{{uuid}}",
+                  "offline",
+                  "offline"
+                ]
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "receiveOrder": {
+      "1": [
+        [
+          null,
+          "ws-pong"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "settings-changed"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "executors-changed"
+        ]
+      ]
+    },
+    "replyPayloads": {
+      "1": {
+        "{{requestOnSocket1-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
           }
         ]
       }

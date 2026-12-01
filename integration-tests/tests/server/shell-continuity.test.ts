@@ -8,6 +8,7 @@ import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { waitForExecutorReconnect } from '../../support/executor-link.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 import { executionBackend as selectedExecutionBackend } from '../../support/execution-backend.js';
+import { waitForReloadIdleActivity } from '../../support/reload-activity-barrier.js';
 
 for (const executionBackend of [selectedExecutionBackend()].filter(backend => backend !== 'in-process')) {
   test(`Shell output and side effects survive reconnect without replay (${executionBackend})`, async () => {
@@ -47,6 +48,7 @@ for (const executionBackend of [selectedExecutionBackend()].filter(backend => ba
         expect(before.flatMap(message => message.type === 'command-output' && message.channel === 'stdout'
           ? [message.content] : []).join('')).toBe('readyretained');
         await fixture.crashAndRestartExecutorWorker();
+        const reloadCursor = client.markEvents();
         await client.reloadChat(chatId);
         const after = (await client.getMessages(chatId)).messages.map(row => row.message)
           .filter(message => ['user-message', 'command-output', 'command-result'].includes(message.type));
@@ -54,6 +56,9 @@ for (const executionBackend of [selectedExecutionBackend()].filter(backend => ba
         expect(await readFile(join(executionDirs.project, 'executions'), 'utf8')).toBe('once');
         expect(fixture.fakeProviders.openAi.requests()).toHaveLength(0);
         expect(fixture.fakeProviders.anthropic.requests()).toHaveLength(0);
+        if (process.env.GARCON_TEST_TRACE_DIR) {
+          await waitForReloadIdleActivity(client, chatId, reloadCursor);
+        }
       }, {
         executionBackend,
         interceptExecutorConnection: async url => { proxy = await tcpLinkProxy(url); return proxy.url; },

@@ -559,6 +559,7 @@ type BeforeStart = Box<dyn Fn(&str)>;
 pub(super) struct Commands {
     ledger: RefCell<Option<Rc<CommandLedger>>>,
     chat_count: Cell<usize>,
+    pub fail_next_allocation: Cell<bool>,
     pub starts: RefCell<Vec<Start>>,
     pub stops: RefCell<Vec<Stop>>,
     pub stop_once: RefCell<VecDeque<StopAnswer>>,
@@ -618,6 +619,9 @@ impl Commands {
 #[async_trait(?Send)]
 impl ReviewCommands for Commands {
     fn allocate_chat_id(&self) -> ExecutorResult<String> {
+        if self.fail_next_allocation.replace(false) {
+            return Err("Synthetic allocation failure".into());
+        }
         self.chat_count.set(self.chat_count.get() + 1);
         Ok(format!("chat-{}", self.chat_count.get()))
     }
@@ -955,7 +959,7 @@ async fn serve_request(
     if url.path() == "/health" {
         return Ok(response(200, "ok"));
     }
-    let Some(Route::Ported { handler, .. }) = routes
+    let Some(Route { handler, .. }) = routes
         .get(url.path())
         .and_then(|methods| {
             methods

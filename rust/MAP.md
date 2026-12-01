@@ -503,7 +503,7 @@ A structure review at ed2c7afb3 (303,000 production lines, 193,000 test lines,
 `RULES.md` applying to new files now:
 
 - Before the lift: the remote-client scenarios now share one `garcon-server` test binary, and session setup runs in `garcon-link`'s WebSocket link tests (interface). The remaining tests that write an executable in the test process use `garcon_cases::fixtures::write_executable` (link, agent-codex); raw evidence logs are ignored (harness).
-- At the lift, with the front door: the unported-route scaffolding in `garcon-http`, the front-door replay report, and the benchmark's front-door mode.
+- At the lift, with the front door: the remaining unsupported-request markers, the front-door replay report, and the benchmark's front-door mode.
 - After the lift: about 264 `tests/*.rs` binaries consolidated to at most two per crate; one shared Bun oracle helper in `garcon-cases` in place of 165 copies of the spawn; the four thread-local test hooks replaced by constructor hooks; `garcon-agent-opencode`'s nested `src/agents/opencode` flattened; 57 `mod.rs` files converted; the crates grouped into role directories that match the structure test; the seven sidecar coverage inventories retired in favour of the tables.
 
 <a id="open-questions"></a>

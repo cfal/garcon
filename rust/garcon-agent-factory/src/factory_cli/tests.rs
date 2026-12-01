@@ -249,74 +249,66 @@ async fn bounds_native_path_discovery_and_aborts_the_recursive_lookup_on_timeout
     .await;
 }
 
-fn running_source(
-    runtime: &FactoryCliRuntime,
-    id: &str,
-    operation: AgentRuntimeOperation,
-    started: Option<StartedTracker>,
-) -> (Session, Turn, Rc<FactoryChild>, tokio::process::ChildStdin) {
-    let session = runtime.session(CHAT, id);
-    let turn = runtime.turn(operation, None, started);
-    let mut child = Command::new("cat")
-        .stdin(Stdio::piped())
-        .stdout(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap();
-    let stdin = child.stdin.take().unwrap();
-    let process = Rc::new(FactoryChild::supervise(child));
-    turn.process.replace(Some(process.clone()));
-    session.active.replace(Some(turn.clone()));
-    session.sources.borrow_mut().push(turn.clone());
-    runtime
-        .0
-        .sessions
-        .borrow_mut()
-        .insert(id.to_owned(), session.clone());
-    (session, turn, process, stdin)
-}
-
 #[tokio::test]
-async fn tlv5_l07_10_factory_retires_sources_and_start_callbacks_without_disturbing_a_peer() {
+async fn tlv5_l07_10_factory_retires_sources_and_activation_callbacks_without_disturbing_a_peer() {
     scenario(async {
         let fixture = Fixture::new(FactoryRuntimeOptions::default());
         let runtime = &fixture.runtime;
-        let (peer, peer_turn, peer_process, _peer_stdin) = running_source(
-            runtime,
-            "peer",
-            fixture.request("peer").execution.operation,
-            None,
-        );
+        let mut peer_start = fixture.request("release-active");
+        peer_start.execution.chat_id = "peer-chat".into();
+        let peer_run = tokio::task::spawn_local({
+            let runtime = runtime.clone();
+            async move {
+                runtime
+                    .run_turn(FactoryResumeRequest {
+                        agent_session_id: "peer".into(),
+                        start: peer_start,
+                    })
+                    .await
+                    .unwrap();
+            }
+        });
+        marker(fixture.root.path(), "ready-peer").await;
+        let peer = runtime.0.sessions.borrow()["peer"].clone();
+        let peer_turn = peer.active.borrow().clone().unwrap();
+        let peer_process = peer_turn.process.borrow().clone().unwrap();
         let row = json!({"type":"message","role":"assistant","text":"synthetic row"});
 
         for round in 1..=8 {
-            let id = format!("retired-{round}");
             let callback = Rc::new(Cell::new(0));
             let weak_callback = Rc::downgrade(&callback);
-            let operation = AgentRuntimeOperation {
-                run_id: id.clone(),
+            let mut start = fixture.request("release-active");
+            start.execution.operation = AgentRuntimeOperation {
+                run_id: format!("retired-{round}"),
                 publish: Rc::new({
                     let callback = callback.clone();
                     move |_| callback.set(callback.get() + 1)
                 }),
             };
-            let (send, started) = oneshot::channel();
-            let tracker = StartedTracker {
-                observed: Cell::new(false),
-                result: RefCell::new(Some(send)),
-                on_activated: None,
-            };
-            let (old, turn, process, stdin) =
-                running_source(runtime, &id, operation, Some(tracker));
+            let activated = Rc::new(Cell::new(0));
+            let activate: OnSessionActivated = Rc::new({
+                let activated = activated.clone();
+                move |session| {
+                    assert_eq!(session.agent_session_id, ID);
+                    activated.set(activated.get() + 1);
+                    Ok(())
+                }
+            });
+            let weak_activation = Rc::downgrade(&activate);
+            start.on_session_activated = Some(activate);
+            let id = runtime.start_session(start).await.unwrap().agent_session_id;
+            let old = runtime.0.sessions.borrow()[&id].clone();
+            let turn = old.active.borrow().clone().unwrap();
+            let process = turn.process.borrow().clone().unwrap();
+            let weak_turn = Rc::downgrade(&turn);
             let weak_process = Rc::downgrade(&process);
+            assert_eq!(activated.get(), 1);
+            assert!(weak_activation.upgrade().is_some());
+            assert!(turn.started.as_ref().unwrap().result.borrow().is_none());
 
+            let published = callback.get();
             runtime.release_session(CHAT, Some(&id));
             assert!(runtime.0.exits.assert_clear(&id).is_err());
-            let Err(error) = started.await.unwrap() else {
-                panic!("retired source activated")
-            };
-            assert_eq!(error.to_string(), "Factory session source retired");
-            assert!(turn.started.as_ref().unwrap().result.borrow().is_none());
             let termination = turn.termination.borrow().clone().unwrap();
             assert!(termination.await);
             assert!(process.exited.borrow().is_some());
@@ -324,10 +316,20 @@ async fn tlv5_l07_10_factory_retires_sources_and_start_callbacks_without_disturb
 
             assert!(!runtime.abort(&id).await.unwrap());
             runtime.route_event(&old, &turn, &row).await.unwrap();
-            assert_eq!(callback.get(), 0);
+            assert_eq!(activated.get(), 1);
+            assert_eq!(callback.get(), published);
             assert!(old.sources.borrow().is_empty());
             assert!(turn.process.borrow().is_none());
-            drop((old, turn, process, stdin, callback));
+            assert!(weak_activation.upgrade().is_some());
+            drop((old, turn, process, callback));
+            // The stdout reader retains the turn until it drains.
+            while weak_turn.strong_count() != 0 {
+                sleep(Duration::from_millis(1)).await;
+            }
+            assert!(
+                weak_activation.upgrade().is_none(),
+                "Factory activation callback survived retirement"
+            );
             assert!(weak_callback.upgrade().is_none());
             assert!(weak_process.upgrade().is_none());
 
@@ -337,10 +339,11 @@ async fn tlv5_l07_10_factory_retires_sources_and_start_callbacks_without_disturb
             runtime.route_event(&peer, &peer_turn, &row).await.unwrap();
             assert_eq!(fixture.events.borrow().len(), round);
         }
-        runtime.release_session(CHAT, Some("peer"));
+        runtime.release_session(&peer.chat_id, Some("peer"));
         let termination = peer_turn.termination.borrow().clone().unwrap();
         assert!(termination.await);
         assert!(peer_process.exited.borrow().is_some());
+        peer_run.await.unwrap();
     })
     .await;
 }

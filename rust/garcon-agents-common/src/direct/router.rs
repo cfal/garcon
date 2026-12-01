@@ -9,11 +9,10 @@ use garcon_contract::api_providers::ApiProtocol;
 use garcon_interface::execution::AgentRunningSession;
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{collation::Collation, json};
+use garcon_outbound::provider_http::ProviderHttpEndpoint;
 use indexmap::IndexMap;
 use serde_json::json;
 use sha2::{Digest, Sha256};
-
-use crate::shared::provider_http::ProviderHttpEndpoint;
 
 use super::anthropic_compatible_chat_runtime::{
     AnthropicCompatibleChatProtocol, run_anthropic_compatible_single_query,

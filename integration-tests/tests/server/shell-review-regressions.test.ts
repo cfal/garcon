@@ -3,9 +3,11 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { TranscriptExportResponse } from '../../../common/chat-export-contracts.js';
 import type { ScheduledPromptsMutationResponse } from '../../../common/scheduled-prompts.js';
+import type { ChatActivityUpdatedMessage } from '../../../common/ws-events.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 import { executionBackend as selectedExecutionBackend } from '../../support/execution-backend.js';
+import { waitForReloadIdleActivity } from '../../support/reload-activity-barrier.js';
 
 for (const executionBackend of [selectedExecutionBackend()]) {
   test(`Shell cwd settlement failure remains visible after controller restart (${executionBackend})`, async () => {
@@ -61,24 +63,37 @@ for (const executionBackend of [selectedExecutionBackend()]) {
       expect(await readFile(sideEffects, 'utf8')).toBe('x');
 
       for (let reload = 0; reload < 2; reload += 1) {
+        const reloadCursor = client.markEvents();
         await client.reloadChat(chatId);
         const beforeRetry = await client.getMessages(chatId);
         const input = beforeRetry.messages.find(row => row.message.type === 'user-message')?.message;
         expect(input?.type === 'user-message' ? input.presentation : null).toEqual(presentation);
+        if (process.env.GARCON_TEST_TRACE_DIR) {
+          await waitForReloadIdleActivity(client, chatId, reloadCursor);
+        }
         const retry = await client.runChat({
           chatId, clientRequestId: crypto.randomUUID(), clientMessageId, command, userMessagePresentation: presentation,
         });
         expect(retry.status).toBe('duplicate');
         expect((await client.getMessages(chatId)).messages).toEqual(beforeRetry.messages);
         expect(await readFile(sideEffects, 'utf8')).toBe('x');
-        expect(await rejectionOf(client.runChat({
-          chatId, clientRequestId: crypto.randomUUID(), clientMessageId, command: 'printf y >> side-effects',
-          userMessagePresentation: presentation,
-        }))).toMatchObject({ status: 409, body: { errorCode: 'IDEMPOTENCY_CONFLICT' } });
-        if (presentation) {
+        const conflicts = [
+          { command: 'printf y >> side-effects', userMessagePresentation: presentation },
+          ...(presentation ? [{ command }] : []),
+        ];
+        for (const conflict of conflicts) {
+          const conflictCursor = client.markEvents();
           expect(await rejectionOf(client.runChat({
-            chatId, clientRequestId: crypto.randomUUID(), clientMessageId, command,
+            chatId, clientRequestId: crypto.randomUUID(), clientMessageId, ...conflict,
           }))).toMatchObject({ status: 409, body: { errorCode: 'IDEMPOTENCY_CONFLICT' } });
+          if (process.env.GARCON_TEST_TRACE_DIR) {
+            const idle = await client.waitForProcessing(chatId, false, { afterIndex: conflictCursor });
+            await client.waitForEvent(
+              (event): event is ChatActivityUpdatedMessage =>
+                event.type === 'chat-activity-updated' && event.chatId === chatId && event.activityStatus === null,
+              'conflicting retry activity settled', { afterIndex: client.events().lastIndexOf(idle) + 1 },
+            );
+          }
         }
       }
     }, { executionBackend });

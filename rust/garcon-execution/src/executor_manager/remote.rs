@@ -14,6 +14,7 @@ use garcon_interface::{
     execution_runtime::ExecutorAvailability,
     host::AgentResolveCredentialRequest,
 };
+use garcon_link::rpc_protocol::method;
 use garcon_link::{
     link_handshake::LinkRole,
     message_session::SessionError,
@@ -382,13 +383,13 @@ fn bind_reverse_requests(rpc: &Rc<ExecutorRpc>, captured: &RemoteEntry) {
             Box::pin(async move {
                 if matches!(
                     call.method.as_str(),
-                    "controllerCli.describe" | "controllerCli.request"
+                    method::CONTROLLER_CLI_DESCRIBE | method::CONTROLLER_CLI_REQUEST
                 ) {
                     let rpc = rpc.ok_or_else(|| shared_domain(cli_unavailable()))?;
                     return dispatch_cli(&captured, &rpc, &call, signal, &guard_reply).await;
                 }
                 let (manager, entry) = captured.current().ok_or_else(credential_denied)?;
-                if call.method != "credentials.resolve"
+                if call.method != method::CREDENTIALS_RESOLVE
                     || !manager
                         .local_integrations
                         .contains_key(&call.integration_id)
@@ -465,7 +466,7 @@ async fn dispatch_cli(
     let access =
         CliDispatchAccess::from_rpc(rpc, combined.clone(), assert_current, assert_management)
             .with_raw_http_body(call.controller_cli_raw_body.as_deref().map(Rc::from));
-    if call.method == "controllerCli.describe" {
+    if call.method == method::CONTROLLER_CLI_DESCRIBE {
         if !call.request.as_value().is_null() {
             return Err(shared_domain(DomainError::new(
                 ErrorCode::VALIDATION_FAILED,

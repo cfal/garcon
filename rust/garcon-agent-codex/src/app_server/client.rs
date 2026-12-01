@@ -346,9 +346,7 @@ impl CodexAppServerClient {
         params: Option<&impl Serialize>,
         timeout: Option<Duration>,
     ) -> ExecutorResult<Opaque> {
-        let connected = self.connect().await;
-        microtask_hop().await;
-        connected?;
+        self.connect().await?;
         let started = performance_now_ms();
         let result = self.send_request(method, params, timeout).await;
         self.emit_request_metric(method, started, result.is_ok())?;
@@ -429,36 +427,45 @@ impl CodexAppServerClient {
     }
 
     pub async fn shutdown(&self) -> ExecutorResult<()> {
+        self.begin_shutdown().await
+    }
+
+    pub(super) fn begin_shutdown(&self) -> impl Future<Output = ExecutorResult<()>> + use<> {
         let shutdown = {
             let mut state = self.0.state.borrow_mut();
             state.shutdown_requested = true;
             if let Some(existing) = &state.shutdown {
-                existing.clone()
+                Some(existing.clone())
             } else {
                 state.ready = None;
-                let Some(proc) = state.process.take() else {
+                if let Some(proc) = state.process.take() {
+                    let client = self.clone();
+                    // Releases the wiring even if the caller drops its shutdown wait.
+                    let task = async move {
+                        let result = client.shutdown_process(&proc).await.map_err(Rc::from);
+                        client.0.state.borrow_mut().shutdown = None;
+                        // The process watcher emits Exit before shutdown resolves.
+                        client.release_owned();
+                        result
+                    }
+                    .boxed_local()
+                    .shared();
+                    state.shutdown = Some(task.clone());
+                    tokio::task::spawn_local(task.clone());
+                    Some(task)
+                } else {
                     drop(state);
                     self.release_owned();
-                    return Ok(());
-                };
-                let client = self.clone();
-                // The task releases the wiring itself, so a caller that drops its
-                // shutdown future cannot leave it registered.
-                let task = async move {
-                    let result = client.shutdown_process(&proc).await.map_err(Rc::from);
-                    client.0.state.borrow_mut().shutdown = None;
-                    // The process watcher emits Exit before the shutdown process resolves.
-                    client.release_owned();
-                    result
+                    None
                 }
-                .boxed_local()
-                .shared();
-                state.shutdown = Some(task.clone());
-                tokio::task::spawn_local(task.clone());
-                task
             }
         };
-        shutdown.await.map_err(shared_error)
+        async move {
+            match shutdown {
+                Some(task) => task.await.map_err(shared_error),
+                None => Ok(()),
+            }
+        }
     }
 
     fn release_owned(&self) {
@@ -469,10 +476,7 @@ impl CodexAppServerClient {
     async fn start(&self) -> ExecutorResult<Opaque> {
         let started = performance_now_ms();
         let options = &self.0.options;
-        let resolved = (options.resolve_cli)(&options.env).await;
-        // Cold callers enter CLI resolution immediately; process launch follows its await.
-        microtask_hop().await;
-        let resolved = resolved?;
+        let resolved = (options.resolve_cli)(&options.env).await?;
         if self.0.state.borrow().shutdown_requested {
             return Err(message("Codex app-server client is shut down"));
         }

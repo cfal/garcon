@@ -31,10 +31,78 @@ export function fixtureAliasReplacer(aliases: readonly FixtureTraceAlias[] = [])
 }
 
 export const OPENCODE_PERMISSIONS_SUITE = 'integration-tests/tests/server/opencode-scripted-permissions.test.ts';
+export const PI_SCRIPTED_TOOLS_SUITE = 'integration-tests/tests/server/pi-scripted-tools.test.ts';
+export const CLAUDE_BACKGROUND_SETTLE_SUITE = 'integration-tests/tests/server/claude-scripted-background-settle.test.ts';
+export const CLAUDE_SCRIPTED_MODEL_SUITE = 'integration-tests/tests/server/claude-scripted-model.test.ts';
+export const OPENCODE_TURN_MARKER_LABEL = 'OPENCODE_(?:QUEUE|INTERRUPT)';
+const OPENCODE_TURN_MARKER = new RegExp(`(SCRIPTED_${OPENCODE_TURN_MARKER_LABEL}_[A-Z_]+)_[0-9a-f]{32}\\b`, 'g');
 const OPENCODE_MESSAGE_ID = /^msg_[a-f0-9]{12}[A-Za-z0-9]{14}$/;
 const OPENCODE_TASK_RESULT = /^(<task id=")(ses_[a-f0-9]{12}[A-Za-z0-9]{14})(" state="completed">\n<task_result>\n[\s\S]*\n<\/task_result>\n<\/task>)$/;
 export const CODEX_READLINE_MARKER = /^SCRIPTED_CODEX_STDIN_(?:FIRST|SECOND)_[a-f0-9]{32}$/;
 const CODEX_READLINE_ECHO = /(\r<)([A-Z_]*[a-f0-9]{32})(?=(?:; exit)?\r\n)/g;
+const PI_CODEMODE_WALL_TIME = /^(Script completed\nWall time )\d+\.\d(?= seconds\nOutput:\n)/;
+const cronDate = '(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec) \\d{1,2} ';
+const cronTime = '(?:[1-9]|1[0-2]):[0-5]\\d[ap]m';
+const cronCreated = new RegExp(`^(Scheduled one-shot task [0-9a-f]{8} \\([\\d*/?, -]+\\)\\. Next run: ${cronDate})${cronTime}(?=\\. Session-only )`);
+const cronListed = new RegExp(`^([0-9a-f]{8} \\u2014 [\\d*/?, -]+ \\(one-shot\\) \\[session-only\\], next run ${cronDate})${cronTime}(?=: )`);
+const malformedClaudeResponse = 'API Error: API returned an empty or malformed response (HTTP 200) \u2014 check for a proxy or gateway intercepting the request.';
+const malformedClaudeTiming = /(, which failed with: no_events, StreamNoEventsError; 1 stream event received, first after )\d+( ms, none in the final )\d+(?= ms\.$)/;
+
+function mapTranscriptMessages(frame: Record<string, Json>, normalize: (message: Record<string, Json>) => Json): Json {
+  if (!Array.isArray(frame.messages)) return frame;
+  const messages = frame.messages.map(row => isObject(row) && isObject(row.message)
+    ? { ...row, message: normalize(row.message) } : row);
+  return { ...frame, messages };
+}
+
+export function normalizeClaudeCronTime(frame: Json): Json {
+  if (!isObject(frame) || (frame.type !== 'chat-messages' && frame.type !== 'chat-reloaded')) return frame;
+  return mapTranscriptMessages(frame, message => {
+    const content = message.content;
+    if (message.type !== 'tool-result' || !isObject(content) || typeof content.raw !== 'string') return message;
+    const raw = content.raw.replace(cronCreated, '$1{{claudeCronTime}}').replace(cronListed, '$1{{claudeCronTime}}');
+    return raw === content.raw ? message : { ...message, content: { ...content, raw } };
+  });
+}
+
+export function normalizeClaudeMalformedLatency(frame: Json): Json {
+  if (!isObject(frame)) return frame;
+  const normalize = (value: string) => value.startsWith(malformedClaudeResponse)
+    ? value.replace(malformedClaudeTiming, '$1{{claudeFirstEventLatency}}$2{{claudeFinalEventWindow}}') : value;
+  if (frame.type === 'agent-run-failed' && typeof frame.error === 'string') return { ...frame, error: normalize(frame.error) };
+  if (frame.type !== 'chat-messages' && frame.type !== 'chat-reloaded') return frame;
+  return mapTranscriptMessages(frame, message => message.type === 'assistant-message' && typeof message.content === 'string'
+    ? { ...message, content: normalize(message.content) } : message);
+}
+
+export function aliasRetainedOpenCodeTurnMarkers(value: Json, ids: Map<string, string>): Json {
+  const alias = (text: string) => text.replace(OPENCODE_TURN_MARKER,
+    (marker, label: string) => `${label}_${traceId(ids, 'marker', marker)}`);
+  const visit = (node: Json): Json => {
+    if (typeof node === 'string') return alias(node);
+    if (Array.isArray(node)) return node.map(visit);
+    if (isObject(node)) return Object.fromEntries(Object.entries(node).map(([key, child]) => [alias(key), visit(child)]));
+    return node;
+  };
+  return visit(value);
+}
+
+export function normalizePiCodemodeWallTime(frame: Json): Json {
+  if (!isObject(frame) || frame.type !== 'chat-messages' || !Array.isArray(frame.messages)) return frame;
+  const messages = frame.messages.map(row => {
+    if (!isObject(row) || !isObject(row.message)) return row;
+    const { message } = row;
+    const { content } = message;
+    if (message.type !== 'tool-result' || message.toolId !== 'execute' || message.isError !== false
+      || !isObject(content) || !Array.isArray(content.items)) return row;
+    const [header, ...output] = content.items;
+    if (!isObject(header) || header.type !== 'text' || typeof header.text !== 'string') return row;
+    const text = header.text.replace(PI_CODEMODE_WALL_TIME, '$1{{piCodemodeWallTime}}');
+    if (text === header.text) return row;
+    return { ...row, message: { ...message, content: { ...content, items: [{ ...header, text }, ...output] } } };
+  });
+  return { ...frame, messages };
+}
 
 function broadcastMessages(frame: Json): Array<Record<string, Json>> {
   if (!isObject(frame)) return [];

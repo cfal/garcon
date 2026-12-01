@@ -215,7 +215,7 @@ fn cancelled_single_query_does_not_create_a_working_directory() {
         process::Command,
     };
 
-    use garcon_base::abort_signal::AbortSignal;
+    use garcon_interface::abort_signal::AbortSignal;
 
     const CHILD_ROOT: &str = "GARCON_TEST_CANCELLED_CODEX_QUERY_ROOT";
     let Some(root) = std::env::var_os(CHILD_ROOT) else {

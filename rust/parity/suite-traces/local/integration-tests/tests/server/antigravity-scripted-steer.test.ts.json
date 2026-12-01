@@ -1,6 +1,6 @@
 {
   "scripted Antigravity steering > attributes a delayed steer: original error": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -131,7 +131,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:73]",
+                  "content": "SCRIPTED_ANTIGRAVITY_STEER_DELAYED_STEER_{{token1}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -170,7 +170,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:73]",
+                  "content": "SCRIPTED_ANTIGRAVITY_STEER_DELAYED_REPLY_{{token2}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -736,7 +736,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -803,7 +804,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -852,10 +854,40 @@
           }
         ]
       }
-    }
+    },
+    "tokenAnchors": [
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          2,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          4,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      }
+    ]
   },
   "scripted Antigravity steering > attributes a delayed steer: original success": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -987,7 +1019,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:73]",
+                  "content": "SCRIPTED_ANTIGRAVITY_STEER_DELAYED_STEER_{{token1}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -1026,7 +1058,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:73]",
+                  "content": "SCRIPTED_ANTIGRAVITY_STEER_DELAYED_REPLY_{{token2}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -1592,7 +1624,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -1659,7 +1692,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -1709,10 +1743,40 @@
           }
         ]
       }
-    }
+    },
+    "tokenAnchors": [
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          2,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          4,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      }
+    ]
   },
   "scripted Antigravity steering > attributes a delayed steer: steer error": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1843,7 +1907,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:73]",
+                  "content": "SCRIPTED_ANTIGRAVITY_STEER_DELAYED_STEER_{{token1}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -2330,7 +2394,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -2442,10 +2507,26 @@
           }
         ]
       }
-    }
+    },
+    "tokenAnchors": [
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          2,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      }
+    ]
   },
   "scripted Antigravity steering > attributes a delayed steer: success without usage": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2574,7 +2655,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:73]",
+                  "content": "SCRIPTED_ANTIGRAVITY_STEER_DELAYED_STEER_{{token1}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -2595,7 +2676,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "Original answer.[..base64url:73]",
+                  "content": "Original answer.SCRIPTED_ANTIGRAVITY_STEER_DELAYED_REPLY_{{token2}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -3014,7 +3095,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -3121,10 +3203,40 @@
           }
         ]
       }
-    }
+    },
+    "tokenAnchors": [
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          2,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          3,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      }
+    ]
   },
   "scripted Antigravity steering > delivers concurrent steers in committed ledger order within the running turn": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3872,7 +3984,7 @@
     }
   },
   "scripted Antigravity steering > holds a steer while a command awaits approval and delivers it into the same turn": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3991,7 +4103,7 @@
                 "entries": [
                   {
                     "attachments": [],
-                    "content": "[..base64url:74]",
+                    "content": "SCRIPTED_ANTIGRAVITY_STEER_APPROVAL_STEER_{{token1}}",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "steer",
@@ -4017,7 +4129,7 @@
                 "entries": [
                   {
                     "attachments": [],
-                    "content": "[..base64url:74]",
+                    "content": "SCRIPTED_ANTIGRAVITY_STEER_APPROVAL_STEER_{{token1}}",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "steer",
@@ -4078,7 +4190,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:75]",
+                  "content": "SCRIPTED_ANTIGRAVITY_STEER_APPROVAL_PROMPT_{{token2}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -4172,7 +4284,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:74]",
+                  "content": "SCRIPTED_ANTIGRAVITY_STEER_APPROVAL_STEER_{{token1}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -4193,7 +4305,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:82]",
+                  "content": "SCRIPTED_ANTIGRAVITY_STEER_APPROVAL_STEERED_REPLY_{{token3}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -4919,7 +5031,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -5038,7 +5151,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -5093,6 +5207,51 @@
           }
         ]
       }
-    }
+    },
+    "tokenAnchors": [
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-execution-control-updated\"]",
+          "1",
+          0,
+          "control",
+          "queue",
+          "entries",
+          0,
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          0,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          6,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      }
+    ]
   }
 }

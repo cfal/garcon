@@ -9,7 +9,7 @@ export const replyTypes = new Set([
 const fields: Readonly<Record<string, readonly string[]>> = {
   'agent-run-finished': ['outcome'],
   'chat-activity-updated': ['activityStatus'],
-  'chat-boards-invalidated': ['reason'],
+  'chat-boards-invalidated': ['revision', 'reason'],
   'chat-list-refresh-requested': ['reason'],
   'chat-messages': ['firstOrdinal', 'lastOrdinal'],
   'chat-preambles-invalidated': ['revision'],
@@ -36,6 +36,7 @@ export function receiveEvent(chat: string | null, type: string, value: Json): Re
   if (!isObject(value)) return [chat, type];
   const control = value.control;
   if (type === 'chat-execution-control-updated' && isObject(control)) return [chat, type, control.version ?? null];
+  if (type === 'settings-changed' && isObject(value.settings)) return [chat, type, value.settings.version ?? null];
   const status = value.status;
   if (type === 'transcript-search-status' && isObject(status)) return [chat, type, status.phase ?? null];
   const terminal = value.terminal;

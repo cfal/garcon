@@ -13,7 +13,7 @@ use super::{
         global_event_listener::ConfirmEventDeliveryInput,
         instance_lifecycle::{OpenCodeServer, OpenCodeServerTermination},
         runtime_types::{OpenCodeExecutionRequest, OpenCodeResumeRequest, OpenCodeStartRequest},
-        sdk_client::OpenCodeEnvelopes,
+        sdk_client::{OpenCodeEnvelopes, OpenCodeSdkClient},
         sse_events::{SseEvent, stream_global_events},
     },
     *,
@@ -79,6 +79,7 @@ struct Client {
     abort_reply: Cell<Option<oneshot::Receiver<Reply>>>,
     summarize_reply: Cell<Option<oneshot::Receiver<Reply>>>,
     events: Cell<Option<mpsc::UnboundedReceiver<Value>>>,
+    event_sdk: Cell<Option<OpenCodeSdkClient>>,
     subscriptions: RefCell<Vec<AbortSignal>>,
     next_subscription: Cell<Option<oneshot::Sender<()>>>,
     scripted: RefCell<Option<mpsc::UnboundedSender<ObservedRequest>>>,
@@ -185,6 +186,9 @@ impl OpenCodeClient for Client {
         if let Some(subscribed) = self.next_subscription.take() {
             let _ = subscribed.send(());
         }
+        if let Some(client) = self.event_sdk.take() {
+            return client.global_events(signal).await;
+        }
         if let Some(events) = self.events.take() {
             return Ok(stream::unfold(events, |mut events| async move {
                 events.recv().await.map(|envelope| (Ok(envelope), events))
@@ -241,6 +245,7 @@ impl InstanceFixture {
             abort_reply: Cell::new(None),
             summarize_reply: Cell::new(None),
             events: Cell::new(None),
+            event_sdk: Cell::new(None),
             subscriptions: RefCell::new(Vec::new()),
             next_subscription: Cell::new(None),
             scripted: RefCell::new(None),

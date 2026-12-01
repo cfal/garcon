@@ -75,6 +75,19 @@ if (args[0] === 'usage') {
       send({ type: 'result', is_error: false });
       process.exit(0);
     }
+    if (text === 'release-idle' || text === 'release-peer') {
+      process.once('SIGTERM', async () => {
+        await Bun.write(`retired-${thread}`, '');
+        process.exit(0);
+      });
+      await Bun.write(`ready-${thread}`, '');
+      if (text === 'release-idle') send({ type: 'result', is_error: false });
+      else {
+        while (!(await Bun.file(`peer-output-${thread}`).exists())) await Bun.sleep(5);
+        send({ type: 'assistant', message: { content: [textPart('live peer output')], stop_reason: 'end_turn' } });
+      }
+      await Bun.sleep(30_000);
+    }
     if (text === 'fail') process.exit(7);
     send({ type: 'user', message: { content } });
     if (text === 'hold') continue;

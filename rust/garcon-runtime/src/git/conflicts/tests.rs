@@ -2,10 +2,7 @@ use std::cell::RefCell;
 use std::io::Write;
 use std::rc::Rc;
 
-use garcon_base::{
-    abort_signal::AbortSignal,
-    errors::{NamedError, SharedDiagnosticError},
-};
+use garcon_base::errors::{NamedError, SharedDiagnosticError};
 use garcon_contract::git::{
     GitCommitFileStatus, GitComparisonMode, GitComparisonRevisionEndpoint,
     GitComparisonRevisionKind, GitComparisonSnapshotOptions, GitComparisonSnapshotReady,
@@ -13,6 +10,7 @@ use garcon_contract::git::{
     GitReviewBodyState, GitReviewDocumentFileBodiesOptions, GitReviewDocumentFileBodiesResponse,
     GitReviewLimitReason,
 };
+use garcon_interface::abort_signal::AbortSignal;
 use tokio::{fs, task::LocalSet};
 
 use super::*;

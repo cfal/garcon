@@ -24,7 +24,7 @@ import {
 import type { ForkChatResponse } from '$shared/chat-command-contracts';
 
 type ForkHandoffDeps = Pick<ConversationSlashCommandDeps,
-	'sessions' | 'chatState' | 'composerState' | 'agentState' | 'lifecycle' | 'modelCatalogForExecutor'
+	'sessions' | 'chatState' | 'composerState' | 'agentState' | 'trackTurnReply' | 'modelCatalogForExecutor'
 	| 'navigation' | 'refetchTranscript' | 'confirmHandoffFork'>;
 
 export class ConversationForkHandoffService {
@@ -83,19 +83,21 @@ export class ConversationForkHandoffService {
 				}
 			}
 
+			const chatId = createClientChatId();
 			const submission = this.acceptedInputs.selfHandoff({
 				sourceChatId,
-				chatId: createClientChatId(),
+				chatId,
 				command: message.trim(),
 				...(imagePayload.length > 0 ? { images: imagePayload } : {}),
 			});
+			const pendingReply = deps.trackTurnReply(chatId);
 			try {
 				const response = await submission.submit();
 				deps.sessions.upsertServerChat(response.chat);
 				deps.sessions.setSelectedChatId(response.chat.id);
 				deps.navigation.navigateToChat?.(response.chat.id);
 				if (response.status === 'accepted') {
-					deps.lifecycle.beginTurn(response.chat.id);
+					pendingReply.beginTurn(response.turnId, response.chat.id);
 				}
 				return 'accepted';
 			} catch (error) {
@@ -114,6 +116,8 @@ export class ConversationForkHandoffService {
 						: m.chat_notice_failed_handoff({ detail: errorDetail(error) }),
 				);
 				return outcomeUnknown ? 'unknown' : 'rejected';
+			} finally {
+				pendingReply.dispose();
 			}
 		} finally {
 			deps.chatState.clearLocalNoticesForChat(sourceChatId, progressNoticeRevision);
@@ -206,6 +210,7 @@ export class ConversationForkHandoffService {
 				modelEndpointId: selection.modelEndpointId,
 				modelProtocol: selection.modelProtocol,
 			});
+			const pendingReply = deps.trackTurnReply(forkChatId);
 			try {
 				const response = await this.#submitForkRunWithConfirmation(submission);
 				if (!response) {
@@ -215,7 +220,7 @@ export class ConversationForkHandoffService {
 				deps.sessions.upsertServerChat(response.chat);
 				deps.navigation.openForkedChat(response.chat.id, sourceChatId);
 				if (response.status === 'accepted') {
-					deps.lifecycle.beginTurn(response.chat.id);
+					pendingReply.beginTurn(response.turnId, response.chat.id);
 				}
 				return 'accepted';
 			} catch (error) {
@@ -231,6 +236,8 @@ export class ConversationForkHandoffService {
 						: m.chat_notice_failed_fork_chat({ detail: errorDetail(error) }),
 				);
 				return outcomeUnknown ? 'unknown' : 'rejected';
+			} finally {
+				pendingReply.dispose();
 			}
 		} finally {
 			deps.chatState.clearLocalNoticesForChat(sourceChatId, progressNoticeRevision);

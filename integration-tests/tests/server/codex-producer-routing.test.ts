@@ -12,6 +12,7 @@ import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { reloadFromNativeHistory } from '../../support/live-agent.js';
 import { waitForPersistedNativeSession } from '../../support/persisted-chat.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
+import { startAndObserveStartupPreferences } from '../../support/startup-preferences-barrier.js';
 import { droppedTranscriptSinkWarnings } from '../../support/transcript-sink-warnings.js';
 
 const FAKE_CODEX = fileURLToPath(new URL(
@@ -28,7 +29,11 @@ describe('Codex producer routing', () => {
       expect(codex).not.toHaveProperty('supportsGoals');
       const chatId = fixture.newChatId();
       const firstCursor = fixture.client.markEvents();
-      const first = await fixture.client.startChat(startRequest(fixture, codex, chatId, '/goal status'));
+      const request = startRequest(fixture, codex, chatId, '/goal status');
+      const trace = Boolean(process.env.GARCON_TEST_TRACE_DIR);
+      const first = trace
+        ? await startAndObserveStartupPreferences(fixture.client, request)
+        : await fixture.client.startChat(request);
       await fixture.client.waitForTurnTerminal(chatId, first.turnId, { afterIndex: firstCursor });
 
       const secondCursor = fixture.client.markEvents();
@@ -41,6 +46,7 @@ describe('Codex producer routing', () => {
         'codex-live-/goal pause', 'codex-live2-/goal pause',
       ]);
       expect(first.turnId).not.toBe(second.turnId);
+      if (trace) await fixture.client.ping();
     }, { serverEnvironment: {
       GARCON_CODEX_CLI: FAKE_CODEX,
       PATH: SYSTEM_PATH,

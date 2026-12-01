@@ -60,3 +60,30 @@ test('captures decoded assertion text against the exact JUnit occurrence', () =>
     { key, index: 2, text: 'timed out' },
   ]);
 });
+
+test('the JUnit command fails on shared failures, missing occurrences, and empty reports', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'parity-junit-'));
+  try {
+    const report = (kind: string) => `<testsuites><testsuite>${kind}</testsuite></testsuites>`;
+    const entry = (name: string, detail = '') => `<testcase file="tests/a.test.ts" name="${name}">${detail}</testcase>`;
+    const original = join(directory, 'original.xml');
+    const candidate = join(directory, 'candidate.xml');
+    await writeFile(original, report(entry('named=%s') + entry('named=%s') + entry('shared failure', '<failure/>')));
+    await writeFile(candidate, report(entry('named=%s') + entry('shared failure', '<error/>')));
+    const run = (other: string) => Bun.spawnSync([process.execPath, join(import.meta.dir, '../../compare-junit.ts'), original, other]);
+    const shared = run(original);
+    expect(shared.exitCode).toBe(1);
+    expect(shared.stdout.toString()).toContain('FAILED BOTH tests/a.test.ts > shared failure');
+    const missing = run(candidate);
+    expect(missing.exitCode).toBe(1);
+    expect(missing.stdout.toString()).toContain('named=%s: paired 1 by position (original=2, candidate=1)');
+    expect(missing.stdout.toString()).toContain('named=%s (occurrence 2): original=pass front-door=absent');
+    const empty = join(directory, 'empty.xml');
+    await writeFile(empty, report(''));
+    const noTests = run(empty);
+    expect(noTests.exitCode).not.toBe(0);
+    expect(noTests.stderr.toString()).toContain('No JUnit test cases');
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});

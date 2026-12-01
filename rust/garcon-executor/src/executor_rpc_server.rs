@@ -1,11 +1,12 @@
 //! The process services exposed on one authenticated executor session.
 
-use garcon_base::{abort_signal::AbortSignal, subscription::Subscription};
+use garcon_base::subscription::Subscription;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
+use garcon_interface::abort_signal::AbortSignal;
 use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome, AgentIntegrationErrorCode};
 use garcon_interface::execution_runtime::{ExecutionRuntimeApi, ExecutorInfo};
 use garcon_interface::execution_v5::{
@@ -24,6 +25,7 @@ use garcon_link::git_protocol::is_git_rpc_method;
 use garcon_link::message_session::SessionError;
 use garcon_link::rpc::{ExecutorRpc, ObserveUndeliveredReply, RpcResult};
 use garcon_link::rpc_lane::RpcLane;
+use garcon_link::rpc_protocol::method;
 use garcon_link::rpc_protocol::{
     ExecutorDescription, ExecutorRpcRequest, IntegrationManifest, RpcContinuity, rpc_continuity,
 };
@@ -118,7 +120,7 @@ impl ExecutorRpcServer {
                     if let Some(server) = server.filter(|server| !server.disposed.get()) {
                         server
                             .terminals
-                            .handle("terminals.detach", &request)
+                            .handle(method::TERMINALS_DETACH, &request)
                             .await?;
                     }
                     Ok(())
@@ -210,11 +212,11 @@ impl ExecutorRpcServer {
         let method = call.method.as_str();
         let request = &call.request;
         match method {
-            "executor.describe" => describe(self.api.info(), &self.api.integrations()),
-            "controllerCli.describe" | "controllerCli.request" => {
+            method::EXECUTOR_DESCRIBE => describe(self.api.info(), &self.api.integrations()),
+            method::CONTROLLER_CLI_DESCRIBE | method::CONTROLLER_CLI_REQUEST => {
                 Err(rejected("CLI dispatch is controller-owned"))
             }
-            "apiProviders.discoverModels" => {
+            method::API_PROVIDERS_DISCOVER_MODELS => {
                 let request =
                     decode(request).map_err(|_| rejected("Invalid model discovery request"))?;
                 reply(
@@ -223,12 +225,12 @@ impl ExecutorRpcServer {
                         .await,
                 )
             }
-            "projects.inspect" => {
+            method::PROJECTS_INSPECT => {
                 let request =
                     decode(request).map_err(|_| rejected("Invalid project inspection request"))?;
                 reply(self.api.projects().inspect(request, options(signal)).await)
             }
-            "projects.ticketProjectDefault" => {
+            method::PROJECTS_TICKET_PROJECT_DEFAULT => {
                 if !call.integration_id.is_empty() {
                     return Err(rejected("Project operations are executor services"));
                 }
@@ -245,7 +247,7 @@ impl ExecutorRpcServer {
                         .await,
                 )
             }
-            "projects.resolveFileMentions" => {
+            method::PROJECTS_RESOLVE_FILE_MENTIONS => {
                 let request =
                     decode(request).map_err(|_| rejected("Invalid file mention request"))?;
                 reply(
@@ -255,20 +257,20 @@ impl ExecutorRpcServer {
                         .await,
                 )
             }
-            "terminals.list"
-            | "terminals.create"
-            | "terminals.rename"
-            | "terminals.terminate"
-            | "terminals.attach"
-            | "terminals.input"
-            | "terminals.resize"
-            | "terminals.detach" => {
+            method::TERMINALS_LIST
+            | method::TERMINALS_CREATE
+            | method::TERMINALS_RENAME
+            | method::TERMINALS_TERMINATE
+            | method::TERMINALS_ATTACH
+            | method::TERMINALS_INPUT
+            | method::TERMINALS_RESIZE
+            | method::TERMINALS_DETACH => {
                 if !call.integration_id.is_empty() {
                     return Err(rejected("Terminals are executor services"));
                 }
                 self.terminals.handle(method, request).await
             }
-            "history.open" | "history.next" | "history.close" => {
+            method::HISTORY_OPEN | method::HISTORY_NEXT | method::HISTORY_CLOSE => {
                 let integration = resolve_worker_integration(
                     self.api.as_ref(),
                     &call.integration_id,
@@ -286,16 +288,16 @@ impl ExecutorRpcServer {
                     .handle(integration.as_ref().into(), call, signal)
                     .await
             }
-            "producers.bind"
-            | "producers.close"
-            | "producers.resume"
-            | "producers.cancelLaunch"
-            | "execution.start"
-            | "execution.resume"
-            | "execution.abort"
-            | "execution.runningSessions"
-            | "compaction.compact"
-            | "permissions.respond" => self.handle_producer(call, signal, observe).await,
+            method::PRODUCERS_BIND
+            | method::PRODUCERS_CLOSE
+            | method::PRODUCERS_RESUME
+            | method::PRODUCERS_CANCEL_LAUNCH
+            | method::EXECUTION_START
+            | method::EXECUTION_RESUME
+            | method::EXECUTION_ABORT
+            | method::EXECUTION_RUNNING_SESSIONS
+            | method::COMPACTION_COMPACT
+            | method::PERMISSIONS_RESPOND => self.handle_producer(call, signal, observe).await,
             method if method.starts_with("files.") => {
                 if !call.integration_id.is_empty() {
                     return Err(shared_error(invalid_file_data()));
@@ -309,40 +311,40 @@ impl ExecutorRpcServer {
                 }
                 self.git.handle(call, signal).await
             }
-            "catalog.snapshot"
-            | "settings.migrate"
-            | "lifecycle.start"
-            | "lifecycle.stop"
-            | "lifecycle.migrateOwnedStorage"
-            | "migration.translateLegacyModel"
-            | "migration.translateLegacyNativeSession"
-            | "migration.translateLegacySettings"
-            | "auth.status"
-            | "auth.launchLogin"
-            | "auth.completeLogin"
-            | "auth.loginStatus"
-            | "readiness.status"
-            | "commands.discover"
-            | "forking.fork"
-            | "forking.discard"
-            | "steering.captureTarget"
-            | "steering.steer"
-            | "endpoints.validate"
-            | "singleQuery.run"
-            | "nativeActivity.lastActivity"
-            | "nativeSessions.resolveNativeSession"
-            | "nativeSessions.describeSource"
-            | "nativeSessions.release"
-            | "configurationValidation.validate"
-            | "sessionConfiguration.apply"
-            | "projectPathUpdates.prepare"
-            | "projectPathUpdates.commit"
-            | "projectPathUpdates.rollback"
-            | "usageHistory.read"
-            | "cliUpdates.status"
-            | "cliUpdates.startUpdate"
-            | "credentials.resolve"
-            | "calls.reconcile" => {
+            method::CATALOG_SNAPSHOT
+            | method::SETTINGS_MIGRATE
+            | method::LIFECYCLE_START
+            | method::LIFECYCLE_STOP
+            | method::LIFECYCLE_MIGRATE_OWNED_STORAGE
+            | method::MIGRATION_TRANSLATE_LEGACY_MODEL
+            | method::MIGRATION_TRANSLATE_LEGACY_NATIVE_SESSION
+            | method::MIGRATION_TRANSLATE_LEGACY_SETTINGS
+            | method::AUTH_STATUS
+            | method::AUTH_LAUNCH_LOGIN
+            | method::AUTH_COMPLETE_LOGIN
+            | method::AUTH_LOGIN_STATUS
+            | method::READINESS_STATUS
+            | method::COMMANDS_DISCOVER
+            | method::FORKING_FORK
+            | method::FORKING_DISCARD
+            | method::STEERING_CAPTURE_TARGET
+            | method::STEERING_STEER
+            | method::ENDPOINTS_VALIDATE
+            | method::SINGLE_QUERY_RUN
+            | method::NATIVE_ACTIVITY_LAST_ACTIVITY
+            | method::NATIVE_SESSIONS_RESOLVE_NATIVE_SESSION
+            | method::NATIVE_SESSIONS_DESCRIBE_SOURCE
+            | method::NATIVE_SESSIONS_RELEASE
+            | method::CONFIGURATION_VALIDATION_VALIDATE
+            | method::SESSION_CONFIGURATION_APPLY
+            | method::PROJECT_PATH_UPDATES_PREPARE
+            | method::PROJECT_PATH_UPDATES_COMMIT
+            | method::PROJECT_PATH_UPDATES_ROLLBACK
+            | method::USAGE_HISTORY_READ
+            | method::CLI_UPDATES_STATUS
+            | method::CLI_UPDATES_START_UPDATE
+            | method::CREDENTIALS_RESOLVE
+            | method::CALLS_RECONCILE => {
                 let integration = resolve_worker_integration(
                     self.api.as_ref(),
                     &call.integration_id,
@@ -365,13 +367,15 @@ impl ExecutorRpcServer {
         let options = options(signal);
         let invalid = |_| shared_error(invalid_file_data());
         match method {
-            "files.tree" => reply(files.tree(decode(request).map_err(invalid)?, options).await),
-            "files.browse" => reply(
+            method::FILES_TREE => {
+                reply(files.tree(decode(request).map_err(invalid)?, options).await)
+            }
+            method::FILES_BROWSE => reply(
                 files
                     .browse(decode(request).map_err(invalid)?, options)
                     .await,
             ),
-            "files.list" => {
+            method::FILES_LIST => {
                 #[derive(Serialize)]
                 struct Listed {
                     files: Vec<ExecutionFileEntry>,
@@ -387,17 +391,17 @@ impl ExecutorRpcServer {
                         }),
                 )
             }
-            "files.identity" => reply(
+            method::FILES_IDENTITY => reply(
                 files
                     .identity(decode(request).map_err(invalid)?, options)
                     .await,
             ),
-            "files.revision" => reply(
+            method::FILES_REVISION => reply(
                 files
                     .revision(decode(request).map_err(invalid)?, options)
                     .await,
             ),
-            "files.read" => {
+            method::FILES_READ => {
                 #[derive(Serialize)]
                 struct Read {
                     path: String,
@@ -415,7 +419,7 @@ impl ExecutorRpcServer {
                         }),
                 )
             }
-            "files.save" => {
+            method::FILES_SAVE => {
                 let target: ExecutionFileTarget = decode(request).map_err(invalid)?;
                 let content = decode_file_text(&request["data"]).map_err(shared_error)?;
                 let request = Value::Object(
@@ -435,7 +439,7 @@ impl ExecutorRpcServer {
                 );
                 reply(self.api.files.save_raw(target, request, options).await)
             }
-            "files.createDirectory" => reply(
+            method::FILES_CREATE_DIRECTORY => reply(
                 files
                     .create_directory(decode(request).map_err(invalid)?, options)
                     .await,
@@ -458,7 +462,7 @@ impl ExecutorRpcServer {
         let session = &self.producer_session;
         let invalid = |_| rejected("Invalid producer or execution request");
         match method {
-            "producers.bind" => {
+            method::PRODUCERS_BIND => {
                 let request: AgentProducerBindRequest = decode_opaque(request).map_err(invalid)?;
                 let binding = request.binding.clone();
                 integration
@@ -474,7 +478,7 @@ impl ExecutorRpcServer {
                 }
                 Ok(None)
             }
-            "producers.close" => {
+            method::PRODUCERS_CLOSE => {
                 let stale = || {
                     shared_error(AgentCallError::with_code(
                         AgentDeliveryOutcome::Rejected,
@@ -496,7 +500,7 @@ impl ExecutorRpcServer {
                 self.relay.close(&binding);
                 Ok(None)
             }
-            "producers.cancelLaunch" => {
+            method::PRODUCERS_CANCEL_LAUNCH => {
                 let (Some(binding), Some(run_id)) =
                     (request["binding"]["id"].as_str(), request["runId"].as_str())
                 else {
@@ -505,7 +509,7 @@ impl ExecutorRpcServer {
                 self.relay.cancel_launch(&owner, binding, run_id);
                 Ok(None)
             }
-            "producers.resume" => {
+            method::PRODUCERS_RESUME => {
                 #[derive(Serialize)]
                 struct Resumed {
                     resumed:
@@ -517,7 +521,7 @@ impl ExecutorRpcServer {
                         .resume(session, &owner, producer_resume_requests(request)?),
                 }))
             }
-            "execution.start" => {
+            method::EXECUTION_START => {
                 let mut request: AgentStartRequestV5 = decode_opaque(request).map_err(invalid)?;
                 request.prompt_had_unpaired_surrogate = call.prompt_had_unpaired_surrogate;
                 let producer_binding = request.context.producer_binding.clone();
@@ -538,7 +542,7 @@ impl ExecutorRpcServer {
                         .await,
                 )
             }
-            "execution.resume" | "compaction.compact" => {
+            method::EXECUTION_RESUME | method::COMPACTION_COMPACT => {
                 let mut request: AgentResumeRequestV5 = decode_opaque(request).map_err(invalid)?;
                 request.prompt_had_unpaired_surrogate = call.prompt_had_unpaired_surrogate;
                 let producer_binding = request.context.producer_binding.clone();
@@ -547,7 +551,7 @@ impl ExecutorRpcServer {
                     producer_binding: &producer_binding,
                     run_id: &run_id,
                 };
-                if method == "compaction.compact" {
+                if method == method::COMPACTION_COMPACT {
                     let compaction = integration.compaction.as_ref().ok_or_else(|| {
                         shared_error(AgentCallError::with_code(
                             AgentDeliveryOutcome::Rejected,
@@ -572,19 +576,19 @@ impl ExecutorRpcServer {
                     )
                 }
             }
-            "execution.abort" => reply(
+            method::EXECUTION_ABORT => reply(
                 integration
                     .execution
                     .abort(decode_opaque(request).map_err(invalid)?, options(signal))
                     .await,
             ),
-            "execution.runningSessions" => reply(
+            method::EXECUTION_RUNNING_SESSIONS => reply(
                 integration
                     .execution
                     .running_sessions(options(signal))
                     .await,
             ),
-            "permissions.respond" => {
+            method::PERMISSIONS_RESPOND => {
                 let request: AgentPermissionRespondRequest =
                     decode_opaque(request).map_err(invalid)?;
                 integration
@@ -643,28 +647,28 @@ async fn handle_integration(
     }
 
     match method {
-        "catalog.snapshot" => {
+        method::CATALOG_SNAPSHOT => {
             let mut request: AgentCatalogRequest = integration_request(request)?;
             request.signal = signal;
             reply(integration.catalog.snapshot(request).await)
         }
-        "settings.migrate" => reply(
+        method::SETTINGS_MIGRATE => reply(
             integration
                 .settings
                 .migrate(integration_request(request)?)
                 .await,
         ),
-        "lifecycle.start" => reply_void(integration.lifecycle.start().await),
-        "lifecycle.stop" => reply_void(integration.lifecycle.stop().await),
-        "lifecycle.migrateOwnedStorage" => {
+        method::LIFECYCLE_START => reply_void(integration.lifecycle.start().await),
+        method::LIFECYCLE_STOP => reply_void(integration.lifecycle.stop().await),
+        method::LIFECYCLE_MIGRATE_OWNED_STORAGE => {
             reply_void(integration.lifecycle.migrate_owned_storage().await)
         }
-        "migration.translateLegacyModel" => {
+        method::MIGRATION_TRANSLATE_LEGACY_MODEL => {
             let mut request: AgentTranslateLegacyModelRequest = integration_request(request)?;
             request.signal = signal;
             reply(integration.migration.translate_legacy_model(request).await)
         }
-        "migration.translateLegacyNativeSession" => {
+        method::MIGRATION_TRANSLATE_LEGACY_NATIVE_SESSION => {
             let mut request: AgentTranslateLegacyNativeSessionRequest =
                 integration_request(request)?;
             request.signal = signal;
@@ -675,7 +679,7 @@ async fn handle_integration(
                     .await,
             )
         }
-        "migration.translateLegacySettings" => {
+        method::MIGRATION_TRANSLATE_LEGACY_SETTINGS => {
             let mut request: AgentTranslateLegacySettingsRequest = integration_request(request)?;
             request.signal = signal;
             reply(
@@ -685,12 +689,12 @@ async fn handle_integration(
                     .await,
             )
         }
-        "auth.status" => reply(capability(&integration.auth)?.status(signal).await),
-        "auth.launchLogin" => {
+        method::AUTH_STATUS => reply(capability(&integration.auth)?.status(signal).await),
+        method::AUTH_LAUNCH_LOGIN => {
             let auth = capability(&integration.auth)?.login_capabilities();
             reply(capability(&auth.launch_login)?.launch_login().await)
         }
-        "auth.completeLogin" => {
+        method::AUTH_COMPLETE_LOGIN => {
             let auth = capability(&integration.auth)?.login_capabilities();
             let operation = capability(&auth.complete_login)?;
             let request: CompleteAuthLogin = integration_request(request)?;
@@ -700,7 +704,7 @@ async fn handle_integration(
                     .await,
             )
         }
-        "auth.loginStatus" => {
+        method::AUTH_LOGIN_STATUS => {
             let auth = capability(&integration.auth)?.login_capabilities();
             let operation = capability(&auth.login_status)?;
             let request: AuthLoginStatus = integration_request(request)?;
@@ -710,109 +714,110 @@ async fn handle_integration(
                     .await,
             )
         }
-        "readiness.status" => reply(capability(&integration.readiness)?.status(signal).await),
-        "commands.discover" => {
+        method::READINESS_STATUS => reply(capability(&integration.readiness)?.status(signal).await),
+        method::COMMANDS_DISCOVER => {
             let commands = capability(&integration.commands)?;
             let request: CommandDiscovery = integration_request(request)?;
             reply(commands.discover(&request.project_path, signal).await)
         }
-        "forking.fork" => {
+        method::FORKING_FORK => {
             let facet = capability(&integration.forking)?;
             let mut request: AgentNativeForkRequest = integration_request(request)?;
             request.signal = signal;
             reply(facet.fork(request, None).await)
         }
-        "forking.discard" => reply_void(
+        method::FORKING_DISCARD => reply_void(
             capability(&integration.forking)?
                 .discard(integration_request(request)?, signal, None)
                 .await,
         ),
-        "steering.captureTarget" => reply(
+        method::STEERING_CAPTURE_TARGET => reply(
             capability(&integration.steering)?
                 .capture_target(integration_request(request)?, options(signal))
                 .await,
         ),
-        "steering.steer" => reply(
+        method::STEERING_STEER => reply(
             capability(&integration.steering)?
                 .steer(integration_request(request)?, options(signal))
                 .await,
         ),
-        "endpoints.validate" => reply_void(
+        method::ENDPOINTS_VALIDATE => reply_void(
             capability(&integration.endpoints)?
                 .validate(integration_request(request)?, None)
                 .await,
         ),
-        "singleQuery.run" => {
+        method::SINGLE_QUERY_RUN => {
             let facet = capability(&integration.single_query)?;
             let mut request: AgentSingleQueryRequest = integration_request(request)?;
-            request.signal = garcon_base::abort_signal::AbortSignal::from_token(signal);
+            request.signal = AbortSignal::from_token(signal);
             reply(facet.run(request).await)
         }
-        "nativeActivity.lastActivity" => reply(
+        method::NATIVE_ACTIVITY_LAST_ACTIVITY => reply(
             capability(&integration.native_activity)?
                 .last_activity(integration_request(request)?, signal)
                 .await,
         ),
-        "nativeSessions.resolveNativeSession" | "nativeSessions.describeSource" => {
+        method::NATIVE_SESSIONS_RESOLVE_NATIVE_SESSION
+        | method::NATIVE_SESSIONS_DESCRIBE_SOURCE => {
             let facet = capability(&integration.native_sessions)?;
             let mut request: AgentHistoryImportRequest = integration_request(request)?;
             request.signal = signal;
-            if method == "nativeSessions.resolveNativeSession" {
+            if method == method::NATIVE_SESSIONS_RESOLVE_NATIVE_SESSION {
                 reply(facet.resolve_native_session(request).await)
             } else {
                 reply(facet.describe_source(request).await)
             }
         }
-        "nativeSessions.release" => {
+        method::NATIVE_SESSIONS_RELEASE => {
             let facet = capability(&integration.native_sessions)?;
             let mut request: AgentNativeSessionReleaseRequest = integration_request(request)?;
             request.request.signal = signal;
             reply_void(facet.release(request).await)
         }
-        "configurationValidation.validate" => reply_void(
+        method::CONFIGURATION_VALIDATION_VALIDATE => reply_void(
             capability(&integration.configuration_validation)?
                 .validate(integration_request(request)?, None)
                 .await,
         ),
-        "sessionConfiguration.apply" => {
+        method::SESSION_CONFIGURATION_APPLY => {
             let facet = capability(&integration.session_configuration)?;
             let SessionConfigurationArgs {
                 args: (id, configuration, previous),
             } = integration_request(request)?;
             reply_void(facet.apply(&id, configuration, previous, None).await)
         }
-        "projectPathUpdates.prepare" => reply(
+        method::PROJECT_PATH_UPDATES_PREPARE => reply(
             capability(&integration.project_path_updates)?
                 .prepare(integration_request(request)?, None)
                 .await,
         ),
-        "projectPathUpdates.commit" => reply_void(
+        method::PROJECT_PATH_UPDATES_COMMIT => reply_void(
             capability(&integration.project_path_updates)?
                 .commit(integration_request(request)?, options(signal))
                 .await,
         ),
-        "projectPathUpdates.rollback" => reply_void(
+        method::PROJECT_PATH_UPDATES_ROLLBACK => reply_void(
             capability(&integration.project_path_updates)?
                 .rollback(integration_request(request)?, options(signal))
                 .await,
         ),
-        "usageHistory.read" => {
+        method::USAGE_HISTORY_READ => {
             let facet = capability(&integration.usage_history)?;
             let mut request: AgentUsageReadRequest = integration_request(request)?;
             request.signal = Some(AbortSignal::from_token(signal));
             reply(facet.read(request).await)
         }
-        "cliUpdates.status" => {
+        method::CLI_UPDATES_STATUS => {
             let facet = capability(&integration.cli_updates)?;
             let mut request: AgentCliUpdateStatusRequest = integration_request(request)?;
             request.signal = Some(signal);
             reply(facet.status(request).await)
         }
-        "cliUpdates.startUpdate" => {
+        method::CLI_UPDATES_START_UPDATE => {
             reply(capability(&integration.cli_updates)?.start_update().await)
         }
-        "credentials.resolve" => Err(rejected("Credential resolution is controller-owned")),
-        "calls.reconcile" => Err(rejected("Call reconciliation belongs to the RPC layer")),
+        method::CREDENTIALS_RESOLVE => Err(rejected("Credential resolution is controller-owned")),
+        method::CALLS_RECONCILE => Err(rejected("Call reconciliation belongs to the RPC layer")),
         _ => Err(not_ported(method)),
     }
 }

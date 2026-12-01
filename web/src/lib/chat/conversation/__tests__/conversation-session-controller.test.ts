@@ -9,6 +9,7 @@ import {
 	deleteQueuedInput,
 	forkChat,
 	forkRunChat,
+	selfHandoffRunChat,
 	getChatExecutionControl,
 	getChatMessages,
 	getChatSnapshot,
@@ -76,6 +77,7 @@ import type { ChatSessionRecord, ChatStartupConfig } from '$lib/chat/sessions/ch
 import { ConversationUiState, type ExecutionResponseReceiver } from '../conversation-ui-state.svelte.js';
 import { ComposerState } from '$lib/chat/composer/composer.svelte.js';
 import { ChatDraftStore } from '$lib/chat/composer/chat-draft-store.svelte.js';
+import { ConversationTurnReplies } from '../conversation-turn-replies.js';
 
 vi.mock('$lib/api/chats.js', () => ({
 	createQueuedInput: vi.fn(),
@@ -108,6 +110,7 @@ vi.mock('$lib/api/chat-clear.js', () => ({ clearChat: vi.fn() }));
 
 const mockForkChat = vi.mocked(forkChat);
 const mockForkRunChat = vi.mocked(forkRunChat);
+const mockSelfHandoffRunChat = vi.mocked(selfHandoffRunChat);
 const mockGetChatExecutionControl = vi.mocked(getChatExecutionControl);
 const mockGetChatSnapshot = vi.mocked(getChatSnapshot);
 const mockInterruptAndSendChat = vi.mocked(interruptAndSendChat);
@@ -584,6 +587,9 @@ function createDeps(chat = createRunningChat()) {
 		setLoadingStatus: vi.fn(),
 		beginTurn: vi.fn(),
 	};
+	const turnReplies = new ConversationTurnReplies((chatId) => {
+		deps.lifecycleForChat(chatId).beginTurn(chatId);
+	});
 	const deps = {
 		moveChatToBoundary: vi.fn<SessionControllerDeps['moveChatToBoundary']>().mockResolvedValue({
 			success: true,
@@ -715,6 +721,7 @@ function createDeps(chat = createRunningChat()) {
 		},
 		lifecycle,
 		lifecycleForChat: vi.fn<SessionControllerDeps['lifecycleForChat']>(() => lifecycle),
+		trackTurnReply: (chatId: string) => turnReplies.track(chatId),
 		conversationUi,
 		startupCoordinator: {
 			beginLocalStartup: vi.fn(),
@@ -807,7 +814,7 @@ function createDeps(chat = createRunningChat()) {
 			waitForConnection: ReturnType<typeof vi.fn>;
 		};
 	};
-	return { deps, waitForConnection };
+	return { deps, waitForConnection, turnReplies };
 }
 
 function createClearDeps() {
@@ -819,6 +826,97 @@ function createClearDeps() {
 }
 
 describe('ConversationSessionController', () => {
+	const turnReplyActions = ['start', 'run', 'fork-run', 'self-handoff', 'plan approval'] as const;
+	it.each(turnReplyActions.flatMap((action) =>
+		(['terminal first', 'reply first'] as const).map((order) => ({ action, order })),
+	))('handles $order for $action without reviving an ended turn', async ({ action, order }) => {
+		const source = createRunningChat({
+			id: '123',
+			...(action === 'start' ? { status: 'draft' } : {}),
+		});
+		const { deps, turnReplies } = createDeps(source);
+		const state = new ConversationLifecycleState();
+		deps.lifecycle.beginTurn.mockImplementation((chatId: string) => state.beginTurn(chatId));
+		const request = deferred<string>();
+		const release = deferred<void>();
+		const settled = deferred<void>();
+		const trackTurnReply = deps.trackTurnReply;
+		deps.trackTurnReply = (chatId) => {
+			const pending = trackTurnReply(chatId);
+			return {
+				...pending,
+				dispose() {
+					pending.dispose();
+					settled.resolve();
+				},
+			};
+		};
+		const controller = new ConversationSessionController(deps);
+		const turnId = 'synthetic-turn';
+		const respond = async (chatId: string, clientRequestId: string | undefined) => {
+			request.resolve(chatId);
+			await release.promise;
+			return {
+				success: true as const,
+				commandType: action,
+				clientRequestId: clientRequestId ?? 'synthetic-request',
+				chatId,
+				turnId,
+				status: 'accepted' as const,
+				acceptedAt: '2026-05-14T00:00:00.000Z',
+				chat: createServerEntry(chatId),
+			};
+		};
+		let submission: Promise<unknown> | undefined;
+		switch (action) {
+			case 'start':
+				deps.sessions.startupByChatId = { '123': createDraftStartup() };
+				deps.composerState.inputText = 'Synthetic start';
+				mockStartChat.mockImplementationOnce(({ chatId, clientRequestId }) => respond(chatId, clientRequestId));
+				submission = controller.submitForChat(source.id);
+				break;
+			case 'run':
+				deps.composerState.inputText = 'Synthetic run';
+				mockRunChat.mockImplementationOnce(({ chatId, clientRequestId }) => respond(chatId, clientRequestId));
+				submission = controller.submitForChat(source.id);
+				break;
+			case 'fork-run':
+				deps.composerState.inputText = '/fork Synthetic prompt';
+				mockForkRunChat.mockImplementationOnce(({ chatId, clientRequestId }) => respond(chatId, clientRequestId));
+				submission = controller.submitForChat(source.id);
+				break;
+			case 'self-handoff':
+				deps.composerState.inputText = '/handoff Synthetic prompt';
+				mockSelfHandoffRunChat.mockImplementationOnce(({ chatId, clientRequestId }) => respond(chatId, clientRequestId));
+				submission = controller.submitForChat(source.id);
+				break;
+			case 'plan approval':
+				mockRunChat.mockImplementationOnce(({ chatId, clientRequestId }) => respond(chatId, clientRequestId));
+				controller.handleExitPlanModeForChat(source.id, 'permission', 'bypass', 'Synthetic plan');
+				break;
+		}
+		const chatId = await request.promise;
+		const terminal = () => {
+			turnReplies.recordTerminal(chatId, turnId);
+			state.applyProcessingPhase(chatId, null);
+		};
+		if (order === 'terminal first') terminal();
+		else turnReplies.recordTerminal(chatId, 'previous-turn');
+
+		release.resolve();
+		await settled.promise;
+		if (submission) await expect(submission).resolves.toBe('accepted');
+		if (order === 'reply first') {
+			expect(deps.lifecycle.beginTurn).toHaveBeenCalledExactlyOnceWith(chatId);
+			expect(state.turnStatus).toBe('running');
+			terminal();
+		} else {
+			expect(deps.lifecycle.beginTurn).not.toHaveBeenCalled();
+		}
+		expect(state.turnStatus).toBe('idle');
+		expect([...turnReplies.pendingChatIds()]).toEqual([]);
+	});
+
 	it.each(['submitForChat', 'submitComposerWithSteerPreference'] as const)(
 		'only confirms literal Clear through %s and never dispatches unsupported requests', async (submit) => {
 			for (const policy of ['conversation', 'literal', 'unknown']) {
@@ -1007,6 +1105,7 @@ describe('ConversationSessionController', () => {
 		localStorage.clear();
 		mockForkChat.mockReset();
 		mockForkRunChat.mockReset();
+		mockSelfHandoffRunChat.mockReset();
 		mockGetChatExecutionControl.mockReset();
 		mockGetChatSnapshot.mockReset();
 		mockGetChatSnapshot.mockResolvedValue(chatSnapshot(transientFeed([], 0)));

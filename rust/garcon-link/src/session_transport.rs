@@ -3,7 +3,7 @@
 use garcon_base::{listener_set::ListenerSet, subscription::Subscription};
 use std::cell::RefCell;
 use std::future::{Future, pending};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use futures::FutureExt;
 use futures::channel::oneshot;
@@ -14,6 +14,7 @@ use crate::message_session::{
     AvailabilityChanged, InvalidSessionLimits, MessageSession, MessageSessionAttachment,
     MessageSessionOptions, SessionError, SessionFailed, SessionSocket,
 };
+use crate::noise_ws::NoiseConnection;
 use crate::rpc_lane::RpcLane;
 use crate::session_socket::SESSION_MESSAGE_BYTES;
 
@@ -95,6 +96,7 @@ impl Default for SessionTransportOptions {
 
 pub struct SessionTransport {
     owned_subscriptions: RefCell<Vec<Subscription>>,
+    producer_turn_socket: RefCell<Weak<NoiseConnection>>,
     pub id: String,
     pub peer_runtime_id: String,
     pub executor_id: String,
@@ -146,6 +148,7 @@ impl SessionTransport {
         })?;
         Ok(Rc::new(Self {
             owned_subscriptions: RefCell::default(),
+            producer_turn_socket: RefCell::default(),
             primary_session_id: options.primary_session_id.unwrap_or_else(|| id.clone()),
             id,
             peer_runtime_id,
@@ -193,6 +196,16 @@ impl SessionTransport {
 
     pub fn send(&self, body: String) -> Result<(), SessionError> {
         self.channel.send(body)
+    }
+
+    pub(crate) fn set_producer_turn_socket(&self, socket: Weak<NoiseConnection>) {
+        self.producer_turn_socket.replace(socket);
+    }
+
+    pub(crate) fn defer_after_producer_message(&self) {
+        if let Some(socket) = self.producer_turn_socket.borrow().upgrade() {
+            socket.defer_next_message();
+        }
     }
 
     pub fn close(&self, error: Option<SessionError>) {

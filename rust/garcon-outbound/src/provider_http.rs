@@ -7,6 +7,7 @@ use std::io;
 use std::time::Duration;
 
 use garcon_base::errors::abort_error;
+use garcon_base::log::{Logger, create_logger};
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
 use garcon_interface::resources::ExecutorResult;
 use garcon_tls::verified_client_config;
@@ -41,22 +42,43 @@ pub struct ProviderHttpError {
     cause: reqwest::Error,
 }
 
+fn socket_error_kinds(error: &reqwest::Error) -> impl Iterator<Item = io::ErrorKind> + '_ {
+    std::iter::successors(error.source(), |&cause| cause.source())
+        .filter_map(|cause| cause.downcast_ref::<io::Error>().map(io::Error::kind))
+}
+
+fn closed_connection(error: reqwest::Error) -> ProviderHttpError {
+    ProviderHttpError {
+        message: "ECONNRESET: The socket connection was closed unexpectedly. For more information, pass `verbose: true` in the second argument to fetch()",
+        cause: error.without_url(),
+    }
+}
+
+/// Formats an interrupted stream, preserving unrelated body-decoding failures.
+pub fn interrupted_body_error(error: reqwest::Error) -> Box<dyn Error> {
+    if socket_error_kinds(&error).any(|kind| {
+        matches!(
+            kind,
+            io::ErrorKind::ConnectionReset | io::ErrorKind::UnexpectedEof
+        )
+    }) {
+        closed_connection(error).into()
+    } else {
+        error.into()
+    }
+}
+
 fn client_error(error: reqwest::Error) -> Box<dyn Error> {
     if let Some(blocked) = std::iter::successors(error.source(), |&cause| cause.source())
         .find_map(|cause| cause.downcast_ref::<AgentIntegrationError>())
     {
         return Box::new(blocked.clone());
     }
-    let socket_error = std::iter::successors(error.source(), |&cause| cause.source())
-        .find_map(|cause| cause.downcast_ref::<io::Error>());
-    let message = if socket_error
-        .is_some_and(|cause| cause.kind() == io::ErrorKind::ConnectionRefused)
-    {
+    let socket_error = socket_error_kinds(&error).next();
+    let message = if socket_error == Some(io::ErrorKind::ConnectionRefused) {
         "ECONNREFUSED: Unable to connect. Is the computer able to access the url?"
-    } else if error.is_body()
-        || socket_error.is_some_and(|cause| cause.kind() == io::ErrorKind::ConnectionReset)
-    {
-        "ECONNRESET: The socket connection was closed unexpectedly. For more information, pass `verbose: true` in the second argument to fetch()"
+    } else if error.is_body() || socket_error == Some(io::ErrorKind::ConnectionReset) {
+        return closed_connection(error).into();
     } else if error.is_connect() {
         "Unable to connect. Is the computer able to access the url?"
     } else if error.is_timeout() {
@@ -102,7 +124,7 @@ fn create_client(
         version: String,
     }
     let release: Release = garcon_js::json::from_str(include_str!("../../../package.json"))?;
-    let mut tls = verified_client_config()?;
+    let mut tls = verified_client_config(|message| create_logger("tls-roots").warn(message))?;
     tls.alpn_protocols = vec![b"http/1.1".to_vec()];
     let proxy = ProviderProxy::from_lookup(|key| env::var(key).ok());
     let mut headers = HeaderMap::new();

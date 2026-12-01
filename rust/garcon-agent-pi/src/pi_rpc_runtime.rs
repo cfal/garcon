@@ -1445,7 +1445,6 @@ impl PiRpcRuntime {
                 Some(observer),
             )
             .await;
-        microtask_hop().await;
         let disposition = response
             .and_then(|response| Ok(pi_input_disposition(&response, PiInputCommand::Steer)?));
         match disposition {

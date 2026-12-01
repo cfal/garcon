@@ -1,6 +1,6 @@
 {
   "Shell refuses unpaired source on start and resume without executing it (in-process)": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

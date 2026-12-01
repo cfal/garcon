@@ -23,18 +23,18 @@ use garcon_agents_common::{
         runtime_event_type,
     },
     lifecycle::process_exit_fence::{DEFAULT_TIMINGS, TerminationTimings},
+    test_support::RecordingLogger,
 };
 use garcon_base::errors::{ErrorInput, NamedError, error_metadata, has_node_error_code};
 use garcon_contract::{chat_modes::PermissionMode, chat_types::ChatMessage};
 use garcon_interface::{
     execution::AgentExecutionAdmission,
-    host::{AgentEnvironmentReader, AgentLogger},
+    host::AgentEnvironmentReader,
     producer::AgentFinalResponse,
     resources::ExecutorResult,
     services::{AgentSteerRejectionReason, AgentSteerResult},
 };
-use garcon_js::{Clock, ManualClock, json::Opaque};
-use indexmap::IndexMap;
+use garcon_js::{Clock, ManualClock};
 use serde_json::{Value, json};
 use tokio::{fs, io::AsyncWriteExt, process::Command, sync::Notify, task::LocalSet, time::timeout};
 use tokio_util::sync::CancellationToken;
@@ -634,57 +634,6 @@ async fn a_cli_that_cannot_be_started_is_reported_as_the_original_reports_it() {
         .await;
 }
 
-#[derive(Default)]
-struct RecordingLogger {
-    entries: RefCell<Vec<(String, Value)>>,
-    recorded: Notify,
-}
-
-impl RecordingLogger {
-    fn record(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
-        let fields = fields
-            .map(|fields| {
-                Value::Object(
-                    fields
-                        .iter()
-                        .map(|(key, value)| (key.clone(), value.as_value().clone()))
-                        .collect(),
-                )
-            })
-            .unwrap_or(Value::Null);
-        self.entries.borrow_mut().push((message.to_owned(), fields));
-        self.recorded.notify_one();
-    }
-
-    fn has(&self, pattern: impl Fn(&str, &Value) -> bool) -> bool {
-        self.entries
-            .borrow()
-            .iter()
-            .any(|(message, fields)| pattern(message, fields))
-    }
-
-    async fn wait_for(&self, pattern: impl Fn(&str, &Value) -> bool) {
-        while !self.has(&pattern) {
-            self.recorded.notified().await;
-        }
-    }
-}
-
-impl AgentLogger for RecordingLogger {
-    fn debug(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
-        self.record(message, fields);
-    }
-    fn info(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
-        self.record(message, fields);
-    }
-    fn warn(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
-        self.record(message, fields);
-    }
-    fn error(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
-        self.record(message, fields);
-    }
-}
-
 #[tokio::test]
 async fn keeps_malformed_output_and_stderr_content_out_of_diagnostics() {
     LocalSet::new()
@@ -722,7 +671,8 @@ async fn keeps_malformed_output_and_stderr_content_out_of_diagnostics() {
                         .await;
                 }
                 assert!(
-                    !format!("{:?}", logger.entries.borrow())
+                    !logger
+                        .diagnostics()
                         .contains("synthetic-private-transcript-content")
                 );
                 assert!(matches!(

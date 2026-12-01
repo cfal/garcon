@@ -4,6 +4,7 @@ use std::error::Error;
 
 use garcon_base::domain_error::DomainError;
 use garcon_contract::error_codes::ErrorCode;
+use garcon_contract::git::GitMethod;
 use garcon_contract::git_error::{GitServiceError, GitServiceErrorCode};
 use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome};
 use serde_json::Value;
@@ -12,6 +13,7 @@ use crate::cli_protocol::{cli_policy, parse_controller_cli_request};
 use crate::git_protocol::is_git_rpc_method;
 use crate::limits::PRIMARY_SMALL_RPC_BYTES;
 use crate::rpc_lane::RpcLane;
+use crate::rpc_protocol::{RpcLanePolicy, method, rpc_method_policy};
 
 type RoutingError = Box<dyn Error>;
 
@@ -20,99 +22,34 @@ pub fn rpc_lane(
     request: &Value,
     calling_lane: RpcLane,
 ) -> Result<RpcLane, RoutingError> {
-    use RpcLane::{Bulk, Primary};
-    if is_git_rpc_method(method) {
-        return Ok(if method == "git.getQuickSummary" {
-            Primary
-        } else {
-            Bulk
+    if let Some((_, policy)) = rpc_method_policy(method) {
+        return Ok(match policy {
+            RpcLanePolicy::Fixed(lane) => lane,
+            RpcLanePolicy::CallingLane => calling_lane,
+            RpcLanePolicy::CliOperation => {
+                parse_controller_cli_request(request)?
+                    .http
+                    .operation
+                    .policy()
+                    .lane
+            }
         });
     }
-    let lane = match method {
-        "calls.reconcile" => calling_lane,
-        "controllerCli.request" => {
-            parse_controller_cli_request(request)?
-                .http
-                .operation
-                .policy()
-                .lane
-        }
-        "executor.describe"
-        | "apiProviders.discoverModels"
-        | "projects.inspect"
-        | "projects.ticketProjectDefault"
-        | "projects.resolveFileMentions"
-        | "producers.bind"
-        | "producers.close"
-        | "producers.cancelLaunch"
-        | "producers.resume"
-        | "permissions.respond"
-        | "execution.start"
-        | "execution.resume"
-        | "execution.abort"
-        | "execution.runningSessions"
-        | "catalog.snapshot"
-        | "settings.migrate"
-        | "lifecycle.start"
-        | "lifecycle.stop"
-        | "lifecycle.migrateOwnedStorage"
-        | "migration.translateLegacyModel"
-        | "migration.translateLegacyNativeSession"
-        | "migration.translateLegacySettings"
-        | "auth.status"
-        | "readiness.status"
-        | "auth.launchLogin"
-        | "auth.completeLogin"
-        | "auth.loginStatus"
-        | "commands.discover"
-        | "compaction.compact"
-        | "forking.fork"
-        | "forking.discard"
-        | "steering.captureTarget"
-        | "steering.steer"
-        | "endpoints.validate"
-        | "singleQuery.run"
-        | "nativeActivity.lastActivity"
-        | "nativeSessions.resolveNativeSession"
-        | "nativeSessions.describeSource"
-        | "nativeSessions.release"
-        | "configurationValidation.validate"
-        | "sessionConfiguration.apply"
-        | "projectPathUpdates.prepare"
-        | "projectPathUpdates.commit"
-        | "projectPathUpdates.rollback"
-        | "cliUpdates.status"
-        | "cliUpdates.startUpdate"
-        | "credentials.resolve"
-        | "terminals.list"
-        | "terminals.create"
-        | "terminals.rename"
-        | "terminals.terminate"
-        | "terminals.attach"
-        | "terminals.input"
-        | "terminals.resize"
-        | "terminals.detach"
-        | "controllerCli.describe"
-        | "files.identity"
-        | "files.revision" => Primary,
-        "history.open"
-        | "history.next"
-        | "history.close"
-        | "usageHistory.read"
-        | "files.tree"
-        | "files.browse"
-        | "files.list"
-        | "files.read"
-        | "files.save"
-        | "files.createDirectory" => Bulk,
-        _ => {
-            return Err(Box::new(AgentCallError::new(
-                AgentDeliveryOutcome::Rejected,
-                "Unknown executor RPC method",
-            )));
-        }
-    };
-    Ok(lane)
+    if is_git_rpc_method(method) {
+        return Ok(if is_git_quick_summary(method) {
+            RpcLane::Primary
+        } else {
+            RpcLane::Bulk
+        });
+    }
+    Err(Box::new(AgentCallError::new(
+        AgentDeliveryOutcome::Rejected,
+        "Unknown executor RPC method",
+    )))
+}
+
+fn is_git_quick_summary(method: &str) -> bool {
+    method.strip_prefix("git.") == Some(GitMethod::GetQuickSummary.as_str())
 }
 
 pub fn assert_rpc_lane(method: &str, request: &Value, lane: RpcLane) -> Result<(), RoutingError> {
@@ -134,16 +71,18 @@ pub fn assert_rpc_request_size(
         return Ok(());
     }
     match method {
-        "git.getQuickSummary" => Err(Box::new(GitServiceError::new(
+        method if is_git_quick_summary(method) => Err(Box::new(GitServiceError::new(
             GitServiceErrorCode::GIT_REQUEST_TOO_LARGE,
             "Git summary request exceeds 64 KiB",
         ))),
-        "controllerCli.request" | "controllerCli.describe" => Err(Box::new(DomainError::new(
-            ErrorCode::CLI_REQUEST_TOO_LARGE,
-            "Primary CLI request exceeds 64 KiB",
-            413,
-            false,
-        ))),
+        method::CONTROLLER_CLI_REQUEST | method::CONTROLLER_CLI_DESCRIBE => {
+            Err(Box::new(DomainError::new(
+                ErrorCode::CLI_REQUEST_TOO_LARGE,
+                "Primary CLI request exceeds 64 KiB",
+                413,
+                false,
+            )))
+        }
         _ => Ok(()),
     }
 }
@@ -158,12 +97,12 @@ pub fn assert_rpc_reply_size(
         return Ok(());
     }
     match method {
-        "git.getQuickSummary" => Err(Box::new(GitServiceError::new(
+        method if is_git_quick_summary(method) => Err(Box::new(GitServiceError::new(
             GitServiceErrorCode::GIT_RESULT_TOO_LARGE,
             "Git summary result exceeds 64 KiB",
         ))),
-        "controllerCli.request" | "controllerCli.describe" => {
-            let mutating = if method == "controllerCli.request" {
+        method::CONTROLLER_CLI_REQUEST | method::CONTROLLER_CLI_DESCRIBE => {
+            let mutating = if method == method::CONTROLLER_CLI_REQUEST {
                 let http = parse_controller_cli_request(request)?.http;
                 cli_policy(http.operation, &http.body).mutation
             } else {
@@ -190,9 +129,89 @@ pub fn assert_rpc_reply_size(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
+    use garcon_contract::{gh::GH_METHODS, git::GIT_METHODS};
     use serde_json::json;
 
     use super::*;
+    use crate::rpc_protocol::{RPC_METHODS, RpcContinuity, rpc_continuity};
+
+    #[test]
+    fn declared_methods_have_unique_names_and_route_with_their_continuity_policy() {
+        let stop = json!({
+            "expectedServerInstanceId": "synthetic",
+            "http": {"operation": "POST /api/v1/chats/stop", "query": [], "body": {}}
+        });
+        let start = json!({
+            "expectedServerInstanceId": "synthetic",
+            "http": {"operation": "POST /api/v1/chats/start", "query": [],
+                     "body": {"executorId": "local"}}
+        });
+        let mut names = HashSet::new();
+        for &method in RPC_METHODS {
+            assert!(names.insert(method), "Duplicate RPC method {method}");
+            let (continuity, policy) = rpc_method_policy(method).unwrap();
+            assert_eq!(rpc_continuity(method), continuity, "{method}");
+            for calling_lane in [RpcLane::Primary, RpcLane::Bulk] {
+                let lane = match policy {
+                    RpcLanePolicy::Fixed(lane) => lane,
+                    RpcLanePolicy::CallingLane => calling_lane,
+                    RpcLanePolicy::CliOperation => RpcLane::Primary,
+                };
+                assert_eq!(
+                    rpc_lane(method, &stop, calling_lane).unwrap(),
+                    lane,
+                    "{method}"
+                );
+            }
+        }
+        assert_eq!(
+            rpc_lane(method::CONTROLLER_CLI_REQUEST, &start, RpcLane::Primary).unwrap(),
+            RpcLane::Bulk
+        );
+        assert!(
+            rpc_lane(
+                method::CONTROLLER_CLI_REQUEST,
+                &Value::Null,
+                RpcLane::Primary
+            )
+            .is_err()
+        );
+
+        let git = GIT_METHODS.iter().map(|method| {
+            let lane = if *method == GitMethod::GetQuickSummary {
+                RpcLane::Primary
+            } else {
+                RpcLane::Bulk
+            };
+            (format!("git.{}", method.as_str()), lane)
+        });
+        let gh = GH_METHODS
+            .iter()
+            .map(|method| (format!("gh.{}", method.as_str()), RpcLane::Bulk));
+        for (name, lane) in git.chain(gh) {
+            assert!(
+                !names.contains(name.as_str()),
+                "Duplicate RPC method {name}"
+            );
+            assert_eq!(rpc_continuity(&name), RpcContinuity::Journaled, "{name}");
+            assert_eq!(
+                rpc_lane(&name, &Value::Null, RpcLane::Primary).unwrap(),
+                lane,
+                "{name}"
+            );
+        }
+
+        for method in ["unknown", "files.unknown", "git.unknown", "gh.unknown"] {
+            assert!(
+                rpc_lane(method, &Value::Null, RpcLane::Primary).is_err(),
+                "{method}"
+            );
+        }
+        // Unknown file methods retain their old continuity classification but never route.
+        assert_eq!(rpc_continuity("files.unknown"), RpcContinuity::Journaled);
+    }
 
     #[test]
     fn primary_small_call_caps_preserve_git_and_cli_mutation_error_contracts() {

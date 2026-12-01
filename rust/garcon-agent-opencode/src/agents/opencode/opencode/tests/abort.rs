@@ -3,12 +3,61 @@ use std::time::Duration;
 use tokio::{task::JoinHandle, time::timeout};
 
 use super::*;
+use crate::agents::opencode::sdk_client::tests::{
+    BodyFault, CONNECTION_CLOSED, serve_held_chunked_body,
+};
 
 mod retirement;
 
 const SESSION: &str = "new-session";
 const INTERRUPTED: &str = "OpenCode interrupted the turn";
 const ABORTED: Option<(&str, &str)> = Some(("MessageAbortedError", "Aborted"));
+#[tokio::test]
+async fn publishes_the_original_failure_when_the_active_event_stream_connection_closes() {
+    for fault in [BodyFault::Reset, BodyFault::Truncated] {
+        check_stream_body_failure(fault, CONNECTION_CLOSED).await;
+    }
+}
+
+#[tokio::test]
+async fn leaves_an_unrelated_event_stream_decoder_failure_unchanged() {
+    check_stream_body_failure(BodyFault::InvalidChunk, "error decoding response body").await;
+}
+
+async fn check_stream_body_failure(fault: BodyFault, expected: &str) {
+    LocalSet::new()
+        .run_until(async {
+            let (url, release, server) = serve_held_chunked_body(
+                "200 OK",
+                "text/event-stream",
+                "data: {\"payload\":{\"type\":\"server.connected\"}}\n\n",
+                fault,
+            )
+            .await;
+            let mut instance = InstanceFixture::new(true);
+            instance
+                .client
+                .event_sdk
+                .set(Some(OpenCodeSdkClient::new(&url)));
+            let runtime = runtime(&[&instance]);
+            let published = Published::default();
+            let outcome = published.resume(&runtime, "run-a");
+            next_prompt(&mut instance).await;
+            published.assert_no_terminal();
+
+            release.send(()).unwrap();
+            server.await.unwrap();
+            let error = timeout(Duration::from_secs(2), outcome)
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap_err();
+            assert_eq!(error.to_string(), expected, "{fault:?}");
+            published.assert_terminal("run-a", Some(expected));
+            runtime.shutdown().await;
+        })
+        .await;
+}
 
 #[derive(Default)]
 pub(super) struct Published(Rc<RefCell<Vec<AgentRuntimeEvent>>>);

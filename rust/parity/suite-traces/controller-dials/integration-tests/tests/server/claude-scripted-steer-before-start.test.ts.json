@@ -1,6 +1,6 @@
 {
   "scripted Claude steering before the turn can take it > promotes a later queued message before the turn can take guidance and preserves earlier follow-up work": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -103,7 +103,7 @@
                 "entries": [
                   {
                     "attachments": [],
-                    "content": "[..base64url:76]",
+                    "content": "CLAUDE_STEER_BEFORE_START_FUTURE_PROMPT_{{token1}}",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "turn",
@@ -129,7 +129,7 @@
                 "entries": [
                   {
                     "attachments": [],
-                    "content": "[..base64url:76]",
+                    "content": "CLAUDE_STEER_BEFORE_START_FUTURE_PROMPT_{{token1}}",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "turn",
@@ -138,7 +138,7 @@
                   },
                   {
                     "attachments": [],
-                    "content": "[..base64url:76]",
+                    "content": "CLAUDE_STEER_BEFORE_START_QUEUED_PROMPT_{{token2}}",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "turn",
@@ -164,7 +164,7 @@
                 "entries": [
                   {
                     "attachments": [],
-                    "content": "[..base64url:76]",
+                    "content": "CLAUDE_STEER_BEFORE_START_QUEUED_PROMPT_{{token2}}",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "steer",
@@ -173,7 +173,7 @@
                   },
                   {
                     "attachments": [],
-                    "content": "[..base64url:76]",
+                    "content": "CLAUDE_STEER_BEFORE_START_FUTURE_PROMPT_{{token1}}",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "turn",
@@ -199,7 +199,7 @@
                 "entries": [
                   {
                     "attachments": [],
-                    "content": "[..base64url:76]",
+                    "content": "CLAUDE_STEER_BEFORE_START_QUEUED_PROMPT_{{token2}}",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "steer",
@@ -208,7 +208,7 @@
                   },
                   {
                     "attachments": [],
-                    "content": "[..base64url:76]",
+                    "content": "CLAUDE_STEER_BEFORE_START_FUTURE_PROMPT_{{token1}}",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "turn",
@@ -234,7 +234,7 @@
                 "entries": [
                   {
                     "attachments": [],
-                    "content": "[..base64url:76]",
+                    "content": "CLAUDE_STEER_BEFORE_START_FUTURE_PROMPT_{{token1}}",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "turn",
@@ -266,7 +266,7 @@
                 "entries": [
                   {
                     "attachments": [],
-                    "content": "[..base64url:76]",
+                    "content": "CLAUDE_STEER_BEFORE_START_FUTURE_PROMPT_{{token1}}",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "turn",
@@ -315,7 +315,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:75]",
+                  "content": "CLAUDE_STEER_BEFORE_START_FIRST_PROMPT_{{token3}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -345,7 +345,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:76]",
+                  "content": "CLAUDE_STEER_BEFORE_START_QUEUED_PROMPT_{{token2}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -366,7 +366,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:74]",
+                  "content": "CLAUDE_STEER_BEFORE_START_FIRST_REPLY_{{token4}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -384,7 +384,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:74]",
+                  "content": "CLAUDE_STEER_BEFORE_START_STEER_REPLY_{{token5}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -957,7 +957,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -1007,7 +1008,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -1114,10 +1116,84 @@
           }
         ]
       }
-    }
+    },
+    "tokenAnchors": [
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-execution-control-updated\"]",
+          "1",
+          0,
+          "control",
+          "queue",
+          "entries",
+          0,
+          "content"
+        ],
+        "slot": 0,
+        "kind": "uuid:36/lower"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-execution-control-updated\"]",
+          "1",
+          1,
+          "control",
+          "queue",
+          "entries",
+          1,
+          "content"
+        ],
+        "slot": 0,
+        "kind": "uuid:36/lower"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          0,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "uuid:36/lower"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          3,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "uuid:36/lower"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          4,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "uuid:36/lower"
+      }
+    ]
   },
   "scripted Claude steering before the turn can take it > queues steers the turn cannot take yet and delivers them in order once it can": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1228,7 +1304,7 @@
                 "entries": [
                   {
                     "attachments": [],
-                    "content": "[..base64url:74]",
+                    "content": "CLAUDE_STEER_BEFORE_START_FIRST_STEER_{{token1}}",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "steer",
@@ -1254,7 +1330,7 @@
                 "entries": [
                   {
                     "attachments": [],
-                    "content": "[..base64url:74]",
+                    "content": "CLAUDE_STEER_BEFORE_START_FIRST_STEER_{{token1}}",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "steer",
@@ -1263,7 +1339,7 @@
                   },
                   {
                     "attachments": [],
-                    "content": "[..base64url:75]",
+                    "content": "CLAUDE_STEER_BEFORE_START_SECOND_STEER_{{token2}}",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "steer",
@@ -1289,7 +1365,7 @@
                 "entries": [
                   {
                     "attachments": [],
-                    "content": "[..base64url:74]",
+                    "content": "CLAUDE_STEER_BEFORE_START_FIRST_STEER_{{token1}}",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "steer",
@@ -1298,7 +1374,7 @@
                   },
                   {
                     "attachments": [],
-                    "content": "[..base64url:75]",
+                    "content": "CLAUDE_STEER_BEFORE_START_SECOND_STEER_{{token2}}",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "steer",
@@ -1324,7 +1400,7 @@
                 "entries": [
                   {
                     "attachments": [],
-                    "content": "[..base64url:75]",
+                    "content": "CLAUDE_STEER_BEFORE_START_SECOND_STEER_{{token2}}",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "steer",
@@ -1356,7 +1432,7 @@
                 "entries": [
                   {
                     "attachments": [],
-                    "content": "[..base64url:75]",
+                    "content": "CLAUDE_STEER_BEFORE_START_SECOND_STEER_{{token2}}",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "steer",
@@ -1428,7 +1504,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:75]",
+                  "content": "CLAUDE_STEER_BEFORE_START_FIRST_PROMPT_{{token3}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -1458,7 +1534,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:74]",
+                  "content": "CLAUDE_STEER_BEFORE_START_FIRST_STEER_{{token1}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -1479,7 +1555,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:75]",
+                  "content": "CLAUDE_STEER_BEFORE_START_SECOND_STEER_{{token2}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -1500,7 +1576,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:74]",
+                  "content": "CLAUDE_STEER_BEFORE_START_FIRST_REPLY_{{token4}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -1518,7 +1594,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:74]",
+                  "content": "CLAUDE_STEER_BEFORE_START_STEER_REPLY_{{token5}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -2120,7 +2196,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -2170,7 +2247,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -2288,10 +2366,84 @@
           }
         ]
       }
-    }
+    },
+    "tokenAnchors": [
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-execution-control-updated\"]",
+          "1",
+          0,
+          "control",
+          "queue",
+          "entries",
+          0,
+          "content"
+        ],
+        "slot": 0,
+        "kind": "uuid:36/lower"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-execution-control-updated\"]",
+          "1",
+          1,
+          "control",
+          "queue",
+          "entries",
+          1,
+          "content"
+        ],
+        "slot": 0,
+        "kind": "uuid:36/lower"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          0,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "uuid:36/lower"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          4,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "uuid:36/lower"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          5,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "uuid:36/lower"
+      }
+    ]
   },
   "scripted Claude steering before the turn can take it > refuses the steer without recording it": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2382,7 +2534,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:75]",
+                  "content": "CLAUDE_STEER_BEFORE_START_FIRST_PROMPT_{{token1}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -2412,7 +2564,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:74]",
+                  "content": "CLAUDE_STEER_BEFORE_START_FIRST_REPLY_{{token2}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -2927,7 +3079,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -2977,7 +3130,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -3027,6 +3181,36 @@
           }
         ]
       }
-    }
+    },
+    "tokenAnchors": [
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          0,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "uuid:36/lower"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          2,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "uuid:36/lower"
+      }
+    ]
   }
 }

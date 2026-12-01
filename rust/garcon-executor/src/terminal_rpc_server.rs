@@ -22,6 +22,7 @@ use garcon_js::{
 };
 use garcon_link::message_session::SessionError;
 use garcon_link::rpc::{ExecutorRpc, RpcResult};
+use garcon_link::rpc_protocol::method;
 use garcon_link::terminal_protocol::{TerminalNotification, validate_terminal_rpc};
 use indexmap::{IndexMap, IndexSet};
 use serde_json::Value;
@@ -123,12 +124,12 @@ impl TerminalRpcServer {
             expires_at_ms: as_number(&authority["expiresAtMs"]).map(|value| value as u64),
         };
         match method {
-            "terminals.list" => reply(self.service.list(authority, None).await),
-            "terminals.create" => {
+            method::TERMINALS_LIST => reply(self.service.list(authority, None).await),
+            method::TERMINALS_CREATE => {
                 let request = parse_terminal_create_request(request).ok_or_else(invalid_request)?;
                 reply(self.service.create(authority, request, None).await)
             }
-            "terminals.rename" => {
+            method::TERMINALS_RENAME => {
                 let request = parse_terminal_rename_request(request).ok_or_else(invalid_request)?;
                 reply(
                     self.service
@@ -136,7 +137,7 @@ impl TerminalRpcServer {
                         .await,
                 )
             }
-            "terminals.terminate" => {
+            method::TERMINALS_TERMINATE => {
                 let request =
                     parse_terminal_terminate_request(request).ok_or_else(invalid_request)?;
                 reply(

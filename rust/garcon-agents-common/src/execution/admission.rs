@@ -21,7 +21,7 @@ pub async fn mark_execution_started(admission: &dyn AgentExecutionAdmission) -> 
     admission.mark_started().await
 }
 
-pub(crate) fn check_signal(signal: Option<&CancellationToken>) -> ExecutorResult<()> {
+pub fn check_signal(signal: Option<&CancellationToken>) -> ExecutorResult<()> {
     if signal.is_some_and(CancellationToken::is_cancelled) {
         return Err(abort_error());
     }

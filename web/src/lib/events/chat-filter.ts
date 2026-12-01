@@ -45,6 +45,9 @@ export function filterByChat(
 	message: ServerWsMessage,
 	ctx: ChatFilterContext,
 ): ChatFilterResult {
+	// The keyed failure notice may arrive for a newly forked chat before its reply.
+	if (key === 'agent-run-failed' && getChatId(message)) return { action: 'process' };
+
 	if (GLOBAL_MESSAGE_TYPES.has(key)) {
 		return { action: 'process' };
 	}

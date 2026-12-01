@@ -15,98 +15,8 @@ use crate::{
     control_state::{StoredChatExecutionControlState, StoredQueueEntryStatus},
     session_types::AgentSteerOptions,
     steer_input_delivery::SteerInputDelivery,
-    types::{
-        AcceptedSteerOutcome, CapturedSteerTarget, ExecutionOperationResult, LocalExecutionFuture,
-    },
+    types::{CapturedSteerTarget, ExecutionOperationResult, LocalExecutionFuture},
 };
-
-#[async_trait(?Send)]
-pub trait QueuedSteerControls {
-    async fn read(
-        &self,
-        chat_id: &str,
-    ) -> ExecutionOperationResult<StoredChatExecutionControlState>;
-    async fn reserve_pending_steer(
-        &self,
-        chat_id: &str,
-        input: &ObservedQueueEntry,
-    ) -> ExecutionOperationResult<ReservedSteer>;
-    async fn release_steer(
-        &self,
-        chat_id: &str,
-        entry_id: &str,
-    ) -> ExecutionOperationResult<StoredChatExecutionControlState>;
-    async fn consume_steer(
-        &self,
-        chat_id: &str,
-        entry_id: &str,
-    ) -> ExecutionOperationResult<StoredChatExecutionControlState>;
-}
-
-#[async_trait(?Send)]
-impl QueuedSteerControls for ChatExecutionControlOperations {
-    async fn read(
-        &self,
-        chat_id: &str,
-    ) -> ExecutionOperationResult<StoredChatExecutionControlState> {
-        ChatExecutionControlOperations::read(self, chat_id).await
-    }
-
-    async fn reserve_pending_steer(
-        &self,
-        chat_id: &str,
-        input: &ObservedQueueEntry,
-    ) -> ExecutionOperationResult<ReservedSteer> {
-        ChatExecutionControlOperations::reserve_pending_steer(self, chat_id, input).await
-    }
-
-    async fn release_steer(
-        &self,
-        chat_id: &str,
-        entry_id: &str,
-    ) -> ExecutionOperationResult<StoredChatExecutionControlState> {
-        ChatExecutionControlOperations::release_steer(self, chat_id, entry_id).await
-    }
-
-    async fn consume_steer(
-        &self,
-        chat_id: &str,
-        entry_id: &str,
-    ) -> ExecutionOperationResult<StoredChatExecutionControlState> {
-        ChatExecutionControlOperations::consume_steer(self, chat_id, entry_id).await
-    }
-}
-
-#[async_trait(?Send)]
-pub trait QueuedSteerInputPort {
-    async fn capture_target(
-        &self,
-        chat_id: &str,
-        deadline: Option<f64>,
-    ) -> ExecutionOperationResult<Option<CapturedSteerTarget>>;
-    async fn deliver(
-        &self,
-        input: AcceptedSteerDelivery<'_>,
-    ) -> ExecutionOperationResult<AcceptedSteerOutcome>;
-}
-
-#[async_trait(?Send)]
-impl QueuedSteerInputPort for SteerInputDelivery {
-    async fn capture_target(
-        &self,
-        chat_id: &str,
-        deadline: Option<f64>,
-    ) -> ExecutionOperationResult<Option<CapturedSteerTarget>> {
-        SteerInputDelivery::capture_target(self, chat_id, deadline).await
-    }
-
-    async fn deliver(
-        &self,
-        input: AcceptedSteerDelivery<'_>,
-    ) -> ExecutionOperationResult<AcceptedSteerOutcome> {
-        SteerInputDelivery::deliver(self, input).await
-    }
-}
 
 pub struct QueuedSteerContent<'a> {
     pub chat_id: &'a str,
@@ -126,8 +36,8 @@ pub trait QueuedSteerHost {
 }
 
 pub struct QueuedSteerDeliveryOptions {
-    pub controls: Rc<dyn QueuedSteerControls>,
-    pub steer_input: Rc<dyn QueuedSteerInputPort>,
+    pub controls: Rc<ChatExecutionControlOperations>,
+    pub steer_input: Rc<SteerInputDelivery>,
     pub host: Rc<dyn QueuedSteerHost>,
 }
 

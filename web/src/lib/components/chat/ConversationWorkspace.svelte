@@ -287,6 +287,7 @@
 		agentState,
 		lifecycle,
 		lifecycleForChat: (chatId) => conversationLifecycles.forChat(chatId),
+		trackTurnReply: (chatId) => conversationLifecycles.trackTurnReply(chatId),
 		conversationUi,
 		startupCoordinator,
 		get modelCatalog() {

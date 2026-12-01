@@ -4,9 +4,7 @@ use std::{
 };
 
 use garcon_base::{
-    event_loop::{microtask_hop, spawn_started},
-    listener_set::ListenerSet,
-    subscription::Subscription,
+    event_loop::spawn_started, listener_set::ListenerSet, subscription::Subscription,
 };
 use garcon_contract::chat_search::{
     TranscriptSearchChatCounts, TranscriptSearchPhase, TranscriptSearchResync,
@@ -240,6 +238,7 @@ impl TranscriptSearchService {
         if refresh {
             let service = self.clone();
             let life = self.lifecycle_token();
+            // The initial counts request precedes the controller's ChatStates request.
             spawn_started(async move {
                 service.refresh_status(&life).await;
             });
@@ -271,11 +270,8 @@ impl TranscriptSearchService {
                         if !self.closed.get() { self.note_status(); }
                         return;
                     }
-                    reply = async {
-                        let reply = self.request_indexer(IndexerRequest::StatusSnapshot).await;
-                        microtask_hop().await;
-                        reply
-                    } => reply,
+                    // Do not let the later ChatStates reply overtake this snapshot.
+                    reply = self.request_indexer(IndexerRequest::StatusSnapshot) => reply,
                 };
                 let Ok(IndexerEvent::Status { counts }) = event else {
                     self.status.borrow_mut().active = false;

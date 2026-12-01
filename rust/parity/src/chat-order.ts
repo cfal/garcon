@@ -16,7 +16,7 @@ const detachingErrors = new Set(['terminal-unavailable', 'terminal-backpressure'
 // Names the projection a strict golden was recorded with; every golden recorded before the stamp is older.
 // Bump it whenever the projection changes what such a golden holds, because the comparer refuses an older
 // stamp instead of comparing a native capture against tracks the golden never had.
-export const PROJECTION_VERSION = 4;
+export const PROJECTION_VERSION = 8;
 
 export function orderFreeFrame(type: string): boolean {
   return type.endsWith('-invalidated') || [
@@ -31,6 +31,12 @@ type Frame = { socket: string; chat: string | null; type: string; payload: Json;
 const coordinates = (rows: Json | undefined, key: string) =>
   Array.isArray(rows) ? rows.map(row => isObject(row) ? row[key] ?? null : null) : [];
 
+export function executorAvailability(executors: Json | undefined): Json {
+  return Array.isArray(executors) ? executors.map(executor => isObject(executor)
+    ? [executor.id ?? null, executor.availability ?? null, isObject(executor.bulk) ? executor.bulk.availability ?? null : null]
+    : null) : null;
+}
+
 export class ChatOrderProjection {
   readonly tracks: ChatOrder = {};
   private readonly deleted = new Set<string>();
@@ -42,7 +48,7 @@ export class ChatOrderProjection {
   private readonly terminalClosed = new Set<string>();
   private readonly terminalTakenOver = new Set<string>();
 
-  // Original guarantees and exceptions: /home/ubuntu/tmp/architecture/client-order-contract.md, Section 6.
+  // See ADR-033, "Original WebSocket order guarantees", in rust/DECISIONS.md.
   add({ socket, chat, type, payload, request }: Frame): void {
     if (!isObject(payload)) return;
     const append = (track: string, scope: string, detail?: Json) => {
@@ -72,7 +78,7 @@ export class ChatOrderProjection {
         const projector = this.noticeRows.get(scope) ?? new NoticeRows();
         this.noticeRows.set(scope, projector);
         const canonical = projector.project(payload);
-        if (canonical.notices) append('viewNotices', chat, payload.transcriptViewId ?? null);
+        if (canonical.anchors) append('viewNotices', chat, [payload.transcriptViewId ?? null, canonical.anchors]);
         if (canonical.rows) {
           const row = canonical.rows;
           const ordinals = [row.transcriptViewId ?? null, row.firstOrdinal ?? null, row.lastOrdinal ?? null,
@@ -110,7 +116,8 @@ export class ChatOrderProjection {
     }
     if (sameType.has(type)) {
       const details = type === 'chat-title-updated' ? payload.title : type === 'chat-project-path-updated' ? payload.projectPath
-        : type === 'chat-activity-updated' ? payload.activityStatus : type === 'transcript-search-status' && isObject(payload.status)
+        : type === 'chat-activity-updated' ? payload.activityStatus : type === 'executors-changed' ? executorAvailability(payload.executors)
+        : type === 'transcript-search-status' && isObject(payload.status)
           ? payload.status.phase : undefined;
       append(type, chat ?? 'global', details);
     }

@@ -22,7 +22,6 @@ pub mod server_event_wiring;
 pub mod static_assets;
 pub mod terminal_controller;
 mod ticket_http;
-pub mod unported_routes;
 mod websocket_auth;
 mod websocket_capacity;
 pub mod ws;

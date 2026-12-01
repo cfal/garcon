@@ -1,6 +1,6 @@
 {
   "Garcon ticket commands > pages comments with exact revision fences and disables commands without disabling human management": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -4541,7 +4541,7 @@
     }
   },
   "Garcon ticket commands > pages markup replies by escaped envelope size instead of HTTP JSON size": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -6125,7 +6125,7 @@
     }
   },
   "Garcon ticket commands > rejects defaults whose canonical context would be trimmed to a different path": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
@@ -6305,7 +6305,7 @@
     }
   },
   "Garcon ticket commands > retains descriptive relationship and filter notices through native reload": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -10524,7 +10524,7 @@
     }
   },
   "Garcon ticket commands > returns actionable parse feedback, accepts an explicit repair, and never replays it on reload or restart": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -11993,7 +11993,7 @@
     }
   },
   "Garcon ticket commands > shares attributed state with HTTP and preserves exact retries through native reload and restart": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -16792,7 +16792,7 @@
     }
   },
   "Garcon ticket commands > uses the captured chat project when Git metadata is broken, through commands and HTTP defaults": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

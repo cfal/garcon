@@ -14,6 +14,7 @@ use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
 use crate::git_protocol::is_git_rpc_method;
+use crate::rpc_lane::RpcLane;
 
 pub const EXECUTOR_PROTOCOL_REVISION: u32 = 73;
 
@@ -133,89 +134,127 @@ pub enum RpcContinuity {
     Journaled,
 }
 
-use RpcContinuity::{Journaled, Launch, Session};
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub(crate) enum RpcLanePolicy {
+    Fixed(RpcLane),
+    CallingLane,
+    CliOperation,
+}
 
-const CONTINUITY: &[(&str, RpcContinuity)] = &[
-    ("executor.describe", Session),
-    ("apiProviders.discoverModels", Journaled),
-    ("projects.inspect", Journaled),
-    ("projects.ticketProjectDefault", Journaled),
-    ("projects.resolveFileMentions", Journaled),
-    ("producers.bind", Session),
-    ("producers.close", Journaled),
-    ("producers.cancelLaunch", Journaled),
-    ("producers.resume", Session),
-    ("permissions.respond", Journaled),
-    ("execution.start", Launch),
-    ("execution.resume", Launch),
-    ("execution.abort", Journaled),
-    ("execution.runningSessions", Journaled),
-    ("catalog.snapshot", Journaled),
-    ("settings.migrate", Journaled),
-    ("lifecycle.start", Session),
-    ("lifecycle.stop", Session),
-    ("lifecycle.migrateOwnedStorage", Session),
-    ("migration.translateLegacyModel", Journaled),
-    ("migration.translateLegacyNativeSession", Journaled),
-    ("migration.translateLegacySettings", Journaled),
-    ("auth.status", Journaled),
-    ("readiness.status", Journaled),
-    ("auth.launchLogin", Journaled),
-    ("auth.completeLogin", Journaled),
-    ("auth.loginStatus", Journaled),
-    ("commands.discover", Journaled),
-    ("compaction.compact", Launch),
-    ("forking.fork", Session),
-    ("forking.discard", Journaled),
-    ("steering.captureTarget", Journaled),
-    ("steering.steer", Journaled),
-    ("endpoints.validate", Journaled),
-    ("singleQuery.run", Journaled),
-    ("history.open", Session),
-    ("history.next", Session),
-    ("history.close", Session),
-    ("nativeActivity.lastActivity", Journaled),
-    ("nativeSessions.resolveNativeSession", Journaled),
-    ("nativeSessions.describeSource", Journaled),
-    ("nativeSessions.release", Journaled),
-    ("configurationValidation.validate", Journaled),
-    ("sessionConfiguration.apply", Journaled),
-    ("projectPathUpdates.prepare", Session),
-    ("projectPathUpdates.commit", Journaled),
-    ("projectPathUpdates.rollback", Journaled),
-    ("usageHistory.read", Journaled),
-    ("cliUpdates.status", Journaled),
-    ("cliUpdates.startUpdate", Journaled),
-    ("credentials.resolve", Session),
-    ("calls.reconcile", Session),
-    ("terminals.list", Session),
-    ("terminals.create", Session),
-    ("terminals.rename", Session),
-    ("terminals.terminate", Session),
-    ("terminals.attach", Session),
-    ("terminals.input", Session),
-    ("terminals.resize", Session),
-    ("terminals.detach", Session),
-    ("controllerCli.describe", Session),
-    ("controllerCli.request", Session),
-];
+macro_rules! declare_rpc_methods {
+    ($($name:ident = $wire:literal, $continuity:ident, $lane:expr;)*) => {
+        pub mod method {
+            $(pub const $name: &str = $wire;)*
+        }
+
+        /// Declared wire names except the methods already listed by GitMethod and GhMethod.
+        pub const RPC_METHODS: &[&str] = &[$(method::$name),*];
+
+        pub(crate) fn rpc_method_policy(method: &str) -> Option<(RpcContinuity, RpcLanePolicy)> {
+            use RpcLane::{Bulk, Primary};
+            use RpcLanePolicy::{CallingLane, CliOperation, Fixed};
+            match method {
+                $(method::$name => Some((RpcContinuity::$continuity, $lane)),)*
+                _ => None,
+            }
+        }
+    };
+}
+
+// Git and GitHub use their existing typed method lists. Every other method
+// declares its wire name, continuity and routing policy here.
+declare_rpc_methods! {
+    EXECUTOR_DESCRIBE = "executor.describe", Session, Fixed(Primary);
+    API_PROVIDERS_DISCOVER_MODELS = "apiProviders.discoverModels", Journaled, Fixed(Primary);
+    PROJECTS_INSPECT = "projects.inspect", Journaled, Fixed(Primary);
+    PROJECTS_TICKET_PROJECT_DEFAULT = "projects.ticketProjectDefault", Journaled, Fixed(Primary);
+    PROJECTS_RESOLVE_FILE_MENTIONS = "projects.resolveFileMentions", Journaled, Fixed(Primary);
+    PRODUCERS_BIND = "producers.bind", Session, Fixed(Primary);
+    PRODUCERS_CLOSE = "producers.close", Journaled, Fixed(Primary);
+    PRODUCERS_CANCEL_LAUNCH = "producers.cancelLaunch", Journaled, Fixed(Primary);
+    PRODUCERS_RESUME = "producers.resume", Session, Fixed(Primary);
+    PERMISSIONS_RESPOND = "permissions.respond", Journaled, Fixed(Primary);
+    EXECUTION_START = "execution.start", Launch, Fixed(Primary);
+    EXECUTION_RESUME = "execution.resume", Launch, Fixed(Primary);
+    EXECUTION_ABORT = "execution.abort", Journaled, Fixed(Primary);
+    EXECUTION_RUNNING_SESSIONS = "execution.runningSessions", Journaled, Fixed(Primary);
+    CATALOG_SNAPSHOT = "catalog.snapshot", Journaled, Fixed(Primary);
+    SETTINGS_MIGRATE = "settings.migrate", Journaled, Fixed(Primary);
+    LIFECYCLE_START = "lifecycle.start", Session, Fixed(Primary);
+    LIFECYCLE_STOP = "lifecycle.stop", Session, Fixed(Primary);
+    LIFECYCLE_MIGRATE_OWNED_STORAGE = "lifecycle.migrateOwnedStorage", Session, Fixed(Primary);
+    MIGRATION_TRANSLATE_LEGACY_MODEL = "migration.translateLegacyModel", Journaled, Fixed(Primary);
+    MIGRATION_TRANSLATE_LEGACY_NATIVE_SESSION = "migration.translateLegacyNativeSession", Journaled, Fixed(Primary);
+    MIGRATION_TRANSLATE_LEGACY_SETTINGS = "migration.translateLegacySettings", Journaled, Fixed(Primary);
+    AUTH_STATUS = "auth.status", Journaled, Fixed(Primary);
+    READINESS_STATUS = "readiness.status", Journaled, Fixed(Primary);
+    AUTH_LAUNCH_LOGIN = "auth.launchLogin", Journaled, Fixed(Primary);
+    AUTH_COMPLETE_LOGIN = "auth.completeLogin", Journaled, Fixed(Primary);
+    AUTH_LOGIN_STATUS = "auth.loginStatus", Journaled, Fixed(Primary);
+    COMMANDS_DISCOVER = "commands.discover", Journaled, Fixed(Primary);
+    COMPACTION_COMPACT = "compaction.compact", Launch, Fixed(Primary);
+    FORKING_FORK = "forking.fork", Session, Fixed(Primary);
+    FORKING_DISCARD = "forking.discard", Journaled, Fixed(Primary);
+    STEERING_CAPTURE_TARGET = "steering.captureTarget", Journaled, Fixed(Primary);
+    STEERING_STEER = "steering.steer", Journaled, Fixed(Primary);
+    ENDPOINTS_VALIDATE = "endpoints.validate", Journaled, Fixed(Primary);
+    SINGLE_QUERY_RUN = "singleQuery.run", Journaled, Fixed(Primary);
+    HISTORY_OPEN = "history.open", Session, Fixed(Bulk);
+    HISTORY_NEXT = "history.next", Session, Fixed(Bulk);
+    HISTORY_CLOSE = "history.close", Session, Fixed(Bulk);
+    NATIVE_ACTIVITY_LAST_ACTIVITY = "nativeActivity.lastActivity", Journaled, Fixed(Primary);
+    NATIVE_SESSIONS_RESOLVE_NATIVE_SESSION = "nativeSessions.resolveNativeSession", Journaled, Fixed(Primary);
+    NATIVE_SESSIONS_DESCRIBE_SOURCE = "nativeSessions.describeSource", Journaled, Fixed(Primary);
+    NATIVE_SESSIONS_RELEASE = "nativeSessions.release", Journaled, Fixed(Primary);
+    CONFIGURATION_VALIDATION_VALIDATE = "configurationValidation.validate", Journaled, Fixed(Primary);
+    SESSION_CONFIGURATION_APPLY = "sessionConfiguration.apply", Journaled, Fixed(Primary);
+    PROJECT_PATH_UPDATES_PREPARE = "projectPathUpdates.prepare", Session, Fixed(Primary);
+    PROJECT_PATH_UPDATES_COMMIT = "projectPathUpdates.commit", Journaled, Fixed(Primary);
+    PROJECT_PATH_UPDATES_ROLLBACK = "projectPathUpdates.rollback", Journaled, Fixed(Primary);
+    USAGE_HISTORY_READ = "usageHistory.read", Journaled, Fixed(Bulk);
+    CLI_UPDATES_STATUS = "cliUpdates.status", Journaled, Fixed(Primary);
+    CLI_UPDATES_START_UPDATE = "cliUpdates.startUpdate", Journaled, Fixed(Primary);
+    CREDENTIALS_RESOLVE = "credentials.resolve", Session, Fixed(Primary);
+    CALLS_RECONCILE = "calls.reconcile", Session, CallingLane;
+    TERMINALS_LIST = "terminals.list", Session, Fixed(Primary);
+    TERMINALS_CREATE = "terminals.create", Session, Fixed(Primary);
+    TERMINALS_RENAME = "terminals.rename", Session, Fixed(Primary);
+    TERMINALS_TERMINATE = "terminals.terminate", Session, Fixed(Primary);
+    TERMINALS_ATTACH = "terminals.attach", Session, Fixed(Primary);
+    TERMINALS_INPUT = "terminals.input", Session, Fixed(Primary);
+    TERMINALS_RESIZE = "terminals.resize", Session, Fixed(Primary);
+    TERMINALS_DETACH = "terminals.detach", Session, Fixed(Primary);
+    CONTROLLER_CLI_DESCRIBE = "controllerCli.describe", Session, Fixed(Primary);
+    CONTROLLER_CLI_REQUEST = "controllerCli.request", Session, CliOperation;
+    FILES_IDENTITY = "files.identity", Journaled, Fixed(Primary);
+    FILES_REVISION = "files.revision", Journaled, Fixed(Primary);
+    FILES_TREE = "files.tree", Journaled, Fixed(Bulk);
+    FILES_BROWSE = "files.browse", Journaled, Fixed(Bulk);
+    FILES_LIST = "files.list", Journaled, Fixed(Bulk);
+    FILES_READ = "files.read", Journaled, Fixed(Bulk);
+    FILES_SAVE = "files.save", Journaled, Fixed(Bulk);
+    FILES_CREATE_DIRECTORY = "files.createDirectory", Journaled, Fixed(Bulk);
+}
 
 pub const SESSION_INSTALLATION_METHODS: &[&str] = &[
-    "executor.describe",
-    "lifecycle.migrateOwnedStorage",
-    "lifecycle.start",
-    "producers.resume",
-    "calls.reconcile",
+    method::EXECUTOR_DESCRIBE,
+    method::LIFECYCLE_MIGRATE_OWNED_STORAGE,
+    method::LIFECYCLE_START,
+    method::PRODUCERS_RESUME,
+    method::CALLS_RECONCILE,
 ];
 
 pub fn rpc_continuity(method: &str) -> RpcContinuity {
-    if method.starts_with("files.") || is_git_rpc_method(method) {
-        return Journaled;
-    }
-    CONTINUITY
-        .iter()
-        .find(|(name, _)| method == *name)
-        .map_or(Session, |(_, mode)| *mode)
+    rpc_method_policy(method).map_or_else(
+        || {
+            if method.starts_with("files.") || is_git_rpc_method(method) {
+                RpcContinuity::Journaled
+            } else {
+                RpcContinuity::Session
+            }
+        },
+        |(continuity, _)| continuity,
+    )
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]

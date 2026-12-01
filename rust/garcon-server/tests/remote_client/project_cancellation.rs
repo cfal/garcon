@@ -20,7 +20,7 @@ use garcon_execution::{
 use garcon_executor::{Executor, ExecutorOptions};
 use garcon_http::{
     file_response::buffered_body,
-    http_route_types::{HttpRouteContext, Route, RouteBody},
+    http_route_types::{HttpRouteContext, RouteBody},
     listener::{Listener, RequestBody},
     routes::project_resolution::create_project_resolution_routes,
 };
@@ -140,9 +140,7 @@ async fn http_cancellation(project: &str, fixture: Option<&Fixture>) {
         .await
         .unwrap();
     let routes = create_project_resolution_routes(registry, manager.clone());
-    let Route::Ported { handler, .. } = &routes["/api/v1/projects/resolve"][&Method::GET] else {
-        panic!("expected native project resolution");
-    };
+    let handler = &routes["/api/v1/projects/resolve"][&Method::GET].handler;
     let (inspection, entry, cancelled_at_worker) = hold_inspection();
     let signal = CancellationToken::new();
     let mut url = Url::parse("http://127.0.0.1/api/v1/projects/resolve").unwrap();

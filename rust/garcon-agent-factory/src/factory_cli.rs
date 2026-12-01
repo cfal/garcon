@@ -30,6 +30,7 @@ use garcon_agents_common::{
         runtime_event_type, runtime_rows,
     },
     lifecycle::{
+        cli_session_table::{remove_current, session_for_chat, take_session_sources},
         process_control::TerminationSignal,
         process_exit_fence::{
             DEFAULT_TIMINGS, ProcessExitFence, TerminatingProcess, TerminationTimings,
@@ -47,7 +48,7 @@ use garcon_agents_common::{
     },
     spawn_failure::spawn_failure,
 };
-use garcon_base::{abort_signal::AbortSignal, event_loop::spawn_started};
+use garcon_base::event_loop::spawn_started;
 use garcon_contract::{
     agent_execution::AgentAttachment,
     chat_modes::{
@@ -57,6 +58,7 @@ use garcon_contract::{
     chat_types::{ChatMessage, ThinkingMessage, ToolResultMessage},
 };
 use garcon_interface::{
+    abort_signal::AbortSignal,
     execution::AgentRunningSession,
     host::AgentLogger,
     native_message_source::NativeSourced,
@@ -1125,7 +1127,7 @@ impl FactoryCliRuntime {
         session.last_activity_at.set(self.0.clock.now_ms());
         drop(self.terminate(session, turn));
         if remove_session {
-            self.remove_session(session);
+            remove_current(&self.0.sessions, &session.id.borrow(), session);
         }
         if let Some(cleanup) = cleanup {
             remove_images(cleanup).await;
@@ -1163,25 +1165,8 @@ impl FactoryCliRuntime {
             .collect()
     }
 
-    fn remove_session(&self, session: &Session) {
-        let id = session.id.borrow();
-        let mut sessions = self.0.sessions.borrow_mut();
-        if sessions
-            .get(id.as_str())
-            .is_some_and(|other| Rc::ptr_eq(other, session))
-        {
-            sessions.shift_remove(id.as_str());
-        }
-    }
-
     fn retire_session(&self, session: &Session) {
-        let mut sources = session.sources.take();
-        if let Some(active) = &*session.active.borrow()
-            && !sources.iter().any(|turn| Rc::ptr_eq(turn, active))
-        {
-            sources.push(active.clone());
-        }
-        for turn in sources {
+        for turn in take_session_sources(&session.sources, &session.active) {
             turn.aborted.set(true);
             turn.source_retired.set(true);
             if let Some(tracker) = &turn.started {
@@ -1189,12 +1174,11 @@ impl FactoryCliRuntime {
             }
             drop(self.terminate(session, &turn));
         }
-        self.remove_session(session);
+        remove_current(&self.0.sessions, &session.id.borrow(), session);
     }
 
     pub fn release_session(&self, chat_id: &str, id: Option<&str>) {
-        let session = id.and_then(|id| self.0.sessions.borrow().get(id).cloned());
-        if let Some(session) = session.filter(|session| session.chat_id == chat_id) {
+        if let Some(session) = session_for_chat(&self.0.sessions, id, chat_id, |s| &s.chat_id) {
             self.retire_session(&session);
         }
     }

@@ -431,7 +431,7 @@ impl NativeLog {
             (self, signal, 0, None),
             |(log, signal, seq, steps)| async move {
                 let mut steps = steps.unwrap_or_else(|| EventLoopSteps::new("shell-native-import"));
-                crate::check_signal(&signal)?;
+                crate::check_signal(Some(&signal))?;
                 let batch = log.read_batch(seq)?;
                 if batch.is_empty() {
                     return Ok(None);

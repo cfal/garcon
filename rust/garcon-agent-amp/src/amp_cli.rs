@@ -17,11 +17,13 @@ use futures::{
 };
 use garcon_agents_common::{
     chats::artificial_native_path::create_artificial_native_path,
+    execution::admission::check_signal,
     execution::runtime_events::{
         AgentRuntimeEvent, AgentRuntimeOperation, ProviderRunOutcome, RuntimeSteerRequest,
         RuntimeSteerTarget, publish_contained, runtime_event_type, runtime_rows,
     },
     lifecycle::{
+        cli_session_table::{remove_current, session_for_chat, take_session_sources},
         process_control::TerminationSignal,
         process_exit_fence::{ProcessExitFence, TerminatingProcess, TerminationTimings},
         process_input_failure::{PromptInputExitFailure, exit_code_after_input_failure},
@@ -37,12 +39,12 @@ use garcon_agents_common::{
     spawn_failure::spawn_failure,
 };
 use garcon_base::{
-    abort_signal::AbortSignal,
     errors::abort_error,
     event_loop::{microtask_hop, spawn_started},
 };
 use garcon_contract::chat_types::{ChatMessage, UserMessage};
 use garcon_interface::{
+    abort_signal::AbortSignal,
     execution::AgentRunningSession,
     host::AgentLogger,
     native_message_source::NativeSourced,
@@ -119,13 +121,6 @@ pub fn parse_amp_thread_id(raw: &str) -> Option<&str> {
                 }))
             .then(|| &raw[index..index + 38])
         })
-}
-
-pub(crate) fn check_abort(signal: Option<&CancellationToken>) -> ExecutorResult<()> {
-    if signal.is_some_and(CancellationToken::is_cancelled) {
-        return Err(abort_error());
-    }
-    Ok(())
 }
 
 async fn run_amp_command(
@@ -209,7 +204,7 @@ pub async fn export_thread(
     if id.is_empty() {
         return Err("threadId is required".into());
     }
-    check_abort(signal)?;
+    check_signal(signal)?;
     let mut args = vec!["threads", "export"];
     args.extend_from_slice(AMP_DEFAULT_FLAGS);
     args.push(id);
@@ -246,7 +241,7 @@ pub async fn export_thread(
         },
         None => wait.await?,
     };
-    check_abort(signal)?;
+    check_signal(signal)?;
     let stdout = fs::read(&path).await?;
     let stdout = String::from_utf8_lossy(&stdout);
     check_exit(
@@ -531,7 +526,7 @@ impl AmpCliRuntime {
             session.last_activity_at.set(self.0.clock.now_ms());
             drop(self.terminate(session, turn));
             if new_session {
-                self.remove_session(session);
+                remove_current(&self.0.sessions, &session.id, session);
             }
             if !signal.is_some_and(CancellationToken::is_cancelled) {
                 publish_end(turn, provider_failure(format!("Amp spawn failed: {error}")));
@@ -952,7 +947,7 @@ impl AmpCliRuntime {
             .set(turn.delivery_reservations.get() + 1);
         let result = async {
             let prepared = (request.prepare_delivery)().await;
-            // The original resumes after each of these awaits in a microtask, on failure too.
+            // Preparation and writing keep the original's microtask boundary, including on failure.
             microtask_hop().await;
             prepared?;
             if let Some(result) = self.reject_steer(&request, target) {
@@ -976,9 +971,7 @@ impl AmpCliRuntime {
                 });
                 return Ok(unknown_steer(error.to_string()));
             }
-            let acknowledgement = confirmed.await;
-            microtask_hop().await;
-            Ok(acknowledgement.unwrap_or_else(|_| {
+            Ok(confirmed.await.unwrap_or_else(|_| {
                 unknown_steer("Amp process exited before acknowledging steering".to_owned())
             }))
         }
@@ -1086,24 +1079,8 @@ impl AmpCliRuntime {
         self.close_stdin(turn);
     }
 
-    fn remove_session(&self, session: &Session) {
-        let mut sessions = self.0.sessions.borrow_mut();
-        if sessions
-            .get(&session.id)
-            .is_some_and(|current| Rc::ptr_eq(current, session))
-        {
-            sessions.shift_remove(&session.id);
-        }
-    }
-
     fn retire_session(&self, session: &Session) {
-        let mut sources = session.sources.take();
-        if let Some(active) = &*session.active.borrow()
-            && !sources.iter().any(|source| Rc::ptr_eq(source, active))
-        {
-            sources.push(active.clone());
-        }
-        for turn in sources {
+        for turn in take_session_sources(&session.sources, &session.active) {
             turn.source_retired.set(true);
             turn.aborted.set(true);
             settle_echoes(
@@ -1114,7 +1091,7 @@ impl AmpCliRuntime {
             );
             drop(self.terminate(session, &turn));
         }
-        self.remove_session(session);
+        remove_current(&self.0.sessions, &session.id, session);
     }
 
     pub fn running_sessions(&self) -> Vec<AgentRunningSession> {
@@ -1133,8 +1110,7 @@ impl AmpCliRuntime {
     }
 
     pub fn release_session(&self, chat_id: &str, id: Option<&str>) {
-        let session = id.and_then(|id| self.0.sessions.borrow().get(id).cloned());
-        if let Some(session) = session.filter(|session| session.chat_id == chat_id) {
+        if let Some(session) = session_for_chat(&self.0.sessions, id, chat_id, |s| &s.chat_id) {
             self.retire_session(&session);
         }
     }
