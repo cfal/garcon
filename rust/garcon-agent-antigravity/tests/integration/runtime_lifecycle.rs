@@ -1,17 +1,10 @@
-#![cfg(unix)]
-
-#[path = "support/acp_runtime_harness.rs"]
-mod acp_runtime_harness;
-#[path = "support/fake_antigravity_agent.rs"]
-mod fake_antigravity_agent;
-#[path = "support/mod.rs"]
-#[expect(dead_code, reason = "only the scripted-peer tests write an executable")]
-mod support;
-
 use std::{cell::RefCell, rc::Rc};
 
-use acp_runtime_harness::*;
-use fake_antigravity_agent::{CancelReply, Deferred};
+use crate::{
+    acp_runtime_harness::*,
+    fake_antigravity_agent::{CancelReply, Deferred},
+    support,
+};
 use futures::future::join_all;
 use garcon_agent_antigravity::{
     antigravity_acp_event_converter::AntigravityAcpEventConverter,

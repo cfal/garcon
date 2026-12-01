@@ -1,7 +1,3 @@
-#![cfg(unix)]
-
-mod support;
-
 use std::{collections::BTreeMap, path::PathBuf, rc::Rc, time::Duration};
 
 use garcon_agent_antigravity::{
@@ -37,12 +33,13 @@ use garcon_interface::{
     transcript::{AgentChatReference, AgentNativeSessionRef, AgentTranscriptSourceLocation},
 };
 use serde_json::{Value, json};
-use support::{bounded, environment, executable};
 use tokio::{
     sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
     time::sleep,
 };
 use tokio_util::sync::CancellationToken;
+
+use crate::support::{bounded, environment, executable};
 
 struct Peer {
     config: AntigravityConfig,
@@ -54,7 +51,7 @@ impl Peer {
     fn new(key: Option<&str>) -> Self {
         let root = tempfile::tempdir().unwrap();
         let binary = root.path().join("agy.ts");
-        executable(&binary, include_str!("fixtures/agy-peer.ts"));
+        executable(&binary, include_str!("../fixtures/agy-peer.ts"));
         let config = AntigravityConfig::new(environment(&binary, None, key));
         Self {
             config,

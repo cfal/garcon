@@ -1,7 +1,3 @@
-#![cfg(unix)]
-
-mod support;
-
 use std::{path::Path, rc::Rc, time::Duration};
 
 use garcon_agent_antigravity::{
@@ -21,11 +17,12 @@ use garcon_interface::{
     services::{AgentCatalogRequest, RequireNativeDiscovery},
 };
 use serde_json::{Value, json};
-use support::{bounded, environment, executable};
 #[cfg(target_os = "linux")]
 use tokio::io::AsyncReadExt;
 use tokio::{fs, process::Command, time::sleep};
 use tokio_util::sync::CancellationToken;
+
+use crate::support::{bounded, environment, executable};
 
 fn logger(root: &Path) -> Rc<dyn AgentLogger> {
     conformance_host("antigravity", root).unwrap().logger
@@ -396,7 +393,7 @@ async fn fences_unfinished_model_and_headless_auth_probes_across_successful_logi
     bounded(async {
         let root = tempfile::tempdir().unwrap();
         let binary = root.path().join("agy");
-        executable(&binary, include_str!("fixtures/account-login.sh"));
+        executable(&binary, include_str!("../fixtures/account-login.sh"));
         let config = AntigravityConfig::new(environment(&binary, None, None));
         let account = AntigravityAccount::new(config, logger(root.path()));
         let before = tokio::task::spawn_local({
