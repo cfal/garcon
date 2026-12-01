@@ -13,19 +13,27 @@ Bun original, release Rust native, and the default front door at the same source
 
 ## A. Process
 
-| Configuration | Ready p50 / p99 (ms) | Ready/s | Ready CPU (ms) | Shutdown p50 / p99 (ms) | Shutdown/s | Shutdown CPU (ms) | Idle CPU (ms / window) | Idle RSS (MiB) | RSS after HTTP (MiB) |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Bun original | 389.2 / 423.6 | 2.6 | 780.00 | 31.4 / 37.9 | 31.9 | 39.72 | 210.00 / 60 s | 85.7 | 108.7 |
-| Rust native | 23.5 / 23.5 | 42.5 | 10.00 | 11.2 / 13.1 | 89.5 | 19.87 | 80.00 / 60 s | 43.3 | 68.8 |
-| Default front door | 403.0 / 408.4 | 2.5 | 750.00 | 29.4 / 33.7 | 34.0 | 50.56 | 200.00 / 60 s | 96.3 | 123.7 |
+| Configuration | Ready p50 / p99 (ms) | Ready/s | Ready CPU (ms) | Post-load shutdown p50 / p99 (ms) | Shutdown/s | Idle CPU (ms / window) | Idle RSS (MiB) | RSS after HTTP (MiB) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Bun original | 389.2 / 423.6 | 2.6 | 780.00 | 31.4 / 37.9 | 31.9 | 210.00 / 60 s | 85.7 | 108.7 |
+| Rust native | 23.5 / 23.5 | 42.5 | 10.00 | 11.2 / 13.1 | 89.5 | 80.00 / 60 s | 43.3 | 68.8 |
+| Default front door | 403.0 / 408.4 | 2.5 | 750.00 | 29.4 / 33.7 | 34.0 | 200.00 / 60 s | 96.3 | 123.7 |
 
-| Configuration | After turns (MiB) | Peak during turns (MiB) | After long-chat ops (MiB) | Peak during long-chat ops (MiB) |
+Shutdown-only recheck: 3 fresh authenticated processes per stack, settled for 5 s without HTTP/ping load. The post-load wall times above are unchanged. Shutdown CPU is not reported: the pre-stop tick counters and final exit accounting are not comparable.
+
+| Configuration | Shutdown-only p50 / p99 (ms) |
+| --- | ---: |
+| Bun original | 19.9 / 30.2 |
+| Rust native | 7.5 / 9.0 |
+| Default front door | 20.4 / 29.6 |
+
+| Configuration | After streaming turns (MiB) | Peak during turns (MiB) | After ledger append (MiB) | Peak during long-chat ops (MiB) |
 | --- | ---: | ---: | ---: | ---: |
 | Bun original | 217.8 | 228.3 | 214.2 | 324.8 |
 | Rust native | 85.2 | 87.0 | 118.0 | 119.2 |
 | Default front door | 222.4 | 236.3 | 190.4 | 306.3 |
 
-After-load RSS is the median at the end of the last measured operation in each phase. Peak is the maximum sampled sum across the three runs (25 ms polls plus endpoints); shorter spikes may be missed. These probes ran during the workloads for all stacks.
+After-load RSS is the median at the end of the named workload. Peak is the maximum sampled sum across the turn or long-chat phase (25 ms polls plus endpoints); shorter spikes may be missed. These probes ran during the workloads for all stacks.
 
 Startup runs start fresh processes without dropping the host page cache. Login is outside startup timing. Ready/s and shutdown/s are reciprocal latencies, not concurrent process launch rates. With three samples, process p99 is the largest observed value, not a tail estimate.
 
@@ -121,7 +129,7 @@ The measured checkout's Bun dependency install is 657.59 MiB apparent size (root
 
 - The Bun benchmark driver uses the integration-test HTTP/WebSocket client for stateful operations. It warms each workload with one concurrent round, then drives a fixed number of successful operations; JSON parsing and socket receipt are included in client latency. Wall time for throughput includes validation.
 - The long-operation fixture uses a Direct chat rebuilt from 10,000 synthetic native rows. Reload, fork and export use that source; append and fan-out then grow it. Search waits for the index and a known hit before sampling.
-- Fan-out has one writer and measures from the ledger row timestamp (millisecond resolution) to the last subscribed client observing it. Turn latency is from POST dispatch to receipt of the correlated terminal; a turn counts only if both POST and terminal succeeded.
+- Fan-out has one writer and measures from the ledger timestamp assigned before append (millisecond resolution) to the last subscribed client observing the row. It includes the append and does not start at commit. Turn latency is from POST dispatch to receipt of the correlated terminal; a turn counts only if both POST and terminal succeeded.
 - The remote controller and worker share the host and connect over loopback. CPU and resident memory include both process trees. File reads use identity encoding and wait for bulk readiness. The terminal workload issues 16 consecutive 1 MiB transfers, each gated on receipt of the complete preceding transfer. The unpaced 2 MiB pilot detached under native terminal backpressure and is not a comparable timing.
 
 ## B. Settings and Search
@@ -142,15 +150,15 @@ The measured checkout's Bun dependency install is 657.59 MiB apparent size (root
 
 | Scenario | Clients | Configuration | Ops/run | Ops/s | MB/s | p50 (ms) | p99 (ms) | CPU/op (us) | RSS (MiB) |
 | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Row accepted to last subscriber | 1 | Bun original | 256 | 233.63 | 0.00 | 3.00 | 6.00 | 4,218.75 | 201.94 |
-| Row accepted to last subscriber | 16 | Bun original | 256 | 178.19 | 0.00 | 4.00 | 8.00 | 5,546.88 | 206.98 |
-| Row accepted to last subscriber | 64 | Bun original | 256 | 126.13 | 0.00 | 6.00 | 12.00 | 7,656.25 | 198.73 |
-| Row accepted to last subscriber | 1 | Rust native | 256 | 194.83 | 0.00 | 4.00 | 8.00 | 4,921.88 | 121.87 |
-| Row accepted to last subscriber | 16 | Rust native | 256 | 137.81 | 0.00 | 6.00 | 9.00 | 7,070.31 | 121.87 |
-| Row accepted to last subscriber | 64 | Rust native | 256 | 81.10 | 0.00 | 11.00 | 18.00 | 11,953.13 | 123.32 |
-| Row accepted to last subscriber | 1 | Default front door | 256 | 215.16 | 0.00 | 3.00 | 6.00 | 4,804.69 | 191.46 |
-| Row accepted to last subscriber | 16 | Default front door | 256 | 157.35 | 0.00 | 5.00 | 9.00 | 6,953.13 | 196.49 |
-| Row accepted to last subscriber | 64 | Default front door | 256 | 115.18 | 0.00 | 7.00 | 13.00 | 10,156.25 | 198.70 |
+| Pre-append ledger timestamp to last subscriber | 1 | Bun original | 256 | 233.63 | 0.00 | 3.00 | 6.00 | 4,218.75 | 201.94 |
+| Pre-append ledger timestamp to last subscriber | 16 | Bun original | 256 | 178.19 | 0.00 | 4.00 | 8.00 | 5,546.88 | 206.98 |
+| Pre-append ledger timestamp to last subscriber | 64 | Bun original | 256 | 126.13 | 0.00 | 6.00 | 12.00 | 7,656.25 | 198.73 |
+| Pre-append ledger timestamp to last subscriber | 1 | Rust native | 256 | 194.83 | 0.00 | 4.00 | 8.00 | 4,921.88 | 121.87 |
+| Pre-append ledger timestamp to last subscriber | 16 | Rust native | 256 | 137.81 | 0.00 | 6.00 | 9.00 | 7,070.31 | 121.87 |
+| Pre-append ledger timestamp to last subscriber | 64 | Rust native | 256 | 81.10 | 0.00 | 11.00 | 18.00 | 11,953.13 | 123.32 |
+| Pre-append ledger timestamp to last subscriber | 1 | Default front door | 256 | 215.16 | 0.00 | 3.00 | 6.00 | 4,804.69 | 191.46 |
+| Pre-append ledger timestamp to last subscriber | 16 | Default front door | 256 | 157.35 | 0.00 | 5.00 | 9.00 | 6,953.13 | 196.49 |
+| Pre-append ledger timestamp to last subscriber | 64 | Default front door | 256 | 115.18 | 0.00 | 7.00 | 13.00 | 10,156.25 | 198.70 |
 
 ## D. Provider-free Turns
 
@@ -186,7 +194,7 @@ The measured checkout's Bun dependency install is 657.59 MiB apparent size (root
 | Rust native | 48,322.88 | 16.11 | 16.11 | 56,666.67 |
 | Default front door | 79,323.20 | 26.44 | 26.44 | 40,000.00 |
 
-The streaming workload sends 3,000 model text deltas per turn and checks the coalesced assistant row in the socket and ledger. The 32-chat Direct short-turn row gives RSS after turn load. A p99 over fewer than 100 operations is the sample maximum.
+The streaming workload sends 3,000 model text deltas per turn and checks the coalesced assistant row in the socket and ledger. The after-turn RSS snapshot is from the end of this streaming workload, not the 32-chat Direct short-turn workload. A p99 over fewer than 100 operations is the sample maximum.
 
 ## E. Long-chat Operations
 
@@ -228,23 +236,24 @@ One separate browser socket probes at roughly 100 Hz while each measured workloa
 
 | Scenario | Clients | Configuration | Ops/run | Ops/s | MB/s | p50 (ms) | p99 (ms) | CPU/op (us) | RSS (MiB) |
 | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| Bulk lane file read, 2 MiB | 1 | Bun original + Bun worker | 24 | 33.81 | 70.90 | 27.71 | 43.39 | 43,333.33 | 310.72 |
-| Sustained remote PTY output, 1 MiB per transfer | 1 | Bun original + Bun worker | 16 | 34.46 | 36.13 | 27.18 | 37.45 | 49,375.00 | 274.98 |
-| Bulk lane file read, 2 MiB | 1 | Bun original + Rust worker | 24 | 11.14 | 23.37 | 88.91 | 102.91 | 50,416.67 | 181.67 |
-| Bulk lane file read, 2 MiB | 1 | Rust native + Bun worker | 24 | 25.36 | 53.17 | 38.16 | 52.47 | 46,666.67 | 200.74 |
-| Sustained remote PTY output, 1 MiB per transfer | 1 | Rust native + Bun worker | 16 | 37.86 | 39.70 | 26.16 | 33.27 | 47,500.00 | 170.78 |
-| Bulk lane file read, 2 MiB | 1 | Rust native + Rust worker | 24 | 11.12 | 23.32 | 89.01 | 107.16 | 40,833.33 | 100.88 |
-| Bulk lane file read, 2 MiB | 1 | Default front door + Bun worker | 24 | 29.98 | 62.87 | 30.91 | 55.32 | 50,000.00 | 311.04 |
-| Sustained remote PTY output, 1 MiB per transfer | 1 | Default front door + Bun worker | 16 | 33.48 | 35.10 | 29.10 | 40.02 | 60,000.00 | 294.07 |
-| Bulk lane file read, 2 MiB | 1 | Default front door + Rust worker | 24 | 11.12 | 23.32 | 89.86 | 113.63 | 51,250.00 | 192.71 |
+| Bulk lane file read, 2 MiB | 1 | Bun original + Bun worker | 24 | 33.66 | 70.60 | 27.13 | 44.61 | 42,916.67 | 303.78 |
+| Sustained remote PTY output, 1 MiB per transfer | 1 | Bun original + Bun worker | 16 | 37.89 | 39.73 | 26.23 | 34.67 | 44,375.00 | 280.48 |
+| Bulk lane file read, 2 MiB | 1 | Bun original + Rust worker | 24 | 11.01 | 23.08 | 88.66 | 112.99 | 51,666.67 | 182.40 |
+| Bulk lane file read, 2 MiB | 1 | Rust native + Bun worker | 24 | 26.18 | 54.90 | 36.41 | 50.73 | 45,000.00 | 200.99 |
+| Sustained remote PTY output, 1 MiB per transfer | 1 | Rust native + Bun worker | 16 | 39.11 | 41.01 | 23.29 | 33.86 | 44,375.00 | 173.14 |
+| Bulk lane file read, 2 MiB | 1 | Rust native + Rust worker | 24 | 11.91 | 24.98 | 83.29 | 94.06 | 33,750.00 | 104.72 |
+| Bulk lane file read, 2 MiB | 1 | Default front door + Bun worker | 24 | 34.67 | 72.71 | 28.07 | 46.76 | 42,916.67 | 318.14 |
+| Sustained remote PTY output, 1 MiB per transfer | 1 | Default front door + Bun worker | 16 | 38.56 | 40.43 | 25.79 | 38.62 | 50,000.00 | 287.06 |
+| Bulk lane file read, 2 MiB | 1 | Default front door + Rust worker | 24 | 11.16 | 23.40 | 89.33 | 105.96 | 50,000.00 | 203.30 |
 - Omitted Sustained remote PTY output, 1 MiB per transfer (1 clients), Bun original + Rust worker: terminal-backpressure: Terminal output detached; reattach to resume.
 - Omitted Sustained remote PTY output, 1 MiB per transfer (1 clients), Rust native + Rust worker: terminal-backpressure: Terminal output detached; reattach to resume.
 - Omitted Sustained remote PTY output, 1 MiB per transfer (1 clients), Default front door + Rust worker: terminal-backpressure: Terminal output detached; reattach to resume.
 
 ## Scope Checks
 
-- 207 HTTP/ping samples and 181 stateful/remote samples completed. The original and native each logged zero fallbacks. The default front door logged 592,409 during the core pass, so its dynamic results are not native-controller results.
-- All three original-controller and all three native-controller PTY runs against the Rust worker detached under backpressure before the workload completed. The default front door also detached in two of three attempts. There is no three-run sustained-output timing for the Rust worker; the completed Bun-worker transfers are not estimates for it.
+- 207 HTTP/ping samples and 180 stateful/remote samples completed. The original and native each logged zero fallbacks in the core pass. The default front door logged 592,409, so its dynamic results are not native-controller results.
+- The remote recheck replaced all Section G samples: all 27 completed batches contain both the controller and worker root PIDs at both accounting endpoints, and all nine native-controller batches passed the empty fallback log check after teardown.
+- All three Rust-worker PTY attempts detached under backpressure with each controller (nine attempts total). Every failed attempt is recorded as an omission with its error. No partial PTY timings appear in any table.
 
 ## Why Static Serving Differs
 
@@ -256,7 +265,13 @@ Forwarding the two vectored-write methods and refreshing the idle deadline after
 
 ## Takeaways
 
-- Clearly faster: native reached ready 16.6x faster (23.5 vs 389.2 ms), shut down 2.8x faster, and used 49% less idle RSS. Peak sampled RSS was 62% lower during turns (87 vs 228 MiB) and 63% lower during long-chat work (119 vs 325 MiB). At 16 clients, cached large gzip served 44x as many requests, auth status 62% more, and the 1,000-chat list 34% more. The tested indexed search was 2.1x as fast, though its run rates varied.
-- Clearly slower: the 16-client large identity asset lost 50% of throughput. Settings read and write lost 58% and 51%; Direct starts lost 16% at one chat and 30% at 32. Native Reload took 382 vs 259 ms at p50; fork took 196 vs 152 ms. Fan-out to 64 subscribers fell from 126 to 81 rows/s. The Rust worker read the 2 MiB file at 23 MB/s vs 53 to 71 MB/s with the Bun worker; sustained terminal output with the Rust worker did not complete.
-- No clear responsiveness win: Reload held a ping p99 of 22.88 vs 23.78 ms and fork 15.13 vs 17.07 ms (native vs original). Export finished faster at the median but its ping p99 was worse (14.34 vs 6.43 ms); append was similar (5.10 vs 6.00 ms). No operation logged an event-loop stall; the largest observed ping was 28.95 ms native and 36.69 ms original. Single-chat Shell, 1- and 64-client ping throughput, and transcript paging throughput were near ties; native paging p99s were lower.
+- Clearly faster: native reached ready 16.6x faster (23.5 vs 389.2 ms), shut down 2.8x faster after load, and used 49% less idle RSS. Peak sampled RSS was 62% lower during turns (87 vs 228 MiB) and 63% lower during long-chat work (119 vs 325 MiB). At 16 clients, cached large gzip served 44x as many requests, auth status 62% more, and the 1,000-chat list 34% more. The tested indexed search was 2.1x as fast, though its run rates varied.
+- Clearly slower: the 16-client large identity asset lost 50% of throughput. Settings read and write lost 58% and 51%; Direct starts lost 16% at one chat and 30% at 32. Native Reload took 382 vs 259 ms at p50; fork took 196 vs 152 ms. Fan-out to 64 subscribers fell from 126 to 81 rows/s. With the original and native controllers, the Rust worker read the 2 MiB file at 23 to 25 MB/s vs 55 to 71 MB/s with the Bun worker. Sustained terminal output with the Rust worker did not complete.
+- No clear responsiveness win: Reload held a ping p99 of 22.88 vs 23.78 ms and fork 15.13 vs 17.07 ms (native vs original). Export finished faster at the median but its ping p99 was worse (14.34 vs 6.43 ms); append was similar (5.10 vs 6.00 ms). No operation logged an event-loop stall; the largest observed ping was 28.95 ms native and 36.69 ms original. Single-chat Shell, 1- and 64-client ping throughput, and transcript paging throughput were near ties; native paging p99s were lower. With the Bun worker, remote PTY throughput was also a near tie (41.0 vs 39.7 MB/s).
 - Trust the large, repeated startup and memory differences most, and the direction of the big workload differences on this machine. Treat small percent changes and tail rankings as tentative: the driver, server and any worker shared four virtual cores, there were only three runs, and process/short batch p99s are effectively sample maxima. Loopback remote results are not WAN estimates, and the fake-model turn result does not include model inference time.
+
+## Scope Checks
+
+- Bun original: 0 fallback log entries.
+- Rust native: 0 fallback log entries.
+- Default front door: 592,409 fallback log entries.

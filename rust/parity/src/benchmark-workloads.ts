@@ -51,6 +51,8 @@ interface Sample extends Key {
   broadcastRows: number;
   probeMs: number[];
   stalls: string[];
+  processProof?: { roots: number[]; start: number[]; end: number[] };
+  nativeFallbackVerified?: true;
 }
 export interface WorkloadData {
   samples: Sample[];
@@ -61,13 +63,24 @@ const longRows = 10_000;
 const streamingChunks = 3_000;
 const shell = 'shell';
 const direct = 'direct-openai-compatible';
+export const fanoutName = 'Pre-append ledger timestamp to last subscriber';
 const textBlocks = [chatCompletionsText('Synthetic short model reply.')];
 const needle = 'garconbenchneedle';
 let chatSequence = 0n;
 const chatId = () => (2000000000000000n + ++chatSequence).toString();
-const fallbackCheck = async (path: string) => {
-  if ((await Bun.file(path).text()).trim()) throw new Error('Native server used the original fallback');
-};
+class FallbackProofError extends Error {}
+
+async function verifyNoFallback(path: string): Promise<void> {
+  const log = await Bun.file(path).text().catch((cause: unknown) => {
+    throw new FallbackProofError('Could not verify the native fallback log', { cause });
+  });
+  if (log.trim()) throw new FallbackProofError('Native server used the original fallback');
+}
+
+function requireProcessRoots(roots: number[], snapshot: Stats, boundary: 'start' | 'end'): void {
+  const missing = roots.filter((pid) => !snapshot.pids.includes(pid));
+  if (missing.length) throw new Error(`Missing benchmark process roots at ${boundary}: ${missing.join(', ')}`);
+}
 
 async function sample(context: Context, key: Key, roots: number[], logs: () => string,
   repetitions: number, operation: (index: number) => Promise<Operation | void>,
@@ -89,6 +102,7 @@ async function sample(context: Context, key: Key, roots: number[], logs: () => s
     let probing = true;
     let firstError: { error: unknown } | undefined;
     const before = context.processTree(...roots);
+    requireProcessRoots(roots, before, 'start');
     let peakRssMiB = before.rssMiB;
     let rssProbeCount = 1;
     const monitorMemory = key.section === 'D' || key.section === 'E';
@@ -127,18 +141,18 @@ async function sample(context: Context, key: Key, roots: number[], logs: () => s
     probing = false;
     await pings;
     if (firstError) throw firstError.error;
-    if (operationMs.length !== repetitions || before.pids.length < roots.length || after.pids.length < roots.length
-      || after.cpuMicros < before.cpuMicros) throw new Error('Incomplete operation or CPU sample');
+    requireProcessRoots(roots, after, 'end');
+    if (operationMs.length !== repetitions || after.cpuMicros < before.cpuMicros) throw new Error('Incomplete operation or CPU sample');
     await options.verify?.();
     const stalls = logs().slice(logsAt).split('\n').filter((line) => /event[ -]loop.*stall|stall.*event[ -]loop/i.test(line));
     context.data.samples.push({ ...key, operationMs, elapsedMs, cpuMicros: after.cpuMicros - before.cpuMicros,
       rssMiB: after.rssMiB, peakRssMiB: monitorMemory ? Math.max(peakRssMiB, after.rssMiB) : null,
-      rssProbeCount: monitorMemory ? rssProbeCount + 1 : 0, bytes, providerChunks, providerRows, broadcastRows, probeMs, stalls });
+      rssProbeCount: monitorMemory ? rssProbeCount + 1 : 0, bytes, providerChunks, providerRows, broadcastRows, probeMs, stalls,
+      ...(key.section === 'G' ? { processProof: { roots, start: before.pids, end: after.pids } } : {}) });
     console.log(`${key.round} ${key.configuration} / ${key.name} (${key.clients}): ${Math.round(repetitions * 1000 / elapsedMs)} ops/s`);
   } catch (error) {
     omit(context, key, error);
   } finally { clearInterval(memoryTimer); }
-  await context.record();
 }
 
 function detail(error: unknown): string { return error instanceof Error ? error.message : String(error); }
@@ -172,8 +186,11 @@ async function withLocal(context: Context, build: Build,
     } finally { await client.close(); }
   } finally {
     try {
-      if (!await server.shutdown()) throw new Error('Workload server required forced shutdown');
-      if (build.mode === 'native') await fallbackCheck(server.fallbackLogPath);
+      try {
+        if (!await server.shutdown()) throw new Error('Workload server required forced shutdown');
+      } finally {
+        if (build.mode === 'native') await verifyNoFallback(server.fallbackLogPath);
+      }
     } finally { await server.dispose(); }
   }
 }
@@ -284,7 +301,7 @@ async function appendRow(client: GarconTestClient, id: string, view: string): Pr
 
 async function fanout(context: Context, build: Build, server: StartedServer, client: GarconTestClient,
   id: string, clients: number, round: number): Promise<void> {
-  const key: Key = { section: 'C', name: 'Row accepted to last subscriber', configuration: build.name, clients, round };
+  const key: Key = { section: 'C', name: fanoutName, configuration: build.name, clients, round };
   const sockets: GarconTestClient[] = [];
   try {
     const page = await client.getMessages(id, { limit: 1 });
@@ -307,7 +324,6 @@ async function fanout(context: Context, build: Build, server: StartedServer, cli
     }, { writers: 1 });
   } catch (error) { omit(context, key, error); }
   finally { await Promise.all(sockets.map((socket) => socket.close())); }
-  await context.record();
 }
 
 async function longWorkloads(context: Context, build: Build, round: number): Promise<void> {
@@ -378,18 +394,23 @@ async function longWorkloads(context: Context, build: Build, round: number): Pro
 
 const remoteBytes = 2 * 1024 * 1024;
 const terminalBytes = 1 * 1024 * 1024;
+type Worker = 'original' | 'rust';
+
+function remoteConfiguration(build: Build, worker: Worker): string {
+  return `${build.name} + ${worker === 'rust' ? 'Rust' : 'Bun'} worker`;
+}
+
 function terminalEvent<K extends TerminalStreamServerMessage['type']>(type: K, attachmentId: string) {
   return (message: PrimaryWsServerMessage): message is Extract<TerminalStreamServerMessage, { type: K }> =>
     message.type === type && 'attachmentId' in message && message.attachmentId === attachmentId;
 }
 
-async function remoteWorkloads(context: Context, build: Build, worker: 'original' | 'rust', round: number): Promise<void> {
+async function remoteWorkloads(context: Context, build: Build, worker: Worker, round: number): Promise<void> {
   const env = { GARCON_TEST_CONTROLLER: build.mode === 'native' ? 'rust' : build.build.label === 'original' ? 'original' : 'front-door',
     GARCON_TEST_WORKER: worker, GARCON_TEST_RUST_CONTROLLER_BINARY: join(context.releaseDir, 'garcon-server'),
     GARCON_TEST_FRONT_DOOR_BINARY: join(context.releaseDir, 'garcon-server'),
     GARCON_TEST_RUST_EXECUTOR_BINARY: join(context.releaseDir, 'garcon-executor'), GARCON_TEST_RUST_COMBINED_BINARY: '' };
   const previous = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
-  Object.assign(process.env, env);
   const root = await mkdtemp(join(tmpdir(), 'garcon-bench-remote-'));
   const dirs = { root, project: join(root, 'project'), config: join(root, 'config'), workspace: join(root, 'workspace'), home: join(root, 'home') };
   const controllerDirs = { configDir: join(root, 'controller-config'), workspaceDir: join(root, 'controller-workspace'),
@@ -398,23 +419,30 @@ async function remoteWorkloads(context: Context, build: Build, worker: 'original
   const environment = { GARCON_RS_FALLBACK_LOG: logPath, GARCON_RS_CONTROLLER: build.mode, GARCON_TERMINAL_SHELL: '/bin/sh',
     GARCON_WEB_BUILD_DIR: context.webBuildDir };
   const backend = new ExecutionBackendFixture('remote-controller-dials', dirs, environment);
-  const configuration = `${build.name} + ${worker === 'rust' ? 'Rust' : 'Bun'} worker`;
+  const configuration = remoteConfiguration(build, worker);
   const key = (name: string): Key => ({ section: 'G', name, configuration, clients: 1, round });
   const file = 'benchmark.txt';
   const terminalFile = 'terminal-benchmark.txt';
+  let fallbackLogReady = false;
+  Object.assign(process.env, env);
   try {
     await Promise.all([...Object.values(dirs), ...Object.values(controllerDirs)].map((path) => mkdir(path, { recursive: true })));
     await Bun.write(logPath, '');
+    fallbackLogReady = true;
     await Bun.write(join(dirs.project, file), 'x'.repeat(remoteBytes));
     await Bun.write(join(dirs.project, terminalFile), 'x'.repeat(terminalBytes));
     const controller = await backend.start({ repoRoot: context.repoRoot, ...controllerDirs, environment }, 'primary-and-bulk');
     try {
       if (controller.pid === null || backend.executorId === 'local') throw new Error('Remote controller or worker not launched');
-      const roots = [controller.pid, ...backend.executionProcessIds];
+      const [workerPid, ...otherWorkers] = backend.executionProcessIds;
+      let controllerRoot = controller.pid;
       if (build.build.label === 'front door') {
-        const stat = await Bun.file(`/proc/${controller.pid}/stat`).text();
-        roots[0] = Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[1]);
+        const stat = await Bun.file(`/proc/${controllerRoot}/stat`).text();
+        controllerRoot = Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[1]);
       }
+      if (workerPid === undefined || otherWorkers.length || !Number.isSafeInteger(controllerRoot)
+        || controllerRoot <= 1 || controllerRoot === workerPid) throw new Error('Expected distinct controller and worker process roots');
+      const roots = [controllerRoot, workerPid];
       const client = await GarconTestClient.connect(controller.baseUrl, { authToken: controller.authToken, executorId: backend.executorId });
       const logs = () => [...controller.logs, ...backend.logs].join('\n');
       try {
@@ -473,37 +501,56 @@ async function remoteWorkloads(context: Context, build: Build, worker: 'original
         } catch (error) { omit(context, terminalKey, error); }
       } finally { await client.close(); }
     } finally { await controller.stop(); }
-    if (build.mode === 'native') await fallbackCheck(logPath);
-  } catch (error) {
-    if (detail(error).includes('used the original fallback')) throw error;
-    omit(context, key('Remote fixture'), error);
   } finally {
     try { await backend.stop(); }
     finally {
-      await rm(root, { recursive: true, force: true });
-      for (const [key, value] of Object.entries(previous)) {
-        if (value === undefined) delete process.env[key];
-        else process.env[key] = value;
+      try {
+        if (build.mode === 'native' && fallbackLogReady) await verifyNoFallback(logPath);
+      } finally {
+        try { await rm(root, { recursive: true, force: true }); }
+        finally {
+          for (const [key, value] of Object.entries(previous)) {
+            if (value === undefined) delete process.env[key];
+            else process.env[key] = value;
+          }
+        }
       }
     }
+  }
+}
+
+async function measureFixture(context: Context, build: Build, key: Key, run: (pending: Context) => Promise<void>): Promise<void> {
+  // The fixture owns its samples until teardown has verified its fallback log.
+  const pending: WorkloadData = { samples: [], omissions: [] };
+  try {
+    await run({ ...context, data: pending });
+    if (build.mode === 'native') {
+      for (const sample of pending.samples) sample.nativeFallbackVerified = true;
+    }
+    context.data.samples.push(...pending.samples);
+    context.data.omissions.push(...pending.omissions);
+  } catch (error) {
+    if (error instanceof FallbackProofError) throw error;
+    omit(context, key, error);
   }
   await context.record();
 }
 
-export async function measureWorkloads(context: Context): Promise<void> {
+export async function measureWorkloads(context: Context, scope: 'all' | 'remote' = 'all'): Promise<void> {
   for (let round = 1; round <= context.repetitions; round++) {
     for (let offset = 0; offset < context.builds.length; offset++) {
       const build = context.builds[(round - 1 + offset) % context.builds.length]!;
-      for (const [name, run] of [['Turns', turnWorkloads], ['Long chat and fan-out', longWorkloads]] as const) {
-        try { await run(context, build, round); }
-        catch (error) {
-          if (detail(error).includes('used the original fallback')) throw error;
-          omit(context, { section: name === 'Turns' ? 'D' : 'E', name, configuration: build.name, clients: 1, round }, error);
-          await context.record();
+      if (scope === 'all') {
+        for (const [section, name, run] of [['D', 'Turns', turnWorkloads], ['E', 'Long chat and fan-out', longWorkloads]] as const) {
+          await measureFixture(context, build, { section, name, configuration: build.name, clients: 1, round },
+            (pending) => run(pending, build, round));
         }
       }
       const workers = round % 2 ? ['original', 'rust'] as const : ['rust', 'original'] as const;
-      for (const worker of workers) await remoteWorkloads(context, build, worker, round);
+      for (const worker of workers) {
+        await measureFixture(context, build, { section: 'G', name: 'Remote fixture', configuration: remoteConfiguration(build, worker), clients: 1, round },
+          (pending) => remoteWorkloads(pending, build, worker, round));
+      }
     }
   }
 }
@@ -531,7 +578,7 @@ export function renderWorkloads(data: WorkloadData, repetitions: number): string
   const lines = ['', '## Stateful Workloads', '',
     '- The Bun benchmark driver uses the integration-test HTTP/WebSocket client for stateful operations. It warms each workload with one concurrent round, then drives a fixed number of successful operations; JSON parsing and socket receipt are included in client latency. Wall time for throughput includes validation.',
     '- The long-operation fixture uses a Direct chat rebuilt from 10,000 synthetic native rows. Reload, fork and export use that source; append and fan-out then grow it. Search waits for the index and a known hit before sampling.',
-    '- Fan-out has one writer and measures from the ledger row timestamp (millisecond resolution) to the last subscribed client observing it. Turn latency is from POST dispatch to receipt of the correlated terminal; a turn counts only if both POST and terminal succeeded.',
+    '- Fan-out has one writer and measures from the ledger timestamp assigned before append (millisecond resolution) to the last subscribed client observing the row. It includes the append and does not start at commit. Turn latency is from POST dispatch to receipt of the correlated terminal; a turn counts only if both POST and terminal succeeded.',
     '- The remote controller and worker share the host and connect over loopback. CPU and resident memory include both process trees. File reads use identity encoding and wait for bulk readiness. The terminal workload issues 16 consecutive 1 MiB transfers, each gated on receipt of the complete preceding transfer. The unpaced 2 MiB pilot detached under native terminal backpressure and is not a comparable timing.',
   ];
   const complete = groups(data.samples).filter((runs) => runs.length === repetitions);
@@ -557,7 +604,7 @@ export function renderWorkloads(data: WorkloadData, repetitions: number): string
     const stat = (compute: (sample: Sample) => number) => format(median(runs.map(compute)));
     lines.push(`| ${runs[0]!.configuration} | ${stat((r) => r.providerChunks * 1000 / r.elapsedMs)} | ${stat((r) => r.providerRows * 1000 / r.elapsedMs)} | ${stat((r) => r.broadcastRows * 1000 / r.elapsedMs)} | ${stat((r) => r.cpuMicros / r.providerRows)} |`);
   }
-  lines.push('', 'The streaming workload sends 3,000 model text deltas per turn and checks the coalesced assistant row in the socket and ledger. The 32-chat Direct short-turn row gives RSS after turn load. A p99 over fewer than 100 operations is the sample maximum.');
+  lines.push('', 'The streaming workload sends 3,000 model text deltas per turn and checks the coalesced assistant row in the socket and ledger. The after-turn RSS snapshot is from the end of this streaming workload, not the 32-chat Direct short-turn workload. A p99 over fewer than 100 operations is the sample maximum.');
   table('E');
   lines.push('', '## F. Long-chat Responsiveness', '',
     'One separate browser socket probes at roughly 100 Hz while each measured workload runs; the CPU samples include this traffic. The table uses the median of run p99s and the largest observed round trip, not a pooled percentile.', '',

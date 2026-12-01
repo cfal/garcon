@@ -994,6 +994,8 @@ builds the `garcon-bench` load generator. Run it on an otherwise idle Linux
 machine; the driver and servers share its CPU. `--phase core` measures
 process, HTTP, and WebSocket ping first. `--phase workloads --previous <raw>`
 adds the stateful and remote workloads to those results on the same build.
+`--phase recheck --previous <full-raw>` reruns only settled shutdown and the
+remote executor workloads, retaining the other measurements.
 
 ## Porting a unit
 

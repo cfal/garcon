@@ -13,7 +13,7 @@ import { pumpLines } from '../../integration-tests/support/garcon-process.js';
 import { transcriptViewId } from '../../server/controller/ledger/contracts.js';
 import { TranscriptLedgerStore } from '../../server/controller/ledger/store.js';
 import { CURRENT_WORKSPACE_VERSION } from '../../server/controller/migrations/index.js';
-import { measureWorkloads, renderWorkloads, type WorkloadData } from './src/benchmark-workloads.js';
+import { fanoutName, measureWorkloads, renderWorkloads, type WorkloadData } from './src/benchmark-workloads.js';
 import { originalBuild, startServer, type ParityDirectories, type ServerBuild, type StartedServer } from './src/environment.js';
 
 const repoRoot = resolve(import.meta.dir, '../..');
@@ -75,12 +75,12 @@ interface ProcessSample {
   startupMs: number;
   startupCpuMicros: number;
   shutdownMs: number;
-  shutdownCpuMicros: number | null;
   idleCpuMicros: number;
   idleWindowMs: number;
   idleRssMiB: number;
   afterHttpRssMiB: number;
 }
+type ShutdownSample = Pick<ProcessSample, 'configuration' | 'round' | 'shutdownMs'>;
 
 function commandOutput(command: string[], cwd = repoRoot): string {
   const result = Bun.spawnSync(command, { cwd });
@@ -281,7 +281,10 @@ const seconds = Number(values.seconds);
 const warmup = Number(values.warmup);
 const idleSeconds = Number(values['idle-seconds']);
 const phase = values.phase;
-if (phase !== 'core' && phase !== 'workloads' && phase !== 'all') throw new Error('Expected --phase core, workloads or all');
+if (phase !== 'core' && phase !== 'workloads' && phase !== 'all' && phase !== 'recheck') {
+  throw new Error('Expected --phase core, workloads, all or recheck');
+}
+if (phase === 'recheck' && !values.previous) throw new Error('--phase recheck requires the prior full run via --previous');
 if (!Number.isSafeInteger(repetitions) || repetitions < 1 || !Number.isFinite(seconds) || seconds <= 0
   || !Number.isFinite(warmup) || warmup < 0 || !Number.isFinite(idleSeconds) || idleSeconds <= 0) throw new Error('Invalid sample duration or count');
 for (const required of [benchBinary, serverBinary, join(webBuildDir, 'index.html')]) {
@@ -295,6 +298,7 @@ const asset = assets();
 const plan = scenarios(asset);
 const load: Sample[] = [];
 const processes: ProcessSample[] = [];
+const shutdownRechecks: ShutdownSample[] = [];
 const omissions: { name: string; configuration: string; clients: number; round: number; error: string }[] = [];
 const fallback: { configuration: string; round: number; profile: Profile; requests: number }[] = [];
 const sizes = Object.fromEntries([process.execPath, serverBinary, join(releaseDir, 'garcon-executor'), join(releaseDir, 'garcon-cli')]
@@ -302,22 +306,30 @@ const sizes = Object.fromEntries([process.execPath, serverBinary, join(releaseDi
 const bunDependencies = Number(commandOutput(['du', '--apparent-size', '--block-size=1', '--summarize', 'node_modules']).split(/\s+/)[0]);
 const webBytes = Number(commandOutput(['du', '--apparent-size', '--block-size=1', '--summarize', webBuildDir]).split(/\s+/)[0]);
 const workloads: WorkloadData = { samples: [], omissions: [] };
-const data = { metadata, asset, sizes, bunDependencies, webBytes, processes, load, omissions, fallback, workloads };
+const data = { metadata, asset, sizes, bunDependencies, webBytes, processes, shutdownRechecks, load, omissions, fallback, workloads };
 if (values.previous) {
-  if (phase !== 'workloads') throw new Error('--previous requires --phase workloads');
-  const previous = await Bun.file(resolve(repoRoot, values.previous)).json() as typeof data;
+  if (phase !== 'workloads' && phase !== 'recheck') throw new Error('--previous requires --phase workloads or recheck');
+  const previous = await Bun.file(resolve(repoRoot, values.previous)).json() as Omit<typeof data, 'processes'> & {
+    processes: (ProcessSample & { shutdownCpuMicros?: number | null })[];
+  };
   if (JSON.stringify(previous.metadata) !== JSON.stringify(metadata)) throw new Error('Previous samples use a different method or build');
-  processes.push(...previous.processes);
+  processes.push(...previous.processes.map(({ shutdownCpuMicros: _, ...sample }) => sample));
   load.push(...previous.load);
   omissions.push(...previous.omissions);
   fallback.push(...previous.fallback);
+  if (phase === 'recheck') {
+    const retained = <T extends { section: string; name: string }>(rows: T[]) => rows.filter(({ section }) => section !== 'G')
+      .map((row) => ({ ...row, name: row.name === 'Row accepted to last subscriber' ? fanoutName : row.name }));
+    workloads.samples.push(...retained(previous.workloads.samples));
+    workloads.omissions.push(...retained(previous.workloads.omissions));
+  }
 }
 const rawPath = resolve(repoRoot, values.raw!);
 await mkdir(dirname(rawPath), { recursive: true });
 const save = () => Bun.write(rawPath, `${JSON.stringify(data, null, 2)}\n`);
 await save();
 
-for (let round = 0; phase !== 'workloads' && round < repetitions; round++) {
+for (let round = 0; (phase === 'all' || phase === 'core') && round < repetitions; round++) {
   for (let offset = 0; offset < builds.length; offset++) {
     const configuration = builds[(round + offset) % builds.length]!;
     for (const profile of ['empty', 'small', 'large'] as const) {
@@ -349,17 +361,14 @@ for (let round = 0; phase !== 'workloads' && round < repetitions; round++) {
           }
           await save();
         }
-        const priorToStop = processTree(server.pid);
         const stoppedAt = performance.now();
         if (!await server.shutdown()) throw new Error(`${configuration.name} did not shut down gracefully`);
         const shutdownMs = performance.now() - stoppedAt;
-        const usage = server.resourceUsage?.()?.cpuTime;
-        const shutdownCpuMicros = usage ? Number(usage.user + usage.system) - priorToStop.cpuMicros : null;
         const entries = (await Bun.file(server.fallbackLogPath).text()).split('\n').filter(Boolean).length;
         fallback.push({ configuration: configuration.name, round: round + 1, profile, requests: entries });
         if (configuration.mode === 'native' && entries) throw new Error('Native server used the original fallback');
         if (profile === 'empty') processes.push({ configuration: configuration.name, round: round + 1,
-          startupMs: server.startupMs, startupCpuMicros, shutdownMs, shutdownCpuMicros,
+          startupMs: server.startupMs, startupCpuMicros, shutdownMs,
           idleCpuMicros: idleAfter.cpuMicros - idleBefore.cpuMicros, idleWindowMs, idleRssMiB: idleAfter.rssMiB, afterHttpRssMiB });
         await save();
       } finally {
@@ -369,8 +378,33 @@ for (let round = 0; phase !== 'workloads' && round < repetitions; round++) {
   }
 }
 
+if (phase === 'recheck') {
+  for (let round = 0; round < repetitions; round++) {
+    for (let offset = 0; offset < builds.length; offset++) {
+      const configuration = builds[(round + offset) % builds.length]!;
+      const server = await startServer(repoRoot, configuration.build, { webBuildDir,
+        environment: { GARCON_RS_CONTROLLER: configuration.mode } });
+      let shutdownMs: number;
+      try {
+        await Bun.sleep(5_000);
+        const stoppedAt = performance.now();
+        if (!await server.shutdown()) throw new Error(`${configuration.name} did not shut down gracefully`);
+        shutdownMs = performance.now() - stoppedAt;
+      } finally {
+        try {
+          if (configuration.mode === 'native' && (await Bun.file(server.fallbackLogPath).text()).trim()) {
+            throw new Error('Native server used the original fallback');
+          }
+        } finally { await server.dispose(); }
+      }
+      shutdownRechecks.push({ configuration: configuration.name, round: round + 1, shutdownMs });
+      await save();
+    }
+  }
+}
+
 if (phase !== 'core') await measureWorkloads({ repoRoot, releaseDir, webBuildDir, builds, repetitions,
-  processTree, record: save, data: workloads });
+  processTree, record: save, data: workloads }, phase === 'recheck' ? 'remote' : 'all');
 
 function quantile(values: number[], q: number): number {
   return values.toSorted((a, b) => a - b)[Math.max(0, Math.ceil(values.length * q) - 1)]!;
@@ -388,29 +422,36 @@ const lines = ['# Benchmarks', '', 'Bun original, release Rust native, and the d
   `- Assets: ${fmt(asset.largeBytes / 1024, 1)} KiB largest JS and ${fmt(asset.smallBytes / 1024, 1)} KiB CSS. Paging selects 100 rows at the tail and at ordinals 901 through 1,000 of an identical 10,000-row ledger.`,
   '- Native is launched with `GARCON_RS_CONTROLLER=native` and its fallback log must be empty. The default front door still launches the original; its fallback logging is enabled in this comparison.', '',
   '## A. Process', '',
-  '| Configuration | Ready p50 / p99 (ms) | Ready/s | Ready CPU (ms) | Shutdown p50 / p99 (ms) | Shutdown/s | Shutdown CPU (ms) | Idle CPU (ms / window) | Idle RSS (MiB) | RSS after HTTP (MiB) |',
-  '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |'];
+  '| Configuration | Ready p50 / p99 (ms) | Ready/s | Ready CPU (ms) | Post-load shutdown p50 / p99 (ms) | Shutdown/s | Idle CPU (ms / window) | Idle RSS (MiB) | RSS after HTTP (MiB) |',
+  '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |'];
 for (const configuration of builds) {
   const runs = processes.filter((sample) => sample.configuration === configuration.name);
   if (!runs.length) continue;
   const startup = runs.map((sample) => sample.startupMs);
   const shutdown = runs.map((sample) => sample.shutdownMs);
-  const shutdownCpu = runs.flatMap((sample) => sample.shutdownCpuMicros !== null && sample.shutdownCpuMicros >= 0 ? [sample.shutdownCpuMicros] : []);
-  lines.push(`| ${configuration.name} | ${fmt(median(startup), 1)} / ${fmt(quantile(startup, 0.99), 1)} | ${fmt(1000 / median(startup), 1)} | ${ms(median(runs.map((s) => s.startupCpuMicros)))} | ${fmt(median(shutdown), 1)} / ${fmt(quantile(shutdown, 0.99), 1)} | ${fmt(1000 / median(shutdown), 1)} | ${shutdownCpu.length ? ms(median(shutdownCpu)) : 'n/a'} | ${ms(median(runs.map((s) => s.idleCpuMicros)))} / ${idleSeconds} s | ${fmt(median(runs.map((s) => s.idleRssMiB)), 1)} | ${fmt(median(runs.map((s) => s.afterHttpRssMiB)), 1)} |`);
+  lines.push(`| ${configuration.name} | ${fmt(median(startup), 1)} / ${fmt(quantile(startup, 0.99), 1)} | ${fmt(1000 / median(startup), 1)} | ${ms(median(runs.map((s) => s.startupCpuMicros)))} | ${fmt(median(shutdown), 1)} / ${fmt(quantile(shutdown, 0.99), 1)} | ${fmt(1000 / median(shutdown), 1)} | ${ms(median(runs.map((s) => s.idleCpuMicros)))} / ${idleSeconds} s | ${fmt(median(runs.map((s) => s.idleRssMiB)), 1)} | ${fmt(median(runs.map((s) => s.afterHttpRssMiB)), 1)} |`);
+}
+if (shutdownRechecks.length) {
+  lines.push('', `Shutdown-only recheck: ${repetitions} fresh authenticated processes per stack, settled for 5 s without HTTP/ping load. The post-load wall times above are unchanged. Shutdown CPU is not reported: the pre-stop tick counters and final exit accounting are not comparable.`,
+    '', '| Configuration | Shutdown-only p50 / p99 (ms) |', '| --- | ---: |');
+  for (const { name } of builds) {
+    const runs = shutdownRechecks.filter((sample) => sample.configuration === name).map((sample) => sample.shutdownMs);
+    if (runs.length === repetitions) lines.push(`| ${name} | ${fmt(median(runs), 1)} / ${fmt(quantile(runs, 0.99), 1)} |`);
+  }
 }
 if (phase !== 'core') {
-  lines.push('', '| Configuration | After turns (MiB) | Peak during turns (MiB) | After long-chat ops (MiB) | Peak during long-chat ops (MiB) |',
+  lines.push('', '| Configuration | After streaming turns (MiB) | Peak during turns (MiB) | After ledger append (MiB) | Peak during long-chat ops (MiB) |',
     '| --- | ---: | ---: | ---: | ---: |');
   for (const { name } of builds) {
-    const memory = (section: 'D' | 'E') => {
+    const memory = (section: 'D' | 'E', endpoint: string) => {
       const samples = workloads.samples.filter((sample) => sample.configuration === name && sample.section === section);
-      const endpoints = Array.from({ length: repetitions }, (_, i) => samples.filter(({ round }) => round === i + 1).at(-1));
-      if (!endpoints.every((sample) => sample !== undefined)) return 'not measured | not measured';
+      const endpoints = samples.filter((sample) => sample.name === endpoint);
+      if (endpoints.length !== repetitions) return 'not measured | not measured';
       return `${fmt(median(endpoints.map((s) => s.rssMiB)), 1)} | ${fmt(Math.max(...samples.map((s) => s.peakRssMiB ?? s.rssMiB)), 1)}`;
     };
-    lines.push(`| ${name} | ${memory('D')} | ${memory('E')} |`);
+    lines.push(`| ${name} | ${memory('D', 'Direct streaming turn')} | ${memory('E', 'Append one ledger row')} |`);
   }
-  lines.push('', 'After-load RSS is the median at the end of the last measured operation in each phase. Peak is the maximum sampled sum across the three runs (25 ms polls plus endpoints); shorter spikes may be missed. These probes ran during the workloads for all stacks.');
+  lines.push('', 'After-load RSS is the median at the end of the named workload. Peak is the maximum sampled sum across the turn or long-chat phase (25 ms polls plus endpoints); shorter spikes may be missed. These probes ran during the workloads for all stacks.');
 }
 lines.push('', 'Startup runs start fresh processes without dropping the host page cache. Login is outside startup timing. Ready/s and shutdown/s are reciprocal latencies, not concurrent process launch rates. With three samples, process p99 is the largest observed value, not a tail estimate.',
   '', '| Executable (unstripped unless the build profile strips it) | MiB |', '| --- | ---: |');

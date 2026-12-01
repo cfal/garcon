@@ -61,8 +61,6 @@ export interface StartedServer {
   pid: number;
   // From spawn until the server announced its URL.
   startupMs: number;
-  // CPU and peak RSS of the reaped process, available after shutdown.
-  resourceUsage?(): ReturnType<Bun.Subprocess['resourceUsage']>;
   waitForModelRequest?(): Promise<void>;
   releaseModelResponse?(): void;
   // `[value, placeholder]`: values the harness made for this start, which a
@@ -455,7 +453,6 @@ export async function startServer(repoRoot: string, build: ServerBuild, options:
         fixture,
         pid: child.pid,
         startupMs,
-        resourceUsage: () => child.resourceUsage(),
         logs: () => output,
         shutdown,
         dispose,
