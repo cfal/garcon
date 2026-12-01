@@ -14,8 +14,8 @@ import { waitForPersistedChat } from '../../support/persisted-chat.js';
 describe('Codex native transcript path preservation', () => {
   test('keeps a new cross-agent fork attached to the same transcript across restarts', async () => {
     const sourceChatId = String(Date.now() * 1_000 + 1);
-    const cursorMarker = `cursorcarry${randomUUID().replaceAll('-', '')}`;
-    const codexMarker = `codexnative${randomUUID().replaceAll('-', '')}`;
+    const cursorMarker = 'cursorcarrymarker';
+    const codexMarker = 'codexnativemarker';
 
     await withIntegrationFixture(
       'codex-native-path-preservation',
