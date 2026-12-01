@@ -152,8 +152,6 @@ impl FilesService {
 
     async fn target(&self, request: &ExecutionFileTarget) -> ExecutorResult<String> {
         validate_target(request)?;
-        // File content calls can be polled inline, unlike the realpath continuation in Bun.
-        microtask_hop().await;
         let root = self.root(&request.project_path).await?;
         Ok(resolve_real_within_base(&root, &to_native_path(&request.file_path, None)).await?)
     }
@@ -227,7 +225,6 @@ impl FilesService {
             if request.content.len() > MAX_FILE_SAVE_BYTES {
                 return Err(file_too_large(MAX_FILE_SAVE_BYTES).into());
             }
-            microtask_hop().await;
             let root = this.root(&request_target.project_path).await?;
             let input = to_native_path(&request_target.file_path, None);
             let target = this.resolve_save_target(&root, &input).await?;

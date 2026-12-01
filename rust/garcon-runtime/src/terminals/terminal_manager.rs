@@ -323,14 +323,7 @@ impl TerminalManager {
                 .create_lock
                 .run_exclusive(
                     &principal.key,
-                    || async {
-                        let result = manager.create_locked(&principal, request).await;
-                        // The original awaits the body's result before its finally releases the
-                        // lock, so the principal's next operation queues behind a body that
-                        // finished at once.
-                        microtask_hop().await;
-                        result
-                    },
+                    || manager.create_locked(&principal, request),
                     None,
                 )
                 .await?
@@ -533,7 +526,6 @@ impl TerminalManager {
                     &principal.key,
                     || async {
                         let result = manager.terminate_locked(&principal, id, request_id);
-                        // As in create, the lock passes on one microtask after the body.
                         microtask_hop().await;
                         result
                     },

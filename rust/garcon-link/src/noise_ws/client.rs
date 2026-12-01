@@ -1,9 +1,7 @@
 //! Ports `@cfal/noise-ws/src/client.ts`: the dialing adapter.
 
 use std::rc::Rc;
-use std::task::Poll;
 
-use garcon_base::event_loop::{microtask_hop, spawn_started};
 use tokio::net::TcpStream;
 use tokio::task::{spawn_blocking, spawn_local};
 use tokio_tungstenite::{
@@ -98,32 +96,13 @@ pub fn connect_noise_web_socket(
         tls.as_ref().and_then(|tls| tls.ca.as_deref()),
         allow_unverified_tls,
     );
-    // The original's WebSocket constructor starts the dial before returning and reports its
-    // outcome as a later event. The inline poll only starts the dial: the hop that follows ends
-    // that poll, so even a dial that fails at once is reported from the spawned task.
-    spawn_started({
+    spawn_local({
         let connection = Rc::clone(&connection);
         async move {
-            let mut dial = Box::pin(dial(&url, move || tls.connector()));
-            let mut started = false;
-            let first = std::future::poll_fn(|cx| {
-                if started {
-                    return Poll::Pending;
-                }
-                started = true;
-                Poll::Ready(dial.as_mut().poll(cx))
-            })
-            .await;
-            microtask_hop().await;
             let stream = tokio::select! {
                 // `socket.terminate()` on a socket that is still connecting.
                 _ = connection.closed() => return,
-                stream = async {
-                    match first {
-                        Poll::Ready(stream) => stream,
-                        Poll::Pending => dial.await,
-                    }
-                } => match stream {
+                stream = dial(&url, move || tls.connector()) => match stream {
                     Err(()) => {
                         connection.fail(NoiseErrorCode::TransportError);
                         return;
