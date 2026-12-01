@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { readKnownDifferences, type KnownDifference } from './known-differences.js';
+import { readKnownDifferences, suiteKnownDifferencesForLane, type KnownDifference } from './known-differences.js';
 import type { Lane } from './suite-lanes.js';
 import { originalOnlyTitle, type OriginalOnlyTest } from './suite-outcomes.js';
 import { broadcastExclusions, isReceiveOrderPath, isSuiteTracePath, isUnstableOriginal, readTraceExclusions, type TraceExclusion } from './trace-unstable.js';
@@ -34,7 +34,7 @@ export async function loadSuiteTraces(repoRoot: string, lane: Lane): Promise<Sui
     keys.add(key);
   }
   if (!goldens.size && !exclusions.some(isUnstableOriginal)) return;
-  const known = await readKnownDifferences(repoRoot);
+  const known = suiteKnownDifferencesForLane(await readKnownDifferences(repoRoot), lane);
   return { goldens, known: known.filter(entry => isSuiteTracePath(entry.path)), exclusions,
     regressions: entries };
 }

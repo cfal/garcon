@@ -10,7 +10,8 @@ import { receiveEvent, replyTypes, type ReceiveEvent } from './receive-order.js'
 import type { Lane } from './suite-lanes.js';
 import { comparableTerminalOrder, terminalStreamProjections } from './terminal-trace.js';
 import { aliasRetainedOpenCodeTurnMarkers, CLAUDE_BACKGROUND_SETTLE_SUITE, CLAUDE_SCRIPTED_MODEL_SUITE,
-  normalizeClaudeCronTime, normalizeClaudeMalformedLatency, normalizePiCodemodeWallTime, PI_SCRIPTED_TOOLS_SUITE } from './trace-literals.js';
+  normalizeClaudeCronTime, normalizeClaudeMalformedLatency, normalizeClaudeTaskOutputPaths, normalizePiCodemodeWallTime,
+  PI_SCRIPTED_TOOLS_SUITE } from './trace-literals.js';
 import { variableTraceLeaf } from './trace-variation.js';
 import { alignTokenView, applyTraceTokens, collapseNeutralAliases, learnTraceTokens, readTokenAnchors, storedTokenAnchors } from './trace-tokens.js';
 import { RESTART_METADATA_REFRESH, isReceiveOrderPath, isUnstableOriginal, traceGroup, type TraceExclusion } from './trace-unstable.js';
@@ -1165,8 +1166,8 @@ export function compareTraces(expected: Traces, actual: Traces, known: readonly 
       const tokenAnchors = isObject(expectedTest) ? readTokenAnchors(expectedTest.tokenAnchors) : [];
       expectedTest = withoutFields(expectedTest, ['tokenAnchors']);
       const paths = declarations.paths.get(test);
-      let projectedExpected = withoutPaths(withoutGroups(expectedTest, groups), paths);
-      let projectedActual = withoutPaths(withoutGroups(received, groups), paths);
+      let projectedExpected = normalizeClaudeTaskOutputPaths(withoutPaths(withoutGroups(expectedTest, groups), paths));
+      let projectedActual = normalizeClaudeTaskOutputPaths(withoutPaths(withoutGroups(received, groups), paths));
       const contract = isObject(projectedExpected) && Object.hasOwn(projectedExpected, 'chatOrder');
       const replies = isObject(projectedExpected) && Object.hasOwn(projectedExpected, 'replyPayloads');
       let testApprovals: readonly KnownDifference[] = approvals.filter(entry => entry.case === test);

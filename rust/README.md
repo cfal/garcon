@@ -660,6 +660,8 @@ even when outcomes differ; `--report` then names the Markdown file in that
 directory (default `suite-outcomes.md`). Pass the SHA explicitly because the
 build-machine mirror has no `.git`. Pull the evidence directory back through
 the wrapper and commit only the generated Markdown outcome reports (`*.md`).
+Evidence runs and `traces record` require `command -v sh` to select
+`/usr/bin/sh` resolving to dash. Shell goldens retain that path in stderr.
 For every suite and side, the report points to
 `raw/<report>/<attempt>/<lane>/<suite>/`. That ignored directory keeps the
 runner's JUnit XML and verbatim `.xml.launches` file when produced, even for
@@ -960,8 +962,10 @@ The edge replay uses these entries only with `--build`. A scenario approval
 may include `"buildLabels": ["native"]`: run the named build with `--label native`
 to apply it. Other labels compare against the golden with no approval or
 staleness check for that entry. Without `buildLabels`, the approval applies
-to all build labels. The trace comparer checks entries for the suites it
-compares.
+to all build labels. A suite approval may include
+`"lanes": ["controller-dials", "worker-dials"]`; other lanes neither apply
+the approval nor require that case to be present. Without `lanes`, it applies
+on all suite lanes.
 
 For a recorded unit, use `known-differences.jsonl` beside its manifest.
 Each line has `fn`, the recorded `args`, the exact encoded Rust `result`,

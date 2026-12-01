@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
+import { laneBackends, type Lane } from './suite-lanes.js';
 import { firstDifference, isObject, parseJsonPath, WILDCARD, type Difference, type Json } from './wildcard.js';
 
 export interface KnownDifference {
@@ -12,11 +13,12 @@ export interface KnownDifference {
   result: Json;
   reason: string;
   buildLabels?: readonly string[];
+  lanes?: readonly Lane[];
 }
 
 export function parseKnownDifferences(json: Json): KnownDifference[] {
   if (!Array.isArray(json)) throw new Error('Known differences must be a JSON array');
-  const identities = new Set<string>();
+  const identities = new Map<string, Set<Lane | undefined>>();
   return json.map((entry, index) => {
     if (!isObject(entry)) throw new Error(`Known difference ${index + 1} must be an object`);
     const scope = Object.hasOwn(entry, 'scenario') ? 'scenario' : 'suite';
@@ -35,12 +37,23 @@ export function parseKnownDifferences(json: Json): KnownDifference[] {
       || new Set(buildLabels).size !== buildLabels.length)) {
       throw new Error(`Known difference ${index + 1}: buildLabels must be a nonempty list of distinct scenario replay labels`);
     }
+    const lanes = entry.lanes;
+    if (lanes !== undefined && (scope !== 'suite' || !Array.isArray(lanes) || !lanes.length
+      || !lanes.every((lane): lane is Lane => typeof lane === 'string' && Object.hasOwn(laneBackends, lane))
+      || new Set(lanes).size !== lanes.length)) {
+      throw new Error(`Known difference ${index + 1}: lanes must be a nonempty list of distinct suite lanes`);
+    }
     const identity = JSON.stringify([scope, name, entry.case, entry.path]);
-    if (identities.has(identity)) throw new Error(`Duplicate known difference for ${name}/${entry.case} at ${entry.path}`);
-    identities.add(identity);
+    const occupied = identities.get(identity) ?? new Set<Lane | undefined>();
+    if (occupied.has(undefined) || (lanes === undefined ? occupied.size : lanes.some(lane => occupied.has(lane)))) {
+      throw new Error(`Duplicate known difference for ${name}/${entry.case} at ${entry.path}`);
+    }
+    for (const lane of lanes ?? [undefined]) occupied.add(lane);
+    identities.set(identity, occupied);
     return {
       scope, name, case: entry.case, path: entry.path, parts: parseJsonPath(entry.path), result: entry.result!, reason: entry.reason,
       ...(buildLabels === undefined ? {} : { buildLabels }),
+      ...(lanes === undefined ? {} : { lanes }),
     };
   });
 }
@@ -51,6 +64,10 @@ export async function readKnownDifferences(repoRoot: string): Promise<KnownDiffe
 
 export function scenarioKnownDifferencesForBuild(entries: readonly KnownDifference[], label: string): KnownDifference[] {
   return entries.filter((entry) => entry.scope === 'scenario' && (entry.buildLabels?.includes(label) ?? true));
+}
+
+export function suiteKnownDifferencesForLane(entries: readonly KnownDifference[], lane: Lane): KnownDifference[] {
+  return entries.filter(entry => entry.scope === 'suite' && (entry.lanes?.includes(lane) ?? true));
 }
 
 function atPath(value: Json | undefined, parts: KnownDifference['parts']): { value: Json | undefined; wildcardAncestor?: true } {
