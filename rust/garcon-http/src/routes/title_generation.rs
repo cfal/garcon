@@ -87,7 +87,8 @@ fn title_routes(
                 Err(error) => unknown_error_response(error.as_ref()),
             }
         }
-    });
+    })
+    .workspace_mutation();
     RouteMap::from([(
         "/api/v1/chats/title/generate".into(),
         [(Method::POST, route)].into(),

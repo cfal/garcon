@@ -8,6 +8,7 @@ use garcon_base::event_loop::microtask_hop;
 use garcon_base::json_file_store::{JsonFileStore, JsonWriteOptions, WriteFileError};
 use garcon_base::keyed_lock::KeyedLock;
 use garcon_base::log::{Logger, ScopedLogger, create_logger};
+use garcon_base::persistence::Persistence;
 use garcon_base::{listener_set::ListenerSet, subscription::Subscription};
 use garcon_contract::error_codes::ErrorCode;
 use garcon_js::{Clock, is_safe_integer, json::as_number, path::native};
@@ -191,6 +192,7 @@ pub struct AuthAccountStore {
     pub sessions_file_path: String,
     state: RefCell<StoredState>,
     lock: KeyedLock,
+    persistence: Persistence,
     writer: Rc<dyn AuthWriter>,
     write_in_flight: Cell<bool>,
     clock: Rc<dyn Clock>,
@@ -199,6 +201,10 @@ pub struct AuthAccountStore {
 }
 
 impl AuthAccountStore {
+    pub fn persistence(&self) -> Persistence {
+        self.persistence.clone()
+    }
+
     pub async fn open(config_dir: &str, clock: Rc<dyn Clock>) -> Result<Rc<Self>, BoxError> {
         let file_path = native::join(&[config_dir, "auth.json"]);
         Self::open_with_writer(file_path, clock, Rc::new(JsonFileStore::default())).await
@@ -244,6 +250,7 @@ impl AuthAccountStore {
                 unavailable: false,
             }),
             lock: KeyedLock::new(),
+            persistence: Persistence::default(),
             writer,
             write_in_flight: Cell::new(false),
             clock,
@@ -319,17 +326,13 @@ impl AuthAccountStore {
         expected: &Rc<AuthSnapshot>,
         prepare: impl FnOnce() -> Result<(AuthBrowserSession, T), BoxError>,
     ) -> Result<T, BoxError> {
-        self.lock
-            .run_exclusive(
-                &self.file_path,
-                || async {
-                    self.assert_snapshot(expected)?;
-                    let (session, result) = prepare()?;
-                    self.add_session(session).await?;
-                    Ok(result)
-                },
-                None,
-            )
+        self.persistence
+            .run_exclusive(&self.lock, &self.file_path, || async {
+                self.assert_snapshot(expected)?;
+                let (session, result) = prepare()?;
+                self.add_session(session).await?;
+                Ok(result)
+            })
             .await?
     }
 
@@ -338,24 +341,20 @@ impl AuthAccountStore {
         expected: &Rc<AuthSnapshot>,
         prepare: impl FnOnce() -> Result<(AuthAccount, AuthBrowserSession, T), BoxError>,
     ) -> Result<T, BoxError> {
-        self.lock
-            .run_exclusive(
-                &self.file_path,
-                || async {
-                    self.assert_snapshot(expected)?;
-                    let (account, session, result) = prepare()?;
-                    let candidate = Rc::new(AuthSnapshot {
-                        jwt_secret: expected.jwt_secret.clone(),
-                        account: Some(account),
-                    });
-                    self.add_session(session).await?;
-                    self.persist(&candidate).await?;
-                    self.state.borrow_mut().snapshot = candidate;
-                    self.publish(AuthChange::Credentials);
-                    Ok(result)
-                },
-                None,
-            )
+        self.persistence
+            .run_exclusive(&self.lock, &self.file_path, || async {
+                self.assert_snapshot(expected)?;
+                let (account, session, result) = prepare()?;
+                let candidate = Rc::new(AuthSnapshot {
+                    jwt_secret: expected.jwt_secret.clone(),
+                    account: Some(account),
+                });
+                self.add_session(session).await?;
+                self.persist(&candidate).await?;
+                self.state.borrow_mut().snapshot = candidate;
+                self.publish(AuthChange::Credentials);
+                Ok(result)
+            })
             .await?
     }
 
@@ -364,71 +363,63 @@ impl AuthAccountStore {
         expected: &Rc<AuthSnapshot>,
         prepare: impl FnOnce() -> Result<(AuthAccount, T), BoxError>,
     ) -> Result<T, BoxError> {
-        self.lock
-            .run_exclusive(
-                &self.file_path,
-                || async {
-                    self.assert_snapshot(expected)?;
-                    let (account, result) = prepare()?;
-                    let candidate = Rc::new(AuthSnapshot {
-                        jwt_secret: expected.jwt_secret.clone(),
-                        account: Some(account),
-                    });
-                    self.persist(&candidate).await?;
-                    self.state.borrow_mut().snapshot = candidate;
-                    self.publish(AuthChange::Credentials);
-                    Ok(result)
-                },
-                None,
-            )
+        self.persistence
+            .run_exclusive(&self.lock, &self.file_path, || async {
+                self.assert_snapshot(expected)?;
+                let (account, result) = prepare()?;
+                let candidate = Rc::new(AuthSnapshot {
+                    jwt_secret: expected.jwt_secret.clone(),
+                    account: Some(account),
+                });
+                self.persist(&candidate).await?;
+                self.state.borrow_mut().snapshot = candidate;
+                self.publish(AuthChange::Credentials);
+                Ok(result)
+            })
             .await?
     }
 
     pub async fn revoke_session(&self, owner_key: &str, session_id: &str) -> Result<(), BoxError> {
-        self.lock
-            .run_exclusive(
-                &self.file_path,
-                || async {
-                    self.assert_healthy()?;
-                    let candidate = {
-                        let state = self.state.borrow();
-                        if !state
-                            .snapshot
-                            .account
-                            .as_ref()
-                            .is_some_and(|account| account.owner_key == owner_key)
-                        {
-                            return Err(DomainError::new(
-                                ErrorCode::AUTH_SESSION_INVALID,
-                                "Invalid session.",
-                                401,
-                                false,
-                            )
-                            .into());
-                        }
-                        if !state
-                            .sessions
-                            .iter()
-                            .any(|session| session.session_id == session_id)
-                        {
-                            return Ok(());
-                        }
-                        state
-                            .sessions
-                            .iter()
-                            .filter(|session| {
-                                session.session_id != session_id
-                                    && self.after_now(session.expires_at_ms)
-                            })
-                            .cloned()
-                            .collect()
-                    };
-                    self.persist_sessions(candidate).await?;
-                    self.publish(AuthChange::Sessions);
-                    Ok(())
-                },
-                None,
-            )
+        self.persistence
+            .run_exclusive(&self.lock, &self.file_path, || async {
+                self.assert_healthy()?;
+                let candidate = {
+                    let state = self.state.borrow();
+                    if !state
+                        .snapshot
+                        .account
+                        .as_ref()
+                        .is_some_and(|account| account.owner_key == owner_key)
+                    {
+                        return Err(DomainError::new(
+                            ErrorCode::AUTH_SESSION_INVALID,
+                            "Invalid session.",
+                            401,
+                            false,
+                        )
+                        .into());
+                    }
+                    if !state
+                        .sessions
+                        .iter()
+                        .any(|session| session.session_id == session_id)
+                    {
+                        return Ok(());
+                    }
+                    state
+                        .sessions
+                        .iter()
+                        .filter(|session| {
+                            session.session_id != session_id
+                                && self.after_now(session.expires_at_ms)
+                        })
+                        .cloned()
+                        .collect()
+                };
+                self.persist_sessions(candidate).await?;
+                self.publish(AuthChange::Sessions);
+                Ok(())
+            })
             .await?
     }
 

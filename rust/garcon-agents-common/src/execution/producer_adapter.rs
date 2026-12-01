@@ -38,7 +38,7 @@ use garcon_js::json::Opaque;
 use indexmap::IndexMap;
 use serde_json::Value;
 use tokio::task::spawn_local;
-use tokio_util::sync::CancellationToken;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use super::{
     admission::{assert_execution_open, check_options},
@@ -60,6 +60,7 @@ struct ProducerBinding {
     detached: Cell<bool>,
     published_session: RefCell<Option<AgentEstablishedSession>>,
     operations: RefCell<Vec<Weak<Operation>>>,
+    pending: TaskTracker,
 }
 
 pub(super) struct Operation {
@@ -309,6 +310,7 @@ impl AgentProducers for AgentProducerAdapter {
                 detached: Cell::new(false),
                 published_session: RefCell::default(),
                 operations: RefCell::default(),
+                pending: TaskTracker::new(),
             }),
         )?;
         Ok(())
@@ -345,6 +347,8 @@ impl AgentProducers for AgentProducerAdapter {
             state.active.borrow_mut().shift_remove(&binding.chat_id);
             state.abort_closed_operation(&operation).await;
         }
+        binding.pending.close();
+        binding.pending.wait().await;
         Ok(())
     }
 
@@ -478,7 +482,8 @@ impl AgentExecutionV5 for AgentProducerAdapter {
             self.prepare_resume(request, options.as_ref(), admission)?;
         let handle = operation.handle.clone();
         let runtime = self.state.runtime.clone();
-        let mut work = Box::pin(async move {
+        let pending = operation.binding.pending.clone();
+        let mut work = Box::pin(pending.track_future(async move {
             if let Err(error) = runtime.resume(request, publish.clone()).await
                 && !operation.ended.get()
             {
@@ -490,7 +495,7 @@ impl AgentExecutionV5 for AgentProducerAdapter {
                     working_directory: None,
                 });
             }
-        });
+        }));
         // Like the original async call, enter native admission before returning the handle.
         if futures::poll!(&mut work).is_pending() {
             spawn_local(work);
@@ -777,9 +782,9 @@ impl State {
                     let owner = self.clone();
                     let chat_id = binding.chat_id.clone();
                     // Claim and enter abort before a replacement can take the session.
-                    let mut abort = Box::pin(async move {
+                    let mut abort = Box::pin(binding.pending.track_future(async move {
                         owner.abort_closed_session(&chat_id, &session).await;
-                    });
+                    }));
                     if abort.as_mut().now_or_never().is_none() {
                         spawn_local(abort);
                     }

@@ -243,6 +243,47 @@ async fn shares_first_listing_reuses_it_and_prefers_native_default() {
 }
 
 #[tokio::test]
+async fn account_stop_waits_for_the_login_child_to_finish_its_last_write() {
+    use garcon_agent_antigravity::AntigravityAgentIntegration;
+    use garcon_interface::integration::AgentIntegrationClass;
+    use std::pin::pin;
+
+    bounded(async {
+        let root = tempfile::tempdir().unwrap();
+        let binary = root.path().join("agy");
+        executable(&binary, r#"#!/bin/sh
+cd "$(dirname "$0")" || exit 1
+trap 'printf terminating > terminating; while [ ! -f allow-exit ]; do sleep 0.01; done; printf saved > account-state; exit 0' TERM
+printf 'Visit https://accounts.example/login\n'
+while :; do sleep 0.01; done
+"#);
+        let mut host = conformance_host("antigravity", root.path()).unwrap();
+        host.environment = environment(&binary, Some("oauth-personal"), None);
+        let integration = AntigravityAgentIntegration.create(host);
+        integration.lifecycle.start().await.unwrap();
+        let launch = integration.auth.as_ref().unwrap().login_capabilities().launch_login.unwrap();
+        assert!(launch.launch_login().await.unwrap().launched);
+
+        let mut stop = pin!(integration.lifecycle.stop());
+        let waited = futures::poll!(&mut stop).is_pending();
+        while !fs::try_exists(root.path().join("terminating")).await.unwrap() {
+            sleep(Duration::from_millis(5)).await;
+        }
+        let state = root.path().join("account-state");
+        assert!(!state.exists());
+        fs::write(root.path().join("allow-exit"), "").await.unwrap();
+        if waited {
+            stop.await.unwrap();
+        }
+        while !fs::try_exists(&state).await.unwrap() {
+            sleep(Duration::from_millis(5)).await;
+        }
+        assert!(waited, "stop returned while the login child could still write");
+        assert_eq!(fs::read(state).await.unwrap(), b"saved");
+    }).await;
+}
+
+#[tokio::test]
 async fn api_key_status_runs_version_only_and_does_not_offer_login() {
     bounded(async {
         let root = tempfile::tempdir().unwrap();

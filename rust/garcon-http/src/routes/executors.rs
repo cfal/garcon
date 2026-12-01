@@ -38,10 +38,15 @@ pub fn create_executor_management_routes(
     let routes = ExecutorManagementRoutes::new(manager.clone(), public_url, base_path);
     let route = |operation| {
         let routes = routes.clone();
-        Route::new(RouteMetadata::default(), move |request, url, context| {
+        let route = Route::new(RouteMetadata::default(), move |request, url, context| {
             let routes = routes.clone();
             async move { routes.handle_http(operation, request, &url, context).await }
-        })
+        });
+        if matches!(operation, ExecutorManagementOperation::List) {
+            route
+        } else {
+            route.workspace_mutation()
+        }
     };
     RouteMap::from([
         (

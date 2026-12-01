@@ -97,6 +97,11 @@ pub fn create_pull_request_review_routes(
                 }
             }
         });
+        let route = if matches!(action, Snapshot | Runs | Detail | Recovery) {
+            route
+        } else {
+            route.workspace_mutation()
+        };
         routes
             .entry(format!("/api/v1/pull-request-reviews{path}"))
             .or_default()

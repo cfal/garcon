@@ -105,7 +105,8 @@ pub fn create_app_settings_routes(
                 .await
                 .or_else(|error| unknown_error_response(error.as_ref()))
         }
-    });
+    })
+    .workspace_mutation();
     RouteMap::from([(
         "/api/v1/app/settings".into(),
         [(Method::GET, get), (Method::PUT, put)].into(),

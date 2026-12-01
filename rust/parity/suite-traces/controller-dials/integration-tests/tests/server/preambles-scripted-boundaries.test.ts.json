@@ -6447,16 +6447,7 @@
       "1": {
         "{{chatId1}}": [
           {
-            "type": "chat-processing-updated"
-          },
-          {
             "type": "chat-messages"
-          },
-          {
-            "type": "chat-messages"
-          },
-          {
-            "type": "chat-processing-updated"
           },
           {
             "type": "chat-messages"
@@ -6465,15 +6456,12 @@
             "type": "chat-messages"
           },
           {
-            "type": "chat-processing-updated"
+            "type": "chat-messages"
           },
           {
             "type": "agent-run-finished"
           },
           {
-            "type": "chat-processing-updated"
-          },
-          {
             "type": "chat-messages"
           },
           {
@@ -6486,16 +6474,10 @@
             "type": "chat-messages"
           },
           {
-            "type": "chat-processing-updated"
-          },
-          {
             "type": "chat-messages"
           },
           {
             "type": "chat-messages"
-          },
-          {
-            "type": "chat-processing-updated"
           },
           {
             "type": "agent-run-finished"
@@ -6573,80 +6555,6 @@
             "outcome": "finished",
             "turnId": "{{uuid}}",
             "type": "agent-run-finished"
-          }
-        ]
-      },
-      "[\"{{chatId1}}\",\"chat-activity-updated\"]": {
-        "1": [
-          {
-            "activityStatus": "working",
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
-          },
-          {
-            "activityStatus": "working",
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
-          },
-          {
-            "activityStatus": "working",
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
-          },
-          {
-            "activityStatus": "complete",
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
-          },
-          {
-            "activityStatus": "complete",
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
-          },
-          {
-            "activityStatus": null,
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
-          },
-          {
-            "activityStatus": null,
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
-          },
-          {
-            "activityStatus": "working",
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
-          },
-          {
-            "activityStatus": "working",
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
-          },
-          {
-            "activityStatus": "working",
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
-          },
-          {
-            "activityStatus": "complete",
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
-          },
-          {
-            "activityStatus": "complete",
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
-          },
-          {
-            "activityStatus": null,
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
-          },
-          {
-            "activityStatus": null,
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
           }
         ]
       },
@@ -6857,40 +6765,6 @@
             "transcriptViewId": "{{uuid}}",
             "turnId": "{{uuid}}",
             "type": "chat-messages"
-          }
-        ]
-      },
-      "[\"{{chatId1}}\",\"chat-processing-updated\"]": {
-        "1": [
-          {
-            "chatId": "{{chatId1}}",
-            "phase": "running",
-            "type": "chat-processing-updated"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "phase": "running",
-            "type": "chat-processing-updated"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "phase": null,
-            "type": "chat-processing-updated"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "phase": "running",
-            "type": "chat-processing-updated"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "phase": "running",
-            "type": "chat-processing-updated"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "phase": null,
-            "type": "chat-processing-updated"
           }
         ]
       },
@@ -7529,6 +7403,64 @@
               "version": 2
             },
             "type": "settings-changed"
+          }
+        ]
+      },
+      "[\"{{chatId1}}\",\"chat-activity-updated\"]": {
+        "1": [
+          {
+            "chatId": "{{chatId1}}",
+            "activityStatus": "working",
+            "type": "chat-activity-updated"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "activityStatus": "complete",
+            "type": "chat-activity-updated"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "activityStatus": null,
+            "type": "chat-activity-updated"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "activityStatus": "working",
+            "type": "chat-activity-updated"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "activityStatus": "complete",
+            "type": "chat-activity-updated"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "activityStatus": null,
+            "type": "chat-activity-updated"
+          }
+        ]
+      },
+      "[\"{{chatId1}}\",\"chat-processing-updated\"]": {
+        "1": [
+          {
+            "chatId": "{{chatId1}}",
+            "phase": "running",
+            "type": "chat-processing-updated"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "phase": null,
+            "type": "chat-processing-updated"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "phase": "running",
+            "type": "chat-processing-updated"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "phase": null,
+            "type": "chat-processing-updated"
           }
         ]
       }

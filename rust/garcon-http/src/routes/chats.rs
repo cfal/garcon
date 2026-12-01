@@ -41,7 +41,8 @@ pub fn create_chat_list_routes(deps: &Rc<ChatListRoutes>) -> RouteMap<Route> {
             deps.set_last_selected(&body)
                 .or_else(|error| chat_error(error.as_ref()))
         }
-    });
+    })
+    .workspace_mutation();
     RouteMap::from([
         ("/api/v1/chats".into(), [(Method::GET, list)].into()),
         (

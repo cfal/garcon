@@ -83,6 +83,20 @@ impl ClaudeProcessRetirementTracker {
         futures::future::try_join_all(process_exits).await?;
         Ok(())
     }
+
+    pub async fn wait_all(&self) -> ExecutorResult<()> {
+        let process_exits = self
+            .process_exits
+            .borrow()
+            .values()
+            .flat_map(|group| group.process_exits.iter().map(|exit| exit.as_ref().clone()))
+            .collect::<Vec<_>>();
+        // An observation error for one child must not abandon the other children.
+        for exit in futures::future::join_all(process_exits).await {
+            exit?;
+        }
+        Ok(())
+    }
 }
 
 #[cfg(test)]
