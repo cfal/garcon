@@ -462,8 +462,8 @@ impl Executor {
                 on_compromised: Some(Box::new({
                     let stop = stop.clone();
                     move |error| {
-                        eprintln!("Executor storage lease was compromised: {error}");
                         stop.cancel();
+                        eprintln!("Executor storage lease was compromised: {error}");
                     }
                 })),
                 ..Default::default()
