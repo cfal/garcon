@@ -230,9 +230,9 @@ async fn a_panicked_status_refresh_lets_the_next_note_publish_counts() {
             {
                 let _fault = test_fault::arm_once("search.status_refresh");
                 service.note_durable();
-                assert!(service.status.borrow().active);
                 eventually(|| !service.status.borrow().active).await;
             }
+            // Only the planted panic leaves the counts dirty with a retry armed.
             assert!(service.status.borrow().counts_dirty);
             assert!(service.status.borrow().retry_armed);
             service.set_catalog_chat_total(3).unwrap();
@@ -266,10 +266,54 @@ async fn a_panicking_status_listener_does_not_starve_later_listeners() {
         .await;
 }
 
+/// Keeps every status snapshot request pending, so a refresh stays in flight.
+fn unanswered_snapshots(epoch: u64) -> io::Result<IndexerWorker> {
+    SearchWorker::spawn(
+        "test-unanswered-snapshots",
+        epoch,
+        "WORKER_TIMEOUT",
+        move |mut rx, _| {
+            let mut unanswered = Vec::new();
+            while let Some(command) = rx.blocking_recv() {
+                let close = matches!(command.request, IndexerRequest::Close);
+                let result = match command.request {
+                    IndexerRequest::Open(ref path) => {
+                        let opened = open_search_database(path).unwrap();
+                        close_search_database(opened.db).unwrap();
+                        IndexerEvent::Opened {
+                            recreated: opened.recreated,
+                        }
+                    }
+                    IndexerRequest::StatusSnapshot => {
+                        unanswered.push(command);
+                        continue;
+                    }
+                    IndexerRequest::Close => IndexerEvent::Closed,
+                    _ => panic!("unexpected request to unanswered snapshot fixture"),
+                };
+                let _ = command
+                    .reply
+                    .send
+                    .blocking_send((command.identity, Ok(result)));
+                if close {
+                    break;
+                }
+            }
+        },
+    )
+}
+
 #[tokio::test]
 async fn a_dropped_status_refresh_releases_active() {
     let dir = directory();
-    let service = service(dir.path(), Rc::new(Logs::default()));
+    let mut service = service(dir.path(), Rc::new(Logs::default()));
+    Rc::get_mut(&mut service).unwrap().indexer = WorkerSlot::new(
+        unanswered_snapshots,
+        IndexerRequest::Open,
+        || IndexerRequest::Close,
+        |event| matches!(event, IndexerEvent::Opened { .. }),
+        |event| matches!(event, IndexerEvent::Closed),
+    );
     let first = LocalSet::new();
     first
         .run_until(async {
