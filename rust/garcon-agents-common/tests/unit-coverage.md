@@ -18,6 +18,9 @@ Amp, Factory and Pi share the static fallback model conversion in
 [`src/catalog/model_catalog.rs`](../src/catalog/model_catalog.rs); provider suites
 continue to cover the configured catalogs.
 
+The CLI option merge is pinned by `preserves_cli_option_precedence_and_directory_keys`
+in [`src/shared/single_query_control.rs`](../src/shared/single_query_control.rs).
+
 | Original file | Tests | Status | Coverage |
 | --- | ---: | --- | --- |
 | server-agents/common/src/acp/__tests__/client.test.ts | 4 | tests | All five expanded original cases are in `src/acp/client/tests.rs`: explicit empty list, `uses_the_configured_method_when_the_method_list_is_advertised`, `uses_the_configured_method_when_the_method_list_is_omitted`, refusal to substitute another method, and propagation of the selected method's failure. The tests check the actual initialize, authenticate and initialized frames. |

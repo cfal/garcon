@@ -16,6 +16,10 @@ The provider tests below still exercise their original cancellation boundaries.
 Static fallback models use
 [`garcon-agents-common::catalog::model_catalog::static_model_options`](../../garcon-agents-common/src/catalog/model_catalog.rs).
 
+The single-query adapter uses the common CLI option assembly in
+[`single_query_control.rs`](../../garcon-agents-common/src/shared/single_query_control.rs)
+with its provider-specific `cwd` directory field.
+
 | Original file | Tests | Status | Coverage |
 | --- | ---: | --- | --- |
 | server-agents/amp/src/__tests__/integration-contract.test.js | 1 | tests | `tests/conformance.rs`: `exposes_current_amp_modes_without_a_duplicate_mode_setting`. |
