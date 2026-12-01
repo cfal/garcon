@@ -59,6 +59,15 @@
           },
           {
             "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
           }
         ]
       }
@@ -240,6 +249,18 @@
           }
         ]
       },
+      "[\"{{chatId2}}\",\"agent-run-finished\"]": {
+        "1": [
+          {
+            "chatId": "{{chatId2}}",
+            "clientRequestId": "{{uuid}}",
+            "exitCode": 0,
+            "outcome": "finished",
+            "turnId": "{{uuid}}",
+            "type": "agent-run-finished"
+          }
+        ]
+      },
       "[\"{{chatId2}}\",\"chat-activity-updated\"]": {
         "1": [
           {
@@ -254,6 +275,16 @@
           },
           {
             "activityStatus": "working",
+            "chatId": "{{chatId2}}",
+            "type": "chat-activity-updated"
+          },
+          {
+            "activityStatus": "complete",
+            "chatId": "{{chatId2}}",
+            "type": "chat-activity-updated"
+          },
+          {
+            "activityStatus": "complete",
             "chatId": "{{chatId2}}",
             "type": "chat-activity-updated"
           }
@@ -386,6 +417,16 @@
             "resendCandidates": [],
             "transcriptViewId": "{{uuid}}",
             "type": "chat-messages"
+          },
+          {
+            "chatId": "{{chatId2}}",
+            "firstOrdinal": 7,
+            "lastOrdinal": 7,
+            "messages": [],
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}",
+            "turnId": "{{uuid}}",
+            "type": "chat-messages"
           }
         ]
       },
@@ -399,6 +440,11 @@
           {
             "chatId": "{{chatId2}}",
             "phase": "running",
+            "type": "chat-processing-updated"
+          },
+          {
+            "chatId": "{{chatId2}}",
+            "phase": null,
             "type": "chat-processing-updated"
           }
         ]
@@ -677,6 +723,16 @@
               "type": "chat-processing-updated",
               "chat": "{{chatId2}}",
               "detail": "running"
+            },
+            {
+              "type": "chat-processing-updated",
+              "chat": "{{chatId2}}",
+              "detail": null
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId2}}",
+              "detail": "{{turn1}}"
             }
           ]
         }
@@ -700,6 +756,11 @@
               "type": "chat-activity-updated",
               "chat": "{{chatId2}}",
               "detail": "working"
+            },
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId2}}",
+              "detail": "complete"
             }
           ]
         }
@@ -832,6 +893,16 @@
                   6
                 ]
               ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": [
+                "{{view1}}",
+                7,
+                7,
+                []
+              ]
             }
           ]
         }
@@ -933,6 +1004,21 @@
                   6
                 ]
               ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": [
+                "{{view1}}",
+                7,
+                7,
+                []
+              ]
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId2}}",
+              "detail": "{{turn1}}"
             }
           ]
         }
@@ -996,6 +1082,11 @@
               "type": "chat-messages",
               "chat": "{{chatId2}}",
               "detail": "{{view1}}"
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": "{{view1}}"
             }
           ]
         }
@@ -1010,6 +1101,17 @@
             {
               "type": "agent-run-finished",
               "chat": "{{chatId1}}",
+              "detail": "{{turn1}}"
+            }
+          ],
+          "{{chatId2}}": [
+            {
+              "type": "chat-session-created",
+              "chat": "{{chatId2}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId2}}",
               "detail": "{{turn1}}"
             }
           ]
@@ -1234,12 +1336,53 @@
           "chat-messages",
           6,
           6
+        ],
+        [
+          "{{chatId2}}",
+          "chat-messages",
+          7,
+          7
+        ],
+        [
+          "{{chatId2}}",
+          "chat-activity-updated",
+          "complete"
+        ],
+        [
+          "{{chatId2}}",
+          "chat-processing-updated",
+          null
+        ],
+        [
+          "{{chatId2}}",
+          "chat-activity-updated",
+          "complete"
+        ],
+        [
+          "{{chatId2}}",
+          "agent-run-finished",
+          "finished"
+        ],
+        [
+          null,
+          "ws-pong"
         ]
       ]
     },
     "replyPayloads": {
       "1": {
         "{{requestOnSocket1-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ],
+        "{{requestOnSocket1-2}}": [
           {
             "serverTime": "{{timestamp}}",
             "processing": {
@@ -1313,6 +1456,15 @@
           },
           {
             "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
           }
         ]
       }
@@ -1494,6 +1646,18 @@
           }
         ]
       },
+      "[\"{{chatId2}}\",\"agent-run-finished\"]": {
+        "1": [
+          {
+            "chatId": "{{chatId2}}",
+            "clientRequestId": "{{uuid}}",
+            "exitCode": 0,
+            "outcome": "finished",
+            "turnId": "{{uuid}}",
+            "type": "agent-run-finished"
+          }
+        ]
+      },
       "[\"{{chatId2}}\",\"chat-activity-updated\"]": {
         "1": [
           {
@@ -1508,6 +1672,16 @@
           },
           {
             "activityStatus": "working",
+            "chatId": "{{chatId2}}",
+            "type": "chat-activity-updated"
+          },
+          {
+            "activityStatus": "complete",
+            "chatId": "{{chatId2}}",
+            "type": "chat-activity-updated"
+          },
+          {
+            "activityStatus": "complete",
             "chatId": "{{chatId2}}",
             "type": "chat-activity-updated"
           }
@@ -1640,6 +1814,16 @@
             "resendCandidates": [],
             "transcriptViewId": "{{uuid}}",
             "type": "chat-messages"
+          },
+          {
+            "chatId": "{{chatId2}}",
+            "firstOrdinal": 7,
+            "lastOrdinal": 7,
+            "messages": [],
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}",
+            "turnId": "{{uuid}}",
+            "type": "chat-messages"
           }
         ]
       },
@@ -1653,6 +1837,11 @@
           {
             "chatId": "{{chatId2}}",
             "phase": "running",
+            "type": "chat-processing-updated"
+          },
+          {
+            "chatId": "{{chatId2}}",
+            "phase": null,
             "type": "chat-processing-updated"
           }
         ]
@@ -1931,6 +2120,16 @@
               "type": "chat-processing-updated",
               "chat": "{{chatId2}}",
               "detail": "running"
+            },
+            {
+              "type": "chat-processing-updated",
+              "chat": "{{chatId2}}",
+              "detail": null
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId2}}",
+              "detail": "{{turn1}}"
             }
           ]
         }
@@ -1954,6 +2153,11 @@
               "type": "chat-activity-updated",
               "chat": "{{chatId2}}",
               "detail": "working"
+            },
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId2}}",
+              "detail": "complete"
             }
           ]
         }
@@ -2086,6 +2290,16 @@
                   6
                 ]
               ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": [
+                "{{view1}}",
+                7,
+                7,
+                []
+              ]
             }
           ]
         }
@@ -2187,6 +2401,21 @@
                   6
                 ]
               ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": [
+                "{{view1}}",
+                7,
+                7,
+                []
+              ]
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId2}}",
+              "detail": "{{turn1}}"
             }
           ]
         }
@@ -2250,6 +2479,11 @@
               "type": "chat-messages",
               "chat": "{{chatId2}}",
               "detail": "{{view1}}"
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": "{{view1}}"
             }
           ]
         }
@@ -2264,6 +2498,17 @@
             {
               "type": "agent-run-finished",
               "chat": "{{chatId1}}",
+              "detail": "{{turn1}}"
+            }
+          ],
+          "{{chatId2}}": [
+            {
+              "type": "chat-session-created",
+              "chat": "{{chatId2}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId2}}",
               "detail": "{{turn1}}"
             }
           ]
@@ -2488,12 +2733,53 @@
           "chat-messages",
           6,
           6
+        ],
+        [
+          "{{chatId2}}",
+          "chat-messages",
+          7,
+          7
+        ],
+        [
+          "{{chatId2}}",
+          "chat-activity-updated",
+          "complete"
+        ],
+        [
+          "{{chatId2}}",
+          "chat-processing-updated",
+          null
+        ],
+        [
+          "{{chatId2}}",
+          "chat-activity-updated",
+          "complete"
+        ],
+        [
+          "{{chatId2}}",
+          "agent-run-finished",
+          "finished"
+        ],
+        [
+          null,
+          "ws-pong"
         ]
       ]
     },
     "replyPayloads": {
       "1": {
         "{{requestOnSocket1-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ],
+        "{{requestOnSocket1-2}}": [
           {
             "serverTime": "{{timestamp}}",
             "processing": {
@@ -2567,6 +2853,15 @@
           },
           {
             "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
           }
         ]
       }
@@ -2748,6 +3043,18 @@
           }
         ]
       },
+      "[\"{{chatId2}}\",\"agent-run-finished\"]": {
+        "1": [
+          {
+            "chatId": "{{chatId2}}",
+            "clientRequestId": "{{uuid}}",
+            "exitCode": 0,
+            "outcome": "finished",
+            "turnId": "{{uuid}}",
+            "type": "agent-run-finished"
+          }
+        ]
+      },
       "[\"{{chatId2}}\",\"chat-activity-updated\"]": {
         "1": [
           {
@@ -2762,6 +3069,16 @@
           },
           {
             "activityStatus": "working",
+            "chatId": "{{chatId2}}",
+            "type": "chat-activity-updated"
+          },
+          {
+            "activityStatus": "complete",
+            "chatId": "{{chatId2}}",
+            "type": "chat-activity-updated"
+          },
+          {
+            "activityStatus": "complete",
             "chatId": "{{chatId2}}",
             "type": "chat-activity-updated"
           }
@@ -2894,6 +3211,16 @@
             "resendCandidates": [],
             "transcriptViewId": "{{uuid}}",
             "type": "chat-messages"
+          },
+          {
+            "chatId": "{{chatId2}}",
+            "firstOrdinal": 7,
+            "lastOrdinal": 7,
+            "messages": [],
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}",
+            "turnId": "{{uuid}}",
+            "type": "chat-messages"
           }
         ]
       },
@@ -2907,6 +3234,11 @@
           {
             "chatId": "{{chatId2}}",
             "phase": "running",
+            "type": "chat-processing-updated"
+          },
+          {
+            "chatId": "{{chatId2}}",
+            "phase": null,
             "type": "chat-processing-updated"
           }
         ]
@@ -3185,6 +3517,16 @@
               "type": "chat-processing-updated",
               "chat": "{{chatId2}}",
               "detail": "running"
+            },
+            {
+              "type": "chat-processing-updated",
+              "chat": "{{chatId2}}",
+              "detail": null
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId2}}",
+              "detail": "{{turn1}}"
             }
           ]
         }
@@ -3208,6 +3550,11 @@
               "type": "chat-activity-updated",
               "chat": "{{chatId2}}",
               "detail": "working"
+            },
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId2}}",
+              "detail": "complete"
             }
           ]
         }
@@ -3340,6 +3687,16 @@
                   6
                 ]
               ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": [
+                "{{view1}}",
+                7,
+                7,
+                []
+              ]
             }
           ]
         }
@@ -3441,6 +3798,21 @@
                   6
                 ]
               ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": [
+                "{{view1}}",
+                7,
+                7,
+                []
+              ]
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId2}}",
+              "detail": "{{turn1}}"
             }
           ]
         }
@@ -3504,6 +3876,11 @@
               "type": "chat-messages",
               "chat": "{{chatId2}}",
               "detail": "{{view1}}"
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": "{{view1}}"
             }
           ]
         }
@@ -3518,6 +3895,17 @@
             {
               "type": "agent-run-finished",
               "chat": "{{chatId1}}",
+              "detail": "{{turn1}}"
+            }
+          ],
+          "{{chatId2}}": [
+            {
+              "type": "chat-session-created",
+              "chat": "{{chatId2}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId2}}",
               "detail": "{{turn1}}"
             }
           ]
@@ -3742,12 +4130,53 @@
           "chat-messages",
           6,
           6
+        ],
+        [
+          "{{chatId2}}",
+          "chat-messages",
+          7,
+          7
+        ],
+        [
+          "{{chatId2}}",
+          "chat-activity-updated",
+          "complete"
+        ],
+        [
+          "{{chatId2}}",
+          "chat-processing-updated",
+          null
+        ],
+        [
+          "{{chatId2}}",
+          "chat-activity-updated",
+          "complete"
+        ],
+        [
+          "{{chatId2}}",
+          "agent-run-finished",
+          "finished"
+        ],
+        [
+          null,
+          "ws-pong"
         ]
       ]
     },
     "replyPayloads": {
       "1": {
         "{{requestOnSocket1-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ],
+        "{{requestOnSocket1-2}}": [
           {
             "serverTime": "{{timestamp}}",
             "processing": {
@@ -4770,16 +5199,7 @@
             "type": "chat-messages"
           },
           {
-            "type": "chat-processing-updated"
-          },
-          {
-            "type": "agent-run-finished"
-          },
-          {
             "type": "chat-messages"
-          },
-          {
-            "type": "chat-processing-updated"
           },
           {
             "type": "chat-messages"
@@ -4818,6 +5238,15 @@
           },
           {
             "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
           }
         ]
       }
@@ -4825,14 +5254,6 @@
     "broadcasts": {
       "[\"{{chatId1}}\",\"agent-run-finished\"]": {
         "1": [
-          {
-            "chatId": "{{chatId1}}",
-            "clientRequestId": "{{uuid}}",
-            "exitCode": 0,
-            "outcome": "finished",
-            "turnId": "{{uuid}}",
-            "type": "agent-run-finished"
-          },
           {
             "chatId": "{{chatId1}}",
             "clientRequestId": "{{uuid}}",
@@ -4852,26 +5273,6 @@
           },
           {
             "activityStatus": "working",
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
-          },
-          {
-            "activityStatus": "working",
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
-          },
-          {
-            "activityStatus": "complete",
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
-          },
-          {
-            "activityStatus": "complete",
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
-          },
-          {
-            "activityStatus": null,
             "chatId": "{{chatId1}}",
             "type": "chat-activity-updated"
           },
@@ -4946,16 +5347,6 @@
             "chatId": "{{chatId1}}",
             "firstOrdinal": 4,
             "lastOrdinal": 4,
-            "messages": [],
-            "resendCandidates": [],
-            "transcriptViewId": "{{uuid}}",
-            "turnId": "{{uuid}}",
-            "type": "chat-messages"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "firstOrdinal": 5,
-            "lastOrdinal": 5,
             "messages": [
               {
                 "message": {
@@ -4973,7 +5364,7 @@
                   "title": "Start agent",
                   "type": "transcript-notice"
                 },
-                "ordinal": 5
+                "ordinal": 4
               }
             ],
             "resendCandidates": [],
@@ -4982,14 +5373,25 @@
           },
           {
             "chatId": "{{chatId1}}",
-            "firstOrdinal": 6,
+            "firstOrdinal": 5,
             "lastOrdinal": 6,
             "messages": [
               {
                 "message": {
-                  "content": "Synthetic result acknowledged.",
+                  "command": "while [ ! -f \"{{fixture1}}/project/release-child-start-command\" ]; do sleep 0.05; done",
                   "timestamp": "{{timestamp}}",
-                  "type": "assistant-message"
+                  "toolId": "call_command_gate_1",
+                  "type": "bash-tool-use"
+                },
+                "ordinal": 5
+              },
+              {
+                "message": {
+                  "content": {},
+                  "isError": false,
+                  "timestamp": "{{timestamp}}",
+                  "toolId": "call_command_gate_1",
+                  "type": "tool-result"
                 },
                 "ordinal": 6
               }
@@ -5002,6 +5404,24 @@
             "chatId": "{{chatId1}}",
             "firstOrdinal": 7,
             "lastOrdinal": 7,
+            "messages": [
+              {
+                "message": {
+                  "content": "Synthetic result acknowledged.",
+                  "timestamp": "{{timestamp}}",
+                  "type": "assistant-message"
+                },
+                "ordinal": 7
+              }
+            ],
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}",
+            "type": "chat-messages"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "firstOrdinal": 8,
+            "lastOrdinal": 8,
             "messages": [],
             "resendCandidates": [],
             "transcriptViewId": "{{uuid}}",
@@ -5026,16 +5446,6 @@
             "chatId": "{{chatId1}}",
             "phase": null,
             "type": "chat-processing-updated"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "phase": "running",
-            "type": "chat-processing-updated"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "phase": null,
-            "type": "chat-processing-updated"
           }
         ]
       },
@@ -5044,6 +5454,18 @@
           {
             "chatId": "{{chatId1}}",
             "type": "chat-session-created"
+          }
+        ]
+      },
+      "[\"{{chatId2}}\",\"agent-run-finished\"]": {
+        "1": [
+          {
+            "chatId": "{{chatId2}}",
+            "clientRequestId": "{{uuid}}",
+            "exitCode": 0,
+            "outcome": "finished",
+            "turnId": "{{uuid}}",
+            "type": "agent-run-finished"
           }
         ]
       },
@@ -5061,6 +5483,16 @@
           },
           {
             "activityStatus": "working",
+            "chatId": "{{chatId2}}",
+            "type": "chat-activity-updated"
+          },
+          {
+            "activityStatus": "complete",
+            "chatId": "{{chatId2}}",
+            "type": "chat-activity-updated"
+          },
+          {
+            "activityStatus": "complete",
             "chatId": "{{chatId2}}",
             "type": "chat-activity-updated"
           }
@@ -5193,6 +5625,16 @@
             "resendCandidates": [],
             "transcriptViewId": "{{uuid}}",
             "type": "chat-messages"
+          },
+          {
+            "chatId": "{{chatId2}}",
+            "firstOrdinal": 7,
+            "lastOrdinal": 7,
+            "messages": [],
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}",
+            "turnId": "{{uuid}}",
+            "type": "chat-messages"
           }
         ]
       },
@@ -5206,6 +5648,11 @@
           {
             "chatId": "{{chatId2}}",
             "phase": "running",
+            "type": "chat-processing-updated"
+          },
+          {
+            "chatId": "{{chatId2}}",
+            "phase": null,
             "type": "chat-processing-updated"
           }
         ]
@@ -5477,21 +5924,6 @@
               "type": "agent-run-finished",
               "chat": "{{chatId1}}",
               "detail": "{{turn1}}"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
-              "detail": "running"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
-            },
-            {
-              "type": "agent-run-finished",
-              "chat": "{{chatId1}}",
-              "detail": "{{turn2}}"
             }
           ],
           "{{chatId2}}": [
@@ -5499,6 +5931,16 @@
               "type": "chat-processing-updated",
               "chat": "{{chatId2}}",
               "detail": "running"
+            },
+            {
+              "type": "chat-processing-updated",
+              "chat": "{{chatId2}}",
+              "detail": null
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId2}}",
+              "detail": "{{turn1}}"
             }
           ]
         }
@@ -5515,21 +5957,6 @@
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
               "detail": "complete"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "complete"
             }
           ],
           "{{chatId2}}": [
@@ -5537,6 +5964,11 @@
               "type": "chat-activity-updated",
               "chat": "{{chatId2}}",
               "detail": "working"
+            },
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId2}}",
+              "detail": "complete"
             }
           ]
         }
@@ -5582,18 +6014,9 @@
               "detail": [
                 "{{view1}}",
                 4,
-                4,
-                []
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                5,
                 5,
                 [
+                  4,
                   5
                 ]
               ]
@@ -5605,6 +6028,18 @@
                 "{{view1}}",
                 6,
                 6,
+                [
+                  6
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                7,
+                7,
                 []
               ]
             }
@@ -5679,6 +6114,16 @@
                   6
                 ]
               ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": [
+                "{{view1}}",
+                7,
+                7,
+                []
+              ]
             }
           ]
         }
@@ -5724,23 +6169,9 @@
               "detail": [
                 "{{view1}}",
                 4,
-                4,
-                []
-              ]
-            },
-            {
-              "type": "agent-run-finished",
-              "chat": "{{chatId1}}",
-              "detail": "{{turn1}}"
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                5,
                 5,
                 [
+                  4,
                   5
                 ]
               ]
@@ -5752,13 +6183,25 @@
                 "{{view1}}",
                 6,
                 6,
+                [
+                  6
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                7,
+                7,
                 []
               ]
             },
             {
               "type": "agent-run-finished",
               "chat": "{{chatId1}}",
-              "detail": "{{turn2}}"
+              "detail": "{{turn1}}"
             }
           ],
           "{{chatId2}}": [
@@ -5795,6 +6238,21 @@
                   6
                 ]
               ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": [
+                "{{view1}}",
+                7,
+                7,
+                []
+              ]
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId2}}",
+              "detail": "{{turn1}}"
             }
           ]
         }
@@ -5863,6 +6321,11 @@
               "type": "chat-messages",
               "chat": "{{chatId2}}",
               "detail": "{{view1}}"
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": "{{view1}}"
             }
           ]
         }
@@ -5878,11 +6341,17 @@
               "type": "agent-run-finished",
               "chat": "{{chatId1}}",
               "detail": "{{turn1}}"
+            }
+          ],
+          "{{chatId2}}": [
+            {
+              "type": "chat-session-created",
+              "chat": "{{chatId2}}"
             },
             {
               "type": "agent-run-finished",
-              "chat": "{{chatId1}}",
-              "detail": "{{turn2}}"
+              "chat": "{{chatId2}}",
+              "detail": "{{turn1}}"
             }
           ]
         }
@@ -6005,40 +6474,14 @@
           "working"
         ],
         [
-          "{{chatId1}}",
-          "chat-messages",
-          4,
-          4
-        ],
-        [
-          "{{chatId1}}",
-          "chat-activity-updated",
-          "complete"
-        ],
-        [
-          "{{chatId1}}",
-          "chat-processing-updated",
-          null
-        ],
-        [
-          "{{chatId1}}",
-          "chat-activity-updated",
-          "complete"
-        ],
-        [
-          "{{chatId1}}",
-          "agent-run-finished",
-          "finished"
+          "{{chatId2}}",
+          "chat-list-refresh-requested",
+          "chat-added"
         ],
         [
           null,
           "settings-changed",
           2
-        ],
-        [
-          "{{chatId2}}",
-          "chat-list-refresh-requested",
-          "chat-added"
         ],
         [
           "{{chatId2}}",
@@ -6054,29 +6497,14 @@
         [
           "{{chatId1}}",
           "chat-messages",
-          5,
-          5
+          4,
+          4
         ],
         [
           "{{chatId2}}",
           "chat-messages",
           2,
           2
-        ],
-        [
-          "{{chatId1}}",
-          "chat-activity-updated",
-          null
-        ],
-        [
-          "{{chatId1}}",
-          "chat-processing-updated",
-          "running"
-        ],
-        [
-          "{{chatId1}}",
-          "chat-activity-updated",
-          "working"
         ],
         [
           "{{chatId2}}",
@@ -6087,7 +6515,7 @@
         [
           "{{chatId1}}",
           "chat-messages",
-          6,
+          5,
           6
         ],
         [
@@ -6095,6 +6523,12 @@
           "chat-messages",
           7,
           7
+        ],
+        [
+          "{{chatId1}}",
+          "chat-messages",
+          8,
+          8
         ],
         [
           "{{chatId1}}",
@@ -6147,12 +6581,53 @@
           "chat-messages",
           6,
           6
+        ],
+        [
+          "{{chatId2}}",
+          "chat-messages",
+          7,
+          7
+        ],
+        [
+          "{{chatId2}}",
+          "chat-activity-updated",
+          "complete"
+        ],
+        [
+          "{{chatId2}}",
+          "chat-processing-updated",
+          null
+        ],
+        [
+          "{{chatId2}}",
+          "chat-activity-updated",
+          "complete"
+        ],
+        [
+          "{{chatId2}}",
+          "agent-run-finished",
+          "finished"
+        ],
+        [
+          null,
+          "ws-pong"
         ]
       ]
     },
     "replyPayloads": {
       "1": {
         "{{requestOnSocket1-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ],
+        "{{requestOnSocket1-2}}": [
           {
             "serverTime": "{{timestamp}}",
             "processing": {
@@ -6175,19 +6650,7 @@
             "type": "chat-processing-updated"
           },
           {
-            "type": "chat-messages"
-          },
-          {
-            "type": "chat-messages"
-          },
-          {
             "type": "chat-processing-updated"
-          },
-          {
-            "type": "chat-messages"
-          },
-          {
-            "type": "chat-messages"
           },
           {
             "type": "chat-processing-updated"
@@ -6196,16 +6659,7 @@
             "type": "agent-run-finished"
           },
           {
-            "type": "chat-messages"
-          },
-          {
             "type": "chat-processing-updated"
-          },
-          {
-            "type": "chat-messages"
-          },
-          {
-            "type": "chat-messages"
           },
           {
             "type": "chat-processing-updated"
@@ -6238,6 +6692,15 @@
           },
           {
             "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
           }
         ]
       }
@@ -6321,115 +6784,6 @@
           }
         ]
       },
-      "[\"{{chatId1}}\",\"chat-messages\"]": {
-        "1": [
-          {
-            "chatId": "{{chatId1}}",
-            "firstOrdinal": 1,
-            "lastOrdinal": 1,
-            "messages": [
-              {
-                "message": {
-                  "content": "Issue the synthetic command.",
-                  "metadata": {
-                    "clientMessageId": "{{uuid}}"
-                  },
-                  "timestamp": "{{timestamp}}",
-                  "type": "user-message"
-                },
-                "ordinal": 1
-              }
-            ],
-            "resendCandidates": [],
-            "transcriptViewId": "{{uuid}}",
-            "type": "chat-messages"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "firstOrdinal": 2,
-            "lastOrdinal": 2,
-            "messages": [],
-            "resendCandidates": [],
-            "transcriptViewId": "{{uuid}}",
-            "type": "chat-messages"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "firstOrdinal": 3,
-            "lastOrdinal": 3,
-            "messages": [],
-            "resendCandidates": [],
-            "transcriptViewId": "{{uuid}}",
-            "type": "chat-messages"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "firstOrdinal": 4,
-            "lastOrdinal": 4,
-            "messages": [],
-            "resendCandidates": [],
-            "transcriptViewId": "{{uuid}}",
-            "turnId": "{{uuid}}",
-            "type": "chat-messages"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "firstOrdinal": 5,
-            "lastOrdinal": 5,
-            "messages": [
-              {
-                "message": {
-                  "content": "Start agent (task): accepted; chat {{chatId2}}.",
-                  "detail": {
-                    "async": true,
-                    "chatId": "{{chatId2}}",
-                    "ref": "task",
-                    "requestOrdinal": 3,
-                    "requestViewId": "{{uuid}}",
-                    "status": "accepted",
-                    "type": "agent-start-outcome"
-                  },
-                  "timestamp": "{{timestamp}}",
-                  "title": "Start agent",
-                  "type": "transcript-notice"
-                },
-                "ordinal": 5
-              }
-            ],
-            "resendCandidates": [],
-            "transcriptViewId": "{{uuid}}",
-            "type": "chat-messages"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "firstOrdinal": 6,
-            "lastOrdinal": 6,
-            "messages": [
-              {
-                "message": {
-                  "content": "Synthetic result acknowledged.",
-                  "timestamp": "{{timestamp}}",
-                  "type": "assistant-message"
-                },
-                "ordinal": 6
-              }
-            ],
-            "resendCandidates": [],
-            "transcriptViewId": "{{uuid}}",
-            "type": "chat-messages"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "firstOrdinal": 7,
-            "lastOrdinal": 7,
-            "messages": [],
-            "resendCandidates": [],
-            "transcriptViewId": "{{uuid}}",
-            "turnId": "{{uuid}}",
-            "type": "chat-messages"
-          }
-        ]
-      },
       "[\"{{chatId1}}\",\"chat-processing-updated\"]": {
         "1": [
           {
@@ -6467,6 +6821,18 @@
           }
         ]
       },
+      "[\"{{chatId2}}\",\"agent-run-finished\"]": {
+        "1": [
+          {
+            "chatId": "{{chatId2}}",
+            "clientRequestId": "{{uuid}}",
+            "exitCode": 0,
+            "outcome": "finished",
+            "turnId": "{{uuid}}",
+            "type": "agent-run-finished"
+          }
+        ]
+      },
       "[\"{{chatId2}}\",\"chat-activity-updated\"]": {
         "1": [
           {
@@ -6481,6 +6847,16 @@
           },
           {
             "activityStatus": "working",
+            "chatId": "{{chatId2}}",
+            "type": "chat-activity-updated"
+          },
+          {
+            "activityStatus": "complete",
+            "chatId": "{{chatId2}}",
+            "type": "chat-activity-updated"
+          },
+          {
+            "activityStatus": "complete",
             "chatId": "{{chatId2}}",
             "type": "chat-activity-updated"
           }
@@ -6613,6 +6989,16 @@
             "resendCandidates": [],
             "transcriptViewId": "{{uuid}}",
             "type": "chat-messages"
+          },
+          {
+            "chatId": "{{chatId2}}",
+            "firstOrdinal": 7,
+            "lastOrdinal": 7,
+            "messages": [],
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}",
+            "turnId": "{{uuid}}",
+            "type": "chat-messages"
           }
         ]
       },
@@ -6626,6 +7012,11 @@
           {
             "chatId": "{{chatId2}}",
             "phase": "running",
+            "type": "chat-processing-updated"
+          },
+          {
+            "chatId": "{{chatId2}}",
+            "phase": null,
             "type": "chat-processing-updated"
           }
         ]
@@ -6877,6 +7268,106 @@
             "type": "settings-changed"
           }
         ]
+      },
+      "[\"{{chatId1}}\",\"chat-messages\"]": {
+        "1": [
+          {
+            "chatId": "{{chatId1}}",
+            "transcriptViewId": "{{uuid}}",
+            "messages": [
+              {
+                "ordinal": 1,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "content": "Issue the synthetic command.",
+                  "metadata": {
+                    "clientMessageId": "{{uuid}}"
+                  },
+                  "type": "user-message"
+                }
+              }
+            ],
+            "firstOrdinal": 1,
+            "lastOrdinal": 1,
+            "resendCandidates": [],
+            "type": "chat-messages"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "transcriptViewId": "{{uuid}}",
+            "messages": [],
+            "firstOrdinal": 2,
+            "lastOrdinal": 2,
+            "resendCandidates": [],
+            "type": "chat-messages"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "transcriptViewId": "{{uuid}}",
+            "messages": [],
+            "firstOrdinal": 3,
+            "lastOrdinal": 3,
+            "resendCandidates": [],
+            "type": "chat-messages"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "transcriptViewId": "{{uuid}}",
+            "messages": [],
+            "firstOrdinal": 4,
+            "lastOrdinal": 4,
+            "resendCandidates": [],
+            "turnId": "{{uuid}}",
+            "type": "chat-messages"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "transcriptViewId": "{{uuid}}",
+            "messages": [
+              {
+                "ordinal": 5,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "content": "Synthetic result acknowledged.",
+                  "type": "assistant-message"
+                }
+              }
+            ],
+            "firstOrdinal": 5,
+            "lastOrdinal": 5,
+            "resendCandidates": [],
+            "type": "chat-messages"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "transcriptViewId": "{{uuid}}",
+            "messages": [],
+            "firstOrdinal": 6,
+            "lastOrdinal": 6,
+            "resendCandidates": [],
+            "turnId": "{{uuid}}",
+            "type": "chat-messages"
+          }
+        ]
+      },
+      "[\"{{chatId1}}\",\"independent-transcript-notices\"]": {
+        "1": [
+          {
+            "timestamp": "{{timestamp}}",
+            "content": "Start agent (task): accepted; chat {{chatId2}}.",
+            "detail": {
+              "type": "agent-start-outcome",
+              "ref": "task",
+              "async": true,
+              "requestViewId": "{{uuid}}",
+              "requestOrdinal": 3,
+              "status": "accepted",
+              "chatId": "{{chatId2}}"
+            },
+            "title": "Start agent",
+            "type": "transcript-notice"
+          }
+        ]
       }
     },
     "chatOrder": {
@@ -6919,6 +7410,16 @@
               "type": "chat-processing-updated",
               "chat": "{{chatId2}}",
               "detail": "running"
+            },
+            {
+              "type": "chat-processing-updated",
+              "chat": "{{chatId2}}",
+              "detail": null
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId2}}",
+              "detail": "{{turn1}}"
             }
           ]
         }
@@ -6957,6 +7458,11 @@
               "type": "chat-activity-updated",
               "chat": "{{chatId2}}",
               "detail": "working"
+            },
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId2}}",
+              "detail": "complete"
             }
           ]
         }
@@ -7099,6 +7605,16 @@
                   6
                 ]
               ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": [
+                "{{view1}}",
+                7,
+                7,
+                []
+              ]
             }
           ]
         }
@@ -7215,6 +7731,21 @@
                   6
                 ]
               ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": [
+                "{{view1}}",
+                7,
+                7,
+                []
+              ]
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId2}}",
+              "detail": "{{turn1}}"
             }
           ]
         }
@@ -7283,6 +7814,11 @@
               "type": "chat-messages",
               "chat": "{{chatId2}}",
               "detail": "{{view1}}"
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": "{{view1}}"
             }
           ]
         }
@@ -7303,6 +7839,17 @@
               "type": "agent-run-finished",
               "chat": "{{chatId1}}",
               "detail": "{{turn2}}"
+            }
+          ],
+          "{{chatId2}}": [
+            {
+              "type": "chat-session-created",
+              "chat": "{{chatId2}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId2}}",
+              "detail": "{{turn1}}"
             }
           ]
         }
@@ -7425,14 +7972,14 @@
           "working"
         ],
         [
-          "{{chatId2}}",
-          "chat-list-refresh-requested",
-          "chat-added"
-        ],
-        [
           null,
           "settings-changed",
           2
+        ],
+        [
+          "{{chatId2}}",
+          "chat-list-refresh-requested",
+          "chat-added"
         ],
         [
           "{{chatId1}}",
@@ -7567,12 +8114,53 @@
           "chat-messages",
           6,
           6
+        ],
+        [
+          "{{chatId2}}",
+          "chat-messages",
+          7,
+          7
+        ],
+        [
+          "{{chatId2}}",
+          "chat-activity-updated",
+          "complete"
+        ],
+        [
+          "{{chatId2}}",
+          "chat-processing-updated",
+          null
+        ],
+        [
+          "{{chatId2}}",
+          "chat-activity-updated",
+          "complete"
+        ],
+        [
+          "{{chatId2}}",
+          "agent-run-finished",
+          "finished"
+        ],
+        [
+          null,
+          "ws-pong"
         ]
       ]
     },
     "replyPayloads": {
       "1": {
         "{{requestOnSocket1-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ],
+        "{{requestOnSocket1-2}}": [
           {
             "serverTime": "{{timestamp}}",
             "processing": {
@@ -7658,6 +8246,15 @@
           },
           {
             "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
           }
         ]
       }
@@ -7887,6 +8484,18 @@
           }
         ]
       },
+      "[\"{{chatId2}}\",\"agent-run-finished\"]": {
+        "1": [
+          {
+            "chatId": "{{chatId2}}",
+            "clientRequestId": "{{uuid}}",
+            "exitCode": 0,
+            "outcome": "finished",
+            "turnId": "{{uuid}}",
+            "type": "agent-run-finished"
+          }
+        ]
+      },
       "[\"{{chatId2}}\",\"chat-activity-updated\"]": {
         "1": [
           {
@@ -7901,6 +8510,16 @@
           },
           {
             "activityStatus": "working",
+            "chatId": "{{chatId2}}",
+            "type": "chat-activity-updated"
+          },
+          {
+            "activityStatus": "complete",
+            "chatId": "{{chatId2}}",
+            "type": "chat-activity-updated"
+          },
+          {
+            "activityStatus": "complete",
             "chatId": "{{chatId2}}",
             "type": "chat-activity-updated"
           }
@@ -8033,6 +8652,16 @@
             "resendCandidates": [],
             "transcriptViewId": "{{uuid}}",
             "type": "chat-messages"
+          },
+          {
+            "chatId": "{{chatId2}}",
+            "firstOrdinal": 7,
+            "lastOrdinal": 7,
+            "messages": [],
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}",
+            "turnId": "{{uuid}}",
+            "type": "chat-messages"
           }
         ]
       },
@@ -8046,6 +8675,11 @@
           {
             "chatId": "{{chatId2}}",
             "phase": "running",
+            "type": "chat-processing-updated"
+          },
+          {
+            "chatId": "{{chatId2}}",
+            "phase": null,
             "type": "chat-processing-updated"
           }
         ]
@@ -8339,6 +8973,16 @@
               "type": "chat-processing-updated",
               "chat": "{{chatId2}}",
               "detail": "running"
+            },
+            {
+              "type": "chat-processing-updated",
+              "chat": "{{chatId2}}",
+              "detail": null
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId2}}",
+              "detail": "{{turn1}}"
             }
           ]
         }
@@ -8377,6 +9021,11 @@
               "type": "chat-activity-updated",
               "chat": "{{chatId2}}",
               "detail": "working"
+            },
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId2}}",
+              "detail": "complete"
             }
           ]
         }
@@ -8519,6 +9168,16 @@
                   6
                 ]
               ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": [
+                "{{view1}}",
+                7,
+                7,
+                []
+              ]
             }
           ]
         }
@@ -8635,6 +9294,21 @@
                   6
                 ]
               ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": [
+                "{{view1}}",
+                7,
+                7,
+                []
+              ]
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId2}}",
+              "detail": "{{turn1}}"
             }
           ]
         }
@@ -8703,6 +9377,11 @@
               "type": "chat-messages",
               "chat": "{{chatId2}}",
               "detail": "{{view1}}"
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": "{{view1}}"
             }
           ]
         }
@@ -8723,6 +9402,17 @@
               "type": "agent-run-finished",
               "chat": "{{chatId1}}",
               "detail": "{{turn2}}"
+            }
+          ],
+          "{{chatId2}}": [
+            {
+              "type": "chat-session-created",
+              "chat": "{{chatId2}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId2}}",
+              "detail": "{{turn1}}"
             }
           ]
         }
@@ -8835,11 +9525,6 @@
           3
         ],
         [
-          null,
-          "settings-changed",
-          2
-        ],
-        [
           "{{chatId2}}",
           "chat-processing-updated",
           "running"
@@ -8848,6 +9533,11 @@
           "{{chatId2}}",
           "chat-activity-updated",
           "working"
+        ],
+        [
+          null,
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -8987,12 +9677,53 @@
           "chat-messages",
           6,
           6
+        ],
+        [
+          "{{chatId2}}",
+          "chat-messages",
+          7,
+          7
+        ],
+        [
+          "{{chatId2}}",
+          "chat-activity-updated",
+          "complete"
+        ],
+        [
+          "{{chatId2}}",
+          "chat-processing-updated",
+          null
+        ],
+        [
+          "{{chatId2}}",
+          "chat-activity-updated",
+          "complete"
+        ],
+        [
+          "{{chatId2}}",
+          "agent-run-finished",
+          "finished"
+        ],
+        [
+          null,
+          "ws-pong"
         ]
       ]
     },
     "replyPayloads": {
       "1": {
         "{{requestOnSocket1-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ],
+        "{{requestOnSocket1-2}}": [
           {
             "serverTime": "{{timestamp}}",
             "processing": {
