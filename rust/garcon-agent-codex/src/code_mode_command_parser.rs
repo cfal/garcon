@@ -27,17 +27,18 @@ const MAX_COMMANDS: usize = 64;
 
 // Oxc parses and SemanticBuilder walks with unbounded recursion, and every
 // nesting level consumes at least one source byte, so only the source length
-// bounds the stack a program can need. The worst cases measured on x86-64
-// Linux are 4,992 bytes per source byte in debug (unclosed `(`) and 1,216 in
-// release (unclosed array destructuring); rust/parity/known-differences.md has
-// the table. The projection's own walks run on the same stack, and Oxc's arena
-// AST drops without recursion.
-const MEASURED_STACK_PER_SOURCE_BYTE: usize = if cfg!(debug_assertions) { 4_992 } else { 1_216 };
+// bounds the stack a program can need. The constants round up the largest
+// stack per source byte measured on x86-64 Linux: in release, unclosed `([` at
+// 1,225 (measured by the test warden) and unclosed array destructuring at
+// 1,216; in debug, unclosed `(` at 4,992 (4,980 in the warden's run).
+// rust/parity/known-differences.md has the table. The projection's own walks
+// run on the same stack, and Oxc's arena AST drops without recursion.
+const WORST_STACK_PER_SOURCE_BYTE: usize = if cfg!(debug_assertions) { 5_120 } else { 1_280 };
 // Regex patterns are parsed inside the program walk, at its depth, and their
 // parser costs up to 18,689 bytes of debug stack per nesting level (1,456 in
 // release, for `v`-mode classes). A pattern's nesting is bounded by its `(`
 // and `[` count, and so by the source's.
-const MEASURED_STACK_PER_REGEX_BRACKET: usize = if cfg!(debug_assertions) {
+const WORST_STACK_PER_REGEX_BRACKET: usize = if cfg!(debug_assertions) {
     18_689
 } else {
     1_456
@@ -47,13 +48,21 @@ const STACK_BASE_BYTES: usize = 256 * 1024;
 // A thread's stack is reserved address space, committed only as it is
 // touched (std requests a reservation on Windows), so its margin is free.
 // Starting and joining the thread costs about 80 to 90 us; a program whose
-// need at a smaller margin, still above other targets' frame sizes, fits the
-// caller's remaining stack runs inline instead (up to about 2 KiB on an 8 MiB
-// release stack).
+// need at a smaller margin fits the caller's remaining stack runs inline
+// instead (up to about 2 KiB on an 8 MiB release stack). The maxima were
+// measured in release on x86-64 Linux; debug builds and other targets, whose
+// frames can be larger, use a wider inline margin.
 const THREAD_STACK_FACTOR: usize = 8;
-const INLINE_STACK_FACTOR: usize = 3;
+const INLINE_STACK_FACTOR: usize = if cfg!(all(
+    not(debug_assertions),
+    target_arch = "x86_64",
+    target_os = "linux"
+)) {
+    3
+} else {
+    5
+};
 const PROJECTION_SITE: &str = "codex.code_mode.projection";
-const LOG_SITE: &str = "codex.code_mode.projection_log";
 
 struct RecognizedProgram<'a> {
     commands: Vec<String>,
@@ -71,13 +80,18 @@ pub fn project_codex_code_mode_commands(source: &str) -> Option<CodexCodeModeCom
     if source.len() > MAX_SOURCE_BYTES {
         return None;
     }
-    let fits_inline = stacker::remaining_stack()
-        .is_some_and(|remaining| remaining >= stack_bytes(source, INLINE_STACK_FACTOR));
+    // A failed stack query takes the thread path.
+    let fits_inline = contain_sync(PROJECTION_SITE, || fits_inline(source)).unwrap_or(false);
     settle(if fits_inline {
         Ok(contain_sync(PROJECTION_SITE, || project(source)))
     } else {
         on_projection_thread(stack_bytes(source, THREAD_STACK_FACTOR), || project(source))
     })
+}
+
+fn fits_inline(source: &str) -> bool {
+    stacker::remaining_stack()
+        .is_some_and(|remaining| remaining >= stack_bytes(source, INLINE_STACK_FACTOR))
 }
 
 fn stack_bytes(source: &str, factor: usize) -> usize {
@@ -88,8 +102,8 @@ fn stack_bytes(source: &str, factor: usize) -> usize {
         .min(MAX_REGEX_BRACKETS);
     STACK_BASE_BYTES
         + factor
-            * (source.len() * MEASURED_STACK_PER_SOURCE_BYTE
-                + brackets * MEASURED_STACK_PER_REGEX_BRACKET)
+            * (source.len() * WORST_STACK_PER_SOURCE_BYTE
+                + brackets * WORST_STACK_PER_REGEX_BRACKET)
 }
 
 /// Runs `work` contained on a scoped thread with a `stack`-byte reservation
@@ -111,20 +125,12 @@ fn on_projection_thread<T: Send>(
 fn settle(
     projected: io::Result<Result<Option<CodexCodeModeCommandProjection>, PanicReport>>,
 ) -> Option<CodexCodeModeCommandProjection> {
-    let failure = match projected {
+    let logger = create_logger("codex-code-mode");
+    match projected {
         Ok(Ok(projection)) => return projection,
-        Ok(Err(report)) => Ok(report),
-        Err(error) => Err(error),
-    };
-    // A panicking logger must not unwind out of the projection.
-    let _ = contain_sync(LOG_SITE, || {
-        test_fault::maybe_panic(LOG_SITE);
-        let logger = create_logger("codex-code-mode");
-        match failure {
-            Ok(report) => report.log(&logger, "Code Mode projection"),
-            Err(error) => logger.warn(&format!("Code Mode projection thread failed: {error}")),
-        }
-    });
+        Ok(Err(report)) => report.log_with(&logger, "Code Mode projection", &[]),
+        Err(error) => logger.warn(&format!("Code Mode projection thread failed: {error}")),
+    }
     None
 }
 
