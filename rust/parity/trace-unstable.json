@@ -1356,5 +1356,12 @@
     "test": "scripted provider agent commands > claude accepts a child start with model-only selection and receives its private result through its real binary",
     "path": "$.broadcasts",
     "reason": "Control disposition race (known-differences.md#accepted-interleaving): parent ordinals 5-7 are terminal, acknowledgment, terminal when queued; ordinals 5-6 are acknowledgment, terminal when steered. Both deliver the acknowledgment once. No single golden represents both branches."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/pull-request-reviews.test.ts",
+    "test": "reviews a pull request in a chat and posts it once through the executor's gh (in-process)",
+    "path": "$.broadcasts",
+    "reason": "Three original captures have 17, 16, and 17 pull-request-reviews-invalidated frames on socket 1. The second capture has one fewer invalidation before the second review chat starts, not a missing capture tail. The original publication count has no single golden."
   }
 ]

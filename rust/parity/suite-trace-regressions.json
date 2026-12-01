@@ -32,6 +32,22 @@
         "expected": "7 items",
         "actual": "5 items: [{\"type\":\"transcript-search-status\",\"chat\":null,\"detail\":\"opening\"},{\"type\":\"transcript-search-status\",\"chat\":null,\"d...",
         "classification": "contract: missing degraded and rebuilding startup phases"
+      },
+      {
+        "suite": "integration-tests/tests/server/pull-request-reviews.test.ts",
+        "test": "reviews a pull request in a chat and posts it once through the executor's gh (remote-controller-dials)",
+        "path": "$.broadcasts[\"[null,\\\"pull-request-reviews-invalidated\\\"]\"][\"1\"]",
+        "expected": "17 items",
+        "actual": "15 items: [{\"revision\":1,\"type\":\"pull-request-reviews-invalidated\"},{\"revision\":3,\"type\":\"pull-request-reviews-invalidated\"},{\"...",
+        "note": "Two fewer PR-review invalidations inside the stream in both native samples, with the final revision and per-chat tracks delivered."
+      },
+      {
+        "suite": "integration-tests/tests/server/pull-request-reviews.test.ts",
+        "test": "reviews a pull request in a chat and posts it once through the executor's gh (remote-executor-dials)",
+        "path": "$.broadcasts[\"[null,\\\"pull-request-reviews-invalidated\\\"]\"][\"1\"]",
+        "expected": "17 items",
+        "actual": "15 items: [{\"revision\":1,\"type\":\"pull-request-reviews-invalidated\"},{\"revision\":3,\"type\":\"pull-request-reviews-invalidated\"},{\"...",
+        "note": "Two fewer PR-review invalidations inside the stream in both native samples, with the final revision and per-chat tracks delivered."
       }
     ],
     "controller-dials": [
