@@ -44,13 +44,6 @@
         "intermittent": true
       },
       {
-        "suite": "integration-tests/tests/server/codex-scripted-steer.test.ts",
-        "test": "scripted Codex strict steering > steers the active turn once ahead of a paused future queue",
-        "path": "$.broadcastOrder[\"1\"][\"{{chatId1}}\"][3].type",
-        "expected": "\"chat-processing-updated\"",
-        "actual": "\"chat-messages\""
-      },
-      {
         "suite": "integration-tests/tests/server/codex-scripted-terminal-errors.test.ts",
         "test": "preserves terminal model_not_found failures through native pagination and restart",
         "path": "$.broadcastOrder[\"1\"][\"{{chatId1}}\"]",
