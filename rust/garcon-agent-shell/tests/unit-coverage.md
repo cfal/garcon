@@ -12,6 +12,8 @@ stands for the original file without carrying every title by name.
 Raw cancellation-token checks use
 [`garcon-agents-common::execution::admission::check_signal`](../../garcon-agents-common/src/execution/admission.rs).
 The provider tests below still exercise their original cancellation boundaries.
+`src/tests/mod.rs`: `fences_shell_admission_while_shutdown_drains_a_native_invocation`
+holds shutdown open to check that no new invocation can write a native journal.
 
 | Original file | Tests | Status | Coverage |
 | --- | ---: | --- | --- |
