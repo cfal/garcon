@@ -4,6 +4,7 @@ use std::path::Path;
 use async_trait::async_trait;
 use futures::channel::oneshot;
 use garcon_base::errors::{ErrorInput, diagnostic_error_code};
+use garcon_base::panic_containment::test_fault;
 use garcon_contract::agent_integration::{
     AgentConfigurationDescriptor, AgentConfigurationSource, AgentDescriptor,
     AgentSettingDescriptor, AgentSettingsEnvelope,
@@ -53,6 +54,7 @@ impl Fixture {
 impl AgentLifecycle for Fixture {
     async fn migrate_owned_storage(&self) -> ExecutorResult<()> {
         self.call("migrate");
+        test_fault::maybe_panic("integration_registry.test_migrate");
         Ok(())
     }
     async fn start(&self) -> ExecutorResult<()> {
@@ -60,6 +62,7 @@ impl AgentLifecycle for Fixture {
         let startup = self.startup.take();
         if let Some(startup) = startup {
             startup.await?;
+            test_fault::maybe_panic("integration_registry.test_resumed_start");
         }
         if let Some(error) = &self.fail_start {
             return Err(error.clone().into());
@@ -68,6 +71,7 @@ impl AgentLifecycle for Fixture {
     }
     async fn stop(&self) -> ExecutorResult<()> {
         self.call("stop");
+        test_fault::maybe_panic("integration_registry.test_stop");
         if self.fail_stop {
             return Err(format!("stop {}", self.host.agent_id).into());
         }
@@ -584,6 +588,97 @@ async fn concurrent_start_and_stop_share_the_process_owned_lifecycle() {
                     .collect::<Vec<_>>(),
                 ["migrate", "start", "stop"]
             );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn panicking_provider_lifecycle_settles_waiters_rolls_back_and_can_retry() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let workspace = tempfile::tempdir().unwrap();
+            let observation = Rc::new(Observation::default());
+            let alpha = FixtureClass::new("alpha", observation.clone());
+            let (release, startup) = oneshot::channel();
+            let beta = FixtureClass {
+                startup: Some(startup).into(),
+                ..FixtureClass::new("beta", observation.clone())
+            };
+            let registry =
+                IntegrationRegistry::from_classes(&[&alpha, &beta], &factory(workspace.path()))
+                    .unwrap();
+
+            {
+                let _fault = test_fault::arm_once("integration_registry.test_migrate");
+                assert!(registry.start().await.is_err());
+                assert!(registry.lifecycle.borrow().start.is_none());
+            }
+
+            let _fault = test_fault::arm_once("integration_registry.test_resumed_start");
+            let mut first = std::pin::pin!(registry.start());
+            let mut second = std::pin::pin!(registry.start());
+            assert!(futures::poll!(first.as_mut()).is_pending());
+            assert!(futures::poll!(second.as_mut()).is_pending());
+            tokio::task::yield_now().await;
+            release.send(()).unwrap();
+            let (first, second) = tokio::time::timeout(std::time::Duration::from_secs(2), async {
+                tokio::join!(first, second)
+            })
+            .await
+            .unwrap();
+            let first = first.unwrap_err();
+            let second = second.unwrap_err();
+            assert!(std::ptr::eq(
+                first.source().unwrap(),
+                second.source().unwrap()
+            ));
+            assert_eq!(
+                observation.calls.borrow().last().unwrap(),
+                &("alpha".into(), "stop")
+            );
+            assert!(registry.lifecycle.borrow().start.is_none());
+            registry.start().await.unwrap();
+
+            let _fault = test_fault::arm_once("integration_registry.test_stop");
+            let (first, second) = tokio::join!(registry.stop(), registry.stop());
+            assert!(first.is_err() && second.is_err());
+            assert!(
+                observation
+                    .calls
+                    .borrow()
+                    .ends_with(&[("beta".into(), "stop"), ("alpha".into(), "stop")])
+            );
+            assert!(registry.lifecycle.borrow().stop.is_none());
+            registry.start().await.unwrap();
+            registry.stop().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_panic_after_the_lifecycle_settles_still_frees_its_slot() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let workspace = tempfile::tempdir().unwrap();
+            let observation = Rc::new(Observation::default());
+            let alpha = FixtureClass::new("alpha", observation.clone());
+            let registry =
+                IntegrationRegistry::from_classes(&[&alpha], &factory(workspace.path())).unwrap();
+            {
+                let _fault = test_fault::arm_once("integration_registry.settle");
+                let (first, second) = tokio::join!(registry.start(), registry.start());
+                assert!(first.is_err() && second.is_err());
+            }
+            assert!(registry.lifecycle.borrow().start.is_none());
+            registry.start().await.unwrap();
+            {
+                let _fault = test_fault::arm_once("integration_registry.settle");
+                let (first, second) = tokio::join!(registry.stop(), registry.stop());
+                assert!(first.is_err() && second.is_err());
+            }
+            assert!(registry.lifecycle.borrow().stop.is_none());
+            registry.start().await.unwrap();
+            registry.stop().await.unwrap();
         })
         .await;
 }
