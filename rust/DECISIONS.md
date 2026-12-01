@@ -812,6 +812,10 @@ count alone does not establish an index wake.
 may cross an independent row. Both sides must deliver the same notices in the
 same relative order, with no ordinal gaps, duplicates, or reversals. Turn
 rows keep their relative order; unlisted notices keep their stored position.
+The notice cannot cross its triggering transcript row or the next turn's
+rows. A child outcome names its request ordinal; for the untagged classes the
+preceding assistant row anchors the window. Without an anchor the ordinal
+stays strict. Replay of the same view keeps already observed notice offsets.
 The list is explicit:
 
 - `inter-agent-message-outcome`: [immediate self-send](https://github.com/cfal/garcon/blob/f0f3cd561fc89d47e676088734ee740f7de0b800/rust/parity/suite-trace-regressions.json#L67) puts the notice on opposite sides of the terminal row in the dial captures.

@@ -840,8 +840,12 @@ bun rust/parity/cli.ts traces record --strict --from-raw "$HOME/tmp/kept-traces"
   --out "$HOME/tmp/rebuilt"
 ```
 
-The rebuild requires complete passing JUnit reports and uses the live
-recorder's projection and merge. It does not use native samples as originals.
+The rebuild requires complete passing JUnit reports and, on dial lanes,
+proof of an original worker launch. Newly retained captures keep the launch
+set in `capture.json` and flag rejected runs; a legacy JUnit sidecar ending in
+`.launches` is also accepted as launch proof. A rerun replaces the prior
+sample directory rather than mixing files from two attempts. The rebuild
+uses the live recorder's projection and merge, not native samples.
 
 Fresh raw captures include where the fixture parsed a new turn's HTTP
 acceptance relative to parsed frames on the same socket. This is diagnostic,

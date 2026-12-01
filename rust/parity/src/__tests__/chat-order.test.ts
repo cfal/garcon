@@ -1,5 +1,6 @@
 import { expect, test } from 'bun:test';
 import { parseKnownDifferences } from '../known-differences.js';
+import { NoticeRows } from '../notice-order.js';
 import { compareSuiteTrace, trackTraceRegressions } from '../suite-trace-check.js';
 import { traceGroup } from '../trace-unstable.js';
 import { groupTrace, mergeTraces, strictGolden, type Traces } from '../traces.js';
@@ -170,6 +171,9 @@ test('does not impose the original exceptions as ordering invariants', () => {
 });
 
 test('allows an inter-agent outcome to cross the closing row without losing data or ordinals', () => {
+  const trigger = frame('chat-a', 'chat-messages', {
+    firstOrdinal: 3, lastOrdinal: 3, transcriptViewId: 'view', messages: [{ ordinal: 3, message: { type: 'assistant-message' } }],
+  });
   const notice = (ordinal: number, content = 'delivered') => frame('chat-a', 'chat-messages', {
     firstOrdinal: ordinal, lastOrdinal: ordinal, transcriptViewId: 'view', messages: [{ ordinal,
       message: { type: 'transcript-notice', content, detail: { type: 'inter-agent-message-outcome' } } }],
@@ -178,12 +182,71 @@ test('allows an inter-agent outcome to cross the closing row without losing data
     firstOrdinal: ordinal, lastOrdinal: ordinal, transcriptViewId: 'view', messages: [], turnId: 'run',
   });
   const end = frame('chat-a', 'agent-run-finished', { turnId: 'run' });
-  const before = capture(notice(4), closing(5), end);
-  const compare = (...frames: Parameters<typeof capture>) => compareSuiteTrace(suite, { goldens: before, known: [], exclusions: [] }, capture(...frames), 'rust');
+  const before = capture(trigger, notice(4), closing(5), end);
+  const compare = (...frames: Parameters<typeof capture>) => compareSuiteTrace(suite, { goldens: before, known: [], exclusions: [] }, capture(trigger, ...frames), 'rust');
   expect(compare(closing(4), end, notice(5))).toMatchObject({ problems: [], receiveOrder: [{ kind: 'accepted interleaving' }] });
   expect(compare(closing(4), notice(5), end)).toMatchObject({ problems: [], receiveOrder: [{ kind: 'accepted interleaving' }] });
   expect(compare(closing(4), end, notice(5, 'not delivered')).problems[0]?.difference.path).toContain('independent-transcript-notices');
   expect(compare(closing(4), end, notice(6)).problems[0]?.difference.path).toStartWith('$.chatOrder.transcriptGaps');
+  const after = capture(trigger, closing(4), end, notice(5));
+  const legacy = mergeTraces([before, after]);
+  expect(legacy.unstableBroadcasts).toHaveLength(1);
+  const recorded = strictGolden([before, after], legacy.golden);
+  expect(recorded.unstable).toEqual([]);
+  const golden = recorded.golden.get(suite)?.[title];
+  expect(golden).not.toHaveProperty('unstableBroadcasts');
+  expect(golden).toHaveProperty('projection');
+  for (const sample of [before, after]) {
+    expect(compareSuiteTrace(suite, { goldens: recorded.golden, known: [], exclusions: [] }, sample, 'rust').problems).toEqual([]);
+  }
+});
+
+test('does not collapse executor availability, title, or project-path publications', () => {
+  const state = (availability: string) => frame(null, 'executors-changed', { executors: [{ id: 'remote', availability }] });
+  const title = frame('chat-a', 'chat-title-updated', { title: 'Chat' });
+  const path = frame('chat-a', 'chat-project-path-updated', { projectPath: '/workspace' });
+  const stable = [state('ready'), state('reconnecting'), state('offline'), state('ready'), title, title, path, path] as const;
+  const one = capture(...stable);
+  const expected = strictGolden([one, one], mergeTraces([one, one]).golden).golden;
+  const contract = (...frames: Parameters<typeof capture>) =>
+    compareSuiteTrace(suite, { goldens: expected, known: [], exclusions: [] }, capture(...frames), 'rust');
+  expect(contract(...stable).problems).toEqual([]);
+  expect(contract(state('ready'), state('offline'), state('reconnecting'), state('ready'), title, title, path, path)
+    .problems[0]?.difference.path).toContain('executors-changed');
+  expect(contract(...stable.filter((_, index) => index !== 5)).problems[0]?.difference.path).toContain('chat-title-updated');
+  expect(contract(...stable.slice(0, -1)).problems[0]?.difference.path).toContain('chat-project-path-updated');
+});
+
+test('versioned settings and board invalidations deduplicate in the receive inventory', () => {
+  const settings = frame(null, 'settings-changed', { settings: { version: 1 } });
+  const boards = frame(null, 'chat-boards-invalidated', { revision: 1, reason: 'changed' });
+  const golden = capture(settings, boards);
+  const actual = capture(boards, settings, boards, settings);
+  const result = compareSuiteTrace(suite, { goldens: golden, known: [], exclusions: [] }, actual, 'rust');
+  expect(result.problems).toEqual([]);
+  expect(result.receiveOrder).toMatchObject([{ kind: 'accepted interleaving' }]);
+  const old = golden.get(suite)?.[title];
+  if (!isObject(old)) throw new Error('missing golden');
+  old.receiveOrder = { 1: [[null, 'settings-changed'], [null, 'chat-boards-invalidated', 'changed']] };
+  const lifted = compareSuiteTrace(suite, { goldens: golden, known: [], exclusions: [] }, actual, 'rust');
+  expect(lifted.problems).toEqual([]);
+  expect(lifted.receiveOrder).toMatchObject([{ kind: 'accepted interleaving' }]);
+  expect(compareSuiteTrace(suite, { goldens: golden, known: [], exclusions: [] }, capture(settings, boards), 'rust')
+    .receiveOrder).toEqual([]);
+});
+
+test('a mid-session replay keeps previously observed notice offsets', () => {
+  const rows = new NoticeRows();
+  const batch = (ordinal: number, message: Json) => ({
+    transcriptViewId: 'view', firstOrdinal: ordinal, lastOrdinal: ordinal, messages: [{ ordinal, message }],
+  });
+  const trigger = batch(1, { type: 'assistant-message' });
+  const later = batch(3, { type: 'bash-tool-use' });
+  rows.project(trigger);
+  rows.project(batch(2, { type: 'transcript-notice', detail: { type: 'chat-id-disclosure' } }));
+  expect(rows.project(later).rows?.firstOrdinal).toBe(2);
+  rows.project(trigger);
+  expect(rows.project(later).rows?.firstOrdinal).toBe(2);
 });
 
 test('reports a settings capture ending at a shared payload prefix without ignoring changed payloads', () => {
@@ -400,38 +463,53 @@ test('frees the stored position of a controller notice written outside a turn, w
   });
   const end = frame('chat-a', 'agent-run-finished', { turnId: 'run' });
   const contract = (goldens: Traces, actual: Traces) => compareSuiteTrace(suite, { goldens, known: [], exclusions: [] }, actual, 'rust');
+  const inTurn = (...frames: Parameters<typeof capture>) => capture(row(4, 'assistant-message'), ...frames);
   const notices = `$.broadcasts[${JSON.stringify(traceGroup('chat-a', 'independent-transcript-notices'))}]["1"]`;
   // The original stores the tool use at ordinal 5 and the notice at 6; the native stores the notice first.
-  const golden = capture(row(5, 'bash-tool-use'), notice(6), end);
+  const golden = inTurn(row(5, 'bash-tool-use'), notice(6), end);
   expect(golden.get(suite)?.[title]).toMatchObject({ chatOrder: {
-    transcript: { 1: { 'chat-a': [{ type: 'chat-messages', detail: ['view', 5, 5, [5]] }] } },
-    viewNotices: { 1: { 'chat-a': [{ type: 'chat-messages', detail: 'view' }] } },
+    transcript: { 1: { 'chat-a': [
+      { type: 'chat-messages', detail: ['view', 4, 4, [4]] }, { type: 'chat-messages', detail: ['view', 5, 5, [5]] },
+    ] } },
+    viewNotices: { 1: { 'chat-a': [{ type: 'chat-messages', detail: ['view', [['turn', 4]]] }] } },
   } });
-  expect(contract(golden, capture(notice(5), row(6, 'bash-tool-use'), end))).toMatchObject({
+  expect(contract(golden, inTurn(notice(5), row(6, 'bash-tool-use'), end))).toMatchObject({
     problems: [], receiveOrder: [{ kind: 'accepted interleaving' }],
   });
   // Every notice is present on both sides with the same payload.
-  expect(contract(golden, capture(row(5, 'bash-tool-use'), end)).problems[0]?.difference.path).toBe('$.chatOrder.viewNotices');
-  expect(contract(golden, capture(notice(5, 'chat-id-disclosure', 'Sent another chat ID.'), row(6, 'bash-tool-use'), end))
+  expect(contract(golden, inTurn(row(5, 'bash-tool-use'), end)).problems[0]?.difference.path).toBe('$.chatOrder.viewNotices');
+  expect(contract(golden, inTurn(notice(5, 'chat-id-disclosure', 'Sent another chat ID.'), row(6, 'bash-tool-use'), end))
     .problems[0]?.difference.path).toBe(`${notices}[0].content`);
   // Ordinals across the view stay contiguous, without a duplicate or a backward value.
-  for (const actual of [capture(row(5, 'bash-tool-use'), notice(5), end), capture(notice(6), row(5, 'bash-tool-use'), end),
-    capture(row(5, 'bash-tool-use'), notice(7), end)]) {
+  for (const actual of [inTurn(row(5, 'bash-tool-use'), notice(5), end), inTurn(notice(6), row(5, 'bash-tool-use'), end),
+    inTurn(row(5, 'bash-tool-use'), notice(7), end)]) {
     expect(contract(golden, actual).problems[0]?.difference.path).toBe('$.chatOrder.transcriptGaps');
   }
   // Notices of the listed kinds keep their order among themselves.
   const outcome = (ordinal: number) => notice(ordinal, 'agent-start-outcome', 'Start agent (task): accepted.');
-  expect(contract(capture(row(5, 'bash-tool-use'), notice(6), outcome(7), end), capture(row(5, 'bash-tool-use'), outcome(6), notice(7), end))
+  expect(contract(inTurn(row(5, 'bash-tool-use'), notice(6), outcome(7), end), inTurn(row(5, 'bash-tool-use'), outcome(6), notice(7), end))
     .problems[0]?.difference.path).toBe(`${notices}[0].content`);
   // Turn rows keep their order once the notices are projected out.
-  const turn = capture(row(5, 'bash-tool-use'), notice(6), row(7, 'read-tool-use'), end);
-  expect(contract(turn, capture(notice(5), row(6, 'bash-tool-use'), row(7, 'read-tool-use'), end)).problems).toEqual([]);
-  expect(contract(turn, capture(notice(5), row(6, 'read-tool-use'), row(7, 'bash-tool-use'), end)).problems[0]?.difference.path)
+  const turn = inTurn(row(5, 'bash-tool-use'), notice(6), row(7, 'read-tool-use'), end);
+  expect(contract(turn, inTurn(notice(5), row(6, 'bash-tool-use'), row(7, 'read-tool-use'), end)).problems).toEqual([]);
+  expect(contract(turn, inTurn(notice(5), row(6, 'read-tool-use'), row(7, 'bash-tool-use'), end)).problems[0]?.difference.path)
     .toContain('.messages[0].message.type');
   // A notice of a kind outside the list keeps its stored position.
   const failure = (ordinal: number) => notice(ordinal, 'chat-id-discovery-failure');
   expect(contract(capture(row(5, 'bash-tool-use'), failure(6), end), capture(failure(5), row(6, 'bash-tool-use'), end)).problems[0]?.difference.path)
     .toStartWith('$.chatOrder.turnRows');
+
+  const terminal = (ordinal: number, turnId: string) => frame('chat-a', 'chat-messages', {
+    firstOrdinal: ordinal, lastOrdinal: ordinal, transcriptViewId: 'view', messages: [], turnId,
+  });
+  const twoTurns = capture(row(1, 'assistant-message'), notice(2), terminal(3, 'run'), end,
+    row(4, 'user-message'), terminal(5, 'second'));
+  for (const escaped of [
+    capture(notice(1), row(2, 'assistant-message'), terminal(3, 'run'), end,
+      row(4, 'user-message'), terminal(5, 'second')),
+    capture(row(1, 'assistant-message'), terminal(2, 'run'), end,
+      row(3, 'user-message'), terminal(4, 'second'), notice(5)),
+  ]) expect(contract(twoTurns, escaped).problems[0]?.difference.path).toStartWith('$.chatOrder.viewNotices');
 });
 
 test('accepts the resume outcome on either side of the garcon-stop-agent parent terminal', () => {
@@ -440,7 +518,7 @@ test('accepts the resume outcome on either side of the garcon-stop-agent parent 
   });
   const terminal = (ordinal: number) => row(ordinal, { turnId: 'parent-turn' });
   const notice = (ordinal: number, type = 'agent-resume-outcome', status = 'rejected') => row(ordinal, {
-    messages: [{ ordinal, message: { type: 'transcript-notice', detail: { type, status } } }],
+    messages: [{ ordinal, message: { type: 'transcript-notice', detail: { type, status, requestOrdinal: 12 } } }],
   });
   const finished = frame('parent', 'agent-run-finished', { turnId: 'parent-turn' });
   const compare = (goldens: Traces, actual: Traces) => compareSuiteTrace(suite, { goldens, known: [], exclusions: [] }, actual, 'rust');

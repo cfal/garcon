@@ -21,25 +21,46 @@ export function isNoticeBatch(payload: Json): boolean {
 
 export class NoticeRows {
   private readonly positions = new Map<Json, Set<number>>();
+  private readonly windows = new Map<Json, { first: number; closed: boolean; assistant?: number }>();
 
-  project(payload: Payload): { rows?: Payload; notices?: Json[] } {
+  project(payload: Payload): { rows?: Payload; notices?: Json[]; anchors?: Json[] } {
     const view = payload.transcriptViewId ?? null;
+    const earlier = this.positions.get(view) ?? new Set<number>();
+    const at = (ordinal: number) => ordinal - [...earlier].filter(position => position < ordinal).length;
     if (isNoticeBatch(payload) && Array.isArray(payload.messages)) {
-      const earlier = this.positions.get(view) ?? new Set<number>();
-      const first = payload.firstOrdinal as number;
       const rows = payload.messages as Payload[];
-      rows.forEach((_, index) => earlier.add(first + index));
+      const window = this.windows.get(view);
+      const anchors = rows.map(row => {
+        const ordinal = row.ordinal as number;
+        const message = row.message as Payload;
+        const detail = message.detail as Payload;
+        const request = detail.requestOrdinal;
+        // Child outcomes identify the hidden request row. Disclosure and
+        // self-send do not, so they may cross tool and terminal rows, not
+        // their preceding assistant row or a later turn's first row.
+        const trigger = typeof request === 'number'
+          ? window && request >= window.first && request < ordinal ? at(request) : undefined
+          : window?.assistant;
+        return trigger === undefined ? ['fixed', ordinal] : ['turn', trigger];
+      });
+      rows.forEach(row => earlier.add(row.ordinal as number));
       this.positions.set(view, earlier);
-      return { notices: rows.map(row => row.message!) };
+      return { notices: rows.map(row => row.message!), anchors };
     }
     const { firstOrdinal: first, lastOrdinal: last, messages } = payload;
     if (typeof first !== 'number' || typeof last !== 'number' || !Number.isSafeInteger(first) || !Number.isSafeInteger(last)
       || !Array.isArray(messages)) return { rows: payload };
-    const earlier = this.positions.get(view) ?? new Set<number>();
-    // A replay from the first row carries the stored ordinals, so earlier notice positions no longer shift its rows.
-    if (first === 1) earlier.clear();
+    const previous = this.windows.get(view);
+    // A replay begins a new observation of the same view, not a new ordinal
+    // space. Previously observed notice offsets still apply to replayed rows.
+    const window = !previous || previous.closed || first === 1 ? { first, closed: false } : previous;
+    for (const row of messages) {
+      if (isObject(row) && typeof row.ordinal === 'number' && isObject(row.message)
+        && row.message.type === 'assistant-message') window.assistant = at(last);
+    }
+    if (typeof payload.turnId === 'string' && messages.length === 0) window.closed = true;
+    this.windows.set(view, window);
     if (!earlier.size) return { rows: payload };
-    const at = (ordinal: number) => ordinal - [...earlier].filter(position => position < ordinal).length;
     const rowAt = (row: Json): Json => isObject(row) && typeof row.ordinal === 'number' ? { ...row, ordinal: at(row.ordinal) } : row;
     return { rows: { ...payload, firstOrdinal: at(first), lastOrdinal: at(last), messages: messages.map(rowAt),
       ...(Array.isArray(payload.resendCandidates) ? { resendCandidates: payload.resendCandidates.map(rowAt) } : {}),

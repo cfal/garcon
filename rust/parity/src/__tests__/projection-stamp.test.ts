@@ -7,7 +7,7 @@ import { PROJECTION_VERSION } from '../chat-order.js';
 import { compareSuiteTrace, loadSuiteTraces, trackTraceRegressions } from '../suite-trace-check.js';
 import { laneBackends, parseLane } from '../suite-lanes.js';
 import { suitesCli } from '../suites-cli.js';
-import { tracesCli } from '../traces-cli.js';
+import { retainedOriginalSample, tracesCli } from '../traces-cli.js';
 import { RAW_TRACES_VARIABLE, compareTraces, groupTrace, mergeTraces, readTraces, recordStrictTraces, retainRawCapture, strictGolden, writeTraces,
   type Traces } from '../traces.js';
 import type { TraceRecord } from '../trace-sink.js';
@@ -31,7 +31,13 @@ const traceOf = (traces: Traces): Record<string, Json> => {
 for (const lane of Object.keys(laneBackends).map(parseLane)) {
   test(`the committed ${lane} golden inventory respects the trace exclusions`, async () => {
     const root = resolve(import.meta.dir, '../../../..');
-    expect((await loadSuiteTraces(root, lane))?.goldens.size).toBeGreaterThan(0);
+    const traces = await loadSuiteTraces(root, lane);
+    expect(traces?.goldens.size).toBeGreaterThan(0);
+    for (const [suite, tests] of traces!.goldens) for (const [title, trace] of Object.entries(tests)) {
+      if (isObject(trace) && trace.projection === PROJECTION_VERSION) {
+        expect(trace.unstableBroadcasts, `${suite} > ${title}`).toBeUndefined();
+      }
+    }
   });
 }
 
@@ -80,7 +86,7 @@ test('projection 3 retains the projection 2 tracks without either added notice k
     transcript: track([first, second, unlisted]),
     turnRows: track([first, second, finished]),
     viewMessages: track(Array.from({ length: 3 }, () => ['chat-messages', 'view'])),
-    viewNotices: track([['chat-messages', 'view']]),
+    viewNotices: track([['chat-messages', ['view', [['fixed', 2]]]]]),
     processing: track([finished]),
     lifetime: track([['chat-session-created'], finished]),
   });
@@ -206,6 +212,20 @@ test('strict recording rejects literal broadcast differences even if the legacy 
   expect(allowed.noise).toEqual([
     `${suite} > ${title} at $.broadcasts[${JSON.stringify(JSON.stringify([chat, 'tickets-invalidated']))}]["1"][0].updatedAt`,
   ]);
+  const snapshots = (count: number) => capture(...Array.from({ length: count }, (_, index) => ({
+    type: 'executors-changed', executors: [{ id: 'remote', availability: index === 0 ? 'ready' : 'reconnecting' }],
+  })));
+  const runs = [snapshots(1), snapshots(2)] as const;
+  const shortened = recordStrictTraces([...runs]);
+  expect(shortened.unstable).toHaveLength(1);
+  expect(traceOf(shortened.golden)).not.toHaveProperty('projection');
+
+  const ordered = (count: number) => capture(...Array.from({ length: count }, (_, index) => ({
+    chatId: chat, type: 'custom-notice', position: index,
+  })));
+  const unresolved = recordStrictTraces([ordered(1), ordered(2)]);
+  expect(unresolved.unstable[0]?.difference.path).toContain('custom-notice');
+  expect(traceOf(unresolved.golden)).not.toHaveProperty('projection');
 });
 
 test('review invalidations coalesce per run without weakening another revisioned type', () => {
@@ -352,17 +372,48 @@ test('a raw capture is kept only when GARCON_PARITY_RAW_TRACES names a directory
     await writeFile(join(trace, `${suite}.jsonl`), '{}\n');
     await writeFile(join(run, 'left.xml'), '<testsuite/>');
     const keep = (...names: Parameters<typeof retainRawCapture>) => retainRawCapture(...names);
+    const launches = new Set(['controller:rust', 'worker:original']);
+    const proof = { launches };
     delete process.env[RAW_TRACES_VARIABLE];
-    expect(await keep('local', suite, ['rust', 'original', 'rust'], 'compare-left', join(root, 'run', 'trace'), join(root, 'run', 'left.xml')))
+    expect(await keep('local', suite, ['rust', 'original', 'rust'], 'compare-left', trace, join(run, 'left.xml'), proof))
       .toBeUndefined();
     process.env[RAW_TRACES_VARIABLE] = join(root, 'kept');
-    const mixed = await keep('local', suite, ['rust', 'original', 'rust'], 'compare-left', join(root, 'run', 'trace'), join(root, 'run', 'left.xml'));
+    const mixed = await keep('local', suite, ['rust', 'original', 'rust'], 'compare-left', trace, join(run, 'left.xml'), proof);
     expect(mixed).toBe(join(root, 'kept', 'local', suite, 'rust-original-rust-compare-left'));
     expect(await readFile(join(mixed!, 'trace', `${suite}.jsonl`), 'utf8')).toBe('{}\n');
     expect(await readFile(join(mixed!, 'left.xml'), 'utf8')).toBe('<testsuite/>');
-    expect(await keep('controller-dials', suite, ['original'], 'record-3', join(root, 'run', 'trace'), join(root, 'run', 'left.xml')))
+    expect(await keep('controller-dials', suite, ['original'], 'record-3', trace, join(run, 'left.xml'), proof))
       .toBe(join(root, 'kept', 'controller-dials', suite, 'original-record-3'));
+    expect(JSON.parse(await readFile(join(mixed!, 'capture.json'), 'utf8'))).toEqual({ launches: [...launches] });
     expect(await Bun.file(join(root, 'run', 'trace', `${suite}.jsonl`)).exists()).toBe(true);
+  } finally {
+    if (previous === undefined) delete process.env[RAW_TRACES_VARIABLE];
+    else process.env[RAW_TRACES_VARIABLE] = previous;
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('a remote rebuild requires proof, and a rejected rerun replaces stale raw files', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'garcon-remote-raw-'));
+  const previous = process.env[RAW_TRACES_VARIABLE];
+  try {
+    process.env[RAW_TRACES_VARIABLE] = join(root, 'kept');
+    const trace = join(root, 'trace'), junit = join(root, 'junit.xml');
+    await mkdir(trace);
+    await writeFile(join(trace, 'previous.jsonl'), 'old\n');
+    await writeFile(junit, '<testsuites><testsuite><testcase name="one" /></testsuite></testsuites>');
+    const save = (launches: string[], rejection?: string) => retainRawCapture('controller-dials', suite,
+      ['original'], 'record-1', trace, junit, { launches: new Set(launches), rejection });
+    const kept = (await save(['controller:original', 'worker:original']))!;
+    expect(await retainedOriginalSample(kept, 'controller-dials')).toBe(join(kept, 'trace'));
+    await rm(join(trace, 'previous.jsonl'));
+    await save(['controller:original'], 'No original worker launch');
+    expect(await Bun.file(join(kept, 'trace/previous.jsonl')).exists()).toBeFalse();
+    await expect(retainedOriginalSample(kept, 'controller-dials')).rejects.toThrow('Rejected original capture');
+    await rm(join(kept, 'capture.json'));
+    await expect(retainedOriginalSample(kept, 'controller-dials')).rejects.toThrow('No original worker launch');
+    await writeFile(join(kept, 'junit.xml.launches'), 'controller:original\nworker:original\n');
+    expect(await retainedOriginalSample(kept, 'controller-dials')).toBe(join(kept, 'trace'));
   } finally {
     if (previous === undefined) delete process.env[RAW_TRACES_VARIABLE];
     else process.env[RAW_TRACES_VARIABLE] = previous;
