@@ -1,6 +1,7 @@
 use std::{
     cell::{Cell, RefCell},
     ffi::{OsStr, OsString},
+    future::{IntoFuture, pending},
     io,
     path::PathBuf,
     pin::Pin,
@@ -10,6 +11,7 @@ use std::{
 };
 
 use futures::future::LocalBoxFuture;
+use garcon_base::event_loop::spawn_started;
 use garcon_contract::agent_auth::{
     AgentAuthLoginCompleteResult, AgentAuthLoginLaunchResult, AgentAuthLoginStatus,
     AgentDeviceAuthInfo,
@@ -28,6 +30,7 @@ use tokio::{
     sync::{Mutex, mpsc, oneshot},
     task::AbortHandle,
 };
+use tokio_util::task::TaskTracker;
 
 #[cfg(unix)]
 use crate::lifecycle::process_control::{TerminationSignal, signal_process};
@@ -75,6 +78,7 @@ pub type LoginOutput = Pin<Box<dyn AsyncRead>>;
 
 pub struct CliLoginPty {
     pub events: mpsc::UnboundedReceiver<CliLoginPtyEvent>,
+    pub exited: LocalBoxFuture<'static, io::Result<i32>>,
     pub kill: TerminateLogin,
 }
 
@@ -172,6 +176,7 @@ struct Inner {
     options: CliLoginControllerOptions,
     active: RefCell<Option<Rc<LoginSession>>>,
     terminal: RefCell<IndexMap<String, TerminalStatus>>,
+    processes: TaskTracker,
 }
 
 #[derive(Clone)]
@@ -183,10 +188,17 @@ impl CliLoginController {
             options,
             active: RefCell::default(),
             terminal: RefCell::default(),
+            processes: TaskTracker::new(),
         }))
     }
 
     pub async fn launch(&self) -> ExecutorResult<AgentAuthLoginLaunchResult> {
+        if self.0.processes.is_closed() {
+            if !self.0.processes.is_empty() {
+                return Err(SESSION_UNAVAILABLE_ERROR.into());
+            }
+            self.0.processes.reopen();
+        }
         if let Some(active) = self.0.active.borrow().as_ref() {
             return Ok(launch_result(
                 active,
@@ -305,7 +317,10 @@ impl CliLoginController {
         })
     }
 
-    pub fn stop(&self) {
+    /// Signals the active login immediately; awaiting this confirms that no
+    /// admitted login process can still write account state.
+    pub fn stop(&self) -> impl IntoFuture<Output = ()> + '_ {
+        self.0.processes.close();
         if let Some(active) = self.0.active.take() {
             active.stop_watchdog();
             if active.kill().is_err() {
@@ -318,6 +333,7 @@ impl CliLoginController {
         for (_, entry) in self.0.terminal.take() {
             entry.cleanup.abort();
         }
+        self.0.processes.wait()
     }
 }
 
@@ -335,6 +351,23 @@ fn launch_result(
 }
 
 impl Inner {
+    fn observe_process_exit(
+        &self,
+        exited: LocalBoxFuture<'static, io::Result<i32>>,
+    ) -> oneshot::Receiver<io::Result<i32>> {
+        let (report, observed) = oneshot::channel();
+        self.processes.spawn_local(async move {
+            let exit = exited.await;
+            let confirmed = exit.is_ok();
+            let _ = report.send(exit);
+            if !confirmed {
+                // A lost exit observation does not release the account writer.
+                pending::<()>().await;
+            }
+        });
+        observed
+    }
+
     fn process_options(&self) -> ExecutorResult<CliLoginProcessOptions> {
         Ok(CliLoginProcessOptions {
             cwd: self
@@ -458,6 +491,7 @@ impl Inner {
             .stdin
             .replace(stdin.map(|input| Rc::new(Mutex::new(input))));
         session.kill.replace(Some(kill));
+        let exited = self.observe_process_exit(exited);
 
         let (url, initial) = oneshot::channel();
         let (initial_finished, initial_processed) = oneshot::channel::<()>();
@@ -502,7 +536,10 @@ impl Inner {
         let weak = Rc::downgrade(self);
         let exit_session = session.clone();
         tokio::task::spawn_local(async move {
-            match exited.await {
+            match exited
+                .await
+                .unwrap_or_else(|error| Err(io::Error::other(error)))
+            {
                 Ok(exit_code) => {
                     let _ = drained.await;
                     // Initial URL delivery and pipe end precede the exit callback.
@@ -542,15 +579,27 @@ impl Inner {
         let spawn = self
             .options
             .spawn_pty
-            .as_ref()
+            .clone()
             .ok_or("Device-code login requires a PTY spawner")?;
-        let CliLoginPty { mut events, kill } =
-            spawn((self.options.command)()?, self.process_options()?).await?;
-        if !self.is_current(&session) {
-            kill()?;
-            return Err(SESSION_EXPIRED_ERROR.into());
-        }
-        session.kill.replace(Some(kill));
+        let command = (self.options.command)()?;
+        let options = self.process_options()?;
+        let inner = self.clone();
+        let starting_session = session.clone();
+        let startup = spawn_started(self.processes.track_future(async move {
+            let CliLoginPty {
+                events,
+                exited,
+                kill,
+            } = spawn(command, options).await?;
+            drop(inner.observe_process_exit(exited));
+            if !inner.is_current(&starting_session) {
+                kill()?;
+                return Err(SESSION_EXPIRED_ERROR.into());
+            }
+            starting_session.kill.replace(Some(kill));
+            Ok::<_, Box<dyn std::error::Error>>(events)
+        }));
+        let mut events = startup.await??;
         let (sender, initial) = oneshot::channel();
         let weak = Rc::downgrade(self);
         let event_session = session.clone();
@@ -763,7 +812,7 @@ fn spawn_login_process(
             let status = tokio::select! {
                 biased;
                 exit = process.wait() => exit?,
-                _ = cancelled.cancelled() => { process.start_kill()?; process.wait().await? }
+                _ = cancelled.cancelled() => { let _ = process.start_kill(); process.wait().await? }
             };
             Ok(status.code().unwrap_or(1))
         });
