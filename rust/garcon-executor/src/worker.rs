@@ -13,6 +13,7 @@ use garcon_base::errors::{SharedDiagnosticError, abort_error, error_metadata};
 use garcon_base::event_loop_stalls::{ActivityTracker, EventLoopStallOptions};
 use garcon_base::executor_disconnect::ExecutorSessionLostError;
 use garcon_base::listener_set::ListenerSet;
+use garcon_base::log::{Logger, create_logger};
 use garcon_base::subscription::Subscription;
 use garcon_base::workspace_lease::{WorkspaceLeaseOptions, acquire_workspace_lease};
 use garcon_contract::api_providers::ApiProviderModelDiscoveryResponse;
@@ -139,6 +140,8 @@ pub(crate) struct ExecutorApi {
     terminals: Rc<TerminalService>,
     terminal_runtime: TerminalRuntime,
     lifetime: Rc<ExecutorLifetime>,
+    #[cfg(test)]
+    stop_logger: Option<Rc<dyn Logger>>,
 }
 
 impl ExecutorApi {
@@ -269,11 +272,22 @@ impl ExecutionRuntimeApi for ExecutorApi {
 
     async fn dispose(&self) -> ExecutorResult<()> {
         if self.dispose_services() {
-            let _ = join_all(
+            let log = create_logger("executor");
+            let log: &dyn Logger = &log;
+            #[cfg(test)]
+            let log = self.stop_logger.as_deref().unwrap_or(log);
+            join_all(
                 self.integrations
                     .list()
                     .into_iter()
-                    .map(|integration| async move { integration.lifecycle.stop().await }),
+                    .map(|integration| async move {
+                        if let Err(error) = integration.lifecycle.stop().await {
+                            log.error(&format!(
+                                "Failed to stop integration {}: {error}",
+                                integration.descriptor.id
+                            ));
+                        }
+                    }),
             )
             .await;
         }
@@ -380,6 +394,8 @@ impl Executor {
             terminals,
             terminal_runtime,
             lifetime,
+            #[cfg(test)]
+            stop_logger: None,
         });
         Ok(Self { api })
     }
@@ -985,6 +1001,7 @@ mod tests {
         class: &'a dyn AgentIntegrationClass,
         events: LifecycleEvents,
         fail_start: bool,
+        fail_stop: bool,
     }
 
     impl AgentIntegrationClass for ObservedIntegration<'_> {
@@ -1003,6 +1020,7 @@ mod tests {
                 delegate: integration.lifecycle,
                 events: self.events.clone(),
                 fail_start: self.fail_start,
+                fail_stop: self.fail_stop,
             });
             integration
         }
@@ -1013,6 +1031,7 @@ mod tests {
         delegate: Rc<dyn AgentLifecycle>,
         events: LifecycleEvents,
         fail_start: bool,
+        fail_stop: bool,
     }
 
     #[async_trait(?Send)]
@@ -1035,6 +1054,9 @@ mod tests {
             tokio::task::yield_now().await;
             self.delegate.stop().await?;
             self.events.borrow_mut().push((self.id.clone(), "stop"));
+            if self.fail_stop {
+                return Err("synthetic unconfirmed child exit".into());
+            }
             Ok(())
         }
     }
@@ -1065,6 +1087,7 @@ mod tests {
                         class,
                         events: events.clone(),
                         fail_start: false,
+                        fail_stop: false,
                     })
                     .collect::<Vec<_>>();
                 let roster: Vec<&dyn AgentIntegrationClass> = classes
@@ -1100,6 +1123,60 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn dispose_logs_a_failed_stop_and_joins_every_integration() {
+        use garcon_base::log::{LogLevel, LogMethod, ScopedLogger, Sink};
+
+        #[derive(Clone, Default)]
+        struct StopLog(Rc<RefCell<Vec<(LogMethod, String)>>>);
+
+        impl Sink for StopLog {
+            fn write(&self, method: LogMethod, message: &str) {
+                self.0.borrow_mut().push((method, message.to_owned()));
+            }
+        }
+
+        LocalSet::new().run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let events: LifecycleEvents = Rc::default();
+            let classes = default_agent_integrations();
+            let failing = ObservedIntegration {
+                class: classes[0],
+                events: events.clone(),
+                fail_start: false,
+                fail_stop: true,
+            };
+            let other = ObservedIntegration {
+                class: classes[1],
+                events: events.clone(),
+                fail_start: false,
+                fail_stop: false,
+            };
+            let mut executor = Executor::start_with_integrations(
+                local_options(root.path().to_str().unwrap()),
+                &[&failing, &other],
+            ).await.unwrap();
+            events.borrow_mut().clear();
+            let sink = StopLog::default();
+            let log = ScopedLogger::with_sink("executor", LogLevel::Error, sink.clone());
+            Rc::get_mut(&mut executor.api).unwrap().stop_logger = Some(Rc::new(log));
+
+            executor.api().dispose().await.unwrap();
+
+            let stops = events.borrow();
+            assert_eq!(stops.len(), 2);
+            assert!(stops.contains(&(failing.integration_id().into(), "stop")));
+            assert!(stops.contains(&(other.integration_id().into(), "stop")));
+            assert_eq!(
+                *sink.0.borrow(),
+                [(LogMethod::Error, format!(
+                    "[executor] Failed to stop integration {}: synthetic unconfirmed child exit",
+                    failing.integration_id()
+                ))]
+            );
+        }).await;
+    }
+
+    #[tokio::test]
     async fn local_start_failure_rolls_back_started_integrations() {
         LocalSet::new()
             .run_until(async {
@@ -1110,11 +1187,13 @@ mod tests {
                     class: classes[0],
                     events: events.clone(),
                     fail_start: false,
+                    fail_stop: false,
                 };
                 let second = ObservedIntegration {
                     class: classes[1],
                     events: events.clone(),
                     fail_start: true,
+                    fail_stop: false,
                 };
                 let error = Executor::start_with_integrations(
                     local_options(root.path().to_str().unwrap()),
