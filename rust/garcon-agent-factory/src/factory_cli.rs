@@ -28,7 +28,7 @@ use garcon_agents_common::{
     execution::runtime_events::{
         AgentRuntimeEvent, AgentRuntimeOperation, ProviderRunOutcome,
         log_contained_panic_with_context, panic_error, publish_contained, runtime_event_type,
-        runtime_rows,
+        runtime_rows, warn_contained_panic,
     },
     lifecycle::{
         child_kill_guard::{ChildKillDisarm, ChildKillGuard},
@@ -764,33 +764,36 @@ impl FactoryCliRuntime {
             self.0.provisional.borrow_mut().push(session.clone());
         }
 
+        // Settles the turn as an early exit unless the reader settles it, even if the
+        // reader task is dropped before its first poll.
+        let failure = Rc::new(RefCell::new(None::<PanicReport>));
+        let abandoned = defer({
+            let (runtime, session, turn) = (self.clone(), session.clone(), turn.clone());
+            let (child, failure) = (child.clone(), failure.clone());
+            move || {
+                let report = failure.borrow_mut().take();
+                let _ = contain_sync("factory_cli.abandoned_reader", || {
+                    runtime.fail_abandoned_reader(&session, &turn, child, report.as_ref());
+                });
+            }
+        });
+        // Field order drops the kill guard first, so the settlement fences a dying child.
+        let guards = (kill_on_unwind, abandoned);
         spawn_local({
             let (runtime, session, turn, child) =
                 (self.clone(), session.clone(), turn.clone(), child.clone());
             async move {
-                // Settles the turn as an early exit unless the reader settles it.
-                let failure = Rc::new(RefCell::new(None::<PanicReport>));
-                let mut abandoned = defer({
-                    let (runtime, session, turn) = (runtime.clone(), session.clone(), turn.clone());
-                    let (child, failure) = (child.clone(), failure.clone());
-                    move || {
-                        let report = failure.borrow_mut().take();
-                        let _ = contain_sync("factory_cli.abandoned_reader", || {
-                            runtime.fail_abandoned_reader(&session, &turn, child, report.as_ref());
-                        });
-                    }
-                });
-                // Drops before the settlement above, so the turn fences a dying child.
-                let kill_on_unwind = kill_on_unwind;
+                // Captures the pair whole, so an unpolled task drops it in field order.
+                let mut guards = guards;
                 let read = runtime.read_stdout(session.clone(), turn.clone(), child, stdout);
                 match contain_future("factory_cli.read_stdout", read).await {
                     // A settled reader has observed the exit or started a graceful termination.
                     Ok(()) => {
-                        kill_on_unwind.iter().for_each(ChildKillGuard::disarm);
-                        abandoned.disarm();
+                        guards.0.iter().for_each(ChildKillGuard::disarm);
+                        guards.1.disarm();
                     }
                     Err(report) => {
-                        drop(kill_on_unwind);
+                        drop(guards.0);
                         failure.replace(Some(report));
                         if let Some(report) = &*failure.borrow() {
                             log_contained_panic_with_context(
@@ -1204,23 +1207,14 @@ impl FactoryCliRuntime {
     fn publish(&self, session: &Session, turn: &Turn, event: AgentRuntimeEvent) {
         let event_type = runtime_event_type(&event);
         if let Err(report) = publish_contained(&turn.operation.publish, event) {
-            let session_id = session.id.borrow().clone();
-            self.0.logger.warn(
+            warn_contained_panic(
+                &*self.0.logger,
                 "Factory publisher rejected an event.",
-                Some(&fields([
-                    (
-                        "sessionId",
-                        json!(if session_id.is_empty() {
-                            "pending"
-                        } else {
-                            session_id.as_str()
-                        }),
-                    ),
+                &report,
+                [
+                    ("sessionId", session_log_id(session)),
                     ("eventType", json!(event_type)),
-                    ("error", json!(report.message)),
-                    ("location", json!(report.location)),
-                    ("backtrace", json!(report.backtrace)),
-                ])),
+                ],
             );
         }
     }

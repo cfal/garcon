@@ -260,6 +260,12 @@ impl<P: DirectChatProtocol + 'static> DirectChatRuntimeBase<P> {
             session.mark_running();
             session.history_needs_refresh
         };
+        // Marks the session idle unless the turn succeeds, as the original's catch does.
+        let mut idle_unless_succeeded = defer(|| {
+            if let Ok(mut session) = session.try_borrow_mut() {
+                session.mark_idle();
+            }
+        });
         let result = async {
             if refresh {
                 let records = self.load_required(&request).await?;
@@ -281,11 +287,12 @@ impl<P: DirectChatProtocol + 'static> DirectChatRuntimeBase<P> {
             self.mark_replacement_history_stale(&request.agent_session_id, &session);
             self.assert_open()?;
             assert_direct_execution_open(&request.execution)?;
+            test_fault::maybe_panic("direct_chat_runtime.resume");
             self.run_turn_internal(&session, &request.execution).await
         }
         .await;
-        if result.is_err() {
-            session.borrow_mut().mark_idle();
+        if result.is_ok() {
+            idle_unless_succeeded.disarm();
         }
         result
     }

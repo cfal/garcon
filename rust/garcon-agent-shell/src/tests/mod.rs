@@ -1642,6 +1642,42 @@ async fn a_panic_before_terminal_delivery_still_settles_the_invocation() {
         .await;
 }
 
+#[tokio::test]
+async fn a_launch_task_dropped_before_its_first_poll_still_releases_and_settles() {
+    let local = LocalSet::new();
+    let fixture = local.run_until(Fixture::new()).await;
+    local
+        .run_until(fixture.integration.lifecycle.start())
+        .await
+        .unwrap();
+    // The launch task is spawned after every await in start, so it has not been polled.
+    let launching = LocalSet::new();
+    launching
+        .run_until(fixture.integration.execution.start(
+            AgentStartRequestV5 {
+                prompt: "printf first".to_owned(),
+                ..fixture.request.clone()
+            },
+            None,
+        ))
+        .await
+        .unwrap();
+    drop(launching);
+    assert!(fixture.ended("run-1").is_none());
+    local
+        .run_until(async {
+            // Stop waits for every active invocation to settle.
+            tokio::time::timeout(
+                Duration::from_secs(10),
+                fixture.integration.lifecycle.stop(),
+            )
+            .await
+            .expect("the dropped task left its invocation unsettled")
+            .unwrap();
+        })
+        .await;
+}
+
 /// Waits five milliseconds at a time until the condition holds.
 async fn wait_for(mut condition: impl FnMut() -> bool) {
     for _ in 0..2_000 {

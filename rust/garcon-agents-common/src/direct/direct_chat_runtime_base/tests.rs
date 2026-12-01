@@ -689,6 +689,60 @@ async fn a_panic_after_the_contained_turn_still_settles_the_session() {
     }).await;
 }
 
+#[tokio::test]
+async fn a_panic_before_a_resumed_turn_starts_leaves_the_session_idle() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new();
+            let (_, runtime) = runtime(
+                fixture.store.clone(),
+                [Completion::Ready("first"), Completion::Ready("second")],
+                8,
+            );
+            let (sink, mut events) = mpsc::unbounded_channel();
+            let started = runtime
+                .start_session(DirectStartRequest {
+                    execution: request("run-1", "first", sink.clone()),
+                    on_session_activated: None,
+                })
+                .await
+                .unwrap();
+            let id = started.agent_session_id.clone();
+            assert!(matches!(
+                published_response(&mut events, "run-1", "first").await,
+                ProviderRunOutcome::Finished { .. }
+            ));
+
+            let fault = test_fault::arm_once("direct_chat_runtime.resume");
+            let unwound = garcon_base::panic_containment::contain_future(
+                "direct_test.resume",
+                runtime.run_turn(DirectResumeRequest {
+                    execution: request("run-2", "lost", sink.clone()),
+                    agent_session_id: id.clone(),
+                    native_session: Some(started.native_session.clone()),
+                }),
+            )
+            .await;
+            drop(fault);
+            assert!(!matches!(unwound, Ok(Ok(()))));
+            assert!(!runtime.is_running(&id));
+
+            runtime
+                .run_turn(DirectResumeRequest {
+                    execution: request("run-3", "second", sink),
+                    agent_session_id: id,
+                    native_session: Some(started.native_session),
+                })
+                .await
+                .unwrap();
+            assert!(matches!(
+                published_response(&mut events, "run-3", "second").await,
+                ProviderRunOutcome::Finished { .. }
+            ));
+        })
+        .await;
+}
+
 async fn published_response(
     events: &mut mpsc::UnboundedReceiver<AgentRuntimeEvent>,
     id: &str,

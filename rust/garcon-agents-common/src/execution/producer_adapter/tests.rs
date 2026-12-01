@@ -680,6 +680,40 @@ async fn a_panic_after_run_ended_publication_still_retires_the_operation() {
 }
 
 #[tokio::test]
+async fn a_panicking_listener_rejects_the_start_notification() {
+    use garcon_interface::producer::{AgentProducerControlEvent, AgentProducerNotificationEvent};
+
+    const PLANTED: &str = "producer_adapter.test_started";
+    let fixture = Fixture::new().await;
+    let panicking: Rc<Listener> = Rc::new(|notification| {
+        if matches!(
+            notification.event,
+            AgentProducerNotificationEvent::Control(AgentProducerControlEvent::Started { .. })
+        ) {
+            test_fault::maybe_panic(PLANTED);
+        }
+        Ok(())
+    });
+    let _panicking = fixture.adapter.subscribe(panicking);
+    fixture.runtime.start.replace(Rc::new(|request, _| {
+        Box::pin(async move {
+            mark_execution_started(request.context.admission.as_ref()).await?;
+            Ok(session("session-1"))
+        })
+    }));
+    let fault = test_fault::arm_once(PLANTED);
+    let error = fixture.start().await.expect_err("the start must fail");
+    drop(fault);
+    assert_eq!(
+        error.to_string(),
+        format!("producer_adapter.mark_started panicked: test fault at {PLANTED}")
+    );
+    let mut next = fixture.source.clone();
+    next.context.run_id = "run-2".into();
+    fixture.adapter.start(next, None).await.unwrap();
+}
+
+#[tokio::test]
 async fn synchronous_delivery_observes_added_and_removed_subscriptions() {
     let fixture = Fixture::new().await;
     let calls = Rc::new(RefCell::new(Vec::new()));

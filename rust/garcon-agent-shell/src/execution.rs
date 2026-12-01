@@ -229,32 +229,32 @@ impl ShellExecution {
             .borrow_mut()
             .insert(chat.clone(), invocation.clone());
         let state = self.0.clone();
+        // Settle and release run however the task ends, even unpolled; a settled task
+        // releases the chat, delivers the terminal and only then settles, as the original does.
+        let settle = defer({
+            let (state, invocation) = (state.clone(), invocation.clone());
+            move || {
+                if invocation.binding.detached.get() {
+                    let _ = state.bindings.delete(&invocation.binding.reference);
+                }
+                invocation.settled.cancel();
+            }
+        });
+        let release = defer({
+            let (state, invocation) = (state.clone(), invocation.clone());
+            let chat = request.context.chat_id.clone();
+            move || {
+                if let Ok(mut active) = state.active.try_borrow_mut()
+                    && active
+                        .get(&chat)
+                        .is_some_and(|current| Rc::ptr_eq(current, &invocation))
+                {
+                    active.shift_remove(&chat);
+                }
+                let _ = state.handles.delete(&invocation.handle);
+            }
+        });
         tokio::task::spawn_local(async move {
-            // Settle and release run however the task ends; a settled task releases the chat,
-            // delivers the terminal and only then settles, as the original orders them.
-            let settle = defer({
-                let (state, invocation) = (state.clone(), invocation.clone());
-                move || {
-                    if invocation.binding.detached.get() {
-                        let _ = state.bindings.delete(&invocation.binding.reference);
-                    }
-                    invocation.settled.cancel();
-                }
-            });
-            let release = defer({
-                let (state, invocation) = (state.clone(), invocation.clone());
-                let chat = request.context.chat_id.clone();
-                move || {
-                    if let Ok(mut active) = state.active.try_borrow_mut()
-                        && active
-                            .get(&chat)
-                            .is_some_and(|current| Rc::ptr_eq(current, &invocation))
-                    {
-                        active.shift_remove(&chat);
-                    }
-                    let _ = state.handles.delete(&invocation.handle);
-                }
-            });
             // A panicking run fails like a thrown error.
             let terminal = match contain_future(
                 "shell_execution.run",

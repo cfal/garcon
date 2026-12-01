@@ -1149,9 +1149,9 @@ async fn publishes_output_before_the_process_exit_failure_on_its_own_operation()
         .await;
 }
 
-/// Live processes whose command line names `marker`; a zombie has exited.
+/// Live processes whose command line names every marker; a zombie has exited.
 #[cfg(target_os = "linux")]
-fn live_processes_naming(marker: &str) -> usize {
+fn live_processes_naming(markers: &[&str]) -> usize {
     std::fs::read_dir("/proc")
         .unwrap()
         .filter_map(|entry| {
@@ -1161,7 +1161,8 @@ fn live_processes_naming(marker: &str) -> usize {
             let exited = stat
                 .rsplit_once(") ")
                 .is_some_and(|(_, fields)| fields.starts_with('Z'));
-            (!exited && String::from_utf8_lossy(&command).contains(marker)).then_some(())
+            let command = String::from_utf8_lossy(&command);
+            (!exited && markers.iter().all(|marker| command.contains(marker))).then_some(())
         })
         .count()
 }
@@ -1203,7 +1204,7 @@ async fn a_panicking_event_route_kills_the_child_fails_the_start_and_admits_the_
                     "factory_cli.read_stdout panicked: test fault at factory_cli.route_event"
                 );
                 assert!(runtime.running_sessions().is_empty());
-                while live_processes_naming(&marker) > 0 {
+                while live_processes_naming(&[&marker]) > 0 {
                     tokio::time::sleep(Duration::from_millis(5)).await;
                 }
                 assert!(logger.has(|message, _| message == "Factory stdout reader failed."));
@@ -1276,4 +1277,87 @@ impl garcon_interface::host::AgentLogger for PanicsOnError {
         self.recorded.error(message, fields);
         assert_ne!(message, self.message, "planted logger panic");
     }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_reader_dropped_before_its_first_poll_still_kills_the_child_and_ends_the_turn() {
+    let root = tempfile::tempdir().unwrap();
+    let marker = root.path().to_str().unwrap().to_owned();
+    let runtime = setup(root.path());
+    let established = LocalSet::new();
+    let id = established
+        .run_until(async {
+            timeout(Duration::from_secs(10), async {
+                let initial = request(root.path(), "hold", "synthetic-chat", Rc::default());
+                let id = runtime
+                    .start_session(initial)
+                    .await
+                    .unwrap()
+                    .agent_session_id;
+                assert!(runtime.abort(&id).await.unwrap());
+                runtime
+                    .run_turn(FactoryResumeRequest {
+                        start: request(root.path(), "continued", "synthetic-chat", Rc::default()),
+                        agent_session_id: id.clone(),
+                    })
+                    .await
+                    .unwrap();
+                // The turn's process outlives its completion event; dropping its reader
+                // before the exit is observed would fence the session.
+                while live_processes_naming(&[&marker]) > 0 {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                id
+            })
+            .await
+            .unwrap()
+        })
+        .await;
+    drop(established);
+
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let launching = LocalSet::new();
+    launching
+        .run_until(async {
+            let resume = runtime.run_turn(FactoryResumeRequest {
+                start: request(root.path(), "hold", "synthetic-chat", events.clone()),
+                agent_session_id: id.clone(),
+            });
+            let mut resume = std::pin::pin!(resume);
+            // Stops at the poll that spawns the turn process and, with it, its reader.
+            timeout(Duration::from_secs(10), async {
+                loop {
+                    assert!(
+                        futures::poll!(&mut resume).is_pending(),
+                        "the resume settled before spawning its process"
+                    );
+                    if live_processes_naming(&[&marker]) > 0 {
+                        break;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+        })
+        .await;
+    drop(launching);
+
+    assert!(matches!(
+        events.borrow().last(),
+        Some(AgentRuntimeEvent::RunEnded {
+            outcome: ProviderRunOutcome::Failed { error: Some(error) },
+            ..
+        }) if error.message.as_deref() == Some("Factory stdout reader stopped")
+    ));
+    assert!(runtime.running_sessions().is_empty());
+    timeout(Duration::from_secs(5), async {
+        while live_processes_naming(&[&marker]) > 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the dropped reader left its child running");
 }

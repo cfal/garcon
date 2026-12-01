@@ -51,7 +51,8 @@ use super::{
     runtime_events::{
         AgentRuntimeEvent, AgentRuntimeExecution, AgentRuntimeExecutionContext,
         AgentRuntimePublisher, AgentRuntimeResumeRequest, AgentRuntimeStartRequest,
-        ProviderRunOutcome, RuntimePermissionResponse,
+        ProviderRunOutcome, RuntimePermissionResponse, log_contained_panic_with_context,
+        panic_error, warn_contained_panic,
     },
 };
 
@@ -180,12 +181,27 @@ impl AgentExecutionAdmission for Admission {
             .owner
             .upgrade()
             .ok_or_else(|| stale("Execution has retired"))?;
-        owner.emit(
-            &self.operation.binding,
-            control(AgentProducerControlEvent::Started {
-                run_id: self.operation.run_id.clone(),
-            }),
-        )
+        // A panicking listener rejects the start, as a throwing one rejects the original's promise.
+        contain_sync("producer_adapter.mark_started", || {
+            owner.emit(
+                &self.operation.binding,
+                control(AgentProducerControlEvent::Started {
+                    run_id: self.operation.run_id.clone(),
+                }),
+            )
+        })
+        .unwrap_or_else(|report| {
+            log_contained_panic_with_context(
+                &*owner.logger,
+                "Execution start notification failed",
+                &report,
+                [(
+                    "chatId",
+                    Value::String(self.operation.binding.chat_id.clone()),
+                )],
+            );
+            Err(panic_error(&report))
+        })
     }
 }
 
@@ -759,15 +775,13 @@ impl State {
                     ("reason", error.to_string()),
                 ],
             ),
-            Err(report) => warn(
+            Err(report) => warn_contained_panic(
                 &*self.logger,
                 "Dropped a provider event for an unavailable transcript sink",
+                &report,
                 [
-                    ("chatId", chat_id.clone()),
-                    ("eventType", event_type.to_owned()),
-                    ("error", report.message),
-                    ("location", report.location.unwrap_or_default()),
-                    ("backtrace", report.backtrace),
+                    ("chatId", Value::String(chat_id.clone())),
+                    ("eventType", Value::String(event_type.to_owned())),
                 ],
             ),
         }

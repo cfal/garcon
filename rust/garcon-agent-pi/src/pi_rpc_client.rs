@@ -262,16 +262,29 @@ impl State {
         }
     }
 
+    /// Reports a malformed line without letting its handler unwind the reader.
+    fn malformed(&self, line: &str) {
+        if let Err(report) = contain_sync("pi_rpc_client.on_malformed", || {
+            test_fault::maybe_panic("pi_rpc_client.on_malformed");
+            (self.options.on_malformed)(line);
+        }) {
+            report.log(
+                &create_logger("pi-rpc-client"),
+                "Pi malformed-output handler failed",
+            );
+        }
+    }
+
     fn handle_line(&self, line: &str) {
         if trim(line).is_empty() {
             return;
         }
         let Ok(record) = json::from_str::<Opaque>(line) else {
-            (self.options.on_malformed)(line);
+            self.malformed(line);
             return;
         };
         if !record.is_object() {
-            (self.options.on_malformed)(line);
+            self.malformed(line);
             return;
         }
         if record["type"] == "response"

@@ -17,7 +17,7 @@ use garcon_agents_common::{
     chats::artificial_native_path::ARTIFICIAL_NATIVE_PATH_PREFIX,
     execution::runtime_events::{
         AgentRuntimeEvent, ProviderRunOutcome, RuntimeSteerRequest, RuntimeSteerTarget,
-        publish_contained, runtime_event_type, runtime_rows,
+        publish_contained, runtime_event_type, runtime_rows, warn_contained_panic,
     },
     lifecycle::process_control::spawn_with_child_path,
     shared::{
@@ -33,6 +33,7 @@ use garcon_base::{
     errors::{ErrorInput, abort_error_with_message, js_string},
     event_loop::{microtask_hop, spawn_started},
     executor_disconnect::as_agent_integration_error,
+    log::create_logger,
     panic_containment::{contain_sync, test_fault},
 };
 use garcon_contract::{
@@ -580,35 +581,48 @@ impl PiRpcRuntime {
                         else {
                             return;
                         };
+                        let context = || {
+                            [
+                                ("sessionId", json!(session.borrow().id)),
+                                (
+                                    "eventType",
+                                    json!(event["type"].as_str().unwrap_or("unknown")),
+                                ),
+                            ]
+                        };
                         // A panicking handler is contained like a throwing one; the reader continues.
-                        let failure = match contain_sync("pi_rpc_runtime.route_event", || {
+                        match contain_sync("pi_rpc_runtime.route_event", || {
                             test_fault::maybe_panic("pi_rpc_runtime.route_event");
                             runtime.route_event(&session, generation, event.as_value())
                         }) {
-                            Ok(Ok(())) => return,
-                            Ok(Err(error)) => vec![("error", json!(error.to_string()))],
-                            Err(report) => vec![
-                                ("error", json!(report.message)),
-                                ("location", json!(report.location)),
-                                ("backtrace", json!(report.backtrace)),
-                            ],
-                        };
-                        let mut details = fields([
-                            ("sessionId", json!(session.borrow().id)),
-                            (
-                                "eventType",
-                                json!(event["type"].as_str().unwrap_or("unknown")),
+                            Ok(Ok(())) => {}
+                            Ok(Err(error)) => {
+                                let [session_id, event_type] = context();
+                                let details = fields([
+                                    session_id,
+                                    event_type,
+                                    ("error", json!(error.to_string())),
+                                ]);
+                                // A panicking logger must not unwind the stdout reader.
+                                if let Err(failed) = contain_sync("pi_rpc_runtime.warn", || {
+                                    runtime
+                                        .0
+                                        .logger
+                                        .warn("Pi RPC event handling failed", Some(&details));
+                                }) {
+                                    failed.log(
+                                        &create_logger("pi-rpc-runtime"),
+                                        "Pi logger panicked",
+                                    );
+                                }
+                            }
+                            Err(report) => warn_contained_panic(
+                                &*runtime.0.logger,
+                                "Pi RPC event handling failed",
+                                &report,
+                                context(),
                             ),
-                        ]);
-                        details.extend(
-                            failure
-                                .into_iter()
-                                .map(|(key, value)| (key.to_owned(), Opaque::from_value(value))),
-                        );
-                        runtime
-                            .0
-                            .logger
-                            .warn("Pi RPC event handling failed", Some(&details));
+                        }
                     }
                 }),
                 on_malformed: Rc::new({
@@ -1229,15 +1243,14 @@ impl PiRpcRuntime {
         let event_type = runtime_event_type(&event);
         let publish = turn.borrow().operation.publish.clone();
         if let Err(report) = publish_contained(&publish, event) {
-            self.0.logger.warn(
+            warn_contained_panic(
+                &*self.0.logger,
                 "Pi publisher rejected an event",
-                Some(&fields([
+                &report,
+                [
                     ("sessionId", json!(session.borrow().id)),
                     ("eventType", json!(event_type)),
-                    ("error", json!(report.message)),
-                    ("location", json!(report.location)),
-                    ("backtrace", json!(report.backtrace)),
-                ])),
+                ],
             );
         }
     }

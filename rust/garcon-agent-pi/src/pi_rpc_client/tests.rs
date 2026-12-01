@@ -94,3 +94,26 @@ async fn a_panicking_observer_rejects_its_request_and_the_reader_continues() {
     );
     assert_eq!(*events.borrow(), ["agent_settled"]);
 }
+
+#[tokio::test]
+async fn a_panicking_malformed_output_handler_does_not_unwind_the_reader() {
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let state = State {
+        options: PiRpcClientOptions {
+            on_event: Rc::new({
+                let events = events.clone();
+                move |event| events.borrow_mut().push(event["type"].clone())
+            }),
+            on_malformed: Rc::new(|_| {}),
+        },
+        pending: RefCell::default(),
+        next_id: Cell::new(0),
+        disposed: Cell::new(false),
+        killed: Rc::default(),
+    };
+    let fault = test_fault::arm_once("pi_rpc_client.on_malformed");
+    state.handle_line("{not json");
+    drop(fault);
+    state.handle_line(r#"{"type":"agent_settled"}"#);
+    assert_eq!(*events.borrow(), ["agent_settled"]);
+}

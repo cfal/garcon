@@ -1473,9 +1473,9 @@ async fn overlapping_turns(close_publisher: bool) {
     .unwrap();
 }
 
-/// Live processes whose command line names `marker`; a zombie has exited.
+/// Live processes whose command line names every marker; a zombie has exited.
 #[cfg(target_os = "linux")]
-fn live_processes_naming(marker: &str) -> usize {
+fn live_processes_naming(markers: &[&str]) -> usize {
     std::fs::read_dir("/proc")
         .unwrap()
         .filter_map(|entry| {
@@ -1485,7 +1485,8 @@ fn live_processes_naming(marker: &str) -> usize {
             let exited = stat
                 .rsplit_once(") ")
                 .is_some_and(|(_, fields)| fields.starts_with('Z'));
-            (!exited && String::from_utf8_lossy(&command).contains(marker)).then_some(())
+            let command = String::from_utf8_lossy(&command);
+            (!exited && markers.iter().all(|marker| command.contains(marker))).then_some(())
         })
         .count()
 }
@@ -1534,7 +1535,7 @@ async fn a_panicking_stdout_handler_kills_the_child_fails_the_turn_and_admits_a_
                     }) if error.message.as_deref()
                         == Some("amp_cli.read_stdout panicked: test fault at amp_cli.route_message")
                 ));
-                while live_processes_naming(&marker) > 0 {
+                while live_processes_naming(&[&marker]) > 0 {
                     tokio::time::sleep(Duration::from_millis(5)).await;
                 }
                 assert!(runtime.running_sessions().is_empty());
@@ -1612,4 +1613,58 @@ impl garcon_interface::host::AgentLogger for PanicsOnError {
         self.recorded.error(message, fields);
         assert_ne!(message, self.message, "planted logger panic");
     }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_reader_dropped_before_its_first_poll_still_kills_the_child_and_ends_the_turn() {
+    let root = tempfile::tempdir().unwrap();
+    let marker = root.path().to_str().unwrap().to_owned();
+    let turn_process = [marker.as_str(), "--stream-json-input"];
+    let runtime = AmpCliRuntime::new(
+        config(root.path()),
+        Rc::new(RecordingLogger::default()),
+        Rc::new(ManualClock::new(0)),
+        DEFAULT_TIMINGS,
+    );
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let launching = LocalSet::new();
+    launching
+        .run_until(async {
+            let start = runtime.start_session(request(
+                root.path(),
+                "hold",
+                events.clone(),
+                Rc::new(Notify::new()),
+            ));
+            let mut start = std::pin::pin!(start);
+            // Stops at the poll that spawns the turn process and, with it, its reader.
+            timeout(Duration::from_secs(10), async {
+                while futures::poll!(&mut start).is_pending()
+                    && live_processes_naming(&turn_process) == 0
+                {
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+        })
+        .await;
+    drop(launching);
+
+    assert!(matches!(
+        events.borrow().last(),
+        Some(AgentRuntimeEvent::RunEnded {
+            outcome: ProviderRunOutcome::Failed { error: Some(error) },
+            ..
+        }) if error.message.as_deref() == Some("Amp stdout reader stopped")
+    ));
+    assert!(runtime.running_sessions().is_empty());
+    timeout(Duration::from_secs(5), async {
+        while live_processes_naming(&turn_process) > 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the dropped reader left its child running");
 }
