@@ -70,6 +70,7 @@ function processingSpans(frames: readonly TraceRecord[]): ProcessingSpan[] {
 
 // Measures when the Bun fixture parses the HTTP body and receives a parsed WS
 // frame, not wire-send order or how a production browser schedules its handlers.
+// This is diagnostic: response compression can delay the reply on either stack.
 // An untagged idle is evidence only in a processing span opened after dispatch,
 // with at least one turn anchor and no evidence of a competing turn.
 export function observedActionOrder(records: readonly TraceRecord[]): Map<string, ActionObservation[]> {

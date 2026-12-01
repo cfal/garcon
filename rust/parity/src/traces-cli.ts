@@ -248,19 +248,19 @@ export async function tracesCli(args: string[], repoRoot: string): Promise<numbe
       if (operands.length !== 1) throw new Error('Action-order requires one raw trace directory.');
       const traces = await readTraces(operands[0]!, 'jsonl', true);
       let observed = 0;
-      let violations = 0;
       for (const [suite, tests] of traces) for (const [test, trace] of Object.entries(tests)) {
         for (const action of traceActionOrder(trace)) {
           observed++;
-          if (action.terminals.some(terminal => terminal.order < action.reply)) violations++;
-          console.log(JSON.stringify({ suite, test, ...action }));
+          const replyAfterTerminal = action.terminals.length
+            ? action.terminals.some(terminal => terminal.order < action.reply) : null;
+          console.log(JSON.stringify({ suite, test, ...action, replyAfterTerminal }));
         }
       }
       if (!observed) {
         console.error('No parsed HTTP action replies were captured.');
         return 2;
       }
-      return violations ? 1 : 0;
+      return 0;
     }
     if (command === 'compare') {
       const { values, positionals: paths } = parseArgs({ args: operands, allowPositionals: true, options: {

@@ -844,12 +844,11 @@ The rebuild requires complete passing JUnit reports and uses the live
 recorder's projection and merge. It does not use native samples as originals.
 
 Fresh raw captures include where the fixture parsed a new turn's HTTP
-acceptance relative to parsed frames on the same socket. Strict recording
-and comparison reject a correlated terminal observed before that reply,
-without storing receive positions in the golden. Use
+acceptance relative to parsed frames on the same socket. This is diagnostic,
+not a difference or a field stored in the golden. Use
 `traces action-order <raw trace dir>` to inspect accepted actions and the
-raw record numbers of their correlated terminals. An empty terminal list
-means unobserved, not a verified pass.
+raw record numbers of their correlated terminals. A `null`
+`replyAfterTerminal` means no terminal could be correlated, not an on-time reply.
 
 `--require-traces` checks every selected lane and file for a golden or a
 whole-test unstable-original declaration before starting tests. The projection

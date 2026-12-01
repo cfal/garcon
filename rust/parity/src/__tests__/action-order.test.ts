@@ -20,7 +20,7 @@ const processing = (order: number, phase: string | null) =>
 const capture = (...records: TraceRecord[]): Traces => new Map([[suite, groupTrace(records, true)]]);
 const details = (sample: Traces) => traceActionOrder(sample.get(suite)?.[title]);
 
-test('observed admission order is gated without changing stored projection', () => {
+test('reply positions are reported without changing parity or the stored projection', () => {
   const running = processing(2, 'running');
   const rows = frame(3, 'chat-messages', { turnId: 'turn' });
   const idle = processing(5, null);
@@ -37,20 +37,19 @@ test('observed admission order is gated without changing stored projection', () 
   ]);
 
   const earlyIdle = capture(running, rows, idle, reply(6), { ...finished, order: 7 });
-  expect(compareTraces(golden, earlyIdle).problems[0]?.difference).toMatchObject({
-    path: '$.actionOrder', actual: expect.stringContaining('chat-processing-updated(null) #5'),
+  expect(details(earlyIdle)[0]).toMatchObject({
+    reply: 6, terminals: [{ type: 'chat-processing-updated(null)', order: 5 }, { type: 'agent-run-finished', order: 7 }],
   });
-  const bothEarly = recordStrictTraces([earlyIdle, earlyIdle]);
-  expect(bothEarly.problems[0]?.difference.path).toBe('$.actionOrder');
-  expect(bothEarly.golden.get(suite)).not.toHaveProperty(title);
+  expect(compareTraces(golden, earlyIdle).problems).toEqual([]);
+  expect(recordStrictTraces([earlyIdle, earlyIdle]).golden).toEqual(golden);
 });
 
 for (const type of ['agent-run-finished', 'agent-run-failed']) {
-  test(`rejects early correlated ${type}, including request-only outcomes`, () => {
+  test(`reports early correlated ${type}, including request-only outcomes`, () => {
     const terminal = frame(3, type, {}, { chat: 'chat', request: 'request' });
-    const golden = recordStrictTraces([capture(reply(2), terminal), capture(reply(2), terminal)]).golden;
-    expect(compareTraces(golden, capture(terminal, reply(4))).problems[0]?.difference.actual)
-      .toContain(`${type} #3`);
+    expect(details(capture(terminal, reply(4)))[0]).toMatchObject({
+      reply: 4, terminals: [{ type, order: 3 }],
+    });
   });
 }
 

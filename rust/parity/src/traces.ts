@@ -33,24 +33,11 @@ export interface ExcludedFrames {
   restartMetadataRefresh: number;
 }
 
-// The action track is a per-run invariant, not a golden or a merge input.
+// Reply positions are diagnostic, not a golden or a merge input.
 const actionOrder = new WeakMap<object, ActionObservation[]>();
 
 export function traceActionOrder(trace: Json | undefined): readonly ActionObservation[] {
   return isObject(trace) ? actionOrder.get(trace) ?? [] : [];
-}
-
-function actionOrderViolation(trace: Json | undefined): Difference | null {
-  for (const action of traceActionOrder(trace)) {
-    const terminal = action.terminals.find(entry => entry.order < action.reply);
-    if (terminal) return {
-      path: '$.actionOrder',
-      kind: 'order',
-      expected: 'HTTP reply before its turn terminal',
-      actual: `${action.action} on socket ${action.socket}, ${action.chat}: dispatch #${action.sent}, ${terminal.type} #${terminal.order}, reply #${action.reply}`,
-    };
-  }
-  return null;
 }
 
 export function groupTrace(records: TraceRecord[], broadcastsOnly = false, excluded?: ExcludedFrames): Tests {
@@ -520,18 +507,6 @@ function tokenView(trace: Record<string, Json>): Record<string, Json> {
 
 export function recordStrictTraces(runs: [Traces, Traces, ...Traces[]], exclusions: readonly TraceExclusion[] = []) {
   const merged = mergeTraces(runs, exclusions);
-  for (const suite of suites(...runs)) {
-    const declarations = suiteExclusions(exclusions, suite);
-    const violations = new Set<string>();
-    for (const run of runs) for (const [test, trace] of Object.entries(run.get(suite) ?? {})) {
-      if (violations.has(test) || declarations.tests.has(test) || declarations.unstableOriginal.has(test)) continue;
-      const difference = actionOrderViolation(trace);
-      if (!difference) continue;
-      violations.add(test);
-      merged.problems.push({ suite, test, difference });
-      delete merged.golden.get(suite)?.[test];
-    }
-  }
   const strict = strictGolden(runs, merged.golden);
   const unstable: TraceDifference[] = [];
   const recovered = new Map<string, Set<string>>();
@@ -1060,7 +1035,6 @@ export function compareTraces(expected: Traces, actual: Traces, known: readonly 
         }
       }
       let received = Object.hasOwn(after, test) ? after[test] : undefined;
-      const actionViolation = actionOrderViolation(received);
       if (isObject(expectedTest) && expectedTest.tokenAnchors !== undefined) {
         if (isObject(received)) received = applyTraceTokens(received, tokenView(received), expectedTest.tokenAnchors);
         expectedTest = withoutFields(expectedTest, ['tokenAnchors']);
@@ -1092,10 +1066,10 @@ export function compareTraces(expected: Traces, actual: Traces, known: readonly 
       const contractApprovals = testApprovals.filter(entry => entry.parts[0] === 'chatOrder');
       const contractActual: Json = isObject(projectedActual) && Object.hasOwn(projectedActual, 'chatOrder')
         ? { chatOrder: comparableTerminalOrder(projectedActual.chatOrder!, projectedActual.broadcasts) } : {};
-      let difference = actionViolation ?? (contract && isObject(projectedExpected) && isObject(projectedActual)
+      let difference = contract && isObject(projectedExpected) && isObject(projectedActual)
         ? compareWithKnown({ chatOrder: comparableTerminalOrder(projectedExpected.chatOrder!, projectedExpected.broadcasts) },
           contractActual, contractApprovals)
-        : null);
+        : null;
       const omitted = ['receiveOrder', 'chatOrder', 'projection', ...(contract ? ['broadcastOrder'] : [])];
       difference ??= coalescedDifference;
       difference ??= compareWithKnown(withoutFields(projectedExpected, omitted),

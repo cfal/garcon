@@ -763,13 +763,6 @@ The strict comparer gates the following tracks rather than the full
   recorded frames that follow it.
 - Reload: keep progress in order before the correlated reply or error;
   the reply and the separate view-replacement broadcast may interleave.
-- Turn admission: the parsed HTTP acceptance for start, run, fork-run,
-  handoff-run, and plan approval (a run with the approval prompt) must be
-  observed before the same turn's finished, failed, or processing-idle
-  frame on the fixture's socket. Turn or request IDs tie outcomes to the
-  reply; an idle without an ID is checked only in an unambiguous processing
-  span. This is a per-capture check, not a comparison of reply positions
-  across runs. Older raw captures without observations cannot check it.
 - Same-type tracks: keep title, project path, activity, executor state,
   and search status in order within their chat or socket scope.
 - Terminals: keep attach, replay-truncation, status, takeover, termination,
@@ -788,6 +781,16 @@ subscription replies, and settings changes do not impose arrival order.
 Every retained broadcast still pairs with one frame of the same payload.
 Which concurrent request wins a lock may vary; its reply must describe the
 state that actually won.
+
+**HTTP turn acceptance (diagnostic only).** The fixture records when it
+parses the HTTP reply to start, run, fork-run, handoff-run, or plan approval
+relative to the same socket's finished, failed, and processing-idle frames.
+Turn or request IDs tie outcomes to the reply; an untagged idle counts only
+in an unambiguous processing span. This is not wire order or production
+browser scheduling. In particular, HTTP response compression can finish
+after the socket delivers a terminal, so late replies are not a parity
+difference or a golden field. The browser must fence a late acknowledgment
+by turn ID instead of marking a terminal turn running again.
 
 **Re-publication.** Processing and activity collapse consecutive equal
 values per socket and chat, including a repeated processing value across a
