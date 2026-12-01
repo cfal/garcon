@@ -1304,6 +1304,13 @@
   {
     "lane": "controller-dials",
     "suite": "integration-tests/tests/server/scripted-agent-commands.test.ts",
+    "test": "scripted provider agent commands > claude accepts a child start with explicit selection and receives its private result through its real binary",
+    "path": "$.broadcasts",
+    "reason": "Control disposition race (known-differences.md#accepted-interleaving): all three Bun samples queue (parent ordinals 5-7: terminal, acknowledgment, terminal); standalone release a62704b29 steers (ordinals 5-6: acknowledgment, terminal). Both deliver the acknowledgment once. No single golden represents both branches."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/scripted-agent-commands.test.ts",
     "test": "scripted provider agent commands > claude accepts a child start with inherited selection and receives its private result through its real binary",
     "path": "$.broadcasts",
     "reason": "Control disposition race (known-differences.md#accepted-interleaving): parent ordinals 5-7 are terminal, acknowledgment, terminal when queued; ordinals 5-6 are acknowledgment, terminal when steered. Both deliver the acknowledgment once. No single golden represents both branches."
