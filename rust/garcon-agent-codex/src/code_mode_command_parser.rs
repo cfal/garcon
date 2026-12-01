@@ -1,12 +1,18 @@
-use std::collections::HashMap;
+use std::{collections::HashMap, io, thread};
 
+use garcon_base::{
+    log::{Logger, create_logger},
+    panic_containment::{PanicReport, contain_sync, test_fault},
+};
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
     ArrowFunctionBody, BindingPattern, CallExpression, Expression, ForStatementLeft,
-    FormalParameters, FunctionBody, Program, Statement, VariableDeclaration,
+    FormalParameters, FunctionBody, Program, RegExpLiteral, Statement, VariableDeclaration,
     VariableDeclarationKind, VariableDeclarator,
 };
+use oxc_ast_visit::Visit;
 use oxc_parser::{ParseOptions, Parser};
+use oxc_regular_expression::{LiteralParser, Options};
 use oxc_semantic::SemanticBuilder;
 use oxc_span::SourceType;
 use serde::Serialize;
@@ -18,6 +24,45 @@ use crate::code_mode_command_expressions::{
 
 const MAX_SOURCE_BYTES: usize = 64 * 1024;
 const MAX_COMMANDS: usize = 64;
+
+// Oxc parses and SemanticBuilder walks with unbounded recursion, and every
+// nesting level consumes at least one source byte, so only the source length
+// bounds the stack a program can need. The constants round up the largest
+// stack per source byte measured on x86-64 Linux: in release, unclosed `([` at
+// 1,225 (measured by the test warden) and unclosed array destructuring at
+// 1,216; in debug, unclosed `(` at 4,992 (4,980 in the warden's run).
+// rust/parity/known-differences.md has the table. The projection's own walks
+// run on the same stack, and Oxc's arena AST drops without recursion.
+const WORST_STACK_PER_SOURCE_BYTE: usize = if cfg!(debug_assertions) { 5_120 } else { 1_280 };
+// Regex patterns are parsed inside the program walk, at its depth, and their
+// parser costs up to 18,689 bytes of debug stack per nesting level (1,456 in
+// release, for `v`-mode classes). A pattern's nesting is bounded by its `(`
+// and `[` count, and so by the source's.
+const WORST_STACK_PER_REGEX_BRACKET: usize = if cfg!(debug_assertions) {
+    18_689
+} else {
+    1_456
+};
+const MAX_REGEX_BRACKETS: usize = 4 * 1024;
+const STACK_BASE_BYTES: usize = 256 * 1024;
+// A thread's stack is reserved address space, committed only as it is
+// touched (std requests a reservation on Windows), so its margin is free.
+// Starting and joining the thread costs about 80 to 90 us; a program whose
+// need at a smaller margin fits the caller's remaining stack runs inline
+// instead (up to about 2 KiB on an 8 MiB release stack). The maxima were
+// measured in release on x86-64 Linux; debug builds and other targets, whose
+// frames can be larger, use a wider inline margin.
+const THREAD_STACK_FACTOR: usize = 8;
+const INLINE_STACK_FACTOR: usize = if cfg!(all(
+    not(debug_assertions),
+    target_arch = "x86_64",
+    target_os = "linux"
+)) {
+    3
+} else {
+    5
+};
+const PROJECTION_SITE: &str = "codex.code_mode.projection";
 
 struct RecognizedProgram<'a> {
     commands: Vec<String>,
@@ -35,10 +80,66 @@ pub fn project_codex_code_mode_commands(source: &str) -> Option<CodexCodeModeCom
     if source.len() > MAX_SOURCE_BYTES {
         return None;
     }
+    // A failed stack query takes the thread path.
+    let fits_inline = contain_sync(PROJECTION_SITE, || fits_inline(source)).unwrap_or(false);
+    settle(if fits_inline {
+        Ok(contain_sync(PROJECTION_SITE, || project(source)))
+    } else {
+        on_projection_thread(stack_bytes(source, THREAD_STACK_FACTOR), || project(source))
+    })
+}
+
+fn fits_inline(source: &str) -> bool {
+    stacker::remaining_stack()
+        .is_some_and(|remaining| remaining >= stack_bytes(source, INLINE_STACK_FACTOR))
+}
+
+fn stack_bytes(source: &str, factor: usize) -> usize {
+    let brackets = source
+        .bytes()
+        .filter(|byte| matches!(byte, b'(' | b'['))
+        .count()
+        .min(MAX_REGEX_BRACKETS);
+    STACK_BASE_BYTES
+        + factor
+            * (source.len() * WORST_STACK_PER_SOURCE_BYTE
+                + brackets * WORST_STACK_PER_REGEX_BRACKET)
+}
+
+/// Runs `work` contained on a scoped thread with a `stack`-byte reservation
+/// and joins it before returning.
+fn on_projection_thread<T: Send>(
+    stack: usize,
+    work: impl FnOnce() -> T + Send,
+) -> io::Result<Result<T, PanicReport>> {
+    thread::scope(|scope| {
+        thread::Builder::new()
+            .name("codex-code-mode".into())
+            .stack_size(stack)
+            .spawn_scoped(scope, || contain_sync(PROJECTION_SITE, work))?
+            .join()
+            .map_err(|_| io::Error::other("the projection thread panicked"))
+    })
+}
+
+fn settle(
+    projected: io::Result<Result<Option<CodexCodeModeCommandProjection>, PanicReport>>,
+) -> Option<CodexCodeModeCommandProjection> {
+    let logger = create_logger("codex-code-mode");
+    match projected {
+        Ok(Ok(projection)) => return projection,
+        Ok(Err(report)) => report.log_with(&logger, "Code Mode projection", &[]),
+        Err(error) => logger.warn(&format!("Code Mode projection thread failed: {error}")),
+    }
+    None
+}
+
+fn project(source: &str) -> Option<CodexCodeModeCommandProjection> {
+    test_fault::maybe_panic(PROJECTION_SITE);
     let allocator = Allocator::default();
     let parsed = Parser::new(&allocator, source, SourceType::mjs())
         .with_options(ParseOptions {
-            parse_regular_expression: true,
+            parse_regular_expression: false,
             preserve_parens: false,
             ..ParseOptions::default()
         })
@@ -47,15 +148,7 @@ pub fn project_codex_code_mode_commands(source: &str) -> Option<CodexCodeModeCom
         return None;
     }
     let program = &parsed.program;
-    if !SemanticBuilder::new()
-        .with_check_syntax_error(true)
-        .build(program)
-        .diagnostics
-        .is_empty()
-    {
-        return None;
-    }
-    if has_reserved_top_level_binding(program) {
+    if !is_valid_program(&allocator, program) || has_reserved_top_level_binding(program) {
         return None;
     }
     let recognized = recognize_direct_command(program)
@@ -71,6 +164,54 @@ pub fn project_codex_code_mode_commands(source: &str) -> Option<CodexCodeModeCom
     Some(CodexCodeModeCommandProjection {
         commands: recognized.commands,
     })
+}
+
+fn is_valid_program(allocator: &Allocator, program: &Program<'_>) -> bool {
+    if !SemanticBuilder::new()
+        .with_check_syntax_error(true)
+        .build(program)
+        .diagnostics
+        .is_empty()
+    {
+        return false;
+    }
+    let mut regular_expressions = RegularExpressionCheck {
+        allocator,
+        valid: true,
+    };
+    regular_expressions.visit_program(program);
+    regular_expressions.valid
+}
+
+struct RegularExpressionCheck<'c> {
+    allocator: &'c Allocator,
+    valid: bool,
+}
+
+impl<'a> Visit<'a> for RegularExpressionCheck<'_> {
+    fn visit_reg_exp_literal(&mut self, literal: &RegExpLiteral<'a>) {
+        self.valid = self.valid && is_valid_regular_expression(self.allocator, literal);
+    }
+}
+
+fn is_valid_regular_expression(allocator: &Allocator, literal: &RegExpLiteral<'_>) -> bool {
+    let pattern = literal.regex.pattern.text.as_str();
+    let Some(flags) = literal
+        .raw
+        .as_ref()
+        .and_then(|raw| raw.rsplit_once('/'))
+        .map(|(_, flags)| flags)
+    else {
+        return false;
+    };
+    let brackets = pattern
+        .bytes()
+        .filter(|byte| matches!(byte, b'(' | b'['))
+        .count();
+    brackets <= MAX_REGEX_BRACKETS
+        && LiteralParser::new(allocator, pattern, Some(flags), Options::default())
+            .parse()
+            .is_ok()
 }
 
 fn recognize_direct_command<'p>(program: &'p Program<'_>) -> Option<RecognizedProgram<'p>> {
@@ -520,3 +661,11 @@ fn pattern_binds_reserved(pattern: &BindingPattern<'_>) -> bool {
 fn is_reserved_binding(name: &str) -> bool {
     matches!(name, "tools" | "Promise" | "text")
 }
+
+#[cfg(test)]
+#[path = "code_mode_command_parser_deep_input_tests.rs"]
+mod deep_input_tests;
+
+#[cfg(test)]
+#[path = "code_mode_command_parser_tests.rs"]
+mod tests;

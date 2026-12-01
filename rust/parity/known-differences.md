@@ -20,6 +20,7 @@ separately in [coverage-gaps.md](coverage-gaps.md).
 | Han-to-Han comparisons can sort by code point instead of radical and stroke. | Users browsing executor file listings, snippets or provider templates can see a different order when the first differing characters are both Han ideographs. | ICU4X's compiled root data omits the Unihan radical-stroke table. | User accepted, [ADR-029](../DECISIONS.md#adr-029-three-differences-from-the-original-are-accepted); [collation oracle](../research/collation.md#accepted-han-difference). |
 | The controller-only binary lists Local as offline. | With `garcon-controller`, Local has no instance, path or capabilities and execution requires a remote executor. Calls to Local report `UNAVAILABLE: Local executor is unavailable`. | The original has no controller-only binary. `garcon-server` with a Local executor is unchanged in this respect. | User accepted, [ADR-030](../DECISIONS.md#adr-030-a-controller-without-a-local-executor-lists-local-as-unavailable). |
 | The static Linux executor does not run shebang-less executable text through `sh`. | A launcher or terminal shell configured as executable text needs a shebang, or an explicit interpreter. The static executor refuses the launch. | musl returns `ENOEXEC` instead of providing glibc's `execvp` shell fallback. | Accepted for the static musl executor only. The [mixed-process smoke](../../scripts/smoke-rust-processes.js) verifies that the same executable starts with a shebang and is refused without it. |
+| Codex config overrides nested more than 128 levels are refused. | A provider profile whose Codex config overrides nest objects or arrays more than 128 levels deep gets `Codex config override at <path> nests more than 128 levels` when the app-server or a single query starts. Bun accepts any depth its stack allows and passes the TOML to Codex. | Both walks recurse once per level; the bound keeps a value the JSON limit still admits (3,072 levels) from exhausting a small stack. No Codex setting nests more than a few levels. | Pending manager acceptance. |
 | Provider requests identify as `Garcon/<version>`, not `Bun/1.4.3`. | A model endpoint or proxy can see the new User-Agent; rules matching the old value need updating. | Identify the actual release rather than its former runtime. | User accepted, [ADR-031](../DECISIONS.md#adr-031-provider-requests-identify-as-garcon-and-never-cross-origins). |
 | Provider requests refuse redirects that change scheme, host or port. | A redirecting provider endpoint fails with the two origins only. The target receives no request; Bun followed the redirect without Authorization but forwarded `x-api-key`. Same-origin redirects and credential-free public metadata fetches are not blocked by this rule. | Prevent leaking any credential across origins. | User accepted, [ADR-031](../DECISIONS.md#adr-031-provider-requests-identify-as-garcon-and-never-cross-origins). |
 | Provider request header names have different capitalization and order. | A provider or proxy inspecting the raw HTTP/1.1 request can tell the implementations apart; header names are case-insensitive and compared values still match except User-Agent. | reqwest formats its own headers. | Accepted comparison scope, [provider HTTP oracle](../research/http-client.md#request-and-response). |
@@ -57,6 +58,44 @@ The case remains visible in the suite evidence because it also tests current-for
 | Integer types do not retain the sign of negative zero. | A caller inspecting an in-process integer result cannot distinguish `-0` from `0`; JSON clients already receive `0` from both. | No signed zero in an integer type, and no output change. | Standing representation rule, [RULES, JSON](../RULES.md#json). |
 | Typed messages serialize in shared-parser key order. | A raw frame or stored-byte comparison can see a different order, e.g. `header` versus `allowMultiple` in ask-user-question prompts from Claude or OpenCode. Readers parse the same fields. | One canonical field order per message type; the order audit allows only named subtrees. | Standing serialization rule, [RULES, JSON](../RULES.md#json). |
 | Provider arrays are coerced before publication, not at the first read. | Raw Local frames, link frames or stored payloads can omit invalid members of `changes` and `allowedPrompts` that the original carried as far as its shared parser. Typed readers see the normalized fields. | The port uses the same coercion as the readers before constructing typed messages. | Provisional, [RULES, JSON](../RULES.md#json); see MAP question 1 below. |
+
+## Code Mode program depth
+
+The original parses Code Mode programs with Acorn and returns no projection
+when JavaScriptCore runs out of stack; its cutoff depends on JIT state. Rust
+parses every program up to the shared 64 KiB limit with a stack sized from the
+source length, so no nesting cutoff applies to the program itself. Brackets
+inside strings, templates, comments and regex literals are therefore not
+counted. Regex patterns are bounded by their count of `(` and `[` characters,
+escaped or not.
+
+| Difference | Who can observe it, and how | Why | Acceptance |
+| --- | --- | --- | --- |
+| Rust projects commands from programs nested beyond the original's stack. | A Codex user whose model emits such a program sees Bash rows on Rust and one plain Exec row on Bun, live, on rollout import and when cutting a fork. The depths are in the table below. | Oxc recurses without a depth limit and its aborts cannot be caught. Each nesting level consumes at least one source byte. A small program runs inline when 3x its sized need fits the caller's remaining stack (5x in debug builds and on targets other than x86-64 Linux); otherwise the projection runs on a scoped thread reserving 8x, plus the regex term. Measured worst cases on x86-64 Linux: 1,225 bytes of stack per source byte in release (unclosed `([`, measured by the test warden) and 4,992 in debug (unclosed `(`), sized as 1,280 and 5,120. | Manager accepted. |
+| A regex literal with more than 4,096 `(` and `[` characters yields no projection. | Bun still projects patterns nested up to about 4,987 groups or 12,264 `v`-mode classes, and any number of unnested groups. | Pattern parsing costs up to 18,689 bytes of debug stack per nesting level and 1,456 in release, and runs at the program's depth. | Manager accepted. |
+| Rust projects deeply nested reporter blocks where the original throws. | From 19,443 nested `{}` reporter blocks the original's own validation throws an uncaught `RangeError` out of the projection; above Acorn's limit of about 24,576 it returns no projection. Rust projects the commands at every depth to the limit. | The original catches stack exhaustion only around `acorn.parse`. | Manager accepted. |
+
+Measured at `fce0b96f3` with Bun 1.4.3 and Acorn 8.19.0. Bun columns give the last depth at which
+`projectCodexCodeModeCommands` returned commands in two cold processes, after
+an `exec_command` statement. "Limit" means the deepest program that fits in
+64 KiB projected. Rust projects every row at the limit on 8, 2 and 1 MiB caller
+stacks.
+
+| Nesting inside `text(...)` | Bun, run 1 | Bun, run 2 | Rust |
+| --- | --- | --- | --- |
+| `(` | 2,844 | 2,813 | 32,742 |
+| `[` | 2,899 | 2,899 | 32,742 |
+| `{a:` | 2,592 | 2,556 | 16,371 |
+| `String(` | 3,212 | 3,212 | 8,185 |
+| `` `${ `` | 2,659 | 2,510 | 13,096 |
+| `!` | 16,783 | 16,783 | 65,484 |
+| `1?` (nested consequent) | 8,856 | 8,856 | 16,371 |
+| `2**` | 18,758 | 18,759 | 21,828 |
+| Regex groups | 4,987 | 4,987 | 4,096; deeper yields none |
+| Regex `v`-mode classes | 12,264 | 12,264 | 4,096; deeper yields none |
+| `const a=[[...]]` | 2,873 | 2,873 | 32,741 |
+| `{}` reporter blocks | 19,442, then throws | 19,442, then throws | 32,746 |
+| Members, computed members, optional chains, `+`, `&&`, `typeof`, `if`, `else if`, `for of` | Limit | Limit | Limit |
 
 ## Open questions from MAP
 
