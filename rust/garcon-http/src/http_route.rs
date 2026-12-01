@@ -5,17 +5,20 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use bytes::Bytes;
+use garcon_base::domain_error::DomainError;
 use garcon_base::event_loop_stalls::ActivityTracker;
 use garcon_base::http_body::{MalformedJsonError, fetch_header_value};
 use garcon_base::http_error::json_error;
 use garcon_base::log::{Logger, ScopedLogger, create_logger};
 use garcon_contract::base_path::strip_base_path;
+use garcon_contract::error_codes::ErrorCode;
 use garcon_contract::server_runtime::CLI_SERVER_INSTANCE_HEADER;
 use http::header::{
     CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, HeaderName, HeaderValue, LOCATION,
 };
 use http::{Method, Response, StatusCode};
 use tokio::io::AsyncWriteExt;
+use tokio_util::task::TaskTracker;
 use url::Url;
 
 use super::compose_routes::RouteMap;
@@ -46,6 +49,7 @@ pub struct HttpRouter {
     browser_sockets: Option<Rc<BrowserSockets>>,
     executor_sockets: Option<Rc<ExecutorSockets>>,
     activities: Option<Rc<ActivityTracker>>,
+    workspace_writes: Option<TaskTracker>,
     logger: ScopedLogger,
 }
 
@@ -82,6 +86,7 @@ impl HttpRouter {
             browser_sockets: None,
             executor_sockets: None,
             activities: None,
+            workspace_writes: None,
             logger: create_logger("lib:http-route"),
         }
     }
@@ -99,6 +104,11 @@ impl HttpRouter {
     /// Names each dispatched route in the stall reports of this tracker.
     pub fn with_activity_tracker(mut self, activities: Rc<ActivityTracker>) -> Self {
         self.activities = Some(activities);
+        self
+    }
+
+    pub fn with_workspace_writes(mut self, writes: TaskTracker) -> Self {
+        self.workspace_writes = Some(writes);
         self
     }
 
@@ -261,7 +271,8 @@ impl HttpRouter {
         let method = request.method().clone();
         let headers = request.headers().clone();
         let uri = request.uri().clone();
-        let context = HttpRouteContext::new(principal, peer);
+        let context = HttpRouteContext::new(principal, peer)
+            .with_workspace_writes(self.workspace_writes.clone());
         let reply = match invoke_raw_route(route, request, url, context).await {
             Ok(reply) => reply,
             Err(error) if error.is::<UnportedRequest>() => mark_unported(
@@ -308,6 +319,13 @@ pub(crate) async fn invoke_raw_route(
     context: HttpRouteContext,
 ) -> FileRouteResult {
     match (route.handler)(request, url, context).await {
+        Err(error)
+            if error
+                .downcast_ref::<DomainError>()
+                .is_some_and(|error| error.code == ErrorCode::SERVER_SHUTTING_DOWN) =>
+        {
+            Ok(shutting_down().map(RouteBody::Buffered))
+        }
         Err(error) if error.is::<MalformedJsonError>() => {
             Ok(malformed_json_response().map(RouteBody::Buffered))
         }

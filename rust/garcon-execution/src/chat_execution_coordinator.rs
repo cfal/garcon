@@ -1329,7 +1329,10 @@ impl ChatExecutionCoordinator {
                         ),
                     };
                 }
-                let publish = if reservation.execution_admission.signal().is_cancelled() {
+                // A launch reply can outlive the completed turn and its producer.
+                let publish = if reservation.execution_admission.signal().is_cancelled()
+                    || (attempt.is_settled() && attempt.has_terminal_commit())
+                {
                     Ok(())
                 } else {
                     self.emit(CoordinatorEvent::TurnFailed(

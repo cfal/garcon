@@ -15,7 +15,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     compose_routes::RouteMap,
-    http_route_types::{Route, RouteResult},
+    http_route_types::Route,
     json_route::{json_response, read_json_body, unknown_error_response},
 };
 
@@ -44,13 +44,13 @@ fn title_routes(
 ) -> RouteMap<Route> {
     let exists = Rc::new(exists);
     let generate = Rc::new(generate);
-    let route = Route::new(Default::default(), move |request, _, _| {
+    let route = Route::new(Default::default(), move |request, _, context| {
         let exists = exists.clone();
         let generate = generate.clone();
         async move {
             let signal = request.body().cancellation().clone();
             let body = read_json_body(request).await?;
-            let result: RouteResult = async {
+            let generate_and_save = async move {
                 if body.is_null() {
                     return Err("null is not an object (evaluating 'body[field]')".into());
                 }
@@ -81,9 +81,8 @@ fn title_routes(
                     StatusCode::OK,
                     &json!({"success":true,"chatId":title.chat_id,"title":title.title}),
                 )?)
-            }
-            .await;
-            match result {
+            };
+            match context.workspace_write(generate_and_save).await {
                 Ok(response) => Ok(response),
                 Err(error) => unknown_error_response(error.as_ref()),
             }

@@ -36,7 +36,7 @@ enum Mutation {
 pub fn create_chat_tag_routes(service: &Rc<ChatTagMutationService>) -> RouteMap<Route> {
     let recovery = {
         let service = service.clone();
-        Route::new(Default::default(), move |_, url, _| {
+        Route::new(Default::default(), move |_, url, context| {
             let service = service.clone();
             async move {
                 let mut id = None;
@@ -53,7 +53,10 @@ pub fn create_chat_tag_routes(service: &Rc<ChatTagMutationService>) -> RouteMap<
                 if id.is_empty() {
                     return Ok(validation_error("chatId is required"));
                 }
-                reply(service.recover(id).await)
+                let id = id.to_owned();
+                context
+                    .workspace_write(async move { reply(service.recover(&id).await) })
+                    .await
             }
         })
     };
@@ -99,7 +102,7 @@ fn mutation_route(
     mutate: impl AsyncFn(TagWrite) -> RouteResult + 'static,
 ) -> Route {
     let mutate = Rc::new(mutate);
-    Route::new(Default::default(), move |request, _, _| {
+    Route::new(Default::default(), move |request, _, context| {
         let mutate = mutate.clone();
         async move {
             let body = read_json_body(request).await?;
@@ -118,7 +121,11 @@ fn mutation_route(
                     .ok_or("The chat transition request is invalid"),
             };
             match parsed {
-                Ok(input) => mutate(input).await,
+                Ok(input) => {
+                    context
+                        .workspace_write(async move { mutate(input).await })
+                        .await
+                }
                 Err(message) => Ok(validation_error(message)),
             }
         }

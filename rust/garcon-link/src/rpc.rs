@@ -1534,12 +1534,13 @@ impl ExecutorRpc {
     }
 
     fn is_current(&self, id: &str, call: &Rc<IncomingCall>) -> bool {
-        let state = self.state.borrow();
-        !state.retired
-            && state
-                .incoming
-                .get(id)
-                .is_some_and(|current| Rc::ptr_eq(current, call))
+        // Retirement empties the incoming map in the borrow that sets `retired`, and nothing is
+        // added afterwards, so an entry found here belongs to a live session.
+        self.state
+            .borrow()
+            .incoming
+            .get(id)
+            .is_some_and(|current| Rc::ptr_eq(current, call))
     }
 
     fn run_journaled(

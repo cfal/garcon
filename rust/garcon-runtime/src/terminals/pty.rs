@@ -60,6 +60,10 @@ pub(super) async fn spawn(command: PtyCommand) -> ExecutorResult<SpawnedPty> {
 type NativeChild = Box<dyn Child + Send + Sync>;
 type Master = Box<dyn MasterPty + Send>;
 type Writer = Box<dyn Write + Send>;
+#[cfg(unix)]
+type Reader = std::fs::File;
+#[cfg(windows)]
+type Reader = Box<dyn Read + Send>;
 
 struct Handles {
     master: Mutex<Option<Master>>,
@@ -154,10 +158,16 @@ fn write_all(writer: &mut Writer, data: &[u8], stopped: &CancellationToken) -> i
     let mut remaining = data;
     while !remaining.is_empty() && !stopped.is_cancelled() {
         match writer.write(remaining) {
-            // The terminal's input buffer is full, as it stays while the shell reads nothing.
-            Ok(0) => std::thread::sleep(POLL_INTERVAL),
+            // Nothing taken for a non-empty buffer is a closed handle, not a full terminal.
+            Ok(0) => {
+                return Err(io::Error::new(
+                    io::ErrorKind::WriteZero,
+                    "failed to write whole buffer",
+                ));
+            }
             Ok(n) => remaining = &remaining[n..],
             Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            // The terminal's input buffer is full, as it stays while the shell reads nothing.
             Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
                 std::thread::sleep(POLL_INTERVAL);
             }
@@ -194,6 +204,26 @@ impl Drop for ReapChild {
 #[error("PTY spawn failed")]
 struct PtySpawnError(#[source] Box<dyn std::error::Error + Send + Sync>);
 
+#[cfg(test)]
+thread_local! {
+    /// The thread `start_thread` refuses, as a start fails for want of a resource.
+    static REFUSED_THREAD: std::cell::RefCell<Option<&'static str>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+fn start_thread(name: &str, body: impl FnOnce() + Send + 'static) -> io::Result<()> {
+    #[cfg(test)]
+    if REFUSED_THREAD.with(|refused| refused.borrow().is_some_and(|refused| refused == name)) {
+        return Err(io::Error::other(format!(
+            "synthetic refusal of the {name} thread"
+        )));
+    }
+    std::thread::Builder::new()
+        .name(name.to_owned())
+        .spawn(body)
+        .map(|_| ())
+}
+
 fn launch(command: PtyCommand) -> io::Result<(NativePty, mpsc::Receiver<PtyEvent>)> {
     let pair = native_pty_system()
         .openpty(size(command.cols, command.rows))
@@ -223,14 +253,7 @@ fn launch(command: PtyCommand) -> io::Result<(NativePty, mpsc::Receiver<PtyEvent
         stopped: CancellationToken::new(),
     });
     let (sender, receiver) = mpsc::channel(OUTPUT_QUEUE);
-    start_reader(reader, child, handles.clone(), sender)?;
-    let (instructions, pending) = std::sync::mpsc::channel();
-    std::thread::Builder::new()
-        .name("garcon-pty-send".into())
-        .spawn({
-            let handles = Arc::clone(&handles);
-            move || write_loop(pending, handles)
-        })?;
+    let instructions = start(Arc::clone(&handles), reader, child, sender)?;
     Ok((
         NativePty {
             handles,
@@ -238,6 +261,30 @@ fn launch(command: PtyCommand) -> io::Result<(NativePty, mpsc::Receiver<PtyEvent
         },
         receiver,
     ))
+}
+
+// Starts the reader and the writer of an opened terminal.
+fn start(
+    handles: Arc<Handles>,
+    reader: Reader,
+    child: ReapChild,
+    sender: mpsc::Sender<PtyEvent>,
+) -> io::Result<Sender<Instruction>> {
+    let (instructions, pending) = std::sync::mpsc::channel();
+    let started = start_reader(reader, child, Arc::clone(&handles), sender).and_then(|()| {
+        start_thread("garcon-pty-send", {
+            let handles = Arc::clone(&handles);
+            move || write_loop(pending, handles)
+        })
+    });
+    // A thread that did start stops on the stop signal and the closed master, and the one
+    // holding the child reaps it.
+    if let Err(error) = started {
+        handles.stopped.cancel();
+        drop(lock(&handles.master).ok().and_then(|mut slot| slot.take()));
+        return Err(error);
+    }
+    Ok(instructions)
 }
 
 struct Output {
@@ -424,6 +471,9 @@ pub(super) static REAL_PTY: Semaphore = Semaphore::const_new(1);
 
 #[cfg(all(test, unix))]
 mod tests {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    use portable_pty::ChildKiller;
     use tokio::time::timeout;
 
     use super::*;
@@ -458,6 +508,150 @@ mod tests {
             panic!("the missing PTY shell must not start");
         };
         assert_eq!(error.to_string(), "PTY spawn failed");
+    }
+
+    /// A child that never exits on its own and records whether it was killed.
+    #[derive(Debug)]
+    struct RunningChild(Arc<AtomicBool>);
+
+    impl ChildKiller for RunningChild {
+        fn kill(&mut self) -> io::Result<()> {
+            self.0.store(true, Ordering::SeqCst);
+            Ok(())
+        }
+
+        fn clone_killer(&self) -> Box<dyn ChildKiller + Send + Sync> {
+            Box::new(Self(Arc::clone(&self.0)))
+        }
+    }
+
+    impl Child for RunningChild {
+        fn try_wait(&mut self) -> io::Result<Option<portable_pty::ExitStatus>> {
+            Ok(None)
+        }
+
+        fn wait(&mut self) -> io::Result<portable_pty::ExitStatus> {
+            Err(io::Error::other(
+                "the synthetic child exits only when killed",
+            ))
+        }
+
+        fn process_id(&self) -> Option<u32> {
+            None
+        }
+    }
+
+    #[tokio::test]
+    async fn a_refused_writer_thread_stops_the_reader_and_reaps_the_child() {
+        let _real = REAL_PTY.acquire().await.unwrap();
+        let killed = Arc::new(AtomicBool::new(false));
+        let handles = Arc::new(Handles {
+            master: Mutex::new(None),
+            writer: Mutex::new(Box::new(io::sink())),
+            stopped: CancellationToken::new(),
+        });
+        let (sender, receiver) = mpsc::channel(OUTPUT_QUEUE);
+        REFUSED_THREAD.with(|refused| *refused.borrow_mut() = Some("garcon-pty-send"));
+        // The reader of /dev/null is at once at its end, so it only waits for the child and the
+        // stop signal.
+        let error = start(
+            Arc::clone(&handles),
+            std::fs::File::open("/dev/null").unwrap(),
+            ReapChild(Box::new(RunningChild(Arc::clone(&killed)))),
+            sender,
+        )
+        .expect_err("the start fails");
+        assert!(error.to_string().contains("refusal"), "{error}");
+        assert!(
+            handles.stopped.is_cancelled(),
+            "the stop is signalled for the thread that did start"
+        );
+        // The receiver stays open, so nothing but the stop signal ends the reader.
+        timeout(Duration::from_secs(5), async {
+            while !killed.load(Ordering::SeqCst) {
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+        })
+        .await
+        .expect("the reader reaps the child before it leaves");
+        drop(receiver);
+    }
+
+    #[tokio::test]
+    async fn a_full_terminal_input_queue_reports_would_block_and_never_nothing_written() {
+        let _real = REAL_PTY.acquire().await.unwrap();
+        let (pty, mut events) = launch(shell(
+            "/bin/sh",
+            "stty -echo -icanon; printf 'RAW\\n'; exec sleep 30",
+        ))
+        .unwrap();
+        // In canonical mode the terminal discards what does not fit and goes on taking input.
+        let mut announced = String::new();
+        while !announced.contains("RAW") {
+            match timeout(Duration::from_secs(5), events.recv())
+                .await
+                .unwrap()
+            {
+                Some(PtyEvent::Output(data)) => announced.push_str(&data),
+                other => panic!("the shell left before raw mode: {other:?}"),
+            }
+        }
+        // Nothing reads from the terminal now, so its input queue fills and stays full.
+        let mut blocked = false;
+        for _ in 0..64 {
+            match lock(&pty.handles.writer)
+                .unwrap()
+                .write(&[b'x'; READ_BYTES])
+            {
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    blocked = true;
+                    break;
+                }
+                Ok(0) => panic!("a full terminal reported nothing written"),
+                Ok(_) => {}
+                Err(error) => panic!("a write to a full terminal failed: {error}"),
+            }
+        }
+        pty.kill();
+        assert!(
+            blocked,
+            "a write to a full terminal reports WouldBlock, which write_all retries"
+        );
+    }
+
+    #[test]
+    fn a_write_that_takes_nothing_fails_at_once_as_write_zero() {
+        /// Takes nothing, as a writer on a closed handle does.
+        struct Closed;
+
+        impl Write for Closed {
+            fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+                Ok(0)
+            }
+
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let stopped = CancellationToken::new();
+        // Ends the write should it retry instead of failing, so that a regression cannot hang.
+        let backstop = {
+            let stopped = stopped.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(300));
+                stopped.cancel();
+            })
+        };
+        let started = std::time::Instant::now();
+        let mut writer: Writer = Box::new(Closed);
+        let error = write_all(&mut writer, b"typed", &stopped).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::WriteZero, "{error}");
+        assert!(
+            started.elapsed() < Duration::from_millis(100),
+            "the failure waits for no retry"
+        );
+        backstop.join().unwrap();
     }
 
     #[tokio::test]

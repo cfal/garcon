@@ -7,8 +7,10 @@ use std::pin::Pin;
 use std::rc::Rc;
 
 use bytes::Bytes;
-use garcon_base::domain_error::DomainError;
+use garcon_base::{domain_error::DomainError, event_loop::spawn_started};
+use garcon_execution::execution_errors::server_shutting_down_error;
 use http::{HeaderMap, Response};
+use tokio_util::task::TaskTracker;
 use url::Url;
 
 use crate::{file_response::FileResponseBody, listener::HttpRequest};
@@ -33,6 +35,7 @@ pub struct HttpRouteContext {
     pub principal: Option<ServerPrincipal>,
     pub peer: SocketAddr,
     assert_executor_authority: Option<Box<dyn Fn() -> Result<(), DomainError>>>,
+    workspace_writes: Option<TaskTracker>,
 }
 
 impl HttpRouteContext {
@@ -41,6 +44,7 @@ impl HttpRouteContext {
             principal,
             peer,
             assert_executor_authority: None,
+            workspace_writes: None,
         }
     }
 
@@ -56,6 +60,7 @@ impl HttpRouteContext {
             }),
             peer,
             assert_executor_authority: Some(Box::new(assert_current)),
+            workspace_writes: None,
         }
     }
 
@@ -64,6 +69,26 @@ impl HttpRouteContext {
         self.assert_executor_authority
             .as_ref()
             .map_or(Ok(()), |assert| assert())
+    }
+
+    pub(crate) fn with_workspace_writes(mut self, writes: Option<TaskTracker>) -> Self {
+        self.workspace_writes = writes;
+        self
+    }
+
+    /// Admits persistent work after reading the request. Disconnecting the requester
+    /// does not cancel its write or release the workspace lease under it.
+    pub(crate) async fn workspace_write<T: 'static>(
+        &self,
+        work: impl Future<Output = Result<T, Box<dyn Error>>> + 'static,
+    ) -> Result<T, Box<dyn Error>> {
+        let Some(writes) = &self.workspace_writes else {
+            return work.await;
+        };
+        if writes.is_closed() {
+            return Err(server_shutting_down_error().into());
+        }
+        spawn_started(writes.track_future(work)).await?
     }
 }
 
