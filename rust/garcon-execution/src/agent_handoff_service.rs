@@ -16,7 +16,7 @@ use futures::{
 };
 use garcon_base::{
     domain_error::{DomainError, as_domain_error},
-    event_loop::{EventLoopSteps, microtask_hop, spawn_started},
+    event_loop::{EventLoopSteps, spawn_started},
     keyed_lock::LockAborted,
     log::{Logger, create_logger},
 };
@@ -371,7 +371,6 @@ impl AgentHandoffService {
         let service = self.clone();
         spawn_started(self.tasks.track_future(async move {
             service.attempt_recovery(&recovery, retry).await;
-            microtask_hop().await;
             service.attempts.borrow_mut().remove(&id);
             let _ = done.send(());
         }));
@@ -471,15 +470,10 @@ impl AgentHandoffService {
                         RecoveryStep::Fenced
                     }
                 } else {
-                    let applied = self
-                        .deps
+                    self.deps
                         .ownership
                         .apply_handoff_decision(&intent.operation_id)
-                        .await;
-                    if recovering {
-                        microtask_hop().await;
-                    }
-                    applied?;
+                        .await?;
                     RecoveryStep::Journal
                 }
             }
@@ -492,10 +486,6 @@ impl AgentHandoffService {
                 } else {
                     Ok(())
                 };
-                if recovering {
-                    // Recovery awaits even when the journal is already complete.
-                    microtask_hop().await;
-                }
                 if let Err(error) = completed
                     && self.is_pending(intent)
                 {
@@ -504,11 +494,7 @@ impl AgentHandoffService {
                 RecoveryStep::Producer
             }
             RecoveryStep::Producer => {
-                let reopened = self.deps.runtime.reopen_producer(&intent.chat_id).await;
-                if recovering {
-                    microtask_hop().await;
-                }
-                reopened?;
+                self.deps.runtime.reopen_producer(&intent.chat_id).await?;
                 return Ok(None);
             }
             RecoveryStep::Fenced => RecoveryStep::Fenced,

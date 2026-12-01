@@ -183,11 +183,10 @@ impl TitleGenerator {
         let outcome: ExecutionOperationResult<_> = async {
             let ui = self.settings.ui_settings();
             microtask_hop().await;
-            let query =
+            let Some(query) =
                 resolve_title_model_query(self.discovery.clone(), &ui["chatTitle"], usage, signal)
-                    .await;
-            microtask_hop().await;
-            let Some(query) = query? else {
+                    .await?
+            else {
                 return if usage == TitleModelUse::Automatic {
                     Ok(None)
                 } else {
@@ -212,9 +211,7 @@ impl TitleGenerator {
             let title = self
                 .query
                 .run(&prompt, &query_options(&query.selection, &query.signal))
-                .await;
-            microtask_hop().await;
-            let title = title?;
+                .await?;
             let title = normalize_title(&title);
             if title.is_empty() {
                 return if usage == TitleModelUse::Automatic {

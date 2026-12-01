@@ -206,9 +206,7 @@ impl StartCommands {
         deadline: f64,
     ) -> ExecutionOperationResult<StartChatResponse> {
         let id = input.chat_id.clone();
-        let replay = self.replay_start(&input, None).await;
-        microtask_hop().await;
-        if let Some(record) = replay? {
+        if let Some(record) = self.replay_start(&input, None).await? {
             return self.response(id, record, CommandStatus::Duplicate).await;
         }
         let input = self.normalize_start(input, deadline, None).await?;

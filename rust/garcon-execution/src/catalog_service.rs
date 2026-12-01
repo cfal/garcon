@@ -378,7 +378,6 @@ impl AgentCatalogService {
             async move { task.await? }
         });
         let entries = try_join_all(operations).await;
-        microtask_hop().await;
         let entries: Vec<_> = entries?.into_iter().flatten().collect();
         let mut priorities = HashSet::new();
         for entry in &entries {
@@ -421,6 +420,7 @@ impl AgentCatalogService {
                 dispatch_deadline: query.dispatch_deadline,
             })
             .await;
+        // Delegated start awaits catalog discovery before competing for the source chat lock.
         microtask_hop().await;
         match snapshot {
             Ok(snapshot) => {

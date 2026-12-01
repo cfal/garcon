@@ -10,7 +10,7 @@ use std::{
 use futures::future::LocalBoxFuture;
 use garcon_base::{
     domain_error::as_domain_error,
-    event_loop::{microtask_hop, spawn_started},
+    event_loop::spawn_started,
     keyed_lock::KeyedLock,
     listener_set::ListenerSet,
     log::{Logger, create_logger},
@@ -682,9 +682,10 @@ impl ScheduledPromptScheduler {
         replacement: ScheduledPrompt,
         revision: u64,
     ) -> ExecutorResult<()> {
-        let saved = self.deps.store.replace(replacement.clone(), revision).await;
-        microtask_hop().await;
-        saved?;
+        self.deps
+            .store
+            .replace(replacement.clone(), revision)
+            .await?;
         self.stop_job(&replacement.id);
         if let Err(error) = self.register(&replacement) {
             self.deps.store.restore(previous.clone()).await?;
@@ -844,7 +845,6 @@ impl ScheduledPromptScheduler {
             .inspect_project
             .inspect(target.project_path.clone(), target.executor_id.clone())
             .await;
-        microtask_hop().await;
         let canonical = match resolution? {
             ProjectResolution::Available {
                 effective_project_key,
@@ -1120,9 +1120,7 @@ impl ScheduledPromptScheduler {
             .deps
             .store
             .reconcile_missed(now, include_current_minute)
-            .await;
-        microtask_hop().await;
-        let result = result?;
+            .await?;
         if result.changed {
             for event in result.events {
                 self.deps.run_log.append(

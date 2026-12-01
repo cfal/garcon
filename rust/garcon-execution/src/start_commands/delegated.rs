@@ -14,9 +14,7 @@ use crate::{
 use async_trait::async_trait;
 use futures::TryStreamExt;
 use garcon_base::{
-    event_loop::{EventLoopSteps, microtask_hop},
-    json_file_store::AtomicJsonWriteError,
-    keyed_lock::LockAborted,
+    event_loop::EventLoopSteps, json_file_store::AtomicJsonWriteError, keyed_lock::LockAborted,
 };
 use garcon_chats::{
     agent_command_composition::AgentCommandLedgerNotices,
@@ -349,8 +347,6 @@ async fn settle_launch(
         // The original queues the already-committed terminal's listeners before startSession rejects.
         ledger.capture_after_commit_dispatch(chat, || ()).await;
         progress.fail(error.as_ref());
-    } else {
-        microtask_hop().await;
     }
     result
 }
