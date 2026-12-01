@@ -1,0 +1,39 @@
+{
+  "a committed session name is broadcast to connected clients": {
+    "projection": 2,
+    "broadcastOrder": {},
+    "broadcasts": {
+      "[\"1000000000000001\",\"chat-title-updated\"]": {
+        "1": [
+          {
+            "chatId": "1000000000000001",
+            "title": "Synthetic session name",
+            "type": "chat-title-updated"
+          }
+        ]
+      }
+    },
+    "chatOrder": {
+      "chat-title-updated": {
+        "1": {
+          "1000000000000001": [
+            {
+              "type": "chat-title-updated",
+              "chat": "1000000000000001",
+              "detail": "Synthetic session name"
+            }
+          ]
+        }
+      }
+    },
+    "receiveOrder": {
+      "1": [
+        [
+          "1000000000000001",
+          "chat-title-updated"
+        ]
+      ]
+    },
+    "replyPayloads": {}
+  }
+}
