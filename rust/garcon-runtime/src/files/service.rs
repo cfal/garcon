@@ -65,8 +65,8 @@ pub struct FilesServiceOptions {
     pub read_directory: Option<Rc<ReadDirectory>>,
     /// Absent detects descriptor paths; an explicit None forces unsupported.
     pub descriptor_paths: Option<Option<String>>,
-    #[cfg(test)]
-    pub(super) before_write: Option<Rc<dyn Fn() -> LocalBoxFuture<'static, ()>>>,
+    #[cfg(any(test, feature = "test-support"))]
+    pub before_write: Option<Rc<dyn Fn() -> LocalBoxFuture<'static, ()>>>,
 }
 
 const MAX_FILE_CONTENT_OPERATIONS: usize = 8;
@@ -246,7 +246,7 @@ impl FilesService {
                             return Err(file_revision_conflict().into());
                         }
                         this.available(later.as_ref())?;
-                        #[cfg(test)]
+                        #[cfg(any(test, feature = "test-support"))]
                         if let Some(before_write) = &this.options.before_write {
                             before_write().await;
                         }

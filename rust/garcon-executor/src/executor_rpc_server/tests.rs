@@ -47,6 +47,7 @@ async fn dispatches_all_declared_methods_and_rejects_undeclared_methods() {
                 api.clone(),
                 &endpoint,
                 ProducerRelay::new(ProducerRelayOptions::default()),
+                TaskTracker::new(),
             );
             let history = Rc::new(HistoryRpcServer::default());
             let git = GIT_METHODS.iter().map(|method| format!("git.{}", method.as_str()));

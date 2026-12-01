@@ -43,11 +43,13 @@ serde.workspace = true
 serde_json.workspace = true
 subtle = "2"
 tokio.workspace = true
-tokio-util.workspace = true
+tokio-util = { workspace = true, features = ["rt"] }
 url.workspace = true
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
+garcon-agents-common.workspace = true
+garcon-runtime = { path = "../garcon-runtime", features = ["test-support"] }
 garcon-link = { workspace = true, features = ["test-support"] }
 garcon-interface = { workspace = true, features = ["test-support"] }
 garcon-cases.workspace = true
