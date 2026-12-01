@@ -100,7 +100,7 @@
   {
     "file": "tests/server/self-handoff.test.ts",
     "classname": "self handoff",
-    "name": "shares collision-based names with forks, reuses gaps, and migrates legacy counters",
+    "name": "migrates legacy fork counters from a version 7 workspace",
     "reason": "ADR-014: Rust refuses the version 7 workspace used to exercise migration of legacy fork counters.",
     "nativeCounterpart": "rust/garcon-controller/src/workspace_version.rs"
   }
