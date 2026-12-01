@@ -31,6 +31,7 @@
 		getLocalSettings,
 		getProjectResolution,
 		getTerminalRegistry,
+		getWs,
 		getWorkspaceCoordinator,
 		getWorkspaceHostGeometry,
 		setConversationUi,
@@ -126,6 +127,7 @@
 	const conversationLifecycles = new ConversationLifecycleRegistry({
 		sessions,
 		processing: processingReconciler,
+		pushEvents: getWs(),
 		conversationUi,
 	});
 	setConversationLifecycles(conversationLifecycles);
@@ -450,7 +452,9 @@
 		const activeChatIds = new Set(Object.keys(sessions.byId));
 		untrack(() => {
 			conversationLifecycles.prune(activeChatIds);
-			conversationTranscriptOverlays.prune(activeChatIds);
+			conversationTranscriptOverlays.prune(
+				new Set([...activeChatIds, ...conversationLifecycles.pendingReplyChatIds()]),
+			);
 			asyncQuestions.prune(activeChatIds);
 			conversationUi.pruneExecutionControls(activeChatIds);
 		});
