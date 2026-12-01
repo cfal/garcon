@@ -75,6 +75,14 @@ if (id !== 'missing') {
   await writeFile(join(directory, `${id}.jsonl`), JSON.stringify(frame) + '\n');
 }
 const send = (frame: object) => process.stdout.write(JSON.stringify(frame) + '\n');
+if (prompt === 'hold-before-init') {
+  process.once('SIGTERM', () => { void Bun.write(join(cwd!, 'provisional-term'), ''); });
+  await Bun.write(join(cwd!, 'provisional-ready'), '');
+  while (!(await Bun.file(join(cwd!, 'allow-exit')).exists())) await Bun.sleep(5);
+  await Bun.write(join(cwd!, 'provisional-journal'), 'settled');
+  send({ type: 'system', subtype: 'init', session_id: id });
+  process.exit(0);
+}
 if (prompt === 'discovery-timeout') {
   process.once('SIGTERM', async () => {
     await writeFile(join(cwd!, 'discovery-terminated'), '');
@@ -107,6 +115,7 @@ if (prompt === 'hold-exit') {
     void Bun.write(join(cwd!, 'first-ready'), '');
   });
   while (!(await Bun.file(join(cwd!, 'allow-exit')).exists())) await Bun.sleep(5);
+  await Bun.write(join(cwd!, 'exit-journal'), 'settled');
   process.exit(0);
 }
 if (prompt === 'fence-next') {

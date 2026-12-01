@@ -1,5 +1,8 @@
 # Unit coverage dispositions
 
+`src/integration.rs`: `lifecycle_stop_waits_for_the_device_login_writer_not_its_output`
+checks native shutdown against a held login child and an open PTY output stream.
+
 One row per original unit test file owned by `garcon-agent-codex`, relative to
 the repository root. `Tests` counts the declarations in the file. A status is
 `tests`, `recording`, `suite`, `not applicable` or `unreviewed`; see
