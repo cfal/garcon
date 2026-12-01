@@ -1,5 +1,6 @@
 //! Keeps the controller and the executor separate crate graphs (ADR-022).
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -792,6 +793,127 @@ fn the_public_integration_contract_does_not_load_runtime_or_storage_services() {
     }
 }
 
+/// Lease and guard types released by something other than their own `Drop`.
+const RELEASED_WITHOUT_DROP: [&str; 5] = [
+    // Its MutexGuard and TaskTrackerToken fields release on drop.
+    "WriteGuard",
+    // Its WriteGuard field releases on drop.
+    "CatalogRevisionLease",
+    // Its CatalogRevisionLease field releases on drop.
+    "BoardLease",
+    // Its WorkspaceLease fields release on drop.
+    "ControllerLease",
+    // Core closes it explicitly; its documentation says why it has no Drop.
+    "ProducerLease",
+];
+
+/// Lease and guard types whose owners are adding a `Drop`. This list only shrinks.
+const AWAITING_DROP: [&str; 4] = [
+    "RpcAdmissionLease",
+    "CliAdmissionLease",
+    "SocketAdmissionLease",
+    "DecisionGuard",
+];
+
+/// A lease or guard that releases nothing when a panic unwinds past it leaks
+/// what it holds, so each type with such a name implements `Drop`. Names are
+/// matched across the workspace's `src` trees, outside `#[cfg(test)]` modules.
+#[test]
+fn lease_and_guard_types_release_on_drop() {
+    #[derive(Default)]
+    struct Types {
+        file: PathBuf,
+        declared: Vec<(String, PathBuf)>,
+        dropped: BTreeSet<String>,
+    }
+
+    impl Types {
+        fn declare(&mut self, ident: &syn::Ident) {
+            let name = ident.to_string();
+            if name.ends_with("Lease") || name.ends_with("Guard") {
+                self.declared.push((name, self.file.clone()));
+            }
+        }
+    }
+
+    impl<'ast> Visit<'ast> for Types {
+        fn visit_item_mod(&mut self, module: &'ast syn::ItemMod) {
+            let test_only = module.attrs.iter().any(|attr| {
+                attr.path().is_ident("cfg")
+                    && attr
+                        .parse_args::<syn::Ident>()
+                        .is_ok_and(|ident| ident == "test")
+            });
+            if !test_only {
+                syn::visit::visit_item_mod(self, module);
+            }
+        }
+
+        fn visit_item_struct(&mut self, item: &'ast syn::ItemStruct) {
+            self.declare(&item.ident);
+        }
+
+        fn visit_item_enum(&mut self, item: &'ast syn::ItemEnum) {
+            self.declare(&item.ident);
+        }
+
+        fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
+            if let Some((_, trait_path, _)) = &item.trait_
+                && trait_path
+                    .segments
+                    .last()
+                    .is_some_and(|segment| segment.ident == "Drop")
+                && let syn::Type::Path(self_type) = &*item.self_ty
+                && let Some(segment) = self_type.path.segments.last()
+            {
+                self.dropped.insert(segment.ident.to_string());
+            }
+            syn::visit::visit_item_impl(self, item);
+        }
+    }
+
+    let mut types = Types::default();
+    for entry in workspace_root().read_dir().unwrap() {
+        let source_root = entry.unwrap().path().join("src");
+        if !source_root.is_dir() {
+            continue;
+        }
+        for path in rust_sources(&source_root) {
+            let source = std::fs::read_to_string(&path).unwrap();
+            let ast = syn::parse_file(&source)
+                .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+            types.file = path;
+            types.visit_file(&ast);
+        }
+    }
+
+    let allowed: BTreeSet<&str> = RELEASED_WITHOUT_DROP
+        .into_iter()
+        .chain(AWAITING_DROP)
+        .collect();
+    let leaking: Vec<_> = types
+        .declared
+        .iter()
+        .filter(|(name, _)| !types.dropped.contains(name) && !allowed.contains(name.as_str()))
+        .map(|(name, path)| format!("{name} in {}", path.display()))
+        .collect();
+    assert!(
+        leaking.is_empty(),
+        "these types release nothing on drop: {leaking:?}"
+    );
+    for name in allowed {
+        assert!(
+            types.declared.iter().any(|(declared, _)| declared == name),
+            "{name} is listed but no longer declared; remove it"
+        );
+        assert!(
+            !types.dropped.contains(name),
+            "{name} now implements Drop; remove it from the list"
+        );
+    }
+}
+
+/// The single-role binaries of ADR-023.
 /// The single-role binaries of ADR-023.
 const THIN_MAINS: [&str; 2] = [
     "garcon-executor/src/main.rs",

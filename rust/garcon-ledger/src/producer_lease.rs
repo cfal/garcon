@@ -15,6 +15,13 @@ type Publish = dyn Fn(&ProducerLease, AgentProducerEvent) -> ExecutorResult<()>;
 type OnClose = dyn FnOnce(&ProducerLease) -> ExecutorResult<()>;
 pub type ProducerClosedListener = dyn Fn() -> ExecutorResult<()>;
 
+/// The capability a transcript producer publishes through. Core closes it
+/// explicitly, after the run's terminal publication, as the original does.
+///
+/// It has no `Drop`. The ledger service holds every open lease until `close`
+/// removes it, so an open lease is dropped only with the service itself, when
+/// `on_close` has nothing left to release. Its close listeners spawn binding
+/// cleanup, which must not run from drop glue while the service unwinds.
 pub struct ProducerLease {
     closed: Cell<bool>,
     publish: Box<Publish>,
