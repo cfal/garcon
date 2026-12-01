@@ -125,20 +125,31 @@ async fn run(
     })
 }
 
+/// Set where every shell family must run, as in CI and the integration gate.
+const REQUIRE_ALL_SHELLS: &str = "GARCON_TEST_REQUIRE_ALL_SHELLS";
+
 /// The families whose shell is on this machine's PATH, each with its
-/// executable. `sh` is required, so the suite cannot pass by running nothing.
+/// executable. `sh` is always required, so the suite cannot pass by running
+/// nothing, and every family is required when `REQUIRE_ALL_SHELLS` is set.
 fn available() -> Vec<(ShellFamily, PathBuf)> {
-    let found: Vec<_> = SHELL_FAMILIES
+    let require_all = std::env::var_os(REQUIRE_ALL_SHELLS).is_some_and(|value| !value.is_empty());
+    SHELL_FAMILIES
         .into_iter()
         .filter_map(|family| {
-            which(OsStr::new(family.as_str())).map(|executable| (family, executable))
+            let executable = which(OsStr::new(family.as_str()));
+            assert!(
+                executable.is_some() || (family != ShellFamily::Sh && !require_all),
+                "{} is not on PATH{}",
+                family.as_str(),
+                if require_all {
+                    format!(" and {REQUIRE_ALL_SHELLS} requires every shell")
+                } else {
+                    String::new()
+                }
+            );
+            executable.map(|executable| (family, executable))
         })
-        .collect();
-    assert!(
-        found.iter().any(|(family, _)| *family == ShellFamily::Sh),
-        "sh is not on PATH"
-    );
-    found
+        .collect()
 }
 
 /// Names an optional shell the current test could not run, on stderr that
