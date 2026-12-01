@@ -1,0 +1,119 @@
+use garcon_base::panic_containment::test_fault;
+
+use super::*;
+
+const STDOUT_READER_SITE: &str = "codex.app_server.stdout_reader";
+
+async fn dead_reader_kills_the_app_server(fault_hits: usize) {
+    let fixture = Fixture::new(FIXTURE);
+    let client = CodexAppServerClient::new(fixture.options(""));
+    client.connect().await.unwrap();
+    let exits = Rc::new(RefCell::new(Vec::new()));
+    let _subscription = client.on_event(Rc::new({
+        let exits = exits.clone();
+        move |event| {
+            if let CodexAppServerEvent::Exit(code) = event {
+                exits.borrow_mut().push(*code);
+            }
+            Ok(())
+        }
+    }));
+    {
+        // A second hit panics after the reader's failure and before its cleanup runs.
+        let _fault = test_fault::arm_times(STDOUT_READER_SITE, fault_hits);
+        let error = client.request("ping", None::<&()>, None).await.unwrap_err();
+        assert_eq!(error.to_string(), "Codex app-server exited with code 137");
+    }
+    assert_eq!(*exits.borrow(), [137]);
+    client.request("ping", None::<&()>, None).await.unwrap();
+    client.shutdown().await.unwrap();
+}
+
+#[tokio::test]
+async fn a_dead_stdout_reader_kills_its_app_server_and_fails_pending_calls_once() {
+    LocalSet::new()
+        .run_until(dead_reader_kills_the_app_server(1))
+        .await;
+}
+
+#[tokio::test]
+async fn a_panic_between_the_reader_failure_and_its_cleanup_still_kills_the_app_server() {
+    LocalSet::new()
+        .run_until(dead_reader_kills_the_app_server(2))
+        .await;
+}
+
+#[tokio::test]
+async fn a_panicking_exit_listener_still_fails_pending_calls_and_the_client_restarts() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new(FIXTURE);
+            let client = CodexAppServerClient::new(fixture.options("utility-exit"));
+            client.connect().await.unwrap();
+            {
+                let _fault = test_fault::arm_once("codex.app_server.exit");
+                let error = client
+                    .request("thread/list", Some(&json!({})), None)
+                    .await
+                    .unwrap_err();
+                assert_eq!(error.to_string(), "Codex app-server exited with code 8");
+            }
+            client.request("ping", None::<&()>, None).await.unwrap();
+            client.shutdown().await.unwrap();
+        })
+        .await;
+}
+
+async fn utility_recovers_after(site: &'static str, expected: &str) {
+    let fixture = Rc::new(Fixture::new(FIXTURE));
+    let path = fixture._directory.path().join("synthetic.jsonl");
+    tokio::fs::write(&path, "{}\n").await.unwrap();
+    let utility = utility_fixture(fixture, "", path.clone());
+    {
+        let _fault = test_fault::arm_once(site);
+        let error = utility
+            .resolve_native_path(Some("thread"))
+            .await
+            .unwrap_err();
+        assert!(error.to_string().contains(expected), "{error}");
+    }
+    assert_eq!(
+        utility
+            .resolve_native_path(Some("thread"))
+            .await
+            .unwrap()
+            .as_deref(),
+        path.to_str()
+    );
+    utility.shutdown().await;
+}
+
+#[tokio::test]
+async fn a_panicking_thread_list_load_settles_its_waiters_and_the_next_load_succeeds() {
+    LocalSet::new()
+        .run_until(utility_recovers_after(
+            "codex.utility.thread_list",
+            "codex.utility.thread_list panicked",
+        ))
+        .await;
+}
+
+#[tokio::test]
+async fn a_panic_after_a_thread_list_load_forgets_the_snapshot() {
+    LocalSet::new()
+        .run_until(utility_recovers_after(
+            "codex.utility.thread_list_settle",
+            "codex.utility.thread_list panicked",
+        ))
+        .await;
+}
+
+#[tokio::test]
+async fn a_dead_utility_reader_retires_the_cached_client_before_the_queue_moves_on() {
+    LocalSet::new()
+        .run_until(utility_recovers_after(
+            STDOUT_READER_SITE,
+            "Codex app-server exited with code 137",
+        ))
+        .await;
+}
