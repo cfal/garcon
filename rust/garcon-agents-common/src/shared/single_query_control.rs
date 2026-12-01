@@ -8,10 +8,10 @@ use std::path::Path;
 
 use garcon_base::executor_disconnect::as_agent_integration_error;
 use garcon_base::{
-    abort_signal::AbortSignal,
     errors::{ErrorInput, share_error},
     event_loop::microtask_hop,
 };
+use garcon_interface::abort_signal::AbortSignal;
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
 use garcon_interface::resources::ExecutorResult;
 use garcon_interface::services::AgentSingleQueryRequest;
@@ -122,6 +122,29 @@ pub fn single_query_runtime_options(
     }
 }
 
+pub enum CliSingleQueryDirectory {
+    Cwd(String),
+    ProjectPath(String),
+}
+
+pub fn single_query_cli_options(
+    request: &AgentSingleQueryRequest,
+    directory: CliSingleQueryDirectory,
+) -> (Value, AbortSignal) {
+    let options = single_query_runtime_options(request);
+    let (directory_key, directory) = match directory {
+        CliSingleQueryDirectory::Cwd(directory) => ("cwd", directory),
+        CliSingleQueryDirectory::ProjectPath(directory) => ("projectPath", directory),
+    };
+    let mut values = serde_json::Map::new();
+    values.insert("model".to_owned(), Value::String(request.model.clone()));
+    for (key, value) in options.values {
+        values.insert(key, value.into_value());
+    }
+    values.insert(directory_key.to_owned(), Value::String(directory));
+    (Value::Object(values), options.signal)
+}
+
 #[derive(Debug, Default)]
 pub struct SingleQueryControlOptions<'a> {
     pub signal: Option<AbortSignal>,
@@ -226,6 +249,54 @@ mod tests {
             },
             endpoint: None,
             signal: AbortSignal::new(),
+        }
+    }
+
+    #[test]
+    fn preserves_cli_option_precedence_and_directory_keys() {
+        let mut request = request();
+        request.settings.values = json!({
+            "model": "provider-model", "cwd": "configured-cwd", "projectPath": "configured-project",
+            "signal": "not-a-token", "providerSetting": true,
+        })
+        .into();
+        for (directory, cwd, project_path) in [
+            (
+                CliSingleQueryDirectory::Cwd("isolated".into()),
+                "isolated",
+                "configured-project",
+            ),
+            (
+                CliSingleQueryDirectory::ProjectPath("isolated".into()),
+                "configured-cwd",
+                "isolated",
+            ),
+        ] {
+            let (values, signal) = single_query_cli_options(&request, directory);
+            assert_eq!(
+                values,
+                json!({
+                    "model": "provider-model", "cwd": cwd, "projectPath": project_path,
+                    "providerSetting": true, "thinkingMode": "high", "timeoutMs": 42_000.0,
+                })
+            );
+            assert_eq!(
+                values
+                    .as_object()
+                    .unwrap()
+                    .keys()
+                    .map(String::as_str)
+                    .collect::<Vec<_>>(),
+                [
+                    "model",
+                    "cwd",
+                    "projectPath",
+                    "providerSetting",
+                    "thinkingMode",
+                    "timeoutMs"
+                ],
+            );
+            assert!(!signal.token().is_cancelled());
         }
     }
 

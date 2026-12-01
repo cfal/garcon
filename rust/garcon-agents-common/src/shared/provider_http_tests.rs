@@ -7,7 +7,13 @@ use garcon_base::errors::NamedError;
 use garcon_contract::chat_modes::ThinkingMode;
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
 use garcon_interface::resources::ExecutorResult;
-use garcon_outbound::provider_http::ProviderHttpError;
+use garcon_outbound::provider_http::header::{
+    self, ACCEPT, ACCEPT_ENCODING, CONNECTION, CONTENT_TYPE, HeaderMap, HeaderValue, USER_AGENT,
+};
+use garcon_outbound::provider_http::{
+    Method, ProviderHttpEndpoint, ProviderHttpError, StatusCode, json_headers, post_json,
+    read_json_response, read_sse, send, until_done,
+};
 use serde::Deserialize;
 use serde_json::json;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader, Lines};
@@ -27,11 +33,6 @@ use crate::direct::openai_compatible_responses_runtime::{
 };
 use crate::direct::session_store::DirectResponsesCheckpointV1;
 use crate::direct::single_query_options::DirectSingleQueryOptions;
-
-use super::header::{
-    ACCEPT, ACCEPT_ENCODING, CONNECTION, CONTENT_TYPE, HeaderMap, HeaderValue, USER_AGENT,
-};
-use super::*;
 
 const MODE: &str = "GARCON_DIRECT_PROVIDER_PROBE_MODE";
 const ENDPOINT: &str = "GARCON_DIRECT_PROVIDER_PROBE_ENDPOINT";
@@ -84,7 +85,7 @@ impl Capture {
 
     fn assert_matches_original(&self, original: &Self, context: &str) {
         let manifest: serde_json::Value =
-            garcon_js::json::from_str(include_str!("../../../../../package.json")).unwrap();
+            garcon_js::json::from_str(include_str!("../../../../package.json")).unwrap();
         let expected_user_agent = format!("Garcon/{}", manifest["version"].as_str().unwrap());
         assert_eq!(original.field("user-agent"), Some("Bun/1.4.3"));
         assert_eq!(self.field("user-agent"), Some(expected_user_agent.as_str()));
@@ -339,7 +340,14 @@ async fn matches_original_requests_and_all_compressed_sse_replies() {
         ("messages", "br"),
     ] {
         let mut provider = Running::start(mode, encoding, root.path(), None).await;
-        child_case("shared::provider_http::tests::matches_original_requests_and_all_compressed_sse_replies", &provider, mode, None, false).await;
+        child_case(
+            "shared::provider_http_tests::matches_original_requests_and_all_compressed_sse_replies",
+            &provider,
+            mode,
+            None,
+            false,
+        )
+        .await;
         let actual = next::<Capture>(&mut provider.stdout).await;
         actual.assert_matches_original(&provider.first.capture, mode);
         assert_eq!(actual.field("accept"), Some("*/*"));
@@ -360,7 +368,7 @@ async fn verifies_private_ca_and_refuses_unknown_issuer() {
     let root = tempfile::tempdir().unwrap();
     let tls = certificates(root.path());
     let mut provider = Running::start("chat", "identity", root.path(), Some(&tls)).await;
-    let test = "shared::provider_http::tests::verifies_private_ca_and_refuses_unknown_issuer";
+    let test = "shared::provider_http_tests::verifies_private_ca_and_refuses_unknown_issuer";
     child_case(test, &provider, "chat", None, true).await;
     child_case(test, &provider, "chat", Some(&tls.authority), false).await;
     next::<Capture>(&mut provider.stdout)
@@ -386,7 +394,7 @@ async fn follows_same_origin_redirects_with_the_original_request() {
     ] {
         let mut provider = Running::start(mode, "identity", root.path(), None).await;
         child_case(
-            "shared::provider_http::tests::follows_same_origin_redirects_with_the_original_request",
+            "shared::provider_http_tests::follows_same_origin_redirects_with_the_original_request",
             &provider,
             kind,
             None,
@@ -408,7 +416,7 @@ async fn follows_same_origin_redirects_with_the_original_request() {
 
 #[tokio::test]
 async fn refuses_cross_origin_redirects_before_sending_bearer_or_api_key_requests() {
-    const TEST: &str = "shared::provider_http::tests::refuses_cross_origin_redirects_before_sending_bearer_or_api_key_requests";
+    const TEST: &str = "shared::provider_http_tests::refuses_cross_origin_redirects_before_sending_bearer_or_api_key_requests";
     if maybe_run_child().await {
         return;
     }
@@ -508,7 +516,7 @@ async fn read_fixture_json_body(
 
 #[tokio::test]
 async fn parses_a_json_body() {
-    const TEST: &str = "shared::provider_http::tests::parses_a_json_body";
+    const TEST: &str = "shared::provider_http_tests::parses_a_json_body";
     if env::var_os(MODE).is_none() {
         run_child(child_command(TEST, "isolated", "")).await;
         return;
@@ -523,7 +531,7 @@ async fn parses_a_json_body() {
 #[tokio::test]
 async fn names_a_body_that_is_not_json_without_echoing_it() {
     const TEST: &str =
-        "shared::provider_http::tests::names_a_body_that_is_not_json_without_echoing_it";
+        "shared::provider_http_tests::names_a_body_that_is_not_json_without_echoing_it";
     if env::var_os(MODE).is_none() {
         run_child(child_command(TEST, "isolated", "")).await;
         return;
@@ -540,7 +548,7 @@ async fn names_a_body_that_is_not_json_without_echoing_it() {
 #[tokio::test]
 async fn keeps_the_error_of_a_body_that_fails_to_arrive() {
     const TEST: &str =
-        "shared::provider_http::tests::keeps_the_error_of_a_body_that_fails_to_arrive";
+        "shared::provider_http_tests::keeps_the_error_of_a_body_that_fails_to_arrive";
     if env::var_os(MODE).is_none() {
         run_child(child_command(TEST, "isolated", "")).await;
         return;
@@ -556,13 +564,13 @@ async fn keeps_the_error_of_a_body_that_fails_to_arrive() {
 #[tokio::test]
 async fn sends_bodyless_get_and_raw_bytes_with_the_shared_defaults() {
     const TEST: &str =
-        "shared::provider_http::tests::sends_bodyless_get_and_raw_bytes_with_the_shared_defaults";
+        "shared::provider_http_tests::sends_bodyless_get_and_raw_bytes_with_the_shared_defaults";
     if env::var_os(MODE).is_none() {
         run_child(child_command(TEST, "isolated", "")).await;
         return;
     }
     let manifest: serde_json::Value =
-        garcon_js::json::from_str(include_str!("../../../../../package.json")).unwrap();
+        garcon_js::json::from_str(include_str!("../../../../package.json")).unwrap();
     let expected_user_agent = format!("Garcon/{}", manifest["version"].as_str().unwrap());
     let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
     let origin = format!("http://{}", listener.local_addr().unwrap());
@@ -641,7 +649,7 @@ async fn sends_bodyless_get_and_raw_bytes_with_the_shared_defaults() {
 
 #[tokio::test]
 async fn uses_absolute_http_targets_and_connect_for_https_and_honors_no_proxy() {
-    const TEST: &str = "shared::provider_http::tests::uses_absolute_http_targets_and_connect_for_https_and_honors_no_proxy";
+    const TEST: &str = "shared::provider_http_tests::uses_absolute_http_targets_and_connect_for_https_and_honors_no_proxy";
     if maybe_run_child().await {
         return;
     }
@@ -695,7 +703,7 @@ async fn uses_absolute_http_targets_and_connect_for_https_and_honors_no_proxy() 
 #[tokio::test]
 async fn cancels_or_times_out_after_receiving_sse_headers_and_data() {
     const TEST: &str =
-        "shared::provider_http::tests::cancels_or_times_out_after_receiving_sse_headers_and_data";
+        "shared::provider_http_tests::cancels_or_times_out_after_receiving_sse_headers_and_data";
     if env::var_os(MODE).is_none() {
         run_child(child_command(TEST, "isolated", "")).await;
         return;
@@ -748,7 +756,8 @@ async fn cancels_or_times_out_after_receiving_sse_headers_and_data() {
 async fn retries_an_unresolved_checkpoint_once_and_only_before_output() {
     use crate::direct::openai_compatible_responses_protocol::ResponsesRequestError;
 
-    const TEST: &str = "shared::provider_http::tests::retries_an_unresolved_checkpoint_once_and_only_before_output";
+    const TEST: &str =
+        "shared::provider_http_tests::retries_an_unresolved_checkpoint_once_and_only_before_output";
     if env::var_os(MODE).is_none() {
         run_child(child_command(TEST, "isolated", "")).await;
         return;
@@ -862,7 +871,7 @@ async fn retries_an_unresolved_checkpoint_once_and_only_before_output() {
 
 #[tokio::test]
 async fn accepts_buffered_responses_and_redacts_invalid_json_but_not_provider_errors() {
-    const TEST: &str = "shared::provider_http::tests::accepts_buffered_responses_and_redacts_invalid_json_but_not_provider_errors";
+    const TEST: &str = "shared::provider_http_tests::accepts_buffered_responses_and_redacts_invalid_json_but_not_provider_errors";
     if env::var_os(MODE).is_none() {
         run_child(child_command(TEST, "isolated", "")).await;
         return;

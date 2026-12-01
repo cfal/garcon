@@ -89,7 +89,7 @@ async fn query(
             settings: integration.settings.defaults().unwrap(),
             endpoint: None,
             timeout_ms: None,
-            signal: garcon_base::abort_signal::AbortSignal::from_token(signal),
+            signal: garcon_interface::abort_signal::AbortSignal::from_token(signal),
         })
         .await
 }

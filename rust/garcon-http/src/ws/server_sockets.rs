@@ -644,7 +644,6 @@ mod tests {
                     "fixture-local-capability".into(),
                 )),
             )
-            .unwrap()
             .with_browser_sockets(sockets.clone());
             if let Some(executor) = executor {
                 router = router.with_executor_sockets(executor);
@@ -1544,6 +1543,42 @@ mod tests {
                 fixture.stop().await;
             })
             .await;
+    }
+
+    #[tokio::test]
+    async fn idle_socket_waits_for_io_after_a_complete_frame() {
+        use tokio::io::AsyncWriteExt;
+
+        let (server, mut client) = tokio::io::duplex(128);
+        client.write_all(&client_frame(1, b"first")).await.unwrap();
+        let transport = BrowserTransport::new(server, None, 1024, 1024).unwrap();
+        let mut cx = Context::from_waker(Waker::noop());
+        assert!(matches!(
+            transport.poll_frame(&mut cx),
+            Poll::Ready(Ok(BrowserRead::Frame(frame))) if frame.payload().as_ref() == b"first"
+        ));
+        assert!(transport.poll_frame(&mut cx).is_pending());
+
+        client.write_all(&client_frame(1, b"second")).await.unwrap();
+        assert!(matches!(
+            transport.poll_frame(&mut cx),
+            Poll::Ready(Ok(BrowserRead::Frame(frame))) if frame.payload().as_ref() == b"second"
+        ));
+    }
+
+    #[tokio::test]
+    async fn partial_reads_do_not_make_a_batch_boundary() {
+        use tokio::io::AsyncWriteExt;
+
+        let body = vec![b'x'; 32 * 1024];
+        let wire = client_frame(1, &body);
+        let (server, mut client) = tokio::io::duplex(wire.len());
+        client.write_all(&wire).await.unwrap();
+        let transport = BrowserTransport::new(server, None, 64 * 1024, 1024).unwrap();
+        assert!(matches!(
+            transport.poll_frame(&mut Context::from_waker(Waker::noop())),
+            Poll::Ready(Ok(BrowserRead::Frame(frame))) if frame.payload().as_ref() == body.as_slice()
+        ));
     }
 
     #[tokio::test]

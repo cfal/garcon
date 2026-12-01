@@ -7,6 +7,7 @@ use async_trait::async_trait;
 use futures::future::LocalBoxFuture;
 use garcon_base::{errors::NamedError, keyed_lock::LockAborted};
 use garcon_contract::agents::AgentModelOption;
+use garcon_contract::models::SharedModelOption;
 use garcon_interface::host::AgentLogger;
 use garcon_interface::resources::ExecutorResult;
 use garcon_interface::services::{
@@ -19,6 +20,23 @@ use crate::execution::admission::check_signal;
 pub type DiscoverModels = Box<
     dyn Fn(AgentCatalogRequest) -> LocalBoxFuture<'static, ExecutorResult<Vec<AgentModelOption>>>,
 >;
+
+pub fn static_model_options(models: &[SharedModelOption]) -> Vec<AgentModelOption> {
+    models
+        .iter()
+        .map(|model| AgentModelOption {
+            value: model.value.to_owned(),
+            label: model.label.to_owned(),
+            supports_images: model.supports_images,
+            thinking_modes: None,
+            is_local: None,
+            api_provider_id: None,
+            endpoint_id: None,
+            raw_model: None,
+            protocol: None,
+        })
+        .collect()
+}
 
 pub struct ModelCatalog {
     pub logger: Rc<dyn AgentLogger>,

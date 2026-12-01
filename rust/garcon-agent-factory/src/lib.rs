@@ -20,7 +20,8 @@ use std::rc::Rc;
 use async_trait::async_trait;
 use futures::FutureExt;
 use garcon_agents_common::{
-    catalog::model_catalog::ModelCatalog,
+    catalog::model_catalog::{ModelCatalog, static_model_options},
+    execution::admission::check_signal,
     execution::producer_adapter::create_agent_producer_adapter,
     lifecycle::integration_lifecycle::{IntegrationLifecycle, IntegrationLifecycleOptions},
     logging::scoped_agent_logger::create_scoped_agent_logger,
@@ -31,7 +32,9 @@ use garcon_agents_common::{
         path_native_session::{PathNativeSessionCodec, PathNativeSessionValue},
     },
     settings::versioned_settings::VersionedSettings,
-    shared::single_query_control::{run_isolated_single_query, single_query_runtime_options},
+    shared::single_query_control::{
+        CliSingleQueryDirectory, run_isolated_single_query, single_query_cli_options,
+    },
 };
 use garcon_contract::{
     agent_execution::{AgentAuthSource, AgentAuthStatus},
@@ -39,7 +42,6 @@ use garcon_contract::{
         AgentConfigurationDescriptor, AgentConfigurationSource, AgentDescriptor,
         AgentSettingsEnvelope,
     },
-    agents::AgentModelOption,
     chat_modes::{PERMISSION_MODE_VALUES, PermissionMode, THINKING_MODE_VALUES},
     models::FACTORY_MODELS,
 };
@@ -58,7 +60,7 @@ use garcon_interface::{
     transcript::{AgentChatReference, AgentNativeSessionRef, AgentTranscriptSourceLocation},
 };
 use garcon_js::{Clock, Number, SystemClock};
-use serde_json::{Map, Value, json};
+use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -68,7 +70,6 @@ use crate::{
     factory_cli::{FactoryCliRuntime, run_single_query},
     factory_models::FactoryModelCatalogService,
     factory_transcript_source::{FactoryTranscriptReader, FactoryTranscriptReference},
-    history_loader::check_signal,
     native_activity::create_factory_native_activity_probe,
 };
 
@@ -136,21 +137,7 @@ impl AgentIntegrationClass for FactoryAgentIntegration {
         let catalog = ModelCatalog {
             logger: host.logger,
             default_model: FACTORY_MODELS.default.to_owned(),
-            fallback_models: FACTORY_MODELS
-                .options
-                .iter()
-                .map(|model| AgentModelOption {
-                    value: model.value.to_owned(),
-                    label: model.label.to_owned(),
-                    supports_images: model.supports_images,
-                    thinking_modes: None,
-                    is_local: None,
-                    api_provider_id: None,
-                    endpoint_id: None,
-                    raw_model: None,
-                    protocol: None,
-                })
-                .collect(),
+            fallback_models: static_model_options(FACTORY_MODELS.options),
             requires_strict_model_discovery: false,
             generation: Some(AgentGenerationModel {
                 priority: Number(80.0),
@@ -283,20 +270,12 @@ impl AgentSingleQuery for FactorySingleQuery {
     async fn run(&self, request: AgentSingleQueryRequest) -> ExecutorResult<String> {
         let input = &request;
         run_isolated_single_query(input, |directory| async move {
-            let options = single_query_runtime_options(input);
-            let mut values = Map::new();
-            values.insert("model".to_owned(), json!(input.model));
-            values.extend(
-                options
-                    .values
-                    .into_iter()
-                    .map(|(key, value)| (key, value.into_value())),
-            );
-            values.insert("cwd".to_owned(), json!(directory));
+            let (options, signal) =
+                single_query_cli_options(input, CliSingleQueryDirectory::Cwd(directory));
             run_single_query(
                 &input.prompt,
-                &Value::Object(values),
-                Some(options.signal),
+                &options,
+                Some(signal),
                 &self.config,
                 &self.models,
             )

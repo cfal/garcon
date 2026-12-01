@@ -1,21 +1,19 @@
 use garcon_base::errors::{SharedDiagnosticError, abort_error_with_message};
+use garcon_outbound::provider_http::ProviderHttpEndpoint;
 use serde_json::json;
 
 use super::*;
-use crate::{
-    direct::{
-        anthropic_compatible_chat_runtime::{
-            AnthropicCompatibleChatProtocol, run_anthropic_compatible_single_query,
-        },
-        openai_compatible_chat_runtime::{
-            OpenAiCompatibleChatProtocol, run_open_ai_compatible_single_query,
-        },
-        openai_compatible_responses_runtime::{
-            OpenAiCompatibleResponsesProtocol, run_open_ai_responses_single_query,
-        },
-        test_http::{Reply, Wire},
+use crate::direct::{
+    anthropic_compatible_chat_runtime::{
+        AnthropicCompatibleChatProtocol, run_anthropic_compatible_single_query,
     },
-    shared::provider_http::ProviderHttpEndpoint,
+    openai_compatible_chat_runtime::{
+        OpenAiCompatibleChatProtocol, run_open_ai_compatible_single_query,
+    },
+    openai_compatible_responses_runtime::{
+        OpenAiCompatibleResponsesProtocol, run_open_ai_responses_single_query,
+    },
+    test_http::{Reply, Wire},
 };
 
 fn options() -> DirectSingleQueryOptions {

@@ -1,7 +1,6 @@
 use std::rc::Rc;
 
 use garcon_base::{
-    abort_signal::AbortSignal,
     errors::abort_error,
     ticket_error::{TicketDomainError, validate_ticket_input},
 };
@@ -28,6 +27,7 @@ use garcon_contract::{
     transcript_notice_details::TranscriptNoticeDetail,
 };
 use garcon_execution::{executor_manager::ExecutorManager, ticket_project::resolve_ticket_project};
+use garcon_interface::abort_signal::AbortSignal;
 use garcon_js::clock::to_iso_string;
 use garcon_ledger::{
     service::{TranscriptLedgerService, TranscriptNoticeInput},

@@ -127,7 +127,7 @@ async fn keeps_the_endpoint_authenticated_and_returns_the_typed_response() {
         .run_until(async {
             let provider = Rc::new(Provider::default());
             let route = route(&provider);
-            assert!(matches!(&route, Route::Ported { metadata, .. } if !metadata.no_auth));
+            assert!(!route.metadata.no_auth);
             let (status, body) = post(&route, draft("rough request")).await;
             assert_eq!(status, StatusCode::OK);
             assert_eq!(

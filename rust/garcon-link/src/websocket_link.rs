@@ -1388,6 +1388,7 @@ impl WebSocketLink {
         .map_err(|error| Rc::new(error) as SessionError)?;
         match lane {
             RpcLane::Primary => {
+                session.set_producer_turn_socket(Rc::downgrade(&connection.socket));
                 self.state.borrow_mut().current = Some(Rc::clone(&session));
                 let (link, this) = (Rc::downgrade(self), Rc::downgrade(&session));
                 let availability = session.on_availability(Rc::new(move |connected| {

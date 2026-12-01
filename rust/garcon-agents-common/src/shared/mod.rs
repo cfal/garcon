@@ -6,7 +6,8 @@ pub mod idle_session_purger;
 pub mod json_response;
 pub mod native_message_source;
 pub mod normalize_util;
-pub mod provider_http;
+#[cfg(test)]
+mod provider_http_tests;
 pub mod shared_probe;
 pub mod single_query_control;
 pub mod single_query_input;

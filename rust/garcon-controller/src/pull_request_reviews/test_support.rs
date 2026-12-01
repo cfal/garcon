@@ -955,7 +955,7 @@ async fn serve_request(
     if url.path() == "/health" {
         return Ok(response(200, "ok"));
     }
-    let Some(Route::Ported { handler, .. }) = routes
+    let Some(Route { handler, .. }) = routes
         .get(url.path())
         .and_then(|methods| {
             methods
