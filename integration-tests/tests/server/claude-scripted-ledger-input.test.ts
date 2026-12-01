@@ -159,9 +159,16 @@ test('[TLV5-L04.02-CLAUDE-SCRIPTED-01] commits the addressed steer before the re
           chatId, clientMessageId, clientRequestId: crypto.randomUUID(), content: steer,
         });
         expect(delivered).toMatchObject({ status: 'accepted', turnId: first.turnId });
-        const sent = (await probe.readLedgerObservations()).filter(
+        // The receipt waits for the pipe write, not the probe's log append.
+        const steerObservations = async () => (await probe.readLedgerObservations()).filter(
           (entry) => entry.kind === 'input' && entry.input.includes(steer),
         );
+        const deadline = performance.now() + 5_000;
+        let sent = await steerObservations();
+        while (sent.length === 0 && performance.now() < deadline) {
+          await Bun.sleep(25);
+          sent = await steerObservations();
+        }
         expect(sent).toHaveLength(1);
         assertInput(sent[0]!.rows, clientMessageId, steer, true);
         expect(sent[0]!.rows.some(({ kind }) => kind === 'run-ended')).toBe(false);
