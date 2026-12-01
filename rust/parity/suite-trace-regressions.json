@@ -11,13 +11,6 @@
         "note": "Rust skips the distinct degraded and rebuilding (empty 0/0 resync) phases between opening and ready."
       },
       {
-        "suite": "integration-tests/tests/server/codex-scripted-ledger.test.ts",
-        "test": "[TLV5-L10.02-CODEX-SCRIPTED-01] reloads only the bound Codex thread without duplicating the frozen prefix",
-        "path": "$.broadcastOrder[\"1\"][\"{{chatId1}}\"]",
-        "expected": "18 items",
-        "actual": "17 items: [{\"type\":\"chat-processing-updated\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-processing-update..."
-      },
-      {
         "suite": "integration-tests/tests/server/pi-scripted-persistence.test.ts",
         "test": "scripted Pi persistence > indexes Pi transcripts for provider-neutral search after turns settle",
         "path": "$.chatOrder[\"transcript-search-status\"][\"1\"].global",
@@ -34,14 +27,6 @@
         "expected": "7 items",
         "actual": "5 items: [{\"type\":\"transcript-search-status\",\"chat\":null,\"detail\":\"opening\"},{\"type\":\"transcript-search-status\",\"chat\":null,\"d...",
         "note": "Rust skips the distinct degraded and rebuilding (empty 0/0 resync) phases between opening and ready."
-      },
-      {
-        "suite": "integration-tests/tests/server/codex-scripted-ledger.test.ts",
-        "test": "[TLV5-L10.02-CODEX-SCRIPTED-01] reloads only the bound Codex thread without duplicating the frozen prefix",
-        "path": "$.broadcastOrder[\"1\"][\"{{chatId1}}\"]",
-        "expected": "18 items",
-        "actual": "17 items: [{\"type\":\"chat-processing-updated\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-processing-update...",
-        "intermittent": true
       },
       {
         "suite": "integration-tests/tests/server/garcon-tickets.test.ts",
