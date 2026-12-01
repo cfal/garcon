@@ -62,7 +62,8 @@ pub fn create_shared_page_routes(
                 })
                 .await
         }
-    });
+    })
+    .workspace_mutation();
     let share = deps.clone();
     let text = Route::with_file_body(public_share_route(), move |request, url, context| {
         let share = share.clone();
@@ -85,7 +86,8 @@ pub fn create_shared_page_routes(
                 })
                 .await
         }
-    });
+    })
+    .workspace_mutation();
     RouteMap::from([
         (SHARED_PAGE_PATH.into(), [(Method::GET, page)].into()),
         (SHARED_TEXT_PATH.into(), [(Method::GET, text)].into()),

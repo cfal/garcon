@@ -20,6 +20,7 @@ use garcon_base::{
     errors::{ErrorInput, abort_error_with_message, diagnostic_error_code},
     json_file_store::{JsonFileStore, JsonWriteOptions, WriteFileError},
     log::{Logger, create_logger},
+    persistence::Persistence,
     stored_json::parse_stored_json,
 };
 use garcon_contract::{
@@ -151,8 +152,9 @@ impl OperationQueue {
     fn push<T: 'static>(
         &self,
         tasks: &TaskTracker,
-        work: impl Future<Output = T> + 'static,
-    ) -> JoinHandle<T> {
+        persistence: &Persistence,
+        work: impl Future<Output = Result<T, BoxError>> + 'static,
+    ) -> JoinHandle<Result<T, BoxError>> {
         let (finished, receiver) = oneshot::channel::<()>();
         let tail = async move {
             let _ = receiver.await;
@@ -160,10 +162,15 @@ impl OperationQueue {
         .boxed_local()
         .shared();
         let previous = self.0.replace(Some(tail));
+        let persistence = persistence.clone();
         tasks.spawn_local(async move {
-            if let Some(previous) = previous {
-                previous.await;
-            }
+            persistence
+                .acquire(async {
+                    if let Some(previous) = previous {
+                        previous.await
+                    }
+                })
+                .await?;
             let result = work.await;
             drop(finished);
             result
@@ -189,6 +196,7 @@ pub struct AgentOwnershipJournal {
     unconfirmed_executors: RefCell<HashSet<String>>,
     completed_ledger_deletes: RefCell<HashSet<String>>,
     mutation_lock: Mutex<()>,
+    persistence: Persistence,
     deletes: OperationQueue,
     provider_cleanup: OperationQueue,
     tasks: TaskTracker,
@@ -220,6 +228,7 @@ impl AgentOwnershipJournal {
             unconfirmed_executors: RefCell::new(HashSet::new()),
             completed_ledger_deletes: RefCell::new(HashSet::new()),
             mutation_lock: Mutex::new(()),
+            persistence: Persistence::default(),
             deletes: OperationQueue::default(),
             provider_cleanup: OperationQueue::default(),
             tasks: TaskTracker::new(),
@@ -475,10 +484,9 @@ impl AgentOwnershipJournal {
         let journal = self.clone();
         let chat_id = chat_id.to_owned();
         self.deletes
-            .push(
-                &self.tasks,
-                async move { journal.delete_now(&chat_id).await },
-            )
+            .push(&self.tasks, &self.persistence, async move {
+                journal.delete_now(&chat_id).await
+            })
             .await?
     }
 
@@ -489,7 +497,7 @@ impl AgentOwnershipJournal {
         let journal = self.clone();
         let executor_id = executor_id.to_owned();
         self.provider_cleanup
-            .push(&self.tasks, async move {
+            .push(&self.tasks, &self.persistence, async move {
                 if (journal.configured)(&executor_id) {
                     return Ok(());
                 }
@@ -505,7 +513,7 @@ impl AgentOwnershipJournal {
         let journal = self.clone();
         let executor_id = executor_id.to_owned();
         self.provider_cleanup
-            .push(&self.tasks, async move {
+            .push(&self.tasks, &self.persistence, async move {
                 journal.finish_executor_deletes(&executor_id).await
             })
             .await?
@@ -518,6 +526,10 @@ impl AgentOwnershipJournal {
     pub async fn drain(&self) {
         self.tasks.close();
         self.tasks.wait().await;
+    }
+
+    pub fn persistence(&self) -> Persistence {
+        self.persistence.clone()
     }
 
     async fn delete_now(self: &Rc<Self>, chat_id: &str) -> Result<(), BoxError> {
@@ -598,13 +610,17 @@ impl AgentOwnershipJournal {
         let operation_id = intent.operation_id.clone();
         let chat_id = intent.chat_id.clone();
         let journal = self.clone();
-        drop(self.provider_cleanup.push(&self.tasks, async move {
-            if let Err(error) = journal.finish_delete(&operation_id).await {
-                warn(&format!(
-                    "{cleanup_failure}: chatId={chat_id}, reason={error}"
-                ));
-            }
-        }));
+        drop(
+            self.provider_cleanup
+                .push(&self.tasks, &self.persistence, async move {
+                    if let Err(error) = journal.finish_delete(&operation_id).await {
+                        warn(&format!(
+                            "{cleanup_failure}: chatId={chat_id}, reason={error}"
+                        ));
+                    }
+                    Ok(())
+                }),
+        );
         Ok(())
     }
 
@@ -808,7 +824,7 @@ impl AgentOwnershipJournal {
             &AgentOwnershipJournalFileV5,
         ) -> Result<(Option<AgentOwnershipJournalFileV5>, T), BoxError>,
     ) -> Result<T, BoxError> {
-        let _lock = self.mutation_lock.lock().await;
+        let _lock = self.persistence.lock(&self.mutation_lock).await?;
         let current = self.current.borrow().clone();
         let (candidate, result) = edit(&current)?;
         let Some(candidate) = candidate else {

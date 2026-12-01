@@ -23,16 +23,20 @@ pub fn create_chat_read_routes(
     clock: Rc<dyn Clock>,
 ) -> RouteMap<Route> {
     let registry = registry.clone();
-    let read = Route::new(Default::default(), move |request, _, _| {
+    let read = Route::new(Default::default(), move |request, _, context| {
         let (registry, clock) = (registry.clone(), clock.clone());
         async move {
             let body = read_json_body(request).await?;
-            match mark_read(&registry, clock.as_ref(), &body) {
+            match context
+                .workspace_write(async move { mark_read(&registry, clock.as_ref(), &body) })
+                .await
+            {
                 Ok(response) => Ok(response),
                 Err(error) => unknown_error_response(error.as_ref()),
             }
         }
-    });
+    })
+    .workspace_mutation();
     RouteMap::from([("/api/v1/chats/read".into(), [(Method::POST, read)].into())])
 }
 

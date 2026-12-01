@@ -290,6 +290,7 @@ pub fn create_chat_search_routes(deps: Rc<ChatSearchRouteDeps>) -> RouteMap<Rout
                 deps.post_search_chats(&body, &signal).await
             }
         })
+        .workspace_mutation()
     };
     let navigate = {
         let deps = deps.clone();
@@ -301,16 +302,22 @@ pub fn create_chat_search_routes(deps: Rc<ChatSearchRouteDeps>) -> RouteMap<Rout
                     .or_else(|error| unknown_error_response(error.as_ref()))
             }
         })
+        .workspace_mutation()
     };
     let rebuild = {
         let deps = deps.clone();
-        Route::new(Default::default(), move |request, _, _| {
+        Route::new(Default::default(), move |request, _, context| {
             let deps = deps.clone();
             async move {
-                deps.post_search_rebuild(|| request.body().disable_idle_timeout())
+                context
+                    .workspace_write(async move {
+                        deps.post_search_rebuild(|| request.body().disable_idle_timeout())
+                            .await
+                    })
                     .await
             }
         })
+        .workspace_mutation()
     };
     let status = Route::new(Default::default(), move |_, _, _| {
         let deps = deps.clone();

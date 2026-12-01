@@ -296,4 +296,5 @@ where
                 .await
         }
     })
+    .workspace_mutation()
 }

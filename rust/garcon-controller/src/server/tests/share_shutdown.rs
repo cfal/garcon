@@ -1,19 +1,29 @@
-use std::{future::ready, net::SocketAddr, time::Duration};
+use std::{future::ready, io::ErrorKind, net::SocketAddr, time::Duration};
 
-use garcon_base::{json_file_store::testing::hold_rename, workspace_lease::WORKSPACE_LOCK_NAME};
-use garcon_chats::store::ChatRemovalReason;
-use garcon_contract::share_types::SharedChatOrigin;
+use garcon_base::{
+    domain_error::DomainError,
+    json_file_store::testing::hold_rename,
+    workspace_lease::{
+        AcquireWorkspaceLeaseError, WORKSPACE_LOCK_NAME, WorkspaceLeaseOptions,
+        acquire_workspace_lease,
+    },
+};
+use garcon_chats::store::{ChatRemovalReason, RegistryError};
+use garcon_contract::{error_codes::ErrorCode, share_types::SharedChatOrigin};
 use garcon_interface::resources::ExecutorResult;
 use garcon_ledger::store::InitializeViewInput;
 use garcon_stores::shares::{ShareIndexEntry, SharePublication};
 use tokio::{
-    io::AsyncWriteExt,
+    io::{AsyncReadExt, AsyncWriteExt},
     net::TcpStream,
     sync::oneshot,
     task::{JoinHandle, LocalSet},
 };
 
-use super::{add_chat, start_with_chats, workspace_write_shutdown::start_with_http_chats};
+use super::{
+    add_chat, start_with_chats,
+    workspace_write_shutdown::{start_with_http_chats, wait_for_held_rename},
+};
 use crate::server::{Controller, SHUTDOWN_TIMEOUT};
 
 const CHAT: &str = "1787000000000001";
@@ -62,31 +72,116 @@ async fn shutdown_keeps_the_lease_for_a_revoke_held_past_chat_disposal() {
             let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
             let mut client = TcpStream::connect(address).await.unwrap();
             client
-                .write_all(format!("DELETE /fixture/api/v1/chats/share?chatId={CHAT} HTTP/1.1\r\nHost: localhost\r\n\r\n").as_bytes())
+                .write_all(format!("DELETE /fixture/api/v1/chats/share?chatId={CHAT} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n").as_bytes())
                 .await
                 .unwrap();
             // DELETE ignores the body; the real revoke is already parked in its write.
-            tokio::time::timeout(Duration::from_secs(3), &mut rename.entered).await.unwrap().unwrap();
+            wait_for_held_rename(&mut client, &mut rename).await;
             let lock = workspace.join(WORKSPACE_LOCK_NAME);
             let closed = controller.resources.closed.clone();
+            let order = controller.chats().order_tasks().clone();
             let mut shutdown = Box::pin(controller.shutdown());
+            tokio::time::pause();
             tokio::select! {
                 biased;
                 _ = &mut shutdown => panic!("shutdown released the lease under an admitted revoke"),
-                disposed = tokio::time::timeout(Duration::from_secs(15), async {
-                    while !closed.borrow().contains(&"chats") {
+                () = async {
+                    while !order.is_closed() {
                         tokio::task::yield_now().await;
                     }
-                }) => disposed.expect("chat disposal did not reach listener stop"),
+                } => {}
             }
-            assert!(tokio::time::timeout(Duration::from_millis(100), &mut shutdown).await.is_err(),
-                    "shutdown released the lease under an admitted revoke");
+            tokio::time::advance(SHUTDOWN_TIMEOUT).await;
+            let mut response = String::new();
+            tokio::select! {
+                biased;
+                _ = &mut shutdown => panic!("shutdown released the lease under an admitted revoke"),
+                result = client.read_to_string(&mut response) => {
+                    if let Err(error) = result {
+                        assert!(
+                            matches!(error.kind(), ErrorKind::ConnectionReset | ErrorKind::ConnectionAborted),
+                            "{error}"
+                        );
+                    }
+                    assert!(response.is_empty(), "{response}");
+                }
+            }
+            tokio::time::resume();
+            assert!(closed.borrow().contains(&"chats"));
+            assert!(futures::poll!(&mut shutdown).is_pending());
             assert!(lock.exists());
             rename.release.send(Ok(())).unwrap();
             assert_eq!(shutdown.await.unwrap_err().to_string(), "server: shutdown background phases timed out");
             assert!(shares.get_entry_by_chat_id(CHAT).unwrap().is_none());
             assert!(!artifact.exists());
             assert!(!lock.exists());
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn shutdown_keeps_the_lease_for_a_registry_triggered_share_revoke() {
+    LocalSet::new()
+        .run_until(async {
+            let (_root, workspace, controller) = start_with_http_chats(&[CHAT]).await;
+            let (shares, writes) = controller.chats().share_test_handles()();
+            let share = shares
+                .publish(CHAT, share_publication(), vec![], None)
+                .await
+                .unwrap();
+            let artifact = shares
+                .get_text_path(&share.share_token)
+                .await
+                .unwrap()
+                .unwrap();
+            let mut rename = hold_rename(&workspace.join("shared-chats.json"), 0);
+            controller
+                .chats()
+                .registry()
+                .remove_chat(CHAT, ChatRemovalReason::UserDeletion)
+                .unwrap();
+            tokio::select! {
+                biased;
+                result = &mut rename.entered => result.unwrap(),
+                () = async {
+                    while !writes.is_empty() {
+                        tokio::task::yield_now().await;
+                    }
+                } => panic!("registry revocation finished before entering its held rename"),
+            }
+
+            let closed = controller.resources.closed.clone();
+            let mut shutdown = Box::pin(controller.shutdown());
+            tokio::time::pause();
+            let early = tokio::time::timeout(SHUTDOWN_TIMEOUT * 6, &mut shutdown).await;
+            tokio::time::resume();
+            assert!(
+                early.is_err(),
+                "shutdown completed with a detached writer held"
+            );
+            assert!(closed.borrow().contains(&"chats"));
+            let options = || WorkspaceLeaseOptions {
+                retries: Some(0),
+                ..Default::default()
+            };
+            assert!(matches!(
+                acquire_workspace_lease(&workspace, options()).await,
+                Err(AcquireWorkspaceLeaseError::InUse(_))
+            ));
+
+            rename.release.send(Ok(())).unwrap();
+            assert_eq!(
+                shutdown.await.unwrap_err().to_string(),
+                "server: shutdown background phases timed out"
+            );
+            assert!(shares.get_entry_by_chat_id(CHAT).unwrap().is_none());
+            assert!(!artifact.exists());
+            acquire_workspace_lease(&workspace, options())
+                .await
+                .unwrap()
+                .release()
+                .await
+                .unwrap();
         })
         .await;
 }
@@ -214,10 +309,10 @@ async fn shutdown_bounds_a_parked_share_creation() {
                 "server: shutdown background phases timed out"
             );
             assert!(writes.is_closed());
-            assert_eq!(
-                creation.await.unwrap().unwrap_err().to_string(),
-                "Transcript rendering is closed",
-            );
+            let error = creation.await.unwrap().unwrap_err();
+            let refusal = error.downcast_ref::<DomainError>().unwrap();
+            assert_eq!(refusal.code, ErrorCode::SERVER_SHUTTING_DOWN);
+            assert_eq!(refusal.status, 503);
             assert!(shares.get_entry_by_chat_id(CHAT).unwrap().is_none());
         })
         .await;
@@ -356,9 +451,14 @@ async fn shutdown_revokes_the_share_of_a_chat_deleted_during_the_drain() {
             assert!(shares.get_entry_by_chat_id(CHAT).unwrap().is_none());
             assert!(!path.exists());
             assert!(writes.is_closed() && writes.is_empty());
-            registry
+            let error = registry
                 .remove_chat(LATE_CHAT, ChatRemovalReason::UserDeletion)
-                .unwrap();
+                .unwrap_err();
+            let RegistryError::Domain(refusal) = error else {
+                panic!("unexpected refusal: {error}");
+            };
+            assert_eq!(refusal.code, ErrorCode::SERVER_SHUTTING_DOWN);
+            assert!(registry.has_chat(LATE_CHAT));
             assert!(
                 inspect_artifacts().1.is_empty(),
                 "a removal after close spawned a revocation"

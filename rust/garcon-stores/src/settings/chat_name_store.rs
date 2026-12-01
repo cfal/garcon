@@ -1,4 +1,4 @@
-use std::{collections::HashSet, error::Error};
+use std::{collections::HashSet, error::Error, rc::Rc};
 
 use garcon_contract::{
     chat_id::ChatId,
@@ -34,19 +34,17 @@ impl SettingsStore {
         chat_id: &str,
         title: &str,
     ) -> Result<SessionNameUpdate, Box<dyn Error>> {
-        let title = trim(title);
-        self.mutate(|settings| {
-            let notification = update_name(settings, chat_id, title)?;
-            let result = SessionNameUpdate {
-                title: title.into(),
-                changed: notification.is_some(),
-            };
-            Ok(match notification {
-                Some(notification) => Mutation::Save(result, vec![notification]),
-                None => Mutation::Unchanged(result),
-            })
-        })
-        .await
+        self.mutate(|settings| name_mutation(settings, chat_id, title))
+            .await
+    }
+
+    pub async fn set_session_name_detached(
+        self: &Rc<Self>,
+        chat_id: String,
+        title: String,
+    ) -> Result<SessionNameUpdate, Box<dyn Error>> {
+        self.mutate_detached(move |settings| name_mutation(settings, &chat_id, &title))
+            .await
     }
 
     pub async fn set_session_name_if_absent(
@@ -108,6 +106,23 @@ impl SettingsStore {
         })
         .await
     }
+}
+
+fn name_mutation(
+    settings: &mut ProjectSettings,
+    chat_id: &str,
+    title: &str,
+) -> Result<Mutation<SessionNameUpdate>, Box<dyn Error>> {
+    let title = trim(title);
+    let notification = update_name(settings, chat_id, title)?;
+    let result = SessionNameUpdate {
+        title: title.into(),
+        changed: notification.is_some(),
+    };
+    Ok(match notification {
+        Some(notification) => Mutation::Save(result, vec![notification]),
+        None => Mutation::Unchanged(result),
+    })
 }
 
 fn update_name(

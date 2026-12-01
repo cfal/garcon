@@ -67,6 +67,7 @@ pub fn create_api_provider_routes(
                 }
             }
         })
+        .workspace_mutation()
     };
     let assignment = |assign| {
         let service = service.clone();
@@ -93,6 +94,7 @@ pub fn create_api_provider_routes(
                 respond(result, StatusCode::OK)
             }
         })
+        .workspace_mutation()
     };
     let management = Route::new(RouteMetadata::default(), {
         let service = service.clone();
@@ -169,7 +171,7 @@ fn delete_profile(
                 Err(error) => provider_storage_error(error.as_ref()),
             }
         }
-    })
+    }).workspace_mutation()
 }
 
 fn respond(result: Result<impl Serialize, Box<dyn Error>>, status: StatusCode) -> RouteResult {

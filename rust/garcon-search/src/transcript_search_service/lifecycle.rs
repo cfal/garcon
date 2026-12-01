@@ -112,6 +112,9 @@ impl TranscriptSearchService {
         signal: &CancellationToken,
     ) -> SearchResult<()> {
         let _lifecycle = self.lifecycle.lock().await;
+        if self.closed.get() {
+            return Err(SearchServiceError::Closed);
+        }
         self.enabled.set(false);
         self.lifecycle_token().cancel();
         self.reject_ingest();

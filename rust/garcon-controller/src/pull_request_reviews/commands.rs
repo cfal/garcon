@@ -68,7 +68,9 @@ impl ReviewCommands for WorkspaceReviewCommands {
     }
 
     async fn set_chat_name(&self, chat_id: &str, name: &str) -> ExecutorResult<()> {
-        self.settings.set_session_name(chat_id, name).await?;
+        self.settings
+            .set_session_name_detached(chat_id.to_owned(), name.to_owned())
+            .await?;
         Ok(())
     }
 }

@@ -62,7 +62,8 @@ fn artifact_routes(
                 .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
             Ok(reply)
         }
-    });
+    })
+    .workspace_mutation();
     RouteMap::from([(
         CHAT_HANDOFF_ARTIFACT_PATH.into(),
         [(Method::GET, get)].into(),

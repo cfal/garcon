@@ -8,6 +8,7 @@ use std::{
     rc::Rc,
 };
 
+use garcon_base::persistence::Persistence;
 use garcon_base::{
     errors::{DiagnosticError, ErrorInput, ErrorMetadata, js_string},
     json_file_store::{JsonFileStore, JsonWriteOptions, WriteFileError, sync_directory},
@@ -419,6 +420,7 @@ impl<C: Clock, G: Fn() -> Uuid> ScheduledPromptWriter for JsonFileStore<C, G> {
 pub struct ScheduledPromptStore {
     file_path: String,
     lock: KeyedLock,
+    persistence: Persistence,
     file: RefCell<ScheduledPromptsFile>,
     durability_unknown: Cell<bool>,
     confirmed_providers: RefCell<Vec<String>>,
@@ -429,6 +431,10 @@ pub struct ScheduledPromptStore {
 }
 
 impl ScheduledPromptStore {
+    pub fn persistence(&self) -> Persistence {
+        self.persistence.clone()
+    }
+
     pub fn new(
         workspace: &str,
         options: ScheduledPromptStoreOptions,
@@ -456,6 +462,7 @@ impl ScheduledPromptStore {
         Self {
             file_path: native::join(&[workspace, FILE_NAME]),
             lock: KeyedLock::new(),
+            persistence: Persistence::default(),
             file: RefCell::default(),
             durability_unknown: Cell::new(false),
             confirmed_providers: RefCell::default(),
@@ -742,7 +749,7 @@ impl ScheduledPromptStore {
         inherited_providers: &[String],
         change: impl FnOnce(&mut ScheduledPromptsFile) -> Result<(bool, T)>,
     ) -> Result<T> {
-        self.lock.run_exclusive(WRITE_LOCK, || async {
+        self.persistence.run_exclusive(&self.lock, WRITE_LOCK, || async {
             if self.durability_unknown.get() {
                 return Err(ScheduledPromptDomainError::new(
                     "SCHEDULED_PROMPT_STORAGE_UNAVAILABLE",
@@ -764,7 +771,7 @@ impl ScheduledPromptStore {
                 self.publish(draft, inherited_executors, inherited_providers).await?;
             }
             Ok(result)
-        }, None).await?
+        }).await?
     }
 
     pub fn retain_executors(

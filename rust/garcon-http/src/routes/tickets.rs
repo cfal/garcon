@@ -74,6 +74,11 @@ pub fn create_ticket_routes(tickets: &Rc<TicketRuntime>) -> RouteMap<Route> {
                 }
             },
         );
+        let route = if matches!(action, TicketRoute::Mutate) {
+            route.workspace_mutation()
+        } else {
+            route
+        };
         routes.entry(path.into()).or_default().insert(method, route);
     }
     routes
@@ -177,6 +182,7 @@ async fn handle(
         TicketRoute::Mutate => {
             let raw = read_ticket_body(&mut request).await?;
             let envelope = validate_ticket_input(|| parse_http_ticket_mutation_request(&raw))?;
+            context.assert_workspace_write()?;
             let caller = derive_ticket_caller(
                 ticket_principal(principal),
                 envelope.from_chat_id.as_deref(),
