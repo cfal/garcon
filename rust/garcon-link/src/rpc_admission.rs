@@ -90,6 +90,12 @@ impl RpcAdmissionLease {
     }
 }
 
+impl Drop for RpcAdmissionLease {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
+
 #[derive(Default)]
 pub struct RpcAdmissionBudgets {
     pub incoming: RpcAdmission,
@@ -114,6 +120,18 @@ impl RpcAdmissionBudgets {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dropping_a_lease_releases_only_its_slot() {
+        let admission = RpcAdmission::new(2, 1);
+        let bulk = admission.acquire(RpcLane::Bulk).unwrap();
+        let primary = admission.acquire(RpcLane::Primary).unwrap();
+        bulk.release();
+        drop(bulk);
+        assert_eq!(admission.size(), 1);
+        drop(primary);
+        assert_eq!(admission.snapshot(), RpcAdmissionSnapshot::default());
+    }
 
     #[test]
     fn shared_admission_reserves_primary_capacity_and_releases_exactly_once() {

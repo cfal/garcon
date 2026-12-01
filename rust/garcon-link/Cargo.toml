@@ -45,6 +45,7 @@ x25519-dalek = { version = "2", default-features = false, features = ["static_se
 zeroize = "1"
 
 [dev-dependencies]
+garcon-base = { workspace = true, features = ["test-support"] }
 garcon-cases.workspace = true
 rcgen = { version = "0.14", default-features = false, features = ["pem", "ring"] }
 tempfile.workspace = true

@@ -14,6 +14,7 @@ use garcon_base::domain_error::{DomainError, as_domain_error};
 use garcon_base::event_loop_stalls::ActivityTracker;
 use garcon_base::executor_disconnect::{ExecutorSessionLostError, reconnect_timed_out};
 use garcon_base::log::{Logger, ScopedLogger, create_logger};
+use garcon_base::panic_containment::{contain_future, contain_sync, defer, test_fault};
 use garcon_contract::error_codes::is_error_code;
 use garcon_contract::git_error::{GitServiceError, is_git_service_error_code};
 use garcon_contract::terminal::{
@@ -296,6 +297,13 @@ fn protocol_error(message: &'static str) -> SessionError {
 
 fn call_error(outcome: AgentDeliveryOutcome, message: &'static str) -> SessionError {
     Rc::new(AgentCallError::new(outcome, message))
+}
+
+fn unconfirmed_handler() -> SessionError {
+    call_error(
+        AgentDeliveryOutcome::Unknown,
+        "Executor RPC handler failed; its outcome could not be confirmed",
+    )
 }
 
 fn lost(outcome: AgentDeliveryOutcome, message: &'static str) -> SessionError {
@@ -1495,6 +1503,29 @@ impl ExecutorRpc {
             state.handler.clone()
         };
         let rpc = Rc::clone(self);
+        let replied = Rc::new(Cell::new(false));
+        let cleanup = defer({
+            let (rpc, frame, call, replied) = (
+                Rc::clone(&rpc),
+                Rc::clone(&frame),
+                Rc::clone(&call),
+                Rc::clone(&replied),
+            );
+            move || {
+                if !rpc.is_current(&frame.id, &call) {
+                    return;
+                }
+                // A task that ends without replying, by a panic after its handler or by being
+                // dropped, settles the call as unknown.
+                if !replied.get() {
+                    let reply = frame_reply(&frame.id, Err(unconfirmed_handler()));
+                    let _ = contain_sync("rpc.incoming_reply", || {
+                        rpc.reply(reply, Some(&frame), None)
+                    });
+                }
+                rpc.state.borrow_mut().incoming.shift_remove(&frame.id);
+            }
+        });
         spawn_local(async move {
             let guard: GuardSlot = Rc::default();
             let undelivered: ObserveSlot = Rc::default();
@@ -1517,25 +1548,21 @@ impl ExecutorRpc {
             if let Err(error) = &result {
                 rpc.log_failure(&frame, error.as_ref());
             }
+            test_fault::maybe_panic("rpc.settle");
             if current() {
                 let guard = result.is_ok().then(|| guard.borrow().clone()).flatten();
                 let reply = frame_reply(&frame.id, result);
-                if rpc
-                    .reply(reply, Some(&frame), guard.as_ref())
-                    .is_ok_and(|delivered| !delivered)
-                {
+                let sent = rpc.reply(reply, Some(&frame), guard.as_ref());
+                replied.set(true);
+                if sent.is_ok_and(|delivered| !delivered) {
                     let observer = undelivered.borrow().clone();
                     if let Some(observer) = observer {
                         observer();
                     }
                 }
             }
-            if current() {
-                rpc.state.borrow_mut().incoming.shift_remove(&frame.id);
-            }
-            if let Some(admission) = admission {
-                admission.release();
-            }
+            drop(cleanup);
+            drop(admission);
         });
     }
 
@@ -1558,6 +1585,20 @@ impl ExecutorRpc {
     ) {
         let handler = self.state.borrow().handler.clone();
         let rpc = Rc::clone(self);
+        // INFALLIBLE: a reply and its fallback contain only JSON data.
+        let placeholder =
+            undeliverable_reply(&frame.id).expect("the unknown-outcome reply serializes");
+        // A task that ends before its reply is journaled, by a panic or by being dropped before
+        // its first poll, leaves the call's outcome explicitly unknown.
+        let mut settle = defer({
+            let (journal, call, placeholder) =
+                (Rc::clone(&journal), Rc::clone(&call), placeholder.clone());
+            move || {
+                let _ = contain_sync("rpc.journal_settle", || {
+                    journal.complete(&call, placeholder.clone(), placeholder)
+                });
+            }
+        });
         spawn_local(async move {
             let guard: GuardSlot = Rc::default();
             let result = rpc
@@ -1572,6 +1613,7 @@ impl ExecutorRpc {
             if let Err(error) = &result {
                 rpc.log_failure(&frame, error.as_ref());
             }
+            test_fault::maybe_panic("rpc.settle");
             let guard = result.is_ok().then(|| guard.borrow().clone()).flatten();
             let encode =
                 rpc.encode_reply(frame_reply(&frame.id, result), Some(&frame), guard.as_ref());
@@ -1583,14 +1625,10 @@ impl ExecutorRpc {
                 })
                 .map(Some),
             };
-            let placeholder = undeliverable_reply(&frame.id);
-            // INFALLIBLE: a reply and its fallback contain only JSON data.
-            let placeholder = placeholder.expect("the unknown-outcome reply serializes");
             let reply = reply.ok().flatten().unwrap_or_else(|| placeholder.clone());
+            settle.disarm();
             journal.complete(&call, reply, placeholder);
-            if let Some(admission) = admission {
-                admission.release();
-            }
+            drop(admission);
         });
     }
 
@@ -1627,15 +1665,29 @@ impl ExecutorRpc {
                 }
             }
         });
-        if let Some(activity) = &self.activity {
-            let label = rpc_activity(&frame.method);
-            activity
-                .with_activity(&label, async move {
-                    handler(frame, signal, register_guard, observe).await
-                })
-                .await
-        } else {
-            handler(frame, signal, register_guard, observe).await
+        let request = Rc::clone(&frame);
+        let work = async {
+            if let Some(activity) = &self.activity {
+                let label = rpc_activity(&frame.method);
+                activity
+                    .with_activity(&label, async move {
+                        handler(frame, signal, register_guard, observe).await
+                    })
+                    .await
+            } else {
+                handler(frame, signal, register_guard, observe).await
+            }
+        };
+        match contain_future("rpc.incoming", work).await {
+            Ok(result) => result,
+            Err(report) => {
+                report.log_with(
+                    &self.log,
+                    "Executor RPC handler failed",
+                    &[("method", json!(request.method)), ("id", json!(request.id))],
+                );
+                Err(unconfirmed_handler())
+            }
         }
     }
 
@@ -2204,6 +2256,239 @@ mod tests {
                 journal.dispose();
             })
             .await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn rpc_handler_panic_sends_error_reply_completes_journal_and_releases_admission() {
+        use garcon_base::panic_containment::test_fault;
+
+        const LIMIT: usize = 2;
+        const SITE: &str = "rpc.test_handler";
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let journal = RpcReplyJournal::new(RpcReplyJournalOptions::default());
+                let ids = Cell::new(0);
+                let (controller, worker) = pair(
+                    "panic",
+                    RpcLane::Primary,
+                    ExecutorRpcContinuity {
+                        new_id: Some(Rc::new(move || {
+                            ids.set(ids.get() + 1);
+                            ids.get().to_string()
+                        })),
+                        ..Default::default()
+                    },
+                    ExecutorRpcContinuity {
+                        admission: Some(Rc::new(RpcAdmissionBudgets {
+                            incoming: RpcAdmission::new(LIMIT, LIMIT),
+                            outgoing: RpcAdmission::default(),
+                        })),
+                        journal: Some(Rc::clone(&journal)),
+                        ..Default::default()
+                    },
+                );
+                worker.handle(Rc::new(|frame, _, _, _| {
+                    if frame.request.as_value() == "prefix" {
+                        test_fault::maybe_panic(SITE);
+                    }
+                    Box::pin(async move {
+                        if frame.request.as_value() == "continuation" {
+                            tokio::task::yield_now().await;
+                            test_fault::maybe_panic(SITE);
+                        }
+                        Ok(Some(Opaque::from_value(json!("healthy"))))
+                    })
+                }));
+                let mut seq = 0;
+                for method in ["terminals.list", "execution.runningSessions"] {
+                    let _fault = test_fault::arm_times(SITE, LIMIT + 2);
+                    for index in 0..LIMIT + 2 {
+                        seq += 1;
+                        let position = if index % 2 == 0 {
+                            "prefix"
+                        } else {
+                            "continuation"
+                        };
+                        let error = tokio::time::timeout(
+                            Duration::from_secs(1),
+                            controller.call(
+                                "fixture",
+                                method,
+                                Opaque::from_value(json!(position)),
+                                Default::default(),
+                            ),
+                        )
+                        .await
+                        .expect("a contained panic should promptly send a reply")
+                        .unwrap_err();
+                        let error = error.downcast_ref::<AgentCallError>().unwrap();
+                        assert_eq!(error.code, AgentIntegrationErrorCode::OUTCOME_UNKNOWN);
+                        assert_eq!(error.outcome, AgentDeliveryOutcome::Unknown);
+                        assert!(!error.to_string().contains(SITE));
+                        assert_eq!(worker.incoming_admission.size(), 0);
+                        assert!(worker.state.borrow().incoming.is_empty());
+                        assert_eq!(journal.running(), 0);
+                        assert_eq!(
+                            journal.has(&seq.to_string()),
+                            method == "execution.runningSessions"
+                        );
+                    }
+                    let result = controller
+                        .call("fixture", method, Opaque::default(), Default::default())
+                        .await
+                        .unwrap();
+                    assert_eq!(result.unwrap().as_value(), "healthy");
+                    seq += 1;
+                }
+                controller.transport.close(None);
+                worker.transport.close(None);
+                journal.dispose();
+            })
+            .await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn rpc_panic_after_the_handler_still_settles_the_call_journal_and_admission() {
+        use garcon_base::panic_containment::test_fault;
+
+        const LIMIT: usize = 2;
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let journal = RpcReplyJournal::new(RpcReplyJournalOptions::default());
+                let ids = Cell::new(0);
+                let (controller, worker) = pair(
+                    "settle",
+                    RpcLane::Primary,
+                    ExecutorRpcContinuity {
+                        new_id: Some(Rc::new(move || {
+                            ids.set(ids.get() + 1);
+                            ids.get().to_string()
+                        })),
+                        ..Default::default()
+                    },
+                    ExecutorRpcContinuity {
+                        admission: Some(Rc::new(RpcAdmissionBudgets {
+                            incoming: RpcAdmission::new(LIMIT, LIMIT),
+                            outgoing: RpcAdmission::default(),
+                        })),
+                        journal: Some(Rc::clone(&journal)),
+                        ..Default::default()
+                    },
+                );
+                worker.handle(Rc::new(|_, _, _, _| {
+                    Box::pin(async { Ok(Some(Opaque::from_value(json!("healthy")))) })
+                }));
+                let mut seq = 0;
+                for method in ["terminals.list", "execution.runningSessions"] {
+                    let _fault = test_fault::arm_times("rpc.settle", LIMIT + 2);
+                    for _ in 0..LIMIT + 2 {
+                        seq += 1;
+                        let error = tokio::time::timeout(
+                            Duration::from_secs(1),
+                            controller.call(
+                                "fixture",
+                                method,
+                                Opaque::default(),
+                                Default::default(),
+                            ),
+                        )
+                        .await
+                        .expect("a panic after the handler should still settle the call")
+                        .unwrap_err();
+                        let error = error.downcast_ref::<AgentCallError>().unwrap();
+                        assert_eq!(error.code, AgentIntegrationErrorCode::OUTCOME_UNKNOWN);
+                        assert_eq!(error.outcome, AgentDeliveryOutcome::Unknown);
+                        assert_eq!(worker.incoming_admission.size(), 0);
+                        assert!(worker.state.borrow().incoming.is_empty());
+                        assert_eq!(journal.running(), 0);
+                        assert_eq!(
+                            journal.has(&seq.to_string()),
+                            method == "execution.runningSessions"
+                        );
+                    }
+                    let result = controller
+                        .call("fixture", method, Opaque::default(), Default::default())
+                        .await
+                        .unwrap();
+                    assert_eq!(result.unwrap().as_value(), "healthy");
+                    seq += 1;
+                }
+                controller.transport.close(None);
+                worker.transport.close(None);
+                journal.dispose();
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn handler_tasks_dropped_before_their_first_poll_release_admission_and_settle_the_journal()
+     {
+        #[derive(Default)]
+        struct Capture(RefCell<Vec<String>>);
+
+        impl SessionSocket for Capture {
+            fn send(&self, payload: String) -> Result<(), SessionError> {
+                self.0.borrow_mut().push(payload);
+                Ok(())
+            }
+
+            fn close(&self) {}
+        }
+
+        let journal = RpcReplyJournal::new(RpcReplyJournalOptions::default());
+        let sent = Rc::new(Capture::default());
+        let local = tokio::task::LocalSet::new();
+        let (_attached, worker) = local
+            .run_until(async {
+                let transport = SessionTransport::new(
+                    "unpolled".to_owned(),
+                    "peer".to_owned(),
+                    Rc::new(|_| {}),
+                    SessionTransportOptions::default(),
+                )
+                .unwrap();
+                let attached = transport.attach(sent.clone()).unwrap();
+                let worker = ExecutorRpc::new(
+                    transport,
+                    ExecutorRpcContinuity {
+                        admission: Some(Rc::new(RpcAdmissionBudgets {
+                            incoming: RpcAdmission::new(2, 2),
+                            outgoing: RpcAdmission::default(),
+                        })),
+                        journal: Some(Rc::clone(&journal)),
+                        ..Default::default()
+                    },
+                );
+                worker.handle(Rc::new(|_, _, _, _| Box::pin(async { Ok(None) })));
+                for (seq, method) in [(1, "terminals.list"), (2, "execution.runningSessions")] {
+                    worker
+                        .receive(&format!(
+                            r#"{{"type":"request","id":"call-{seq}","seq":{seq},"integrationId":"","method":"{method}","request":{{}}}}"#
+                        ))
+                        .unwrap();
+                }
+                // Both handler tasks are spawned but not yet polled.
+                assert_eq!(worker.incoming_admission.size(), 2);
+                assert_eq!(worker.state.borrow().incoming.len(), 1);
+                assert_eq!(journal.running(), 1);
+                sent.0.borrow_mut().clear();
+                (attached, worker)
+            })
+            .await;
+        drop(local);
+        assert_eq!(worker.incoming_admission.size(), 0);
+        assert!(worker.state.borrow().incoming.is_empty());
+        assert_eq!(journal.running(), 0);
+        assert!(journal.has("call-2"));
+        // The session call was answered as unknown rather than left without a reply.
+        assert!(
+            sent.0
+                .borrow()
+                .iter()
+                .any(|frame| frame.contains("call-1") && frame.contains("OUTCOME_UNKNOWN")),
+            "{:?}",
+            sent.0.borrow()
+        );
     }
 
     #[tokio::test]

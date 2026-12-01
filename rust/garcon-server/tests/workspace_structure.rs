@@ -809,8 +809,7 @@ const RELEASED_WITHOUT_DROP: [(&str, &str); 5] = [
 ];
 
 /// Lease and guard types whose owners are adding a `Drop`. This list only shrinks.
-const AWAITING_DROP: [(&str, &str); 4] = [
-    ("garcon-link", "RpcAdmissionLease"),
+const AWAITING_DROP: [(&str, &str); 3] = [
     ("garcon-link", "CliAdmissionLease"),
     ("garcon-link", "SocketAdmissionLease"),
     ("garcon-execution", "DecisionGuard"),
