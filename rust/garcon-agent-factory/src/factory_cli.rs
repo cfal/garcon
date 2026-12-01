@@ -80,7 +80,7 @@ use tokio::{
     task::spawn_local,
     time::timeout,
 };
-use tokio_util::sync::CancellationToken;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use crate::{
     config::FactoryConfig,
@@ -439,6 +439,8 @@ struct Runtime {
     clock: Rc<dyn Clock>,
     native_path_discovery_timeout: Duration,
     exits: ProcessExitFence,
+    starts: TaskTracker,
+    provisional: RefCell<Vec<Session>>,
     sessions: RefCell<IndexMap<String, Session>>,
     idle_purger: IdleSessionPurger,
     #[cfg(all(test, unix))]
@@ -463,6 +465,8 @@ impl FactoryCliRuntime {
             clock,
             native_path_discovery_timeout: options.native_path_discovery_timeout,
             exits: ProcessExitFence::new(options.termination_timings),
+            starts: TaskTracker::new(),
+            provisional: RefCell::default(),
             sessions: RefCell::default(),
             idle_purger: IdleSessionPurger::default(),
             #[cfg(all(test, unix))]
@@ -535,12 +539,33 @@ impl FactoryCliRuntime {
         Ok((args, prompt))
     }
 
+    fn assert_admitting(&self) -> ExecutorResult<()> {
+        if self.0.starts.is_closed() {
+            return Err("Factory runtime has shut down".into());
+        }
+        Ok(())
+    }
+
     pub async fn start_session(
         &self,
         request: FactoryStartRequest,
     ) -> ExecutorResult<FactoryStartedSession> {
+        assert_factory_execution_open(&request.execution)?;
+        self.assert_admitting()?;
+        let runtime = self.clone();
+        spawn_started(
+            self.0
+                .starts
+                .track_future(async move { runtime.start_session_owned(request).await }),
+        )
+        .await?
+    }
+
+    async fn start_session_owned(
+        &self,
+        request: FactoryStartRequest,
+    ) -> ExecutorResult<FactoryStartedSession> {
         let execution = &request.execution;
-        assert_factory_execution_open(execution)?;
         let (args, prompt) = self.prepare(&request, None).await?;
         let session = self.session(&execution.chat_id, "");
         let (result, established) = oneshot::channel();
@@ -559,6 +584,7 @@ impl FactoryCliRuntime {
                 .await?;
             let result = established.await??;
             assert_factory_execution_open(execution)?;
+            self.assert_admitting()?;
             if self
                 .0
                 .sessions
@@ -594,6 +620,10 @@ impl FactoryCliRuntime {
             self.rollback(&session, &turn, true, error.to_string())
                 .await;
         }
+        self.0
+            .provisional
+            .borrow_mut()
+            .retain(|other| !Rc::ptr_eq(other, &session));
         result
     }
 
@@ -602,6 +632,7 @@ impl FactoryCliRuntime {
         let id = &request.agent_session_id;
         let admission = execution.execution_admission.as_deref();
         assert_factory_execution_open(execution)?;
+        self.assert_admitting()?;
         self.0.exits.wait(id, admission).await?;
         assert_factory_execution_open(execution)?;
         self.check_session(id, &execution.chat_id)?;
@@ -618,6 +649,7 @@ impl FactoryCliRuntime {
         let result = async {
             self.0.exits.wait(id, admission).await?;
             assert_factory_execution_open(execution)?;
+            self.assert_admitting()?;
             self.0.exits.assert_clear(id)?;
             self.check_session(id, &execution.chat_id)?;
             if let Some(current) = self.0.sessions.borrow().get(id) {
@@ -668,8 +700,10 @@ impl FactoryCliRuntime {
         prompt: &str,
         resume: bool,
     ) -> ExecutorResult<()> {
+        self.assert_admitting()?;
         mark_factory_execution_started(execution).await?;
         assert_factory_execution_open(execution)?;
+        self.assert_admitting()?;
         if turn.aborted.get() {
             return Err("Factory session was retired before launch".into());
         }
@@ -697,6 +731,9 @@ impl FactoryCliRuntime {
         let child = Rc::new(FactoryChild::supervise(child));
         turn.process.replace(Some(child.clone()));
         session.sources.borrow_mut().push(turn.clone());
+        if !resume {
+            self.0.provisional.borrow_mut().push(session.clone());
+        }
 
         spawn_local({
             let (runtime, session, turn, child) =
@@ -919,17 +956,20 @@ impl FactoryCliRuntime {
                 if let Some(tracker) = &turn.started
                     && !tracker.observed.replace(true)
                 {
-                    let result = async {
+                    let native_path = self.discover_native_path(id).await;
+                    if turn.source_retired.get() {
+                        return Ok(());
+                    }
+                    let result = (|| {
                         let next = FactoryStartedSession {
                             agent_session_id: id.to_owned(),
-                            native_path: Some(self.discover_native_path(id).await?),
+                            native_path: Some(native_path?),
                         };
                         if let Some(activate) = &tracker.on_activated {
                             activate(&next)?;
                         }
                         Ok::<_, Box<dyn std::error::Error>>(next)
-                    }
-                    .await;
+                    })();
                     if let Err(error) = &result {
                         self.0.logger.warn(
                             "Factory native path resolution failed.",
@@ -1204,11 +1244,18 @@ impl FactoryCliRuntime {
             });
     }
 
-    pub fn shutdown(&self) {
+    pub fn shutdown(&self) -> impl std::future::Future<Output = ()> + use<> {
+        self.0.starts.close();
         self.0.idle_purger.stop();
         let sessions = self.0.sessions.take();
-        for session in sessions.into_values() {
+        let provisional = self.0.provisional.take();
+        for session in sessions.into_values().chain(provisional) {
             self.retire_session(&session);
+        }
+        let runtime = self.clone();
+        async move {
+            runtime.0.starts.wait().await;
+            runtime.0.exits.drain().await;
         }
     }
 }

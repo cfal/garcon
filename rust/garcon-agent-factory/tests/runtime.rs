@@ -140,7 +140,7 @@ async fn starts_only_with_a_native_transcript_and_resumes_after_the_process_exit
             let history = load_factory_chat_messages(&path, None, true).await.unwrap();
             let history: Vec<_> = history.into_iter().map(|row| row.value).collect();
             assert_eq!(serde_json::to_vec(&history).unwrap(), original.stdout);
-            runtime.shutdown();
+            runtime.shutdown().await;
         }).await.unwrap();
     }).await;
 }
@@ -170,7 +170,7 @@ async fn resolves_startsession_on_system_init_before_the_turn_finishes() {
             assert_auto_updates_disabled(&invocation);
             assert!(invocation["env"].get("FACTORY_AIRGAP_ENABLED").is_none());
             assert!(runtime.abort(&started.agent_session_id).await.unwrap());
-            runtime.shutdown();
+            runtime.shutdown().await;
         })
         .await;
 }
@@ -206,7 +206,7 @@ async fn resolves_startsession_to_the_real_factory_jsonl_path_when_available() {
             );
             assert!(path.is_file());
             assert!(runtime.abort(&started.agent_session_id).await.unwrap());
-            runtime.shutdown();
+            runtime.shutdown().await;
         })
         .await;
 }
@@ -224,7 +224,7 @@ async fn a_failed_start_does_not_publish_a_session_or_an_active_turn() {
                 "Factory process exited before session init (code 7)",
             )
             .await;
-            runtime.shutdown();
+            runtime.shutdown().await;
         })
         .await;
 }
@@ -265,7 +265,7 @@ async fn rejects_startsession_when_factory_does_not_expose_a_real_jsonl_path() {
             })
             .await
             .expect("the child with no transcript must be terminated");
-            runtime.shutdown();
+            runtime.shutdown().await;
         })
         .await;
 }
@@ -344,7 +344,7 @@ async fn rejects_a_cross_chat_native_session_collision_without_rebinding_either_
                 );
                 owner.assert_still_publishes(root.path()).await;
                 assert!(collision.borrow().is_empty());
-                runtime.shutdown();
+                runtime.shutdown().await;
             })
             .await
             .unwrap();
@@ -374,7 +374,7 @@ async fn tlv5_l07_07_factory_unit_01_preserves_an_established_source_when_a_fres
                     "{error}"
                 );
                 owner.assert_still_publishes(root.path()).await;
-                runtime.shutdown();
+                runtime.shutdown().await;
             })
             .await
             .unwrap();
@@ -403,7 +403,7 @@ async fn rolls_back_a_synchronous_resume_spawn_failure_so_the_session_can_retry(
                 assert!(runtime.running_sessions().is_empty());
                 install_fixture(root.path());
                 runtime.run_turn(resume("retry")).await.unwrap();
-                runtime.shutdown();
+                runtime.shutdown().await;
             })
             .await
             .unwrap();
@@ -446,7 +446,7 @@ async fn continues_an_existing_session_and_emits_assistant_messages() {
         let invocation = invocation(root.path()).await;
         assert!(invocation["env"].get("FACTORY_AIRGAP_ENABLED").is_none());
         assert_eq!(arg_value(&invocation, "--session-id"), Some(id));
-        runtime.shutdown();
+        runtime.shutdown().await;
     }).await;
 }
 
@@ -541,7 +541,7 @@ async fn releases_session_sources_without_killing_a_sibling() {
                     assert!(!root.path().join("retired-sibling").exists());
                     assert!(!sibling.is_finished());
                     assert_eq!(runtime.running_sessions()[0].agent_session_id, "sibling");
-                    runtime.shutdown();
+                    runtime.shutdown().await;
                     sibling.await.unwrap();
                 })
                 .await
@@ -649,7 +649,7 @@ async fn enables_factory_airgap_for_custom_model_sessions() {
             assert_eq!(invocation["env"]["FACTORY_AIRGAP_ENABLED"], "1");
             assert_eq!(arg_value(&invocation, "--model"), Some(CUSTOM_MODEL));
             assert!(runtime.abort(&started.agent_session_id).await.unwrap());
-            runtime.shutdown();
+            runtime.shutdown().await;
         })
         .await;
 }
@@ -680,7 +680,7 @@ async fn keeps_custom_model_resume_online_while_preserving_the_model_argument() 
                 arg_value(&invocation, "--session-id"),
                 Some("custom-synthetic")
             );
-            runtime.shutdown();
+            runtime.shutdown().await;
         })
         .await;
 }
@@ -711,7 +711,7 @@ async fn does_not_add_factory_unsafe_bypass_flags_for_manual_bypass() {
                     .iter()
                     .any(|arg| arg == "--auto" || arg == "--skip-permissions-unsafe")
             );
-            runtime.shutdown();
+            runtime.shutdown().await;
         })
         .await;
 }
@@ -756,7 +756,7 @@ async fn a_real_child_exiting_before_reading_a_large_prompt_reports_its_exit_cod
                 AgentRuntimeEvent::RunEnded { .. } => false,
                 _ => true,
             }));
-            runtime.shutdown();
+            runtime.shutdown().await;
         })
         .await;
 }
@@ -788,7 +788,7 @@ async fn kills_and_rolls_back_a_process_whose_prompt_write_fails_synchronously()
                 while !runtime.running_sessions().is_empty() {
                     tokio::task::yield_now().await;
                 }
-                runtime.shutdown();
+                runtime.shutdown().await;
             })
             .await
             .unwrap();
@@ -861,7 +861,7 @@ async fn release_during_admission_prevents_a_late_spawn() {
                     "Factory session was retired before launch"
                 );
                 assert!(runtime.running_sessions().is_empty());
-                runtime.shutdown();
+                runtime.shutdown().await;
             })
             .await
             .unwrap();
@@ -907,7 +907,7 @@ async fn does_not_spawn_after_admission_closes_during_asynchronous_setup() {
                 assert!(!admission.marked.get());
                 assert!(!root.path().join("droid-invocation.json").exists());
                 assert!(runtime.running_sessions().is_empty());
-                runtime.shutdown();
+                runtime.shutdown().await;
             })
             .await
             .unwrap();
@@ -946,7 +946,7 @@ async fn a_cli_that_cannot_be_started_is_reported_as_the_original_reports_it() {
             { "label": "start", "failure": runtime.start_session(request(root.path(), "fixture prompt", "synthetic-chat", events.clone())).await.err().map(|error| error.to_string()) },
         ]);
         let running = runtime.running_sessions();
-        runtime.shutdown();
+        runtime.shutdown().await;
 
         assert_eq!(
             json!({ "reports": reports, "events": event_types(&events.borrow()) }),
@@ -985,7 +985,7 @@ async fn keeps_malformed_output_and_stderr_content_out_of_diagnostics() {
                         .diagnostics()
                         .contains("synthetic-private-transcript-content")
                 );
-                runtime.shutdown();
+                runtime.shutdown().await;
             })
             .await
             .unwrap();
@@ -1080,31 +1080,33 @@ async fn overlapping_turns(close_publisher: bool) {
             .await
             .unwrap();
         resumed.await.unwrap().unwrap();
-        let first = first.borrow();
-        let second = second.borrow();
-        if close_publisher {
-            assert_eq!(event_types(&first), ["run-ended"]);
-            assert!(
-                logger.has(|message, details| {
-                    message == "Factory publisher rejected an event."
-                        && details["eventType"] == "rows"
-                        && details["error"] == "Transcript producer sink is closed"
-                        && details["sessionId"] == id
-                }),
-                "{}",
-                logger.diagnostics()
-            );
-        } else {
-            assert_eq!(event_types(&first), ["run-ended", "rows"]);
-            assert!(matches!(&first[1], AgentRuntimeEvent::Rows { rows }
+        {
+            let first = first.borrow();
+            let second = second.borrow();
+            if close_publisher {
+                assert_eq!(event_types(&first), ["run-ended"]);
+                assert!(
+                    logger.has(|message, details| {
+                        message == "Factory publisher rejected an event."
+                            && details["eventType"] == "rows"
+                            && details["error"] == "Transcript producer sink is closed"
+                            && details["sessionId"] == id
+                    }),
+                    "{}",
+                    logger.diagnostics()
+                );
+            } else {
+                assert_eq!(event_types(&first), ["run-ended", "rows"]);
+                assert!(matches!(&first[1], AgentRuntimeEvent::Rows { rows }
+                    if matches!(&rows[0].message, ChatMessage::Assistant(message)
+                        if message.content == "rejected stale output")));
+            }
+            assert_eq!(event_types(&second), ["rows", "run-ended"]);
+            assert!(matches!(&second[0], AgentRuntimeEvent::Rows { rows }
                 if matches!(&rows[0].message, ChatMessage::Assistant(message)
-                    if message.content == "rejected stale output")));
+                    if message.content == "accepted current output")));
         }
-        assert_eq!(event_types(&second), ["rows", "run-ended"]);
-        assert!(matches!(&second[0], AgentRuntimeEvent::Rows { rows }
-            if matches!(&rows[0].message, ChatMessage::Assistant(message)
-                if message.content == "accepted current output")));
-        runtime.shutdown();
+        runtime.shutdown().await;
     })
     .await
     .unwrap();
@@ -1128,19 +1130,21 @@ async fn publishes_output_before_the_process_exit_failure_on_its_own_operation()
             .await
             .unwrap()
             .unwrap();
-            let events = events.borrow();
-            assert!(matches!(events.as_slice(), [
-                AgentRuntimeEvent::Rows { rows },
-                AgentRuntimeEvent::RunEnded {
-                    run_id,
-                    outcome: ProviderRunOutcome::Failed { error: Some(error) },
-                    ..
-                },
-            ] if matches!(rows.as_slice(), [row] if matches!(&row.message,
-                ChatMessage::Assistant(message) if message.content == "Reply: factory resume then exit"))
-                && run_id == prompt && error.code == "PROVIDER_FAILURE"
-                && error.message.as_deref() == Some("Factory process exited before completion (code 7)")));
-            runtime.shutdown();
+            {
+                let events = events.borrow();
+                assert!(matches!(events.as_slice(), [
+                    AgentRuntimeEvent::Rows { rows },
+                    AgentRuntimeEvent::RunEnded {
+                        run_id,
+                        outcome: ProviderRunOutcome::Failed { error: Some(error) },
+                        ..
+                    },
+                ] if matches!(rows.as_slice(), [row] if matches!(&row.message,
+                    ChatMessage::Assistant(message) if message.content == "Reply: factory resume then exit"))
+                    && run_id == prompt && error.code == "PROVIDER_FAILURE"
+                    && error.message.as_deref() == Some("Factory process exited before completion (code 7)")));
+            }
+            runtime.shutdown().await;
         })
         .await;
 }
