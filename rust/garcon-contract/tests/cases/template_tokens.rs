@@ -95,10 +95,10 @@ fn runtime_dates_and_token_iterator_match_bun() {
                 .env("TZ", zone)
                 .output()
                 .unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
             assert!(
-                output.status.success(),
-                "TZ={zone}:\n{}\n{}",
-                String::from_utf8_lossy(&output.stdout),
+                output.status.success() && stdout.contains("1 passed"),
+                "TZ={zone}:\n{stdout}\n{}",
                 String::from_utf8_lossy(&output.stderr)
             );
         }

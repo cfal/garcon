@@ -63,6 +63,9 @@ jobs:
           GARCON_TEST_REQUIRE_ALL_SHELLS: "1"
         run: cargo test --locked --manifest-path rust/Cargo.toml --release
 
+      - name: Run the long transcript render comparisons
+        run: cargo test --locked --manifest-path rust/Cargo.toml --release -p garcon-chats --test integration -- --include-ignored long_
+
       - name: Build the Rust workspace
         run: cargo build --locked --manifest-path rust/Cargo.toml --release --workspace
 

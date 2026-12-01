@@ -1273,10 +1273,10 @@ fn a_permissive_umask_in_an_isolated_process_cannot_expose_sqlite_sidecars() {
         .env("GARCON_TICKET_PERMISSIVE_UMASK", &child)
         .output()
         .unwrap();
+    let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(
-        output.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
+        output.status.success() && stdout.contains("1 passed"),
+        "{stdout}{}",
         String::from_utf8_lossy(&output.stderr)
     );
     assert!(output.stderr.is_empty());

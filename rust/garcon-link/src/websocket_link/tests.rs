@@ -896,7 +896,8 @@ async fn wss_pairs_both_lanes_with_trusted_or_explicitly_unverified_tls_but_alwa
                 .env(ADDRESS, address).env(ROLE, dialer.as_str())
                 .env("NODE_EXTRA_CA_CERTS", &ca).env_remove("SSL_CERT_FILE").env("SSL_CERT_DIR", "")
                 .env_remove("NODE_USE_SYSTEM_CA").kill_on_drop(true).output()).await.unwrap().unwrap();
-            assert!(status.status.success(), "trusted TLS child failed: {} {}", String::from_utf8_lossy(&status.stdout), String::from_utf8_lossy(&status.stderr));
+            let stdout = String::from_utf8_lossy(&status.stdout);
+            assert!(status.status.success() && stdout.contains("1 passed"), "trusted TLS child failed: {stdout} {}", String::from_utf8_lossy(&status.stderr));
             peer.dispose().await;
         }
     }).await;
