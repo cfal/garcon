@@ -1,5 +1,288 @@
 {
   "Garcon ticket commands > pages comments with exact revision fences and disables commands without disabling human management": {
+    "projection": 4,
+    "broadcastOrder": {
+      "1": {
+        "{{chatId1}}": [
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          }
+        ]
+      }
+    },
     "broadcasts": {
       "[\"{{chatId1}}\",\"agent-run-finished\"]": {
         "1": [
@@ -1721,11 +2004,6 @@
             {
               "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "running"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
               "detail": null
             },
             {
@@ -1747,11 +2025,6 @@
               "type": "agent-run-finished",
               "chat": "{{chatId1}}",
               "detail": "{{turn2}}"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
-              "detail": "running"
             },
             {
               "type": "chat-processing-updated",
@@ -1791,11 +2064,6 @@
             {
               "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "running"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
               "detail": null
             },
             {
@@ -1817,11 +2085,6 @@
               "type": "agent-run-finished",
               "chat": "{{chatId1}}",
               "detail": "{{turn6}}"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
-              "detail": "running"
             },
             {
               "type": "chat-processing-updated",
@@ -1861,11 +2124,6 @@
             {
               "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "running"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
               "detail": null
             },
             {
@@ -1896,11 +2154,6 @@
             {
               "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "running"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
               "detail": null
             },
             {
@@ -1922,11 +2175,6 @@
               "type": "agent-run-finished",
               "chat": "{{chatId1}}",
               "detail": "{{turn12}}"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
-              "detail": "running"
             },
             {
               "type": "chat-processing-updated",
@@ -1972,22 +2220,22 @@
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
               "detail": null
             },
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": null
+              "detail": "working"
+            },
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId1}}",
+              "detail": "complete"
+            },
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId1}}",
+              "detail": "working"
             },
             {
               "type": "chat-activity-updated",
@@ -2007,32 +2255,7 @@
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": "complete"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
               "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
             },
             {
               "type": "chat-activity-updated",
@@ -2052,32 +2275,7 @@
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": "complete"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
               "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
             },
             {
               "type": "chat-activity-updated",
@@ -2097,32 +2295,7 @@
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": "complete"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
               "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
             },
             {
               "type": "chat-activity-updated",
@@ -2142,32 +2315,7 @@
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": "complete"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
               "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
             },
             {
               "type": "chat-activity-updated",
@@ -2187,21 +2335,6 @@
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": "complete"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
               "detail": "working"
             },
             {
@@ -2212,67 +2345,7 @@
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": null
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
               "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "complete"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "complete"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "complete"
             },
             {
               "type": "chat-activity-updated",
@@ -3444,21 +3517,86 @@
             }
           ]
         }
-      }
-    },
-    "replyPayloads": {
-      "1": {
-        "{{requestOnSocket1-1}}": [
-          {
-            "serverTime": "{{timestamp}}",
-            "processing": {
-              "outcome": "snapshot",
-              "chats": []
+      },
+      "lifetime": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-session-created",
+              "chat": "{{chatId1}}"
             },
-            "serverInstanceId": "{{uuid}}",
-            "type": "ws-pong"
-          }
-        ]
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn1}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn2}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn3}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn4}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn5}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn6}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn7}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn8}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn9}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn10}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn11}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn12}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn13}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn14}}"
+            }
+          ]
+        }
       }
     },
     "receiveOrder": {
@@ -4371,9 +4509,112 @@
           8
         ]
       ]
+    },
+    "replyPayloads": {
+      "1": {
+        "{{requestOnSocket1-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ]
+      }
     }
   },
   "Garcon ticket commands > pages markup replies by escaped envelope size instead of HTTP JSON size": {
+    "projection": 4,
+    "broadcastOrder": {
+      "1": {
+        "{{chatId1}}": [
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          }
+        ]
+      }
+    },
     "broadcasts": {
       "[\"{{chatId1}}\",\"agent-run-finished\"]": {
         "1": [
@@ -5049,11 +5290,6 @@
             {
               "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "running"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
               "detail": null
             },
             {
@@ -5075,11 +5311,6 @@
               "type": "agent-run-finished",
               "chat": "{{chatId1}}",
               "detail": "{{turn2}}"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
-              "detail": "running"
             },
             {
               "type": "chat-processing-updated",
@@ -5125,26 +5356,6 @@
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
               "detail": null
             },
             {
@@ -5160,21 +5371,6 @@
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": "complete"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
               "detail": "working"
             },
             {
@@ -5185,22 +5381,7 @@
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": null
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
               "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "complete"
             },
             {
               "type": "chat-activity-updated",
@@ -5572,21 +5753,36 @@
             }
           ]
         }
-      }
-    },
-    "replyPayloads": {
-      "1": {
-        "{{requestOnSocket1-1}}": [
-          {
-            "serverTime": "{{timestamp}}",
-            "processing": {
-              "outcome": "snapshot",
-              "chats": []
+      },
+      "lifetime": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-session-created",
+              "chat": "{{chatId1}}"
             },
-            "serverInstanceId": "{{uuid}}",
-            "type": "ws-pong"
-          }
-        ]
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn1}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn2}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn3}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn4}}"
+            }
+          ]
+        }
       }
     },
     "receiveOrder": {
@@ -5890,9 +6086,26 @@
           "finished"
         ]
       ]
+    },
+    "replyPayloads": {
+      "1": {
+        "{{requestOnSocket1-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ]
+      }
     }
   },
   "Garcon ticket commands > rejects defaults whose canonical context would be trimmed to a different path": {
+    "projection": 4,
+    "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
         "1": [
@@ -6018,21 +6231,6 @@
       }
     },
     "chatOrder": {},
-    "replyPayloads": {
-      "1": {
-        "{{requestOnSocket1-1}}": [
-          {
-            "serverTime": "{{timestamp}}",
-            "processing": {
-              "outcome": "snapshot",
-              "chats": []
-            },
-            "serverInstanceId": "{{uuid}}",
-            "type": "ws-pong"
-          }
-        ]
-      }
-    },
     "receiveOrder": {
       "1": [
         [
@@ -6068,9 +6266,268 @@
           "settings-changed"
         ]
       ]
+    },
+    "replyPayloads": {
+      "1": {
+        "{{requestOnSocket1-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ]
+      }
     }
   },
   "Garcon ticket commands > retains descriptive relationship and filter notices through native reload": {
+    "projection": 4,
+    "broadcastOrder": {
+      "1": {
+        "{{chatId1}}": [
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          }
+        ]
+      }
+    },
     "broadcasts": {
       "[\"{{chatId1}}\",\"agent-run-finished\"]": {
         "1": [
@@ -7516,11 +7973,6 @@
             {
               "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "running"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
               "detail": null
             },
             {
@@ -7542,11 +7994,6 @@
               "type": "agent-run-finished",
               "chat": "{{chatId1}}",
               "detail": "{{turn2}}"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
-              "detail": "running"
             },
             {
               "type": "chat-processing-updated",
@@ -7586,11 +8033,6 @@
             {
               "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "running"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
               "detail": null
             },
             {
@@ -7612,11 +8054,6 @@
               "type": "agent-run-finished",
               "chat": "{{chatId1}}",
               "detail": "{{turn6}}"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
-              "detail": "running"
             },
             {
               "type": "chat-processing-updated",
@@ -7656,11 +8093,6 @@
             {
               "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "running"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
               "detail": null
             },
             {
@@ -7682,11 +8114,6 @@
               "type": "agent-run-finished",
               "chat": "{{chatId1}}",
               "detail": "{{turn10}}"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
-              "detail": "running"
             },
             {
               "type": "chat-processing-updated",
@@ -7732,22 +8159,22 @@
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
               "detail": null
             },
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": null
+              "detail": "working"
+            },
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId1}}",
+              "detail": "complete"
+            },
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId1}}",
+              "detail": "working"
             },
             {
               "type": "chat-activity-updated",
@@ -7767,32 +8194,7 @@
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": "complete"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
               "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
             },
             {
               "type": "chat-activity-updated",
@@ -7812,32 +8214,7 @@
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": "complete"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
               "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
             },
             {
               "type": "chat-activity-updated",
@@ -7857,32 +8234,7 @@
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": "complete"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
               "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
             },
             {
               "type": "chat-activity-updated",
@@ -7902,32 +8254,7 @@
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": "complete"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
               "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
             },
             {
               "type": "chat-activity-updated",
@@ -7943,61 +8270,6 @@
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
               "detail": "complete"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "complete"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "complete"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "complete"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
             },
             {
               "type": "chat-activity-updated",
@@ -9018,6 +9290,76 @@
           ]
         }
       },
+      "lifetime": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-session-created",
+              "chat": "{{chatId1}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn1}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn2}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn3}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn4}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn5}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn6}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn7}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn8}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn9}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn10}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn11}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn12}}"
+            }
+          ]
+        }
+      },
       "reload": {
         "1": {
           "{{requestOnSocket1-2}}": [
@@ -9079,273 +9421,6 @@
             }
           ]
         }
-      }
-    },
-    "replyPayloads": {
-      "1": {
-        "{{requestOnSocket1-1}}": [
-          {
-            "serverTime": "{{timestamp}}",
-            "processing": {
-              "outcome": "snapshot",
-              "chats": []
-            },
-            "serverInstanceId": "{{uuid}}",
-            "type": "ws-pong"
-          }
-        ],
-        "{{requestOnSocket1-2}}": [
-          {
-            "chatId": "{{chatId1}}",
-            "phase": "preparing",
-            "rows": 0,
-            "type": "chat-reload-progress"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "phase": "reading",
-            "rows": 0,
-            "type": "chat-reload-progress"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "phase": "saving",
-            "rows": 24,
-            "type": "chat-reload-progress"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "transcriptViewId": "{{uuid}}",
-            "messages": [
-              {
-                "ordinal": 2,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "content": "Synthetic ticket instruction 1.",
-                  "type": "user-message"
-                }
-              },
-              {
-                "ordinal": 4,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "content": "Created ticket G-1",
-                  "detail": {
-                    "type": "ticket-command-outcome",
-                    "command": "create",
-                    "ref": "first",
-                    "ticketId": "G-1",
-                    "requestViewId": "{{uuid}}",
-                    "requestOrdinal": 3,
-                    "status": "ok",
-                    "revision": 1
-                  },
-                  "type": "transcript-notice"
-                }
-              },
-              {
-                "ordinal": 5,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "content": "Synthetic acknowledgment received.",
-                  "type": "assistant-message"
-                }
-              },
-              {
-                "ordinal": 6,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "content": "Synthetic ticket instruction 2.",
-                  "type": "user-message"
-                }
-              },
-              {
-                "ordinal": 8,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "content": "Created ticket G-2",
-                  "detail": {
-                    "type": "ticket-command-outcome",
-                    "command": "create",
-                    "ref": "second",
-                    "ticketId": "G-2",
-                    "requestViewId": "{{uuid}}",
-                    "requestOrdinal": 9,
-                    "status": "ok",
-                    "revision": 1
-                  },
-                  "type": "transcript-notice"
-                }
-              },
-              {
-                "ordinal": 9,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "content": "Synthetic acknowledgment received.",
-                  "type": "assistant-message"
-                }
-              },
-              {
-                "ordinal": 10,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "content": "Synthetic ticket instruction 3.",
-                  "type": "user-message"
-                }
-              },
-              {
-                "ordinal": 12,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "content": "G-1 updated, added blocking link to G-2",
-                  "detail": {
-                    "type": "ticket-command-outcome",
-                    "command": "link",
-                    "ref": "link",
-                    "ticketId": "G-1",
-                    "context": {
-                      "link": {
-                        "kind": "blocks",
-                        "targetId": "G-2"
-                      }
-                    },
-                    "requestViewId": "{{uuid}}",
-                    "requestOrdinal": 15,
-                    "status": "ok",
-                    "revision": 2
-                  },
-                  "type": "transcript-notice"
-                }
-              },
-              {
-                "ordinal": 13,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "content": "Synthetic acknowledgment received.",
-                  "type": "assistant-message"
-                }
-              },
-              {
-                "ordinal": 14,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "content": "Synthetic ticket instruction 4.",
-                  "type": "user-message"
-                }
-              },
-              {
-                "ordinal": 16,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "content": "G-1 updated, removed blocking link to G-2",
-                  "detail": {
-                    "type": "ticket-command-outcome",
-                    "command": "unlink",
-                    "ref": "unlink",
-                    "ticketId": "G-1",
-                    "context": {
-                      "link": {
-                        "kind": "blocks",
-                        "targetId": "G-2"
-                      }
-                    },
-                    "requestViewId": "{{uuid}}",
-                    "requestOrdinal": 21,
-                    "status": "ok",
-                    "revision": 3
-                  },
-                  "type": "transcript-notice"
-                }
-              },
-              {
-                "ordinal": 17,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "content": "Synthetic acknowledgment received.",
-                  "type": "assistant-message"
-                }
-              },
-              {
-                "ordinal": 18,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "content": "Synthetic ticket instruction 5.",
-                  "type": "user-message"
-                }
-              },
-              {
-                "ordinal": 20,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "content": "Listed tickets with filters project \"Synthetic `<group> & [link](https://example.test)\", priority \"high\", label \"ui\"",
-                  "detail": {
-                    "type": "ticket-command-outcome",
-                    "command": "list",
-                    "context": {
-                      "filters": {
-                        "project": "Synthetic `<group> & [link](https://example.test)",
-                        "priority": 1,
-                        "label": "ui"
-                      }
-                    },
-                    "requestViewId": "{{uuid}}",
-                    "requestOrdinal": 27,
-                    "status": "ok"
-                  },
-                  "type": "transcript-notice"
-                }
-              },
-              {
-                "ordinal": 21,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "content": "Synthetic acknowledgment received.",
-                  "type": "assistant-message"
-                }
-              },
-              {
-                "ordinal": 22,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "content": "Synthetic ticket instruction 6.",
-                  "type": "user-message"
-                }
-              },
-              {
-                "ordinal": 24,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "content": "Listed tickets",
-                  "detail": {
-                    "type": "ticket-command-outcome",
-                    "command": "list",
-                    "context": {
-                      "filters": {}
-                    },
-                    "requestViewId": "{{uuid}}",
-                    "requestOrdinal": 33,
-                    "status": "ok"
-                  },
-                  "type": "transcript-notice"
-                }
-              },
-              {
-                "ordinal": 25,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "content": "Synthetic acknowledgment received.",
-                  "type": "assistant-message"
-                }
-              }
-            ],
-            "lastOrdinal": 25,
-            "pageOldestOrdinal": 2,
-            "pageNewestOrdinal": 25,
-            "nextBeforeOrdinal": null,
-            "hasMore": false,
-            "type": "chat-reloaded"
-          }
-        ]
       }
     },
     "receiveOrder": {
@@ -10151,9 +10226,340 @@
           null
         ]
       ]
+    },
+    "replyPayloads": {
+      "1": {
+        "{{requestOnSocket1-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ],
+        "{{requestOnSocket1-2}}": [
+          {
+            "chatId": "{{chatId1}}",
+            "phase": "preparing",
+            "rows": 0,
+            "type": "chat-reload-progress"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "phase": "reading",
+            "rows": 0,
+            "type": "chat-reload-progress"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "phase": "saving",
+            "rows": 24,
+            "type": "chat-reload-progress"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "transcriptViewId": "{{uuid}}",
+            "messages": [
+              {
+                "ordinal": 2,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "content": "Synthetic ticket instruction 1.",
+                  "type": "user-message"
+                }
+              },
+              {
+                "ordinal": 4,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "content": "Created ticket G-1",
+                  "detail": {
+                    "type": "ticket-command-outcome",
+                    "command": "create",
+                    "ref": "first",
+                    "ticketId": "G-1",
+                    "requestViewId": "{{uuid}}",
+                    "requestOrdinal": 3,
+                    "status": "ok",
+                    "revision": 1
+                  },
+                  "type": "transcript-notice"
+                }
+              },
+              {
+                "ordinal": 5,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "content": "Synthetic acknowledgment received.",
+                  "type": "assistant-message"
+                }
+              },
+              {
+                "ordinal": 6,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "content": "Synthetic ticket instruction 2.",
+                  "type": "user-message"
+                }
+              },
+              {
+                "ordinal": 8,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "content": "Created ticket G-2",
+                  "detail": {
+                    "type": "ticket-command-outcome",
+                    "command": "create",
+                    "ref": "second",
+                    "ticketId": "G-2",
+                    "requestViewId": "{{uuid}}",
+                    "requestOrdinal": 9,
+                    "status": "ok",
+                    "revision": 1
+                  },
+                  "type": "transcript-notice"
+                }
+              },
+              {
+                "ordinal": 9,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "content": "Synthetic acknowledgment received.",
+                  "type": "assistant-message"
+                }
+              },
+              {
+                "ordinal": 10,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "content": "Synthetic ticket instruction 3.",
+                  "type": "user-message"
+                }
+              },
+              {
+                "ordinal": 12,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "content": "G-1 updated, added blocking link to G-2",
+                  "detail": {
+                    "type": "ticket-command-outcome",
+                    "command": "link",
+                    "ref": "link",
+                    "ticketId": "G-1",
+                    "context": {
+                      "link": {
+                        "kind": "blocks",
+                        "targetId": "G-2"
+                      }
+                    },
+                    "requestViewId": "{{uuid}}",
+                    "requestOrdinal": 15,
+                    "status": "ok",
+                    "revision": 2
+                  },
+                  "type": "transcript-notice"
+                }
+              },
+              {
+                "ordinal": 13,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "content": "Synthetic acknowledgment received.",
+                  "type": "assistant-message"
+                }
+              },
+              {
+                "ordinal": 14,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "content": "Synthetic ticket instruction 4.",
+                  "type": "user-message"
+                }
+              },
+              {
+                "ordinal": 16,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "content": "G-1 updated, removed blocking link to G-2",
+                  "detail": {
+                    "type": "ticket-command-outcome",
+                    "command": "unlink",
+                    "ref": "unlink",
+                    "ticketId": "G-1",
+                    "context": {
+                      "link": {
+                        "kind": "blocks",
+                        "targetId": "G-2"
+                      }
+                    },
+                    "requestViewId": "{{uuid}}",
+                    "requestOrdinal": 21,
+                    "status": "ok",
+                    "revision": 3
+                  },
+                  "type": "transcript-notice"
+                }
+              },
+              {
+                "ordinal": 17,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "content": "Synthetic acknowledgment received.",
+                  "type": "assistant-message"
+                }
+              },
+              {
+                "ordinal": 18,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "content": "Synthetic ticket instruction 5.",
+                  "type": "user-message"
+                }
+              },
+              {
+                "ordinal": 20,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "content": "Listed tickets with filters project \"Synthetic `<group> & [link](https://example.test)\", priority \"high\", label \"ui\"",
+                  "detail": {
+                    "type": "ticket-command-outcome",
+                    "command": "list",
+                    "context": {
+                      "filters": {
+                        "project": "Synthetic `<group> & [link](https://example.test)",
+                        "priority": 1,
+                        "label": "ui"
+                      }
+                    },
+                    "requestViewId": "{{uuid}}",
+                    "requestOrdinal": 27,
+                    "status": "ok"
+                  },
+                  "type": "transcript-notice"
+                }
+              },
+              {
+                "ordinal": 21,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "content": "Synthetic acknowledgment received.",
+                  "type": "assistant-message"
+                }
+              },
+              {
+                "ordinal": 22,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "content": "Synthetic ticket instruction 6.",
+                  "type": "user-message"
+                }
+              },
+              {
+                "ordinal": 24,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "content": "Listed tickets",
+                  "detail": {
+                    "type": "ticket-command-outcome",
+                    "command": "list",
+                    "context": {
+                      "filters": {}
+                    },
+                    "requestViewId": "{{uuid}}",
+                    "requestOrdinal": 33,
+                    "status": "ok"
+                  },
+                  "type": "transcript-notice"
+                }
+              },
+              {
+                "ordinal": 25,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "content": "Synthetic acknowledgment received.",
+                  "type": "assistant-message"
+                }
+              }
+            ],
+            "lastOrdinal": 25,
+            "pageOldestOrdinal": 2,
+            "pageNewestOrdinal": 25,
+            "nextBeforeOrdinal": null,
+            "hasMore": false,
+            "type": "chat-reloaded"
+          }
+        ]
+      }
     }
   },
   "Garcon ticket commands > returns actionable parse feedback, accepts an explicit repair, and never replays it on reload or restart": {
+    "projection": 4,
+    "broadcastOrder": {
+      "1": {
+        "{{chatId1}}": [
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          }
+        ]
+      }
+    },
     "broadcasts": {
       "[\"{{chatId1}}\",\"agent-run-finished\"]": {
         "1": [
@@ -10736,11 +11142,6 @@
             {
               "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "running"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
               "detail": null
             },
             {
@@ -10792,42 +11193,12 @@
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
               "detail": null
             },
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
               "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
             },
             {
               "type": "chat-activity-updated",
@@ -10843,16 +11214,6 @@
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
               "detail": "complete"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "complete"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
             },
             {
               "type": "chat-activity-updated",
@@ -11134,6 +11495,31 @@
           ]
         }
       },
+      "lifetime": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-session-created",
+              "chat": "{{chatId1}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn1}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn2}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn3}}"
+            }
+          ]
+        }
+      },
       "reload": {
         "1": {
           "{{requestOnSocket1-2}}": [
@@ -11195,117 +11581,6 @@
             }
           ]
         }
-      }
-    },
-    "replyPayloads": {
-      "1": {
-        "{{requestOnSocket1-1}}": [
-          {
-            "serverTime": "{{timestamp}}",
-            "processing": {
-              "outcome": "snapshot",
-              "chats": []
-            },
-            "serverInstanceId": "{{uuid}}",
-            "type": "ws-pong"
-          }
-        ],
-        "{{requestOnSocket1-2}}": [
-          {
-            "chatId": "{{chatId1}}",
-            "phase": "preparing",
-            "rows": 0,
-            "type": "chat-reload-progress"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "phase": "reading",
-            "rows": 0,
-            "type": "chat-reload-progress"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "phase": "saving",
-            "rows": 6,
-            "type": "chat-reload-progress"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "transcriptViewId": "{{uuid}}",
-            "messages": [
-              {
-                "ordinal": 2,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "content": "Create the synthetic parser ticket.",
-                  "type": "user-message"
-                }
-              },
-              {
-                "ordinal": 3,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "content": "<garcon-ticket-create ref=\"parse-repair\">{\"title\":\"Synthetic parser ticket\",\"description\":\"Synthetic <T>, <Event>, Record<string, unknown> && values.\",\"project\":\"Synthetic project\"}<{{fixture2}}>",
-                  "type": "assistant-message"
-                }
-              },
-              {
-                "ordinal": 4,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "content": "Garcon could not parse a ticket-create command. Not executed. Check required ticket attributes, field values, and valid JSON where required. For JSON bodies, serialize the JSON first, then XML-escape the body once: & -> &amp;, < -> &lt;, > -> &gt;. Keep the outer command tags unchanged. For example, <T> becomes &lt;T&gt; and && becomes &amp;&amp;.",
-                  "title": "Agent command",
-                  "type": "transcript-notice"
-                }
-              },
-              {
-                "ordinal": 6,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "content": "Created ticket G-1",
-                  "detail": {
-                    "type": "ticket-command-outcome",
-                    "command": "create",
-                    "ref": "parse-repair",
-                    "ticketId": "G-1",
-                    "requestViewId": "{{uuid}}",
-                    "requestOrdinal": 6,
-                    "status": "ok",
-                    "revision": 1
-                  },
-                  "type": "transcript-notice"
-                }
-              },
-              {
-                "ordinal": 7,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "content": "Synthetic ticket repair acknowledged.",
-                  "type": "assistant-message"
-                }
-              }
-            ],
-            "lastOrdinal": 7,
-            "pageOldestOrdinal": 2,
-            "pageNewestOrdinal": 7,
-            "nextBeforeOrdinal": null,
-            "hasMore": false,
-            "type": "chat-reloaded"
-          }
-        ]
-      },
-      "2": {
-        "{{requestOnSocket2-1}}": [
-          {
-            "serverTime": "{{timestamp}}",
-            "processing": {
-              "outcome": "snapshot",
-              "chats": []
-            },
-            "serverInstanceId": "{{uuid}}",
-            "type": "ws-pong"
-          }
-        ]
       }
     },
     "receiveOrder": {
@@ -11569,9 +11844,407 @@
           "ws-pong"
         ]
       ]
+    },
+    "replyPayloads": {
+      "1": {
+        "{{requestOnSocket1-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ],
+        "{{requestOnSocket1-2}}": [
+          {
+            "chatId": "{{chatId1}}",
+            "phase": "preparing",
+            "rows": 0,
+            "type": "chat-reload-progress"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "phase": "reading",
+            "rows": 0,
+            "type": "chat-reload-progress"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "phase": "saving",
+            "rows": 6,
+            "type": "chat-reload-progress"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "transcriptViewId": "{{uuid}}",
+            "messages": [
+              {
+                "ordinal": 2,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "content": "Create the synthetic parser ticket.",
+                  "type": "user-message"
+                }
+              },
+              {
+                "ordinal": 3,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "content": "<garcon-ticket-create ref=\"parse-repair\">{\"title\":\"Synthetic parser ticket\",\"description\":\"Synthetic <T>, <Event>, Record<string, unknown> && values.\",\"project\":\"Synthetic project\"}<{{fixture2}}>",
+                  "type": "assistant-message"
+                }
+              },
+              {
+                "ordinal": 4,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "content": "Garcon could not parse a ticket-create command. Not executed. Check required ticket attributes, field values, and valid JSON where required. For JSON bodies, serialize the JSON first, then XML-escape the body once: & -> &amp;, < -> &lt;, > -> &gt;. Keep the outer command tags unchanged. For example, <T> becomes &lt;T&gt; and && becomes &amp;&amp;.",
+                  "title": "Agent command",
+                  "type": "transcript-notice"
+                }
+              },
+              {
+                "ordinal": 6,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "content": "Created ticket G-1",
+                  "detail": {
+                    "type": "ticket-command-outcome",
+                    "command": "create",
+                    "ref": "parse-repair",
+                    "ticketId": "G-1",
+                    "requestViewId": "{{uuid}}",
+                    "requestOrdinal": 6,
+                    "status": "ok",
+                    "revision": 1
+                  },
+                  "type": "transcript-notice"
+                }
+              },
+              {
+                "ordinal": 7,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "content": "Synthetic ticket repair acknowledged.",
+                  "type": "assistant-message"
+                }
+              }
+            ],
+            "lastOrdinal": 7,
+            "pageOldestOrdinal": 2,
+            "pageNewestOrdinal": 7,
+            "nextBeforeOrdinal": null,
+            "hasMore": false,
+            "type": "chat-reloaded"
+          }
+        ]
+      },
+      "2": {
+        "{{requestOnSocket2-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ]
+      }
     }
   },
   "Garcon ticket commands > shares attributed state with HTTP and preserves exact retries through native reload and restart": {
+    "projection": 4,
+    "broadcastOrder": {
+      "1": {
+        "{{chatId1}}": [
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          }
+        ]
+      },
+      "2": {
+        "{{chatId1}}": [
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          }
+        ]
+      }
+    },
     "broadcasts": {
       "[\"{{chatId1}}\",\"agent-run-finished\"]": {
         "1": [
@@ -13195,11 +13868,6 @@
             {
               "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "running"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
               "detail": null
             },
             {
@@ -13221,11 +13889,6 @@
               "type": "agent-run-finished",
               "chat": "{{chatId1}}",
               "detail": "{{turn2}}"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
-              "detail": "running"
             },
             {
               "type": "chat-processing-updated",
@@ -13265,11 +13928,6 @@
             {
               "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "running"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
               "detail": null
             },
             {
@@ -13291,11 +13949,6 @@
               "type": "agent-run-finished",
               "chat": "{{chatId1}}",
               "detail": "{{turn6}}"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
-              "detail": "running"
             },
             {
               "type": "chat-processing-updated",
@@ -13335,11 +13988,6 @@
             {
               "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "running"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
               "detail": null
             },
             {
@@ -13361,11 +14009,6 @@
               "type": "agent-run-finished",
               "chat": "{{chatId1}}",
               "detail": "{{turn10}}"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
-              "detail": "running"
             },
             {
               "type": "chat-processing-updated",
@@ -13401,11 +14044,6 @@
         },
         "2": {
           "{{chatId1}}": [
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
-              "detail": "running"
-            },
             {
               "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
@@ -13450,21 +14088,6 @@
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "complete"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
               "detail": "complete"
             },
             {
@@ -13485,32 +14108,7 @@
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": "complete"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
               "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
             },
             {
               "type": "chat-activity-updated",
@@ -13530,32 +14128,7 @@
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": "complete"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
               "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
             },
             {
               "type": "chat-activity-updated",
@@ -13575,32 +14148,7 @@
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": "complete"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
               "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
             },
             {
               "type": "chat-activity-updated",
@@ -13620,32 +14168,7 @@
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": "complete"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
               "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
             },
             {
               "type": "chat-activity-updated",
@@ -13665,32 +14188,7 @@
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": "complete"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
               "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
             },
             {
               "type": "chat-activity-updated",
@@ -13706,16 +14204,6 @@
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
               "detail": "complete"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "complete"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
             },
             {
               "type": "chat-activity-updated",
@@ -13734,37 +14222,12 @@
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
               "detail": null
             },
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
               "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "complete"
             },
             {
               "type": "chat-activity-updated",
@@ -14957,6 +15420,76 @@
           ]
         }
       },
+      "lifetime": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-session-created",
+              "chat": "{{chatId1}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn1}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn2}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn3}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn4}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn5}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn6}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn7}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn8}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn9}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn10}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn11}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn12}}"
+            }
+          ]
+        }
+      },
       "reload": {
         "1": {
           "{{requestOnSocket1-2}}": [
@@ -15018,270 +15551,6 @@
             }
           ]
         }
-      }
-    },
-    "replyPayloads": {
-      "1": {
-        "{{requestOnSocket1-1}}": [
-          {
-            "serverTime": "{{timestamp}}",
-            "processing": {
-              "outcome": "snapshot",
-              "chats": []
-            },
-            "serverInstanceId": "{{uuid}}",
-            "type": "ws-pong"
-          }
-        ],
-        "{{requestOnSocket1-2}}": [
-          {
-            "chatId": "{{chatId1}}",
-            "phase": "preparing",
-            "rows": 0,
-            "type": "chat-reload-progress"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "phase": "reading",
-            "rows": 0,
-            "type": "chat-reload-progress"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "phase": "saving",
-            "rows": 24,
-            "type": "chat-reload-progress"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "transcriptViewId": "{{uuid}}",
-            "messages": [
-              {
-                "ordinal": 2,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "content": "Synthetic ticket instruction 1.",
-                  "type": "user-message"
-                }
-              },
-              {
-                "ordinal": 4,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "content": "Created ticket G-1",
-                  "detail": {
-                    "type": "ticket-command-outcome",
-                    "command": "create",
-                    "ref": "create",
-                    "ticketId": "G-1",
-                    "requestViewId": "{{uuid}}",
-                    "requestOrdinal": 3,
-                    "status": "ok",
-                    "revision": 1
-                  },
-                  "type": "transcript-notice"
-                }
-              },
-              {
-                "ordinal": 5,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "content": "Synthetic acknowledgment received.",
-                  "type": "assistant-message"
-                }
-              },
-              {
-                "ordinal": 6,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "content": "Synthetic ticket instruction 2.",
-                  "type": "user-message"
-                }
-              },
-              {
-                "ordinal": 8,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "content": "Listed tickets",
-                  "detail": {
-                    "type": "ticket-command-outcome",
-                    "command": "list",
-                    "context": {
-                      "filters": {}
-                    },
-                    "requestViewId": "{{uuid}}",
-                    "requestOrdinal": 9,
-                    "status": "ok"
-                  },
-                  "type": "transcript-notice"
-                }
-              },
-              {
-                "ordinal": 9,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "content": "Synthetic acknowledgment received.",
-                  "type": "assistant-message"
-                }
-              },
-              {
-                "ordinal": 10,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "content": "Synthetic ticket instruction 3.",
-                  "type": "user-message"
-                }
-              },
-              {
-                "ordinal": 12,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "content": "Assigned ticket G-1 to this chat",
-                  "detail": {
-                    "type": "ticket-command-outcome",
-                    "command": "claim",
-                    "ref": "claim",
-                    "ticketId": "G-1",
-                    "requestViewId": "{{uuid}}",
-                    "requestOrdinal": 15,
-                    "status": "ok",
-                    "revision": 2
-                  },
-                  "type": "transcript-notice"
-                }
-              },
-              {
-                "ordinal": 13,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "content": "Synthetic acknowledgment received.",
-                  "type": "assistant-message"
-                }
-              },
-              {
-                "ordinal": 14,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "content": "Synthetic ticket instruction 4.",
-                  "type": "user-message"
-                }
-              },
-              {
-                "ordinal": 16,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "content": "Added comment to ticket G-1",
-                  "detail": {
-                    "type": "ticket-command-outcome",
-                    "command": "comment",
-                    "ref": "comment",
-                    "ticketId": "G-1",
-                    "requestViewId": "{{uuid}}",
-                    "requestOrdinal": 21,
-                    "status": "ok",
-                    "revision": 2
-                  },
-                  "type": "transcript-notice"
-                }
-              },
-              {
-                "ordinal": 17,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "content": "Synthetic acknowledgment received.",
-                  "type": "assistant-message"
-                }
-              },
-              {
-                "ordinal": 18,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "content": "Synthetic ticket instruction 5.",
-                  "type": "user-message"
-                }
-              },
-              {
-                "ordinal": 20,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "content": "Edited comment on ticket G-1",
-                  "detail": {
-                    "type": "ticket-command-outcome",
-                    "command": "comment-edit",
-                    "ref": "edit-comment",
-                    "ticketId": "G-1",
-                    "requestViewId": "{{uuid}}",
-                    "requestOrdinal": 27,
-                    "status": "ok",
-                    "revision": 2
-                  },
-                  "type": "transcript-notice"
-                }
-              },
-              {
-                "ordinal": 21,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "content": "Synthetic acknowledgment received.",
-                  "type": "assistant-message"
-                }
-              },
-              {
-                "ordinal": 22,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "content": "Synthetic ticket instruction 6.",
-                  "type": "user-message"
-                }
-              },
-              {
-                "ordinal": 24,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "content": "Closed ticket G-1",
-                  "detail": {
-                    "type": "ticket-command-outcome",
-                    "command": "close",
-                    "ref": "close",
-                    "ticketId": "G-1",
-                    "requestViewId": "{{uuid}}",
-                    "requestOrdinal": 33,
-                    "status": "ok",
-                    "revision": 3
-                  },
-                  "type": "transcript-notice"
-                }
-              },
-              {
-                "ordinal": 25,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "content": "Synthetic acknowledgment received.",
-                  "type": "assistant-message"
-                }
-              }
-            ],
-            "lastOrdinal": 25,
-            "pageOldestOrdinal": 2,
-            "pageNewestOrdinal": 25,
-            "nextBeforeOrdinal": null,
-            "hasMore": false,
-            "type": "chat-reloaded"
-          }
-        ]
-      },
-      "2": {
-        "{{requestOnSocket2-1}}": [
-          {
-            "serverTime": "{{timestamp}}",
-            "processing": {
-              "outcome": "snapshot",
-              "chats": []
-            },
-            "serverInstanceId": "{{uuid}}",
-            "type": "ws-pong"
-          }
-        ]
       }
     },
     "receiveOrder": {
@@ -16214,9 +16483,322 @@
           "finished"
         ]
       ]
+    },
+    "replyPayloads": {
+      "1": {
+        "{{requestOnSocket1-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ],
+        "{{requestOnSocket1-2}}": [
+          {
+            "chatId": "{{chatId1}}",
+            "phase": "preparing",
+            "rows": 0,
+            "type": "chat-reload-progress"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "phase": "reading",
+            "rows": 0,
+            "type": "chat-reload-progress"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "phase": "saving",
+            "rows": 24,
+            "type": "chat-reload-progress"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "transcriptViewId": "{{uuid}}",
+            "messages": [
+              {
+                "ordinal": 2,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "content": "Synthetic ticket instruction 1.",
+                  "type": "user-message"
+                }
+              },
+              {
+                "ordinal": 4,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "content": "Created ticket G-1",
+                  "detail": {
+                    "type": "ticket-command-outcome",
+                    "command": "create",
+                    "ref": "create",
+                    "ticketId": "G-1",
+                    "requestViewId": "{{uuid}}",
+                    "requestOrdinal": 3,
+                    "status": "ok",
+                    "revision": 1
+                  },
+                  "type": "transcript-notice"
+                }
+              },
+              {
+                "ordinal": 5,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "content": "Synthetic acknowledgment received.",
+                  "type": "assistant-message"
+                }
+              },
+              {
+                "ordinal": 6,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "content": "Synthetic ticket instruction 2.",
+                  "type": "user-message"
+                }
+              },
+              {
+                "ordinal": 8,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "content": "Listed tickets",
+                  "detail": {
+                    "type": "ticket-command-outcome",
+                    "command": "list",
+                    "context": {
+                      "filters": {}
+                    },
+                    "requestViewId": "{{uuid}}",
+                    "requestOrdinal": 9,
+                    "status": "ok"
+                  },
+                  "type": "transcript-notice"
+                }
+              },
+              {
+                "ordinal": 9,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "content": "Synthetic acknowledgment received.",
+                  "type": "assistant-message"
+                }
+              },
+              {
+                "ordinal": 10,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "content": "Synthetic ticket instruction 3.",
+                  "type": "user-message"
+                }
+              },
+              {
+                "ordinal": 12,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "content": "Assigned ticket G-1 to this chat",
+                  "detail": {
+                    "type": "ticket-command-outcome",
+                    "command": "claim",
+                    "ref": "claim",
+                    "ticketId": "G-1",
+                    "requestViewId": "{{uuid}}",
+                    "requestOrdinal": 15,
+                    "status": "ok",
+                    "revision": 2
+                  },
+                  "type": "transcript-notice"
+                }
+              },
+              {
+                "ordinal": 13,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "content": "Synthetic acknowledgment received.",
+                  "type": "assistant-message"
+                }
+              },
+              {
+                "ordinal": 14,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "content": "Synthetic ticket instruction 4.",
+                  "type": "user-message"
+                }
+              },
+              {
+                "ordinal": 16,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "content": "Added comment to ticket G-1",
+                  "detail": {
+                    "type": "ticket-command-outcome",
+                    "command": "comment",
+                    "ref": "comment",
+                    "ticketId": "G-1",
+                    "requestViewId": "{{uuid}}",
+                    "requestOrdinal": 21,
+                    "status": "ok",
+                    "revision": 2
+                  },
+                  "type": "transcript-notice"
+                }
+              },
+              {
+                "ordinal": 17,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "content": "Synthetic acknowledgment received.",
+                  "type": "assistant-message"
+                }
+              },
+              {
+                "ordinal": 18,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "content": "Synthetic ticket instruction 5.",
+                  "type": "user-message"
+                }
+              },
+              {
+                "ordinal": 20,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "content": "Edited comment on ticket G-1",
+                  "detail": {
+                    "type": "ticket-command-outcome",
+                    "command": "comment-edit",
+                    "ref": "edit-comment",
+                    "ticketId": "G-1",
+                    "requestViewId": "{{uuid}}",
+                    "requestOrdinal": 27,
+                    "status": "ok",
+                    "revision": 2
+                  },
+                  "type": "transcript-notice"
+                }
+              },
+              {
+                "ordinal": 21,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "content": "Synthetic acknowledgment received.",
+                  "type": "assistant-message"
+                }
+              },
+              {
+                "ordinal": 22,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "content": "Synthetic ticket instruction 6.",
+                  "type": "user-message"
+                }
+              },
+              {
+                "ordinal": 24,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "content": "Closed ticket G-1",
+                  "detail": {
+                    "type": "ticket-command-outcome",
+                    "command": "close",
+                    "ref": "close",
+                    "ticketId": "G-1",
+                    "requestViewId": "{{uuid}}",
+                    "requestOrdinal": 33,
+                    "status": "ok",
+                    "revision": 3
+                  },
+                  "type": "transcript-notice"
+                }
+              },
+              {
+                "ordinal": 25,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "content": "Synthetic acknowledgment received.",
+                  "type": "assistant-message"
+                }
+              }
+            ],
+            "lastOrdinal": 25,
+            "pageOldestOrdinal": 2,
+            "pageNewestOrdinal": 25,
+            "nextBeforeOrdinal": null,
+            "hasMore": false,
+            "type": "chat-reloaded"
+          }
+        ]
+      },
+      "2": {
+        "{{requestOnSocket2-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ]
+      }
     }
   },
   "Garcon ticket commands > uses the captured chat project when Git metadata is broken, through commands and HTTP defaults": {
+    "projection": 4,
+    "broadcastOrder": {
+      "1": {
+        "{{chatId1}}": [
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          }
+        ]
+      }
+    },
     "broadcasts": {
       "[\"{{chatId1}}\",\"agent-run-finished\"]": {
         "1": [
@@ -16703,11 +17285,6 @@
             {
               "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "running"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
               "detail": null
             },
             {
@@ -16744,21 +17321,6 @@
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "complete"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
               "detail": "complete"
             },
             {
@@ -16770,11 +17332,6 @@
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
               "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "complete"
             },
             {
               "type": "chat-activity-updated",
@@ -16986,21 +17543,26 @@
             }
           ]
         }
-      }
-    },
-    "replyPayloads": {
-      "1": {
-        "{{requestOnSocket1-1}}": [
-          {
-            "serverTime": "{{timestamp}}",
-            "processing": {
-              "outcome": "snapshot",
-              "chats": []
+      },
+      "lifetime": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-session-created",
+              "chat": "{{chatId1}}"
             },
-            "serverInstanceId": "{{uuid}}",
-            "type": "ws-pong"
-          }
-        ]
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn1}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn2}}"
+            }
+          ]
+        }
       }
     },
     "receiveOrder": {
@@ -17178,6 +17740,21 @@
           "finished"
         ]
       ]
+    },
+    "replyPayloads": {
+      "1": {
+        "{{requestOnSocket1-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ]
+      }
     }
   }
 }
