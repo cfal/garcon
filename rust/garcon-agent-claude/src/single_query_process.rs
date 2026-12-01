@@ -2,7 +2,7 @@ use std::{ffi::OsString, path::PathBuf, process::Stdio, time::Duration};
 
 use futures::future::FutureExt;
 use garcon_agents_common::lifecycle::process_control::terminate_gracefully;
-use garcon_base::{errors::abort_error, event_loop::microtask_hop};
+use garcon_base::errors::abort_error;
 use garcon_interface::{host::AgentLogger, resources::ExecutorResult};
 use garcon_js::json::Opaque;
 use indexmap::IndexMap;
@@ -72,7 +72,6 @@ pub async fn run_claude_single_query_process(
             () = options.signal.cancelled() => Err(abort_error()),
         }
     };
-    microtask_hop().await;
     let (stdout, stderr, exit_code) = match result {
         Ok(output) => output,
         Err(error) => {
