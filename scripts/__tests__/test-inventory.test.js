@@ -72,8 +72,13 @@ test('inventory patterns match the executable discovery commands', () => {
     expect(integrationScripts[`test:${directory.replace('/', ':')}`])
       .toBe(`bun test --max-concurrency=1 --timeout=${timeout} tests/${directory}`);
   }
-  const runner = readFileSync(resolve(root, 'integration-tests/run-server-tests.ts'), 'utf8');
-  expect(runner).toContain(`new Bun.Glob('${integrationPattern('integration server')}')`);
+  const cwd = resolve(root, 'integration-tests');
+  const runner = Bun.spawnSync([process.execPath, 'run-server-tests.ts', '--list'], {
+    cwd, env: { ...process.env, GARCON_TEST_EXECUTION_BACKEND: 'in-process' },
+  });
+  expect(runner.exitCode).toBe(0);
+  expect(runner.stdout.toString().trim().split('\n'))
+    .toEqual([...new Bun.Glob(integrationPattern('integration server')).scanSync({ cwd })].sort());
 
   const config = ts.createSourceFile('vitest.config.ts', readFileSync(resolve(root, 'web/vitest.config.ts'), 'utf8'), ts.ScriptTarget.Latest, true);
   const patterns = [];

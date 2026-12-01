@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { isRecord } from '../../../common/json.js';
+import { scanServerSuiteFiles, selectServerSuites } from '../../../integration-tests/support/server-suite-inventory.js';
 import { parseJunit, type JunitFailure } from '../compare-junit.js';
 import legacyLaunchCohorts from '../legacy-launch-cohorts.json';
 import { pinnedBunVersion } from './bun-version.js';
@@ -23,6 +24,7 @@ export const TRACES_USAGE = `  bun rust/parity/cli.ts traces record --suite <tes
   bun rust/parity/cli.ts traces record --strict --from-raw <root> --suite <test file>... --out <dir> [--runs <N>] [--lane <lane>] [--allow-legacy-launch-set]
   bun rust/parity/cli.ts traces compare <golden dir> <run dir> [--broadcasts-only] [--lane <lane>]
   bun rust/parity/cli.ts traces action-order <raw trace dir>
+  bun rust/parity/cli.ts traces evidence-files --lane <lane>
   bun rust/parity/cli.ts traces evidence-census --commit <full SHA> [--lanes <lanes>] <evidence report>...
   bun rust/parity/cli.ts traces replay --suite <test file> --test <full test name> [--lane <lane>] [--stack <controller,worker,cli>]
   Lanes: local (default), controller-dials, worker-dials.`;
@@ -387,6 +389,20 @@ export async function tracesCli(args: string[], repoRoot: string): Promise<numbe
       }
       if (problems.length) console.log(formatTraceDifferences(problems));
       return problems.length || stale.length ? 1 : 0;
+    }
+    if (command === 'evidence-files') {
+      const { values } = parseArgs({ args: operands, options: { lane: { type: 'string' } } });
+      if (!values.lane) throw new Error('Evidence file selection requires --lane.');
+      const lane = parseLane(values.lane);
+      const cwd = join(repoRoot, 'integration-tests');
+      const ordinary = new Set(selectServerSuites(scanServerSuiteFiles(cwd), laneBackends[lane]));
+      const fixtures = await loadSuiteTraces(repoRoot, lane);
+      const strict = [...(fixtures?.goldens ?? [])].flatMap(([suite, titles]) =>
+        Object.values(titles).some(isStrictGolden) ? [suite] : []);
+      const added = strict.length ? (await selectSuites(cwd, strict)).filter(file => !ordinary.has(file)) : [];
+      for (const file of added) console.error(`EVIDENCE FILE ADDED ${lane} ${file}`);
+      console.log([...ordinary, ...added].sort().join('\n'));
+      return 0;
     }
     if (command === 'evidence-census') {
       const { values, positionals: reports } = parseArgs({ args: operands, allowPositionals: true, options: {
