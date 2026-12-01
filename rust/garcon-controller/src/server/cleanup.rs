@@ -121,6 +121,10 @@ impl ControllerResources {
             close!(executor_changes, |changes| changes.stop().await);
         });
         drop(self.executor_changes.take());
+        let http_workspace_writes = self
+            .chats
+            .as_ref()
+            .map(|chats| chats.http_workspace_writes.clone());
         let (chats_result, chat_resources) = match self.chats.take().zip(quiesced) {
             Some((chats, quiesced)) => {
                 let retained = (chats.boards.clone(), chats.settings.clone());
@@ -138,6 +142,11 @@ impl ControllerResources {
             }
             None => Ok(()),
         };
+        // A timed-out drain can report failure, but must not release the lease
+        // while an admitted HTTP operation can still change the workspace.
+        if let Some(writes) = http_workspace_writes {
+            writes.wait().await;
+        }
         // Previously admitted HTTP handlers can still read bodies while the
         // listener is live. Drain their admitted writes after it stops.
         if let Some(scheduled) = self.scheduled.take() {

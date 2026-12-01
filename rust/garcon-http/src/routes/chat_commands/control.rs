@@ -194,8 +194,12 @@ pub fn create_chat_delete_routes(
                     parse_delete_chat_command_request(&serde_json::json!({ "chatId": chat_id }))
                         .map_err(validation)?;
                 context.assert_current()?;
-                commands
-                    .delete_chat(input, ownership, settings, cancel_handoff.as_ref())
+                context
+                    .workspace_write(async move {
+                        commands
+                            .delete_chat(input, ownership, settings, cancel_handoff.as_ref())
+                            .await
+                    })
                     .await
             }
             .await;

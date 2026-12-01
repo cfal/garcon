@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { userContents } from '../../support/chat-assertions.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf, throwingRejectionOf } from '../../support/promise-assertions.js';
+import { startAndObserveStartupPreferences } from '../../support/startup-preferences-barrier.js';
 
 describe('transcript write-fence isolation', () => {
   test('pauses a queued turn after terminal storage fails and preserves its successor', async () => {
@@ -92,12 +93,13 @@ describe('transcript write-fence isolation', () => {
       expect(fixture.fakeProviders.openAi.requests()).toHaveLength(1);
 
       const healthyChat = fixture.newChatId();
-      const healthy = await fixture.client.startDirectChat({
+      // The healthy start publishes startup preferences after its turn; observe them before the test ends.
+      const healthy = await startAndObserveStartupPreferences(fixture.client, fixture.client.directStartRequest({
         chatId: healthyChat,
         content: 'healthy-after-other-chat-write-failure',
         projectPath: fixture.dirs.project,
         agent: fixture.directAgents.openAi,
-      });
+      }));
       expect((await fixture.client.waitForTurnTerminal(healthyChat, healthy.turnId)).type).toBe('agent-run-finished');
     });
   });

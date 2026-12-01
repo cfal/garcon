@@ -1170,6 +1170,7 @@ async fn unported_inventory_matches_the_original_after_subtracting_registered_ha
             metadata,
             chat_mutation_lock: Rc::new(garcon_base::KeyedLock::new()),
             pending: tokio_util::task::TaskTracker::new(),
+            cancel_lock_waits: Default::default(),
         })
         .routes(),
         &routes::chat_read::create_chat_read_routes(&registry, Rc::new(garcon_js::SystemClock)),

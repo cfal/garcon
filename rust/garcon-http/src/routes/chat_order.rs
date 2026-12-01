@@ -16,11 +16,12 @@ use garcon_contract::{
     chat_order_sort::ChatOrderSortKey,
     error_codes::ErrorCode,
 };
+use garcon_execution::execution_errors::server_shutting_down_error;
 use garcon_stores::settings::{ChatOrderStateMutationResult, FailedChatReorder, SettingsStore};
 use http::{Method, StatusCode};
 use serde::Serialize;
 use serde_json::Value;
-use tokio_util::task::TaskTracker;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 use url::Url;
 
 use crate::{
@@ -38,6 +39,7 @@ pub struct ChatOrderRoutes {
     pub metadata: Rc<MetadataIndex>,
     pub chat_mutation_lock: Rc<KeyedLock>,
     pub pending: TaskTracker,
+    pub cancel_lock_waits: CancellationToken,
 }
 
 #[derive(Clone, Copy)]
@@ -135,9 +137,10 @@ impl ChatOrderRoutes {
                         };
                         Ok(json_response(StatusCode::OK, &result)?)
                     },
-                    None,
+                    Some(&self.cancel_lock_waits),
                 )
-                .await?
+                .await
+                .map_err(|_| server_shutting_down_error())?
         }))
         .await?
     }
@@ -279,14 +282,18 @@ fn json_order_route<F>(
 where
     F: Future<Output = RouteResult> + 'static,
 {
-    Route::new(Default::default(), move |request, url, _| {
+    Route::new(Default::default(), move |request, url, context| {
         let routes = routes.clone();
         async move {
             let body = read_json_body(request).await?;
-            match handler(routes, body, url).await {
-                Ok(reply) => Ok(reply),
-                Err(error) => unknown_error_response(error.as_ref()),
-            }
+            context
+                .workspace_write(async move {
+                    match handler(routes, body, url).await {
+                        Ok(reply) => Ok(reply),
+                        Err(error) => unknown_error_response(error.as_ref()),
+                    }
+                })
+                .await
         }
     })
 }
