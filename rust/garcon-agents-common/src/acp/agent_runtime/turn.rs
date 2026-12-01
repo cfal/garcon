@@ -39,6 +39,7 @@ impl AcpAgentRuntime {
         on_execution_started: Option<SentCallback>,
     ) -> ExecutorResult<LocalBoxFuture<'static, ExecutorResult<()>>> {
         assert_acp_execution_open(&request)?;
+        self.0.shutdown.assert_open()?;
         let turn = self.create_turn(&session, &request);
         {
             let mut session = session.borrow_mut();
@@ -167,6 +168,7 @@ impl AcpAgentRuntime {
         on_execution_started: Option<SentCallback>,
         execution_started: Rc<Cell<bool>>,
     ) -> ExecutorResult<()> {
+        self.0.shutdown.assert_open()?;
         let default_model = self
             .0
             .state

@@ -53,7 +53,7 @@ async fn resumes_on_a_new_pipe_after_a_failed_send_without_waiting_for_the_old_c
             outcomes(&h.events),
             ["finished", "failed", "finished", "finished"]
         );
-        h.runtime.shutdown();
+        h.runtime.shutdown().await;
     })
     .await;
 }
@@ -144,7 +144,7 @@ async fn recovers_from_a_stdout_failure(phase: Phase, eof: bool) {
             "finished"
         ]
     );
-    h.runtime.shutdown();
+    h.runtime.shutdown().await;
 }
 
 #[tokio::test]
@@ -211,7 +211,7 @@ async fn publishes_no_error_row_for_a_request_that_fails_after_stop() {
                 .iter()
                 .all(|message| message["type"] != "error")
         );
-        h.runtime.shutdown();
+        h.runtime.shutdown().await;
     })
     .await;
 }
@@ -286,7 +286,7 @@ async fn replaces_the_process_when_the_agent_ignores_a_cancel() {
             json!(started.agent_session_id)
         );
         assert_eq!(h.agent.requests("session/prompt").len(), 2);
-        h.runtime.shutdown();
+        h.runtime.shutdown().await;
     })
     .await;
 }
@@ -313,7 +313,7 @@ async fn resumes_a_session_in_a_new_process_after_it_was_released() {
             json!({ "sessionId": "session-1", "cwd": "/work", "mcpServers": [] })
         );
         assert_eq!(h.agent.requests("session/new").len(), 1);
-        h.runtime.shutdown();
+        h.runtime.shutdown().await;
     })
     .await;
 }
@@ -401,7 +401,7 @@ async fn fails_clearly_when_agy_exits_after_configuration_but_before_the_prompt(
             "{failure}"
         );
         assert_eq!(h.agent.requests("session/prompt").len(), 1);
-        h.runtime.shutdown();
+        h.runtime.shutdown().await;
     })
     .await;
 }
@@ -447,7 +447,7 @@ async fn delivers_a_cooperative_stop_held_until_the_prompt_flushes() {
         wait_for(|| !h.runtime.is_running("session-1")).await;
         assert_eq!(h.agent.requests("session/cancel").len(), 1);
         assert_eq!(h.agent.processes_killed.get(), 0);
-        h.runtime.shutdown();
+        h.runtime.shutdown().await;
     })
     .await;
 }
@@ -473,7 +473,7 @@ async fn stops_waiting_on_a_stopped_turn_when_the_follow_up_itself_is_cancelled(
         admission.abort();
         assert_rejects(joined(follow_up).await, "aborted");
         assert_eq!(h.agent.requests("session/prompt").len(), 1);
-        h.runtime.shutdown();
+        h.runtime.shutdown().await;
     })
     .await;
 }
@@ -513,7 +513,7 @@ async fn does_not_mark_a_turn_started_when_stop_lands_while_it_is_configured() {
 
         assert_eq!(admission.marks.get(), 0);
         assert_eq!(h.agent.requests("session/prompt").len(), 1);
-        h.runtime.shutdown();
+        h.runtime.shutdown().await;
     })
     .await;
 }
@@ -576,7 +576,7 @@ async fn retires_a_session_whose_process_exits_while_a_turn_is_configured() {
             .unwrap();
         assert_eq!(h.agent.requests("initialize").len(), 2);
         assert_eq!(h.agent.requests("session/resume").len(), 1);
-        h.runtime.shutdown();
+        h.runtime.shutdown().await;
     })
     .await;
 }
@@ -610,7 +610,7 @@ async fn lets_a_follow_up_wait_for_a_turn_stopped_while_it_was_configured() {
         joined(stopped).await.unwrap();
         joined(follow_up).await.unwrap();
         assert_eq!(h.agent.requests("session/prompt").len(), 2);
-        h.runtime.shutdown();
+        h.runtime.shutdown().await;
     })
     .await;
 }
@@ -638,7 +638,7 @@ async fn retires_an_idle_session_whose_process_dies() {
             .unwrap();
         assert_eq!(h.agent.requests("initialize").len(), 2);
         assert_eq!(h.agent.requests("session/resume").len(), 1);
-        h.runtime.shutdown();
+        h.runtime.shutdown().await;
     })
     .await;
 }

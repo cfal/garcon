@@ -5,7 +5,9 @@ use std::{collections::BTreeMap, error::Error, ffi::OsStr, io, rc::Rc};
 #[cfg(unix)]
 use garcon_agents_common::spawn_failure::spawn_failure;
 use garcon_agents_common::{
-    acp::policy::AcpChildEnv, environment::read_environment::read_environment, which::which,
+    acp::{policy::AcpChildEnv, shutdown::AcpShutdown},
+    environment::read_environment::read_environment,
+    which::which,
 };
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode as Code},
@@ -21,15 +23,26 @@ pub const ANTIGRAVITY_AUTH_METHODS: [&str; 4] = [
 ];
 
 #[derive(Clone)]
-pub struct AntigravityConfig(Rc<dyn AgentEnvironmentReader>);
+pub struct AntigravityConfig {
+    environment: Rc<dyn AgentEnvironmentReader>,
+    pub(crate) shutdown: Option<AcpShutdown>,
+}
 
 impl AntigravityConfig {
     pub fn new(environment: Rc<dyn AgentEnvironmentReader>) -> Self {
-        Self(environment)
+        Self {
+            environment,
+            shutdown: None,
+        }
+    }
+
+    pub(crate) fn with_shutdown(mut self, shutdown: AcpShutdown) -> Self {
+        self.shutdown = Some(shutdown);
+        self
     }
 
     pub fn binary(&self) -> ExecutorResult<String> {
-        let command = read_environment(self.0.as_ref(), "GARCON_ANTIGRAVITY_BINARY")?;
+        let command = read_environment(self.environment.as_ref(), "GARCON_ANTIGRAVITY_BINARY")?;
         which(OsStr::new(command.as_deref().unwrap_or("agy")))
             .map(|path| path.to_string_lossy().into_owned())
             .ok_or_else(|| {
@@ -39,11 +52,12 @@ impl AntigravityConfig {
     }
 
     pub fn api_key(&self) -> ExecutorResult<Option<String>> {
-        read_environment(self.0.as_ref(), "GEMINI_API_KEY")
+        read_environment(self.environment.as_ref(), "GEMINI_API_KEY")
     }
 
     pub fn auth_method(&self) -> ExecutorResult<&'static str> {
-        let configured = read_environment(self.0.as_ref(), "GARCON_ANTIGRAVITY_AUTH_METHOD")?;
+        let configured =
+            read_environment(self.environment.as_ref(), "GARCON_ANTIGRAVITY_AUTH_METHOD")?;
         resolve_auth_method(configured.as_deref(), self.api_key()?.is_some())
     }
 }

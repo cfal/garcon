@@ -6,6 +6,11 @@ Native shutdown barriers are held by `shutdown_drain_waits_for_every_exit_after_
 `stop_kills_and_reaps_a_browser_login_that_ignores_term`, and
 `starts_the_lookup_before_a_caller_can_clear_the_cache`.
 
+ACP shutdown holds native work across process exit and caller cancellation
+in `src/acp/shutdown.rs`. The runtime tests in `src/acp/agent_runtime/tests.rs`
+hold an opening child through TERM, KILL, and reap; they also verify that a
+second start cannot spawn while shutdown is pending.
+
 One row per original unit test file owned by `garcon-agents-common`, relative to the
 repository root. `Tests` counts the declarations in the file. A status is
 `tests`, `recording`, `suite`, `not applicable` or `unreviewed`; see

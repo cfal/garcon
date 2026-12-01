@@ -105,6 +105,7 @@ impl AgentIntegrationClass for AntigravityAgentIntegration {
                 new_permission_id: None,
             },
         );
+        let config = config.with_shutdown(runtime.shutdown_scope());
         let account = Rc::new(AntigravityAccount::new(config.clone(), logger));
         let settings = Rc::new(VersionedSettings::new(
             AgentSettingsEnvelope {
@@ -145,8 +146,7 @@ impl AgentIntegrationClass for AntigravityAgentIntegration {
                     let account = account.clone();
                     Box::pin(async move {
                         let login = account.stop();
-                        runtime.shutdown();
-                        login.await;
+                        tokio::join!(runtime.shutdown(), async { login.await });
                         Ok(())
                     })
                 }

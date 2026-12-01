@@ -15,7 +15,10 @@ use std::io;
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
-use futures::future::LocalBoxFuture;
+use futures::{
+    FutureExt,
+    future::{LocalBoxFuture, Shared},
+};
 use garcon_base::{
     event_loop::spawn_started, listener_set::ListenerSet, subscription::Subscription,
 };
@@ -24,13 +27,16 @@ use garcon_js::json::{Opaque, is_truthy, stringify};
 use garcon_js::{number_to_string, trim};
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncReadExt};
+use tokio::process::Command;
 use tokio::sync::{Notify, oneshot};
 use tokio::task::{JoinHandle, spawn_local};
 use tokio::time::sleep;
 
 use super::errors::{AcpRpcError, boxed, plain_error, shared, shared_error};
 use super::protocol::{AcpJsonRpcId, AcpJsonRpcMessage};
+use super::shutdown::{AcpChild, AcpShutdown};
 use super::timers::delay;
+use crate::lifecycle::process_exit_fence::TerminatingProcess;
 
 const DEFAULT_REQUEST_TIMEOUT_MS: f64 = 120_000.0;
 const MAX_OUTPUT_DURING_SEND: usize = 4 * 1024 * 1024;
@@ -74,6 +80,102 @@ pub trait AcpProcess {
     fn take_stderr(&mut self) -> Option<Box<dyn AsyncRead + Unpin>>;
     fn exited(&self) -> ExitedFuture;
     fn kill(&mut self, signal: AcpSignal);
+}
+
+type ProcessExit = Shared<LocalBoxFuture<'static, Result<i32, Rc<dyn Error>>>>;
+
+struct TransportProcess {
+    process: RefCell<Box<dyn AcpProcess>>,
+    exit: ProcessExit,
+}
+
+impl TransportProcess {
+    fn new(process: Box<dyn AcpProcess>) -> Rc<Self> {
+        let exit = process
+            .exited()
+            .map(|result| result.map_err(Rc::<dyn Error>::from))
+            .boxed_local()
+            .shared();
+        Rc::new(Self {
+            process: RefCell::new(process),
+            exit,
+        })
+    }
+
+    fn wait(&self) -> ExitedFuture {
+        Box::pin(
+            self.exit
+                .clone()
+                .map(|result| result.map_err(|error| boxed(&error))),
+        )
+    }
+
+    fn stdin(&self) -> Option<AcpStdinHandle> {
+        self.process.borrow().stdin()
+    }
+}
+
+impl TerminatingProcess for TransportProcess {
+    fn exited(&self) -> LocalBoxFuture<'static, Result<(), ()>> {
+        let exited = self.exit.clone();
+        Box::pin(async move { exited.await.map(|_| ()).map_err(|_| ()) })
+    }
+
+    fn kill(&self, signal: AcpSignal) -> io::Result<()> {
+        self.process.borrow_mut().kill(signal);
+        Ok(())
+    }
+}
+
+pub struct AcpCommand {
+    process: Rc<TransportProcess>,
+    child: Option<Rc<AcpChild>>,
+}
+
+impl AcpCommand {
+    pub fn spawn(
+        command: &mut Command,
+        shutdown: Option<&AcpShutdown>,
+        spawn_error: impl FnOnce(io::Error) -> Box<dyn Error>,
+    ) -> ExecutorResult<Self> {
+        if let Some(shutdown) = shutdown {
+            shutdown.assert_open()?;
+        }
+        let spawned = command.spawn().map_err(spawn_error)?;
+        let process = TransportProcess::new(pipe::from_child(spawned));
+        let child = shutdown.map(|scope| scope.register(process.clone()));
+        Ok(Self { process, child })
+    }
+
+    pub fn take_stdout(&self) -> Option<Box<dyn AsyncRead + Unpin>> {
+        self.process.process.borrow_mut().take_stdout()
+    }
+
+    pub fn take_stderr(&self) -> Option<Box<dyn AsyncRead + Unpin>> {
+        self.process.process.borrow_mut().take_stderr()
+    }
+
+    pub fn wait(&self) -> ExitedFuture {
+        self.process.wait()
+    }
+
+    pub fn terminate(&self) {
+        if let Some(child) = &self.child {
+            child.terminate(AcpSignal::Sigterm);
+        } else {
+            let _ = self.process.kill(AcpSignal::Sigterm);
+        }
+    }
+}
+
+impl Drop for AcpCommand {
+    fn drop(&mut self) {
+        if let Some(child) = &self.child
+            && self.process.exit.peek().is_none()
+        {
+            child.terminate(AcpSignal::Sigterm);
+        }
+    }
 }
 
 /// How to start the agent.
@@ -151,7 +253,8 @@ struct PendingRequest {
 }
 
 struct TransportState {
-    process: Option<Box<dyn AcpProcess>>,
+    process: Option<Rc<TransportProcess>>,
+    child: Option<Rc<AcpChild>>,
     generation: u64,
     next_id: u64,
     pending: Vec<(AcpJsonRpcId, PendingRequest)>,
@@ -176,6 +279,7 @@ struct TransportInner {
     me: OnceCell<Weak<TransportInner>>,
     spawn: AcpSpawn,
     request_timeout_ms: f64,
+    shutdown: OnceCell<AcpShutdown>,
     state: RefCell<TransportState>,
     listeners: Listeners,
     stdout_lines: RefCell<LineBuffer>,
@@ -195,8 +299,10 @@ impl AcpTransport {
             request_timeout_ms: options
                 .request_timeout_ms
                 .unwrap_or(DEFAULT_REQUEST_TIMEOUT_MS),
+            shutdown: OnceCell::new(),
             state: RefCell::new(TransportState {
                 process: None,
+                child: None,
                 generation: 0,
                 next_id: 1,
                 pending: Vec::new(),
@@ -218,6 +324,11 @@ impl AcpTransport {
         Self(inner)
     }
 
+    pub fn with_shutdown(self, shutdown: AcpShutdown) -> Self {
+        self.0.shutdown.get_or_init(|| shutdown);
+        self
+    }
+
     pub fn is_connected(&self) -> bool {
         self.0.state.borrow().process.is_some()
     }
@@ -225,6 +336,9 @@ impl AcpTransport {
     /// Starts the process and its readers; a connected transport ignores a
     /// second call.
     pub fn connect(&self, spec: &AcpSpawnSpec) -> ExecutorResult<()> {
+        if let Some(shutdown) = self.0.shutdown.get() {
+            shutdown.assert_open()?;
+        }
         if self.0.state.borrow().process.is_some() {
             return Ok(());
         }
@@ -234,11 +348,18 @@ impl AcpTransport {
         self.0.stderr_lines.replace(LineBuffer::new());
         let stdout = process.take_stdout();
         let stderr = process.take_stderr();
-        let exited = process.exited();
+        let process = TransportProcess::new(process);
+        let exited = process.wait();
+        let child = self
+            .0
+            .shutdown
+            .get()
+            .map(|scope| scope.register(process.clone()));
         let generation = {
             let mut state = self.0.state.borrow_mut();
             state.generation += 1;
             state.process = Some(process);
+            state.child = child;
             state.generation
         };
         let stdout =
@@ -531,15 +652,24 @@ impl TransportInner {
         }
         drop(self.take_held_output());
         self.reject_all_pending(&error);
-        self.state.borrow_mut().process = None;
+        {
+            let mut state = self.state.borrow_mut();
+            state.process = None;
+            state.child = None;
+        }
         self.disconnected.notify_one();
     }
 
     fn close_with_error(&self, error: Rc<dyn Error>, signal: AcpSignal) {
-        let process = self.state.borrow_mut().process.take();
+        let (process, child) = {
+            let mut state = self.state.borrow_mut();
+            (state.process.take(), state.child.take())
+        };
         self.disconnect(error);
-        if let Some(mut process) = process {
-            process.kill(signal);
+        if let Some(child) = child {
+            child.terminate(signal);
+        } else if let Some(process) = process {
+            let _ = process.kill(signal);
         }
     }
 
@@ -567,6 +697,7 @@ impl TransportInner {
         on_sent: Option<SentCallback>,
         output_during_write: AcpOutputDuringWrite,
     ) -> ExecutorResult<()> {
+        let write = self.shutdown.get().map(AcpShutdown::admit).transpose()?;
         let (stdin, generation) = {
             let state = self.state.borrow();
             let generation = state.generation;
@@ -594,6 +725,7 @@ impl TransportInner {
                 let Some(on_sent) = on_sent else {
                     let transport = self.weak();
                     spawn_local(async move {
+                        let _write = write;
                         if let Err(error) = flushed.await
                             && let Some(inner) = transport.upgrade()
                         {
@@ -632,6 +764,7 @@ impl TransportInner {
                 };
                 let transport = self.weak();
                 spawn_local(async move {
+                    let _write = write;
                     let flushed = flushed.await;
                     let Some(inner) = transport.upgrade() else {
                         return;

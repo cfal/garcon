@@ -2,6 +2,8 @@
 
 `tests/integration/account.rs`: `account_stop_waits_for_the_login_child_to_finish_its_last_write`
 holds a real fixture login child through native lifecycle stop.
+`runtime_stop_signals_and_joins_the_model_listing_child` does the same for
+catalog discovery and verifies that stop closes admission for another probe.
 
 One row per original unit test file owned by `garcon-agent-antigravity`, relative to the
 repository root. `Tests` counts the declarations in the file. A status is

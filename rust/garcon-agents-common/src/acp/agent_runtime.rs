@@ -48,6 +48,7 @@ use super::runtime_types::{
     AcpExecutionRequest, AcpProjectPathUpdateRequest, AcpResumeRequest, AcpSessionSettingsPatch,
     AcpStartRequest, AcpStartedSession, assert_acp_execution_open,
 };
+use super::shutdown::AcpShutdown;
 use super::transport::{
     AcpOutputDuringWrite, AcpRequestOptions, AcpSpawnSpec, AcpTransport, AcpTransportOptions,
 };
@@ -86,7 +87,6 @@ struct RuntimeState {
     sessions: IndexMap<String, SessionRef>,
     restores: IndexMap<String, InFlightRestore>,
     pending_resumes: Vec<Rc<PendingResume>>,
-    lifetime: CancellationToken,
     agent_default_models: IndexMap<String, String>,
     pending_permissions: Vec<Rc<PendingPermissionRequest>>,
 }
@@ -102,6 +102,7 @@ struct RuntimeInner {
     new_permission_id: Rc<dyn Fn() -> String>,
     state: RefCell<RuntimeState>,
     idle_purger: IdleSessionPurger,
+    shutdown: AcpShutdown,
 }
 
 #[derive(Clone)]
@@ -128,6 +129,7 @@ impl AcpAgentRuntime {
                 .unwrap_or_else(|| Rc::new(|| uuid::Uuid::new_v4().to_string())),
             state: RefCell::default(),
             idle_purger: IdleSessionPurger::default(),
+            shutdown: AcpShutdown::default(),
         }))
     }
 
@@ -164,6 +166,7 @@ impl AcpAgentRuntime {
                 let result = Rc::clone(&result);
                 let start = Rc::clone(&start);
                 move || {
+                    signal.check()?;
                     if let Some(activated) = &on_session_activated {
                         activated(&result)?;
                     }
@@ -175,9 +178,11 @@ impl AcpAgentRuntime {
                     Ok(())
                 }
             });
+            let task = self.0.shutdown.admit()?;
             let turn = self.run_prompt(Rc::clone(&session), execution, prompt, Some(activated))?;
             // The prompt is configured here, as the original enters `runPrompt` before it waits.
             spawn_started(async move {
+                let _task = task;
                 let outcome = turn.await;
                 if let Some(start) = start.take() {
                     let _ = start.send(outcome.and_then(|()| {
@@ -531,21 +536,24 @@ impl AcpAgentRuntime {
         }
     }
 
-    pub fn shutdown(&self) {
-        self.0.state.borrow().lifetime.cancel();
+    pub fn shutdown_scope(&self) -> AcpShutdown {
+        self.0.shutdown.clone()
+    }
+
+    pub fn shutdown(&self) -> impl Future<Output = ()> + use<> {
+        self.0.shutdown.seal();
         self.0.idle_purger.stop();
         for session in self.sessions() {
             self.retire_session(&session, AcpRetireReason::SessionComplete, false);
         }
-        let mut state = self.0.state.borrow_mut();
-        state.sessions.clear();
-        state.pending_permissions.clear();
+        self.0.state.borrow_mut().pending_permissions.clear();
+        let shutdown = self.0.shutdown.clone();
+        shutdown.terminate_children();
+        async move { shutdown.drain().await }
     }
 
     pub fn start_purge_timer(&self) {
-        if self.0.state.borrow().lifetime.is_cancelled() {
-            self.0.state.borrow_mut().lifetime = CancellationToken::new();
-        }
+        self.0.shutdown.restart();
         let runtime = Rc::downgrade(&self.0);
         self.0
             .idle_purger
@@ -573,7 +581,7 @@ impl AcpAgentRuntime {
         request: &AcpExecutionRequest,
         pending: Option<&Rc<PendingResume>>,
     ) -> ExecutorResult<RuntimeSignal> {
-        let lifetime = self.0.state.borrow().lifetime.clone();
+        let lifetime = self.0.shutdown.signal();
         if lifetime.is_cancelled() {
             return Err(plain_error(format!(
                 "The {} runtime is shutting down.",
@@ -596,7 +604,7 @@ impl AcpAgentRuntime {
     ) -> ExecutorResult<SessionRef> {
         signal.check()?;
         let command = (self.0.policy.command)()?;
-        let transport = (self.0.create_transport)();
+        let transport = (self.0.create_transport)().with_shutdown(self.shutdown_scope());
         let policy = &self.0.policy;
         let initialize = garcon_initialize_params(Some(&json!({
             "clientCapabilities": policy.client_capabilities,

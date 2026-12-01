@@ -7,6 +7,7 @@ use garcon_agents_common::{
     acp::{
         agent_runtime::{AcpAgentRuntime, AcpAgentRuntimeOptions},
         execution::AcpExecution,
+        shutdown::AcpShutdown,
     },
     catalog::model_catalog::ModelCatalog,
     execution::{
@@ -100,6 +101,7 @@ impl CursorAgentIntegration {
                 new_permission_id: None,
             },
         );
+        let config = config.with_shutdown(runtime.shutdown_scope());
         let settings = Rc::new(VersionedSettings::new(
             AgentSettingsEnvelope {
                 owner_id: CURSOR_AGENT_ID.into(),
@@ -163,7 +165,12 @@ impl CursorAgentIntegration {
                 move |_| {
                     let config = config.clone();
                     let logger = logger.clone();
-                    Box::pin(async move { Ok(get_cursor_models(&config, &*logger).await) })
+                    Box::pin(async move {
+                        if let Some(shutdown) = &config.shutdown {
+                            shutdown.assert_open()?;
+                        }
+                        Ok(get_cursor_models(&config, &*logger).await)
+                    })
                 }
             })),
         };
@@ -181,7 +188,7 @@ impl CursorAgentIntegration {
             stop: Some(Box::new(move || {
                 let runtime = runtime.clone();
                 Box::pin(async move {
-                    runtime.shutdown();
+                    runtime.shutdown().await;
                     Ok(())
                 })
             })),
@@ -266,6 +273,9 @@ struct Auth(CursorConfig);
 impl AgentAuth for Auth {
     async fn status(&self, signal: CancellationToken) -> ExecutorResult<AgentAuthStatus> {
         check_signal(&signal)?;
+        if let Some(shutdown) = &self.0.shutdown {
+            shutdown.assert_open()?;
+        }
         get_cursor_auth_status(&self.0).await
     }
 
@@ -279,22 +289,26 @@ struct SingleQuery(CursorConfig);
 #[async_trait(?Send)]
 impl AgentSingleQuery for SingleQuery {
     async fn run(&self, request: AgentSingleQueryRequest) -> ExecutorResult<String> {
-        run_isolated_single_query(&request, |directory| {
-            let mut controls = single_query_runtime_options(&request);
-            controls
-                .values
-                .entry("model".into())
-                .or_insert_with(|| Value::from(request.model.clone()).into());
-            controls
-                .values
-                .insert("projectPath".into(), Value::from(directory).into());
-            run_single_query(
-                request.prompt.clone(),
-                controls,
-                request.thinking_mode,
-                &self.0,
-                None,
-            )
+        let config = self.0.clone();
+        AcpShutdown::run_owned(self.0.shutdown.as_ref(), async move {
+            run_isolated_single_query(&request, |directory| {
+                let mut controls = single_query_runtime_options(&request);
+                controls
+                    .values
+                    .entry("model".into())
+                    .or_insert_with(|| Value::from(request.model.clone()).into());
+                controls
+                    .values
+                    .insert("projectPath".into(), Value::from(directory).into());
+                run_single_query(
+                    request.prompt.clone(),
+                    controls,
+                    request.thinking_mode,
+                    &config,
+                    None,
+                )
+            })
+            .await
         })
         .await
     }

@@ -3,8 +3,9 @@
 use std::{cell::RefCell, rc::Rc};
 
 use async_trait::async_trait;
-use garcon_agents_common::auth::cli_login_controller::{
-    CliLoginController, CliLoginControllerOptions, CliLoginMode,
+use garcon_agents_common::{
+    acp::shutdown::AcpShutdown,
+    auth::cli_login_controller::{CliLoginController, CliLoginControllerOptions, CliLoginMode},
 };
 use garcon_contract::{
     agent_auth::{AgentAuthLoginCompleteResult, AgentAuthLoginLaunchResult, AgentAuthLoginStatus},
@@ -37,6 +38,7 @@ pub struct AntigravityAccount {
 
 impl AntigravityAccount {
     pub fn new(config: AntigravityConfig, logger: Rc<dyn AgentLogger>) -> Self {
+        let shutdown = config.shutdown.clone();
         let probes = Rc::new(RefCell::new(Rc::new(AntigravityProbes::new(
             config.clone(),
         ))));
@@ -83,6 +85,7 @@ impl AntigravityAccount {
             login: Login {
                 controller: login.clone(),
                 binary,
+                shutdown,
             },
         });
         Self {
@@ -105,6 +108,12 @@ struct Auth {
 #[async_trait(?Send)]
 impl AgentAuth for Auth {
     async fn status(&self, signal: CancellationToken) -> ExecutorResult<AgentAuthStatus> {
+        let _admitted = self
+            .login
+            .shutdown
+            .as_ref()
+            .map(AcpShutdown::admit)
+            .transpose()?;
         let sign_in_running = matches!(
             self.login.controller.status(None),
             AgentAuthLoginStatus::Running { .. }
@@ -137,11 +146,13 @@ impl AgentAuth for Auth {
 struct Login {
     controller: CliLoginController,
     binary: Rc<RefCell<Option<String>>>,
+    shutdown: Option<AcpShutdown>,
 }
 
 #[async_trait(?Send)]
 impl AgentAuthLaunchLogin for Login {
     async fn launch_login(&self) -> ExecutorResult<AgentAuthLoginLaunchResult> {
+        let _admitted = self.shutdown.as_ref().map(AcpShutdown::admit).transpose()?;
         self.controller
             .launch()
             .await
@@ -156,7 +167,13 @@ impl AgentAuthCompleteLogin for Login {
         session_id: &str,
         code: &str,
     ) -> ExecutorResult<AgentAuthLoginCompleteResult> {
-        self.controller.complete(session_id, code).await
+        let controller = self.controller.clone();
+        let session_id = session_id.to_owned();
+        let code = code.to_owned();
+        AcpShutdown::run_owned(self.shutdown.as_ref(), async move {
+            controller.complete(&session_id, &code).await
+        })
+        .await
     }
 }
 

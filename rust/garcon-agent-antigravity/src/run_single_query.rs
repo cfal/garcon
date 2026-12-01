@@ -7,7 +7,8 @@ use garcon_agents_common::{
     acp::{
         policy::explicit_acp_model,
         protocol::garcon_initialize_params,
-        single_query::{AcpSingleQueryOptions, run_acp_single_query},
+        shutdown::AcpShutdown,
+        single_query::{AcpSingleQueryOptions, run_acp_single_query_with_shutdown},
         transport::{AcpSpawnSpec, AcpTransport},
     },
     shared::single_query_control::{
@@ -70,7 +71,7 @@ pub async fn run_antigravity_single_query(
             timeout_ms: timeout.as_ref(),
         },
         |signal| async move {
-            run_acp_single_query(AcpSingleQueryOptions {
+            let query = AcpSingleQueryOptions {
                 spawn: AcpSpawnSpec {
                     command: config.binary()?,
                     args: vec!["acp".into()],
@@ -117,8 +118,8 @@ pub async fn run_antigravity_single_query(
                 })),
                 respond_to_request: None,
                 split_failure: Some(Rc::new(split_executor_error)),
-            })
-            .await
+            };
+            run_acp_single_query_with_shutdown(query, config.shutdown.clone()).await
         },
     )
     .await
@@ -129,23 +130,27 @@ pub(crate) struct AntigravitySingleQuery(pub AntigravityConfig);
 #[async_trait(?Send)]
 impl AgentSingleQuery for AntigravitySingleQuery {
     async fn run(&self, request: AgentSingleQueryRequest) -> ExecutorResult<String> {
-        run_isolated_single_query(&request, |directory| {
-            let runtime = single_query_runtime_options(&request);
-            run_antigravity_single_query(
-                request.prompt.clone(),
-                AntigravitySingleQueryOptions {
-                    project_path: directory,
-                    model: Some(request.model.clone()),
-                    thinking_mode: request.thinking_mode,
-                    timeout_ms: runtime
-                        .values
-                        .get("timeoutMs")
-                        .and_then(|value| value.as_f64()),
-                    signal: runtime.signal,
-                    create_transport: None,
-                },
-                &self.0,
-            )
+        let config = self.0.clone();
+        AcpShutdown::run_owned(self.0.shutdown.as_ref(), async move {
+            run_isolated_single_query(&request, |directory| {
+                let runtime = single_query_runtime_options(&request);
+                run_antigravity_single_query(
+                    request.prompt.clone(),
+                    AntigravitySingleQueryOptions {
+                        project_path: directory,
+                        model: Some(request.model.clone()),
+                        thinking_mode: request.thinking_mode,
+                        timeout_ms: runtime
+                            .values
+                            .get("timeoutMs")
+                            .and_then(|value| value.as_f64()),
+                        signal: runtime.signal,
+                        create_transport: None,
+                    },
+                    &config,
+                )
+            })
+            .await
         })
         .await
     }

@@ -5,7 +5,7 @@ use std::rc::Rc;
 use garcon_agents_common::{
     acp::{
         protocol::garcon_initialize_params,
-        single_query::{AcpSingleQueryOptions, run_acp_single_query},
+        single_query::{AcpSingleQueryOptions, run_acp_single_query_with_shutdown},
         transport::{AcpSpawnSpec, AcpTransport},
     },
     shared::single_query_control::{
@@ -83,7 +83,7 @@ pub async fn run_single_query(
                 .filter(|value| value.is_finite())
                 .map(|number| garcon_js::math_round(number).max(1.0));
             let model = string("model").unwrap_or("default").to_owned();
-            run_acp_single_query(AcpSingleQueryOptions {
+            run_acp_single_query_with_shutdown(AcpSingleQueryOptions {
                 spawn: AcpSpawnSpec {
                     command: config.binary()?,
                     args: vec!["acp".into()],
@@ -143,7 +143,7 @@ pub async fn run_single_query(
                     _ => None,
                 })),
                 split_failure: None,
-            })
+            }, config.shutdown.clone())
             .await
         },
     )

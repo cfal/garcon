@@ -263,7 +263,7 @@ async fn authenticates_sets_model_and_mode_and_sends_only_the_image_when_text_is
             peer.method_params("session/set_config_option")[1]["value"],
             "default"
         );
-        runtime.shutdown();
+        runtime.shutdown().await;
     })
     .await;
 }
@@ -309,7 +309,7 @@ async fn keeps_the_current_model_but_reapplies_the_mode_even_when_it_matches() {
                 json!({"sessionId":"session-1","configId":"mode","value":"plan"}),
             ]
         );
-        runtime.shutdown();
+        runtime.shutdown().await;
     })
     .await;
 }
@@ -333,7 +333,7 @@ async fn returns_to_the_agent_default_model_when_the_request_names_none() {
                 json!({"sessionId":"session-1","modelId":"gemini-test-low"}),
             ]
         );
-        runtime.shutdown();
+        runtime.shutdown().await;
     })
     .await;
 }
@@ -399,7 +399,7 @@ async fn rejects_unavailable_models_unconfirmed_modes_and_unsupported_input_befo
             if command.trim().is_empty() {
                 assert!(peer.frames().is_empty());
             }
-            runtime.shutdown();
+            runtime.shutdown().await;
         }
     })
     .await;
@@ -435,7 +435,7 @@ async fn resumes_after_ignored_cancel_without_selecting_an_unavailable_remembere
             ended(&mut events).await.0,
             ProviderRunOutcome::Finished { .. }
         ));
-        runtime.shutdown();
+        runtime.shutdown().await;
     })
     .await;
 }
@@ -462,7 +462,7 @@ async fn accept_edits_keeps_non_edit_permissions_interactive_and_uses_the_native
         let (_, rows) = ended(&mut events).await;
         assert!(rows.iter().any(|row| row["content"] == "Denied."));
         assert!(peer.frames().iter().any(|frame| frame["id"] == "permission-1" && frame["result"]["outcome"]["optionId"] == "deny"));
-        runtime.shutdown();
+        runtime.shutdown().await;
     }).await;
 }
 
@@ -501,7 +501,7 @@ async fn bypass_uses_the_native_allow_once_option_even_when_a_persistent_grant_i
                 peer.method_params("session/set_config_option")[0]["value"],
                 "default"
             );
-            runtime.shutdown();
+            runtime.shutdown().await;
         }
     })
     .await;
@@ -545,7 +545,7 @@ async fn a_refused_steer_leaves_the_predecessor_in_charge() {
                 .as_str()
                 .is_some_and(|text| text.contains("Refused."))
         }));
-        runtime.shutdown();
+        runtime.shutdown().await;
     })
     .await;
 }
@@ -605,7 +605,7 @@ async fn reapplies_mode_after_resume_and_cancels_without_killing_a_live_process(
                 json!({"sessionId":"session-1","configId":"mode","value":"plan"}),
             ]
         );
-        runtime.shutdown();
+        runtime.shutdown().await;
     })
     .await;
 }
@@ -659,7 +659,7 @@ async fn steer_reuses_the_turn_and_late_text_does_not_hide_native_failure() {
             ["Antigravity agent executor error: Error 429"]
         );
         assert!(rows.iter().any(|row| row["content"] == "After the reply."));
-        runtime.shutdown();
+        runtime.shutdown().await;
     })
     .await;
 }
@@ -811,6 +811,6 @@ async fn matches_bun_runtime_output_after_resume_and_native_failure() {
         }
         let actual = json!({"session":{"agentSessionId":session.agent_session_id,"nativePath":session.native_path},"output":output});
         assert_eq!(serde_json::to_string(&actual).unwrap(), String::from_utf8(oracle.stdout).unwrap().trim_end());
-        runtime.shutdown();
+        runtime.shutdown().await;
     }).await;
 }

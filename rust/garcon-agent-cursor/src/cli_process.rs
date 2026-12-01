@@ -1,18 +1,12 @@
-use std::{
-    io,
-    process::{ExitStatus, Stdio},
-    time::Duration,
-};
+use std::{io, process::Stdio, time::Duration};
 
-#[cfg(unix)]
-use garcon_agents_common::lifecycle::process_control::{TerminationSignal, signal_process};
-use garcon_agents_common::spawn_failure::spawn_failure;
-use garcon_interface::resources::ExecutorResult;
-use tokio::{
-    io::AsyncReadExt,
-    process::{Child, Command},
-    time::sleep,
+use garcon_agents_common::{
+    acp::{shutdown::AcpShutdown, transport::AcpCommand},
+    shared::shared_probe::wait_unless_aborted,
+    spawn_failure::spawn_failure,
 };
+use garcon_interface::resources::ExecutorResult;
+use tokio::{io::AsyncReadExt, process::Command, time::sleep};
 
 use crate::config::CursorConfig;
 
@@ -28,62 +22,53 @@ pub(crate) async fn output(
     timeout: Duration,
 ) -> ExecutorResult<Output> {
     let binary = config.binary()?;
-    let mut child = Command::new(&binary)
+    let shutdown = config.shutdown.as_ref();
+    let _admitted = shutdown.map(AcpShutdown::admit).transpose()?;
+    let mut command = Command::new(&binary);
+    command
         .args(arguments)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|error| spawn_failure(&binary, error))?;
+        .kill_on_drop(true);
+    let child = AcpCommand::spawn(&mut command, shutdown, |error| {
+        spawn_failure(&binary, error).into()
+    })?;
     // INFALLIBLE: both streams were configured as pipes.
-    let mut stdout = child.stdout.take().expect("stdout pipe");
-    let mut stderr = child.stderr.take().expect("stderr pipe");
+    let mut stdout = child.take_stdout().expect("stdout pipe");
+    let mut stderr = child.take_stderr().expect("stderr pipe");
     let mut out = Vec::new();
     let mut err = Vec::new();
-    let (exit, _, _) = tokio::try_join!(
-        async { Ok::<_, io::Error>(wait_for_exit(&mut child, timeout).await) },
-        stdout.read_to_end(&mut out),
-        stderr.read_to_end(&mut err),
-    )?;
+    let stopping = shutdown.map(AcpShutdown::signal);
+    let (exit, _, _) = wait_unless_aborted(
+        async {
+            tokio::try_join!(
+                async { Ok::<_, io::Error>(wait_for_exit(&child, timeout).await) },
+                stdout.read_to_end(&mut out),
+                stderr.read_to_end(&mut err),
+            )
+        },
+        stopping.as_ref(),
+    )
+    .await?;
     Ok(Output {
         stdout: decode(&out),
         stderr: decode(&err),
-        exit: exit.map(exit_code),
+        exit,
     })
 }
 
-async fn wait_for_exit(child: &mut Child, timeout: Duration) -> io::Result<ExitStatus> {
+async fn wait_for_exit(child: &AcpCommand, timeout: Duration) -> io::Result<i32> {
+    let waited = child.wait();
+    tokio::pin!(waited);
     tokio::select! {
         biased;
-        result = child.wait() => return result,
-        _ = sleep(timeout) => terminate(child),
+        result = &mut waited => return result.map_err(|error| io::Error::other(error.to_string())),
+        _ = sleep(timeout) => child.terminate(),
     }
-    child.wait().await
-}
-
-#[cfg(unix)]
-fn terminate(child: &mut Child) {
-    if let Some(id) = child.id().and_then(|id| i32::try_from(id).ok()) {
-        let _ = signal_process(id, TerminationSignal::Sigterm);
-    }
-}
-
-#[cfg(not(unix))]
-fn terminate(child: &mut Child) {
-    let _ = child.start_kill();
-}
-
-fn exit_code(exit: ExitStatus) -> i32 {
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::ExitStatusExt;
-        exit.code()
-            .or_else(|| exit.signal().map(|signal| 128 + signal))
-            .unwrap_or_default()
-    }
-    #[cfg(not(unix))]
-    exit.code().unwrap_or_default()
+    waited
+        .await
+        .map_err(|error| io::Error::other(error.to_string()))
 }
 
 fn decode(bytes: &[u8]) -> String {

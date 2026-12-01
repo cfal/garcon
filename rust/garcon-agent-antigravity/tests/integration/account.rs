@@ -283,6 +283,51 @@ while :; do sleep 0.01; done
     }).await;
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn runtime_stop_signals_and_joins_the_model_listing_child() {
+    use garcon_agent_antigravity::AntigravityAgentIntegration;
+    use garcon_interface::integration::AgentIntegrationClass;
+    use std::pin::pin;
+
+    bounded(async {
+        let root = tempfile::tempdir().unwrap();
+        let binary = root.path().join("agy");
+        executable(&binary, r#"#!/bin/sh
+cd "$(dirname "$0")" || exit 1
+test "$1" = models || exit 2
+trap 'printf terminating > terminating; while [ ! -f allow-exit ]; do sleep 0.01; done; printf saved > state; exit 0' TERM
+printf started > started
+while :; do sleep 0.01; done
+"#);
+        let mut host = conformance_host("antigravity", root.path()).unwrap();
+        host.environment = environment(&binary, Some("oauth-personal"), None);
+        let integration = AntigravityAgentIntegration.create(host);
+        integration.lifecycle.start().await.unwrap();
+        let listing = tokio::task::spawn_local({
+            let catalog = integration.catalog.clone();
+            async move { catalog.snapshot(catalog_request(true, true)).await }
+        });
+        while !fs::try_exists(root.path().join("started")).await.unwrap() {
+            sleep(Duration::from_millis(5)).await;
+        }
+
+        let mut stop = pin!(integration.lifecycle.stop());
+        assert!(futures::poll!(&mut stop).is_pending());
+        while !fs::try_exists(root.path().join("terminating")).await.unwrap() {
+            sleep(Duration::from_millis(5)).await;
+        }
+        let state = root.path().join("state");
+        assert!(!state.exists());
+        assert!(futures::poll!(&mut stop).is_pending());
+        fs::write(root.path().join("allow-exit"), "").await.unwrap();
+        stop.await.unwrap();
+        assert!(listing.await.unwrap().is_err());
+        assert_eq!(fs::read(state).await.unwrap(), b"saved");
+        assert!(integration.catalog.snapshot(catalog_request(true, true)).await.is_err());
+    }).await;
+}
+
 #[tokio::test]
 async fn api_key_status_runs_version_only_and_does_not_offer_login() {
     bounded(async {
