@@ -1,4 +1,8 @@
 //! Panic boundaries for units of work whose ownership is restored on unwind.
+//!
+//! Every panic log line, contained or not, is a message followed by JSON
+//! fields: `error` (the report's summary), `location` (the panic's source
+//! location, or null) and `backtrace`, then the site's own context fields.
 
 use std::{
     any::Any,
@@ -14,12 +18,18 @@ use std::{
     time::Duration,
 };
 
+use garcon_js::json::Opaque;
+use indexmap::IndexMap;
+use serde_json::Value;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
     event_loop::spawn_started,
-    log::{LOG_LEVEL_VARIABLE, LogMethod, Logger, ScopedLogger, Sink, configured_level},
+    log::{
+        AgentLogFields, LOG_LEVEL_VARIABLE, LogLevel, LogMethod, Logger, ScopedLogger, Sink,
+        configured_level, line_with_fields,
+    },
 };
 
 #[derive(Debug)]
@@ -32,13 +42,45 @@ pub struct PanicReport {
 
 impl PanicReport {
     /// The boundary that handles the report logs it, not the caller it answers.
-    pub fn log(&self, logger: &dyn Logger, context: &str) {
-        let location = self.location.as_deref().unwrap_or("unknown location");
-        logger.error(&format!(
-            "{context}: {} at {location}\nbacktrace:\n{}",
-            self.summary(),
-            self.backtrace
-        ));
+    pub fn log(&self, logger: &dyn Logger, message: &str) {
+        self.log_with(logger, message, &[]);
+    }
+
+    /// Logs the report with the site's context fields after its own. Never
+    /// unwinds: callers release state after logging, so a logger that panics
+    /// is contained and both lines go to stderr instead.
+    pub fn log_with(&self, logger: &dyn Logger, message: &str, context: &[(&str, Value)]) {
+        let line = line_with_fields(message, &self.log_fields(context));
+        if let Err(failed) = contain_sync("panic_report.log", || logger.error(&line)) {
+            uncontained_logger().error(&line);
+            failed.log_uncontained("Logger panicked while logging a panic report");
+        }
+    }
+
+    /// Writes the report to stderr without entering a boundary, whose
+    /// thread-locals the hook may run after they are destroyed.
+    fn log_uncontained(&self, message: &str) {
+        uncontained_logger().error(&line_with_fields(message, &self.log_fields(&[])));
+    }
+
+    /// The fields of the report's log line, for a logger that takes fields.
+    /// A context field cannot replace `error`, `location` or `backtrace`.
+    pub fn log_fields(&self, context: &[(&str, Value)]) -> IndexMap<String, Opaque> {
+        let location = self.location.clone().map_or(Value::Null, Value::String);
+        let mut fields: AgentLogFields = [
+            ("error", Value::String(self.summary())),
+            ("location", location),
+            ("backtrace", Value::String(self.backtrace.clone())),
+        ]
+        .into_iter()
+        .map(|(key, value)| (key.to_owned(), Opaque::from_value(value)))
+        .collect();
+        for (key, value) in context {
+            fields
+                .entry((*key).to_owned())
+                .or_insert_with(|| Opaque::from_value(value.clone()));
+        }
+        fields
     }
 
     /// A single-line diagnostic without the stack or source location.
@@ -49,8 +91,20 @@ impl PanicReport {
 }
 
 struct CapturedPanic {
+    message: String,
     location: Option<String>,
     backtrace: Backtrace,
+}
+
+impl CapturedPanic {
+    fn into_report(self, site: &'static str) -> PanicReport {
+        PanicReport {
+            site,
+            message: self.message,
+            location: self.location,
+            backtrace: self.backtrace.to_string(),
+        }
+    }
 }
 
 thread_local! {
@@ -64,20 +118,43 @@ pub fn install_panic_hook() {
     INSTALL.call_once(|| {
         std::panic::set_hook(Box::new(|info| {
             let captured = CapturedPanic {
+                message: payload_message(info.payload()).to_owned(),
                 location: info.location().map(ToString::to_string),
                 backtrace: Backtrace::force_capture(),
             };
-            if CONTAINED_DEPTH
+            if !CONTAINED_DEPTH
                 .try_with(Cell::get)
                 .is_ok_and(|depth| depth > 0)
             {
-                let _ = CAPTURED_PANIC.try_with(|slot| slot.set(Some(captured)));
-            } else {
-                report("uncontained", info.payload(), captured)
-                    .log(&panic_logger("panic"), "process");
+                captured
+                    .into_report("uncontained")
+                    .log_uncontained("Uncontained panic");
+                return;
             }
+            // Nested boundaries set aside the capture of the panic they interrupt,
+            // so a capture still held here belongs to a panic unwinding outside
+            // any of them: this panic escapes a destructor during that unwind and
+            // the process aborts. A plain catch_unwind inside the boundary also
+            // leaves its capture behind, and a later panic in the same boundary
+            // logs here as well.
+            let _ = CAPTURED_PANIC.try_with(|slot| match slot.take() {
+                Some(unwinding) => {
+                    unwinding
+                        .into_report("unwinding")
+                        .log_uncontained("Unwinding panic");
+                    captured
+                        .into_report("uncontained")
+                        .log_uncontained("Uncontained panic");
+                }
+                None => slot.set(Some(captured)),
+            });
         }));
     });
+}
+
+/// Ignores the configured level: like the default hook, a crash always prints.
+fn uncontained_logger() -> impl Logger {
+    ScopedLogger::with_sink("panic", LogLevel::Error, PanicStderr)
 }
 
 pub(crate) fn panic_logger(scope: &str) -> impl Logger {
@@ -94,18 +171,12 @@ impl Sink for PanicStderr {
     }
 }
 
-fn report(site: &'static str, payload: &(dyn Any + Send), captured: CapturedPanic) -> PanicReport {
-    let message = payload
+fn payload_message(payload: &(dyn Any + Send)) -> &str {
+    payload
         .downcast_ref::<&str>()
         .copied()
         .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-        .unwrap_or("non-string panic payload");
-    PanicReport {
-        site,
-        message: message.to_owned(),
-        location: captured.location,
-        backtrace: captured.backtrace.to_string(),
-    }
+        .unwrap_or("non-string panic payload")
 }
 
 /// Runs work whose guards and state mutations are safe to unwind. The caller
@@ -120,11 +191,19 @@ pub fn contain_sync<T>(site: &'static str, f: impl FnOnce() -> T) -> Result<T, P
             depth.set(previous_depth);
         });
         catch_unwind(AssertUnwindSafe(f)).map_err(|payload| {
-            let captured = CAPTURED_PANIC.take().unwrap_or_else(|| CapturedPanic {
-                location: None,
-                backtrace: Backtrace::force_capture(),
-            });
-            report(site, payload.as_ref(), captured)
+            let message = payload_message(payload.as_ref()).to_owned();
+            match CAPTURED_PANIC.take() {
+                Some(captured) => CapturedPanic {
+                    message,
+                    ..captured
+                },
+                None => CapturedPanic {
+                    message,
+                    location: None,
+                    backtrace: Backtrace::force_capture(),
+                },
+            }
+            .into_report(site)
         })
     })
 }
@@ -164,7 +243,12 @@ impl<F: Future> Future for ContainedFuture<F> {
             }
             Err(report) => {
                 // An unfinished future may still own guards captured before its first poll.
-                let _ = contain_sync(this.site, || drop(this.future.take()));
+                if let Err(dropped) = contain_sync(this.site, || drop(this.future.take())) {
+                    dropped.log(
+                        &panic_logger("panic"),
+                        "Panic while dropping a panicked future",
+                    );
+                }
                 Poll::Ready(Err(report))
             }
         }
@@ -178,7 +262,7 @@ pub(crate) async fn log_contained<F: Future>(
 ) -> Result<F::Output, PanicReport> {
     let result = contain_future(site, future).await;
     if let Err(report) = &result {
-        report.log(logger.as_ref(), "background task");
+        report.log(logger.as_ref(), "Background task panicked");
     }
     result
 }
@@ -268,6 +352,10 @@ pub enum LoopStep {
 
 /// Runs each iteration under containment, including the call to create its
 /// future. Healthy iterations retain their own cadence; only retries wait.
+///
+/// Cancelling `stop` drops the iteration in flight. A loop whose admitted
+/// iteration must finish during shutdown contains each callback in its own
+/// loop instead, as the scheduled-prompt loop does.
 pub fn spawn_supervised_loop<F, Fut>(
     site: &'static str,
     logger: Rc<dyn Logger>,
@@ -295,7 +383,7 @@ where
                     continue;
                 }
                 Ok(LoopStep::Done) => return,
-                Err(report) => report.log(logger.as_ref(), "background loop"),
+                Err(report) => report.log(logger.as_ref(), "Background loop panicked"),
             }
 
             consecutive = consecutive.saturating_add(1);
@@ -343,16 +431,16 @@ pub mod test_fault {
     /// Plants a panic at an armed site in test builds only.
     #[inline(always)]
     pub fn maybe_panic(site: &'static str) {
-        #[cfg(feature = "test-support")]
+        #[cfg(any(test, feature = "test-support"))]
         imp::maybe_panic(site);
-        #[cfg(not(feature = "test-support"))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let _ = site;
     }
 
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     pub use imp::{FaultArmGuard, arm_once, arm_times};
 
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     mod imp {
         use std::{
             cell::Cell,
@@ -430,7 +518,8 @@ mod tests {
     use std::{cell::RefCell, future::poll_fn, pin::pin, process::Command};
 
     use super::*;
-    use crate::log::LogLevel;
+
+    const CHILD: &str = "GARCON_TEST_PANIC_HOOK_CHILD";
 
     #[derive(Clone, Default)]
     struct Written(Rc<RefCell<Vec<(LogMethod, String)>>>);
@@ -439,6 +528,60 @@ mod tests {
         fn write(&self, method: LogMethod, line: &str) {
             self.0.borrow_mut().push((method, line.to_owned()));
         }
+    }
+
+    struct PanicsOnDrop(&'static str);
+
+    impl Drop for PanicsOnDrop {
+        fn drop(&mut self) {
+            panic!("{}", self.0);
+        }
+    }
+
+    fn in_child() -> bool {
+        std::env::var_os(CHILD).is_some()
+    }
+
+    /// The error of the one stderr line after `prefix`, whose fields must start
+    /// with exactly error, location and backtrace.
+    fn logged_error(stderr: &str, prefix: &str) -> String {
+        let lines: Vec<_> = stderr
+            .lines()
+            .filter_map(|line| line.strip_prefix(prefix))
+            .collect();
+        assert_eq!(lines.len(), 1, "{stderr}");
+        let fields: IndexMap<String, Value> = garcon_js::json::from_str(lines[0]).unwrap();
+        assert_eq!(
+            fields.keys().collect::<Vec<_>>(),
+            ["error", "location", "backtrace"],
+            "{stderr}"
+        );
+        assert!(fields["location"].is_string(), "{stderr}");
+        assert!(
+            fields["backtrace"]
+                .as_str()
+                .is_some_and(|trace| !trace.is_empty()),
+            "{stderr}"
+        );
+        fields["error"].as_str().unwrap().to_owned()
+    }
+
+    /// Reruns one test in a child process, where the hook is process-wide.
+    fn run_child(test: &str, envs: &[(&str, &str)]) -> (bool, String) {
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                &format!("panic_containment::tests::{test}"),
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .envs(envs.iter().copied())
+            .output()
+            .unwrap();
+        (
+            output.status.success(),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        )
     }
 
     #[test]
@@ -533,31 +676,63 @@ mod tests {
     }
 
     #[test]
+    fn a_report_logs_error_location_and_backtrace_before_its_context_fields() {
+        let logs = Written::default();
+        let logger = ScopedLogger::with_sink("test", LogLevel::Error, logs.clone());
+        let report = PanicReport {
+            site: "test.fields",
+            message: "first line\nsecond line".to_owned(),
+            location: None,
+            backtrace: "frames".to_owned(),
+        };
+        report.log_with(
+            &logger,
+            "Synthetic unit panicked",
+            &[
+                ("chatId", Value::from("chat-1")),
+                ("error", Value::from("replaced")),
+            ],
+        );
+        report.log(&logger, "Synthetic unit panicked");
+        assert_eq!(
+            *logs.0.borrow(),
+            [
+                (
+                    LogMethod::Error,
+                    r#"[test] Synthetic unit panicked {"error":"test.fields panicked: first line","location":null,"backtrace":"frames","chatId":"chat-1"}"#
+                        .to_owned()
+                ),
+                (
+                    LogMethod::Error,
+                    r#"[test] Synthetic unit panicked {"error":"test.fields panicked: first line","location":null,"backtrace":"frames"}"#
+                        .to_owned()
+                ),
+            ]
+        );
+    }
+
+    #[test]
     fn installed_hook_emits_one_log_per_panic() {
-        const CHILD: &str = "GARCON_TEST_PANIC_HOOK_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            let output = Command::new(std::env::current_exe().unwrap())
-                .args([
-                    "--exact",
-                    "panic_containment::tests::installed_hook_emits_one_log_per_panic",
-                    "--nocapture",
-                ])
-                .env(CHILD, "1")
-                .env(LOG_LEVEL_VARIABLE, "error")
-                .env("GARCON_RS_TEST_PANIC_SITE", "test.external:1")
-                .output()
-                .unwrap();
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            assert!(output.status.success(), "{stderr}");
+        if !in_child() {
+            let (success, stderr) = run_child(
+                "installed_hook_emits_one_log_per_panic",
+                &[
+                    (LOG_LEVEL_VARIABLE, "error"),
+                    ("GARCON_RS_TEST_PANIC_SITE", "test.external:1"),
+                ],
+            );
+            assert!(success, "{stderr}");
             assert_eq!(stderr.matches("caught-hook-test").count(), 1, "{stderr}");
             assert_eq!(stderr.matches("unhandled-hook-test").count(), 1, "{stderr}");
-            assert!(stderr.contains("[test] handler: test.hook panicked: caught-hook-test"));
-            assert!(stderr.contains("[panic] process: uncontained panicked: unhandled-hook-test"));
             assert_eq!(
-                stderr.lines().filter(|line| *line == "backtrace:").count(),
-                2,
-                "{stderr}"
+                logged_error(&stderr, "[test] handler "),
+                "test.hook panicked: caught-hook-test"
             );
+            assert_eq!(
+                logged_error(&stderr, "[panic] Uncontained panic "),
+                "uncontained panicked: unhandled-hook-test"
+            );
+            assert_eq!(stderr.matches(r#""backtrace":"#).count(), 2, "{stderr}");
             return;
         }
 
@@ -585,13 +760,134 @@ mod tests {
             "handler",
         );
         let _ = catch_unwind(|| panic!("unhandled-hook-test"));
-        #[cfg(feature = "test-support")]
-        {
-            let injected =
-                contain_sync("test.external", || test_fault::maybe_panic("test.external"));
-            assert_eq!(injected.unwrap_err().message, "test fault at test.external");
-            test_fault::maybe_panic("test.external");
+        let injected = contain_sync("test.external", || test_fault::maybe_panic("test.external"));
+        assert_eq!(injected.unwrap_err().message, "test fault at test.external");
+        test_fault::maybe_panic("test.external");
+    }
+
+    #[test]
+    fn uncontained_panic_prints_when_logging_is_silent() {
+        if !in_child() {
+            let (success, stderr) = run_child(
+                "uncontained_panic_prints_when_logging_is_silent",
+                &[(LOG_LEVEL_VARIABLE, "silent")],
+            );
+            assert!(success, "{stderr}");
+            assert_eq!(
+                logged_error(&stderr, "[panic] Uncontained panic "),
+                "uncontained panicked: silent-crash-test"
+            );
+            return;
         }
+
+        install_panic_hook();
+        let _ = catch_unwind(|| panic!("silent-crash-test"));
+    }
+
+    #[test]
+    fn panic_escaping_a_destructor_during_contained_unwind_prints_both_panics() {
+        if !in_child() {
+            let (success, stderr) = run_child(
+                "panic_escaping_a_destructor_during_contained_unwind_prints_both_panics",
+                &[(LOG_LEVEL_VARIABLE, "silent")],
+            );
+            assert!(!success, "{stderr}");
+            let unwinding = stderr.find("[panic] Unwinding panic ").expect(&stderr);
+            let escaping = stderr.find("[panic] Uncontained panic ").expect(&stderr);
+            assert!(unwinding < escaping, "{stderr}");
+            assert_eq!(
+                logged_error(&stderr, "[panic] Unwinding panic "),
+                "unwinding panicked: first-unwind-test"
+            );
+            assert_eq!(
+                logged_error(&stderr, "[panic] Uncontained panic "),
+                "uncontained panicked: drop-during-unwind-test"
+            );
+            assert_eq!(stderr.matches(r#""backtrace":"#).count(), 2, "{stderr}");
+            return;
+        }
+
+        install_panic_hook();
+        let _ = contain_sync("test.double", || {
+            let _escapes = PanicsOnDrop("drop-during-unwind-test");
+            panic!("first-unwind-test");
+        });
+    }
+
+    #[test]
+    fn a_panic_from_a_destroyed_thread_local_prints_before_the_abort() {
+        thread_local! {
+            static ESCAPES: PanicsOnDrop = const { PanicsOnDrop("thread-local-drop-test") };
+        }
+
+        if !in_child() {
+            let (success, stderr) = run_child(
+                "a_panic_from_a_destroyed_thread_local_prints_before_the_abort",
+                &[(LOG_LEVEL_VARIABLE, "silent")],
+            );
+            assert!(!success, "{stderr}");
+            assert_eq!(
+                logged_error(&stderr, "[panic] Uncontained panic "),
+                "uncontained panicked: thread-local-drop-test"
+            );
+            return;
+        }
+
+        install_panic_hook();
+        let _ = std::thread::spawn(|| {
+            // Destructors run in reverse order of registration, so this one runs
+            // after the boundary's capture slot has been destroyed.
+            ESCAPES.with(|_| ());
+            let _ = contain_sync("test.thread_local", || ());
+        })
+        .join();
+    }
+
+    #[test]
+    fn panic_dropping_a_panicked_future_is_logged() {
+        struct PanicsOnPoll {
+            _owned: PanicsOnDrop,
+        }
+
+        impl Future for PanicsOnPoll {
+            type Output = ();
+
+            fn poll(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<()> {
+                panic!("poll-panic-test");
+            }
+        }
+
+        if !in_child() {
+            let (success, stderr) = run_child(
+                "panic_dropping_a_panicked_future_is_logged",
+                &[(LOG_LEVEL_VARIABLE, "error")],
+            );
+            assert!(success, "{stderr}");
+            assert_eq!(
+                stderr.matches("drop-after-poll-test").count(),
+                1,
+                "{stderr}"
+            );
+            assert_eq!(
+                logged_error(&stderr, "[panic] Panic while dropping a panicked future "),
+                "test.drop panicked: drop-after-poll-test"
+            );
+            assert!(!stderr.contains("poll-panic-test"), "{stderr}");
+            return;
+        }
+
+        install_panic_hook();
+        let mut future = pin!(contain_future(
+            "test.drop",
+            PanicsOnPoll {
+                _owned: PanicsOnDrop("drop-after-poll-test"),
+            },
+        ));
+        let cx = &mut Context::from_waker(std::task::Waker::noop());
+        let Poll::Ready(Err(report)) = future.as_mut().poll(cx) else {
+            panic!("poll panic was not returned");
+        };
+        assert_eq!(report.message, "poll-panic-test");
     }
 
     #[tokio::test(start_paused = true)]
@@ -635,7 +931,37 @@ mod tests {
             .await;
     }
 
-    #[cfg(feature = "test-support")]
+    #[tokio::test]
+    async fn a_panicking_logger_does_not_skip_the_supervisor_policy() {
+        struct PanicsOnError;
+
+        impl Logger for PanicsOnError {
+            fn debug(&self, _message: &str) {}
+            fn info(&self, _message: &str) {}
+            fn warn(&self, _message: &str) {}
+            fn error(&self, _message: &str) {
+                panic!("synthetic logger failure");
+            }
+        }
+
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let shutdown = CancellationToken::new();
+                let handle = spawn_supervised_loop(
+                    "test.logger",
+                    Rc::new(PanicsOnError),
+                    CancellationToken::new(),
+                    LoopPolicy::FatalShutdown {
+                        shutdown: shutdown.clone(),
+                    },
+                    || -> std::future::Ready<LoopStep> { panic!("synthetic tick") },
+                );
+                handle.await.unwrap();
+                assert!(shutdown.is_cancelled());
+            })
+            .await;
+    }
+
     #[test]
     fn fault_count_is_scoped_to_the_arming_guard() {
         let arm = test_fault::arm_times("test.fault", 2);

@@ -11,7 +11,10 @@ use tokio::{fs, task, time};
 use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
-use crate::path_boundary::realpath;
+use crate::{
+    panic_containment::{contain_future, contain_sync, defer, panic_logger, test_fault},
+    path_boundary::realpath,
+};
 
 pub const WORKSPACE_LOCK_NAME: &str = ".garcon-workspace.lock";
 
@@ -168,19 +171,21 @@ async fn acquire(
     };
     let stop = CancellationToken::new();
     let ownership = Rc::new(Cell::new(Ownership::Held));
-    let heartbeat = task::spawn_local(maintain_lock(Heartbeat {
-        path: lock_path.clone(),
-        ownership: Rc::clone(&ownership),
-        stale,
-        update,
-        mtime,
-        precision,
-        last_update: clock.now_ms(),
-        next_update: time::Instant::now() + Duration::from_millis(update),
-        clock,
-        stop: stop.clone(),
-        on_compromised: options.on_compromised,
-    }));
+    let heartbeat = task::spawn_local(run_heartbeat(
+        Heartbeat {
+            path: lock_path.clone(),
+            ownership: Rc::clone(&ownership),
+            stale,
+            update,
+            mtime,
+            precision,
+            last_update: clock.now_ms(),
+            next_update: time::Instant::now() + Duration::from_millis(update),
+            clock,
+            stop: stop.clone(),
+        },
+        options.on_compromised,
+    ));
     Ok(WorkspaceLease {
         workspace_dir,
         lock_path,
@@ -351,10 +356,69 @@ struct Heartbeat {
     next_update: time::Instant,
     clock: Rc<dyn Clock>,
     stop: CancellationToken,
-    on_compromised: Option<Box<dyn FnOnce(WorkspaceLeaseCompromised)>>,
 }
 
-async fn maintain_lock(heartbeat: Heartbeat) -> Result<(), ReleaseWorkspaceLeaseError> {
+enum HeartbeatError {
+    Release(io::Error),
+    Compromised(io::Error),
+}
+
+async fn run_heartbeat(
+    heartbeat: Heartbeat,
+    on_compromised: Option<Box<dyn FnOnce(WorkspaceLeaseCompromised)>>,
+) -> Result<(), ReleaseWorkspaceLeaseError> {
+    let stop = heartbeat.stop.clone();
+    let ownership = heartbeat.ownership.clone();
+    let cause = Cell::new(None);
+    let exit_without_handler = on_compromised.is_none();
+    let on_exit = defer(|| {
+        let cause = cause.take().or_else(|| {
+            (!stop.is_cancelled())
+                .then(|| io::Error::other("Workspace lease heartbeat stopped unexpectedly"))
+        });
+        if let Some(cause) = cause {
+            ownership.set(Ownership::Compromised);
+            if let Some(on_compromised) = on_compromised {
+                // The callback must not unwind from a guard during task disposal.
+                if let Err(report) = contain_sync("workspace_lease.on_compromised", || {
+                    on_compromised(WorkspaceLeaseCompromised { cause });
+                }) {
+                    report.log(
+                        &panic_logger("workspace-lease"),
+                        "Compromise handler panicked",
+                    );
+                }
+            } else {
+                use std::io::Write;
+                let _ = writeln!(io::stderr().lock(), "{cause}");
+            }
+        }
+    });
+    match contain_future("workspace_lease.heartbeat", maintain_lock(heartbeat)).await {
+        Ok(Ok(())) => Ok(()),
+        Ok(Err(HeartbeatError::Release(error))) => Err(error.into()),
+        Ok(Err(HeartbeatError::Compromised(error))) => {
+            cause.set(Some(error));
+            on_exit.run_now();
+            // Existing behavior for explicit lock loss without a shutdown owner.
+            if exit_without_handler {
+                std::process::exit(1);
+            }
+            Err(ReleaseWorkspaceLeaseError::AlreadyReleased)
+        }
+        Err(report) => {
+            // A handler may end the process, so the report is written first.
+            report.log(&panic_logger("workspace-lease"), "Heartbeat panicked");
+            on_exit.run_now();
+            if exit_without_handler && ownership.get() == Ownership::Compromised {
+                std::process::exit(1);
+            }
+            Err(ReleaseWorkspaceLeaseError::AlreadyReleased)
+        }
+    }
+}
+
+async fn maintain_lock(heartbeat: Heartbeat) -> Result<(), HeartbeatError> {
     let Heartbeat {
         path,
         ownership,
@@ -366,7 +430,6 @@ async fn maintain_lock(heartbeat: Heartbeat) -> Result<(), ReleaseWorkspaceLease
         mut next_update,
         clock,
         stop,
-        on_compromised,
     } = heartbeat;
     let cause = loop {
         tokio::select! {
@@ -374,12 +437,13 @@ async fn maintain_lock(heartbeat: Heartbeat) -> Result<(), ReleaseWorkspaceLease
             () = stop.cancelled() => {
                 if ownership.get() == Ownership::Held {
                     ownership.set(Ownership::Released);
-                    remove_lock(&path).await?;
+                    remove_lock(&path).await.map_err(HeartbeatError::Release)?;
                 }
                 return Ok(());
             },
             () = time::sleep_until(next_update) => {}
         }
+        test_fault::maybe_panic("workspace_lease.heartbeat");
         // Updates the observed directory, even if dropping the lease removes
         // its path while the filesystem operation is in flight.
         let current = async {
@@ -418,20 +482,104 @@ async fn maintain_lock(heartbeat: Heartbeat) -> Result<(), ReleaseWorkspaceLease
         };
         next_update = time::Instant::now() + Duration::from_millis(delay);
     };
-    ownership.set(Ownership::Compromised);
-    if let Some(on_compromised) = on_compromised {
-        on_compromised(WorkspaceLeaseCompromised { cause });
-    } else {
-        eprintln!("{cause}");
-        std::process::exit(1);
-    }
-    Err(ReleaseWorkspaceLeaseError::AlreadyReleased)
+    Err(HeartbeatError::Compromised(cause))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use garcon_js::ManualClock;
+
+    #[tokio::test(start_paused = true)]
+    async fn heartbeat_panic_reports_compromise_without_releasing_the_lock() {
+        let root = tempfile::tempdir().unwrap();
+        task::LocalSet::new()
+            .run_until(async {
+                let (report, compromised) = tokio::sync::oneshot::channel();
+                let _fault = test_fault::arm_once("workspace_lease.heartbeat");
+                let lease = acquire_workspace_lease(
+                    root.path(),
+                    WorkspaceLeaseOptions {
+                        update_ms: Some(1_000),
+                        retries: Some(0),
+                        on_compromised: Some(Box::new(move |error| {
+                            let _ = report.send(error.to_string());
+                        })),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap();
+                assert_eq!(
+                    time::timeout(Duration::from_secs(3), compromised)
+                        .await
+                        .unwrap()
+                        .unwrap(),
+                    "Workspace lease heartbeat stopped unexpectedly",
+                );
+                let blocked = acquire_workspace_lease(
+                    root.path(),
+                    WorkspaceLeaseOptions {
+                        retries: Some(0),
+                        ..Default::default()
+                    },
+                )
+                .await;
+                assert!(matches!(blocked, Err(AcquireWorkspaceLeaseError::InUse(_))));
+                assert!(matches!(
+                    lease.release().await,
+                    Err(ReleaseWorkspaceLeaseError::AlreadyReleased)
+                ));
+            })
+            .await;
+        assert!(root.path().join(WORKSPACE_LOCK_NAME).is_dir());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn heartbeat_panic_without_a_handler_logs_the_report_then_exits_non_zero() {
+        const CHILD: &str = "GARCON_TEST_LEASE_HEARTBEAT_ROOT";
+        let Some(root) = std::env::var_os(CHILD) else {
+            let root = tempfile::tempdir().unwrap();
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "workspace_lease::tests::heartbeat_panic_without_a_handler_logs_the_report_then_exits_non_zero",
+                    "--nocapture",
+                ])
+                .env(CHILD, root.path())
+                .env(crate::log::LOG_LEVEL_VARIABLE, "error")
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(1), "{stderr}");
+            let report = stderr
+                .find(r#"[workspace-lease] Heartbeat panicked {"error":"workspace_lease.heartbeat panicked: test fault at workspace_lease.heartbeat","location":"#)
+                .expect(&stderr);
+            let cause = stderr
+                .find("Workspace lease heartbeat stopped unexpectedly")
+                .expect(&stderr);
+            assert!(report < cause, "{stderr}");
+            return;
+        };
+
+        task::LocalSet::new()
+            .run_until(async {
+                let _fault = test_fault::arm_once("workspace_lease.heartbeat");
+                let _lease = acquire_workspace_lease(
+                    Path::new(&root),
+                    WorkspaceLeaseOptions {
+                        update_ms: Some(1_000),
+                        retries: Some(0),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap();
+                time::sleep(Duration::from_secs(30)).await;
+            })
+            .await;
+        unreachable!("a heartbeat panic without a handler exits the process");
+    }
 
     #[tokio::test]
     async fn dropping_a_lease_before_the_local_set_ends_removes_the_lock() {

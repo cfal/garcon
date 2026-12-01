@@ -4,12 +4,19 @@
 //! heap in use, the original reports `heapUsedMb: 12`. The Rust monitor
 //! reports rounded resident process memory instead of JS heap usage.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::future::Future;
 use std::rc::Rc;
+use std::time::Duration;
 
 use garcon_js::{math_round, performance_now_ms, timer_delay};
+use tokio_util::sync::CancellationToken;
+
+use crate::{
+    log::create_logger,
+    panic_containment::{LoopPolicy, LoopStep, spawn_supervised_loop, test_fault},
+};
 
 const SAMPLE_INTERVAL_MS: f64 = 100.0;
 const REPORT_THRESHOLD_MS: f64 = 250.0;
@@ -168,26 +175,41 @@ impl ActivityTracker {
         let threshold_ms = options.threshold_ms.unwrap_or(REPORT_THRESHOLD_MS);
         let interval = timer_delay(interval_ms);
         let tracker = Rc::clone(self);
-        let mut expected = (self.now_ms)() + interval_ms;
-        let sampler = tokio::task::spawn_local(async move {
-            loop {
-                tokio::time::sleep(interval).await;
-                let now = (tracker.now_ms)();
-                let stall_ms = now - expected;
-                // The loop was held from at least the missed tick until now.
-                let window_start = expected;
-                expected = now + interval_ms;
-                if stall_ms < threshold_ms {
-                    continue;
+        let expected = Rc::new(Cell::new((self.now_ms)() + interval_ms));
+        let on_stall = Rc::new(on_stall);
+        let stop = CancellationToken::new();
+        drop(spawn_supervised_loop(
+            "event_loop.stall_monitor",
+            Rc::new(create_logger("event-loop")),
+            stop.clone(),
+            LoopPolicy::ContinueNextTick {
+                max_consecutive: 5,
+                // The sampler already waits for one interval at the start of every tick.
+                cooldown: Duration::ZERO,
+            },
+            move || {
+                let (tracker, expected, on_stall) =
+                    (tracker.clone(), expected.clone(), on_stall.clone());
+                async move {
+                    tokio::time::sleep(interval).await;
+                    let now = (tracker.now_ms)();
+                    // The loop was held from at least the missed tick until now.
+                    let window_start = expected.replace(now + interval_ms);
+                    test_fault::maybe_panic("event_loop.stall_monitor");
+                    let stall_ms = now - window_start;
+                    if stall_ms < threshold_ms {
+                        return LoopStep::Continue;
+                    }
+                    on_stall(EventLoopStall {
+                        stall_ms: math_round(stall_ms),
+                        activities: tracker.activities_during(window_start),
+                        heap_used_mb: heap_used_mb(),
+                    });
+                    LoopStep::Continue
                 }
-                on_stall(EventLoopStall {
-                    stall_ms: math_round(stall_ms),
-                    activities: tracker.activities_during(window_start),
-                    heap_used_mb: heap_used_mb(),
-                });
-            }
-        });
-        move || sampler.abort()
+            },
+        ));
+        move || stop.cancel()
     }
 }
 
@@ -240,6 +262,35 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_panicking_tick_does_not_disable_later_stall_reports() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let now = Rc::new(Cell::new(0.0));
+                let clock = now.clone();
+                let tracker = Rc::new(ActivityTracker::new(move || clock.get()));
+                let (stalls, record) = recording_stalls();
+                let _fault = test_fault::arm_once("event_loop.stall_monitor");
+                let stop = tracker.monitor_event_loop_stalls(
+                    record,
+                    EventLoopStallOptions {
+                        interval_ms: Some(20.0),
+                        threshold_ms: Some(10.0),
+                    },
+                );
+                now.set(50.0);
+                tokio::time::sleep(Duration::from_millis(25)).await;
+                assert!(stalls.borrow().is_empty());
+
+                now.set(100.0);
+                tokio::time::sleep(Duration::from_millis(25)).await;
+                stop();
+                assert_eq!(stalls.borrow().len(), 1);
+                assert_eq!(stalls.borrow()[0].stall_ms, 30.0);
+            })
+            .await;
+    }
 
     #[tokio::test(start_paused = true)]
     async fn sampler_measures_stall_with_the_injected_clock() {

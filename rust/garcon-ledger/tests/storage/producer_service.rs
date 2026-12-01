@@ -1,13 +1,22 @@
-use std::{cell::RefCell, future::ready, path::Path, process::Command, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    future::ready,
+    path::Path,
+    process::Command,
+    rc::Rc,
+};
 
 use garcon_contract::{
     chat_command_contracts::PermissionDecisionPayload,
     chat_transient_feed::ChatTransientControlAction,
     chat_types::{AssistantMessage, ChatMessage, UserMessage},
 };
-use garcon_interface::producer::{
-    AgentEstablishedSession, AgentFinalResponse, AgentProducedRow, AgentProducerEvent,
-    AgentRunOutcome,
+use garcon_interface::{
+    producer::{
+        AgentEstablishedSession, AgentFinalResponse, AgentProducedRow, AgentProducerEvent,
+        AgentRunOutcome,
+    },
+    resources::ExecutorResult,
 };
 use garcon_js::{clock::ManualClock, date_parse::date_parse};
 use garcon_ledger::{
@@ -16,6 +25,7 @@ use garcon_ledger::{
     errors::{LedgerError, TranscriptSinkClosedError},
     garcon_command_publication::GarconCommandDispatch,
     input_submission::input_detail,
+    producer_lease::ProducerLease,
     service::{
         AppendInput, PermissionActionability, TranscriptCommitEvent, TranscriptCommitWork,
         TranscriptLedgerService, TranscriptLedgerServiceOptions,
@@ -225,6 +235,44 @@ async fn tlv5_l03_01_core_unit_01_commits_producer_events_synchronously_and_noti
     let native = tempfile::tempdir().unwrap();
     assert_eq!(native_fixture(native.path(), true).await, expected);
     assert_eq!(bun(native.path(), "read")["stored"], expected["stored"]);
+}
+
+#[tokio::test]
+async fn an_open_lease_is_released_only_when_core_closes_it() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let store = store(root.path());
+            initialize(&store, CHAT, VIEW, &[]);
+            let service = Rc::new(TranscriptLedgerService::new(store, Default::default()));
+            let notified = Rc::new(Cell::new(0));
+            let observe = |lease: &ProducerLease| {
+                let notified = notified.clone();
+                let listener = Rc::new(move || -> ExecutorResult<()> {
+                    notified.set(notified.get() + 1);
+                    Ok(())
+                });
+                lease.retain_close_subscription(lease.on_closed(listener).unwrap());
+            };
+
+            let lease = service.open_producer(CHAT, OWNER).unwrap();
+            observe(&lease);
+            service.begin_run(CHAT, Some(RUN)).unwrap();
+            drop(lease);
+            assert_eq!(notified.get(), 0);
+            assert_eq!(service.active_run_id(CHAT).as_deref(), Some(RUN));
+            assert!(service.open_producer(CHAT, OWNER).is_err());
+            service.close_producer(CHAT).unwrap();
+            assert_eq!(notified.get(), 1);
+            assert_eq!(service.active_run_id(CHAT), None);
+
+            let lease = service.open_producer(CHAT, OWNER).unwrap();
+            observe(&lease);
+            drop(lease);
+            drop(service);
+            assert_eq!(notified.get(), 1);
+        })
+        .await;
 }
 
 #[tokio::test]
