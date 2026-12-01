@@ -27,6 +27,14 @@
     ],
     "controller-dials": [
       {
+        "suite": "integration-tests/tests/server/executor-rpc-continuity.test.ts",
+        "test": "a new chat start into a silent link fails in time without creating the chat (remote-controller-dials)",
+        "path": "$.broadcasts[\"[null,\\\"executors-changed\\\"]\"][\"1\"]",
+        "expected": "3 items",
+        "actual": "4 items: [{\"executors\":[{\"id\":\"local\",\"label\":\"Local\",\"kind\":\"local\",\"enabled\":true,\"direction\":null,\"allowControllerCli\":true...",
+        "note": "Both sockets receive an extra bulk-reconnecting state and retain EXECUTOR_BULK_UNAVAILABLE, which Bun does not set. Reproduced in both release samples of this lane at 662398497."
+      },
+      {
         "suite": "integration-tests/tests/server/codex-scripted-ledger.test.ts",
         "test": "[TLV5-L10.02-CODEX-SCRIPTED-01] reloads only the bound Codex thread without duplicating the frozen prefix",
         "path": "$.broadcastOrder[\"1\"][\"{{chatId1}}\"]",
@@ -116,6 +124,14 @@
       }
     ],
     "worker-dials": [
+      {
+        "suite": "integration-tests/tests/server/executor-rpc-continuity.test.ts",
+        "test": "a new chat start into a silent link fails in time without creating the chat (remote-executor-dials)",
+        "path": "$.broadcasts[\"[null,\\\"executors-changed\\\"]\"][\"1\"]",
+        "expected": "3 items",
+        "actual": "4 items: [{\"executors\":[{\"id\":\"local\",\"label\":\"Local\",\"kind\":\"local\",\"enabled\":true,\"direction\":null,\"allowControllerCli\":true...",
+        "note": "Both sockets receive an extra bulk-reconnecting state and retain EXECUTOR_BULK_UNAVAILABLE, which Bun does not set. Reproduced in both release samples of this lane at 662398497."
+      },
       {
         "suite": "integration-tests/tests/server/garcon-tickets.test.ts",
         "test": "Garcon ticket commands > pages comments with exact revision fences and disables commands without disabling human management",
