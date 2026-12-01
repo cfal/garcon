@@ -63,6 +63,7 @@ const INLINE_STACK_FACTOR: usize = if cfg!(all(
     5
 };
 const PROJECTION_SITE: &str = "codex.code_mode.projection";
+const LOG_SCOPE: &str = "codex-code-mode";
 
 struct RecognizedProgram<'a> {
     commands: Vec<String>,
@@ -125,11 +126,14 @@ fn on_projection_thread<T: Send>(
 fn settle(
     projected: io::Result<Result<Option<CodexCodeModeCommandProjection>, PanicReport>>,
 ) -> Option<CodexCodeModeCommandProjection> {
-    let logger = create_logger("codex-code-mode");
     match projected {
         Ok(Ok(projection)) => return projection,
-        Ok(Err(report)) => report.log_with(&logger, "Code Mode projection", &[]),
-        Err(error) => logger.warn(&format!("Code Mode projection thread failed: {error}")),
+        Ok(Err(report)) => {
+            report.log_with(&create_logger(LOG_SCOPE), "Code Mode projection", &[]);
+        }
+        Err(error) => {
+            create_logger(LOG_SCOPE).warn(&format!("Code Mode projection thread failed: {error}"))
+        }
     }
     None
 }
