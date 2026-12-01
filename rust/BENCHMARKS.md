@@ -11,7 +11,7 @@ Compare Bun and Rust within each session only. The earlier run and the lift cand
 - Clients share the host CPUs with the server. HTTP uses one persistent connection per client and drains the body. WebSocket clients send the next ping only after its matching application pong.
 - CPU is user plus system time of the server process tree (including children reaped by their parents); sampled at the measurement boundaries in kernel ticks. RSS sums resident bytes across the tree and can count shared pages more than once.
 - Assets: 1,831.1 KiB largest JS and 4.6 KiB CSS. Paging selects 100 rows at the tail and at ordinals 901 through 1,000 of an identical 10,000-row ledger.
-- Native is launched with `GARCON_RS_CONTROLLER=native` and its fallback log must be empty. The default front door still launches the original; its fallback logging is enabled in this comparison.
+- Native was launched with `GARCON_RS_CONTROLLER=native` and its fallback log had to be empty. The default front door, which launched the original and is listed with its fallback logging enabled, was a mode of `garcon-server` at this commit; it and that variable were removed afterwards, so the "Default front door" rows describe a configuration that no longer exists.
 
 Workloads ran first, followed by core. Before each round the runner waited for the other build lanes and held their launch locks until the round ended. Start load averages below are 1 / 5 / 15 minutes; no round overlapped another lane job.
 
