@@ -197,7 +197,7 @@ async fn tlv5_l07_10_test_07_claude_retirement_releases_routes_and_deadlines_wit
                 Outcome::Finished(Some("Peer completed.".into()))
             )]
         );
-        runtime.shutdown().await;
+        runtime.shutdown().await.unwrap();
         assert!(runtime.sessions.borrow().is_empty());
         assert!(runtime.pending_permissions.borrow().is_empty());
     })
@@ -240,7 +240,7 @@ async fn tlv5_l07_06_claude_unit_01_keeps_routing_continuation_output_until_clau
             published.terminal(),
             [("run-continuation".to_owned(), Outcome::Finished(Some("Background build finished.".into())))]
         );
-        fixture.runtime.shutdown().await;
+        fixture.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -271,7 +271,7 @@ async fn settles_at_idle_when_a_background_task_completed_before_the_input_resul
             [("run-background-completed".to_owned(), Outcome::Finished(Some("Checks passed; merged.".into())))]
         );
         assert!(fixture.logger.at("info").iter().all(|(message, _)| message != "Claude CLI became idle while a background continuation remains pending"));
-        fixture.runtime.shutdown().await;
+        fixture.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -311,7 +311,7 @@ async fn keeps_waiting_at_idle_while_a_background_task_is_still_running() {
             published.terminal(),
             [("run-background-pending".to_owned(), Outcome::Finished(Some("Build finished.".into())))]
         );
-        fixture.runtime.shutdown().await;
+        fixture.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -369,7 +369,7 @@ async fn tlv5_perm_09_claude_unit_01_rejects_and_logs_a_permission_without_an_ac
         for sensitive in ["sensitive-native-request-id", "sensitive-tool-id", "sensitive-command-must-not-be-logged"] {
             assert!(!warnings.contains(sensitive));
         }
-        fixture.runtime.shutdown().await;
+        fixture.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -411,7 +411,7 @@ async fn ignores_a_result_correlated_to_another_user_input() {
                 Outcome::Finished(Some("correlated response".into()))
             )]
         );
-        fixture.runtime.shutdown().await;
+        fixture.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -443,7 +443,7 @@ async fn cancels_a_pending_permission_when_claude_abandons_its_control_request()
             .push(json!({"type":"result","is_error":false,"result":"done"}));
         enqueue_provider_state(&fixture.fake, "idle");
         turn.await.unwrap().unwrap();
-        fixture.runtime.shutdown().await;
+        fixture.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -482,7 +482,7 @@ async fn publishes_the_reason_claude_code_gives_for_a_permission_it_raises_in_by
         fixture.fake.push(json!({"type":"result","is_error":false,"result":"done"}));
         enqueue_provider_state(&fixture.fake, "idle");
         turn.await.unwrap().unwrap();
-        fixture.runtime.shutdown().await;
+        fixture.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -543,7 +543,7 @@ async fn tlv5_perm_01_claude_unit_01_tlv5_perm_04_claude_unit_01_keeps_reused_cl
         fixture.fake.push(json!({"type":"result","is_error":false,"result":"done"}));
         enqueue_provider_state(&fixture.fake, "idle");
         turn.await.unwrap().unwrap();
-        fixture.runtime.shutdown().await;
+        fixture.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -576,7 +576,7 @@ async fn cancels_a_pending_permission_after_name_settles_the_turn() {
             turn.await.unwrap().unwrap();
             until(|| published.permissions().len() == 2).await;
             assert_eq!(published.permission_kinds(), ["requested", "cancelled"]);
-            fixture.runtime.shutdown().await;
+            fixture.runtime.shutdown().await.unwrap();
         })
         .await;
     }
@@ -620,7 +620,7 @@ async fn fails_an_active_turn_when_a_permission_response_cannot_flush() {
             events.failures(),
             ["Claude CLI write failed: permission flush exploded"]
         );
-        fixture.runtime.shutdown().await;
+        fixture.runtime.shutdown().await.unwrap();
     })
     .await;
 }

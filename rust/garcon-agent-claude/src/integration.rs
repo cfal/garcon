@@ -233,10 +233,10 @@ impl AgentIntegrationClass for ClaudeAgentIntegration {
                     let login = login.clone();
                     let commands = commands.clone();
                     async move {
-                        runtime.shutdown().await;
+                        let (runtime, commands) =
+                            tokio::join!(runtime.shutdown(), commands.shutdown());
                         login.stop();
-                        commands.clear();
-                        Ok(())
+                        runtime.and(commands)
                     }
                     .boxed_local()
                 }
