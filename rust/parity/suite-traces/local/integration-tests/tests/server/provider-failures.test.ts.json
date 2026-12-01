@@ -1,5 +1,6 @@
 {
   "provider failures > commits a failed turn before dispatching its queued successor": {
+    "projection": 4,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -568,11 +569,6 @@
             {
               "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "running"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
               "detail": null
             },
             {
@@ -609,37 +605,12 @@
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "error"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
               "detail": "error"
             },
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
               "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "complete"
             },
             {
               "type": "chat-activity-updated",
@@ -838,21 +809,26 @@
             }
           ]
         }
-      }
-    },
-    "replyPayloads": {
-      "1": {
-        "{{requestOnSocket1-1}}": [
-          {
-            "serverTime": "{{timestamp}}",
-            "processing": {
-              "outcome": "snapshot",
-              "chats": []
+      },
+      "lifetime": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-session-created",
+              "chat": "{{chatId1}}"
             },
-            "serverInstanceId": "{{uuid}}",
-            "type": "ws-pong"
-          }
-        ]
+            {
+              "type": "agent-run-failed",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn1}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn2}}"
+            }
+          ]
+        }
       }
     },
     "receiveOrder": {
@@ -1028,9 +1004,25 @@
           "finished"
         ]
       ]
+    },
+    "replyPayloads": {
+      "1": {
+        "{{requestOnSocket1-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ]
+      }
     }
   },
   "provider failures > does not let a failure in one chat disturb a concurrent chat": {
+    "projection": 4,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1715,11 +1707,6 @@
             {
               "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "running"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
               "detail": null
             },
             {
@@ -1729,11 +1716,6 @@
             }
           ],
           "{{chatId2}}": [
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId2}}",
-              "detail": "running"
-            },
             {
               "type": "chat-processing-updated",
               "chat": "{{chatId2}}",
@@ -1763,21 +1745,6 @@
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "error"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
               "detail": "error"
             }
           ],
@@ -1786,21 +1753,6 @@
               "type": "chat-activity-updated",
               "chat": "{{chatId2}}",
               "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId2}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId2}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId2}}",
-              "detail": "complete"
             },
             {
               "type": "chat-activity-updated",
@@ -2058,70 +2010,6 @@
         }
       }
     },
-    "replyPayloads": {
-      "1": {
-        "{{requestOnSocket1-1}}": [
-          {
-            "serverTime": "{{timestamp}}",
-            "processing": {
-              "outcome": "snapshot",
-              "chats": []
-            },
-            "serverInstanceId": "{{uuid}}",
-            "type": "ws-pong"
-          }
-        ],
-        "{{requestOnSocket1-2}}": [
-          {
-            "processing": {
-              "outcome": "snapshot",
-              "chats": [
-                {
-                  "chatId": "{{chatId2}}",
-                  "phase": "running"
-                }
-              ]
-            },
-            "controlResults": [
-              {
-                "chatId": "{{chatId1}}",
-                "outcome": "snapshot",
-                "control": {
-                  "serverInstanceId": "{{uuid}}",
-                  "queue": {
-                    "entries": [],
-                    "steeringEntryId": null,
-                    "recentlyDispatched": [],
-                    "pause": null,
-                    "reorderRevision": 0
-                  },
-                  "version": 0,
-                  "updatedAt": null
-                }
-              },
-              {
-                "chatId": "{{chatId2}}",
-                "outcome": "snapshot",
-                "control": {
-                  "serverInstanceId": "{{uuid}}",
-                  "queue": {
-                    "entries": [],
-                    "steeringEntryId": null,
-                    "recentlyDispatched": [],
-                    "pause": null,
-                    "reorderRevision": 0
-                  },
-                  "version": 0,
-                  "updatedAt": null
-                }
-              }
-            ],
-            "serverInstanceId": "{{uuid}}",
-            "type": "reconnect-state"
-          }
-        ]
-      }
-    },
     "receiveOrder": {
       "1": [
         [
@@ -2318,9 +2206,74 @@
           "finished"
         ]
       ]
+    },
+    "replyPayloads": {
+      "1": {
+        "{{requestOnSocket1-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ],
+        "{{requestOnSocket1-2}}": [
+          {
+            "processing": {
+              "outcome": "snapshot",
+              "chats": [
+                {
+                  "chatId": "{{chatId2}}",
+                  "phase": "running"
+                }
+              ]
+            },
+            "controlResults": [
+              {
+                "chatId": "{{chatId1}}",
+                "outcome": "snapshot",
+                "control": {
+                  "serverInstanceId": "{{uuid}}",
+                  "queue": {
+                    "entries": [],
+                    "steeringEntryId": null,
+                    "recentlyDispatched": [],
+                    "pause": null,
+                    "reorderRevision": 0
+                  },
+                  "version": 0,
+                  "updatedAt": null
+                }
+              },
+              {
+                "chatId": "{{chatId2}}",
+                "outcome": "snapshot",
+                "control": {
+                  "serverInstanceId": "{{uuid}}",
+                  "queue": {
+                    "entries": [],
+                    "steeringEntryId": null,
+                    "recentlyDispatched": [],
+                    "pause": null,
+                    "reorderRevision": 0
+                  },
+                  "version": 0,
+                  "updatedAt": null
+                }
+              }
+            ],
+            "serverInstanceId": "{{uuid}}",
+            "type": "reconnect-state"
+          }
+        ]
+      }
     }
   },
   "provider failures > records HTTP, SSE, empty-stream, and truncated-stream failures honestly": {
+    "projection": 4,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3202,22 +3155,12 @@
             {
               "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "running"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
               "detail": null
             },
             {
               "type": "agent-run-failed",
               "chat": "{{chatId1}}",
               "detail": "{{turn1}}"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
-              "detail": "running"
             },
             {
               "type": "chat-processing-updated",
@@ -3242,22 +3185,12 @@
             {
               "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "running"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
               "detail": null
             },
             {
               "type": "agent-run-failed",
               "chat": "{{chatId1}}",
               "detail": "{{turn3}}"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
-              "detail": "running"
             },
             {
               "type": "chat-processing-updated",
@@ -3282,22 +3215,12 @@
             {
               "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "running"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
               "detail": null
             },
             {
               "type": "agent-run-failed",
               "chat": "{{chatId1}}",
               "detail": "{{turn5}}"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
-              "detail": "running"
             },
             {
               "type": "chat-processing-updated",
@@ -3328,7 +3251,7 @@
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": "working"
+              "detail": "error"
             },
             {
               "type": "chat-activity-updated",
@@ -3343,42 +3266,12 @@
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": "error"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
               "detail": "working"
             },
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
               "detail": "error"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "error"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
             },
             {
               "type": "chat-activity-updated",
@@ -3393,21 +3286,6 @@
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": "error"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
               "detail": "working"
             },
             {
@@ -3418,52 +3296,7 @@
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": "error"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
               "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "error"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "error"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "error"
             },
             {
               "type": "chat-activity-updated",
@@ -3869,21 +3702,46 @@
             }
           ]
         }
-      }
-    },
-    "replyPayloads": {
-      "1": {
-        "{{requestOnSocket1-1}}": [
-          {
-            "serverTime": "{{timestamp}}",
-            "processing": {
-              "outcome": "snapshot",
-              "chats": []
+      },
+      "lifetime": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-session-created",
+              "chat": "{{chatId1}}"
             },
-            "serverInstanceId": "{{uuid}}",
-            "type": "ws-pong"
-          }
-        ]
+            {
+              "type": "agent-run-failed",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn1}}"
+            },
+            {
+              "type": "agent-run-failed",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn2}}"
+            },
+            {
+              "type": "agent-run-failed",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn3}}"
+            },
+            {
+              "type": "agent-run-failed",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn4}}"
+            },
+            {
+              "type": "agent-run-failed",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn5}}"
+            },
+            {
+              "type": "agent-run-failed",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn6}}"
+            }
+          ]
+        }
       }
     },
     "receiveOrder": {
@@ -4276,9 +4134,25 @@
           "agent-run-failed"
         ]
       ]
+    },
+    "replyPayloads": {
+      "1": {
+        "{{requestOnSocket1-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ]
+      }
     }
   },
   "provider failures > removes a failed queue entry and pauses its undispatched successor": {
+    "projection": 4,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -5099,11 +4973,6 @@
             {
               "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "running"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
               "detail": null
             },
             {
@@ -5155,31 +5024,6 @@
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "complete"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
               "detail": "complete"
             },
             {
@@ -5195,17 +5039,7 @@
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": "error"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
               "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "complete"
             },
             {
               "type": "chat-activity-updated",
@@ -5492,21 +5326,31 @@
             }
           ]
         }
-      }
-    },
-    "replyPayloads": {
-      "1": {
-        "{{requestOnSocket1-1}}": [
-          {
-            "serverTime": "{{timestamp}}",
-            "processing": {
-              "outcome": "snapshot",
-              "chats": []
+      },
+      "lifetime": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-session-created",
+              "chat": "{{chatId1}}"
             },
-            "serverInstanceId": "{{uuid}}",
-            "type": "ws-pong"
-          }
-        ]
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn1}}"
+            },
+            {
+              "type": "agent-run-failed",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn2}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn3}}"
+            }
+          ]
+        }
       }
     },
     "receiveOrder": {
@@ -5755,9 +5599,25 @@
           "finished"
         ]
       ]
+    },
+    "replyPayloads": {
+      "1": {
+        "{{requestOnSocket1-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ]
+      }
     }
   },
   "provider failures > skips malformed SSE data and retains a later valid completion": {
+    "projection": 4,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -6181,11 +6041,6 @@
             {
               "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "running"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
               "detail": null
             },
             {
@@ -6203,21 +6058,6 @@
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
               "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "complete"
             },
             {
               "type": "chat-activity-updated",
@@ -6374,21 +6214,6 @@
         }
       }
     },
-    "replyPayloads": {
-      "1": {
-        "{{requestOnSocket1-1}}": [
-          {
-            "serverTime": "{{timestamp}}",
-            "processing": {
-              "outcome": "snapshot",
-              "chats": []
-            },
-            "serverInstanceId": "{{uuid}}",
-            "type": "ws-pong"
-          }
-        ]
-      }
-    },
     "receiveOrder": {
       "1": [
         [
@@ -6506,6 +6331,21 @@
           "settings-changed"
         ]
       ]
+    },
+    "replyPayloads": {
+      "1": {
+        "{{requestOnSocket1-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ]
+      }
     }
   }
 }

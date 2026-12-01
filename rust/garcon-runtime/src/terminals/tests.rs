@@ -5,6 +5,7 @@ use std::future::Future;
 use std::rc::Rc;
 use std::time::Duration;
 
+use garcon_base::event_loop::microtask_hop;
 use garcon_contract::terminal::{
     TERMINAL_MAX_INPUT_BYTES, TerminalAttachIntent, TerminalCreateRequest,
     TerminalErrorCode as Code, TerminalMetadata, TerminalProcessStatus as Process,
@@ -892,7 +893,7 @@ async fn terminate_ends_the_terminal_before_its_caller_continues() {
 }
 
 #[tokio::test]
-async fn operations_handed_over_before_a_detach_a_takeover_or_a_terminate_are_all_written() {
+async fn accepted_inputs_reach_the_terminal_before_a_detach_a_takeover_or_a_terminate() {
     run(async {
         for change in ["detach", "takeover", "terminate"] {
             let (_temp, options, spawns) = options();
@@ -905,14 +906,16 @@ async fn operations_handed_over_before_a_detach_a_takeover_or_a_terminate_are_al
             let pty = spawns.borrow()[0].pty.clone();
             // The shell reads nothing, so the PTY's writer thread holds what it was handed.
             pty.hold.set(true);
-            for input in ["first", "second", "third"] {
+
+            // Two inputs are accepted and the change follows one microtask later. The original
+            // has then run their operation chain; a drain that suspends between the two loses
+            // the second to the change's ownership guard.
+            for input in ["first", "second"] {
                 manager
                     .input(alice(), peer.clone(), &id, input.into())
                     .unwrap();
             }
-            until(|| pty.handed.borrow().len() == 3).await;
-            assert!(pty.operations.borrow().is_empty(), "{change}");
-
+            microtask_hop().await;
             match change {
                 "detach" => {
                     manager.detach_peer(&alice(), &(peer.clone() as Rc<dyn TerminalPeer>));
@@ -930,23 +933,21 @@ async fn operations_handed_over_before_a_detach_a_takeover_or_a_terminate_are_al
                         .unwrap();
                 }
             }
-            // Nothing handed over before the change is lost, and nothing queued after it is
-            // handed over at all.
             assert!(
                 manager.input(alice(), peer, &id, "late".into()).is_err(),
                 "{change}: a queued input after the change"
             );
+            assert_eq!(
+                &*pty.handed.borrow(),
+                &[Op::Write("first".into()), Op::Write("second".into())],
+                "{change}: both accepted inputs were handed over before the change"
+            );
             pty.flush();
             assert_eq!(
                 &*pty.operations.borrow(),
-                &[
-                    Op::Write("first".into()),
-                    Op::Write("second".into()),
-                    Op::Write("third".into())
-                ],
+                &[Op::Write("first".into()), Op::Write("second".into())],
                 "{change}"
             );
-            assert_eq!(pty.handed.borrow().len(), 3, "{change}");
         }
     })
     .await;

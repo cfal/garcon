@@ -392,6 +392,7 @@ pub(in crate::server::tests) struct Provider {
     pub(super) before_configuration: Cell<Option<ConfigurationObserver>>,
     pub(super) configuration_applies: RefCell<Vec<AgentSessionConfigurationUpdate>>,
     pub(super) before_start: Cell<Option<StartObserver>>,
+    pub(super) start_reply_after_terminal: Cell<Option<oneshot::Receiver<ExecutorResult<()>>>>,
     pub(super) resume_barrier: Cell<Option<Barrier>>,
     pub(super) held_terminal: Cell<Option<oneshot::Sender<HeldRun>>>,
     pub(super) resume_admission_barrier: Cell<Option<Barrier>>,
@@ -552,6 +553,20 @@ impl AgentExecutionV5 for Provider {
                 session: established,
             }),
         )?;
+        if let Some(reply) = self.start_reply_after_terminal.take() {
+            publish(
+                &self.listeners,
+                &context,
+                AgentProducerNotificationEvent::Provider(AgentProducerEvent::RunEnded {
+                    run_id: context.run_id.clone(),
+                    outcome: AgentRunOutcome::Finished {
+                        final_response: None,
+                    },
+                    working_directory: None,
+                }),
+            )?;
+            reply.await??;
+        }
         Ok(handle(&context))
     }
 

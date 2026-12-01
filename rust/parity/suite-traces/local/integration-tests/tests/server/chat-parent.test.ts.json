@@ -1,5 +1,6 @@
 {
   "fork keeps lineage through parent assignment, replacement, clearing and restart": {
+    "projection": 4,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1027,11 +1028,6 @@
             {
               "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "running"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
               "detail": null
             },
             {
@@ -1049,11 +1045,6 @@
             {
               "type": "chat-processing-updated",
               "chat": "{{chatId2}}",
-              "detail": "running"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId2}}",
               "detail": null
             },
             {
@@ -1063,11 +1054,6 @@
             }
           ],
           "{{chatId3}}": [
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId3}}",
-              "detail": "running"
-            },
             {
               "type": "chat-processing-updated",
               "chat": "{{chatId3}}",
@@ -1097,21 +1083,6 @@
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "complete"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
               "detail": "complete"
             }
           ],
@@ -1124,21 +1095,6 @@
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId2}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId2}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId2}}",
-              "detail": "complete"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId2}}",
               "detail": "complete"
             }
           ],
@@ -1147,21 +1103,6 @@
               "type": "chat-activity-updated",
               "chat": "{{chatId3}}",
               "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId3}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId3}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId3}}",
-              "detail": "complete"
             },
             {
               "type": "chat-activity-updated",
@@ -1589,34 +1530,6 @@
         }
       }
     },
-    "replyPayloads": {
-      "1": {
-        "{{requestOnSocket1-1}}": [
-          {
-            "serverTime": "{{timestamp}}",
-            "processing": {
-              "outcome": "snapshot",
-              "chats": []
-            },
-            "serverInstanceId": "{{uuid}}",
-            "type": "ws-pong"
-          }
-        ]
-      },
-      "2": {
-        "{{requestOnSocket2-1}}": [
-          {
-            "serverTime": "{{timestamp}}",
-            "processing": {
-              "outcome": "snapshot",
-              "chats": []
-            },
-            "serverInstanceId": "{{uuid}}",
-            "type": "ws-pong"
-          }
-        ]
-      }
-    },
     "receiveOrder": {
       "1": [
         [
@@ -1933,9 +1846,38 @@
           "ws-pong"
         ]
       ]
+    },
+    "replyPayloads": {
+      "1": {
+        "{{requestOnSocket1-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ]
+      },
+      "2": {
+        "{{requestOnSocket2-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ]
+      }
     }
   },
   "handoff keeps lineage through parent assignment, replacement, clearing and restart": {
+    "projection": 4,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3141,11 +3083,6 @@
             {
               "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "running"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
               "detail": null
             },
             {
@@ -3155,11 +3092,6 @@
             }
           ],
           "{{chatId2}}": [
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId2}}",
-              "detail": "running"
-            },
             {
               "type": "chat-processing-updated",
               "chat": "{{chatId2}}",
@@ -3185,11 +3117,6 @@
             {
               "type": "chat-processing-updated",
               "chat": "{{chatId3}}",
-              "detail": "running"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId3}}",
               "detail": null
             },
             {
@@ -3199,11 +3126,6 @@
             }
           ],
           "{{chatId4}}": [
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId4}}",
-              "detail": "running"
-            },
             {
               "type": "chat-processing-updated",
               "chat": "{{chatId4}}",
@@ -3233,21 +3155,6 @@
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "complete"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
               "detail": "complete"
             }
           ],
@@ -3256,21 +3163,6 @@
               "type": "chat-activity-updated",
               "chat": "{{chatId2}}",
               "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId2}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId2}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId2}}",
-              "detail": "complete"
             },
             {
               "type": "chat-activity-updated",
@@ -3287,21 +3179,6 @@
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId3}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId3}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId3}}",
-              "detail": "complete"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId3}}",
               "detail": "complete"
             }
           ],
@@ -3310,21 +3187,6 @@
               "type": "chat-activity-updated",
               "chat": "{{chatId4}}",
               "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId4}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId4}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId4}}",
-              "detail": "complete"
             },
             {
               "type": "chat-activity-updated",
@@ -3899,34 +3761,6 @@
         }
       }
     },
-    "replyPayloads": {
-      "1": {
-        "{{requestOnSocket1-1}}": [
-          {
-            "serverTime": "{{timestamp}}",
-            "processing": {
-              "outcome": "snapshot",
-              "chats": []
-            },
-            "serverInstanceId": "{{uuid}}",
-            "type": "ws-pong"
-          }
-        ]
-      },
-      "2": {
-        "{{requestOnSocket2-1}}": [
-          {
-            "serverTime": "{{timestamp}}",
-            "processing": {
-              "outcome": "snapshot",
-              "chats": []
-            },
-            "serverInstanceId": "{{uuid}}",
-            "type": "ws-pong"
-          }
-        ]
-      }
-    },
     "receiveOrder": {
       "1": [
         [
@@ -4322,9 +4156,38 @@
           "ws-pong"
         ]
       ]
+    },
+    "replyPayloads": {
+      "1": {
+        "{{requestOnSocket1-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ]
+      },
+      "2": {
+        "{{requestOnSocket2-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ]
+      }
     }
   },
   "parent edits persist, broadcast, and converge through real CLI processes without changing transcripts or order": {
+    "projection": 4,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -5331,11 +5194,6 @@
             {
               "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "running"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
               "detail": null
             },
             {
@@ -5353,11 +5211,6 @@
             {
               "type": "chat-processing-updated",
               "chat": "{{chatId2}}",
-              "detail": "running"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId2}}",
               "detail": null
             },
             {
@@ -5367,11 +5220,6 @@
             }
           ],
           "{{chatId3}}": [
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId3}}",
-              "detail": "running"
-            },
             {
               "type": "chat-processing-updated",
               "chat": "{{chatId3}}",
@@ -5401,21 +5249,6 @@
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "complete"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
               "detail": "complete"
             }
           ],
@@ -5428,21 +5261,6 @@
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId2}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId2}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId2}}",
-              "detail": "complete"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId2}}",
               "detail": "complete"
             }
           ],
@@ -5451,21 +5269,6 @@
               "type": "chat-activity-updated",
               "chat": "{{chatId3}}",
               "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId3}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId3}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId3}}",
-              "detail": "complete"
             },
             {
               "type": "chat-activity-updated",
@@ -5882,34 +5685,6 @@
         }
       }
     },
-    "replyPayloads": {
-      "1": {
-        "{{requestOnSocket1-1}}": [
-          {
-            "serverTime": "{{timestamp}}",
-            "processing": {
-              "outcome": "snapshot",
-              "chats": []
-            },
-            "serverInstanceId": "{{uuid}}",
-            "type": "ws-pong"
-          }
-        ]
-      },
-      "2": {
-        "{{requestOnSocket2-1}}": [
-          {
-            "serverTime": "{{timestamp}}",
-            "processing": {
-              "outcome": "snapshot",
-              "chats": []
-            },
-            "serverInstanceId": "{{uuid}}",
-            "type": "ws-pong"
-          }
-        ]
-      }
-    },
     "receiveOrder": {
       "1": [
         [
@@ -6212,6 +5987,34 @@
           "parent-updated"
         ]
       ]
+    },
+    "replyPayloads": {
+      "1": {
+        "{{requestOnSocket1-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ]
+      },
+      "2": {
+        "{{requestOnSocket2-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ]
+      }
     }
   }
 }

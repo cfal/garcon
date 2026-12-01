@@ -1,5 +1,61 @@
 {
   "refuses an ill-formed Shell steer queued before executor discovery (remote-executor-dials)": {
+    "projection": 4,
+    "broadcastOrder": {
+      "1": {
+        "{{chatId1}}": [
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          }
+        ]
+      },
+      "2": {
+        "{{chatId1}}": [
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-failed"
+          },
+          {
+            "type": "chat-processing-updated"
+          }
+        ]
+      }
+    },
     "broadcasts": {
       "[\"{{chatId1}}\",\"agent-run-failed\"]": {
         "2": [
@@ -721,17 +777,36 @@
             "type": "settings-changed"
           }
         ]
+      },
+      "[null,\"transcript-search-status\"]": {
+        "2": [
+          {
+            "status": {
+              "activeChat": null,
+              "backlogRows": 0,
+              "chats": {
+                "failed": 0,
+                "indexed": 0,
+                "pending": 0,
+                "total": 0,
+                "unindexed": 0
+              },
+              "lastErrorCode": null,
+              "phase": "disabled",
+              "queuedJobs": 0,
+              "resync": null,
+              "updatedAt": "{{timestamp}}",
+              "version": 1
+            },
+            "type": "transcript-search-status"
+          }
+        ]
       }
     },
     "chatOrder": {
       "processing": {
         "1": {
           "{{chatId1}}": [
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
-              "detail": "running"
-            },
             {
               "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
@@ -757,19 +832,9 @@
               "detail": null
             },
             {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
-            },
-            {
               "type": "agent-run-failed",
               "chat": "{{chatId1}}",
               "detail": "{{turn1}}"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
             }
           ]
         }
@@ -781,21 +846,6 @@
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
               "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "complete"
             },
             {
               "type": "chat-activity-updated",
@@ -814,17 +864,7 @@
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": null
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
               "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "error"
             },
             {
               "type": "chat-activity-updated",
@@ -1080,51 +1120,26 @@
           ]
         }
       },
+      "transcript-search-status": {
+        "2": {
+          "global": [
+            {
+              "type": "transcript-search-status",
+              "chat": null,
+              "detail": "disabled"
+            }
+          ]
+        }
+      },
       "executors-changed": {
         "2": {
           "global": [
             {
               "type": "executors-changed",
               "chat": null
-            },
-            {
-              "type": "executors-changed",
-              "chat": null
-            },
-            {
-              "type": "executors-changed",
-              "chat": null
             }
           ]
         }
-      }
-    },
-    "replyPayloads": {
-      "1": {
-        "{{requestOnSocket1-1}}": [
-          {
-            "serverTime": "{{timestamp}}",
-            "processing": {
-              "outcome": "snapshot",
-              "chats": []
-            },
-            "serverInstanceId": "{{uuid}}",
-            "type": "ws-pong"
-          }
-        ]
-      },
-      "3": {
-        "{{requestOnSocket3-1}}": [
-          {
-            "serverTime": "{{timestamp}}",
-            "processing": {
-              "outcome": "snapshot",
-              "chats": []
-            },
-            "serverInstanceId": "{{uuid}}",
-            "type": "ws-pong"
-          }
-        ]
       }
     },
     "receiveOrder": {
@@ -1273,6 +1288,11 @@
         ],
         [
           null,
+          "transcript-search-status",
+          "disabled"
+        ],
+        [
+          null,
           "executors-changed"
         ],
         [
@@ -1336,6 +1356,34 @@
           "ws-pong"
         ]
       ]
+    },
+    "replyPayloads": {
+      "1": {
+        "{{requestOnSocket1-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ]
+      },
+      "3": {
+        "{{requestOnSocket3-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ]
+      }
     }
   }
 }

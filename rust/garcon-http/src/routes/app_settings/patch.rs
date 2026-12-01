@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use garcon_base::http_error::json_error;
 use garcon_contract::{
     generation_prompts::{
@@ -56,16 +58,18 @@ struct Patch {
 }
 
 pub(super) async fn apply(
-    settings: &SettingsStore,
-    host: &dyn AppSettingsHost,
-    input: &Value,
+    settings: Rc<SettingsStore>,
+    host: Rc<dyn AppSettingsHost>,
+    input: Value,
     disable_idle_timeout: impl FnOnce(),
+    context: &crate::http_route_types::HttpRouteContext,
 ) -> ExecutorResult<RouteResponse> {
+    context.assert_current()?;
     let Patch {
         ui,
         transcript_search,
         agent_commands,
-    } = match parse(input) {
+    } = match parse(&input) {
         Ok(patch) => patch,
         Err(error) => {
             return Ok(
@@ -83,23 +87,37 @@ pub(super) async fn apply(
             agent_commands,
         ),
     };
-    if let Some(enabled) = transcript_search {
+    if transcript_search.is_some() {
         disable_idle_timeout();
-        match host.set_search_enabled(enabled, features).await {
-            Ok(()) => (),
-            Err(SearchSettingsError::Lifecycle { code, message }) => {
-                return Ok(json_error(&message, 500.0, Some(code), Some(false), None)?.map(Some));
+    }
+    context.assert_current()?;
+    let mutation_host = host.clone();
+    let rejected = context
+        .workspace_write(async move {
+            if let Some(enabled) = transcript_search {
+                match mutation_host.set_search_enabled(enabled, features).await {
+                    Ok(()) => (),
+                    Err(SearchSettingsError::Lifecycle { code, message }) => {
+                        return Ok(Some(
+                            json_error(&message, 500.0, Some(code), Some(false), None)?.map(Some),
+                        ));
+                    }
+                    Err(SearchSettingsError::Other(error)) => return Err(error),
+                }
+            } else if features.agent_commands.is_some() {
+                settings.set_feature_settings(features).await?;
             }
-            Err(SearchSettingsError::Other(error)) => return Err(error),
-        }
-    } else if features.agent_commands.is_some() {
-        settings.set_feature_settings(features).await?;
-    }
-    if let Some(ui) = ui {
-        settings.set_ui_settings(&ui).await?;
-    }
-    if let Some(paths) = input["paths"].as_object() {
-        settings.set_path_settings(paths).await?;
+            if let Some(ui) = ui {
+                settings.set_ui_settings(&ui).await?;
+            }
+            if let Some(paths) = input["paths"].as_object() {
+                settings.set_path_settings(paths).await?;
+            }
+            Ok(None)
+        })
+        .await?;
+    if let Some(reply) = rejected {
+        return Ok(reply);
     }
     #[derive(Serialize)]
     struct Updated {

@@ -1,7 +1,8 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
+import { parseJunit, type JunitFailure } from '../compare-junit.js';
 import { pinnedBunVersion } from './bun-version.js';
 import { readKnownDifferences } from './known-differences.js';
 import { parseLane, type Lane } from './suite-lanes.js';
@@ -13,16 +14,18 @@ import { compareTraces, formatReceiveOrderObservation, formatTraceDifferences, i
   retainRawCapture, readTraces, strictGolden, writeTraces, type ExcludedFrames, type Traces } from './traces.js';
 
 export const TRACES_USAGE = `  bun rust/parity/cli.ts traces record --suite <test file>... --out <dir> [--runs <N>] [--broadcasts-only | --strict] [--lane <lane>]
+  bun rust/parity/cli.ts traces record --strict --from-raw <root> --suite <test file>... --out <dir> [--runs <N>] [--lane <lane>]
   bun rust/parity/cli.ts traces compare <golden dir> <run dir> [--broadcasts-only] [--lane <lane>]
   bun rust/parity/cli.ts traces replay --suite <test file> --test <full test name> [--lane <lane>] [--stack <controller,worker,cli>]
   Lanes: local (default), controller-dials, worker-dials.`;
 
-function recordArgs(args: string[]): { suites: string[]; output: string; runs: number; lane: Lane } {
+function recordArgs(args: string[]): { suites: string[]; output: string; runs: number; lane: Lane; rawRoot?: string } {
   const suites: string[] = [];
   let collecting = false;
   let output: string | undefined;
   let runs = 2;
   let lane: Lane = 'local';
+  let rawRoot: string | undefined;
   for (let index = 0; index < args.length; index++) {
     const argument = args[index]!;
     if (argument === '--suite') {
@@ -43,6 +46,11 @@ function recordArgs(args: string[]): { suites: string[]; output: string; runs: n
       const value = args[++index];
       if (!value || value.startsWith('-')) throw new Error('--lane requires a lane');
       lane = parseLane(value);
+    } else if (argument === '--from-raw') {
+      collecting = false;
+      const value = args[++index];
+      if (rawRoot || !value || value.startsWith('-')) throw new Error('--from-raw requires one raw capture root');
+      rawRoot = resolve(value);
     } else if (collecting && !argument.startsWith('-')) {
       suites.push(argument);
     } else {
@@ -50,37 +58,65 @@ function recordArgs(args: string[]): { suites: string[]; output: string; runs: n
     }
   }
   if (!output || suites.length === 0) throw new Error('Recording traces requires --suite and --out');
-  return { suites, output: resolve(output), runs, lane };
+  return { suites, output: resolve(output), runs, lane, rawRoot };
+}
+
+async function retainedOriginalSample(root: string, index: number): Promise<string> {
+  const directory = join(root, `original-record-${index + 1}`);
+  const reports = (await readdir(directory, { withFileTypes: true }))
+    .filter(entry => entry.isFile() && entry.name.endsWith('.xml'));
+  if (reports.length !== 1) throw new Error(`Expected one JUnit report in ${directory}`);
+  const xml = await readFile(join(directory, reports[0]!.name), 'utf8');
+  const failures: JunitFailure[] = [];
+  if (!/<\/testsuites>\s*$/.test(xml) || !parseJunit(xml, failures).size || failures.length) {
+    throw new Error(`Incomplete or failing original capture in ${directory}`);
+  }
+  return join(directory, 'trace');
 }
 
 async function record(repoRoot: string, args: string[]): Promise<number> {
   const strict = args.includes('--strict');
   // A strict golden adds the client-dependent order to the broadcast projections.
   const broadcastsOnly = args.includes('--broadcasts-only') || strict;
-  const { suites, output, runs, lane } = recordArgs(args.filter(arg => arg !== '--broadcasts-only' && arg !== '--strict'));
+  const { suites, output, runs, lane, rawRoot } = recordArgs(args.filter(arg => arg !== '--broadcasts-only' && arg !== '--strict'));
+  if (rawRoot && !strict) throw new Error('--from-raw requires --strict');
   const pinned = await pinnedBunVersion(repoRoot);
   if (Bun.version !== pinned) throw new Error(`Recording suite traces requires Bun ${pinned}; this is ${Bun.version}`);
   const allExclusions = await readTraceExclusions(repoRoot, lane);
   const exclusions = broadcastsOnly ? broadcastExclusions(allExclusions) : allExclusions;
   const cwd = join(repoRoot, 'integration-tests');
   const files = await selectSuites(cwd, suites);
-  const env = suiteEnvironment(repoRoot, lane, ['original', 'original', 'original']);
+  const env = rawRoot ? undefined : suiteEnvironment(repoRoot, lane, ['original', 'original', 'original']);
   let failed = false;
   for (const file of files) {
     const name = `integration-tests/${file}`;
-    const directory = await mkdtemp(join(tmpdir(), 'garcon-traces-'));
+    const directory = rawRoot ? undefined : await mkdtemp(join(tmpdir(), 'garcon-traces-'));
     try {
       const samples: Traces[] = [];
       const restartRefreshFrames: number[] = [];
+      const retained = rawRoot && join(rawRoot, lane, name);
+      if (retained) {
+        const entries = await readdir(retained, { withFileTypes: true });
+        const candidates = entries.filter(entry => entry.isDirectory() && /^original-record-\d+$/.test(entry.name));
+        if (candidates.length !== runs) {
+          throw new Error(`Expected ${runs} original samples in ${retained}, found ${candidates.length}; specify the captured count with --runs`);
+        }
+      }
       for (let index = 0; index < runs; index++) {
-        const sample = join(directory, String(index));
-        const run = await runSuite(cwd, file, join(directory, `${index}.xml`), { ...env, GARCON_TEST_TRACE_DIR: sample });
-        const kept = await retainRawCapture(lane, name, ['original'], `record-${index + 1}`, sample, join(directory, `${index}.xml`));
-        if (kept) console.log(`Raw capture kept in ${kept}`);
-        if (run.error) throw new Error(run.error);
-        if (run.failures?.length) throw new Error(run.stderr ?? 'Suite failed during trace recording');
-        if (lane !== 'local' && !run.launches?.has('worker:original')) {
-          throw new Error(`No original worker launch in ${lane} recording run ${index + 1}`);
+        let sample: string;
+        if (retained) {
+          sample = await retainedOriginalSample(retained, index);
+        } else {
+          sample = join(directory!, String(index));
+          const junit = join(directory!, `${index}.xml`);
+          const run = await runSuite(cwd, file, junit, { ...env, GARCON_TEST_TRACE_DIR: sample });
+          const kept = await retainRawCapture(lane, name, ['original'], `record-${index + 1}`, sample, junit);
+          if (kept) console.log(`Raw capture kept in ${kept}`);
+          if (run.error) throw new Error(run.error);
+          if (run.failures?.length) throw new Error(run.stderr ?? 'Suite failed during trace recording');
+          if (lane !== 'local' && !run.launches?.has('worker:original')) {
+            throw new Error(`No original worker launch in ${lane} recording run ${index + 1}`);
+          }
         }
         const excluded: ExcludedFrames = { restartMetadataRefresh: 0 };
         const trace = await readTraces(sample, 'jsonl', broadcastsOnly, excluded);
@@ -132,7 +168,7 @@ async function record(repoRoot: string, args: string[]): Promise<number> {
       console.error(`${name}: ${error instanceof Error ? error.message : String(error)}`);
       failed = true;
     } finally {
-      await rm(directory, { recursive: true, force: true });
+      if (directory) await rm(directory, { recursive: true, force: true });
     }
   }
   return failed ? 1 : 0;

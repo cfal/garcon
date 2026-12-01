@@ -51,6 +51,33 @@ test('the projection stamps its traces, and only a strict golden carries the sta
   }
 });
 
+test('projection 3 retains the projection 2 tracks without either added notice kind', () => {
+  const messages = (ordinal: number, message: Json, turnId?: string) => ({
+    type: 'chat-messages', chatId: chat, transcriptViewId: 'view',
+    firstOrdinal: ordinal, lastOrdinal: ordinal, messages: [{ ordinal, message }],
+    ...(turnId ? { turnId } : {}),
+  });
+  const sample = capture(created, messages(1, { type: 'bash-tool-use' }, '{{turn1}}'),
+    messages(2, { type: 'transcript-notice', detail: { type: 'inter-agent-message-outcome' } }),
+    messages(3, { type: 'read-tool-use' }, '{{turn1}}'),
+    messages(4, { type: 'transcript-notice', detail: { type: 'chat-id-discovery-failure' } }), end);
+  const track = (events: Array<[string, Json?]>) => ({
+    1: { [chat]: events.map(([type, detail]) => ({ type, chat, ...(detail === undefined ? {} : { detail }) })) },
+  });
+  const first: [string, Json] = ['chat-messages', ['view', 1, 1, [1]]];
+  const second: [string, Json] = ['chat-messages', ['view', 2, 2, [2]]];
+  const unlisted: [string, Json] = ['chat-messages', ['view', 3, 3, [3]]];
+  const finished: [string, Json] = ['agent-run-finished', '{{turn1}}'];
+  expect(traceOf(sample).chatOrder).toEqual({
+    transcript: track([first, second, unlisted]),
+    turnRows: track([first, second, finished]),
+    viewMessages: track(Array.from({ length: 3 }, () => ['chat-messages', 'view'])),
+    viewNotices: track([['chat-messages', 'view']]),
+    processing: track([finished]),
+    lifetime: track([['chat-session-created'], finished]),
+  });
+});
+
 test('a strict golden wildcards a value the original varies between runs, but not a moved frame', () => {
   const titled = (name: string) => capture(created, { type: 'chat-title-updated', chatId: chat, title: name }, rows, end);
   const runs = [titled('GENERATED_TITLE_572d5b7f'), titled('GENERATED_TITLE_4979b8c8'), titled('GENERATED_TITLE_51afdafe')];
@@ -179,14 +206,15 @@ test(${JSON.stringify(title)}, async () => {
   })).join('\\n') + '\\n');
 });`);
     process.env[RAW_TRACES_VARIABLE] = raw;
-    expect(await tracesCli(['record', '--strict', '--suite', suite, '--out', out], root)).toBe(0);
-    const golden = JSON.parse(await readFile(join(out, `${suite}.json`), 'utf8'));
+    expect(await tracesCli(['record', '--strict', '--runs', '3', '--suite', suite, '--out', out], root)).toBe(0);
+    const recorded = await readFile(join(out, `${suite}.json`), 'utf8');
+    const golden = JSON.parse(recorded);
     expect(golden[title]).toMatchObject({ projection: PROJECTION_VERSION, chatOrder: { lifetime: { 1: { [chat]: [
       { type: 'chat-session-created' }, { type: 'agent-run-finished' },
     ] } } } });
     expect(Object.keys(golden[title])).toEqual(['projection', 'broadcastOrder', 'broadcasts', 'chatOrder', 'receiveOrder', 'replyPayloads']);
     const suiteDir = join(raw, 'local', suite);
-    for (const sample of ['original-record-1', 'original-record-2']) {
+    for (const sample of ['original-record-1', 'original-record-2', 'original-record-3']) {
       expect(await Bun.file(join(suiteDir, sample, 'trace', `${suite}.jsonl`)).exists()).toBe(true);
     }
     expect((await Bun.file(join(suiteDir, 'original-record-2', '1.xml')).text())).toContain('<testsuite');
@@ -208,6 +236,16 @@ test(${JSON.stringify(title)}, async () => {
     expect(outdated).not.toContain('TRACE DIFFERS');
     expect(outdated).toContain(`| local | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 0 | 1 | 2 |`);
     expect(await tracesCli(['replay', '--suite', suite, '--test', title], root)).toBe(1);
+
+    await writeFile(join(root, suite), 'throw new Error("Offline recording launched the suite");\n');
+    const offline = join(root, 'offline');
+    const rebuild = ['record', '--strict', '--from-raw', raw, '--suite', suite, '--out', offline];
+    expect(await tracesCli(rebuild, root)).toBe(1);
+    expect(await tracesCli([...rebuild, '--runs', '3'], root)).toBe(0);
+    expect(await readFile(join(offline, `${suite}.json`), 'utf8')).toBe(recorded);
+    await writeFile(join(suiteDir, 'original-record-3', '2.xml'), '<testsuites>');
+    expect(await tracesCli([...rebuild, '--runs', '3'], root)).toBe(1);
+    expect(await readFile(join(offline, `${suite}.json`), 'utf8')).toBe(recorded);
   } finally {
     if (previous === undefined) delete process.env[RAW_TRACES_VARIABLE];
     else process.env[RAW_TRACES_VARIABLE] = previous;

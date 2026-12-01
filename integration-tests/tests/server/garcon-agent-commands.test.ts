@@ -86,7 +86,7 @@ describe('assistant start and schedule commands', () => {
     });
   }, 60_000);
 
-  test.each([false, true])('resolves provider display names before child admission (ambiguous: %s)', async (ambiguous) => {
+  test.each([['false', false], ['true', true]] as const)('resolves provider display names before child admission (ambiguous: %s)', async (_label, ambiguous) => {
     await withIntegrationFixture(`agent-command-provider-name-${ambiguous}`, async (fixture) => {
       const agent = fixture.directAgents.openAi;
       if (ambiguous) await fixture.client.createOpenAiProvider(fixture.fakeProviders.openAi.baseUrl);
@@ -150,7 +150,7 @@ describe('assistant start and schedule commands', () => {
       expect((await fixture.client.getScheduledPrompts()).prompts).toEqual([]);
     });
   }, 120_000);
-  test.each([false, true])('creates one independent child with persisted parentage and schedules wrapped input in the source chat (held acknowledgment: %s)', async (holdAcknowledgment) => {
+  test.each([['false', false], ['true', true]] as const)('creates one independent child with persisted parentage and schedules wrapped input in the source chat (held acknowledgment: %s)', async (_label, holdAcknowledgment) => {
     await withIntegrationFixture(`agent-command-creation-${holdAcknowledgment}`, async (fixture) => {
       const agent = fixture.directAgents.openAi;
       const source = fixture.newChatId();
@@ -206,6 +206,17 @@ describe('assistant start and schedule commands', () => {
       ]);
       expect(startResult.lastUserText).toBe(expectedStartResult);
       expect(scheduleResult.lastUserText).toBe(expectedScheduleResult);
+      if (!holdAcknowledgment && process.env.GARCON_TEST_TRACE_DIR) {
+        const acknowledgments = await Promise.all([expectedStartResult, expectedScheduleResult].map((result) =>
+          fixture.client.waitForEvent(
+            (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === source
+              && event.messages.some(({ message }) => message.type === 'assistant-message' && message.content === `echo:${result}`),
+            'private action result acknowledged', { afterIndex: cursor },
+          )));
+        const afterIndex = Math.max(...acknowledgments.map((event) => fixture.client.events().lastIndexOf(event))) + 1;
+        await fixture.client.waitForTurnTerminal(source, undefined, { afterIndex });
+        await fixture.client.ping();
+      }
       await fixture.restartGarcon();
       expect((await fixture.client.listChats()).sessions.find((chat) => chat.id === startOutcome.chatId)?.parentChatId)
         .toEqual(source);

@@ -54,7 +54,14 @@ pub fn create_chat_settings_routes(
             async move {
                 let signal = request.body().cancellation().clone();
                 let body = read_json_body(request).await?;
-                match update(&registry, &settings, context, patch, &body, signal).await {
+                let context = Rc::new(context);
+                let authority = context.clone();
+                let result = context
+                    .workspace_write(async move {
+                        update(&registry, &settings, &authority, patch, &body, signal).await
+                    })
+                    .await;
+                match result {
                     Ok(reply) => Ok(reply),
                     Err(error) => settings_error(error.as_ref()),
                 }
@@ -70,7 +77,11 @@ pub fn create_chat_settings_routes(
             let result = async {
                 let input = parse_project_path_patch_request(&body).map_err(validation)?;
                 context.assert_current()?;
-                commands.update_project_path(input, agents, executors).await
+                context
+                    .workspace_write(async move {
+                        commands.update_project_path(input, agents, executors).await
+                    })
+                    .await
             }
             .await;
             match result {
@@ -98,7 +109,7 @@ pub fn create_chat_settings_routes(
 async fn update(
     registry: &ChatRegistry,
     settings: &Rc<AgentSessionSettingsService>,
-    context: HttpRouteContext,
+    context: &HttpRouteContext,
     kind: Patch,
     body: &Value,
     signal: CancellationToken,
