@@ -13,7 +13,10 @@ use hyper::body::Body;
 use serde::Serialize;
 use serde_json::Value;
 
-use super::http_route_types::{RouteResponse, RouteResult, WorkspaceWriteFence};
+use super::http_route::route_error;
+use super::http_route_types::{
+    LoggedRouteFailure, RouteResponse, RouteResult, WorkspaceWriteFence,
+};
 
 /// Leaves malformed JSON for the router to map, without hiding body read failures.
 pub async fn read_json_body(
@@ -51,6 +54,9 @@ fn body_result<T>(
 
 /// Replies with the shared HTTP status and redaction policy for erased errors.
 pub fn unknown_error_response(error: &(dyn Error + 'static)) -> RouteResult {
+    if error.is::<LoggedRouteFailure>() {
+        return Ok(route_error("Internal server error", 500.0, None, None));
+    }
     Ok(json_error_from_unknown(ErrorInput::Error(error), None, None, None)?.map(Some))
 }
 

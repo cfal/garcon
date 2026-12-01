@@ -280,11 +280,11 @@ async fn closes_terminal_before_chat_and_logs_the_close_diagnostic() {
         .await;
 }
 
-#[tokio::test]
-async fn always_closes_chat_when_terminal_cleanup_throws() {
-    use std::panic::{AssertUnwindSafe, catch_unwind};
-
+#[test]
+fn closes_chat_and_reports_a_terminal_cleanup_panic_once() {
     use garcon_base::log::{LogMethod, Sink};
+
+    use crate::listener::panic_child;
 
     #[derive(Clone, Default)]
     struct ChatLog(Rc<RefCell<Vec<String>>>);
@@ -296,37 +296,40 @@ async fn always_closes_chat_when_terminal_cleanup_throws() {
         }
     }
 
-    LocalSet::new()
-        .run_until(async {
-            let fixture = Fixture::new().await;
-            fixture
-                .attach(&fixture.new_shell().await, "attachment")
-                .await;
-            fixture.service.fail_detach.set(true);
-            let written = ChatLog::default();
-            let handler = PrimaryHandler::new("fixture".into(), fixture.clock.clone())
-                .with_terminal_streams(fixture.streams)
-                .with_chat_log_sink(written.clone());
-            let panic = catch_unwind(AssertUnwindSafe(|| {
-                handler.closed(
-                    &fixture.socket,
-                    BrowserCloseDiagnostic {
-                        code: 1013,
-                        reason: "capacity".into(),
-                    },
-                );
-            }))
-            .unwrap_err();
-            assert_eq!(
-                panic.downcast_ref::<&str>().copied(),
-                Some("terminal cleanup failed")
-            );
-            assert_eq!(
-                *written.0.borrow(),
-                ["[ws:chat] ws: chat client disconnected 1013 (capacity)"],
-            );
-        })
-        .await;
+    if let Some(stderr) = panic_child::stderr_of(
+        "ws::terminal_stream::tests::closes_chat_and_reports_a_terminal_cleanup_panic_once",
+    ) {
+        let logged = panic_child::report(
+            "[ws:primary] primary WebSocket close failed",
+            "ws.primary.closed panicked: terminal cleanup failed",
+        );
+        assert_eq!(stderr.matches(&logged).count(), 1, "{stderr}");
+        assert_eq!(panic_child::backtraces(&stderr), 1, "{stderr}");
+        assert!(!stderr.contains("[panic]"), "{stderr}");
+        return;
+    }
+    panic_child::run_local(async {
+        let fixture = Fixture::new().await;
+        fixture
+            .attach(&fixture.new_shell().await, "attachment")
+            .await;
+        fixture.service.fail_detach.set(true);
+        let written = ChatLog::default();
+        let handler = PrimaryHandler::new("fixture".into(), fixture.clock.clone())
+            .with_terminal_streams(fixture.streams)
+            .with_chat_log_sink(written.clone());
+        handler.closed(
+            &fixture.socket,
+            BrowserCloseDiagnostic {
+                code: 1013,
+                reason: "capacity".into(),
+            },
+        );
+        assert_eq!(
+            *written.0.borrow(),
+            ["[ws:chat] ws: chat client disconnected 1013 (capacity)"],
+        );
+    });
 }
 
 #[tokio::test]

@@ -45,7 +45,7 @@ use url::Url;
 use crate::{
     compose_routes::RouteMap,
     http_route::{response, route_error},
-    http_route_types::{Route, RouteMetadata, RouteResponse, RouteResult},
+    http_route_types::{Route, RouteMetadata, RouteResponse, RouteResult, own_detached_route},
     json_route::{json_response, read_json_body, unknown_error_response},
     rate_limit::{RateLimiter, RateLimits},
 };
@@ -113,12 +113,12 @@ pub fn create_share_api_routes(deps: &Rc<ShareApiRoutes>) -> RouteMap<Route> {
             let writes = deps.writes.clone();
             context
                 .workspace_write(async move {
-                    spawn_started(writes.track_future(async move {
+                    let write = own_detached_route("http.share.write", async move {
                         post_share(&deps, &body, &signal)
                             .await
                             .or_else(|error| unknown_error_response(error.as_ref()))
-                    }))
-                    .await?
+                    });
+                    spawn_started(writes.track_future(write)).await?
                 })
                 .await
         }
@@ -131,12 +131,12 @@ pub fn create_share_api_routes(deps: &Rc<ShareApiRoutes>) -> RouteMap<Route> {
             let writes = deps.writes.clone();
             context
                 .workspace_write(async move {
-                    spawn_started(writes.track_future(async move {
+                    let write = own_detached_route("http.share.write", async move {
                         delete_share(&deps, &url)
                             .await
                             .or_else(|error| unknown_error_response(error.as_ref()))
-                    }))
-                    .await?
+                    });
+                    spawn_started(writes.track_future(write)).await?
                 })
                 .await
         }

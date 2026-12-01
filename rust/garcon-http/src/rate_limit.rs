@@ -5,6 +5,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use garcon_base::http_body::fetch_header_value;
+use garcon_base::log::create_logger;
+use garcon_base::panic_containment::{contain_sync, test_fault};
 use garcon_js::clock::{Clock, SystemClock};
 use garcon_js::js::{is_safe_integer, trim};
 use http::{HeaderMap, HeaderName};
@@ -92,10 +94,17 @@ impl<C: Clock + 'static> RateLimiter<C> {
                 let Some(limiter) = weak.upgrade() else {
                     return;
                 };
-                purge_expired(
-                    &mut limiter.hits.borrow_mut(),
-                    limiter.clock.now_ms() as f64 - limiter.limits.window_ms,
-                );
+                // A failed sweep leaves the next one scheduled.
+                let swept = contain_sync("http.rate_limit.sweep", || {
+                    test_fault::maybe_panic("http.rate_limit.sweep");
+                    purge_expired(
+                        &mut limiter.hits.borrow_mut(),
+                        limiter.clock.now_ms() as f64 - limiter.limits.window_ms,
+                    );
+                });
+                if let Err(report) = swept {
+                    report.log(&create_logger("lib:rate-limit"), "rate limit sweep failed");
+                }
             }
         });
         *limiter.sweep.borrow_mut() = Some(task.abort_handle());
@@ -354,6 +363,22 @@ mod tests {
                 limiter.dispose();
                 tokio::task::yield_now().await;
                 assert!(sweep.is_finished());
+            })
+            .await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_failed_sweep_keeps_the_next_sweep_scheduled() {
+        LocalSet::new()
+            .run_until(async {
+                let _fault = test_fault::arm_once("http.rate_limit.sweep");
+                let limiter = RateLimiter::new(RateLimits::default(), false, ManualClock::new(0));
+                limiter.check(&HeaderMap::new(), None).unwrap();
+                limiter.clock.set(120_000);
+                tokio::time::sleep(SWEEP_INTERVAL + Duration::from_secs(1)).await;
+                assert_eq!(limiter.hits.borrow().len(), 1);
+                tokio::time::sleep(SWEEP_INTERVAL).await;
+                assert!(limiter.hits.borrow().is_empty());
             })
             .await;
     }

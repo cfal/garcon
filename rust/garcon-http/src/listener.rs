@@ -12,6 +12,8 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use bytes::Bytes;
+use garcon_base::log::{ScopedLogger, create_logger};
+use garcon_base::panic_containment::{PanicReport, contain_future};
 use http::header::{CONNECTION, EXPECT, HOST, HeaderValue};
 use http::{Request, Response, StatusCode, Version};
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
@@ -26,6 +28,7 @@ use tokio::time::{Instant, sleep_until};
 use tokio_util::sync::CancellationToken;
 
 use crate::file_response::{HttpResponseBody, buffered_body};
+use crate::http_route::{into_http, route_error};
 
 // Bun counts the entire request head, including the request line and CRLFs.
 const MAX_REQUEST_HEAD_BYTES: usize = 16 * 1024;
@@ -34,6 +37,16 @@ const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(100);
 
 pub type HttpRequest = Request<RequestBody>;
 pub type HttpResponse = Response<HttpResponseBody>;
+
+thread_local! {
+    // The original logs a route's thrown error through its route module's logger.
+    static ROUTE_LOGGER: ScopedLogger = create_logger("lib:http-route");
+}
+
+/// Logs a contained route panic once, as Bun's error handler logs a thrown route error.
+pub(crate) fn log_route_panic(report: &PanicReport) {
+    ROUTE_LOGGER.with(|logger| report.log(logger, "Unhandled route error"));
+}
 
 pub struct RequestBody {
     source: RequestBodySource,
@@ -230,7 +243,9 @@ impl Listener {
             tokio::select! {
                 biased;
                 _ = shutdown.cancelled() => break,
-                _ = connections.join_next(), if !connections.is_empty() => {},
+                // A connection reports its own contained panic and the process
+                // hook reports any other, so a join result needs no second line.
+                Some(_finished) = connections.join_next(), if !connections.is_empty() => {}
                 accepted = self.tcp.accept() => {
                     let Ok((socket, peer)) = accepted else {
                         tokio::time::sleep(ACCEPT_ERROR_BACKOFF).await;
@@ -240,9 +255,14 @@ impl Listener {
                         continue;
                     }
                     let handler = Rc::clone(&handler);
-                    connections.spawn_local(serve_connection(
+                    let connection = serve_connection(
                         socket, peer, self.body_limit, self.idle_timeout, handler,
-                    ));
+                    );
+                    connections.spawn_local(async move {
+                        if let Err(report) = contain_future("http.connection", connection).await {
+                            ROUTE_LOGGER.with(|logger| report.log(logger, "HTTP connection failed"));
+                        }
+                    });
                 }
             }
         }
@@ -445,7 +465,15 @@ where
             cancellation,
         },
     );
-    let response = handler(request, peer).await;
+    // Bun's error handler answers a thrown route error on the same connection.
+    let response =
+        match contain_future("http.request", async move { handler(request, peer).await }).await {
+            Ok(response) => response,
+            Err(report) => {
+                log_route_panic(&report);
+                into_http(route_error("Internal server error", 500.0, None, None))
+            }
+        };
     if exceeded.get() {
         empty_and_close(StatusCode::PAYLOAD_TOO_LARGE)
     } else {
@@ -472,6 +500,58 @@ fn empty_and_close(status: StatusCode) -> HttpResponse {
         .headers_mut()
         .insert(CONNECTION, HeaderValue::from_static("close"));
     response
+}
+
+#[cfg(test)]
+pub(crate) mod panic_child {
+    //! Runs a planted-panic test again in a child process with the production
+    //! panic hook, so the parent can count what reached stderr.
+
+    use std::future::Future;
+    use std::process::Command;
+
+    use garcon_base::log::LOG_LEVEL_VARIABLE;
+    use garcon_base::panic_containment::install_panic_hook;
+
+    const CHILD: &str = "GARCON_HTTP_PANIC_CHILD";
+
+    /// Returns the child's stderr in the parent, and `None` in the child, which then runs the scenario.
+    pub(crate) fn stderr_of(test: &str) -> Option<String> {
+        if std::env::var_os(CHILD).is_some() {
+            install_panic_hook();
+            return None;
+        }
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", test, "--nocapture"])
+            .env(CHILD, "1")
+            .env(LOG_LEVEL_VARIABLE, "error")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        assert!(
+            output.status.success() && stdout.contains(" 1 passed"),
+            "{stdout}{stderr}"
+        );
+        Some(stderr)
+    }
+
+    /// The start of a panic report's log line: its message, then its `error` field.
+    pub(crate) fn report(message: &str, summary: &str) -> String {
+        format!("{message} {{\"error\":\"{summary}\",")
+    }
+
+    pub(crate) fn backtraces(stderr: &str) -> usize {
+        stderr.matches("\"backtrace\":").count()
+    }
+
+    pub(crate) fn run_local<F: Future>(future: F) -> F::Output {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        tokio::task::LocalSet::new().block_on(&runtime, future)
+    }
 }
 
 #[cfg(test)]
@@ -923,5 +1003,103 @@ mod tests {
             assert_eq!(calls.get(), 3, "the handler encounters the oversized chunked body during its read");
             shutdown.cancel();
         }).await;
+    }
+
+    async fn exchange_on(stream: &mut TcpStream, path: &str) -> (String, Vec<u8>) {
+        stream
+            .write_all(format!("GET {path} HTTP/1.1\r\nHost: localhost\r\n\r\n").as_bytes())
+            .await
+            .unwrap();
+        tokio::time::timeout(Duration::from_secs(3), async {
+            let mut head = Vec::new();
+            while !head.ends_with(b"\r\n\r\n") {
+                head.push(stream.read_u8().await.unwrap());
+            }
+            let head = String::from_utf8(head).unwrap();
+            let length = head
+                .lines()
+                .find_map(|line| line.strip_prefix("content-length: "))
+                .map_or(0, |length| length.parse().unwrap());
+            let mut body = vec![0; length];
+            stream.read_exact(&mut body).await.unwrap();
+            (head, body)
+        })
+        .await
+        .expect("the server answers on the open connection")
+    }
+
+    #[test]
+    fn route_panics_answer_500_on_the_same_connection_and_keep_serving() {
+        const PANICS: [&str; 3] = [
+            "panic before the route future",
+            "panic on the first poll",
+            "panic after suspension",
+        ];
+        if let Some(stderr) = panic_child::stderr_of(
+            "listener::tests::route_panics_answer_500_on_the_same_connection_and_keep_serving",
+        ) {
+            for panic in PANICS {
+                let logged = panic_child::report(
+                    "[lib:http-route] Unhandled route error",
+                    &format!("http.request panicked: {panic}"),
+                );
+                assert_eq!(stderr.matches(&logged).count(), 1, "{stderr}");
+            }
+            assert_eq!(
+                stderr.matches("Unhandled route error").count(),
+                3,
+                "{stderr}"
+            );
+            assert_eq!(panic_child::backtraces(&stderr), 3, "{stderr}");
+            assert!(!stderr.contains("[panic]"), "{stderr}");
+            return;
+        }
+        panic_child::run_local(async {
+            let listener = Listener::bind("0.0.0.0", 0, 64, 0).await.unwrap();
+            let addr = SocketAddr::from(([127, 0, 0, 1], listener.local_addr().unwrap().port()));
+            let shutdown = CancellationToken::new();
+            let server = tokio::task::spawn_local(listener.serve(
+                |request, _| {
+                    let path = request.uri().path().to_owned();
+                    if path == "/call" {
+                        panic!("{}", PANICS[0]);
+                    }
+                    async move {
+                        match path.as_str() {
+                            "/poll" => panic!("{}", PANICS[1]),
+                            "/suspended" => {
+                                tokio::task::yield_now().await;
+                                panic!("{}", PANICS[2]);
+                            }
+                            _ => Response::new(buffered_body(Bytes::from_static(b"accepted"))),
+                        }
+                    }
+                },
+                shutdown.clone(),
+            ));
+            let mut connection = TcpStream::connect(addr).await.unwrap();
+            for path in ["/call", "/poll", "/suspended"] {
+                let (head, body) = exchange_on(&mut connection, path).await;
+                assert!(head.starts_with("HTTP/1.1 500 "), "{head}");
+                assert!(!head.contains("connection: close"), "{head}");
+                assert_eq!(
+                    garcon_js::json::from_slice::<serde_json::Value>(&body).unwrap(),
+                    serde_json::json!({
+                        "success": false,
+                        "error": "Internal server error",
+                        "errorCode": "INTERNAL_ERROR",
+                        "retryable": true,
+                    }),
+                );
+                let (head, body) = exchange_on(&mut connection, "/after").await;
+                assert!(head.starts_with("HTTP/1.1 200 "), "{head}");
+                assert_eq!(body, b"accepted");
+            }
+            let mut fresh = TcpStream::connect(addr).await.unwrap();
+            let (head, _) = exchange_on(&mut fresh, "/fresh").await;
+            assert!(head.starts_with("HTTP/1.1 200 "), "{head}");
+            shutdown.cancel();
+            server.await.unwrap();
+        });
     }
 }

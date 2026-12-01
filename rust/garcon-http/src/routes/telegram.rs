@@ -28,7 +28,9 @@ use super::app_settings::{AppSettingsSnapshot, RemoteSettingsSource};
 use crate::{
     compose_routes::RouteMap,
     http_route::shutting_down,
-    http_route_types::{Route, RouteMetadata, RouteResponse, RouteResult},
+    http_route_types::{
+        LoggedRouteFailure, Route, RouteMetadata, RouteResponse, RouteResult, own_detached_route,
+    },
     json_route::{json_response, read_json_body, unknown_error_response},
 };
 
@@ -147,10 +149,10 @@ async fn dispatch(
         Action::DeleteToken | Action::Link | Action::DeleteRecipient
     ) {
         // Nothing to read from Telegram: the whole handler is an admitted write.
-        spawn_started(writes.track_future(run)).await?
+        spawn_started(writes.track_future(own_detached_route("http.telegram.write", run))).await?
     } else {
         requests
-            .spawn_started(run)
+            .spawn_started(own_detached_route("http.telegram.request", run))
             .await?
             .unwrap_or_else(|| Ok(shutting_down()))
     }
@@ -450,7 +452,8 @@ where
     F: FnOnce(TelegramRouteServices) -> Fut,
     Fut: Future<Output = RouteResult> + 'static,
 {
-    spawn_started(services.writes.track_future(write(services.clone()))).await?
+    let write = own_detached_route("http.telegram.persist", write(services.clone()));
+    spawn_started(services.writes.track_future(write)).await?
 }
 
 fn as_json_body(value: &Value) -> Map<String, Value> {
@@ -483,6 +486,8 @@ fn reply_to_test(result: ExecutorResult<RouteResponse>) -> RouteResult {
 fn reply_or_corrupt(result: ExecutorResult<RouteResponse>) -> RouteResult {
     match result {
         Ok(response) => Ok(response),
+        // A panic in the persisting write was already logged as an unhandled route error.
+        Err(error) if error.is::<LoggedRouteFailure>() => unknown_error_response(error.as_ref()),
         Err(error) => {
             let corrupt = error.is::<CorruptStateFileError>()
                 || matches!(

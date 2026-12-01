@@ -6,6 +6,7 @@ use garcon_base::domain_error::DomainError;
 use garcon_base::event_loop::{microtask_hop, spawn_started};
 use garcon_base::http_body::get_token_from_request;
 use garcon_base::http_error::json_error;
+use garcon_base::panic_containment::test_fault;
 use garcon_contract::auth::{
     AuthStatusResponse, AuthTokenIdentity, AuthUser, AuthUserResponse, AuthValidationError,
     LogoutResponse,
@@ -23,7 +24,7 @@ use tokio_util::task::TaskTracker;
 use crate::auth_body::AuthBodyReaders;
 use crate::compose_routes::RouteMap;
 use crate::http_route_types::{
-    HttpRouteContext, Route, RouteMetadata, RouteResult, ServerPrincipal,
+    HttpRouteContext, Route, RouteMetadata, RouteResult, ServerPrincipal, own_detached_route,
 };
 use crate::json_route::{json_response, unknown_error_response};
 use crate::listener::HttpRequest;
@@ -93,6 +94,7 @@ impl AuthRoutes {
     }
 
     async fn status(&self) -> RouteResult {
+        test_fault::maybe_panic("http.route.auth_status");
         let store = &self.service.store;
         store.assert_healthy()?;
         let needs_setup = !self.disabled && store.snapshot().await?.account.is_none();
@@ -302,7 +304,12 @@ where
                 // Dropping the HTTP future signals cancellation, but cannot release a write's
                 // admission or store lock while its filesystem operation is still settling.
                 let result = match writes {
-                    Some(writes) => spawn_started(writes.track_future(result)).await?,
+                    Some(writes) => {
+                        spawn_started(
+                            writes.track_future(own_detached_route("http.auth.write", result)),
+                        )
+                        .await?
+                    }
                     None => result.await,
                 };
                 let mut response = match result {
