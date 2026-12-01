@@ -182,7 +182,7 @@ impl AgentCliUpdates for Update {
 
     async fn start_update(&self) -> ExecutionOperationResult<AgentCliUpdateStatus> {
         Ok(garcon_js::json::from_str(include_str!(
-            "fixtures/cli-update-status.json"
+            "../fixtures/cli-update-status.json"
         ))?)
     }
 }

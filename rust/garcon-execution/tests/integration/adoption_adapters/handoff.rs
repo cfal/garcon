@@ -394,7 +394,7 @@ impl Fixture {
             std::fs::write(
                 root.join("api-providers.json"),
                 include_bytes!(
-                    "../../../garcon-stores/tests/fixtures/api-provider-endpoint-resolver.json"
+                    "../../../../garcon-stores/tests/fixtures/api-provider-endpoint-resolver.json"
                 ),
             )
             .unwrap();

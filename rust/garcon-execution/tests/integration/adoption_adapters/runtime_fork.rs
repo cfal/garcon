@@ -383,7 +383,7 @@ async fn tlv5_l12_03_an_absent_native_fork_facet_does_not_invoke_the_provider() 
 
 #[test]
 fn tlv5_fork_01_the_core_anchor_and_dispatch_do_not_read_provider_metadata() {
-    let anchor = include_str!("../../src/fork_chat.rs")
+    let anchor = include_str!("../../../src/fork_chat.rs")
         .split_once("async fn native_fork_anchor")
         .unwrap()
         .1
@@ -394,7 +394,7 @@ fn tlv5_fork_01_the_core_anchor_and_dispatch_do_not_read_provider_metadata() {
         !anchor.contains("provider_meta"),
         "the core anchor must not interpret native position data"
     );
-    let dispatch = include_str!("../../src/runtime_router/fork.rs");
+    let dispatch = include_str!("../../../src/runtime_router/fork.rs");
     let metadata = dispatch
         .split_once("provider_meta:")
         .unwrap()

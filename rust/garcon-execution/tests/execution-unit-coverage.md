@@ -7,7 +7,7 @@ refer to the JSONL recordings, exercised by the named Rust replay fixture.
 ## Queue drainer
 
 Source: [queue-drainer.test.js](../../../server/controller/chat-execution/__tests__/queue-drainer.test.js).
-Rust: [execution_delivery_recordings](execution_delivery.rs) and
+Rust: [execution_delivery_recordings](integration/execution_delivery.rs) and
 [`queueDrainerTrace`](cases/execution-delivery/cases.jsonl).
 
 | Original title | Rust counterpart or missing assertion |
@@ -30,7 +30,7 @@ Rust: [execution_delivery_recordings](execution_delivery.rs) and
 ## Queued steering delivery
 
 Source: [queued-steer-delivery.test.js](../../../server/controller/chat-execution/__tests__/queued-steer-delivery.test.js).
-Rust: [execution_delivery_recordings](execution_delivery.rs) and
+Rust: [execution_delivery_recordings](integration/execution_delivery.rs) and
 [`queuedDeliveryTrace`](cases/execution-delivery/cases.jsonl).
 
 | Original title | Rust counterpart or missing assertion |
@@ -50,7 +50,7 @@ Rust: [execution_delivery_recordings](execution_delivery.rs) and
 ## Inline steering delivery
 
 Source: [steer-input-delivery.test.js](../../../server/controller/chat-execution/__tests__/steer-input-delivery.test.js).
-The table refers to [execution_delivery.rs](execution_delivery.rs).
+The table refers to [execution_delivery.rs](integration/execution_delivery.rs).
 
 | Original title | Rust counterpart or missing assertion |
 | --- | --- |
@@ -99,7 +99,7 @@ Rust: [accepted input trace](support/accepted_input_handler_trace.rs) and
 ## Coordinator
 
 Source: [chat-execution-coordinator.test.js](../../../server/controller/chat-execution/__tests__/chat-execution-coordinator.test.js).
-Rust: [execution_coordinator.rs](execution_coordinator.rs),
+Rust: [execution_coordinator.rs](integration/execution_coordinator.rs),
 [coordinator recordings](cases/execution-coordinator/cases.jsonl), and the
 [execution delivery recordings](cases/execution-delivery/cases.jsonl)
 where control dispatch or queue ownership is tested at its own boundary.
@@ -133,7 +133,7 @@ where control dispatch or queue ownership is tested at its own boundary.
 | schedules control input only after unavailable ${failureAt} and emitting-attempt settlement | `tests/support/coordinator_control_delivery.rs::schedules_control_input_only_after_unavailable_failure_at_and_emitting_attempt_settlement` covers both capture and dispatch failures. |
 | keeps user target capture fail-fast when the node is unavailable | `tests/support/coordinator_control_delivery.rs::keeps_user_target_capture_fail_fast_when_the_node_is_unavailable`. |
 | cancels control fallback while waiting after failed target capture | `tests/support/coordinator_control_delivery.rs::cancels_control_fallback_while_waiting_after_failed_target_capture`. |
-| does not fall back after steering accepts without preparing delivery | `execution_delivery.rs::an_acceptance_without_the_pre_send_checkpoint_is_uncertain` and `coordinatorTrace#12`. |
+| does not fall back after steering accepts without preparing delivery | `integration/execution_delivery.rs::an_acceptance_without_the_pre_send_checkpoint_is_uncertain` and `coordinatorTrace#12`. |
 | queues ticket %s even when the active turn would acknowledge but not sample a steer | `garcon-controller/src/server/tests/agent_command_faults/tickets.rs::queues_ticket_rejection_even_when_the_active_turn_would_acknowledge_but_not_sample_a_steer` and `garcon-controller/src/server/tests/agent_command_faults/tickets.rs::queues_ticket_result_even_when_the_active_turn_would_acknowledge_but_not_sample_a_steer` exercise both production producers through the coordinator. |
 | steers inter-agent control input to the active target before queue admission | `tests/support/coordinator_control_delivery.rs::steers_inter_agent_control_input_to_the_active_target_before_queue_admission`. |
 | queues inter-agent control input after a definitively rejected attempt settles | `coordinatorTrace#11` (`fallback`). |
@@ -175,8 +175,8 @@ are source declarations, not expanded parameter sets.
 | --- | ---: | --- |
 | `chat-execution/__tests__/queue-clear-steering.test.ts` | 1 | `queued_delivery_trace::clear_cannot_retire_a_reserved_steer_during_delivery` covers accepted, refused after admission, and refused before admission. |
 | `chat-execution/__tests__/queue-dispatch-receipts.test.ts` | 3 | `control_operations::discarding_a_dequeue_preserves_earlier_dispatch_receipts_without_adding_one_for_the_discard` covers the discard. Partial: `queueDrainerTrace#3, #17` cover blocked preamble and duplicate input separately. Missing: their shared receipt projection and the manually steered entry. |
-| `chat-execution/__tests__/control-input-delivery.test.js` | 9 | [execution_delivery.rs](execution_delivery.rs) ports each named case, including exact-attempt fallback, ambiguity, abort, and failed reservation. The five typed non-delivery errors are exercised by `uses_one_direct_fallback_after_definite_non_delivery`. |
-| `chat-execution/__tests__/control-input-offer.test.js` | 6 | [execution_delivery.rs](execution_delivery.rs), the six tests against `offer_to_captured_target` (all 13 expanded cases). |
+| `chat-execution/__tests__/control-input-delivery.test.js` | 9 | [execution_delivery.rs](integration/execution_delivery.rs) ports each named case, including exact-attempt fallback, ambiguity, abort, and failed reservation. The five typed non-delivery errors are exercised by `uses_one_direct_fallback_after_definite_non_delivery`. |
+| `chat-execution/__tests__/control-input-offer.test.js` | 6 | [execution_delivery.rs](integration/execution_delivery.rs), the six tests against `offer_to_captured_target` (all 13 expanded cases). |
 | `chat-execution/__tests__/steering-errors.test.js` | 1 | [Native steer route](../../garcon-http/src/routes/chat_commands/steer.rs): `sanitizes_strict_steering_delivery_failures_without_making_them_retryable`, both delivery outcomes. |
 | `commands/__tests__/steer-error-codes.test.js` | 3 | `steer_commands::error_code_tests` checks all 27 input/status pairs for both paths. |
 | `commands/__tests__/steer-commands.test.js` | 4 | Missing: the four structured logging assertions (accepted correlation, rejection, unknown delivery, and queued-steer identity), including omission of prompt content. |
@@ -185,8 +185,8 @@ are source declarations, not expanded parameter sets.
 
 The rest of the execution-control suite has focused Rust fixtures:
 [control operations](support/control_operations.rs),
-[control state](control_state.rs), [control cases](control_cases.rs),
-[ownership](ownership.rs), [ownership recordings](ownership_cases.rs),
+[control state](integration/control_state.rs), [control cases](cases/control_cases.rs),
+[ownership](integration/ownership.rs), [ownership recordings](cases/ownership_cases.rs),
 and [API facet guard](execution_api_contract.rs). The existence of a
 fixture is not a disposition for unreviewed titles in those files.
 

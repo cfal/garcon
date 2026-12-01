@@ -224,7 +224,9 @@ async fn fixture(
 ) -> (SingleQueryService, Rc<CapturedQuery>) {
     tokio::fs::write(
         root.join("api-providers.json"),
-        include_bytes!("../../../garcon-stores/tests/fixtures/api-provider-endpoint-resolver.json"),
+        include_bytes!(
+            "../../../../garcon-stores/tests/fixtures/api-provider-endpoint-resolver.json"
+        ),
     )
     .await
     .unwrap();

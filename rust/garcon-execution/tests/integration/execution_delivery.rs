@@ -47,9 +47,9 @@ use tokio_util::sync::CancellationToken;
 
 #[path = "execution_delivery/async_question_admission.rs"]
 mod async_question_admission;
-#[path = "support/queue_drainer_trace.rs"]
+#[path = "../support/queue_drainer_trace.rs"]
 mod queue_drainer_trace;
-#[path = "support/queued_delivery_trace.rs"]
+#[path = "../support/queued_delivery_trace.rs"]
 mod queued_delivery_trace;
 
 const CHAT: &str = "chat-1";
