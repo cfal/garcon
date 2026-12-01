@@ -108,7 +108,7 @@ impl AgentIntegrationClass for CodexAgentIntegration {
     }
 
     fn create(&self, host: AgentHost) -> AgentIntegration {
-        create_integration(host)
+        create_integration(host, codex_login)
     }
 }
 
@@ -145,7 +145,10 @@ fn descriptor() -> AgentDescriptor {
     }
 }
 
-fn create_integration(host: AgentHost) -> AgentIntegration {
+fn create_integration(
+    host: AgentHost,
+    create_login: impl FnOnce(CodexConfig, Rc<dyn AgentLogger>) -> CliLoginController,
+) -> AgentIntegration {
     let host = Rc::new(host);
     let config = CodexConfig::new(host.environment.clone());
     let auth_status = Rc::new(CodexAuthStatusResolver::new(config.clone(), None));
@@ -175,7 +178,7 @@ fn create_integration(host: AgentHost) -> AgentIntegration {
         CodexAppServerRuntimeOptions::new(create_client.clone(), new_id.clone());
     runtime_options.logger = logger.clone();
     let runtime = CodexAppServerRuntime::new(runtime_options);
-    let login = Rc::new(codex_login(config.clone(), logger.clone()));
+    let login = Rc::new(create_login(config.clone(), logger.clone()));
     let settings = Rc::new(VersionedSettings::new(
         AgentSettingsEnvelope {
             owner_id: "codex".into(),
@@ -276,7 +279,7 @@ fn create_integration(host: AgentHost) -> AgentIntegration {
                 let login = login.clone();
                 async move {
                     runtime.shutdown().await;
-                    login.stop();
+                    login.stop().await;
                     Ok(())
                 }
                 .boxed_local()
@@ -731,4 +734,94 @@ async fn fork_codex_native_session(
         native_session,
         native_seed_receipt,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{
+        cell::{Cell, RefCell},
+        io,
+        pin::pin,
+    };
+
+    use garcon_agents_common::{
+        auth::cli_login_controller::{CliLoginPty, CliLoginPtyEvent},
+        direct::conformance_host::conformance_host,
+    };
+    use tokio::{
+        sync::{mpsc, oneshot},
+        task::LocalSet,
+    };
+
+    use super::*;
+
+    #[tokio::test]
+    async fn lifecycle_stop_waits_for_the_device_login_writer_not_its_output() {
+        LocalSet::new()
+            .run_until(async {
+                let directory = tempfile::tempdir().unwrap();
+                let host = conformance_host("codex", directory.path()).unwrap();
+                let (output, events) = mpsc::unbounded_channel();
+                let (exit, exited) = oneshot::channel();
+                let term = Rc::new(Cell::new(false));
+                let integration = create_integration(host, |_, logger| {
+                    let mut options = CliLoginControllerOptions::new(
+                        || {
+                            Ok(CliLoginCommand {
+                                executable: "synthetic-codex".into(),
+                                args: Vec::new(),
+                            })
+                        },
+                        CliLoginMode::DeviceCode,
+                        logger,
+                    );
+                    let pty = RefCell::new(Some(CliLoginPty {
+                        events,
+                        exited: Box::pin(async move { exited.await.map_err(io::Error::other) }),
+                        kill: Rc::new({
+                            let term = term.clone();
+                            move || {
+                                term.set(true);
+                                Ok(())
+                            }
+                        }),
+                    }));
+                    options.spawn_pty = Some(Rc::new(move |_, _| {
+                        let pty = pty.take().unwrap();
+                        Box::pin(async move { Ok(pty) })
+                    }));
+                    CliLoginController::new(options)
+                });
+                integration.lifecycle.start().await.unwrap();
+                output
+                    .send(CliLoginPtyEvent::Data(
+                        "Visit https://auth.example/device\n WXYZ-1234\n".into(),
+                    ))
+                    .unwrap();
+                integration
+                    .auth
+                    .as_ref()
+                    .unwrap()
+                    .login_capabilities()
+                    .launch_login
+                    .unwrap()
+                    .launch_login()
+                    .await
+                    .unwrap();
+                let mut stop = pin!(integration.lifecycle.stop());
+                assert!(futures::poll!(&mut stop).is_pending());
+                assert!(term.get());
+
+                let account = directory.path().join("account-state");
+                std::fs::write(&account, b"final state").unwrap();
+                exit.send(0).unwrap();
+                stop.await.unwrap();
+                assert_eq!(std::fs::read(account).unwrap(), b"final state");
+                assert!(
+                    !output.is_closed(),
+                    "stop must not wait for the output drain"
+                );
+            })
+            .await;
+    }
 }
