@@ -46,6 +46,9 @@ using `--lanes local` for `restart-crash-local-all-rust.md` and
 Use `--files-from` for both. Do not pass `--require-traces` for these inventories:
 they also contain files without goldens.
 
+Suite-wide launch evidence can report `partial-stack` for a role launched only by original-only titles.
+Check `STACK EVIDENCE` for `missing changed=<role>` and confirm that only the `ORIGINAL ONLY` titles launch that role.
+
 Run the census on the first evidence reports from the final candidate, using
 the candidate's golden tree:
 
