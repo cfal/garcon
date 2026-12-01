@@ -1,6 +1,6 @@
 {
   "[TLV5-L07.04-CODEX-SCRIPTED-01] [TLV5-L07.10-CODEX-SCRIPTED-01] keeps an addressed Codex turn live while retiring other pinned clients": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2884,7 +2884,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -2934,7 +2935,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId2}}",
@@ -2984,7 +2986,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          3
         ],
         [
           "{{chatId2}}",
@@ -3096,7 +3099,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          4
         ],
         [
           "{{chatId3}}",
@@ -3208,7 +3212,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          5
         ],
         [
           "{{chatId4}}",
@@ -3320,7 +3325,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          6
         ],
         [
           "{{chatId5}}",
@@ -3498,7 +3504,7 @@
     }
   },
   "a pinned Codex client drops a late publish after Reload without failing its peer": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -4740,7 +4746,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -4796,7 +4803,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -4911,7 +4919,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          3
         ],
         [
           "{{chatId2}}",
