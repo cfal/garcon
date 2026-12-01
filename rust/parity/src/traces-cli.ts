@@ -11,11 +11,12 @@ import { originalOnlyByFile, parseStack, runSuite, selectSuites, suiteEnvironmen
 import { RESTART_METADATA_REFRESH, broadcastExclusions, isSuiteTracePath, isUnstableOriginal, readTraceExclusions, traceGroup } from './trace-unstable.js';
 import { PROJECTION_VERSION } from './chat-order.js';
 import { assertNoUnstableOriginalGoldens, compareTraces, formatReceiveOrderObservation, formatTraceDifferences, isStrictGolden, mergeTraces,
-  recordStrictTraces, retainRawCapture, readTraces, writeTraces, type ExcludedFrames, type Traces } from './traces.js';
+  recordStrictTraces, retainRawCapture, readTraces, traceActionOrder, writeTraces, type ExcludedFrames, type Traces } from './traces.js';
 
 export const TRACES_USAGE = `  bun rust/parity/cli.ts traces record --suite <test file>... --out <dir> [--runs <N>] [--broadcasts-only | --strict] [--lane <lane>]
   bun rust/parity/cli.ts traces record --strict --from-raw <root> --suite <test file>... --out <dir> [--runs <N>] [--lane <lane>]
   bun rust/parity/cli.ts traces compare <golden dir> <run dir> [--broadcasts-only] [--lane <lane>]
+  bun rust/parity/cli.ts traces action-order <raw trace dir>
   bun rust/parity/cli.ts traces replay --suite <test file> --test <full test name> [--lane <lane>] [--stack <controller,worker,cli>]
   Lanes: local (default), controller-dials, worker-dials.`;
 
@@ -243,6 +244,24 @@ export async function tracesCli(args: string[], repoRoot: string): Promise<numbe
   try {
     if (command === 'record') return await record(repoRoot, operands);
     if (command === 'replay') return await replay(repoRoot, operands);
+    if (command === 'action-order') {
+      if (operands.length !== 1) throw new Error('Action-order requires one raw trace directory.');
+      const traces = await readTraces(operands[0]!, 'jsonl', true);
+      let observed = 0;
+      let violations = 0;
+      for (const [suite, tests] of traces) for (const [test, trace] of Object.entries(tests)) {
+        for (const action of traceActionOrder(trace)) {
+          observed++;
+          if (action.terminals.some(terminal => terminal.order < action.reply)) violations++;
+          console.log(JSON.stringify({ suite, test, ...action }));
+        }
+      }
+      if (!observed) {
+        console.error('No parsed HTTP action replies were captured.');
+        return 2;
+      }
+      return violations ? 1 : 0;
+    }
     if (command === 'compare') {
       const { values, positionals: paths } = parseArgs({ args: operands, allowPositionals: true, options: {
         'broadcasts-only': { type: 'boolean' }, lane: { type: 'string' },

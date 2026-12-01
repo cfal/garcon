@@ -843,6 +843,14 @@ bun rust/parity/cli.ts traces record --strict --from-raw "$HOME/tmp/kept-traces"
 The rebuild requires complete passing JUnit reports and uses the live
 recorder's projection and merge. It does not use native samples as originals.
 
+Fresh raw captures include where the fixture parsed a new turn's HTTP
+acceptance relative to parsed frames on the same socket. Strict recording
+and comparison reject a correlated terminal observed before that reply,
+without storing receive positions in the golden. Use
+`traces action-order <raw trace dir>` to inspect accepted actions and the
+raw record numbers of their correlated terminals. An empty terminal list
+means unobserved, not a verified pass.
+
 `--require-traces` checks every selected lane and file for a golden or a
 whole-test unstable-original declaration before starting tests. The projection
 retains each socket's broadcast payloads and its per-chat order of row,

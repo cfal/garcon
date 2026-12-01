@@ -763,6 +763,13 @@ The strict comparer gates the following tracks rather than the full
   recorded frames that follow it.
 - Reload: keep progress in order before the correlated reply or error;
   the reply and the separate view-replacement broadcast may interleave.
+- Turn admission: the parsed HTTP acceptance for start, run, fork-run,
+  handoff-run, and plan approval (a run with the approval prompt) must be
+  observed before the same turn's finished, failed, or processing-idle
+  frame on the fixture's socket. Turn or request IDs tie outcomes to the
+  reply; an idle without an ID is checked only in an unambiguous processing
+  span. This is a per-capture check, not a comparison of reply positions
+  across runs. Older raw captures without observations cannot check it.
 - Same-type tracks: keep title, project path, activity, executor state,
   and search status in order within their chat or socket scope.
 - Terminals: keep attach, replay-truncation, status, takeover, termination,
