@@ -72,6 +72,11 @@ impl RecordingLogger {
     }
 }
 
+// Publishes straight to the turn's operation, as the runtime does when nothing panics.
+pub fn publish_direct(operation: &AgentRuntimeOperation, event: AgentRuntimeEvent) {
+    (operation.publish)(event);
+}
+
 // A logger that keeps every line it is given.
 pub fn recording_logger() -> Rc<RecordingLogger> {
     Rc::default()

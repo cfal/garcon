@@ -13,7 +13,7 @@ use futures::{
 use garcon_agents_common::execution::runtime_events::{
     AgentRuntimeEvent, AgentRuntimeOperation, ProviderRunOutcome,
 };
-use garcon_base::event_loop::spawn_started;
+use garcon_base::{event_loop::spawn_started, panic_containment::contain_sync};
 use garcon_interface::{
     host::AgentLogger,
     producer::{AgentFinalResponse, AgentRunFailureDetail},
@@ -53,7 +53,10 @@ use super::{
 };
 use crate::{
     config::OpenCodeConfig,
-    js::{AbortSignal, SharedError, error, error_of, log_fields, shared_error},
+    js::{
+        AbortSignal, ContainedPanic, SharedError, error, error_of, log_fields, log_panic,
+        shared_error,
+    },
 };
 
 mod events;
@@ -326,6 +329,15 @@ impl OpenCodeRuntime {
                             .map_or(Ok(()), |runtime| runtime.handle_global_event(client, event))
                     }
                 }),
+                retire_instance: Rc::new({
+                    let weak = weak.clone();
+                    move |failure, generation| {
+                        weak.upgrade().map_or_else(
+                            || async {}.boxed_local(),
+                            |runtime| runtime.retire_after_reader_panic(failure, generation),
+                        )
+                    }
+                }),
             });
             Self {
                 config,
@@ -590,6 +602,16 @@ impl OpenCodeRuntime {
             }
             return;
         }
+        if let OpenCodeServerTermination::Error(failure) = &outcome
+            && let Some(ContainedPanic(report)) = error_of::<ContainedPanic>(failure)
+        {
+            log_panic(
+                self.logger.as_ref(),
+                "OpenCode server process observer panicked",
+                report,
+                &[],
+            );
+        }
         let detail = match outcome {
             OpenCodeServerTermination::Exit { code, signal } => format!(
                 "code {}",
@@ -612,6 +634,36 @@ impl OpenCodeRuntime {
         );
         self.close_instance();
         self.mark_available(None);
+    }
+
+    fn retire_after_reader_panic(
+        self: &Rc<Self>,
+        failure: SharedError,
+        generation: Option<u64>,
+    ) -> LocalBoxFuture<'static, ()> {
+        let runtime = self.clone();
+        let transition = self.endpoint.run_transition(move || async move {
+            if runtime.shutting_down.get()
+                || generation.is_some_and(|generation| generation != runtime.generation.get())
+                || runtime.instance.borrow().is_none()
+            {
+                return Ok(());
+            }
+            runtime.fail_running_turns(failure, RetiredSource::Process);
+            runtime.close_instance();
+            runtime.mark_available(None);
+            Ok(())
+        });
+        let logger = self.logger.clone();
+        async move {
+            if let Err(failure) = transition.await {
+                logger.error(
+                    "OpenCode event stream retirement failed",
+                    Some(&log_fields([("error", json!(failure.to_string()))])),
+                );
+            }
+        }
+        .boxed_local()
     }
 
     fn fail_running_turns_for_stream_error(&self, failure: SharedError) {
@@ -873,21 +925,15 @@ impl OpenCodeRuntime {
             AgentRuntimeEvent::RunEnded { .. } => "run-ended",
             AgentRuntimeEvent::Steerable => "steerable",
         };
-        if let Err(failure) =
-            std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| (operation.publish)(event)))
-        {
-            let failure = failure
-                .downcast_ref::<&str>()
-                .copied()
-                .or_else(|| failure.downcast_ref::<String>().map(String::as_str))
-                .unwrap_or("Unknown error");
-            self.logger.warn(
+        if let Err(report) = contain_sync("opencode.publish", || (operation.publish)(event)) {
+            log_panic(
+                self.logger.as_ref(),
                 "OpenCode publisher rejected an event",
-                Some(&log_fields([
+                &report,
+                &[
                     ("agentSessionId", json!(id)),
                     ("eventType", json!(event_type)),
-                    ("error", json!(failure)),
-                ])),
+                ],
             );
         }
     }

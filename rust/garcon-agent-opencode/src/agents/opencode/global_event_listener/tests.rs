@@ -53,6 +53,24 @@ impl AgentLogger for Logger {
     fn error(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
 }
 
+#[derive(Default)]
+struct Errors(RefCell<Vec<String>>);
+
+impl AgentLogger for Errors {
+    fn debug(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
+    fn info(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
+    fn warn(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
+    fn error(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
+        let traced = fields.is_some_and(|fields| fields.contains_key("backtrace"));
+        let entry = if traced {
+            message.to_owned()
+        } else {
+            format!("{message} (without a backtrace)")
+        };
+        self.0.borrow_mut().push(entry);
+    }
+}
+
 fn stream() -> (Rc<dyn OpenCodeClient>, mpsc::UnboundedSender<Value>) {
     let (send, receive) = mpsc::unbounded_channel();
     (Rc::new(FakeClient(RefCell::new(Some(receive)))), send)
@@ -78,6 +96,7 @@ fn options(get_client: GetClient) -> OpenCodeGlobalEventListenerOptions {
         close_unavailable_instance_if_idle: Rc::new(|| false),
         confirm_event_delivery: Rc::new(|_| async { Ok(()) }.boxed_local()),
         handle_event: Rc::new(|_, _| Ok(())),
+        retire_instance: Rc::new(|_, _| async {}.boxed_local()),
     }
 }
 
@@ -290,4 +309,251 @@ async fn heartbeat_timeout_fails_turns_once_against_the_connected_instance_gener
             assert!(failed.try_recv().is_err());
         })
         .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_panicking_event_dispatch_is_logged_and_the_stream_keeps_delivering() {
+    LocalSet::new()
+        .run_until(async {
+            let (client, provider) = stream();
+            let errors = Rc::new(Errors::default());
+            let (handled, mut received) = mpsc::unbounded_channel();
+            let retirements = Rc::new(Cell::new(0));
+            let failures = Rc::new(Cell::new(0));
+            let listener = OpenCodeGlobalEventListener::new(OpenCodeGlobalEventListenerOptions {
+                logger: errors.clone(),
+                fail_running_turns: Rc::new({
+                    let failures = failures.clone();
+                    move |_| failures.set(failures.get() + 1)
+                }),
+                handle_event: Rc::new(move |_, event| {
+                    handled.send(event.kind).expect("handled event");
+                    Ok(())
+                }),
+                retire_instance: Rc::new({
+                    let retirements = retirements.clone();
+                    move |_, _| {
+                        retirements.set(retirements.get() + 1);
+                        async {}.boxed_local()
+                    }
+                }),
+                ..options(get_client(client))
+            });
+            let starting = listener.start(None);
+            provider.send(event("server.connected")).expect("connected");
+            starting.await.expect("ready");
+
+            let _fault = test_fault::arm_once("opencode.global_events.dispatch");
+            provider
+                .send(event("test.poisoned"))
+                .expect("poisoned event");
+            provider.send(event("test.after")).expect("next event");
+            assert_eq!(received.recv().await.as_deref(), Some("test.after"));
+            assert_eq!(*errors.0.borrow(), ["OpenCode event handler panicked"]);
+            let waiter = listener.wait_for_event(Rc::new(|event| event.kind == "test.later"), None);
+            provider.send(event("test.later")).expect("later event");
+            assert_eq!(
+                waiter
+                    .await
+                    .expect("the reader still resolves waiters")
+                    .kind,
+                "test.later"
+            );
+            assert_eq!((retirements.get(), failures.get()), (0, 0));
+            listener.close();
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reader_panic_retires_its_instance_once_and_restarts_on_the_next_demand() {
+    LocalSet::new()
+        .run_until(async {
+            let (first, first_provider) = stream();
+            let (replacement, replacement_provider) = stream();
+            let clients = RefCell::new(vec![replacement, first]);
+            let errors = Rc::new(Errors::default());
+            let (handled, mut received) = mpsc::unbounded_channel();
+            let (retired, mut retirements) = mpsc::unbounded_channel();
+            let failures = Rc::new(Cell::new(0));
+            let listener = OpenCodeGlobalEventListener::new(OpenCodeGlobalEventListenerOptions {
+                logger: errors.clone(),
+                instance_generation: Some(Rc::new(|| 17)),
+                fail_running_turns: Rc::new({
+                    let failures = failures.clone();
+                    move |_| failures.set(failures.get() + 1)
+                }),
+                handle_event: Rc::new(move |_, event| {
+                    handled.send(event.kind).expect("handled event");
+                    Ok(())
+                }),
+                retire_instance: Rc::new(move |failure, generation| {
+                    retired
+                        .send((failure.to_string(), generation))
+                        .expect("retirement");
+                    async {}.boxed_local()
+                }),
+                ..options(Rc::new(move || {
+                    let client = clients.borrow_mut().pop().expect("one client per start");
+                    async move { Ok(client) }.boxed_local()
+                }))
+            });
+            let starting = listener.start(None);
+            first_provider
+                .send(event("server.connected"))
+                .expect("connected");
+            starting.await.expect("ready");
+            let waiter = listener.wait_for_event(Rc::new(|event| event.kind == "test.never"), None);
+
+            let fault = test_fault::arm_once("opencode.global_events.reader");
+            first_provider
+                .send(event("test.poisoned"))
+                .expect("poisoned event");
+            let (failure, generation) = retirements.recv().await.expect("retirement");
+            drop(fault);
+            assert!(
+                failure.starts_with("opencode.global_events.reader panicked"),
+                "{failure}"
+            );
+            assert_eq!(generation, Some(17));
+            assert_eq!(
+                waiter
+                    .await
+                    .expect_err("the torn generation closes")
+                    .to_string(),
+                "OpenCode event listener closed"
+            );
+            assert_eq!(
+                *errors.0.borrow(),
+                ["OpenCode event stream reader panicked; retiring the instance"]
+            );
+
+            let restarting = listener.start(None);
+            replacement_provider
+                .send(event("server.connected"))
+                .expect("replacement connected");
+            restarting.await.expect("replacement ready");
+            replacement_provider
+                .send(event("test.after"))
+                .expect("next event");
+            assert_eq!(received.recv().await.as_deref(), Some("test.after"));
+            assert!(retirements.try_recv().is_err());
+            assert_eq!(failures.get(), 0);
+            listener.close();
+        })
+        .await;
+}
+
+struct PanickingLogger;
+
+impl AgentLogger for PanickingLogger {
+    fn debug(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
+    fn info(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
+    fn warn(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
+    fn error(&self, message: &str, _: Option<&IndexMap<String, Opaque>>) {
+        assert!(
+            !message.starts_with("OpenCode event stream reader panicked"),
+            "synthetic logger panic"
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_logger_panic_after_a_reader_panic_still_retires_the_generation() {
+    LocalSet::new()
+        .run_until(async {
+            let (first, first_provider) = stream();
+            let (replacement, replacement_provider) = stream();
+            let clients = RefCell::new(vec![replacement, first]);
+            let (handled, mut received) = mpsc::unbounded_channel();
+            let (retired, mut retirements) = mpsc::unbounded_channel();
+            let listener = OpenCodeGlobalEventListener::new(OpenCodeGlobalEventListenerOptions {
+                logger: Rc::new(PanickingLogger),
+                instance_generation: Some(Rc::new(|| 17)),
+                handle_event: Rc::new(move |_, event| {
+                    handled.send(event.kind).expect("handled event");
+                    Ok(())
+                }),
+                retire_instance: Rc::new(move |failure, generation| {
+                    retired
+                        .send((failure.to_string(), generation))
+                        .expect("retirement");
+                    async {}.boxed_local()
+                }),
+                ..options(Rc::new(move || {
+                    let client = clients.borrow_mut().pop().expect("one client per start");
+                    async move { Ok(client) }.boxed_local()
+                }))
+            });
+            let starting = listener.start(None);
+            first_provider
+                .send(event("server.connected"))
+                .expect("connected");
+            starting.await.expect("ready");
+            let waiter = listener.wait_for_event(Rc::new(|event| event.kind == "test.never"), None);
+
+            let fault = test_fault::arm_once("opencode.global_events.reader");
+            first_provider
+                .send(event("test.poisoned"))
+                .expect("poisoned event");
+            let (failure, generation) = retirements.recv().await.expect("retirement");
+            drop(fault);
+            assert!(
+                failure.starts_with("opencode.global_events.reader panicked"),
+                "{failure}"
+            );
+            assert_eq!(generation, Some(17));
+            assert_eq!(
+                waiter
+                    .await
+                    .expect_err("the torn generation closes")
+                    .to_string(),
+                "OpenCode event listener closed"
+            );
+
+            let restarting = listener.start(None);
+            replacement_provider
+                .send(event("server.connected"))
+                .expect("replacement connected");
+            restarting.await.expect("replacement ready");
+            replacement_provider
+                .send(event("test.after"))
+                .expect("next event");
+            assert_eq!(received.recv().await.as_deref(), Some("test.after"));
+            assert!(retirements.try_recv().is_err());
+            listener.close();
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_reader_dropped_before_its_first_poll_releases_its_generation() {
+    let (client, _provider) = stream();
+    let retirements = Rc::new(Cell::new(0));
+    let listener = OpenCodeGlobalEventListener::new(OpenCodeGlobalEventListenerOptions {
+        retire_instance: Rc::new({
+            let retirements = retirements.clone();
+            move |_, _| {
+                retirements.set(retirements.get() + 1);
+                async {}.boxed_local()
+            }
+        }),
+        ..options(get_client(client))
+    });
+    let local = LocalSet::new();
+    let ready = {
+        let _entered = local.enter();
+        listener.start(None)
+    };
+    assert!(listener.state.borrow().started, "the generation is claimed");
+    drop(local);
+    assert_eq!(
+        ready
+            .await
+            .expect_err("the dropped reader settles readiness")
+            .to_string(),
+        "OpenCode event stream reader stopped unexpectedly"
+    );
+    assert_eq!(retirements.get(), 1);
+    assert!(!listener.state.borrow().started);
 }

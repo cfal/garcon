@@ -485,7 +485,10 @@ impl OpenCodeRuntime {
         {
             self.steering.observe_acknowledgement(&session, &event);
         }
-        let belongs = open_code_event_belongs_to_turn(&route.turn, &event);
+        let belongs =
+            open_code_event_belongs_to_turn(&route.turn, &event, &|operation, published| {
+                self.publish(&route.session_id, operation, published);
+            });
         self.routes.observe(&route, &event);
         if belongs {
             self.routes.bind_task_child_session(&route, &event);

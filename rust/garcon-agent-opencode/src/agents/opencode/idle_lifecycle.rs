@@ -9,6 +9,7 @@ use garcon_agents_common::shared::idle_session_purger::{
     DEFAULT_IDLE_SESSION_MAX_AGE_MS, DEFAULT_IDLE_SESSION_PURGE_INTERVAL_MS, IdleSessionPurger,
     purge_idle_sessions,
 };
+use garcon_base::panic_containment::{contain_sync, defer, test_fault};
 use garcon_interface::{host::AgentLogger, resources::ExecutorResult};
 use garcon_js::{Clock, timer_delay};
 use serde_json::json;
@@ -21,7 +22,7 @@ use super::{
     endpoint_coordinator::OpenCodeEndpointCoordinator,
     turn_events::{OpenCodeSession, SessionStatus},
 };
-use crate::js::log_fields;
+use crate::js::{log_fields, log_panic};
 
 const DEFAULT_RETIREMENT_DELAY_MS: f64 = 30_000.0;
 const DEFAULT_RETIREMENT_CHECK_INTERVAL_MS: f64 = 5_000.0;
@@ -106,20 +107,33 @@ impl OpenCodeIdleLifecycle {
                 let Some(lifecycle) = weak.upgrade() else {
                     break;
                 };
-                if lifecycle.retirement_check.replace(true) {
-                    continue;
-                }
-                spawn_local(async move {
-                    if let Err(error) = lifecycle.retire_instance().await {
-                        lifecycle.options.logger.error(
-                            "OpenCode idle retirement check failed",
-                            Some(&log_fields([("error", json!(error.to_string()))])),
-                        );
-                    }
-                    lifecycle.retirement_check.set(false);
-                });
+                lifecycle.spawn_retirement_check();
             }
         })));
+    }
+
+    /// Claims the in-progress check and runs it on its own task. The release
+    /// is armed before the spawn, so a check dropped before its first poll, or
+    /// one that unwinds after it settles, does not leave later ticks skipping.
+    fn spawn_retirement_check(self: Rc<Self>) {
+        if self.retirement_check.replace(true) {
+            return;
+        }
+        let check = defer({
+            let lifecycle = self.clone();
+            move || lifecycle.retirement_check.set(false)
+        });
+        spawn_local(async move {
+            let _check = check;
+            let retired = self.retire_instance().await;
+            test_fault::maybe_panic("opencode.idle_retirement.settled");
+            if let Err(error) = retired {
+                self.options.logger.error(
+                    "OpenCode idle retirement check failed",
+                    Some(&log_fields([("error", json!(error.to_string()))])),
+                );
+            }
+        });
     }
 
     pub fn stop(&self) {
@@ -151,27 +165,43 @@ impl OpenCodeIdleLifecycle {
             .run_transition({
                 let lifecycle = self.clone();
                 move || async move {
-                    let options = &lifecycle.options;
-                    let since_activity = options.clock.now_ms() as f64
-                        - lifecycle.last_endpoint_activity_at.get() as f64;
-                    if (options.is_shutting_down)()
-                        || since_activity
-                            < options
-                                .retirement_delay_ms
-                                .unwrap_or(DEFAULT_RETIREMENT_DELAY_MS)
-                        || !lifecycle.can_retire_instance()
-                    {
-                        return Ok(false);
-                    }
-                    (options.invalidate_models)();
-                    options
-                        .logger
-                        .info("Retiring idle OpenCode server process", None);
-                    (options.close_instance)();
-                    Ok(true)
+                    let retired =
+                        contain_sync("opencode.idle_retirement", || lifecycle.retire_if_idle());
+                    // The next tick checks again from the runtime's current state.
+                    Ok(retired.unwrap_or_else(|report| {
+                        log_panic(
+                            lifecycle.options.logger.as_ref(),
+                            "OpenCode idle retirement check panicked",
+                            &report,
+                            &[],
+                        );
+                        false
+                    }))
                 }
             })
             .await
+    }
+
+    fn retire_if_idle(&self) -> bool {
+        test_fault::maybe_panic("opencode.idle_retirement");
+        let options = &self.options;
+        let since_activity =
+            options.clock.now_ms() as f64 - self.last_endpoint_activity_at.get() as f64;
+        if (options.is_shutting_down)()
+            || since_activity
+                < options
+                    .retirement_delay_ms
+                    .unwrap_or(DEFAULT_RETIREMENT_DELAY_MS)
+            || !self.can_retire_instance()
+        {
+            return false;
+        }
+        (options.invalidate_models)();
+        options
+            .logger
+            .info("Retiring idle OpenCode server process", None);
+        (options.close_instance)();
+        true
     }
 
     fn can_retire_instance(&self) -> bool {
@@ -298,5 +328,41 @@ mod tests {
                 assert_eq!(*outcomes.borrow(), ["invalidate", "close"]);
             })
             .await;
+    }
+    #[tokio::test(start_paused = true)]
+    async fn a_retirement_check_dropped_before_its_first_poll_releases_the_check() {
+        let logger = Rc::new(Logger);
+        let endpoint = OpenCodeEndpointCoordinator::new(OpenCodeEndpointCoordinatorOptions {
+            assert_available: Rc::new(|| Ok(())),
+            ensure_unlocked: Rc::new(|| {
+                Box::pin(async { Err(error("Error", "Unexpected provider startup")) })
+            }),
+            logger: logger.clone(),
+            on_activity: Rc::new(|| {}),
+        });
+        let lifecycle = OpenCodeIdleLifecycle::new(OpenCodeIdleLifecycleOptions {
+            logger,
+            sessions: Rc::new(Vec::new),
+            purge_session: Rc::new(|_| {}),
+            has_instance: Rc::new(|| true),
+            has_startup: Rc::new(|| false),
+            endpoint,
+            routes_idle: Rc::new(|| true),
+            decisions_idle: Rc::new(|| true),
+            has_pending_turn_waiters: Rc::new(|| false),
+            is_shutting_down: Rc::new(|| false),
+            invalidate_models: Rc::new(|| {}),
+            close_instance: Rc::new(|| {}),
+            clock: Rc::new(ManualClock::new(0)),
+            retirement_delay_ms: Some(30.0),
+            retirement_check_interval_ms: Some(5.0),
+        });
+        let local = LocalSet::new();
+        local
+            .run_until(async { lifecycle.clone().spawn_retirement_check() })
+            .await;
+        assert!(lifecycle.retirement_check.get(), "the check is claimed");
+        drop(local);
+        assert!(!lifecycle.retirement_check.get());
     }
 }

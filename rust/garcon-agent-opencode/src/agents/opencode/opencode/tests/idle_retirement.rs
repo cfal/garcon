@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use garcon_base::panic_containment::test_fault;
 use tokio::time::{advance, timeout};
 
 use super::{
@@ -363,6 +364,79 @@ async fn retains_a_settled_session_until_its_pending_steering_revert_is_applied(
             advance(Duration::from_secs(5 * 60)).await;
             tokio::task::yield_now().await;
             assert!(idle.runtime.session(SESSION).is_none());
+            idle.runtime.shutdown().await;
+        })
+        .await;
+}
+
+#[derive(Default)]
+struct RetirementLog(RefCell<Vec<String>>);
+
+impl AgentLogger for RetirementLog {
+    fn debug(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
+    fn info(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
+    fn warn(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
+    fn error(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
+        let traced = fields.is_some_and(|fields| fields.contains_key("backtrace"));
+        let entry = if traced {
+            message.to_owned()
+        } else {
+            format!("{message} (without a backtrace)")
+        };
+        self.0.borrow_mut().push(entry);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_panicking_retirement_check_is_logged_and_the_next_tick_still_retires() {
+    LocalSet::new()
+        .run_until(async {
+            let mut endpoint = ScriptedEndpoint::new();
+            let log = Rc::new(RetirementLog::default());
+            let clock = Rc::new(ManualClock::new(0));
+            let runtime = runtime_with_options(
+                &[&endpoint.instance],
+                OpenCodeRuntimeOptions {
+                    clock: Some(clock.clone()),
+                    logger: Some(log.clone()),
+                    sse_heartbeat_timeout_ms: Some(10_000_000.0),
+                    idle_retirement_check_interval_ms: Some(5000.0),
+                    ..Default::default()
+                },
+            );
+            runtime.start_purge_timer();
+            let idle = IdleRuntime {
+                runtime,
+                clock,
+                interval_ms: 5000,
+            };
+            refresh_model(&idle.runtime, &mut endpoint, "model-a").await;
+            {
+                let _fault = test_fault::arm_once("opencode.idle_retirement");
+                idle.check_at(30_000).await;
+            }
+            assert_eq!(endpoint.instance.closed.get(), 0);
+            assert_eq!(*log.0.borrow(), ["OpenCode idle retirement check panicked"]);
+            idle.check_at(35_000).await;
+            assert_eq!(endpoint.instance.closed.get(), 1);
+            idle.runtime.shutdown().await;
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_panic_after_a_retirement_check_settles_does_not_stop_later_ticks() {
+    LocalSet::new()
+        .run_until(async {
+            let mut endpoint = ScriptedEndpoint::new();
+            let idle = IdleRuntime::start(&[&endpoint], None, 5000);
+            refresh_model(&idle.runtime, &mut endpoint, "model-a").await;
+            // Held through both ticks: it fires once, after the first check settles.
+            let _fault = test_fault::arm_once("opencode.idle_retirement.settled");
+            idle.check_at(10_000).await;
+            assert_eq!(endpoint.instance.closed.get(), 0);
+            idle.check_at(30_000).await;
+            assert_eq!(endpoint.instance.closed.get(), 1);
             idle.runtime.shutdown().await;
         })
         .await;

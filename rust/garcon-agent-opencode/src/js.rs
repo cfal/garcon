@@ -10,9 +10,12 @@ use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use std::sync::LazyLock;
 
-use garcon_base::errors::NamedError;
 pub use garcon_base::errors::SharedDiagnosticError as SharedError;
+use garcon_base::errors::{DiagnosticError, ErrorMetadata, NamedError};
+use garcon_base::log::create_logger;
+use garcon_base::panic_containment::{PanicReport, contain_sync};
 pub use garcon_interface::abort_signal::AbortSignal;
+use garcon_interface::host::AgentLogger;
 use garcon_js::json::Opaque;
 use garcon_js::trim;
 use indexmap::IndexMap;
@@ -178,6 +181,40 @@ pub fn log_fields<const N: usize>(entries: [(&str, Value); N]) -> IndexMap<Strin
         .into_iter()
         .map(|(key, value)| (key.to_owned(), Opaque::from_value(value)))
         .collect()
+}
+
+/// Logs a contained panic through a provider logger without unwinding. The
+/// fields are the report's own followed by `context`; a logger that panics is
+/// contained and the report goes to the process log instead.
+pub fn log_panic(
+    logger: &dyn AgentLogger,
+    message: &str,
+    report: &PanicReport,
+    context: &[(&str, Value)],
+) {
+    let fields = report.log_fields(context);
+    if let Err(failed) = contain_sync("opencode.panic_log", || {
+        logger.error(message, Some(&fields));
+    }) {
+        let process = create_logger("opencode");
+        report.log_with(&process, message, context);
+        failed.log(&process, "Logger panicked while logging a panic report");
+    }
+}
+
+/// A contained panic carried as a failure, so the owner that handles the
+/// failure can log where the panic happened.
+#[derive(Debug, thiserror::Error)]
+#[error("{}", .0.summary())]
+pub struct ContainedPanic(pub PanicReport);
+
+impl DiagnosticError for ContainedPanic {
+    fn diagnostic_metadata(&self) -> ErrorMetadata<'_> {
+        ErrorMetadata {
+            name: "Error",
+            code: None,
+        }
+    }
 }
 
 /// `text.toLowerCase().includes(needle)`.
