@@ -1533,6 +1533,20 @@
   },
   {
     "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/scripted-agent-commands.test.ts",
+    "test": "scripted provider agent commands > claude reports exact snapshot-child results and repairs a malformed resume with literal prompts through its real binary",
+    "path": "$.broadcasts",
+    "reason": "Control disposition race (known-differences.md#claude-snapshot-child-disposition). On parent socket 1, original runs 1/2/3/confirmation 4 record terminal row ordinals [5,11,13,18]/[6,11,17]/[6,11,14,18]/[5,11,14,18]. Start/resume acknowledgments are queued/queued, queued/steered, queued/queued, queued/queued, respectively. Release native 1 steers both [10,16]; native 2 queues start and steers resume [6,11,17]. The original takes both dispositions and all runs deliver each result once. A fixture that deterministically selects the disposition and waits through the final parent terminal would restore strict coverage."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/scripted-agent-commands.test.ts",
+    "test": "scripted provider agent commands > claude reports exact snapshot-child results and repairs a malformed resume with literal prompts through its real binary",
+    "path": "$.broadcasts",
+    "reason": "Control disposition race (known-differences.md#claude-snapshot-child-disposition). On parent socket 1, original runs 1/2/3 steer both acknowledgments [10,16]; confirmation 4 steers start and queues resume [10,12,17]. Release native 1 steers both [10,16]; native 2 queues start and captures terminal rows [5,11] before the socket closes without observing the final terminal. The original takes both dispositions and all runs deliver each result once. A fixture that deterministically selects the disposition and waits through the final parent terminal would restore strict coverage."
+  },
+  {
+    "lane": "controller-dials",
     "suite": "integration-tests/tests/server/garcon-agent-commands.test.ts",
     "test": "assistant start and schedule commands > creates one independent child with persisted parentage and schedules wrapped input in the source chat (held acknowledgment: false)",
     "path": "$.broadcasts",
