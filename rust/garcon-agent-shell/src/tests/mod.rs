@@ -1361,6 +1361,53 @@ shell_test!(
 );
 
 #[tokio::test]
+async fn fences_shell_admission_while_shutdown_drains_a_native_invocation() {
+    LocalSet::new()
+        .run_until(with_fixture(|f| async move {
+            f.integration.lifecycle.start().await.unwrap();
+            let binding = create_agent_resource_ref(
+                f.integration.producers.scope().unwrap(),
+                AgentProducerBindingKind::Producer,
+                || "late-producer".to_owned(),
+            );
+            let mut late = f.request.clone();
+            late.context.chat_id = "1783725900000001".to_owned();
+            late.context.run_id = "late-run".to_owned();
+            late.context.model = "notes".to_owned();
+            late.context.producer_binding = binding.clone();
+            f.integration
+                .producers
+                .bind(
+                    AgentProducerBindRequest {
+                        binding,
+                        chat_id: late.context.chat_id.clone(),
+                    },
+                    None,
+                )
+                .await
+                .unwrap();
+            f.integration
+                .execution
+                .start(f.request.clone(), None)
+                .await
+                .unwrap();
+            {
+                let mut stop = std::pin::pin!(f.integration.lifecycle.stop());
+                assert!(futures::poll!(&mut stop).is_pending());
+
+                let error = f.integration.execution.start(late, None).await.unwrap_err();
+                assert_eq!(error.to_string(), "Shell execution has shut down");
+                stop.await.unwrap();
+            }
+            assert_eq!(f.ended("run-1"), Some(AgentRunOutcome::Interrupted));
+            assert!(f.ended("late-run").is_none());
+            assert!(entries(f.root.join("sessions-v1")).is_empty());
+            f
+        }))
+        .await;
+}
+
+#[tokio::test]
 async fn retains_producer_subscriptions_across_failed_start_and_stop_start() {
     LocalSet::new()
         .run_until(async {

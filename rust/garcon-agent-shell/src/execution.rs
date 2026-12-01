@@ -51,6 +51,7 @@ use garcon_interface::{
 use garcon_js::{Clock, to_iso_string, utf16};
 use indexmap::IndexMap;
 use serde_json::json;
+use tokio::sync::Mutex;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -92,6 +93,8 @@ struct State {
     listeners: ListenerSet<Listener>,
     active: RefCell<IndexMap<String, Rc<Invocation>>>,
     native_readers: RefCell<HashSet<String>>,
+    lifecycle: Mutex<()>,
+    closed: Cell<bool>,
 }
 
 #[derive(Clone)]
@@ -139,6 +142,8 @@ impl ShellExecution {
             listeners: ListenerSet::default(),
             active: RefCell::default(),
             native_readers: RefCell::default(),
+            lifecycle: Mutex::default(),
+            closed: Cell::default(),
         }))
     }
 
@@ -154,9 +159,12 @@ impl ShellExecution {
             Some(admission) => Some(admission.signal().clone()),
             None => options.and_then(|options| options.signal),
         };
-        let assert_open = || match admission.as_deref() {
-            Some(admission) => assert_execution_open(admission),
-            None => check_signal(signal.as_ref()),
+        let assert_open = || {
+            match admission.as_deref() {
+                Some(admission) => assert_execution_open(admission),
+                None => check_signal(signal.as_ref()),
+            }?;
+            self.0.assert_admitting()
         };
         assert_open()?;
         if has_extra_input || request.context.endpoint.is_some() {
@@ -295,7 +303,16 @@ impl ShellExecution {
         self.0.store.remove(session_id).await
     }
 
+    pub(crate) async fn start(&self) -> ExecutorResult<()> {
+        let _lifecycle = self.0.lifecycle.lock().await;
+        self.0.store.initialize().await?;
+        self.0.closed.set(false);
+        Ok(())
+    }
+
     pub async fn stop(&self) -> ExecutorResult<()> {
+        let _lifecycle = self.0.lifecycle.lock().await;
+        self.0.closed.set(true);
         let active: Vec<_> = self.0.active.borrow().values().cloned().collect();
         for invocation in &active {
             invocation.cancellation.cancel();
@@ -309,6 +326,13 @@ impl ShellExecution {
 }
 
 impl State {
+    fn assert_admitting(&self) -> ExecutorResult<()> {
+        if self.closed.get() {
+            return Err(stale("Shell execution has shut down").into());
+        }
+        Ok(())
+    }
+
     fn active(&self, chat: &str) -> Option<Rc<Invocation>> {
         self.active.borrow().get(chat).cloned()
     }
@@ -749,6 +773,7 @@ impl AgentProducers for ShellExecution {
         request: AgentProducerBindRequest,
         _options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<()> {
+        self.0.assert_admitting()?;
         let AgentProducerBindRequest { binding, chat_id } = request;
         self.0.bindings.bind(
             &binding,
