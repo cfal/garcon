@@ -167,10 +167,10 @@ impl ChatTaskQueue {
             .await;
             match result {
                 Ok(Err(error)) => {
-                    queue
-                        .logger
-                        .warn(&format!("server-events: {activity} failed: {error}"));
+                    let message = format!("server-events: {activity} failed: {error}");
+                    // Recorded first: a logger that panics must not hide the failure from shutdown.
                     queue.pending.borrow_mut().first_error.get_or_insert(error);
+                    queue.logger.warn(&message);
                 }
                 Err(report) => queue.record_panic(activity, report),
                 Ok(Ok(())) => {}
@@ -185,10 +185,7 @@ impl ChatTaskQueue {
             .borrow_mut()
             .first_error
             .get_or_insert_with(|| format!("server-events: {activity} panicked").into());
-        // This can run while the settlement guard is unwinding.
-        let _ = contain_sync("event_wiring.panic_log", || {
-            report.log(&self.logger, &format!("server-events: {activity} panicked"))
-        });
+        report.log(&self.logger, &format!("server-events: {activity} panicked"));
     }
 
     fn settle(&self, id: u64, chat_id: Option<&str>, fanout: bool) {

@@ -46,9 +46,16 @@ impl PanicReport {
         self.log_with(logger, message, &[]);
     }
 
-    /// Logs the report with the site's context fields after its own.
+    /// Logs the report with the site's context fields after its own. Never
+    /// unwinds: callers release state after logging, so a logger that panics
+    /// is contained and both lines go to stderr instead.
     pub fn log_with(&self, logger: &dyn Logger, message: &str, context: &[(&str, Value)]) {
-        logger.error(&line_with_fields(message, &self.log_fields(context)));
+        let line = line_with_fields(message, &self.log_fields(context));
+        if let Err(failed) = contain_sync("panic_report.log", || logger.error(&line)) {
+            let stderr = uncontained_logger();
+            stderr.error(&line);
+            failed.log(&stderr, "Logger panicked while logging a panic report");
+        }
     }
 
     /// The fields of the report's log line, for a logger that takes fields.
@@ -341,6 +348,10 @@ pub enum LoopStep {
 
 /// Runs each iteration under containment, including the call to create its
 /// future. Healthy iterations retain their own cadence; only retries wait.
+///
+/// Cancelling `stop` drops the iteration in flight. A loop whose admitted
+/// iteration must finish during shutdown contains each callback in its own
+/// loop instead, as the scheduled-prompt loop does.
 pub fn spawn_supervised_loop<F, Fut>(
     site: &'static str,
     logger: Rc<dyn Logger>,
@@ -883,6 +894,37 @@ mod tests {
                 assert_eq!(logs.len(), 1);
                 assert_eq!(logs[0].0, LogMethod::Error);
                 assert!(logs[0].1.contains("synthetic tick"));
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn a_panicking_logger_does_not_skip_the_supervisor_policy() {
+        struct PanicsOnError;
+
+        impl Logger for PanicsOnError {
+            fn debug(&self, _message: &str) {}
+            fn info(&self, _message: &str) {}
+            fn warn(&self, _message: &str) {}
+            fn error(&self, _message: &str) {
+                panic!("synthetic logger failure");
+            }
+        }
+
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let shutdown = CancellationToken::new();
+                let handle = spawn_supervised_loop(
+                    "test.logger",
+                    Rc::new(PanicsOnError),
+                    CancellationToken::new(),
+                    LoopPolicy::FatalShutdown {
+                        shutdown: shutdown.clone(),
+                    },
+                    || -> std::future::Ready<LoopStep> { panic!("synthetic tick") },
+                );
+                handle.await.unwrap();
+                assert!(shutdown.is_cancelled());
             })
             .await;
     }
