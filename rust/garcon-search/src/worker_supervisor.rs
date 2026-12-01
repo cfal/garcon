@@ -9,6 +9,7 @@ use std::{
     time::Duration,
 };
 
+use garcon_base::runtime_thread::SERVER_STACK_BYTES;
 use tokio::{
     sync::mpsc,
     time::{Instant, sleep, sleep_until},
@@ -133,10 +134,13 @@ impl<R: Send + 'static, E: Send + 'static> SearchWorker<R, E> {
         let exited = CancellationToken::new();
         let thread_exit = exited.clone();
         let thread_retire = retired.clone();
-        let thread = thread::Builder::new().name(name.into()).spawn(move || {
-            let _exit = thread_exit.drop_guard();
-            run(receiver, thread_retire);
-        })?;
+        let thread = thread::Builder::new()
+            .name(name.into())
+            .stack_size(SERVER_STACK_BYTES)
+            .spawn(move || {
+                let _exit = thread_exit.drop_guard();
+                run(receiver, thread_retire);
+            })?;
         Ok(Self(Rc::new(Shared {
             epoch,
             timeout_code,
