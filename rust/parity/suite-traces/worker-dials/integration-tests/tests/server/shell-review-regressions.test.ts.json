@@ -5599,6 +5599,110 @@
     }
   },
   "Shell source, cwd failure, and incomplete export regressions (remote-executor-dials)": {
+    "projection": 8,
+    "broadcastOrder": {
+      "1": {
+        "{{chatId1}}": [
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-failed"
+          }
+        ],
+        "{{chatId2}}": [
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-failed"
+          }
+        ],
+        "{{chatId3}}": [
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-failed"
+          }
+        ]
+      }
+    },
     "broadcasts": {
       "[\"{{chatId1}}\",\"agent-run-failed\"]": {
         "1": [
@@ -6646,22 +6750,12 @@
             {
               "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "running"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
               "detail": null
             },
             {
               "type": "agent-run-finished",
               "chat": "{{chatId1}}",
               "detail": "{{turn1}}"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
-              "detail": "running"
             },
             {
               "type": "chat-processing-updated",
@@ -6680,11 +6774,6 @@
             }
           ],
           "{{chatId2}}": [
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId2}}",
-              "detail": "running"
-            },
             {
               "type": "chat-processing-updated",
               "chat": "{{chatId2}}",
@@ -6731,47 +6820,12 @@
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "complete"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
               "detail": "complete"
             },
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
               "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "error"
             },
             {
               "type": "chat-activity-updated",
@@ -6788,27 +6842,7 @@
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId2}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId2}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId2}}",
               "detail": "error"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId2}}",
-              "detail": "error"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId2}}",
-              "detail": null
             },
             {
               "type": "chat-activity-updated",
@@ -6817,11 +6851,6 @@
             }
           ],
           "{{chatId3}}": [
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId3}}",
-              "detail": "working"
-            },
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId3}}",
@@ -7420,101 +7449,6 @@
         }
       }
     },
-    "replyPayloads": {
-      "1": {
-        "{{requestOnSocket1-1}}": [
-          {
-            "serverTime": "{{timestamp}}",
-            "processing": {
-              "outcome": "snapshot",
-              "chats": []
-            },
-            "serverInstanceId": "{{uuid}}",
-            "type": "ws-pong"
-          }
-        ],
-        "{{requestOnSocket1-2}}": [
-          {
-            "chatId": "{{chatId2}}",
-            "phase": "preparing",
-            "rows": 0,
-            "type": "chat-reload-progress"
-          },
-          {
-            "chatId": "{{chatId2}}",
-            "phase": "reading",
-            "rows": 0,
-            "type": "chat-reload-progress"
-          },
-          {
-            "chatId": "{{chatId2}}",
-            "phase": "saving",
-            "rows": 3,
-            "type": "chat-reload-progress"
-          },
-          {
-            "chatId": "{{chatId2}}",
-            "transcriptViewId": "{{uuid}}",
-            "messages": [
-              {
-                "ordinal": 2,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "content": "/md printf \"# incomplete heading\"; sleep 5 &",
-                  "metadata": {
-                    "contentMode": "literal",
-                    "contentFormat": "plain",
-                    "clientMessageId": "{{uuid}}"
-                  },
-                  "type": "user-message"
-                }
-              },
-              {
-                "ordinal": 3,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "commandId": "{{uuid}}",
-                  "channel": "stdout",
-                  "format": "markdown",
-                  "content": "# incomplete heading",
-                  "context": {
-                    "executorId": "{{uuid}}",
-                    "projectPath": "{{fixture1}}/project"
-                  },
-                  "offset": 0,
-                  "type": "command-output"
-                }
-              },
-              {
-                "ordinal": 4,
-                "message": {
-                  "timestamp": "{{timestamp}}",
-                  "commandId": "{{uuid}}",
-                  "result": {
-                    "outcome": "failed",
-                    "exitCode": 0,
-                    "signal": null,
-                    "capture": "incomplete",
-                    "cwd": {
-                      "kind": "reported",
-                      "path": "{{fixture1}}/project"
-                    }
-                  },
-                  "type": "command-result",
-                  "content": "Exit 0\nOutput capture incomplete"
-                }
-              }
-            ],
-            "lastOrdinal": 4,
-            "pageOldestOrdinal": 2,
-            "pageNewestOrdinal": 4,
-            "nextBeforeOrdinal": null,
-            "hasMore": false,
-            "type": "chat-reloaded"
-          }
-        ]
-      }
-    },
     "receiveOrder": {
       "1": [
         [
@@ -7547,7 +7481,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -7587,7 +7522,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -7762,7 +7698,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          3
         ],
         [
           "{{chatId2}}",
@@ -7890,6 +7827,101 @@
           "agent-run-failed"
         ]
       ]
+    },
+    "replyPayloads": {
+      "1": {
+        "{{requestOnSocket1-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ],
+        "{{requestOnSocket1-2}}": [
+          {
+            "chatId": "{{chatId2}}",
+            "phase": "preparing",
+            "rows": 0,
+            "type": "chat-reload-progress"
+          },
+          {
+            "chatId": "{{chatId2}}",
+            "phase": "reading",
+            "rows": 0,
+            "type": "chat-reload-progress"
+          },
+          {
+            "chatId": "{{chatId2}}",
+            "phase": "saving",
+            "rows": 3,
+            "type": "chat-reload-progress"
+          },
+          {
+            "chatId": "{{chatId2}}",
+            "transcriptViewId": "{{uuid}}",
+            "messages": [
+              {
+                "ordinal": 2,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "content": "/md printf \"# incomplete heading\"; sleep 5 &",
+                  "metadata": {
+                    "contentMode": "literal",
+                    "contentFormat": "plain",
+                    "clientMessageId": "{{uuid}}"
+                  },
+                  "type": "user-message"
+                }
+              },
+              {
+                "ordinal": 3,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "commandId": "{{uuid}}",
+                  "channel": "stdout",
+                  "format": "markdown",
+                  "content": "# incomplete heading",
+                  "context": {
+                    "executorId": "{{uuid}}",
+                    "projectPath": "{{fixture1}}/project"
+                  },
+                  "offset": 0,
+                  "type": "command-output"
+                }
+              },
+              {
+                "ordinal": 4,
+                "message": {
+                  "timestamp": "{{timestamp}}",
+                  "commandId": "{{uuid}}",
+                  "result": {
+                    "outcome": "failed",
+                    "exitCode": 0,
+                    "signal": null,
+                    "capture": "incomplete",
+                    "cwd": {
+                      "kind": "reported",
+                      "path": "{{fixture1}}/project"
+                    }
+                  },
+                  "type": "command-result",
+                  "content": "Exit 0\nOutput capture incomplete"
+                }
+              }
+            ],
+            "lastOrdinal": 4,
+            "pageOldestOrdinal": 2,
+            "pageNewestOrdinal": 4,
+            "nextBeforeOrdinal": null,
+            "hasMore": false,
+            "type": "chat-reloaded"
+          }
+        ]
+      }
     }
   },
   "existing-chat schedules survive cold controller startup without remote inventory": {
