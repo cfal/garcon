@@ -180,7 +180,7 @@ test('allows an inter-agent outcome to cross the closing row without losing data
   const compare = (...frames: Parameters<typeof capture>) => compareSuiteTrace(suite, { goldens: before, known: [], exclusions: [] }, capture(...frames), 'rust');
   expect(compare(closing(4), end, notice(5))).toMatchObject({ problems: [], receiveOrder: [{ kind: 'accepted interleaving' }] });
   expect(compare(closing(4), notice(5), end)).toMatchObject({ problems: [], receiveOrder: [{ kind: 'accepted interleaving' }] });
-  expect(compare(closing(4), end, notice(5, 'not delivered')).problems[0]?.difference.path).toContain('async-inter-agent-notices');
+  expect(compare(closing(4), end, notice(5, 'not delivered')).problems[0]?.difference.path).toContain('independent-transcript-notices');
   expect(compare(closing(4), end, notice(6)).problems[0]?.difference.path).toStartWith('$.chatOrder.transcriptGaps');
 });
 
@@ -335,6 +335,50 @@ test('compares distinct consecutive processing and activity values, not re-publi
     .republications).toMatchObject([{ path: '$.chatOrder["chat-activity-updated"]["1"]["chat-a"]', expected: 0, actual: 1 }]);
   expect(contract(edited([detailed(1)]), edited([detailed(1), detailed(2)])).problems[0]?.difference.path)
     .toStartWith('$.chatOrder["chat-activity-updated"]');
+});
+
+test('frees the stored position of a controller notice written outside a turn, within the order constraints', () => {
+  const notice = (ordinal: number, kind = 'chat-id-disclosure', content = 'Sent chat ID {{chatId1}} to agent.') => frame('chat-a', 'chat-messages', {
+    firstOrdinal: ordinal, lastOrdinal: ordinal, transcriptViewId: 'view', messages: [{ ordinal,
+      message: { type: 'transcript-notice', title: 'Chat ID auto-discovery', content, detail: { type: kind } } }],
+  });
+  const row = (ordinal: number, type: string) => frame('chat-a', 'chat-messages', {
+    turnId: 'run', firstOrdinal: ordinal, lastOrdinal: ordinal, transcriptViewId: 'view', messages: [{ ordinal, message: { type } }],
+  });
+  const end = frame('chat-a', 'agent-run-finished', { turnId: 'run' });
+  const contract = (goldens: Traces, actual: Traces) => compareSuiteTrace(suite, { goldens, known: [], exclusions: [] }, actual, 'rust');
+  const notices = `$.broadcasts[${JSON.stringify(traceGroup('chat-a', 'independent-transcript-notices'))}]["1"]`;
+  // The original stores the tool use at ordinal 5 and the notice at 6; the native stores the notice first.
+  const golden = capture(row(5, 'bash-tool-use'), notice(6), end);
+  expect(golden.get(suite)?.[title]).toMatchObject({ chatOrder: {
+    transcript: { 1: { 'chat-a': [{ type: 'chat-messages', detail: ['view', 5, 5, [5]] }] } },
+    viewNotices: { 1: { 'chat-a': [{ type: 'chat-messages', detail: 'view' }] } },
+  } });
+  expect(contract(golden, capture(notice(5), row(6, 'bash-tool-use'), end))).toMatchObject({
+    problems: [], receiveOrder: [{ kind: 'accepted interleaving' }],
+  });
+  // Every notice is present on both sides with the same payload.
+  expect(contract(golden, capture(row(5, 'bash-tool-use'), end)).problems[0]?.difference.path).toBe('$.chatOrder.viewNotices');
+  expect(contract(golden, capture(notice(5, 'chat-id-disclosure', 'Sent another chat ID.'), row(6, 'bash-tool-use'), end))
+    .problems[0]?.difference.path).toBe(`${notices}[0].content`);
+  // Ordinals across the view stay contiguous, without a duplicate or a backward value.
+  for (const actual of [capture(row(5, 'bash-tool-use'), notice(5), end), capture(notice(6), row(5, 'bash-tool-use'), end),
+    capture(row(5, 'bash-tool-use'), notice(7), end)]) {
+    expect(contract(golden, actual).problems[0]?.difference.path).toBe('$.chatOrder.transcriptGaps');
+  }
+  // Notices of the listed kinds keep their order among themselves.
+  const outcome = (ordinal: number) => notice(ordinal, 'agent-start-outcome', 'Start agent (task): accepted.');
+  expect(contract(capture(row(5, 'bash-tool-use'), notice(6), outcome(7), end), capture(row(5, 'bash-tool-use'), outcome(6), notice(7), end))
+    .problems[0]?.difference.path).toBe(`${notices}[0].content`);
+  // Turn rows keep their order once the notices are projected out.
+  const turn = capture(row(5, 'bash-tool-use'), notice(6), row(7, 'read-tool-use'), end);
+  expect(contract(turn, capture(notice(5), row(6, 'bash-tool-use'), row(7, 'read-tool-use'), end)).problems).toEqual([]);
+  expect(contract(turn, capture(notice(5), row(6, 'read-tool-use'), row(7, 'bash-tool-use'), end)).problems[0]?.difference.path)
+    .toContain('.messages[0].message.type');
+  // A notice of a kind outside the list keeps its stored position.
+  const failure = (ordinal: number) => notice(ordinal, 'chat-id-discovery-failure');
+  expect(contract(capture(row(5, 'bash-tool-use'), failure(6), end), capture(failure(5), row(6, 'bash-tool-use'), end)).problems[0]?.difference.path)
+    .toStartWith('$.chatOrder.turnRows');
 });
 
 test('collapses a repeated search status pulse but keeps its payloads and order exact', () => {

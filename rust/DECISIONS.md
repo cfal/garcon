@@ -781,6 +781,17 @@ whose payloads equal the pulse before it is dropped and counted. The first
 occurrence of each payload, a payload that appears on one side only, the
 final payload, and same-type order stay exact.
 
+Controller notices outside a turn. A transcript notice the controller writes
+outside a provider turn (`independentNotices` in
+`parity/src/notice-order.ts`: the inter-agent message outcome, the chat-ID
+disclosure and the agent start outcome) is stored before or after a row that
+commits at the same time, by lane and run, so its stored position is not
+compared. Every such notice must still arrive on both sides with the same
+payload and in order among themselves, ordinals stay contiguous without a
+duplicate or a backward value, and turn rows keep their order once the
+notices are projected out. A kind joins the list only with evidence that the
+original places it differently; any other notice keeps its stored position.
+
 Projection stamp. A strict golden names the projection that recorded it in
 `projection`. The comparer refuses a golden with an older or missing stamp and
 reports `stale-golden` for that suite and lane. That is neither a match nor a

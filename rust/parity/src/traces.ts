@@ -494,7 +494,7 @@ function scopedPayloads(sample: Json | undefined): { projected: Json | undefined
       if (Object.keys(rows).length === 0) delete broadcasts[group];
       else broadcasts[group] = rows;
       if (Object.keys(noticesBySocket).length > 0) {
-        broadcasts[traceGroup(chat, 'async-inter-agent-notices')] = noticesBySocket;
+        broadcasts[traceGroup(chat, 'independent-transcript-notices')] = noticesBySocket;
         notices = true;
       }
     }
