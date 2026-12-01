@@ -1,10 +1,8 @@
 # Load-sensitive tests
 
-The gate runs the workspace tests serially and then once in parallel. A test
-binary that fails only in the parallel run is run again alone. One that then
-passes is recorded here with the gated commit and is owed a fix that replaces
-its timing with barriers or paused time. A binary already recorded here that
-needs a second rerun stops the push.
+These tests passed with an isolated rerun after failing under parallel load.
+A passing rerun does not clear the failure. Replace timing dependencies
+with barriers or paused time before relying on the test under load.
 
 | Gated commit | Rerun arguments | Tests that failed under load |
 | --- | --- | --- |
@@ -23,8 +21,7 @@ consolidated integration binary. For just the three tests from the former
   `{{chatId2}}`, index 7: expected `chat-messages`, observed
   `chat-session-stopped`. One miss in six initial hop runs, during the broad
   gate. No flips in 20 loaded runs each with the hop, the old yield, and the
-  original. Raw and projected samples: `~/tmp/agent-pi/pi-microtask-load`.
-  A recurrence goes to research as a wiring-order defect.
+  original. A recurrence would indicate a wiring-order defect.
 - 2026-11-30: `transcript-search-v9-availability.test.ts`,
   "[TLV5-SEARCH.05-SERVER-01] a current view with no searchable rows is pending,
   failed, and indexed only at its own acknowledgement", all-Rust controller-dials.
@@ -34,8 +31,6 @@ consolidated integration binary. For just the three tests from the former
   the second running update before ordinal 2. Observed in 2/12 full-file runs
   on `153d3f91b` plus the ordering audit; 0/60 swaps on `04c921e55`
   (30 without the audit and 30 with it). No audit site was identified.
-  Raw sample on the build machine:
-  `/home/build/tmp/garcon-interface-v9-probe.E8VZtg/runs/controller-dials-rust-rust-rust-aOiZyh/trace-5/`.
 
 - 2026-11-30: `pi-long-history.test.ts`, "reloads a long Pi active path and
   retains compaction edits while serving other requests", timed out waiting for
