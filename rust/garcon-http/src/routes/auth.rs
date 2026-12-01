@@ -79,6 +79,10 @@ impl AuthRoutes {
         self.writes.wait().await;
     }
 
+    pub fn persistence(&self) -> garcon_base::persistence::Persistence {
+        self.service.store.persistence()
+    }
+
     fn require_enabled(&self) -> Result<(), DomainError> {
         if self.disabled {
             return Err(forbidden(
@@ -140,6 +144,7 @@ impl AuthRoutes {
             .check(request.headers(), Some(context.peer.ip()))?;
         let signal = request.body().cancellation().clone();
         let body = self.readers.read_username_write(request, &signal).await?;
+        context.assert_workspace_write()?;
         Ok(json_response(
             StatusCode::OK,
             &self.service.register(&body, &signal).await?,
@@ -152,6 +157,7 @@ impl AuthRoutes {
             .check(request.headers(), Some(context.peer.ip()))?;
         let signal = request.body().cancellation().clone();
         let body = self.readers.read(request, &signal).await?;
+        context.assert_workspace_write()?;
         Ok(json_response(
             StatusCode::OK,
             &self.service.login(&body, &signal).await?,
@@ -165,7 +171,7 @@ impl AuthRoutes {
         context: HttpRouteContext,
     ) -> RouteResult {
         self.require_enabled()?;
-        let principal = browser_claims(context.principal)
+        let principal = browser_claims(context.principal.clone())
             .ok_or_else(|| forbidden("Sign in to change credentials."))?;
         if self
             .credential_limiter
@@ -182,12 +188,14 @@ impl AuthRoutes {
         }
         let signal = request.body().cancellation().clone();
         let read = async {
-            match operation {
+            let body = match operation {
                 CredentialOperation::Username => {
                     self.readers.read_username_write(request, &signal).await
                 }
                 CredentialOperation::Password => self.readers.read(request, &signal).await,
-            }
+            }?;
+            context.assert_workspace_write()?;
+            Ok(body)
         };
         let response = self
             .service
@@ -200,6 +208,7 @@ impl AuthRoutes {
         self.require_enabled()?;
         if context
             .principal
+            .as_ref()
             .is_some_and(|principal| !matches!(principal, ServerPrincipal::Authenticated { .. }))
         {
             return Err(forbidden("Only browser sessions can log out.").into());
@@ -236,6 +245,7 @@ impl AuthRoutes {
                 )
             })?;
         throw_if_aborted(request.body().cancellation())?;
+        context.assert_workspace_write()?;
         store
             .revoke_session(&claims.identity.owner_key, &claims.identity.session_id)
             .await?;
@@ -278,7 +288,8 @@ where
     R: Future<Output = RouteResult> + 'static,
 {
     let auth = Rc::clone(auth);
-    Route::new(
+    let writing = method != Method::GET;
+    let route = Route::new(
         RouteMetadata {
             no_auth,
             no_store: true,
@@ -286,7 +297,7 @@ where
         },
         move |request, _, context| {
             let result = handler(Rc::clone(&auth), request, context);
-            let writes = (method != Method::GET).then(|| auth.writes.clone());
+            let writes = writing.then(|| auth.writes.clone());
             async move {
                 // Dropping the HTTP future signals cancellation, but cannot release a write's
                 // admission or store lock while its filesystem operation is still settling.
@@ -331,7 +342,12 @@ where
                 Ok(response)
             }
         },
-    )
+    );
+    if writing {
+        route.workspace_mutation()
+    } else {
+        route
+    }
 }
 
 pub fn create_auth_routes(auth: &Rc<AuthRoutes>) -> RouteMap<Route> {

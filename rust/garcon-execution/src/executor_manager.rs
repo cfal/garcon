@@ -153,6 +153,7 @@ pub struct ExecutorManager {
     changing: RefCell<HashSet<String>>,
     reference_writes: Rc<ExecutorReferenceWrites>,
     mutations: RefCell<Option<MutationTail>>,
+    mutation_admission: garcon_base::persistence::Persistence,
     mutation_tasks: TaskTracker,
     disposed: Cell<bool>,
     quiescing: Cell<bool>,
@@ -212,6 +213,7 @@ impl ExecutorManager {
                     Ok(())
                 })),
                 mutations: RefCell::default(),
+                mutation_admission: Default::default(),
                 mutation_tasks: TaskTracker::new(),
                 disposed: Cell::default(),
                 quiescing: Cell::default(),
@@ -543,7 +545,7 @@ impl ExecutorManager {
         let task = self.mutation_tasks.spawn_local(async move {
             let _finished = finished;
             if let Some(previous) = previous {
-                previous.await;
+                manager.mutation_admission.acquire(previous).await?;
             }
             if manager.disposed.get() || manager.quiescing.get() {
                 return Err(DomainError::new(
@@ -634,6 +636,10 @@ impl ExecutorManager {
     pub async fn drain_mutations(&self) {
         self.mutation_tasks.close();
         self.mutation_tasks.wait().await;
+    }
+
+    pub fn cancel_mutation_waits(&self) {
+        self.mutation_admission.seal();
     }
 
     pub fn quiesce(&self) {

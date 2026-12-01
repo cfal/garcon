@@ -326,6 +326,7 @@ fn retain<'a>(
 
 impl ChatRegistry {
     pub fn add_chat(self: &Rc<Self>, new: NewChatRegistryEntry) -> Result<bool, RegistryError> {
+        self.persistence.check()?;
         let NewChatRegistryEntry { id, mut entry } = new;
         if entry.agent_id.is_empty() {
             return Err(invalid("Agent not specified"));
@@ -419,6 +420,7 @@ impl ChatRegistry {
         chat_id: &str,
         reason: ChatRemovalReason,
     ) -> Result<bool, RegistryError> {
+        self.persistence.check()?;
         let mut state = self.state.borrow_mut();
         let Some((id, stored)) = state
             .snapshot
@@ -535,9 +537,19 @@ impl ChatRegistry {
         self.writes.wait().await;
     }
 
+    pub fn cancel_save_waits(&self) {
+        self.persistence.seal();
+    }
+
+    pub async fn flush_on_shutdown(&self) -> Result<(), RegistryError> {
+        self.cancel_save_waits();
+        let _lock = self.write_lock.lock().await;
+        self.flush_current().await
+    }
+
     async fn flush_ordered(&self) -> Result<(), RegistryError> {
         self.cancel_save();
-        let _lock = self.write_lock.lock().await;
+        let _lock = self.persistence.lock(&self.write_lock).await?;
         let result = self.flush_current().await;
         microtask_hop().await;
         result
@@ -592,6 +604,7 @@ impl ChatRegistry {
         id: &str,
         mut update: Update,
     ) -> Result<Option<LiveUpdate>, RegistryError> {
+        self.persistence.check()?;
         let current = self
             .state
             .borrow()
@@ -702,8 +715,10 @@ impl ChatRegistry {
         events: Vec<RegistryEvent>,
     ) -> Result<Option<ResolvedChat>, RegistryError> {
         self.cancel_save();
-        let _lock = self.write_lock.lock().await;
-        let flushed = self.flush_current().await;
+        let (lock, flushed) = match self.persistence.lock(&self.write_lock).await {
+            Ok(lock) => (Some(lock), self.flush_current().await),
+            Err(error) => (None, Err(error.into())),
+        };
         microtask_hop().await;
         if let Err(error) = flushed {
             let mut state = self.state.borrow_mut();
@@ -715,7 +730,7 @@ impl ChatRegistry {
             }
             return Err(error);
         }
-        drop(_lock);
+        drop(lock);
         for event in events {
             self.emit(event)?;
         }
@@ -860,7 +875,7 @@ impl ChatRegistry {
         id: &str,
         update: Update,
     ) -> Result<Option<PhasedChatUpdate>, RegistryError> {
-        let _lock = self.write_lock.lock().await;
+        let _lock = self.persistence.lock(&self.write_lock).await?;
         let written = self.write_phased_locked(id, update).await;
         // KeyedPromiseLock does not release the lock inline for a ready callback.
         microtask_hop().await;

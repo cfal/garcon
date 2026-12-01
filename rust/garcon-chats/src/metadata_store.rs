@@ -21,6 +21,7 @@ use garcon_base::{
     event_loop::{EventLoopSteps, microtask_hop, spawn_started, yield_to_event_loop},
     json_file_store::{JsonFileStore, JsonWriteOptions},
     log::{Logger, create_logger},
+    persistence::Persistence,
     stored_json::parse_stored_json,
     subscription::Subscription,
 };
@@ -177,6 +178,7 @@ pub struct MetadataIndex {
     save_timer: RefCell<Option<CancellationToken>>,
     saves: TaskTracker,
     write_lock: Mutex<()>,
+    persistence: Persistence,
 }
 
 impl MetadataIndex {
@@ -223,6 +225,7 @@ impl MetadataIndex {
                 save_timer: RefCell::new(None),
                 saves: TaskTracker::new(),
                 write_lock: Mutex::new(()),
+                persistence: Persistence::default(),
             }
         });
         index.schedule_save();
@@ -675,12 +678,29 @@ impl MetadataIndex {
         spawn_started(self.saves.track_future(async move { index.save().await })).await?
     }
 
+    pub fn cancel_save_waits(&self) {
+        self.persistence.seal();
+    }
+
+    pub async fn flush_on_shutdown(&self) -> Result<(), BoxError> {
+        self.cancel_save_waits();
+        let _lock = self.write_lock.lock().await;
+        self.write_snapshot().await
+    }
+
     async fn save(&self) -> Result<(), BoxError> {
+        if self.options.path.is_none() {
+            return Ok(());
+        }
+        let _lock = self.persistence.lock(&self.write_lock).await?;
+        microtask_hop().await;
+        self.write_snapshot().await
+    }
+
+    async fn write_snapshot(&self) -> Result<(), BoxError> {
         let Some(path) = &self.options.path else {
             return Ok(());
         };
-        let _lock = self.write_lock.lock().await;
-        microtask_hop().await;
         let snapshot = MetadataSnapshot {
             version: METADATA_VERSION,
             chats: self.entries.borrow().clone(),

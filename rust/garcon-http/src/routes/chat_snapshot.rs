@@ -80,7 +80,8 @@ fn snapshot_routes(
                 .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
             Ok(reply)
         }
-    });
+    })
+    .workspace_mutation();
     RouteMap::from([("/api/v1/chats/snapshot".into(), [(Method::GET, get)].into())])
 }
 

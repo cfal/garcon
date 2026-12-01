@@ -41,7 +41,8 @@ pub fn create_combined_message_routes(deps: &Rc<CombinedMessageRoutes>) -> Route
     let post = Route::new(Default::default(), move |request, _, _| {
         let deps = Rc::clone(&deps);
         async move { combined_messages(&deps, request).await }
-    });
+    })
+    .workspace_mutation();
     RouteMap::from([(
         "/api/v1/chats/combined-messages".into(),
         [(Method::POST, post)].into(),

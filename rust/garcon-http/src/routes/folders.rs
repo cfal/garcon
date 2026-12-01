@@ -68,6 +68,7 @@ pub fn create_folder_routes(settings: &Rc<SettingsStore>, clock: Rc<dyn Clock>) 
                 }
             }
         })
+        .workspace_mutation()
     };
     RouteMap::from([(
         "/api/v1/app/folders".into(),

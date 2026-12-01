@@ -46,6 +46,7 @@ pub fn create_chat_board_routes(service: &Rc<ChatBoardService>) -> RouteMap<Rout
                 }
             }
         })
+        .workspace_mutation()
     };
     RouteMap::from([
         (

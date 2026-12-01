@@ -161,6 +161,10 @@ impl TranscriptArtifactRoutes {
         self.rendering.close();
     }
 
+    pub(super) fn persistence(&self) -> garcon_base::persistence::Persistence {
+        self.shares.persistence()
+    }
+
     #[cfg(test)]
     pub(super) fn share_test_handles(&self) -> (Rc<ShareStore>, TaskTracker) {
         (self.shares.clone(), self.writes.clone())

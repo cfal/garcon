@@ -709,6 +709,20 @@ async fn bind_controller(
         &create_canvas_routes(canvases),
         features.routes(),
     ])?;
+    #[cfg(test)]
+    {
+        resources.workspace_route_inventory = routes
+            .iter()
+            .flat_map(|(path, methods)| {
+                methods.iter().map(move |(method, route)| {
+                    (
+                        format!("{method} {path}"),
+                        route.metadata.workspace_mutation,
+                    )
+                })
+            })
+            .collect();
+    }
     let cli_routes = Rc::new(
         HttpControllerCliRoutes::new(&routes, unported_log.clone())
             .with_workspace_writes(chats.http_workspace_writes.clone()),

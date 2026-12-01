@@ -13,20 +13,30 @@ use hyper::body::Body;
 use serde::Serialize;
 use serde_json::Value;
 
-use super::http_route_types::{RouteResponse, RouteResult};
+use super::http_route_types::{RouteResponse, RouteResult, WorkspaceWriteFence};
 
 /// Leaves malformed JSON for the router to map, without hiding body read failures.
 pub async fn read_json_body(
     request: Request<impl Body<Data: Buf, Error = Box<dyn Error + Send + Sync>>>,
 ) -> ExecutorResult<Value> {
-    body_result(parse_json_body(request).await)
+    let fence = request.extensions().get::<WorkspaceWriteFence>().cloned();
+    let parsed = body_result(parse_json_body(request).await)?;
+    if let Some(fence) = fence {
+        fence.check()?;
+    }
+    Ok(parsed)
 }
 
 pub async fn read_json_body_with<T>(
     request: Request<impl Body<Data: Buf, Error = Box<dyn Error + Send + Sync>>>,
     parse: impl FnOnce(&str) -> Result<T, MalformedJsonError>,
 ) -> ExecutorResult<T> {
-    body_result(parse_json_body_with(request, parse).await)
+    let fence = request.extensions().get::<WorkspaceWriteFence>().cloned();
+    let parsed = body_result(parse_json_body_with(request, parse).await)?;
+    if let Some(fence) = fence {
+        fence.check()?;
+    }
+    Ok(parsed)
 }
 
 fn body_result<T>(

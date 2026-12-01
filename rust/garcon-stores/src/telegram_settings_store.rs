@@ -9,6 +9,7 @@ use garcon_base::errors::NamedError;
 use garcon_base::json_file_store::{JsonFileStore, JsonWriteOptions};
 use garcon_base::keyed_lock::KeyedLock;
 use garcon_base::listener_set::ListenerSet;
+use garcon_base::persistence::Persistence;
 use garcon_base::subscription::Subscription;
 use garcon_contract::settings::RemoteTelegramStatus;
 use garcon_js::clock::to_iso_string;
@@ -102,11 +103,16 @@ pub struct TelegramSettingsStore {
     link_code: fn() -> io::Result<String>,
     snapshot: RefCell<TelegramSecrets>,
     write_lock: KeyedLock,
+    persistence: Persistence,
     writer: Rc<dyn NotificationWriter>,
     listeners: ListenerSet<ChangeListener>,
 }
 
 impl TelegramSettingsStore {
+    pub fn persistence(&self) -> Persistence {
+        self.persistence.clone()
+    }
+
     pub async fn open(config_dir: &str, clock: Rc<dyn Clock>) -> Result<Self, BoxError> {
         let writer: Rc<dyn NotificationWriter> = Rc::new(JsonFileStore::default());
         #[cfg(feature = "test-support")]
@@ -130,6 +136,7 @@ impl TelegramSettingsStore {
             link_code,
             snapshot: RefCell::new(snapshot.telegram),
             write_lock: KeyedLock::new(),
+            persistence: Persistence::default(),
             writer,
             listeners: ListenerSet::default(),
         })
@@ -285,20 +292,16 @@ impl TelegramSettingsStore {
         update: impl FnOnce(&mut TelegramSecrets) -> Result<(T, bool), BoxError>,
     ) -> Result<T, BoxError> {
         let (result, changed) = self
-            .write_lock
-            .run_exclusive(
-                WRITE_LOCK,
-                || async {
-                    let mut snapshot = read(&self.file_path).await?;
-                    let (result, changed) = update(&mut snapshot.telegram)?;
-                    if changed {
-                        self.writer.write(&self.file_path, &snapshot).await?;
-                        self.snapshot.replace(snapshot.telegram);
-                    }
-                    Ok::<_, BoxError>((result, changed))
-                },
-                None,
-            )
+            .persistence
+            .run_exclusive(&self.write_lock, WRITE_LOCK, || async {
+                let mut snapshot = read(&self.file_path).await?;
+                let (result, changed) = update(&mut snapshot.telegram)?;
+                if changed {
+                    self.writer.write(&self.file_path, &snapshot).await?;
+                    self.snapshot.replace(snapshot.telegram);
+                }
+                Ok::<_, BoxError>((result, changed))
+            })
             .await??;
         if changed {
             let listeners = self.listeners.snapshot();

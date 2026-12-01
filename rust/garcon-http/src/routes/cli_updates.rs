@@ -80,7 +80,11 @@ pub fn create_cli_update_routes(updates: Rc<AgentCliUpdateService>) -> RouteMap<
     });
     RouteMap::from([(
         "/api/v1/agents/cli-updates".into(),
-        [(Method::GET, get), (Method::POST, post)].into(),
+        [
+            (Method::GET, get),
+            (Method::POST, post.workspace_mutation()),
+        ]
+        .into(),
     )])
 }
 

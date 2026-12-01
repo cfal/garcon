@@ -145,6 +145,7 @@ pub struct ShareStore {
     state: RefCell<State>,
     chat_locks: KeyedLock,
     index_lock: KeyedLock,
+    persistence: garcon_base::persistence::Persistence,
 }
 
 impl ShareStore {
@@ -157,7 +158,12 @@ impl ShareStore {
             state: RefCell::default(),
             chat_locks: KeyedLock::new(),
             index_lock: KeyedLock::new(),
+            persistence: Default::default(),
         }
+    }
+
+    pub fn persistence(&self) -> garcon_base::persistence::Persistence {
+        self.persistence.clone()
     }
 
     fn index_path(&self) -> PathBuf {
@@ -257,6 +263,9 @@ impl ShareStore {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
+            let Ok(_write) = self.persistence.enter() else {
+                return;
+            };
             if let Err(error) =
                 fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).await
             {
@@ -327,8 +336,9 @@ impl ShareStore {
                 return Err("ShareStore not initialized".into());
             }
         }
-        self.chat_locks
-            .run_exclusive(
+        self.persistence
+            .run_preflight(
+                &self.chat_locks,
                 chat_id,
                 || async {
                     self.state.borrow().available()?;
@@ -349,6 +359,7 @@ impl ShareStore {
                         )
                         .await?;
                     self.state.borrow().available()?;
+                    let _write = self.persistence.enter()?;
                     self.write_rendered(&token, &rendered).await?;
                     let entry = rendered.header.entry;
                     self.state.borrow_mut().cache.shift_remove(&token);
@@ -429,8 +440,9 @@ impl ShareStore {
         if let Some(cached) = self.cached(token) {
             return Ok(Some(select_messages(cached, select)));
         }
-        self.chat_locks
-            .run_exclusive(
+        self.persistence
+            .run_preflight(
+                &self.chat_locks,
                 &entry.entry.chat_id,
                 || async {
                     if !self
@@ -496,29 +508,25 @@ impl ShareStore {
 
     pub async fn revoke_share_by_chat_id(&self, chat_id: &str) -> TaskWorkerResult<bool> {
         self.state.borrow().available()?;
-        self.chat_locks
-            .run_exclusive(
-                chat_id,
-                || async {
-                    self.state.borrow().available()?;
-                    let token = self.state.borrow().chats.get(chat_id).cloned();
-                    let Some(token) = token else {
-                        // The original awaits even an empty revocation before releasing the chat lock.
-                        microtask_hop().await;
-                        return Ok(false);
-                    };
-                    self.commit(|index| {
-                        index.shift_remove(&token);
-                    })
-                    .await?;
-                    self.state.borrow_mut().cache.shift_remove(&token);
-                    for ext in ["ndjson", "txt", "json"] {
-                        missing(fs::remove_file(self.artifact(&token, ext)).await)?;
-                    }
-                    Ok(true)
-                },
-                None,
-            )
+        self.persistence
+            .run_exclusive(&self.chat_locks, chat_id, || async {
+                self.state.borrow().available()?;
+                let token = self.state.borrow().chats.get(chat_id).cloned();
+                let Some(token) = token else {
+                    // The original awaits even an empty revocation before releasing the chat lock.
+                    microtask_hop().await;
+                    return Ok(false);
+                };
+                self.commit(|index| {
+                    index.shift_remove(&token);
+                })
+                .await?;
+                self.state.borrow_mut().cache.shift_remove(&token);
+                for ext in ["ndjson", "txt", "json"] {
+                    missing(fs::remove_file(self.artifact(&token, ext)).await)?;
+                }
+                Ok(true)
+            })
             .await?
     }
 
@@ -529,8 +537,9 @@ impl ShareStore {
         if entry.artifact_revision == SHARE_ARTIFACT_REVISION {
             return Ok(Some(entry));
         }
-        self.chat_locks
-            .run_exclusive(
+        self.persistence
+            .run_preflight(
+                &self.chat_locks,
                 &entry.entry.chat_id,
                 || async {
                     let Some(current) = self
@@ -555,6 +564,7 @@ impl ShareStore {
                     }
                     self.state.borrow().available()?;
                     let Some((format, path)) = stored else {
+                        let _write = self.persistence.enter()?;
                         self.commit(|index| {
                             index.shift_remove(token);
                         })
@@ -572,6 +582,7 @@ impl ShareStore {
                             .warn("share-store: a stored share snapshot is unreadable");
                         return Ok(None);
                     };
+                    let _write = self.persistence.enter()?;
                     self.write_rendered(token, &rendered).await?;
                     self.state.borrow_mut().cache.shift_remove(token);
                     let upgraded = StoredEntry {

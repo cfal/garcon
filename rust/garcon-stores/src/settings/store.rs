@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use std::error::Error;
 use std::rc::Rc;
 
+use garcon_base::persistence::Persistence;
 use garcon_base::{
     errors::NamedError,
     event_loop::{microtask_hop, spawn_started},
@@ -101,6 +102,7 @@ pub struct SettingsStore {
     file_path: String,
     current: RefCell<Rc<ProjectSettings>>,
     write_lock: KeyedLock,
+    persistence: Persistence,
     catalog_mutations: TaskTracker,
     writer: Rc<dyn SettingsWriter>,
     options: SettingsStoreOptions,
@@ -122,6 +124,10 @@ fn retain(
 }
 
 impl SettingsStore {
+    pub fn persistence(&self) -> Persistence {
+        self.persistence.clone()
+    }
+
     pub async fn open(
         workspace_dir: &str,
         options: SettingsStoreOptions,
@@ -141,6 +147,7 @@ impl SettingsStore {
             file_path,
             current: RefCell::new(Rc::new(settings)),
             write_lock: KeyedLock::new(),
+            persistence: Persistence::default(),
             catalog_mutations: TaskTracker::new(),
             writer,
             options,
@@ -172,59 +179,47 @@ impl SettingsStore {
     }
 
     pub async fn reload(&self) -> Result<Rc<ProjectSettings>, BoxError> {
-        self.write_lock
-            .run_exclusive(
-                WRITE_LOCK,
-                || async {
-                    let (settings, migrated) = read(&self.file_path).await?;
-                    let settings = Rc::new(settings);
-                    self.current.replace(Rc::clone(&settings));
-                    self.pending.replace(None);
-                    if migrated {
-                        self.write_candidate(Rc::clone(&settings), Vec::new())
-                            .await?;
-                    }
-                    Ok(settings)
-                },
-                None,
-            )
+        self.persistence
+            .run_exclusive(&self.write_lock, WRITE_LOCK, || async {
+                let (settings, migrated) = read(&self.file_path).await?;
+                let settings = Rc::new(settings);
+                self.current.replace(Rc::clone(&settings));
+                self.pending.replace(None);
+                if migrated {
+                    self.write_candidate(Rc::clone(&settings), Vec::new())
+                        .await?;
+                }
+                Ok(settings)
+            })
             .await?
     }
 
     pub async fn confirm_durability(&self) -> Result<(), BoxError> {
-        self.write_lock
-            .run_exclusive(WRITE_LOCK, || self.confirm_pending(), None)
+        self.persistence
+            .run_exclusive(&self.write_lock, WRITE_LOCK, || self.confirm_pending())
             .await?
     }
 
     pub async fn confirm_archive_state(&self, chat_id: &str) -> Result<bool, BoxError> {
-        self.write_lock
-            .run_exclusive(
-                WRITE_LOCK,
-                || async {
-                    self.confirm_pending().await?;
-                    Ok(self
-                        .snapshot()
-                        .archived_chat_ids
-                        .iter()
-                        .any(|id| id == chat_id))
-                },
-                None,
-            )
+        self.persistence
+            .run_exclusive(&self.write_lock, WRITE_LOCK, || async {
+                self.confirm_pending().await?;
+                Ok(self
+                    .snapshot()
+                    .archived_chat_ids
+                    .iter()
+                    .any(|id| id == chat_id))
+            })
             .await?
     }
 
     pub async fn save_settings(&self, raw: &Value) -> Result<(), BoxError> {
-        self.write_lock
-            .run_exclusive(
-                WRITE_LOCK,
-                || async {
-                    self.confirm_pending().await?;
-                    self.write_candidate(Rc::new(sanitize_project_settings(raw).0), Vec::new())
-                        .await
-                },
-                None,
-            )
+        self.persistence
+            .run_exclusive(&self.write_lock, WRITE_LOCK, || async {
+                self.confirm_pending().await?;
+                self.write_candidate(Rc::new(sanitize_project_settings(raw).0), Vec::new())
+                    .await
+            })
             .await?
     }
 
@@ -249,26 +244,22 @@ impl SettingsStore {
         &self,
         change: impl FnOnce(&mut ProjectSettings) -> Result<Mutation<T>, BoxError>,
     ) -> Result<T, BoxError> {
-        self.write_lock
-            .run_exclusive(
-                WRITE_LOCK,
-                || async {
-                    let confirmed = self.confirm_pending().await;
-                    // A clean confirmation is ready in Rust, but Bun awaits it under this lock.
-                    microtask_hop().await;
-                    confirmed?;
-                    let mut next = (*self.snapshot()).clone();
-                    let (result, notifications) = match change(&mut next)? {
-                        Mutation::Unchanged(result) => return Ok(result),
-                        Mutation::Save(result, notifications) => (result, notifications),
-                    };
-                    let raw = json::from_slice(&serde_json::to_vec(&next)?)?;
-                    self.write_candidate(Rc::new(sanitize_project_settings(&raw).0), notifications)
-                        .await?;
-                    Ok(result)
-                },
-                None,
-            )
+        self.persistence
+            .run_exclusive(&self.write_lock, WRITE_LOCK, || async {
+                let confirmed = self.confirm_pending().await;
+                // A clean confirmation is ready in Rust, but Bun awaits it under this lock.
+                microtask_hop().await;
+                confirmed?;
+                let mut next = (*self.snapshot()).clone();
+                let (result, notifications) = match change(&mut next)? {
+                    Mutation::Unchanged(result) => return Ok(result),
+                    Mutation::Save(result, notifications) => (result, notifications),
+                };
+                let raw = json::from_slice(&serde_json::to_vec(&next)?)?;
+                self.write_candidate(Rc::new(sanitize_project_settings(&raw).0), notifications)
+                    .await?;
+                Ok(result)
+            })
             .await?
     }
 

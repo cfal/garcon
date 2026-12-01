@@ -120,6 +120,7 @@ pub fn create_chat_preamble_routes(
                 no_store(result)
             }
         })
+        .workspace_mutation()
     };
     let preview = Route::new(Default::default(), move |request, _, _| {
         let (inspect, preambles) = (inspect.clone(), preambles.clone());

@@ -36,7 +36,7 @@ pub fn create_snippet_routes(store: &Rc<SnippetStore>) -> RouteMap<Route> {
 pub fn create_snippet_mutation_routes(snippets: &Rc<SnippetService>) -> RouteMap<Route> {
     let route = |action| {
         let snippets = snippets.clone();
-        Route::new(Default::default(), move |request, _, _| {
+        let route = Route::new(Default::default(), move |request, _, _| {
             let snippets = snippets.clone();
             async move {
                 let body = read_json_body(request).await?;
@@ -59,7 +59,12 @@ pub fn create_snippet_mutation_routes(snippets: &Rc<SnippetService>) -> RouteMap
                     }
                 }
             }
-        })
+        });
+        if matches!(action, Mutation::Expand) {
+            route
+        } else {
+            route.workspace_mutation()
+        }
     };
     RouteMap::from([
         (
