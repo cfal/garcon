@@ -31,6 +31,7 @@ use garcon_interface::{
     terminals::ExecutionTerminalService,
 };
 use garcon_js::json::Opaque;
+use garcon_link::rpc_protocol::method;
 use garcon_link::{
     bulk_connection::{BulkConnectionStatus, BulkPhase},
     failure_reason::{Failure, failure_reason},
@@ -306,7 +307,7 @@ impl RemoteExecutorClient {
         let reply = rpc
             .call(
                 "",
-                "executor.describe",
+                method::EXECUTOR_DESCRIBE,
                 Opaque::from_value(Value::Null),
                 RpcCallOptions::default(),
             )
@@ -717,7 +718,7 @@ impl ExecutionRuntimeApi for RemoteExecutorClient {
             .sessions
             .call(
                 "",
-                "apiProviders.discoverModels",
+                method::API_PROVIDERS_DISCOVER_MODELS,
                 encode(request)?,
                 Some(options).into(),
             )
@@ -854,7 +855,7 @@ impl ExecutionProjectService for RemoteProjects {
         }
         let reply = self
             .call(
-                "projects.ticketProjectDefault",
+                method::PROJECTS_TICKET_PROJECT_DEFAULT,
                 request,
                 options.as_ref().map(ExecutorCallOptions::token_options),
             )
@@ -874,7 +875,9 @@ impl ExecutionProjectService for RemoteProjects {
         request: ExecutionProjectInspectRequest,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<ExecutionProjectInspectResponse> {
-        let reply = self.call("projects.inspect", request, options).await?;
+        let reply = self
+            .call(method::PROJECTS_INSPECT, request, options)
+            .await?;
         decode(reply.as_ref())
     }
 
@@ -884,7 +887,7 @@ impl ExecutionProjectService for RemoteProjects {
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<String> {
         let reply = self
-            .call("projects.resolveFileMentions", request, options)
+            .call(method::PROJECTS_RESOLVE_FILE_MENTIONS, request, options)
             .await?;
         decode(reply.as_ref())
     }
