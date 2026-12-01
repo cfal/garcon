@@ -1255,6 +1255,168 @@ setInterval(() => {}, 10000);
         assert_eq!(text(&request.await.unwrap()), r#""pong""#);
         transport.close();
     }
+
+    pub(super) async fn closes_its_generation_when_a_reader_unwinds_after_its_read() {
+        let (process, control) = FakeAcpProcess::create();
+        let transport = transport_for(process, 0.0);
+        transport
+            .connect(&spec("agent", &[], BTreeMap::new()))
+            .unwrap();
+        let pending = transport.request("slow", None, AcpRequestOptions::default());
+        let _fault =
+            garcon_base::panic_containment::test_fault::arm_once("acp.transport.read_settled");
+        control.fail_stdout("Synthetic stdout failure");
+        let error = within(pending).await.unwrap_err();
+        assert_eq!(error.to_string(), "ACP transport failed");
+        assert_eq!(control.kills(), [AcpSignal::Sigkill]);
+        assert!(!transport.is_connected());
+    }
+
+    pub(super) async fn delivers_held_output_and_the_exit_code_after_the_drain_limit() {
+        let (transport, control, flush) = held_transport();
+        let exit = Rc::new(Deferred::<i32>::new());
+        let _exit = transport.on_exit({
+            let exit = Rc::clone(&exit);
+            move |code| exit.resolve(code)
+        });
+        let prompt = transport.request(
+            "session/prompt",
+            Some(json!({})),
+            AcpRequestOptions {
+                on_sent: Some(Rc::new(|| Ok(()))),
+                timeout_ms: Some(0.0),
+                ..Default::default()
+            },
+        );
+        let unanswered = transport.request("unanswered", None, AcpRequestOptions::default());
+        control.write_stdout_line(&json!({"id": 1, "result": "final reply"}));
+        control.exit(7);
+        sleep(STDOUT_EXIT_DRAIN_LIMIT + Duration::from_millis(10)).await;
+        settle().await;
+
+        flush.resolve(Ok(Some(0)));
+        let (reply, rejected) = tokio::join!(within(prompt), within(unanswered));
+        assert_eq!(text(&reply.unwrap()), r#""final reply""#);
+        assert!(
+            rejected
+                .unwrap_err()
+                .to_string()
+                .contains("exited with code 7")
+        );
+        assert_eq!(within(exit.shared()).await.unwrap(), 7);
+        assert!(control.kills().is_empty());
+        assert!(!transport.is_connected());
+    }
+
+    pub(super) async fn tells_every_exit_listener_when_one_panics() {
+        let (process, control) = FakeAcpProcess::create();
+        let transport = transport_for(process, 0.0);
+        let _failing = transport.on_exit(|_| panic!("synthetic exit listener failure"));
+        let exit = Rc::new(Deferred::<i32>::new());
+        let _exit = transport.on_exit({
+            let exit = Rc::clone(&exit);
+            move |code| exit.resolve(code)
+        });
+        transport
+            .connect(&spec("agent", &[], BTreeMap::new()))
+            .unwrap();
+        control.close_stdout();
+        control.exit(3);
+        assert_eq!(within(exit.shared()).await.unwrap(), 3);
+        let late = Rc::new(Deferred::<i32>::new());
+        let _panicking_late = transport.on_exit(|_| panic!("synthetic late exit listener failure"));
+        let _late = transport.on_exit({
+            let late = Rc::clone(&late);
+            move |code| late.resolve(code)
+        });
+        assert_eq!(within(late.shared()).await.unwrap(), 3);
+    }
+
+    pub(super) async fn closes_only_its_generation_when_a_reader_callback_panics() {
+        let (transport, failing) = shell_transport(
+            r#"read -r line; printf '%s\n' '{"jsonrpc":"2.0","method":"boom"}'; exec sleep 60"#,
+            0.0,
+        );
+        let _rpc_message = transport.on_rpc_message(|message| {
+            if message.method() == Some("boom") {
+                panic!("synthetic reader callback failure");
+            }
+            Ok(())
+        });
+        let (exited, exit) = tokio::sync::oneshot::channel();
+        let exited = Cell::new(Some(exited));
+        let _exit = transport.on_exit(move |code| {
+            if let Some(exited) = exited.take() {
+                let _ = exited.send(code);
+            }
+        });
+        transport.connect(&failing).unwrap();
+        let pending = transport.request("slow", None, AcpRequestOptions::default());
+
+        let error = within(pending).await.unwrap_err();
+        assert_eq!(error.to_string(), "ACP transport failed");
+        assert!(!transport.is_connected());
+        assert_eq!(within(exit).await.unwrap(), 128 + 9);
+
+        transport
+            .connect(&child_spec(
+                "sh",
+                &[
+                    "-c",
+                    r#"read -r line; printf '%s\n' '{"jsonrpc":"2.0","id":2,"result":"pong"}'; exec sleep 60"#,
+                ],
+            ))
+            .unwrap();
+        let reply = within(transport.request("ping", None, AcpRequestOptions::default())).await;
+        assert_eq!(text(&reply.unwrap()), r#""pong""#);
+        assert!(transport.is_connected());
+        transport.close();
+    }
+}
+
+#[test]
+fn a_reader_dropped_with_its_local_set_closes_its_generation() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _runtime = runtime.enter();
+    let (process, control) = FakeAcpProcess::create();
+    let transport = transport_for(process, 0.0);
+    let pending = {
+        let local = tokio::task::LocalSet::new();
+        let _local = local.enter();
+        transport
+            .connect(&spec("agent", &[], BTreeMap::new()))
+            .unwrap();
+        transport.request("slow", None, AcpRequestOptions::default())
+    };
+    assert_eq!(control.kills(), [AcpSignal::Sigkill]);
+    assert!(!transport.is_connected());
+    let error = runtime.block_on(pending).unwrap_err();
+    assert_eq!(error.to_string(), "ACP transport failed");
+}
+
+#[test]
+fn an_unwind_that_drops_an_unpolled_reader_closes_its_generation() {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let _runtime = runtime.enter();
+    let (process, control) = FakeAcpProcess::create();
+    let transport = transport_for(process, 0.0);
+    let unwound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let local = tokio::task::LocalSet::new();
+        let _local = local.enter();
+        transport
+            .connect(&spec("agent", &[], BTreeMap::new()))
+            .unwrap();
+        panic!("an unwind drops the transport's unpolled tasks");
+    }));
+    assert!(unwound.is_err());
+    assert_eq!(control.kills(), [AcpSignal::Sigkill]);
+    assert!(!transport.is_connected());
 }
 
 #[test]
@@ -1309,6 +1471,9 @@ local_tests! {
         closes_with_the_failure_of_a_read,
         kills_without_waiting_for_an_exit_the_process_defers,
         confirms_a_send_at_once_when_the_sink_takes_the_whole_frame,
+        closes_its_generation_when_a_reader_unwinds_after_its_read,
+        delivers_held_output_and_the_exit_code_after_the_drain_limit,
+        tells_every_exit_listener_when_one_panics,
 }
 
 local_tests! {
@@ -1323,4 +1488,5 @@ local_tests! {
         reports_a_broken_pipe_once_the_child_closed_its_input,
         reports_a_broken_pipe_when_a_pending_flush_loses_its_reader,
         reports_nothing_for_an_unconfirmed_write_the_child_will_not_read,
+        closes_only_its_generation_when_a_reader_callback_panics,
 }

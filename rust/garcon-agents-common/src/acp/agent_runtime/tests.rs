@@ -54,6 +54,10 @@ impl AcpEventConverter for Converter {
             .into_iter()
             .collect()
     }
+
+    fn release_session(&self, id: &str) {
+        self.0.borrow_mut().shift_remove(id);
+    }
 }
 
 fn setup(
@@ -653,4 +657,306 @@ async fn resumes_the_exact_session_and_replaces_only_the_restart_policy_process(
         }
     })
     .await;
+}
+
+/// Receives a run's events through its terminal, returning the rows before it.
+async fn through_terminal(
+    events: &mut UnboundedReceiver<AgentRuntimeEvent>,
+) -> (Vec<ChatMessage>, String, ProviderRunOutcome) {
+    let mut rows = Vec::new();
+    loop {
+        match events.recv().await.expect("the run publishes a terminal") {
+            AgentRuntimeEvent::Rows { rows: published } => {
+                rows.extend(published.into_iter().map(|row| row.message));
+            }
+            AgentRuntimeEvent::RunEnded {
+                run_id, outcome, ..
+            } => return (rows, run_id, outcome),
+            _ => {}
+        }
+    }
+}
+
+fn resume(
+    session: &AcpStartedSession,
+    run_id: &str,
+    command: &str,
+    sender: &UnboundedSender<AgentRuntimeEvent>,
+) -> AcpResumeRequest {
+    AcpResumeRequest {
+        execution: request(run_id, command, sender),
+        agent_session_id: session.agent_session_id.clone(),
+        native_path: session.native_path.clone(),
+    }
+}
+
+fn answered(rows: &[ChatMessage], expected: &str) {
+    let [ChatMessage::Assistant(answer)] = rows else {
+        panic!("expected one answer row, got {} rows", rows.len());
+    };
+    assert_eq!(answer.content, expected);
+}
+
+#[tokio::test]
+async fn a_panicking_publisher_loses_only_its_event() {
+    bounded(async {
+        let (runtime, sender, mut events) = setup(AcpAbortStrategy::Cancel, None);
+        let mut first = request("first", "first", &sender);
+        first.operation = runtime_operation(
+            "first".to_owned(),
+            Rc::new({
+                let sender = sender.clone();
+                let failed = Cell::new(false);
+                move |event| {
+                    if matches!(event, AgentRuntimeEvent::Rows { .. }) && !failed.replace(true) {
+                        panic!("synthetic publisher failure");
+                    }
+                    let _ = sender.send(event);
+                }
+            }),
+        );
+        let session = runtime
+            .start_session(AcpStartRequest {
+                execution: first,
+                on_session_activated: None,
+            })
+            .await
+            .unwrap();
+        let (rows, run_id, outcome) = through_terminal(&mut events).await;
+        assert_eq!(run_id, "first");
+        assert!(
+            rows.is_empty(),
+            "the panicking publisher's row was delivered"
+        );
+        assert!(matches!(outcome, ProviderRunOutcome::Finished { .. }));
+        assert!(!runtime.is_running(&session.agent_session_id));
+
+        runtime
+            .run_turn(resume(&session, "second", "second", &sender))
+            .await
+            .unwrap();
+        let (rows, run_id, outcome) = through_terminal(&mut events).await;
+        assert_eq!(run_id, "second");
+        answered(&rows, "second:2");
+        assert!(matches!(outcome, ProviderRunOutcome::Finished { .. }));
+        runtime.shutdown().await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_turn_panic_after_activation_fails_its_run_once_and_replaces_its_process() {
+    bounded(async {
+        let (runtime, sender, mut events) = setup(AcpAbortStrategy::Cancel, None);
+        let session = runtime
+            .start_session(AcpStartRequest {
+                execution: request("first", "first", &sender),
+                on_session_activated: None,
+            })
+            .await
+            .unwrap();
+        let (_, run_id, outcome) = through_terminal(&mut events).await;
+        assert_eq!(run_id, "first");
+        assert!(matches!(outcome, ProviderRunOutcome::Finished { .. }));
+
+        let fault = garcon_base::panic_containment::test_fault::arm_once("acp.turn");
+        let error = runtime
+            .run_turn(resume(&session, "second", "second", &sender))
+            .await
+            .unwrap_err();
+        drop(fault);
+        assert_eq!(error.to_string(), "ACP turn failed");
+        let (rows, run_id, outcome) = through_terminal(&mut events).await;
+        assert_eq!(run_id, "second");
+        let ProviderRunOutcome::Failed { error: Some(error) } = outcome else {
+            panic!("expected the panicked run to fail");
+        };
+        assert_eq!(error.code, "PROVIDER_FAILURE");
+        assert_eq!(error.message.as_deref(), Some("ACP turn failed"));
+        assert!(
+            matches!(rows.last(), Some(ChatMessage::Error(row)) if row.content == "ACP turn failed")
+        );
+        assert!(events.try_recv().is_err(), "the panicked run ended twice");
+        let id = &session.agent_session_id;
+        assert!(!runtime.is_running(id));
+        assert!(runtime.session(id).is_none());
+        assert!(runtime.0.state.borrow().pending_permissions.is_empty());
+
+        runtime
+            .run_turn(resume(&session, "third", "third", &sender))
+            .await
+            .unwrap();
+        let (rows, run_id, outcome) = through_terminal(&mut events).await;
+        assert_eq!(run_id, "third");
+        answered(&rows, "third:1");
+        assert!(matches!(outcome, ProviderRunOutcome::Finished { .. }));
+        runtime.shutdown().await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_panic_while_a_start_activates_fails_the_start_and_frees_its_session() {
+    bounded(async {
+        let (runtime, sender, mut events) = setup(AcpAbortStrategy::Cancel, None);
+        let error = runtime
+            .start_session(AcpStartRequest {
+                execution: request("first", "first", &sender),
+                on_session_activated: Some(Rc::new(
+                    |_: &AcpStartedSession| -> ExecutorResult<()> {
+                        panic!("synthetic activation failure")
+                    },
+                )),
+            })
+            .await
+            .err()
+            .expect("a start whose activation panicked fails");
+        assert_eq!(error.to_string(), "ACP turn failed");
+        let (_, run_id, outcome) = through_terminal(&mut events).await;
+        assert_eq!(run_id, "first");
+        assert!(matches!(outcome, ProviderRunOutcome::Failed { .. }));
+        assert!(runtime.get_running_sessions().is_empty());
+        assert!(runtime.session("native-1").is_none());
+
+        let session = runtime
+            .start_session(AcpStartRequest {
+                execution: request("second", "second", &sender),
+                on_session_activated: None,
+            })
+            .await
+            .unwrap();
+        let (rows, run_id, outcome) = through_terminal(&mut events).await;
+        assert_eq!(run_id, "second");
+        answered(&rows, "second:1");
+        assert!(matches!(outcome, ProviderRunOutcome::Finished { .. }));
+        assert!(!runtime.is_running(&session.agent_session_id));
+        runtime.shutdown().await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn an_unwind_after_a_settled_turn_still_retires_its_session() {
+    bounded(async {
+        let (runtime, sender, mut events) = setup(AcpAbortStrategy::Cancel, None);
+        let fault = garcon_base::panic_containment::test_fault::arm_once("acp.turn.settled");
+        let session = runtime
+            .start_session(AcpStartRequest {
+                execution: request("first", "first", &sender),
+                on_session_activated: None,
+            })
+            .await
+            .unwrap();
+        let (rows, run_id, outcome) = through_terminal(&mut events).await;
+        drop(fault);
+        assert_eq!(run_id, "first");
+        answered(&rows, "first:1");
+        assert!(matches!(outcome, ProviderRunOutcome::Finished { .. }));
+        assert!(events.try_recv().is_err(), "the settled turn ended twice");
+        let id = &session.agent_session_id;
+        assert!(!runtime.is_running(id));
+        assert!(runtime.session(id).is_none());
+
+        runtime
+            .run_turn(resume(&session, "second", "second", &sender))
+            .await
+            .unwrap();
+        let (rows, run_id, outcome) = through_terminal(&mut events).await;
+        assert_eq!(run_id, "second");
+        answered(&rows, "second:1");
+        assert!(matches!(outcome, ProviderRunOutcome::Finished { .. }));
+        runtime.shutdown().await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_turn_dropped_by_an_outer_boundary_after_a_sibling_panic_frees_its_session() {
+    bounded(async {
+        let (runtime, sender, mut events) = setup(AcpAbortStrategy::Cancel, None);
+        let session = runtime
+            .start_session(AcpStartRequest {
+                execution: request("first", "first", &sender),
+                on_session_activated: None,
+            })
+            .await
+            .unwrap();
+        let (_, run_id, _) = through_terminal(&mut events).await;
+        assert_eq!(run_id, "first");
+        let id = session.agent_session_id.clone();
+
+        let outer = garcon_base::panic_containment::contain_future("test.outer", {
+            let runtime = runtime.clone();
+            let resumed = resume(&session, "second", "hold", &sender);
+            let id = id.clone();
+            async move {
+                let turn = runtime.run_turn(resumed);
+                let sibling = async {
+                    while !runtime
+                        .session(&id)
+                        .is_some_and(|session| session.borrow().active_turn.is_some())
+                    {
+                        tokio::time::sleep(Duration::from_millis(1)).await;
+                    }
+                    panic!("synthetic sibling failure");
+                };
+                tokio::join!(turn, sibling)
+            }
+        })
+        .await;
+        assert!(outer.is_err());
+        let (_, run_id, outcome) = through_terminal(&mut events).await;
+        assert_eq!(run_id, "second");
+        assert!(matches!(outcome, ProviderRunOutcome::Failed { .. }));
+        assert!(!runtime.is_running(&id));
+        assert!(runtime.session(&id).is_none());
+
+        runtime
+            .run_turn(resume(&session, "third", "third", &sender))
+            .await
+            .unwrap();
+        let (rows, run_id, outcome) = through_terminal(&mut events).await;
+        assert_eq!(run_id, "third");
+        answered(&rows, "third:1");
+        assert!(matches!(outcome, ProviderRunOutcome::Finished { .. }));
+        runtime.shutdown().await.unwrap();
+    })
+    .await;
+}
+
+#[test]
+fn a_turn_dropped_with_its_local_set_during_shutdown_publishes_no_terminal() {
+    let tokio_runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let local = LocalSet::new();
+    let (runtime, _sender, mut events, id) = local.block_on(&tokio_runtime, async {
+        let (runtime, sender, events) = setup(AcpAbortStrategy::Cancel, None);
+        let session = timeout(
+            Duration::from_secs(10),
+            runtime.start_session(AcpStartRequest {
+                execution: request("first", "hold", &sender),
+                on_session_activated: None,
+            }),
+        )
+        .await
+        .expect("the held turn activates")
+        .unwrap();
+        (runtime, sender, events, session.agent_session_id)
+    });
+    assert!(runtime.is_running(&id));
+
+    let _entered = tokio_runtime.enter();
+    runtime.0.shutdown.seal();
+    drop(local);
+    assert!(!runtime.is_running(&id));
+    assert!(runtime.session(&id).is_none());
+    while let Ok(event) = events.try_recv() {
+        assert!(
+            !matches!(event, AgentRuntimeEvent::RunEnded { .. }),
+            "a terminal was published after shutdown began"
+        );
+    }
+    drop(runtime);
 }

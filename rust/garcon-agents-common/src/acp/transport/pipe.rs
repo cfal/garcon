@@ -52,6 +52,7 @@ pub(super) fn spawn(spec: &AcpSpawnSpec) -> ExecutorResult<Box<dyn AcpProcess>> 
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
+            .kill_on_drop(true)
             .env_clear();
         for (name, value) in &spec.env {
             if let Some(value) = value {
@@ -426,6 +427,70 @@ mod tests {
         assert!(futures::poll!(&mut result).is_pending());
         exited.send(0).unwrap();
         assert_eq!(result.await.unwrap(), 0);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn dropping_an_unobserved_acp_child_kills_it() {
+        use std::time::Duration;
+        use tokio::{
+            io::{AsyncBufReadExt, AsyncReadExt, BufReader},
+            time::timeout,
+        };
+
+        let spec = AcpSpawnSpec {
+            command: "sh".into(),
+            args: vec!["-c".into(), "printf '%s\\n' \"$$\"; exec sleep 60".into()],
+            cwd: env!("CARGO_MANIFEST_DIR").into(),
+            env: std::env::vars()
+                .map(|(key, value)| (key, Some(value)))
+                .collect(),
+        };
+        let mut process = spawn(&spec).unwrap();
+        let mut stdout = BufReader::new(process.take_stdout().unwrap());
+        let mut pid = String::new();
+        timeout(Duration::from_secs(3), stdout.read_line(&mut pid))
+            .await
+            .unwrap()
+            .unwrap();
+        let pid = pid.trim().parse().unwrap();
+        drop(process);
+
+        let closed = timeout(Duration::from_secs(3), stdout.read_u8()).await;
+        if closed.is_err() {
+            let _ = signal_process(pid, AcpSignal::Sigkill);
+        }
+        assert_eq!(
+            closed.unwrap().unwrap_err().kind(),
+            io::ErrorKind::UnexpectedEof
+        );
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_exit_observer_keeps_ownership_after_the_transport_drops_its_handle() {
+        use std::time::Duration;
+        use tokio::{io::AsyncWriteExt, process::Command, time::timeout};
+
+        let mut child = Command::new("sh")
+            .args(["-c", "read -r line && exit 7"])
+            .stdin(Stdio::piped())
+            .kill_on_drop(true)
+            .spawn()
+            .unwrap();
+        let mut stdin = child.stdin.take().unwrap();
+        let process = from_child(child);
+        let exit = process.exited();
+        drop(process);
+
+        stdin.write_all(b"finish\n").await.unwrap();
+        assert_eq!(
+            timeout(Duration::from_secs(3), exit)
+                .await
+                .unwrap()
+                .unwrap(),
+            7
+        );
     }
 
     #[test]
