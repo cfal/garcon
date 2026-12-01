@@ -4,7 +4,10 @@ use garcon_agents_common::execution::runtime_events::{
     AgentRuntimeEvent, AgentRuntimePublisher, ProviderRunOutcome, RuntimePermissionResponse,
     runtime_rows,
 };
-use garcon_base::errors::NamedError;
+use garcon_base::{
+    errors::NamedError,
+    panic_containment::{contain_sync, test_fault},
+};
 use garcon_contract::chat_types::{
     ChatMessage, PermissionCancelledMessage, PermissionExpiredMessage, PermissionRequestMessage,
 };
@@ -20,6 +23,8 @@ use garcon_interface::{
 use garcon_js::json::Opaque;
 use indexmap::IndexMap;
 use serde_json::json;
+
+const PUBLISH_SITE: &str = "codex.operation.publish";
 
 pub struct CodexOperation {
     pub chat_id: String,
@@ -201,7 +206,21 @@ fn publish(
         );
         return;
     };
-    (owned.publish)(build(&owned.run_id));
+    let event = build(&owned.run_id);
+    if let Err(report) = contain_sync(PUBLISH_SITE, || {
+        test_fault::maybe_panic(PUBLISH_SITE);
+        (owned.publish)(event);
+    }) {
+        report.log_agent(
+            logger,
+            "Codex provider event publication panicked",
+            &[
+                ("chatId", json!(chat_id)),
+                ("runId", json!(owned.run_id)),
+                ("eventType", json!(event_type)),
+            ],
+        );
+    }
 }
 
 #[cfg(test)]
@@ -375,5 +394,38 @@ mod tests {
             err.to_string(),
             "Permission response capability does not match its request occurrence"
         );
+    }
+
+    #[test]
+    fn a_panicking_publication_is_contained_and_the_next_one_is_delivered() {
+        use garcon_base::panic_containment::test_fault;
+        use garcon_contract::chat_types::AssistantMessage;
+
+        let logger = Logger::default();
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let operation = codex_operation(
+            "chat",
+            "run",
+            Rc::new({
+                let events = events.clone();
+                move |event| events.borrow_mut().push(event)
+            }),
+        );
+        let rows = || {
+            vec![NativeSourced::new(ChatMessage::Assistant(
+                AssistantMessage {
+                    timestamp: "2026-02-21T10:00:00.000Z".into(),
+                    content: "Synthetic reply".into(),
+                    questions: None,
+                },
+            ))]
+        };
+        {
+            let _fault = test_fault::arm_once(PUBLISH_SITE);
+            publish_rows(&logger, "chat", rows(), Some(&operation));
+        }
+        assert!(events.borrow().is_empty());
+        publish_rows(&logger, "chat", rows(), Some(&operation));
+        assert_eq!(events.borrow().len(), 1);
     }
 }

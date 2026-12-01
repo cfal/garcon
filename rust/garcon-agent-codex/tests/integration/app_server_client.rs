@@ -1,5 +1,7 @@
 #![cfg(unix)]
 
+#[path = "app_server_client/containment.rs"]
+mod containment;
 #[path = "app_server_client/fork.rs"]
 mod fork;
 #[cfg(unix)]

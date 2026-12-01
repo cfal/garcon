@@ -4,6 +4,10 @@ use futures::{
     FutureExt,
     future::{LocalBoxFuture, Shared},
 };
+use garcon_base::{
+    errors::NamedError,
+    panic_containment::{contain_future, defer, test_fault},
+};
 use garcon_interface::{host::AgentLogger, resources::ExecutorResult};
 use garcon_js::json::Opaque;
 use indexmap::IndexMap;
@@ -19,6 +23,9 @@ use super::super::{
     runtime_support::is_utility_overload,
 };
 use super::{deny_unowned_approval, reject_unsupported_request, wire_client};
+
+const THREAD_LIST_SITE: &str = "codex.utility.thread_list";
+const THREAD_LIST_SETTLE_SITE: &str = "codex.utility.thread_list_settle";
 
 type Threads = Rc<IndexMap<String, Opaque>>;
 type ThreadListTask = Shared<LocalBoxFuture<'static, Result<Threads, Rc<dyn Error>>>>;
@@ -96,23 +103,47 @@ impl CodexAppServerUtility {
                 let utility = self.clone();
                 let generation = state.next_generation;
                 state.next_generation += 1;
-                let task = async move {
-                    let result = utility
-                        .load_thread_list_cache(use_state_db_only)
-                        .await
-                        .map_err(Rc::from);
-                    if result.is_err() {
-                        let mut state = utility.0.state.borrow_mut();
-                        if state
-                            .thread_lists
-                            .get(&use_state_db_only)
-                            .is_some_and(|(id, _)| *id == generation)
+                // Armed before the spawn: a failed load, a contained panic, or a
+                // task dropped before it settles forgets its snapshot.
+                let mut forget = defer({
+                    let utility = Rc::downgrade(&self.0);
+                    move || {
+                        if let Some(utility) = utility.upgrade()
+                            && let Ok(mut state) = utility.state.try_borrow_mut()
+                            && state
+                                .thread_lists
+                                .get(&use_state_db_only)
+                                .is_some_and(|(id, _)| *id == generation)
                         {
                             state.thread_lists.shift_remove(&use_state_db_only);
                         }
                     }
+                });
+                // The whole load is contained before it is shared, so a panic
+                // anywhere in it settles every waiter instead of poisoning the
+                // cached future.
+                let logger = self.0.logger.clone();
+                let task = contain_future(THREAD_LIST_SITE, async move {
+                    let result = utility
+                        .load_thread_list_cache(use_state_db_only)
+                        .await
+                        .map_err(Rc::from);
+                    test_fault::maybe_panic(THREAD_LIST_SETTLE_SITE);
+                    if result.is_ok() {
+                        forget.disarm();
+                    }
                     result
-                }
+                })
+                .map(move |contained| {
+                    contained.unwrap_or_else(|report| {
+                        report.log_agent(logger.as_ref(), "Codex thread list load panicked", &[]);
+                        Err(Rc::new(NamedError {
+                            name: "Error".to_owned(),
+                            message: report.summary(),
+                            code: None,
+                        }) as Rc<dyn Error>)
+                    })
+                })
                 .boxed_local()
                 .shared();
                 state
@@ -223,6 +254,7 @@ impl CodexAppServerUtility {
     }
 
     async fn load_thread_list_cache(&self, use_state_db_only: bool) -> ExecutorResult<Threads> {
+        test_fault::maybe_panic(THREAD_LIST_SITE);
         let mut threads = IndexMap::new();
         let mut cursor = None;
         for _ in 0..20 {

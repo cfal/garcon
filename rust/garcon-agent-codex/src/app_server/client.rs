@@ -22,6 +22,8 @@ use garcon_base::{
     errors::{SharedDiagnosticError, error_metadata},
     event_loop::microtask_hop,
     listener_set::ListenerSet,
+    log::create_logger,
+    panic_containment::{contain_future, contain_sync, defer, test_fault},
     subscription::Subscription,
 };
 use garcon_interface::{
@@ -55,6 +57,12 @@ use super::{
 };
 
 pub const CODEX_STEER_ACKNOWLEDGEMENT_TIMEOUT: Duration = Duration::from_secs(15);
+// The client has no provider logger; contained panics log here.
+const LOG_SCOPE: &str = "codex-app-server";
+const STDOUT_READER_SITE: &str = "codex.app_server.stdout_reader";
+const STDOUT_LINE_SITE: &str = "codex.app_server.stdout_line";
+const STDERR_LINE_SITE: &str = "codex.app_server.stderr_line";
+const EXIT_SITE: &str = "codex.app_server.exit";
 
 pub type CodexCliResolver = Rc<
     dyn Fn(&IndexMap<String, String>) -> LocalBoxFuture<'static, ExecutorResult<ResolvedCodexCli>>,
@@ -223,6 +231,57 @@ impl CodexAppServerProcess {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn idle_client() -> CodexAppServerClient {
+        CodexAppServerClient::new(CodexAppServerClientOptions::new(Rc::new(|_| {
+            async { Err(message("unused")) }.boxed_local()
+        })))
+    }
+
+    fn recorder(
+        client: &CodexAppServerClient,
+        panic_on: &'static str,
+    ) -> (Subscription, Rc<RefCell<Vec<String>>>) {
+        let seen = Rc::new(RefCell::new(Vec::new()));
+        let subscription = client.on_event(Rc::new({
+            let seen = seen.clone();
+            move |event| {
+                let text = match event {
+                    CodexAppServerEvent::Notification(notification) => notification.method.clone(),
+                    CodexAppServerEvent::Stderr(line) => line.clone(),
+                    _ => return Ok(()),
+                };
+                assert_ne!(text, panic_on, "planted listener panic");
+                seen.borrow_mut().push(text);
+                Ok(())
+            }
+        }));
+        (subscription, seen)
+    }
+
+    #[tokio::test]
+    async fn a_panicking_stdout_line_is_contained_and_the_next_line_is_handled() {
+        let client = idle_client();
+        let (_subscription, seen) = recorder(&client, "first");
+        let stdout: &[u8] = b"{\"method\":\"first\"}\n{\"method\":\"second\"}\n";
+        client.read_stdout(stdout, 0).await;
+        assert_eq!(*seen.borrow(), ["second"]);
+        let _fault = test_fault::arm_once(STDOUT_LINE_SITE);
+        let stdout: &[u8] = b"{\"method\":\"third\"}\n{\"method\":\"fourth\"}\n";
+        client.read_stdout(stdout, 0).await;
+        assert_eq!(*seen.borrow(), ["second", "fourth"]);
+    }
+
+    #[tokio::test]
+    async fn a_panicking_stderr_line_is_contained_and_the_next_line_is_delivered() {
+        let client = idle_client();
+        let (_subscription, seen) = recorder(&client, "first");
+        client.read_stderr(&b"first\nsecond\n"[..], 0).await;
+        assert_eq!(*seen.borrow(), ["second"]);
+        let _fault = test_fault::arm_once(STDERR_LINE_SITE);
+        client.read_stderr(&b"third\nfourth\n"[..], 0).await;
+        assert_eq!(*seen.borrow(), ["second", "fourth"]);
+    }
 
     #[tokio::test]
     async fn exit_observation_yields_after_the_process_exit_is_ready() {
@@ -724,6 +783,7 @@ impl CodexAppServerClient {
             #[cfg(windows)]
             signals,
         });
+        let reader_process = Rc::clone(&proc);
         let generation = {
             let mut state = self.0.state.borrow_mut();
             state.process_generation += 1;
@@ -736,7 +796,22 @@ impl CodexAppServerClient {
         });
         let client = self.clone();
         tokio::task::spawn_local(async move {
-            client.read_stdout(stdout, generation).await;
+            let read =
+                contain_future(STDOUT_READER_SITE, client.read_stdout(stdout, generation)).await;
+            // Armed only once the reader has returned, so a task dropped while it
+            // reads, as at runtime teardown, leaves the process to end as it does
+            // without containment. A dead reader leaves every pending call and
+            // the utility queue waiting, so its process is killed and reaped.
+            let mut abandon = defer(move || {
+                let _ = reader_process.signal(TerminationSignal::Sigkill);
+            });
+            test_fault::maybe_panic(STDOUT_READER_SITE);
+            match read {
+                Ok(()) => abandon.disarm(),
+                Err(report) => {
+                    report.log(&create_logger(LOG_SCOPE), "Codex app-server stdout reader")
+                }
+            }
         });
         let client = self.clone();
         tokio::task::spawn_local(async move {
@@ -749,8 +824,12 @@ impl CodexAppServerClient {
             #[cfg(windows)]
             let status = wait_child(&mut child, signal_commands).await;
             let code = status.map_or(1, exit_code);
-            client.watch_exit(code);
-            let _ = exit.send(Some(code));
+            let _exited = defer(move || {
+                let _ = exit.send(Some(code));
+            });
+            if let Err(report) = contain_sync(EXIT_SITE, || client.watch_exit(code)) {
+                report.log(&create_logger(LOG_SCOPE), "Codex app-server exit handler");
+            }
         });
         Ok(())
     }
@@ -795,6 +874,7 @@ impl CodexAppServerClient {
                     return;
                 }
             };
+            test_fault::maybe_panic(STDOUT_READER_SITE);
             for piece in buffer[..count].split_inclusive(|byte| *byte == b'\n') {
                 pending.extend_from_slice(piece);
                 if !piece.ends_with(b"\n") {
@@ -809,9 +889,17 @@ impl CodexAppServerClient {
                 first = false;
                 let line = trim(line);
                 if !line.is_empty()
-                    && let Err(error) = self.handle_line(line)
+                    && let Err(report) = contain_sync(STDOUT_LINE_SITE, || {
+                        test_fault::maybe_panic(STDOUT_LINE_SITE);
+                        if let Err(error) = self.handle_line(line) {
+                            self.warn(format!("Codex app-server message handler failed: {error}"));
+                        }
+                    })
                 {
-                    self.warn(format!("Codex app-server message handler failed: {error}"));
+                    report.log(
+                        &create_logger(LOG_SCOPE),
+                        "Codex app-server message handler",
+                    );
                 }
                 pending.clear();
             }
@@ -908,11 +996,15 @@ impl CodexAppServerClient {
                 &text
             };
             for line in text.split('\n').filter(|line| !trim(line).is_empty()) {
-                if self
-                    .emit(CodexAppServerEvent::Stderr(line.to_owned()))
-                    .is_err()
-                {
-                    return;
+                match contain_sync(STDERR_LINE_SITE, || {
+                    test_fault::maybe_panic(STDERR_LINE_SITE);
+                    self.emit(CodexAppServerEvent::Stderr(line.to_owned()))
+                }) {
+                    Ok(Ok(())) => {}
+                    Ok(Err(_)) => return,
+                    Err(report) => {
+                        report.log(&create_logger(LOG_SCOPE), "Codex app-server stderr handler");
+                    }
                 }
             }
             pending.drain(..complete);
@@ -935,6 +1027,7 @@ impl CodexAppServerClient {
                 message(format!("Codex app-server exited with code {code}")),
             );
         }
+        test_fault::maybe_panic(EXIT_SITE);
         let _ = self.emit(CodexAppServerEvent::Exit(code));
     }
 
