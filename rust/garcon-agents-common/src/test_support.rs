@@ -4,6 +4,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod recording_logger;
+pub use recording_logger::{LogLevel, RecordingLogger};
+
 pub struct TimerGapControl {
     finish: mpsc::Sender<()>,
     thread: thread::JoinHandle<Duration>,
