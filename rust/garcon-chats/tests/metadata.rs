@@ -9,7 +9,7 @@ use std::{
 
 use async_trait::async_trait;
 use futures::stream;
-use garcon_base::json_file_store::JsonFileStore;
+use garcon_base::{json_file_store::JsonFileStore, panic_containment::test_fault};
 use garcon_chats::{
     chat_activity_outcomes::ChatActivityOutcomes,
     chat_list_projector::{ChatListProjector, ChatListProjectorDeps, ChatListSettings},
@@ -886,6 +886,114 @@ async fn slow_outcome_repair_neither_delays_other_previews_nor_overwrites_a_live
                 .unwrap();
             assert!(index.get_chat_metadata(&id(REMOTE)).is_none());
             assert!(index.get_run_outcome(&id(REMOTE)).is_none());
+            index.close().await;
+        })
+        .await;
+}
+
+const REPAIR_FAULT: &str = "metadata.test.outcome_reader";
+
+/// Panics once, after the test has registered its waiters behind the gate.
+struct PanickingOutcome {
+    gate: RefCell<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>,
+}
+
+#[async_trait(?Send)]
+impl MetadataOutcomeReader for PanickingOutcome {
+    async fn read_run_outcome(
+        &self,
+        _chat_id: &ChatId,
+        _transcript_view_id: &str,
+    ) -> Result<Option<ChatRunOutcome>, BoxError> {
+        let gate = self.gate.borrow_mut().take();
+        if let Some((entered, proceed)) = gate {
+            entered.send(()).unwrap();
+            proceed.await.unwrap();
+            test_fault::maybe_panic(REPAIR_FAULT);
+        }
+        Ok(Some(ChatRunOutcome::Finished))
+    }
+}
+
+async fn panicking_repair_index(
+    root: &Path,
+) -> (
+    Rc<MetadataIndex>,
+    oneshot::Receiver<()>,
+    oneshot::Sender<()>,
+) {
+    let (entered, at_read) = oneshot::channel();
+    let (release, proceed) = oneshot::channel();
+    let index = MetadataIndex::open(
+        registry(root).await,
+        Rc::new(Transcript::default()),
+        MetadataIndexOptions {
+            outcome_reader: Some(Rc::new(PanickingOutcome {
+                gate: RefCell::new(Some((entered, proceed))),
+            })),
+            ..Default::default()
+        },
+    )
+    .await;
+    (index, at_read, release)
+}
+
+#[tokio::test]
+async fn a_panicked_repair_releases_coalesced_waiters_and_close() {
+    LocalSet::new()
+        .run_until(async {
+            let root = workspace();
+            let (index, at_read, release) = panicking_repair_index(root.path()).await;
+            let _fault = test_fault::arm_once(REPAIR_FAULT);
+            let first = tokio::task::spawn_local({
+                let index = index.clone();
+                async move { index.repair().await }
+            });
+            at_read.await.unwrap();
+            let second = index.repair();
+            let closing = index.close();
+            futures::pin_mut!(second, closing);
+            assert!(futures::poll!(&mut second).is_pending());
+            assert!(futures::poll!(&mut closing).is_pending());
+            release.send(()).unwrap();
+            let wait = std::time::Duration::from_secs(5);
+            let (first, (), ()) =
+                tokio::time::timeout(wait, async { tokio::join!(first, second, closing) })
+                    .await
+                    .unwrap();
+            first.unwrap();
+            tokio::time::timeout(wait, index.close()).await.unwrap();
+            assert_eq!(index.get_run_outcome(&id(LOCAL)), None);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_repair_after_a_panicked_repair_restores_outcomes() {
+    LocalSet::new()
+        .run_until(async {
+            let root = workspace();
+            let (index, at_read, release) = panicking_repair_index(root.path()).await;
+            let _fault = test_fault::arm_once(REPAIR_FAULT);
+            let first = tokio::task::spawn_local({
+                let index = index.clone();
+                async move { index.repair().await }
+            });
+            at_read.await.unwrap();
+            release.send(()).unwrap();
+            first.await.unwrap();
+            assert_eq!(index.get_run_outcome(&id(LOCAL)), None);
+            assert_eq!(index.get_run_outcome(&id(REMOTE)), None);
+
+            index.repair().await;
+            assert_eq!(
+                index.get_run_outcome(&id(LOCAL)),
+                Some(ChatRunOutcome::Finished)
+            );
+            assert_eq!(
+                index.get_run_outcome(&id(REMOTE)),
+                Some(ChatRunOutcome::Finished)
+            );
             index.close().await;
         })
         .await;

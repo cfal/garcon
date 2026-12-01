@@ -21,6 +21,7 @@ use garcon_base::{
     event_loop::{EventLoopSteps, yield_to_event_loop},
     json_file_store::{JsonFileStore, JsonWriteOptions},
     log::{Logger, create_logger},
+    panic_containment::contain_future,
     persistence::Persistence,
     stored_json::parse_stored_json,
     subscription::Subscription,
@@ -340,7 +341,13 @@ impl MetadataIndex {
         if start {
             let index = self.clone();
             tokio::task::spawn_local(async move {
-                index.repair_from_transcripts().await;
+                let repair = index.repair_from_transcripts();
+                if let Err(report) = contain_future("metadata.repair", repair).await {
+                    report.log(
+                        &create_logger("chats:metadata-store"),
+                        "metadata: repair stopped",
+                    );
+                }
                 if let Some(waiters) = index.repair_waiters.borrow_mut().take() {
                     for waiter in waiters {
                         let _ = waiter.send(());
