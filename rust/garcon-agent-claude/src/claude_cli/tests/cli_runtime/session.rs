@@ -975,6 +975,108 @@ async fn shutdown_refuses_new_and_waiting_replacement_activations() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn drain_waits_for_other_children_and_reports_all_unconfirmed_exits() {
+    use std::ffi::OsStr;
+
+    use futures::FutureExt;
+
+    use crate::cli_process_transport::{ClaudeSubprocess, override_subprocess_spawn};
+
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let _spawn = override_subprocess_spawn(Rc::new(|options| {
+                assert_eq!(options.arguments, ["--version"]);
+                Ok(ClaudeSubprocess {
+                    stdin: None,
+                    stdout: None,
+                    stderr: None,
+                    exited: Box::pin(async { Err("synthetic version wait failure".into()) }),
+                    pid: None,
+                    kill: Rc::new(|_| Ok(())),
+                })
+            }));
+            let runtime = runtime(Rc::new(Recorder::default()));
+            assert!(
+                runtime
+                    .version_probe
+                    .assert_compatible(OsStr::new("not-spawned"))
+                    .await
+                    .is_err()
+            );
+            for detail in [
+                "synthetic first wait failure",
+                "synthetic second wait failure",
+            ] {
+                let exit = Rc::new(
+                    futures::future::ready(Err(detail.to_owned()))
+                        .boxed_local()
+                        .shared(),
+                );
+                runtime.retirements.track(SESSION, CHAT_ID, exit).unwrap();
+            }
+            let (child, status) = oneshot::channel();
+            let held = Rc::new(
+                async move { Ok(status.await.unwrap()) }
+                    .boxed_local()
+                    .shared(),
+            );
+            runtime.retirements.track(SESSION, CHAT_ID, held).unwrap();
+
+            let mut drain = std::pin::pin!(runtime.shutdown());
+            assert!(futures::poll!(&mut drain).is_pending());
+            child.send(0).unwrap();
+            let error = drain.await.unwrap_err().to_string();
+            for observation in [
+                "version probe: synthetic version wait failure",
+                "session process: synthetic first wait failure",
+                "session process: synthetic second wait failure",
+            ] {
+                assert!(error.contains(observation), "{error}");
+            }
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn resume_waiting_for_initialization_cannot_register_after_shutdown() {
+    use crate::runtime_state::ClaudeRunningSession;
+    use std::ffi::OsStr;
+
+    let spawner = Spawner::shared();
+    let runtime = runtime(Rc::new(Recorder::default()));
+    run(spawner.clone(), async {
+        runtime
+            .version_probe
+            .assert_compatible(OsStr::new("not-spawned"))
+            .await
+            .unwrap();
+        let request = resume_request(SESSION, quiet());
+        let session = Rc::new(ClaudeRunningSession::new(
+            request.execution.session_options(SESSION),
+        ));
+        session
+            .initialization
+            .replace(Some(CancellationToken::new()));
+        runtime.register_session(session);
+        let mut resumed = std::pin::pin!(runtime.run_claude_turn(request));
+        assert!(futures::poll!(&mut resumed).is_pending());
+
+        runtime.shutdown().await.unwrap();
+        assert!(runtime.session(SESSION).is_none());
+        assert_eq!(
+            resumed.await.unwrap_err().to_string(),
+            "Claude runtime is shutting down"
+        );
+        assert!(
+            runtime.session(SESSION).is_none(),
+            "resume registered a session after shutdown"
+        );
+        assert_eq!(spawner.count(), 0);
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn waits_for_an_evicted_writer_before_recreating_the_native_session() {
     let spawner = Spawner::shared();
     let first = FakeClaude::new().holding_exit();

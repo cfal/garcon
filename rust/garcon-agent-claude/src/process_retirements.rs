@@ -84,7 +84,7 @@ impl ClaudeProcessRetirementTracker {
         Ok(())
     }
 
-    pub async fn wait_all(&self) -> ExecutorResult<()> {
+    pub async fn wait_all(&self) -> Result<(), ClaudeExitUnconfirmed> {
         let process_exits = self
             .process_exits
             .borrow()
@@ -92,13 +92,13 @@ impl ClaudeProcessRetirementTracker {
             .flat_map(|group| group.process_exits.iter().map(|exit| exit.as_ref().clone()))
             .collect::<Vec<_>>();
         // An observation error for one child must not abandon the other children.
-        for exit in futures::future::join_all(process_exits).await {
-            exit.map_err(|detail| ClaudeExitUnconfirmed {
-                context: "session process",
-                detail,
-            })?;
-        }
-        Ok(())
+        let errors = futures::future::join_all(process_exits)
+            .await
+            .into_iter()
+            .filter_map(Result::err)
+            .map(|detail| ("session process", detail))
+            .collect();
+        ClaudeExitUnconfirmed::from_observations(errors)
     }
 }
 
@@ -108,36 +108,6 @@ mod tests {
     use tokio::{sync::oneshot, task::LocalSet};
 
     use super::*;
-
-    #[tokio::test]
-    async fn drain_waits_for_other_children_before_reporting_an_unconfirmed_exit() {
-        LocalSet::new()
-            .run_until(async {
-                let tracker = ClaudeProcessRetirementTracker::default();
-                let unconfirmed = Rc::new(
-                    futures::future::ready(Err("synthetic lost exit".to_owned()))
-                        .boxed_local()
-                        .shared(),
-                );
-                let (child, status) = oneshot::channel();
-                let held = Rc::new(
-                    async move { Ok(status.await.unwrap()) }
-                        .boxed_local()
-                        .shared(),
-                );
-                tracker.track("first", "chat-1", unconfirmed).unwrap();
-                tracker.track("second", "chat-2", held).unwrap();
-
-                let mut drain = std::pin::pin!(tracker.wait_all());
-                assert!(futures::poll!(&mut drain).is_pending());
-                child.send(0).unwrap();
-                let error = drain.await.unwrap_err();
-                let error = error.downcast_ref::<ClaudeExitUnconfirmed>().unwrap();
-                assert_eq!(error.context, "session process");
-                assert_eq!(error.detail, "synthetic lost exit");
-            })
-            .await;
-    }
 
     #[tokio::test]
     async fn holds_admission_until_every_exit_and_keeps_failed_fences() {

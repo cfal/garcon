@@ -67,6 +67,7 @@ use crate::{
     claude_cli::ClaudeCli,
     claude_descriptor, claude_settings,
     cli_invocation::{ClaudeSingleQueryOptions, run_single_query},
+    cli_process_transport::ClaudeExitUnconfirmed,
     cli_updates::create_claude_cli_updates,
     config::{ClaudeConfig, create_claude_config},
     endpoint_runtime::{
@@ -236,7 +237,8 @@ impl AgentIntegrationClass for ClaudeAgentIntegration {
                         let login = async { login.stop().await };
                         let (runtime, commands, ()) =
                             tokio::join!(runtime.shutdown(), commands.shutdown(), login);
-                        runtime.and(commands)
+                        ClaudeExitUnconfirmed::combine(runtime, commands)?;
+                        Ok(())
                     }
                     .boxed_local()
                 }

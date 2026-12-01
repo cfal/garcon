@@ -16,7 +16,7 @@ use regress::Regex;
 use tokio::{io::AsyncReadExt, time::Instant};
 
 use crate::cli_process_transport::{
-    ClaudeExitStatus, ClaudeProbeTasks, ClaudeProcessOptions, ProcessOutput,
+    ClaudeExitStatus, ClaudeExitUnconfirmed, ClaudeProbeTasks, ClaudeProcessOptions, ProcessOutput,
     spawn_claude_subprocess_with_stdin,
 };
 
@@ -178,7 +178,7 @@ impl ClaudeCliVersionProbe {
         self.versions.borrow_mut().clear();
     }
 
-    pub async fn shutdown(&self) -> ExecutorResult<()> {
+    pub async fn shutdown(&self) -> Result<(), ClaudeExitUnconfirmed> {
         let result = self.tasks.shutdown().await;
         self.invalidate();
         result
