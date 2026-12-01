@@ -68,6 +68,24 @@ It still uses host programs such as Git, a shell and enabled provider CLIs.
 See [Static Linux Executor](../docs/executor/static-linux.md) for toolchain
 setup and deployment in both dial directions.
 
+Shipped binaries use the `dist` profile in [Cargo.toml](Cargo.toml): release
+with thin LTO and one codegen unit, unwinding kept for panic containment, and
+debug info and symbol stripping at the release defaults, so backtraces still
+name functions. The host bundle, the static executor package and the
+`rust-runtime` Docker target build it into `target/dist/` (or
+`target/<triple>/dist/`), and the [benchmark driver](parity/bench.ts) reads
+that directory. Tests, the parity gate and source launches stay on `release`,
+which links each test binary much faster. The CI `rust-dist` job runs the
+smoke stage and both replays against the `dist` binaries.
+
+The profile was chosen from one session's comparison in
+[BENCHMARKS.md](BENCHMARKS.md) (Release Profiles). Against the release
+default, thin LTO cut the server binary from 132 to 88 MiB, the executor from
+71 to 47 MiB and idle RSS by 14%. Throughput was mixed: single-chat Direct
+turns were 6% slower and the 1,000-chat list 7% faster in every run. A serial
+clean build peaked at 2.65 GiB, against 1.36 GiB for release. Fat LTO cut
+more but streamed 9% slower in every run and needed 5.5 GiB to link.
+
 ## Crate Ownership
 
 See the [workspace map](MAP.md) for the full inventory. Start with the owner

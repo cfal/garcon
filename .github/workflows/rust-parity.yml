@@ -73,15 +73,46 @@ jobs:
       - name: Build the Rust workspace
         run: cargo build --locked --manifest-path rust/Cargo.toml --release --workspace
 
-      - name: Run native smoke suites
-        env:
-          GARCON_SMOKE_RELEASE_DIR: ${{ github.workspace }}/rust/target/release
-        run: bash rust/parity/native-smoke-stage.sh
-
       - name: Exercise the native worker in both dial directions
         env:
           GARCON_TEST_RUST_EXECUTOR_BINARY: ${{ github.workspace }}/rust/target/release/garcon-executor
         run: cargo test --locked --manifest-path rust/Cargo.toml --release -p garcon-execution --test integration -- --include-ignored remote_client_interop
+
+  # Builds what ships with the dist profile and verifies those binaries.
+  rust-dist:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Bun
+        uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@1.99.1
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: rust -> target
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Install pinned scripted CLI fixtures
+        run: bun install --cwd integration-tests --frozen-lockfile
+
+      - name: Build the shipped binaries
+        run: cargo build --locked --manifest-path rust/Cargo.toml --profile dist --bin garcon-server --bin garcon-executor --bin garcon-controller --bin garcon-cli
+
+      - name: Run native smoke suites
+        env:
+          GARCON_SMOKE_RELEASE_DIR: ${{ github.workspace }}/rust/target/dist
+        run: bash rust/parity/native-smoke-stage.sh
 
       - name: Install the x86-64 musl toolchain
         run: |
@@ -109,7 +140,7 @@ jobs:
             echo "Static executor has an ELF interpreter or a shared library dependency" >&2
             exit 1
           fi
-          bun scripts/smoke-rust-processes.js rust/target/release --static-executor "$binary"
+          bun scripts/smoke-rust-processes.js rust/target/dist --static-executor "$binary"
 
       - name: Upload the static Linux executor
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -124,7 +155,7 @@ jobs:
         run: bun run parity:replay
 
       - name: Replay recordings against the native controller
-        run: bun run parity:replay:native
+        run: bun rust/parity/cli.ts replay --build rust/target/dist/garcon-server --report rust/parity/replay-report-native.md
 
       - name: Check the committed native replay report
         run: git diff --exit-code rust/parity/replay-report-native.md

@@ -46,7 +46,7 @@ check the role split and other architectural constraints.
 | Strict traces | [Lane goldens](parity/suite-traces/), [provenance guide](parity/README.md), [unstable original registry](parity/trace-unstable.json) | Payloads and required order per chat and socket for the titles with strict goldens. A stale golden or an excluded title is not a match. |
 | Original-only tests | [Exact title registry](parity/suite-original-only.json) and [native counterparts](parity/suite-native-counterparts.json) | What depends on reference-only injection and which Rust tests cover it. A counterpart is not a matching two-stack run. |
 | Verification limits | [Coverage gaps](parity/coverage-gaps.md), [load-sensitive cases](parity/load-sensitive-tests.md), [known differences](parity/known-differences.md) | What remains unverified, which checks are timing-sensitive, and which differences have a recorded disposition. |
-| Performance | [Benchmark driver](parity/bench.ts) and `garcon-bench` | Process, request and workload measurements, not a parity check. Compare release builds on an otherwise idle host. |
+| Performance | [Benchmark driver](parity/bench.ts) and `garcon-bench` | Process, request and workload measurements, not a parity check. Compare `dist` builds on an otherwise idle host. |
 
 [Archived reports](parity/evidence/) apply to the source and build recorded
 in each report. They are not a substitute for tests of a current change.

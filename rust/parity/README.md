@@ -12,13 +12,15 @@ bun run parity:replay:native
 
 For a release binary outside the default target directory, use
 `bun rust/parity/cli.ts replay --build "$CARGO_TARGET_DIR/release/garcon-server" --report rust/parity/replay-report-native.md`.
+CI replays the shipped binary the same way from `rust/target/dist`.
 `--build` always selects the native approvals; without it, the original
 must match its recording without approvals. Rust is launched directly with
 no controller selector. The TypeScript original remains the reference,
 launched directly from its current location and from `legacy/` after the
 final restructuring.
 
-The benchmark driver now compares the original and native Rust directly.
+The benchmark driver now compares the original and the shipped `dist` build
+of native Rust directly.
 Its `--previous` input must come from the new two-stack format; the older
 three-stack report remains a historical measurement.
 

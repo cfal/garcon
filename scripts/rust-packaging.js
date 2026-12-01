@@ -10,6 +10,7 @@ const roles = new Map([
 const server = 'garcon-server';
 const staticExecutorTarget = 'x86_64-unknown-linux-musl';
 const staticExecutorName = 'garcon-executor-linux-x86_64-musl';
+export const shippedRustProfile = 'dist';
 
 export function rustLaunch(args, environment = process.env) {
   const standalone = roles.get(args[0]);
@@ -40,12 +41,12 @@ async function runCargo(args, env = process.env) {
   return { output, exitCode: await child.exited };
 }
 
-async function buildRustBinaries(required, optional, { cargoArgs = [], env } = {}) {
+async function buildRustBinaries(required, optional, { profile, cargoArgs = [], env }) {
   const metadata = await runCargo(['metadata', '--locked', '--no-deps', '--format-version=1']);
   if (metadata.exitCode !== 0) throw new Error('Could not read Rust workspace targets.');
   const names = selectRustBinaries(JSON.parse(metadata.output).packages, required, optional);
   const { output, exitCode } = await runCargo([
-    'build', '--locked', '--release', '--message-format=json-render-diagnostics',
+    'build', '--locked', '--profile', profile, '--message-format=json-render-diagnostics',
     ...cargoArgs,
     ...names.flatMap((name) => ['--bin', name]),
   ], env);
@@ -73,6 +74,7 @@ export async function packageRust() {
   const executables = await buildRustBinaries(
     [server, roles.get('executor'), roles.get('controller')],
     [roles.get('cli')],
+    { profile: shippedRustProfile },
   );
   const dist = path.join(repoRoot, 'dist');
   await fs.mkdir(dist, { recursive: true });
@@ -99,6 +101,7 @@ export async function packageRustStaticExecutor() {
   }
   const executor = roles.get('executor');
   const executables = await buildRustBinaries([executor], [], {
+    profile: shippedRustProfile,
     cargoArgs: ['--package', executor, '--target', staticExecutorTarget],
     env: {
       ...process.env,
@@ -126,7 +129,8 @@ export async function packageRustStaticExecutor() {
 }
 
 export async function startRust({ binary, args, env }) {
-  const executables = await buildRustBinaries([binary]);
+  // A source launch rebuilds after every change, so it keeps the faster-linking release profile.
+  const executables = await buildRustBinaries([binary], [], { profile: 'release' });
   const child = Bun.spawn([executables.get(binary), ...args], {
     env,
     stdin: 'inherit',

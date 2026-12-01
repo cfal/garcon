@@ -12,8 +12,10 @@ export const PIN = '.github/workflows/rust-parity.yml';
 // The Bun version the repository pins, read each time: the pin can move.
 export async function pinnedBunVersion(repoRoot: string): Promise<string> {
   const workflow = await readFile(join(repoRoot, PIN), 'utf8');
-  const pinned = /^\s*bun-version:\s*["']?([^"'\s]+)/m.exec(workflow)?.[1];
+  const pins = new Set([...workflow.matchAll(/^\s*bun-version:\s*["']?([^"'\s]+)/gm)].map((match) => match[1]!));
+  const [pinned, ...others] = pins;
   if (!pinned) throw new Error(`${PIN} pins no Bun version: it needs a \`bun-version\` line.`);
+  if (others.length) throw new Error(`${PIN} pins more than one Bun version: ${[...pins].join(', ')}.`);
   return pinned;
 }
 
