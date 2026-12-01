@@ -14,6 +14,7 @@ use garcon_interface::producer::AgentRunFailureDetail;
 use crate::{
     listener_dispatch::{ListenerWork, dispatch_listeners_sequentially},
     turn_identity::matches_turn_identity,
+    turn_terminal_settlement::TerminalVisibility,
 };
 
 pub use crate::turn_terminal_settlement::{TurnEventMetadata, TurnExecutionSnapshot};
@@ -46,9 +47,15 @@ type FinishedListener = dyn for<'a> Fn(
 type FailedListener =
     dyn for<'a> Fn(&'a str, &'a str, &'a str, Option<&'a TurnEventMetadata>) -> ListenerWork<'a>;
 
+struct CommittedTerminal {
+    metadata: Option<TurnEventMetadata>,
+    visibility: TerminalVisibility,
+}
+
 pub struct AgentEventBus {
     active: RefCell<HashMap<String, TurnEventMetadata>>,
     settled: RefCell<HashMap<String, TurnEventMetadata>>,
+    committed: RefCell<HashMap<String, HashMap<String, CommittedTerminal>>>,
     sessions: ListenerSet<ChatListener>,
     steerable: ListenerSet<ChatListener>,
     finished: ListenerSet<FinishedListener>,
@@ -67,6 +74,7 @@ impl AgentEventBus {
         Self {
             active: RefCell::default(),
             settled: RefCell::default(),
+            committed: RefCell::default(),
             sessions: ListenerSet::default(),
             steerable: ListenerSet::default(),
             finished: ListenerSet::default(),
@@ -102,8 +110,39 @@ impl AgentEventBus {
     }
 
     pub fn clear_turn(&self, chat_id: &str) {
+        self.clear_tracked_turn(chat_id);
+        self.committed.borrow_mut().remove(chat_id);
+    }
+
+    fn clear_tracked_turn(&self, chat_id: &str) {
         self.active.borrow_mut().remove(chat_id);
         self.settled.borrow_mut().remove(chat_id);
+    }
+
+    pub fn compensate_start(&self, chat_id: &str) {
+        self.clear_tracked_turn(chat_id);
+        if let Some(turns) = self.committed.borrow().get(chat_id) {
+            for terminal in turns.values() {
+                terminal.visibility.start_compensated();
+            }
+        }
+    }
+
+    pub(crate) fn retain_committed_terminal(&self, chat_id: &str, run_id: &str) {
+        let Some(mut metadata) = self.matching_turn(chat_id, run_id) else {
+            return;
+        };
+        let visibility = TerminalVisibility::pending_commit();
+        metadata.terminal_visibility = visibility.clone();
+        self.committed
+            .borrow_mut()
+            .entry(chat_id.into())
+            .or_default()
+            .entry(run_id.into())
+            .or_insert(CommittedTerminal {
+                metadata: Some(metadata),
+                visibility,
+            });
     }
 
     pub fn settle_turn(&self, chat_id: &str, turn: &TurnEventMetadata) {
@@ -157,29 +196,38 @@ impl AgentEventBus {
         outcome: CommittedRunOutcome,
         working_directory: Option<CommandWorkingDirectory>,
     ) {
-        let outcome = match outcome {
-            CommittedRunOutcome::Completed(outcome) => outcome,
+        let Some((metadata, committed)) = self.take_terminal(chat_id, run_id, working_directory)
+        else {
+            return;
+        };
+        match outcome {
+            CommittedRunOutcome::Completed(outcome) => {
+                self.dispatch("finished terminal", chat_id, &self.finished, |listener| {
+                    listener(chat_id, 0, Some(&metadata), outcome)
+                })
+                .await;
+            }
             CommittedRunOutcome::Failed(error) => {
-                self.publish_run_failed(
+                self.dispatch_failure(
                     chat_id,
-                    run_id,
                     &error.unwrap_or_else(|| AgentRunFailureDetail {
                         code: "INTERNAL_ERROR".into(),
                         message: Some("Agent run failed".into()),
                     }),
-                    working_directory,
+                    &metadata,
                 )
                 .await;
-                return;
             }
-        };
-        let Some(metadata) = self.take_terminal(chat_id, run_id, working_directory) else {
-            return;
-        };
-        self.dispatch("finished terminal", chat_id, &self.finished, |listener| {
-            listener(chat_id, 0, Some(&metadata), outcome)
-        })
-        .await;
+        }
+        if committed {
+            let mut pending = self.committed.borrow_mut();
+            if let Some(turns) = pending.get_mut(chat_id) {
+                turns.remove(run_id);
+                if turns.is_empty() {
+                    pending.remove(chat_id);
+                }
+            }
+        }
     }
 
     pub async fn publish_run_failed(
@@ -189,15 +237,27 @@ impl AgentEventBus {
         error: &AgentRunFailureDetail,
         working_directory: Option<CommandWorkingDirectory>,
     ) {
-        let Some(metadata) = self.take_terminal(chat_id, run_id, working_directory) else {
-            return;
-        };
+        self.publish_run_ended(
+            chat_id,
+            run_id,
+            CommittedRunOutcome::Failed(Some(error.clone())),
+            working_directory,
+        )
+        .await;
+    }
+
+    async fn dispatch_failure(
+        &self,
+        chat_id: &str,
+        error: &AgentRunFailureDetail,
+        metadata: &TurnEventMetadata,
+    ) {
         self.dispatch("failed terminal", chat_id, &self.failed, |listener| {
             listener(
                 chat_id,
                 error.message.as_deref().unwrap_or(&error.code),
                 &error.code,
-                Some(&metadata),
+                Some(metadata),
             )
         })
         .await;
@@ -208,10 +268,16 @@ impl AgentEventBus {
         chat_id: &str,
         run_id: &str,
         working_directory: Option<CommandWorkingDirectory>,
-    ) -> Option<TurnEventMetadata> {
-        let captured = matching_run(&self.active, chat_id, run_id)
-            .or_else(|| matching_run(&self.settled, chat_id, run_id));
-        let Some(mut metadata) = captured else {
+    ) -> Option<(TurnEventMetadata, bool)> {
+        let committed = self
+            .committed
+            .borrow_mut()
+            .get_mut(chat_id)
+            .and_then(|turns| turns.get_mut(run_id))
+            .map(|terminal| terminal.metadata.take());
+        let is_committed = committed.is_some();
+        let Some(mut metadata) = committed.unwrap_or_else(|| self.matching_turn(chat_id, run_id))
+        else {
             self.logger.warn(&format!(
                 "Ignored ledger terminal for a non-active turn ({chat_id}, {run_id})"
             ));
@@ -220,8 +286,21 @@ impl AgentEventBus {
         if working_directory.is_some() {
             metadata.working_directory = working_directory;
         }
-        self.clear_turn(chat_id);
-        Some(metadata)
+        for turns in [&self.active, &self.settled] {
+            let mut turns = turns.borrow_mut();
+            if turns
+                .get(chat_id)
+                .is_some_and(|metadata| metadata.turn_id.as_deref() == Some(run_id))
+            {
+                turns.remove(chat_id);
+            }
+        }
+        Some((metadata, is_committed))
+    }
+
+    fn matching_turn(&self, chat_id: &str, run_id: &str) -> Option<TurnEventMetadata> {
+        matching_run(&self.active, chat_id, run_id)
+            .or_else(|| matching_run(&self.settled, chat_id, run_id))
     }
 
     async fn dispatch<'a, T: ?Sized + 'static>(

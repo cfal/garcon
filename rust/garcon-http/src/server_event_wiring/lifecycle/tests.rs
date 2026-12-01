@@ -55,6 +55,7 @@ use tokio::sync::{Notify, oneshot};
 use super::{super::ServerEventWiringDeps, *};
 
 mod activity_recovery;
+mod delegated_ordering;
 mod ordering;
 mod original_titles;
 mod wiring_contract;

@@ -85,7 +85,7 @@ impl RegisteredTurnRunner {
             let outcome = compaction.compact_with_admission(
                 request, Some(call), run_options.execution_admission.clone(),
             ).await;
-            self.launch_settled(chat, &entry.agent_id, &run_id, outcome)
+            self.launch_settled(chat, &entry.agent_id, &run_id, outcome).await
         }.await;
         self.finish_dispatch(chat, state, result)
     }

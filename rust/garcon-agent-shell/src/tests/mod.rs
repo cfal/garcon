@@ -4,7 +4,12 @@
 mod store_parity;
 pub(crate) mod support;
 
-use std::{cell::RefCell, path::PathBuf, rc::Rc, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    path::PathBuf,
+    rc::Rc,
+    time::Duration,
+};
 
 use crate::{
     ShellIntegration,
@@ -517,6 +522,47 @@ shell_test!(
                     && result.result.exit_code == Some(0)
         ));
         assert!(user_messages(&f.live()).is_empty());
+    }
+);
+
+shell_test!(
+    lets_queued_session_observers_run_before_a_note_terminal,
+    |f| {
+        let observed = Rc::new(Cell::new(false));
+        let at_terminal = Rc::new(Cell::new(None));
+        let _off = f.integration.producers.subscribe(Rc::new({
+            let observed = observed.clone();
+            let at_terminal = at_terminal.clone();
+            move |notification: AgentProducerNotification| {
+                match notification.event {
+                    AgentProducerNotificationEvent::Provider(AgentProducerEvent::Session {
+                        ..
+                    }) => {
+                        let observed = observed.clone();
+                        tokio::task::spawn_local(async move {
+                            garcon_base::event_loop::microtask_hop().await;
+                            observed.set(true);
+                        });
+                    }
+                    AgentProducerNotificationEvent::Provider(AgentProducerEvent::RunEnded {
+                        ..
+                    }) => {
+                        at_terminal.set(Some(observed.get()));
+                    }
+                    _ => {}
+                }
+                Ok(())
+            }
+        }));
+        let mut request = f.request.clone();
+        request.context.model = "notes-markdown".into();
+        f.integration.execution.start(request, None).await.unwrap();
+        assert_eq!(f.terminal("run-1").await.0, finished(""));
+        assert_eq!(
+            at_terminal.get(),
+            Some(true),
+            "terminal overtook the session observer"
+        );
     }
 );
 

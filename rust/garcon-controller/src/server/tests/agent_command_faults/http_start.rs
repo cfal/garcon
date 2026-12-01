@@ -397,6 +397,131 @@ async fn discards_the_attempted_defaults_when_agent_startup_fails() {
 }
 
 #[tokio::test]
+async fn definite_start_rejection_publishes_one_terminal_after_compensation() {
+    use super::transcript_publication::Browser;
+    use garcon_execution::listener_dispatch::ListenerWork;
+    use garcon_ledger::service::TranscriptCommitEvent;
+
+    with_chat(async |f| {
+        let mut browser = Browser::connect(&f.controller).await;
+        browser
+            .send(json!({"type":"ws-ping","clientRequestId":"ready","sentAt":0}))
+            .await;
+        browser.next_matching(&["ws-pong"]).await;
+
+        let (entered, committed) = oneshot::channel();
+        let (release, held) = oneshot::channel();
+        let gate = Cell::new(Some((entered, held)));
+        let _hold = f
+            .controller
+            .chats()
+            .execution
+            .runtime
+            .registry
+            .subscribe_transcript_commits(Rc::new(move |event| {
+                if let TranscriptCommitEvent::RunEnded {
+                    chat_id,
+                    run_id,
+                    row,
+                    ..
+                } = event.as_ref()
+                    && chat_id == CHILD
+                    && let Some((entered, held)) = gate.take()
+                {
+                    assert!(matches!(
+                        row.data,
+                        LedgerRowData::RunEnded {
+                            outcome: RunOutcome::Failed,
+                            ..
+                        }
+                    ));
+                    entered.send(run_id.clone()).unwrap();
+                    return ListenerWork::Pending(Box::pin(async move {
+                        held.await?;
+                        Ok(())
+                    }));
+                }
+                ListenerWork::Synchronous(Ok(()))
+            }));
+        f.provider.before_start.set(Some(Box::new(|_| {
+            Err("synthetic definite launch rejection".into())
+        })));
+
+        timeout(WAIT, async {
+            let (reply, turn) = tokio::join!(f.http("POST", "start", f.start_input()), async {
+                let turn = committed.await.unwrap();
+                let mut activity = Vec::new();
+                let mut saw_terminal_row = false;
+                loop {
+                    let event = browser
+                        .next_matching(&[
+                            "chat-messages",
+                            "chat-activity-updated",
+                            "chat-session-deleted",
+                            "agent-run-failed",
+                            "agent-run-finished",
+                        ])
+                        .await;
+                    if event["chatId"] != CHILD {
+                        continue;
+                    }
+                    match event["type"].as_str().unwrap() {
+                        "chat-messages" if event["turnId"] == turn => saw_terminal_row = true,
+                        "chat-messages" => {}
+                        "chat-activity-updated" => activity.push(event["activityStatus"].clone()),
+                        "chat-session-deleted" => break,
+                        _ => panic!("terminal preceded compensation: {event}"),
+                    }
+                }
+                activity.dedup();
+                assert_eq!(activity, [json!("working")]);
+                assert!(saw_terminal_row, "compensation overtook the committed row");
+                assert!(!f.controller.chats().registry().has_chat(CHILD));
+                release.send(()).unwrap();
+                turn
+            });
+            assert_eq!(reply.0, 500, "{}", reply.2);
+            f.ledger.drain_commit_notifications().await;
+            browser
+                .send(json!({"type":"ws-ping","clientRequestId":"after-failure","sentAt":0}))
+                .await;
+            let mut tail = Vec::new();
+            loop {
+                let event = browser
+                    .next_matching(&[
+                        "chat-processing-updated",
+                        "chat-activity-updated",
+                        "agent-run-failed",
+                        "agent-run-finished",
+                        "ws-pong",
+                    ])
+                    .await;
+                if event["type"] == "ws-pong" {
+                    break;
+                }
+                if event["chatId"] == CHILD {
+                    tail.push(event);
+                }
+            }
+            assert_eq!(
+                tail.len(),
+                2,
+                "expected idle and one committed failure, with no activity for a deleted chat: {tail:?}"
+            );
+            assert_eq!(tail[0]["type"], "chat-processing-updated");
+            assert_eq!(tail[0]["phase"], Value::Null);
+            assert_eq!(tail[1]["type"], "agent-run-failed");
+            assert_eq!(tail[1]["turnId"], turn);
+            assert_eq!(tail[1]["clientRequestId"], "start-request");
+            assert_eq!(tail[1]["error"], "synthetic definite launch rejection");
+        })
+        .await
+        .unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn refused_scheduled_start_publishes_the_committed_terminal_row_before_compensation() {
     with_chat(async |f| {
         use super::transcript_publication::Browser;

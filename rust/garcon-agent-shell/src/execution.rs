@@ -13,7 +13,7 @@ use garcon_agents_common::execution::{
     producer_adapter::failure_detail,
     resource_table::{AgentResourceTable, DEFAULT_AGENT_RESOURCE_LIMIT},
 };
-use garcon_base::listener_set::ListenerSet;
+use garcon_base::{event_loop::microtask_hop, listener_set::ListenerSet};
 use garcon_contract::{
     chat_message_coercion::{ChatContentMode, ChatMessageMetadata},
     chat_types::{
@@ -237,6 +237,10 @@ impl ShellExecution {
                         None,
                     )
                 });
+            // The original schedules terminal delivery through the run promise's
+            // catch and then continuations, after queued session observers.
+            microtask_hop().await;
+            microtask_hop().await;
             if state
                 .active(&request.context.chat_id)
                 .is_some_and(|active| Rc::ptr_eq(&active, &invocation))

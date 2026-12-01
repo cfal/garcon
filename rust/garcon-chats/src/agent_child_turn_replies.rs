@@ -3,6 +3,7 @@
 use std::{future::Future, rc::Rc};
 
 use futures::future::LocalBoxFuture;
+use garcon_base::event_loop::microtask_hop;
 use garcon_contract::{
     agent_turn_receipt::{
         AgentTurnInterruptionReason, AgentTurnOutput, AgentTurnOutputCompleteness,
@@ -97,31 +98,36 @@ impl AgentChildTurnReplies {
                 let Some(completion) = completion else {
                     return Ok(());
                 };
-                let Some(terminal) = completion.await? else {
+                let Some(terminal) = completion.await else {
                     return Ok(());
                 };
                 if signal.is_cancelled() {
                     return Ok(());
                 }
-                let recorded =
-                    child
-                        .context
-                        .replies
-                        .chat_mutation_lock
-                        .run_exclusive(
-                            &format!("chat:{}", source.chat_id),
-                            || async {
-                                if !child.replies.current(&address, &signal)? {
-                                    return Ok(None);
-                                }
-                                Ok::<_, Box<dyn std::error::Error>>(child.replies.record(
+                let recorded = child
+                    .context
+                    .replies
+                    .chat_mutation_lock
+                    .run_exclusive(
+                        &format!("chat:{}", source.chat_id),
+                        || async {
+                            let recorded = if child.replies.current(&address, &signal)? {
+                                child.replies.record(
                                     &source,
                                     AgentCommandOutcomeNoticeDetail::Child(terminal),
-                                ))
-                            },
-                            None,
-                        )
-                        .await??;
+                                )
+                            } else {
+                                None
+                            };
+                            // The original lock awaits its async callback before release.
+                            microtask_hop().await;
+                            Ok::<_, Box<dyn std::error::Error>>(recorded)
+                        },
+                        None,
+                    )
+                    .await??;
+                // Delivery starts after the original parent mutation promise resolves.
+                microtask_hop().await;
                 if let Some(recorded) = recorded {
                     child.replies.deliver(&source, &recorded, &signal).await;
                 }
@@ -134,7 +140,7 @@ impl AgentChildTurnReplies {
         source: ReplySource,
         admission: &ChildAdmission,
         signal: &CancellationToken,
-    ) -> Option<tokio::task::JoinHandle<Option<AgentChildOutcomeNoticeDetail>>> {
+    ) -> Option<LocalBoxFuture<'static, Option<AgentChildOutcomeNoticeDetail>>> {
         if signal.is_cancelled() {
             return None;
         }
@@ -151,6 +157,8 @@ impl AgentChildTurnReplies {
         else {
             return None;
         };
+        // Register now, but let the parent reply task consume the receipt.
+        // A separate projection task delays recording by another wake.
         let pending = self
             .turns
             .wait_for_turn_terminal(chat_id, turn_id, signal.clone());
@@ -160,7 +168,7 @@ impl AgentChildTurnReplies {
             admission.detail.clone(),
             chat_id.clone(),
         );
-        Some(self.context.replies.tasks.spawn_local(async move {
+        Some(Box::pin(async move {
             let terminal: LedgerResult<AgentChildOutcomeNoticeDetail> = async {
                 let outcome = terminal_outcome(pending.await?, chat_id);
                 let base = match &mut detail {

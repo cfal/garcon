@@ -68,6 +68,10 @@ enum Terminal {
     Failed { message: String, code: String },
 }
 
+fn compensated_start(turn: Option<&TurnEventMetadata>) -> bool {
+    turn.is_some_and(|turn| turn.terminal_visibility.survives_start_compensation())
+}
+
 impl ServerEventWiring {
     pub fn wire_execution(
         self: &Rc<Self>,
@@ -89,7 +93,12 @@ impl ServerEventWiring {
                 && let Some(wiring) = wiring.upgrade()
             {
                 if let Some(registry) = registry.upgrade() {
-                    registry.events().clear_turn(chat);
+                    match reason {
+                        ChatRemovalReason::StartCompensation => {
+                            registry.events().compensate_start(chat)
+                        }
+                        ChatRemovalReason::UserDeletion => registry.events().clear_turn(chat),
+                    }
                 }
                 wiring.deps.feeds.delete_chat(chat);
                 let (chat, reason, commands) = (chat.clone(), *reason, commands.clone());
@@ -572,7 +581,9 @@ impl ServerEventWiring {
         terminal: Terminal,
         clock: Rc<dyn Clock>,
     ) -> ListenerWork<'static> {
-        if !self.deps.registry.has_chat(chat) {
+        if !self.deps.registry.has_chat(chat)
+            && !(matches!(terminal, Terminal::Failed { .. }) && compensated_start(turn))
+        {
             return ListenerWork::Synchronous(Ok(()));
         }
         let chat_id = match chat_id(chat) {
@@ -602,6 +613,25 @@ impl ServerEventWiring {
         let task = self
             .queue
             .schedule(chat, "agent turn terminal", async move {
+                if !wiring.deps.registry.has_chat(&chat_id)
+                    && compensated_start(turn.as_ref())
+                    && let Terminal::Failed { message, code } = &terminal
+                {
+                    // Compensation removed the provisional chat after row fanout.
+                    // The committed failure replaces the direct fallback's frame.
+                    wiring.publish_processing(&chat_id, None)?;
+                    return wiring
+                        .handle_failure(
+                            &chat_id,
+                            message,
+                            Some(code),
+                            turn.as_ref(),
+                            failed_attempt.as_ref(),
+                            clock.as_ref(),
+                            false,
+                        )
+                        .await;
+                }
                 let mut released = false;
                 let was_finished = matches!(terminal, Terminal::Finished(..));
                 let result = async {
@@ -815,7 +845,10 @@ impl ServerEventWiring {
                 Some(outcome),
             ),
         ))?;
-        self.mark_public_terminal(chat_id, turn, interruption).await
+        self.mark_public_terminal(chat_id, turn, interruption)
+            .await?;
+        microtask_hop().await;
+        Ok(())
     }
 
     #[expect(
@@ -832,7 +865,8 @@ impl ServerEventWiring {
         clock: &dyn Clock,
         from_queue: bool,
     ) -> ExecutorResult<()> {
-        if (!from_queue && !self.deps.registry.has_chat(chat_id))
+        let publish_without_chat = || from_queue || compensated_start(turn);
+        if (!publish_without_chat() && !self.deps.registry.has_chat(chat_id))
             || !self
                 .lifecycle
                 .mark_turn_failure(chat_id, turn, clock.now_ms())
@@ -849,7 +883,7 @@ impl ServerEventWiring {
             Some((message, code)),
         )
         .await?;
-        if from_queue || self.deps.registry.has_chat(chat_id) {
+        if publish_without_chat() || self.deps.registry.has_chat(chat_id) {
             if self.deps.processing.phase(chat_id).is_none()
                 && self.deps.metadata.record_failed_attempt(failed_attempt)
             {
@@ -863,7 +897,9 @@ impl ServerEventWiring {
                 turn.and_then(|turn| turn.upstream_request_id.clone()),
             )))?;
         }
-        self.mark_public_terminal(chat_id, turn, None).await
+        self.mark_public_terminal(chat_id, turn, None).await?;
+        microtask_hop().await;
+        Ok(())
     }
 
     async fn settle_command(
@@ -924,6 +960,9 @@ impl ServerEventWiring {
             self.command_ledger()?
                 .mark_public_terminal(chat_id, turn_id, interruption)
                 .await?;
+            // Wake the receipt observer before the per-chat terminal task
+            // completes and releases the following processing publication.
+            microtask_hop().await;
         }
         Ok(())
     }

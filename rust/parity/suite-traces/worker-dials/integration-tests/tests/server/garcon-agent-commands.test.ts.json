@@ -1,6 +1,6 @@
 {
   "assistant start and schedule commands > creates one independent child with persisted parentage and schedules wrapped input in the source chat (held acknowledgment: false)": {
-    "projection": 6,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1488,7 +1488,15 @@
             {
               "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "fixed",
+                    7
+                  ]
+                ]
+              ]
             }
           ]
         }
@@ -1526,7 +1534,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -1576,7 +1585,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -1637,11 +1647,6 @@
           "working"
         ],
         [
-          "{{chatId2}}",
-          "chat-list-refresh-requested",
-          "chat-added"
-        ],
-        [
           "{{chatId1}}",
           "chat-processing-updated",
           "running"
@@ -1650,6 +1655,11 @@
           "{{chatId1}}",
           "chat-activity-updated",
           "working"
+        ],
+        [
+          "{{chatId2}}",
+          "chat-list-refresh-requested",
+          "chat-added"
         ],
         [
           "{{chatId2}}",
@@ -1870,7 +1880,7 @@
     }
   },
   "assistant start and schedule commands > creates one independent child with persisted parentage and schedules wrapped input in the source chat (held acknowledgment: true)": {
-    "projection": 6,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3216,7 +3226,15 @@
             {
               "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "fixed",
+                    7
+                  ]
+                ]
+              ]
             }
           ]
         }
@@ -3254,7 +3272,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -3304,7 +3323,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -3365,6 +3385,11 @@
           "working"
         ],
         [
+          "{{chatId2}}",
+          "chat-list-refresh-requested",
+          "chat-added"
+        ],
+        [
           "{{chatId1}}",
           "chat-processing-updated",
           "running"
@@ -3373,11 +3398,6 @@
           "{{chatId1}}",
           "chat-activity-updated",
           "working"
-        ],
-        [
-          "{{chatId2}}",
-          "chat-list-refresh-requested",
-          "chat-added"
         ],
         [
           "{{chatId2}}",
@@ -4891,7 +4911,7 @@
     }
   },
   "assistant start and schedule commands > resolves delegated inherited selection through the server and persistence": {
-    "projection": 6,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -4924,6 +4944,18 @@
           },
           {
             "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
           }
         ],
         "{{chatId2}}": [
@@ -4938,6 +4970,27 @@
           },
           {
             "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
           }
         ]
       }
@@ -4945,6 +4998,14 @@
     "broadcasts": {
       "[\"{{chatId1}}\",\"agent-run-finished\"]": {
         "1": [
+          {
+            "chatId": "{{chatId1}}",
+            "clientRequestId": "{{uuid}}",
+            "exitCode": 0,
+            "outcome": "finished",
+            "turnId": "{{uuid}}",
+            "type": "agent-run-finished"
+          },
           {
             "chatId": "{{chatId1}}",
             "clientRequestId": "{{uuid}}",
@@ -4989,6 +5050,16 @@
           },
           {
             "activityStatus": "working",
+            "chatId": "{{chatId1}}",
+            "type": "chat-activity-updated"
+          },
+          {
+            "activityStatus": "complete",
+            "chatId": "{{chatId1}}",
+            "type": "chat-activity-updated"
+          },
+          {
+            "activityStatus": "complete",
             "chatId": "{{chatId1}}",
             "type": "chat-activity-updated"
           }
@@ -5081,6 +5152,34 @@
             "resendCandidates": [],
             "transcriptViewId": "{{uuid}}",
             "type": "chat-messages"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "firstOrdinal": 6,
+            "lastOrdinal": 6,
+            "messages": [
+              {
+                "message": {
+                  "content": "echo:<garcon-start-agent-result ref=\"selection\" async=\"true\" request-view-id=\"{{uuid}}\" request-ordinal=\"3\" status=\"accepted\" chat-id=\"{{chatId2}}\" />",
+                  "timestamp": "{{timestamp}}",
+                  "type": "assistant-message"
+                },
+                "ordinal": 6
+              }
+            ],
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}",
+            "type": "chat-messages"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "firstOrdinal": 7,
+            "lastOrdinal": 7,
+            "messages": [],
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}",
+            "turnId": "{{uuid}}",
+            "type": "chat-messages"
           }
         ]
       },
@@ -5105,6 +5204,11 @@
             "chatId": "{{chatId1}}",
             "phase": "running",
             "type": "chat-processing-updated"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "phase": null,
+            "type": "chat-processing-updated"
           }
         ]
       },
@@ -5113,6 +5217,18 @@
           {
             "chatId": "{{chatId1}}",
             "type": "chat-session-created"
+          }
+        ]
+      },
+      "[\"{{chatId2}}\",\"agent-run-finished\"]": {
+        "1": [
+          {
+            "chatId": "{{chatId2}}",
+            "clientRequestId": "{{uuid}}",
+            "exitCode": 0,
+            "outcome": "finished",
+            "turnId": "{{uuid}}",
+            "type": "agent-run-finished"
           }
         ]
       },
@@ -5125,6 +5241,21 @@
           },
           {
             "activityStatus": "working",
+            "chatId": "{{chatId2}}",
+            "type": "chat-activity-updated"
+          },
+          {
+            "activityStatus": "working",
+            "chatId": "{{chatId2}}",
+            "type": "chat-activity-updated"
+          },
+          {
+            "activityStatus": "complete",
+            "chatId": "{{chatId2}}",
+            "type": "chat-activity-updated"
+          },
+          {
+            "activityStatus": "complete",
             "chatId": "{{chatId2}}",
             "type": "chat-activity-updated"
           }
@@ -5207,6 +5338,66 @@
             "resendCandidates": [],
             "transcriptViewId": "{{uuid}}",
             "type": "chat-messages"
+          },
+          {
+            "chatId": "{{chatId2}}",
+            "firstOrdinal": 4,
+            "lastOrdinal": 4,
+            "messages": [],
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}",
+            "type": "chat-messages"
+          },
+          {
+            "chatId": "{{chatId2}}",
+            "firstOrdinal": 5,
+            "lastOrdinal": 5,
+            "messages": [
+              {
+                "message": {
+                  "content": "Agent started.",
+                  "detail": {
+                    "phase": "started",
+                    "type": "agent-start-progress"
+                  },
+                  "timestamp": "{{timestamp}}",
+                  "title": "Agent startup",
+                  "type": "transcript-notice"
+                },
+                "ordinal": 5
+              }
+            ],
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}",
+            "type": "chat-messages"
+          },
+          {
+            "chatId": "{{chatId2}}",
+            "firstOrdinal": 6,
+            "lastOrdinal": 6,
+            "messages": [
+              {
+                "message": {
+                  "content": "echo:Synthetic selection child task.",
+                  "timestamp": "{{timestamp}}",
+                  "type": "assistant-message"
+                },
+                "ordinal": 6
+              }
+            ],
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}",
+            "type": "chat-messages"
+          },
+          {
+            "chatId": "{{chatId2}}",
+            "firstOrdinal": 7,
+            "lastOrdinal": 7,
+            "messages": [],
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}",
+            "turnId": "{{uuid}}",
+            "type": "chat-messages"
           }
         ]
       },
@@ -5216,6 +5407,24 @@
             "chatId": "{{chatId2}}",
             "phase": "running",
             "type": "chat-processing-updated"
+          },
+          {
+            "chatId": "{{chatId2}}",
+            "phase": "running",
+            "type": "chat-processing-updated"
+          },
+          {
+            "chatId": "{{chatId2}}",
+            "phase": null,
+            "type": "chat-processing-updated"
+          }
+        ]
+      },
+      "[\"{{chatId2}}\",\"chat-session-created\"]": {
+        "1": [
+          {
+            "chatId": "{{chatId2}}",
+            "type": "chat-session-created"
           }
         ]
       },
@@ -5496,6 +5705,16 @@
               "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
               "detail": "running"
+            },
+            {
+              "type": "chat-processing-updated",
+              "chat": "{{chatId1}}",
+              "detail": null
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn2}}"
             }
           ],
           "{{chatId2}}": [
@@ -5503,6 +5722,16 @@
               "type": "chat-processing-updated",
               "chat": "{{chatId2}}",
               "detail": "running"
+            },
+            {
+              "type": "chat-processing-updated",
+              "chat": "{{chatId2}}",
+              "detail": null
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId2}}",
+              "detail": "{{turn1}}"
             }
           ]
         }
@@ -5529,6 +5758,11 @@
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
               "detail": "working"
+            },
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId1}}",
+              "detail": "complete"
             }
           ],
           "{{chatId2}}": [
@@ -5536,6 +5770,11 @@
               "type": "chat-activity-updated",
               "chat": "{{chatId2}}",
               "detail": "working"
+            },
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId2}}",
+              "detail": "complete"
             }
           ]
         }
@@ -5584,6 +5823,28 @@
                 4,
                 []
               ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                5,
+                5,
+                [
+                  5
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                6,
+                6,
+                []
+              ]
             }
           ],
           "{{chatId2}}": [
@@ -5621,6 +5882,50 @@
                 [
                   3
                 ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": [
+                "{{view1}}",
+                4,
+                4,
+                []
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": [
+                "{{view1}}",
+                5,
+                5,
+                [
+                  5
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": [
+                "{{view1}}",
+                6,
+                6,
+                [
+                  6
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": [
+                "{{view1}}",
+                7,
+                7,
+                []
               ]
             }
           ]
@@ -5675,6 +5980,33 @@
               "type": "agent-run-finished",
               "chat": "{{chatId1}}",
               "detail": "{{turn1}}"
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                5,
+                5,
+                [
+                  5
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                6,
+                6,
+                []
+              ]
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn2}}"
             }
           ],
           "{{chatId2}}": [
@@ -5689,6 +6021,43 @@
                   1
                 ]
               ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": [
+                "{{view1}}",
+                4,
+                4,
+                []
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": [
+                "{{view1}}",
+                6,
+                6,
+                [
+                  6
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": [
+                "{{view1}}",
+                7,
+                7,
+                []
+              ]
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId2}}",
+              "detail": "{{turn1}}"
             }
           ]
         }
@@ -5715,9 +6084,39 @@
               "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": "{{view1}}"
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": "{{view1}}"
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": "{{view1}}"
             }
           ],
           "{{chatId2}}": [
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": "{{view1}}"
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": "{{view1}}"
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": "{{view1}}"
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": "{{view1}}"
+            },
             {
               "type": "chat-messages",
               "chat": "{{chatId2}}",
@@ -5747,6 +6146,22 @@
               "type": "agent-run-finished",
               "chat": "{{chatId1}}",
               "detail": "{{turn1}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn2}}"
+            }
+          ],
+          "{{chatId2}}": [
+            {
+              "type": "chat-session-created",
+              "chat": "{{chatId2}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId2}}",
+              "detail": "{{turn1}}"
             }
           ]
         }
@@ -5757,7 +6172,15 @@
             {
               "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "turn",
+                    3
+                  ]
+                ]
+              ]
             }
           ]
         }
@@ -5795,7 +6218,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           null,
@@ -5853,7 +6277,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -5945,6 +6370,96 @@
           "{{chatId1}}",
           "chat-activity-updated",
           "working"
+        ],
+        [
+          "{{chatId2}}",
+          "chat-messages",
+          4,
+          4
+        ],
+        [
+          "{{chatId2}}",
+          "chat-session-created"
+        ],
+        [
+          "{{chatId2}}",
+          "chat-messages",
+          5,
+          5
+        ],
+        [
+          "{{chatId2}}",
+          "chat-processing-updated",
+          "running"
+        ],
+        [
+          "{{chatId2}}",
+          "chat-activity-updated",
+          "working"
+        ],
+        [
+          "{{chatId1}}",
+          "chat-messages",
+          6,
+          6
+        ],
+        [
+          "{{chatId1}}",
+          "chat-messages",
+          7,
+          7
+        ],
+        [
+          "{{chatId1}}",
+          "chat-activity-updated",
+          "complete"
+        ],
+        [
+          "{{chatId1}}",
+          "chat-processing-updated",
+          null
+        ],
+        [
+          "{{chatId1}}",
+          "chat-activity-updated",
+          "complete"
+        ],
+        [
+          "{{chatId1}}",
+          "agent-run-finished",
+          "finished"
+        ],
+        [
+          "{{chatId2}}",
+          "chat-messages",
+          6,
+          6
+        ],
+        [
+          "{{chatId2}}",
+          "chat-messages",
+          7,
+          7
+        ],
+        [
+          "{{chatId2}}",
+          "chat-activity-updated",
+          "complete"
+        ],
+        [
+          "{{chatId2}}",
+          "chat-processing-updated",
+          null
+        ],
+        [
+          "{{chatId2}}",
+          "chat-activity-updated",
+          "complete"
+        ],
+        [
+          "{{chatId2}}",
+          "agent-run-finished",
+          "finished"
         ]
       ],
       "2": [
@@ -5984,6 +6499,7 @@
     }
   },
   "assistant start and schedule commands > resolves delegated model-only selection through the server and persistence": {
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -6016,11 +6532,53 @@
           },
           {
             "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
           }
         ],
         "{{chatId2}}": [
           {
             "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
           }
         ]
       }
@@ -6028,6 +6586,14 @@
     "broadcasts": {
       "[\"{{chatId1}}\",\"agent-run-finished\"]": {
         "1": [
+          {
+            "chatId": "{{chatId1}}",
+            "clientRequestId": "{{uuid}}",
+            "exitCode": 0,
+            "outcome": "finished",
+            "turnId": "{{uuid}}",
+            "type": "agent-run-finished"
+          },
           {
             "chatId": "{{chatId1}}",
             "clientRequestId": "{{uuid}}",
@@ -6072,6 +6638,16 @@
           },
           {
             "activityStatus": "working",
+            "chatId": "{{chatId1}}",
+            "type": "chat-activity-updated"
+          },
+          {
+            "activityStatus": "complete",
+            "chatId": "{{chatId1}}",
+            "type": "chat-activity-updated"
+          },
+          {
+            "activityStatus": "complete",
             "chatId": "{{chatId1}}",
             "type": "chat-activity-updated"
           }
@@ -6164,6 +6740,34 @@
             "resendCandidates": [],
             "transcriptViewId": "{{uuid}}",
             "type": "chat-messages"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "firstOrdinal": 6,
+            "lastOrdinal": 6,
+            "messages": [
+              {
+                "message": {
+                  "content": "echo:<garcon-start-agent-result ref=\"selection\" async=\"true\" request-view-id=\"{{uuid}}\" request-ordinal=\"3\" status=\"accepted\" chat-id=\"{{chatId2}}\" />",
+                  "timestamp": "{{timestamp}}",
+                  "type": "assistant-message"
+                },
+                "ordinal": 6
+              }
+            ],
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}",
+            "type": "chat-messages"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "firstOrdinal": 7,
+            "lastOrdinal": 7,
+            "messages": [],
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}",
+            "turnId": "{{uuid}}",
+            "type": "chat-messages"
           }
         ]
       },
@@ -6188,6 +6792,11 @@
             "chatId": "{{chatId1}}",
             "phase": "running",
             "type": "chat-processing-updated"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "phase": null,
+            "type": "chat-processing-updated"
           }
         ]
       },
@@ -6196,6 +6805,18 @@
           {
             "chatId": "{{chatId1}}",
             "type": "chat-session-created"
+          }
+        ]
+      },
+      "[\"{{chatId2}}\",\"agent-run-finished\"]": {
+        "1": [
+          {
+            "chatId": "{{chatId2}}",
+            "clientRequestId": "{{uuid}}",
+            "exitCode": 0,
+            "outcome": "finished",
+            "turnId": "{{uuid}}",
+            "type": "agent-run-finished"
           }
         ]
       },
@@ -6210,6 +6831,21 @@
             "activityStatus": "working",
             "chatId": "{{chatId2}}",
             "type": "chat-activity-updated"
+          },
+          {
+            "activityStatus": "working",
+            "chatId": "{{chatId2}}",
+            "type": "chat-activity-updated"
+          },
+          {
+            "activityStatus": "complete",
+            "chatId": "{{chatId2}}",
+            "type": "chat-activity-updated"
+          },
+          {
+            "activityStatus": "complete",
+            "chatId": "{{chatId2}}",
+            "type": "chat-activity-updated"
           }
         ]
       },
@@ -6222,12 +6858,161 @@
           }
         ]
       },
+      "[\"{{chatId2}}\",\"chat-messages\"]": {
+        "1": [
+          {
+            "chatId": "{{chatId2}}",
+            "firstOrdinal": 1,
+            "lastOrdinal": 1,
+            "messages": [
+              {
+                "message": {
+                  "content": "Synthetic selection child task.",
+                  "metadata": {
+                    "clientMessageId": "{{uuid}}"
+                  },
+                  "timestamp": "{{timestamp}}",
+                  "type": "user-message"
+                },
+                "ordinal": 1
+              }
+            ],
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}",
+            "type": "chat-messages"
+          },
+          {
+            "chatId": "{{chatId2}}",
+            "firstOrdinal": 2,
+            "lastOrdinal": 2,
+            "messages": [
+              {
+                "message": {
+                  "content": "Context preparation started.",
+                  "detail": {
+                    "phase": "preparing-context",
+                    "type": "agent-start-progress"
+                  },
+                  "timestamp": "{{timestamp}}",
+                  "title": "Agent startup",
+                  "type": "transcript-notice"
+                },
+                "ordinal": 2
+              }
+            ],
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}",
+            "type": "chat-messages"
+          },
+          {
+            "chatId": "{{chatId2}}",
+            "firstOrdinal": 3,
+            "lastOrdinal": 3,
+            "messages": [
+              {
+                "message": {
+                  "content": "Context ready; starting agent.",
+                  "detail": {
+                    "phase": "starting-agent",
+                    "type": "agent-start-progress"
+                  },
+                  "timestamp": "{{timestamp}}",
+                  "title": "Agent startup",
+                  "type": "transcript-notice"
+                },
+                "ordinal": 3
+              }
+            ],
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}",
+            "type": "chat-messages"
+          },
+          {
+            "chatId": "{{chatId2}}",
+            "firstOrdinal": 4,
+            "lastOrdinal": 4,
+            "messages": [],
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}",
+            "type": "chat-messages"
+          },
+          {
+            "chatId": "{{chatId2}}",
+            "firstOrdinal": 5,
+            "lastOrdinal": 5,
+            "messages": [
+              {
+                "message": {
+                  "content": "Agent started.",
+                  "detail": {
+                    "phase": "started",
+                    "type": "agent-start-progress"
+                  },
+                  "timestamp": "{{timestamp}}",
+                  "title": "Agent startup",
+                  "type": "transcript-notice"
+                },
+                "ordinal": 5
+              }
+            ],
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}",
+            "type": "chat-messages"
+          },
+          {
+            "chatId": "{{chatId2}}",
+            "firstOrdinal": 6,
+            "lastOrdinal": 6,
+            "messages": [
+              {
+                "message": {
+                  "content": "echo:Synthetic selection child task.",
+                  "timestamp": "{{timestamp}}",
+                  "type": "assistant-message"
+                },
+                "ordinal": 6
+              }
+            ],
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}",
+            "type": "chat-messages"
+          },
+          {
+            "chatId": "{{chatId2}}",
+            "firstOrdinal": 7,
+            "lastOrdinal": 7,
+            "messages": [],
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}",
+            "turnId": "{{uuid}}",
+            "type": "chat-messages"
+          }
+        ]
+      },
       "[\"{{chatId2}}\",\"chat-processing-updated\"]": {
         "1": [
           {
             "chatId": "{{chatId2}}",
             "phase": "running",
             "type": "chat-processing-updated"
+          },
+          {
+            "chatId": "{{chatId2}}",
+            "phase": "running",
+            "type": "chat-processing-updated"
+          },
+          {
+            "chatId": "{{chatId2}}",
+            "phase": null,
+            "type": "chat-processing-updated"
+          }
+        ]
+      },
+      "[\"{{chatId2}}\",\"chat-session-created\"]": {
+        "1": [
+          {
+            "chatId": "{{chatId2}}",
+            "type": "chat-session-created"
           }
         ]
       },
@@ -6485,16 +7270,824 @@
         ]
       }
     },
-    "unstableBroadcasts": [
-      {
-        "group": "[\"{{chatId2}}\",\"chat-messages\"]",
-        "path": "$.broadcasts[\"[\\\"{{chatId2}}\\\",\\\"chat-messages\\\"]\"][\"1\"].length",
-        "kind": "length"
+    "chatOrder": {
+      "processing": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-processing-updated",
+              "chat": "{{chatId1}}",
+              "detail": "running"
+            },
+            {
+              "type": "chat-processing-updated",
+              "chat": "{{chatId1}}",
+              "detail": null
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn1}}"
+            },
+            {
+              "type": "chat-processing-updated",
+              "chat": "{{chatId1}}",
+              "detail": "running"
+            },
+            {
+              "type": "chat-processing-updated",
+              "chat": "{{chatId1}}",
+              "detail": null
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn2}}"
+            }
+          ],
+          "{{chatId2}}": [
+            {
+              "type": "chat-processing-updated",
+              "chat": "{{chatId2}}",
+              "detail": "running"
+            },
+            {
+              "type": "chat-processing-updated",
+              "chat": "{{chatId2}}",
+              "detail": null
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId2}}",
+              "detail": "{{turn1}}"
+            }
+          ]
+        }
+      },
+      "chat-activity-updated": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId1}}",
+              "detail": "working"
+            },
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId1}}",
+              "detail": "complete"
+            },
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId1}}",
+              "detail": null
+            },
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId1}}",
+              "detail": "working"
+            },
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId1}}",
+              "detail": "complete"
+            }
+          ],
+          "{{chatId2}}": [
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId2}}",
+              "detail": "working"
+            },
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId2}}",
+              "detail": "complete"
+            }
+          ]
+        }
+      },
+      "transcript": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                1,
+                1,
+                [
+                  1
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                2,
+                2,
+                []
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                3,
+                3,
+                []
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                4,
+                4,
+                []
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                5,
+                5,
+                [
+                  5
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                6,
+                6,
+                []
+              ]
+            }
+          ],
+          "{{chatId2}}": [
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": [
+                "{{view1}}",
+                1,
+                1,
+                [
+                  1
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": [
+                "{{view1}}",
+                2,
+                2,
+                [
+                  2
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": [
+                "{{view1}}",
+                3,
+                3,
+                [
+                  3
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": [
+                "{{view1}}",
+                4,
+                4,
+                []
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": [
+                "{{view1}}",
+                5,
+                5,
+                [
+                  5
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": [
+                "{{view1}}",
+                6,
+                6,
+                [
+                  6
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": [
+                "{{view1}}",
+                7,
+                7,
+                []
+              ]
+            }
+          ]
+        }
+      },
+      "turnRows": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                1,
+                1,
+                [
+                  1
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                2,
+                2,
+                []
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                3,
+                3,
+                []
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                4,
+                4,
+                []
+              ]
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn1}}"
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                5,
+                5,
+                [
+                  5
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                6,
+                6,
+                []
+              ]
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn2}}"
+            }
+          ],
+          "{{chatId2}}": [
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": [
+                "{{view1}}",
+                1,
+                1,
+                [
+                  1
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": [
+                "{{view1}}",
+                4,
+                4,
+                []
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": [
+                "{{view1}}",
+                6,
+                6,
+                [
+                  6
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": [
+                "{{view1}}",
+                7,
+                7,
+                []
+              ]
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId2}}",
+              "detail": "{{turn1}}"
+            }
+          ]
+        }
+      },
+      "viewMessages": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": "{{view1}}"
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": "{{view1}}"
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": "{{view1}}"
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": "{{view1}}"
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": "{{view1}}"
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": "{{view1}}"
+            }
+          ],
+          "{{chatId2}}": [
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": "{{view1}}"
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": "{{view1}}"
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": "{{view1}}"
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": "{{view1}}"
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": "{{view1}}"
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": "{{view1}}"
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": "{{view1}}"
+            }
+          ]
+        }
+      },
+      "lifetime": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-session-created",
+              "chat": "{{chatId1}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn1}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn2}}"
+            }
+          ],
+          "{{chatId2}}": [
+            {
+              "type": "chat-session-created",
+              "chat": "{{chatId2}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId2}}",
+              "detail": "{{turn1}}"
+            }
+          ]
+        }
+      },
+      "viewNotices": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "turn",
+                    3
+                  ]
+                ]
+              ]
+            }
+          ]
+        }
       }
-    ]
+    },
+    "receiveOrder": {
+      "1": [
+        [
+          null,
+          "ws-pong"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "settings-changed",
+          1
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          "{{chatId1}}",
+          "chat-processing-updated",
+          "running"
+        ],
+        [
+          "{{chatId1}}",
+          "chat-activity-updated",
+          "working"
+        ],
+        [
+          "{{chatId1}}",
+          "chat-list-refresh-requested",
+          "chat-added"
+        ],
+        [
+          "{{chatId1}}",
+          "chat-messages",
+          1,
+          1
+        ],
+        [
+          "{{chatId1}}",
+          "chat-activity-updated",
+          "working"
+        ],
+        [
+          "{{chatId1}}",
+          "chat-messages",
+          2,
+          2
+        ],
+        [
+          "{{chatId1}}",
+          "chat-session-created"
+        ],
+        [
+          "{{chatId1}}",
+          "chat-processing-updated",
+          "running"
+        ],
+        [
+          "{{chatId1}}",
+          "chat-activity-updated",
+          "working"
+        ],
+        [
+          null,
+          "settings-changed",
+          2
+        ],
+        [
+          "{{chatId1}}",
+          "chat-messages",
+          3,
+          3
+        ],
+        [
+          "{{chatId1}}",
+          "chat-messages",
+          4,
+          4
+        ],
+        [
+          "{{chatId1}}",
+          "chat-activity-updated",
+          "complete"
+        ],
+        [
+          "{{chatId1}}",
+          "chat-processing-updated",
+          null
+        ],
+        [
+          "{{chatId1}}",
+          "chat-activity-updated",
+          "complete"
+        ],
+        [
+          "{{chatId1}}",
+          "agent-run-finished",
+          "finished"
+        ],
+        [
+          "{{chatId2}}",
+          "chat-processing-updated",
+          "running"
+        ],
+        [
+          "{{chatId2}}",
+          "chat-activity-updated",
+          "working"
+        ],
+        [
+          "{{chatId2}}",
+          "chat-list-refresh-requested",
+          "chat-added"
+        ],
+        [
+          "{{chatId2}}",
+          "chat-messages",
+          1,
+          1
+        ],
+        [
+          "{{chatId2}}",
+          "chat-activity-updated",
+          "working"
+        ],
+        [
+          "{{chatId1}}",
+          "chat-messages",
+          5,
+          5
+        ],
+        [
+          "{{chatId2}}",
+          "chat-messages",
+          2,
+          2
+        ],
+        [
+          "{{chatId1}}",
+          "chat-activity-updated",
+          null
+        ],
+        [
+          "{{chatId2}}",
+          "chat-messages",
+          3,
+          3
+        ],
+        [
+          "{{chatId1}}",
+          "chat-processing-updated",
+          "running"
+        ],
+        [
+          "{{chatId1}}",
+          "chat-activity-updated",
+          "working"
+        ],
+        [
+          "{{chatId2}}",
+          "chat-messages",
+          4,
+          4
+        ],
+        [
+          "{{chatId2}}",
+          "chat-session-created"
+        ],
+        [
+          "{{chatId2}}",
+          "chat-messages",
+          5,
+          5
+        ],
+        [
+          "{{chatId2}}",
+          "chat-processing-updated",
+          "running"
+        ],
+        [
+          "{{chatId2}}",
+          "chat-activity-updated",
+          "working"
+        ],
+        [
+          "{{chatId2}}",
+          "chat-messages",
+          6,
+          6
+        ],
+        [
+          "{{chatId2}}",
+          "chat-messages",
+          7,
+          7
+        ],
+        [
+          "{{chatId2}}",
+          "chat-activity-updated",
+          "complete"
+        ],
+        [
+          "{{chatId2}}",
+          "chat-processing-updated",
+          null
+        ],
+        [
+          "{{chatId2}}",
+          "chat-activity-updated",
+          "complete"
+        ],
+        [
+          "{{chatId2}}",
+          "agent-run-finished",
+          "finished"
+        ],
+        [
+          "{{chatId1}}",
+          "chat-messages",
+          6,
+          6
+        ],
+        [
+          "{{chatId1}}",
+          "chat-messages",
+          7,
+          7
+        ],
+        [
+          "{{chatId1}}",
+          "chat-activity-updated",
+          "complete"
+        ],
+        [
+          "{{chatId1}}",
+          "chat-processing-updated",
+          null
+        ],
+        [
+          "{{chatId1}}",
+          "chat-activity-updated",
+          "complete"
+        ],
+        [
+          "{{chatId1}}",
+          "agent-run-finished",
+          "finished"
+        ]
+      ],
+      "2": [
+        [
+          null,
+          "ws-pong"
+        ]
+      ]
+    },
+    "replyPayloads": {
+      "1": {
+        "{{requestOnSocket1-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ]
+      },
+      "2": {
+        "{{requestOnSocket2-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ]
+      }
+    }
   },
   "assistant start and schedule commands > resolves delegated native-only selection through the server and persistence": {
-    "projection": 6,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -7160,7 +8753,15 @@
             {
               "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "turn",
+                    3
+                  ]
+                ]
+              ]
             }
           ]
         }
@@ -7198,7 +8799,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           null,
@@ -7256,7 +8858,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -7349,6 +8952,7 @@
     }
   },
   "assistant start and schedule commands > resolves delegated provider-model selection through the server and persistence": {
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -7381,11 +8985,53 @@
           },
           {
             "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
           }
         ],
         "{{chatId2}}": [
           {
             "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
           }
         ]
       }
@@ -7393,6 +9039,14 @@
     "broadcasts": {
       "[\"{{chatId1}}\",\"agent-run-finished\"]": {
         "1": [
+          {
+            "chatId": "{{chatId1}}",
+            "clientRequestId": "{{uuid}}",
+            "exitCode": 0,
+            "outcome": "finished",
+            "turnId": "{{uuid}}",
+            "type": "agent-run-finished"
+          },
           {
             "chatId": "{{chatId1}}",
             "clientRequestId": "{{uuid}}",
@@ -7437,6 +9091,16 @@
           },
           {
             "activityStatus": "working",
+            "chatId": "{{chatId1}}",
+            "type": "chat-activity-updated"
+          },
+          {
+            "activityStatus": "complete",
+            "chatId": "{{chatId1}}",
+            "type": "chat-activity-updated"
+          },
+          {
+            "activityStatus": "complete",
             "chatId": "{{chatId1}}",
             "type": "chat-activity-updated"
           }
@@ -7529,6 +9193,34 @@
             "resendCandidates": [],
             "transcriptViewId": "{{uuid}}",
             "type": "chat-messages"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "firstOrdinal": 6,
+            "lastOrdinal": 6,
+            "messages": [
+              {
+                "message": {
+                  "content": "echo:<garcon-start-agent-result ref=\"selection\" async=\"true\" request-view-id=\"{{uuid}}\" request-ordinal=\"3\" status=\"accepted\" chat-id=\"{{chatId2}}\" />",
+                  "timestamp": "{{timestamp}}",
+                  "type": "assistant-message"
+                },
+                "ordinal": 6
+              }
+            ],
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}",
+            "type": "chat-messages"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "firstOrdinal": 7,
+            "lastOrdinal": 7,
+            "messages": [],
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}",
+            "turnId": "{{uuid}}",
+            "type": "chat-messages"
           }
         ]
       },
@@ -7553,6 +9245,11 @@
             "chatId": "{{chatId1}}",
             "phase": "running",
             "type": "chat-processing-updated"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "phase": null,
+            "type": "chat-processing-updated"
           }
         ]
       },
@@ -7561,6 +9258,18 @@
           {
             "chatId": "{{chatId1}}",
             "type": "chat-session-created"
+          }
+        ]
+      },
+      "[\"{{chatId2}}\",\"agent-run-finished\"]": {
+        "1": [
+          {
+            "chatId": "{{chatId2}}",
+            "clientRequestId": "{{uuid}}",
+            "exitCode": 0,
+            "outcome": "finished",
+            "turnId": "{{uuid}}",
+            "type": "agent-run-finished"
           }
         ]
       },
@@ -7575,6 +9284,21 @@
             "activityStatus": "working",
             "chatId": "{{chatId2}}",
             "type": "chat-activity-updated"
+          },
+          {
+            "activityStatus": "working",
+            "chatId": "{{chatId2}}",
+            "type": "chat-activity-updated"
+          },
+          {
+            "activityStatus": "complete",
+            "chatId": "{{chatId2}}",
+            "type": "chat-activity-updated"
+          },
+          {
+            "activityStatus": "complete",
+            "chatId": "{{chatId2}}",
+            "type": "chat-activity-updated"
           }
         ]
       },
@@ -7587,12 +9311,161 @@
           }
         ]
       },
+      "[\"{{chatId2}}\",\"chat-messages\"]": {
+        "1": [
+          {
+            "chatId": "{{chatId2}}",
+            "firstOrdinal": 1,
+            "lastOrdinal": 1,
+            "messages": [
+              {
+                "message": {
+                  "content": "Synthetic selection child task.",
+                  "metadata": {
+                    "clientMessageId": "{{uuid}}"
+                  },
+                  "timestamp": "{{timestamp}}",
+                  "type": "user-message"
+                },
+                "ordinal": 1
+              }
+            ],
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}",
+            "type": "chat-messages"
+          },
+          {
+            "chatId": "{{chatId2}}",
+            "firstOrdinal": 2,
+            "lastOrdinal": 2,
+            "messages": [
+              {
+                "message": {
+                  "content": "Context preparation started.",
+                  "detail": {
+                    "phase": "preparing-context",
+                    "type": "agent-start-progress"
+                  },
+                  "timestamp": "{{timestamp}}",
+                  "title": "Agent startup",
+                  "type": "transcript-notice"
+                },
+                "ordinal": 2
+              }
+            ],
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}",
+            "type": "chat-messages"
+          },
+          {
+            "chatId": "{{chatId2}}",
+            "firstOrdinal": 3,
+            "lastOrdinal": 3,
+            "messages": [
+              {
+                "message": {
+                  "content": "Context ready; starting agent.",
+                  "detail": {
+                    "phase": "starting-agent",
+                    "type": "agent-start-progress"
+                  },
+                  "timestamp": "{{timestamp}}",
+                  "title": "Agent startup",
+                  "type": "transcript-notice"
+                },
+                "ordinal": 3
+              }
+            ],
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}",
+            "type": "chat-messages"
+          },
+          {
+            "chatId": "{{chatId2}}",
+            "firstOrdinal": 4,
+            "lastOrdinal": 4,
+            "messages": [],
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}",
+            "type": "chat-messages"
+          },
+          {
+            "chatId": "{{chatId2}}",
+            "firstOrdinal": 5,
+            "lastOrdinal": 5,
+            "messages": [
+              {
+                "message": {
+                  "content": "Agent started.",
+                  "detail": {
+                    "phase": "started",
+                    "type": "agent-start-progress"
+                  },
+                  "timestamp": "{{timestamp}}",
+                  "title": "Agent startup",
+                  "type": "transcript-notice"
+                },
+                "ordinal": 5
+              }
+            ],
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}",
+            "type": "chat-messages"
+          },
+          {
+            "chatId": "{{chatId2}}",
+            "firstOrdinal": 6,
+            "lastOrdinal": 6,
+            "messages": [
+              {
+                "message": {
+                  "content": "echo:Synthetic selection child task.",
+                  "timestamp": "{{timestamp}}",
+                  "type": "assistant-message"
+                },
+                "ordinal": 6
+              }
+            ],
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}",
+            "type": "chat-messages"
+          },
+          {
+            "chatId": "{{chatId2}}",
+            "firstOrdinal": 7,
+            "lastOrdinal": 7,
+            "messages": [],
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}",
+            "turnId": "{{uuid}}",
+            "type": "chat-messages"
+          }
+        ]
+      },
       "[\"{{chatId2}}\",\"chat-processing-updated\"]": {
         "1": [
           {
             "chatId": "{{chatId2}}",
             "phase": "running",
             "type": "chat-processing-updated"
+          },
+          {
+            "chatId": "{{chatId2}}",
+            "phase": "running",
+            "type": "chat-processing-updated"
+          },
+          {
+            "chatId": "{{chatId2}}",
+            "phase": null,
+            "type": "chat-processing-updated"
+          }
+        ]
+      },
+      "[\"{{chatId2}}\",\"chat-session-created\"]": {
+        "1": [
+          {
+            "chatId": "{{chatId2}}",
+            "type": "chat-session-created"
           }
         ]
       },
@@ -7850,23 +9723,1046 @@
         ]
       }
     },
-    "unstableBroadcasts": [
-      {
-        "group": "[\"{{chatId2}}\",\"chat-messages\"]",
-        "path": "$.broadcasts[\"[\\\"{{chatId2}}\\\",\\\"chat-messages\\\"]\"][\"1\"].length",
-        "kind": "length"
+    "chatOrder": {
+      "processing": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-processing-updated",
+              "chat": "{{chatId1}}",
+              "detail": "running"
+            },
+            {
+              "type": "chat-processing-updated",
+              "chat": "{{chatId1}}",
+              "detail": null
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn1}}"
+            },
+            {
+              "type": "chat-processing-updated",
+              "chat": "{{chatId1}}",
+              "detail": "running"
+            },
+            {
+              "type": "chat-processing-updated",
+              "chat": "{{chatId1}}",
+              "detail": null
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn2}}"
+            }
+          ],
+          "{{chatId2}}": [
+            {
+              "type": "chat-processing-updated",
+              "chat": "{{chatId2}}",
+              "detail": "running"
+            },
+            {
+              "type": "chat-processing-updated",
+              "chat": "{{chatId2}}",
+              "detail": null
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId2}}",
+              "detail": "{{turn1}}"
+            }
+          ]
+        }
+      },
+      "chat-activity-updated": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId1}}",
+              "detail": "working"
+            },
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId1}}",
+              "detail": "complete"
+            },
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId1}}",
+              "detail": null
+            },
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId1}}",
+              "detail": "working"
+            },
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId1}}",
+              "detail": "complete"
+            }
+          ],
+          "{{chatId2}}": [
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId2}}",
+              "detail": "working"
+            },
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId2}}",
+              "detail": "complete"
+            }
+          ]
+        }
+      },
+      "transcript": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                1,
+                1,
+                [
+                  1
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                2,
+                2,
+                []
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                3,
+                3,
+                []
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                4,
+                4,
+                []
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                5,
+                5,
+                [
+                  5
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                6,
+                6,
+                []
+              ]
+            }
+          ],
+          "{{chatId2}}": [
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": [
+                "{{view1}}",
+                1,
+                1,
+                [
+                  1
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": [
+                "{{view1}}",
+                2,
+                2,
+                [
+                  2
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": [
+                "{{view1}}",
+                3,
+                3,
+                [
+                  3
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": [
+                "{{view1}}",
+                4,
+                4,
+                []
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": [
+                "{{view1}}",
+                5,
+                5,
+                [
+                  5
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": [
+                "{{view1}}",
+                6,
+                6,
+                [
+                  6
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": [
+                "{{view1}}",
+                7,
+                7,
+                []
+              ]
+            }
+          ]
+        }
+      },
+      "turnRows": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                1,
+                1,
+                [
+                  1
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                2,
+                2,
+                []
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                3,
+                3,
+                []
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                4,
+                4,
+                []
+              ]
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn1}}"
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                5,
+                5,
+                [
+                  5
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                6,
+                6,
+                []
+              ]
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn2}}"
+            }
+          ],
+          "{{chatId2}}": [
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": [
+                "{{view1}}",
+                1,
+                1,
+                [
+                  1
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": [
+                "{{view1}}",
+                4,
+                4,
+                []
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": [
+                "{{view1}}",
+                6,
+                6,
+                [
+                  6
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": [
+                "{{view1}}",
+                7,
+                7,
+                []
+              ]
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId2}}",
+              "detail": "{{turn1}}"
+            }
+          ]
+        }
+      },
+      "viewMessages": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": "{{view1}}"
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": "{{view1}}"
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": "{{view1}}"
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": "{{view1}}"
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": "{{view1}}"
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": "{{view1}}"
+            }
+          ],
+          "{{chatId2}}": [
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": "{{view1}}"
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": "{{view1}}"
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": "{{view1}}"
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": "{{view1}}"
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": "{{view1}}"
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": "{{view1}}"
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": "{{view1}}"
+            }
+          ]
+        }
+      },
+      "lifetime": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-session-created",
+              "chat": "{{chatId1}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn1}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn2}}"
+            }
+          ],
+          "{{chatId2}}": [
+            {
+              "type": "chat-session-created",
+              "chat": "{{chatId2}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId2}}",
+              "detail": "{{turn1}}"
+            }
+          ]
+        }
+      },
+      "viewNotices": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "turn",
+                    3
+                  ]
+                ]
+              ]
+            }
+          ]
+        }
       }
-    ]
+    },
+    "receiveOrder": {
+      "1": [
+        [
+          null,
+          "ws-pong"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "settings-changed",
+          1
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          "{{chatId1}}",
+          "chat-processing-updated",
+          "running"
+        ],
+        [
+          "{{chatId1}}",
+          "chat-activity-updated",
+          "working"
+        ],
+        [
+          "{{chatId1}}",
+          "chat-list-refresh-requested",
+          "chat-added"
+        ],
+        [
+          "{{chatId1}}",
+          "chat-messages",
+          1,
+          1
+        ],
+        [
+          "{{chatId1}}",
+          "chat-activity-updated",
+          "working"
+        ],
+        [
+          "{{chatId1}}",
+          "chat-messages",
+          2,
+          2
+        ],
+        [
+          "{{chatId1}}",
+          "chat-session-created"
+        ],
+        [
+          "{{chatId1}}",
+          "chat-processing-updated",
+          "running"
+        ],
+        [
+          "{{chatId1}}",
+          "chat-activity-updated",
+          "working"
+        ],
+        [
+          null,
+          "settings-changed",
+          2
+        ],
+        [
+          "{{chatId1}}",
+          "chat-messages",
+          3,
+          3
+        ],
+        [
+          "{{chatId1}}",
+          "chat-messages",
+          4,
+          4
+        ],
+        [
+          "{{chatId1}}",
+          "chat-activity-updated",
+          "complete"
+        ],
+        [
+          "{{chatId1}}",
+          "chat-processing-updated",
+          null
+        ],
+        [
+          "{{chatId1}}",
+          "chat-activity-updated",
+          "complete"
+        ],
+        [
+          "{{chatId1}}",
+          "agent-run-finished",
+          "finished"
+        ],
+        [
+          "{{chatId2}}",
+          "chat-processing-updated",
+          "running"
+        ],
+        [
+          "{{chatId2}}",
+          "chat-activity-updated",
+          "working"
+        ],
+        [
+          "{{chatId2}}",
+          "chat-list-refresh-requested",
+          "chat-added"
+        ],
+        [
+          "{{chatId2}}",
+          "chat-messages",
+          1,
+          1
+        ],
+        [
+          "{{chatId2}}",
+          "chat-activity-updated",
+          "working"
+        ],
+        [
+          "{{chatId1}}",
+          "chat-messages",
+          5,
+          5
+        ],
+        [
+          "{{chatId2}}",
+          "chat-messages",
+          2,
+          2
+        ],
+        [
+          "{{chatId1}}",
+          "chat-activity-updated",
+          null
+        ],
+        [
+          "{{chatId2}}",
+          "chat-messages",
+          3,
+          3
+        ],
+        [
+          "{{chatId1}}",
+          "chat-processing-updated",
+          "running"
+        ],
+        [
+          "{{chatId1}}",
+          "chat-activity-updated",
+          "working"
+        ],
+        [
+          "{{chatId2}}",
+          "chat-messages",
+          4,
+          4
+        ],
+        [
+          "{{chatId2}}",
+          "chat-session-created"
+        ],
+        [
+          "{{chatId2}}",
+          "chat-messages",
+          5,
+          5
+        ],
+        [
+          "{{chatId2}}",
+          "chat-processing-updated",
+          "running"
+        ],
+        [
+          "{{chatId2}}",
+          "chat-activity-updated",
+          "working"
+        ],
+        [
+          "{{chatId1}}",
+          "chat-messages",
+          6,
+          6
+        ],
+        [
+          "{{chatId1}}",
+          "chat-messages",
+          7,
+          7
+        ],
+        [
+          "{{chatId1}}",
+          "chat-activity-updated",
+          "complete"
+        ],
+        [
+          "{{chatId1}}",
+          "chat-processing-updated",
+          null
+        ],
+        [
+          "{{chatId1}}",
+          "chat-activity-updated",
+          "complete"
+        ],
+        [
+          "{{chatId1}}",
+          "agent-run-finished",
+          "finished"
+        ],
+        [
+          "{{chatId2}}",
+          "chat-messages",
+          6,
+          6
+        ],
+        [
+          "{{chatId2}}",
+          "chat-messages",
+          7,
+          7
+        ],
+        [
+          "{{chatId2}}",
+          "chat-activity-updated",
+          "complete"
+        ],
+        [
+          "{{chatId2}}",
+          "chat-processing-updated",
+          null
+        ],
+        [
+          "{{chatId2}}",
+          "chat-activity-updated",
+          "complete"
+        ],
+        [
+          "{{chatId2}}",
+          "agent-run-finished",
+          "finished"
+        ]
+      ],
+      "2": [
+        [
+          null,
+          "ws-pong"
+        ]
+      ]
+    },
+    "replyPayloads": {
+      "1": {
+        "{{requestOnSocket1-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ]
+      },
+      "2": {
+        "{{requestOnSocket2-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ]
+      }
+    }
   },
   "assistant start and schedule commands > resolves provider display names before child admission (ambiguous: false)": {
-    "broadcastOrder": {},
+    "projection": 8,
+    "broadcastOrder": {
+      "1": {
+        "{{chatId1}}": [
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          }
+        ],
+        "{{chatId2}}": [
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          }
+        ]
+      }
+    },
     "broadcasts": {
+      "[\"{{chatId1}}\",\"agent-run-finished\"]": {
+        "1": [
+          {
+            "chatId": "{{chatId1}}",
+            "clientRequestId": "{{uuid}}",
+            "exitCode": 0,
+            "outcome": "finished",
+            "turnId": "{{uuid}}",
+            "type": "agent-run-finished"
+          }
+        ]
+      },
+      "[\"{{chatId1}}\",\"chat-activity-updated\"]": {
+        "1": [
+          {
+            "activityStatus": "working",
+            "chatId": "{{chatId1}}",
+            "type": "chat-activity-updated"
+          },
+          {
+            "activityStatus": "working",
+            "chatId": "{{chatId1}}",
+            "type": "chat-activity-updated"
+          },
+          {
+            "activityStatus": "working",
+            "chatId": "{{chatId1}}",
+            "type": "chat-activity-updated"
+          },
+          {
+            "activityStatus": "complete",
+            "chatId": "{{chatId1}}",
+            "type": "chat-activity-updated"
+          },
+          {
+            "activityStatus": "complete",
+            "chatId": "{{chatId1}}",
+            "type": "chat-activity-updated"
+          },
+          {
+            "activityStatus": null,
+            "chatId": "{{chatId1}}",
+            "type": "chat-activity-updated"
+          },
+          {
+            "activityStatus": "working",
+            "chatId": "{{chatId1}}",
+            "type": "chat-activity-updated"
+          }
+        ]
+      },
       "[\"{{chatId1}}\",\"chat-list-refresh-requested\"]": {
         "1": [
           {
             "chatId": "{{chatId1}}",
             "reason": "chat-added",
             "type": "chat-list-refresh-requested"
+          }
+        ]
+      },
+      "[\"{{chatId1}}\",\"chat-messages\"]": {
+        "1": [
+          {
+            "chatId": "{{chatId1}}",
+            "firstOrdinal": 1,
+            "lastOrdinal": 1,
+            "messages": [
+              {
+                "message": {
+                  "content": "Request a child through a named provider.",
+                  "metadata": {
+                    "clientMessageId": "{{uuid}}"
+                  },
+                  "timestamp": "{{timestamp}}",
+                  "type": "user-message"
+                },
+                "ordinal": 1
+              }
+            ],
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}",
+            "type": "chat-messages"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "firstOrdinal": 2,
+            "lastOrdinal": 2,
+            "messages": [],
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}",
+            "type": "chat-messages"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "firstOrdinal": 3,
+            "lastOrdinal": 3,
+            "messages": [],
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}",
+            "type": "chat-messages"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "firstOrdinal": 4,
+            "lastOrdinal": 4,
+            "messages": [],
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}",
+            "turnId": "{{uuid}}",
+            "type": "chat-messages"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "firstOrdinal": 5,
+            "lastOrdinal": 5,
+            "messages": [
+              {
+                "message": {
+                  "content": "Start agent (named-provider): accepted; chat {{chatId2}}.",
+                  "detail": {
+                    "async": true,
+                    "chatId": "{{chatId2}}",
+                    "ref": "named-provider",
+                    "requestOrdinal": 3,
+                    "requestViewId": "{{uuid}}",
+                    "status": "accepted",
+                    "type": "agent-start-outcome"
+                  },
+                  "timestamp": "{{timestamp}}",
+                  "title": "Start agent",
+                  "type": "transcript-notice"
+                },
+                "ordinal": 5
+              }
+            ],
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}",
+            "type": "chat-messages"
+          }
+        ]
+      },
+      "[\"{{chatId1}}\",\"chat-processing-updated\"]": {
+        "1": [
+          {
+            "chatId": "{{chatId1}}",
+            "phase": "running",
+            "type": "chat-processing-updated"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "phase": "running",
+            "type": "chat-processing-updated"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "phase": null,
+            "type": "chat-processing-updated"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "phase": "running",
+            "type": "chat-processing-updated"
           }
         ]
       },
@@ -7878,12 +10774,148 @@
           }
         ]
       },
+      "[\"{{chatId2}}\",\"chat-activity-updated\"]": {
+        "1": [
+          {
+            "activityStatus": "working",
+            "chatId": "{{chatId2}}",
+            "type": "chat-activity-updated"
+          },
+          {
+            "activityStatus": "working",
+            "chatId": "{{chatId2}}",
+            "type": "chat-activity-updated"
+          },
+          {
+            "activityStatus": "working",
+            "chatId": "{{chatId2}}",
+            "type": "chat-activity-updated"
+          }
+        ]
+      },
       "[\"{{chatId2}}\",\"chat-list-refresh-requested\"]": {
         "1": [
           {
             "chatId": "{{chatId2}}",
             "reason": "chat-added",
             "type": "chat-list-refresh-requested"
+          }
+        ]
+      },
+      "[\"{{chatId2}}\",\"chat-messages\"]": {
+        "1": [
+          {
+            "chatId": "{{chatId2}}",
+            "firstOrdinal": 1,
+            "lastOrdinal": 1,
+            "messages": [
+              {
+                "message": {
+                  "content": "Synthetic named-provider child task.",
+                  "metadata": {
+                    "clientMessageId": "{{uuid}}"
+                  },
+                  "timestamp": "{{timestamp}}",
+                  "type": "user-message"
+                },
+                "ordinal": 1
+              }
+            ],
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}",
+            "type": "chat-messages"
+          },
+          {
+            "chatId": "{{chatId2}}",
+            "firstOrdinal": 2,
+            "lastOrdinal": 2,
+            "messages": [
+              {
+                "message": {
+                  "content": "Context preparation started.",
+                  "detail": {
+                    "phase": "preparing-context",
+                    "type": "agent-start-progress"
+                  },
+                  "timestamp": "{{timestamp}}",
+                  "title": "Agent startup",
+                  "type": "transcript-notice"
+                },
+                "ordinal": 2
+              }
+            ],
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}",
+            "type": "chat-messages"
+          },
+          {
+            "chatId": "{{chatId2}}",
+            "firstOrdinal": 3,
+            "lastOrdinal": 3,
+            "messages": [
+              {
+                "message": {
+                  "content": "Context ready; starting agent.",
+                  "detail": {
+                    "phase": "starting-agent",
+                    "type": "agent-start-progress"
+                  },
+                  "timestamp": "{{timestamp}}",
+                  "title": "Agent startup",
+                  "type": "transcript-notice"
+                },
+                "ordinal": 3
+              }
+            ],
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}",
+            "type": "chat-messages"
+          },
+          {
+            "chatId": "{{chatId2}}",
+            "firstOrdinal": 4,
+            "lastOrdinal": 4,
+            "messages": [],
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}",
+            "type": "chat-messages"
+          },
+          {
+            "chatId": "{{chatId2}}",
+            "firstOrdinal": 5,
+            "lastOrdinal": 5,
+            "messages": [
+              {
+                "message": {
+                  "content": "Agent started.",
+                  "detail": {
+                    "phase": "started",
+                    "type": "agent-start-progress"
+                  },
+                  "timestamp": "{{timestamp}}",
+                  "title": "Agent startup",
+                  "type": "transcript-notice"
+                },
+                "ordinal": 5
+              }
+            ],
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}",
+            "type": "chat-messages"
+          }
+        ]
+      },
+      "[\"{{chatId2}}\",\"chat-processing-updated\"]": {
+        "1": [
+          {
+            "chatId": "{{chatId2}}",
+            "phase": "running",
+            "type": "chat-processing-updated"
+          },
+          {
+            "chatId": "{{chatId2}}",
+            "phase": "running",
+            "type": "chat-processing-updated"
           }
         ]
       },
@@ -8143,51 +11175,569 @@
         ]
       }
     },
-    "unstableBroadcasts": [
-      {
-        "group": "[\"{{chatId1}}\",\"agent-run-finished\"]",
-        "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"agent-run-finished\\\"]\"][\"1\"].length",
-        "kind": "length"
+    "chatOrder": {
+      "processing": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-processing-updated",
+              "chat": "{{chatId1}}",
+              "detail": "running"
+            },
+            {
+              "type": "chat-processing-updated",
+              "chat": "{{chatId1}}",
+              "detail": null
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn1}}"
+            },
+            {
+              "type": "chat-processing-updated",
+              "chat": "{{chatId1}}",
+              "detail": "running"
+            }
+          ],
+          "{{chatId2}}": [
+            {
+              "type": "chat-processing-updated",
+              "chat": "{{chatId2}}",
+              "detail": "running"
+            }
+          ]
+        }
       },
-      {
-        "group": "[\"{{chatId1}}\",\"chat-activity-updated\"]",
-        "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-activity-updated\\\"]\"][\"1\"].length",
-        "kind": "length"
+      "chat-activity-updated": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId1}}",
+              "detail": "working"
+            },
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId1}}",
+              "detail": "complete"
+            },
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId1}}",
+              "detail": null
+            },
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId1}}",
+              "detail": "working"
+            }
+          ],
+          "{{chatId2}}": [
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId2}}",
+              "detail": "working"
+            }
+          ]
+        }
       },
-      {
-        "group": "[\"{{chatId1}}\",\"chat-messages\"]",
-        "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-messages\\\"]\"][\"1\"].length",
-        "kind": "length"
+      "transcript": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                1,
+                1,
+                [
+                  1
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                2,
+                2,
+                []
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                3,
+                3,
+                []
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                4,
+                4,
+                []
+              ]
+            }
+          ],
+          "{{chatId2}}": [
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": [
+                "{{view1}}",
+                1,
+                1,
+                [
+                  1
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": [
+                "{{view1}}",
+                2,
+                2,
+                [
+                  2
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": [
+                "{{view1}}",
+                3,
+                3,
+                [
+                  3
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": [
+                "{{view1}}",
+                4,
+                4,
+                []
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": [
+                "{{view1}}",
+                5,
+                5,
+                [
+                  5
+                ]
+              ]
+            }
+          ]
+        }
       },
-      {
-        "group": "[\"{{chatId1}}\",\"chat-processing-updated\"]",
-        "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-processing-updated\\\"]\"][\"1\"].length",
-        "kind": "length"
+      "turnRows": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                1,
+                1,
+                [
+                  1
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                2,
+                2,
+                []
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                3,
+                3,
+                []
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                4,
+                4,
+                []
+              ]
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn1}}"
+            }
+          ],
+          "{{chatId2}}": [
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": [
+                "{{view1}}",
+                1,
+                1,
+                [
+                  1
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": [
+                "{{view1}}",
+                4,
+                4,
+                []
+              ]
+            }
+          ]
+        }
       },
-      {
-        "group": "[\"{{chatId2}}\",\"agent-run-finished\"]",
-        "path": "$.broadcasts[\"[\\\"{{chatId2}}\\\",\\\"agent-run-finished\\\"]\"]",
-        "kind": "extra"
+      "viewMessages": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": "{{view1}}"
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": "{{view1}}"
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": "{{view1}}"
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": "{{view1}}"
+            }
+          ],
+          "{{chatId2}}": [
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": "{{view1}}"
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": "{{view1}}"
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": "{{view1}}"
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": "{{view1}}"
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId2}}",
+              "detail": "{{view1}}"
+            }
+          ]
+        }
       },
-      {
-        "group": "[\"{{chatId2}}\",\"chat-activity-updated\"]",
-        "path": "$.broadcasts[\"[\\\"{{chatId2}}\\\",\\\"chat-activity-updated\\\"]\"][\"1\"].length",
-        "kind": "length"
+      "lifetime": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-session-created",
+              "chat": "{{chatId1}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn1}}"
+            }
+          ]
+        }
       },
-      {
-        "group": "[\"{{chatId2}}\",\"chat-messages\"]",
-        "path": "$.broadcasts[\"[\\\"{{chatId2}}\\\",\\\"chat-messages\\\"]\"][\"1\"].length",
-        "kind": "length"
-      },
-      {
-        "group": "[\"{{chatId2}}\",\"chat-processing-updated\"]",
-        "path": "$.broadcasts[\"[\\\"{{chatId2}}\\\",\\\"chat-processing-updated\\\"]\"][\"1\"].length",
-        "kind": "length"
+      "viewNotices": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "turn",
+                    3
+                  ]
+                ]
+              ]
+            }
+          ]
+        }
       }
-    ]
+    },
+    "receiveOrder": {
+      "1": [
+        [
+          null,
+          "ws-pong"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "settings-changed",
+          1
+        ],
+        [
+          "{{chatId1}}",
+          "chat-processing-updated",
+          "running"
+        ],
+        [
+          "{{chatId1}}",
+          "chat-activity-updated",
+          "working"
+        ],
+        [
+          "{{chatId1}}",
+          "chat-list-refresh-requested",
+          "chat-added"
+        ],
+        [
+          "{{chatId1}}",
+          "chat-messages",
+          1,
+          1
+        ],
+        [
+          "{{chatId1}}",
+          "chat-activity-updated",
+          "working"
+        ],
+        [
+          "{{chatId1}}",
+          "chat-messages",
+          2,
+          2
+        ],
+        [
+          "{{chatId1}}",
+          "chat-session-created"
+        ],
+        [
+          "{{chatId1}}",
+          "chat-processing-updated",
+          "running"
+        ],
+        [
+          "{{chatId1}}",
+          "chat-activity-updated",
+          "working"
+        ],
+        [
+          null,
+          "settings-changed",
+          2
+        ],
+        [
+          "{{chatId1}}",
+          "chat-messages",
+          3,
+          3
+        ],
+        [
+          "{{chatId1}}",
+          "chat-messages",
+          4,
+          4
+        ],
+        [
+          "{{chatId1}}",
+          "chat-activity-updated",
+          "complete"
+        ],
+        [
+          "{{chatId1}}",
+          "chat-processing-updated",
+          null
+        ],
+        [
+          "{{chatId1}}",
+          "chat-activity-updated",
+          "complete"
+        ],
+        [
+          "{{chatId1}}",
+          "agent-run-finished",
+          "finished"
+        ],
+        [
+          "{{chatId2}}",
+          "chat-processing-updated",
+          "running"
+        ],
+        [
+          "{{chatId2}}",
+          "chat-activity-updated",
+          "working"
+        ],
+        [
+          "{{chatId2}}",
+          "chat-list-refresh-requested",
+          "chat-added"
+        ],
+        [
+          "{{chatId2}}",
+          "chat-messages",
+          1,
+          1
+        ],
+        [
+          "{{chatId2}}",
+          "chat-activity-updated",
+          "working"
+        ],
+        [
+          "{{chatId1}}",
+          "chat-messages",
+          5,
+          5
+        ],
+        [
+          "{{chatId2}}",
+          "chat-messages",
+          2,
+          2
+        ],
+        [
+          "{{chatId1}}",
+          "chat-activity-updated",
+          null
+        ],
+        [
+          "{{chatId2}}",
+          "chat-messages",
+          3,
+          3
+        ],
+        [
+          "{{chatId1}}",
+          "chat-processing-updated",
+          "running"
+        ],
+        [
+          "{{chatId1}}",
+          "chat-activity-updated",
+          "working"
+        ],
+        [
+          "{{chatId2}}",
+          "chat-messages",
+          4,
+          4
+        ],
+        [
+          "{{chatId2}}",
+          "chat-session-created"
+        ],
+        [
+          "{{chatId2}}",
+          "chat-messages",
+          5,
+          5
+        ],
+        [
+          "{{chatId2}}",
+          "chat-processing-updated",
+          "running"
+        ],
+        [
+          "{{chatId2}}",
+          "chat-activity-updated",
+          "working"
+        ]
+      ]
+    },
+    "replyPayloads": {
+      "1": {
+        "{{requestOnSocket1-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ]
+      }
+    }
   },
   "assistant start and schedule commands > resolves provider display names before child admission (ambiguous: true)": {
-    "projection": 6,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -8853,7 +12403,15 @@
             {
               "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "turn",
+                    3
+                  ]
+                ]
+              ]
             }
           ]
         }
@@ -8891,7 +12449,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           null,
@@ -8949,7 +12508,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -9023,7 +12583,7 @@
     }
   },
   "assistant start and schedule commands > starts without preambles even when enabled defaults would block a slash command": {
-    "projection": 6,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -10286,7 +13846,15 @@
             {
               "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "turn",
+                    3
+                  ]
+                ]
+              ]
             }
           ]
         }
@@ -10324,7 +13892,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -10374,7 +13943,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           null,

@@ -232,15 +232,7 @@ impl RegisteredTurnRunner {
                 .execution
                 .start_with_admission(request, Some(call), options.execution_admission.clone())
                 .await;
-            let returned_handle = outcome.is_ok();
-            // The original awaits the launch wrapper before retaining the handle.
-            microtask_hop().await;
-            self.launch_settled(chat, &entry.agent_id, &run_id, outcome)?;
-            if returned_handle {
-                // Its second await lets a committed session enqueue its publication
-                // before the coordinator releases the start reservation.
-                microtask_hop().await;
-            }
+            self.launch_settled(chat, &entry.agent_id, &run_id, outcome).await?;
             Self::assert_admission(&options)?;
             let exists = if integration.literal_execution.is_some() { self.options.chats.has_chat(chat) } else {
                 self.options.chats.update_chat(chat, ChatRegistryPatch {
@@ -336,6 +328,7 @@ impl RegisteredTurnRunner {
                 .resume_with_admission(request, Some(call), options.execution_admission.clone())
                 .await;
             self.launch_settled(chat, &entry.agent_id, &run_id, outcome)
+                .await
         }
         .await;
         self.finish_dispatch(chat, state, result)
@@ -481,19 +474,24 @@ impl RegisteredTurnRunner {
             .await
     }
 
-    fn launch_settled(
+    async fn launch_settled(
         &self,
         chat: &str,
         agent: &str,
         run: &str,
         result: ExecutionOperationResult<AgentExecutionHandle>,
     ) -> ExecutionOperationResult<()> {
+        // The original awaits the launch wrapper even when there is no handle.
+        microtask_hop().await;
         match result {
-            Ok(handle) => self
-                .options
-                .registry
-                .runtime_sessions()
-                .retain_or_abort_handle(chat, agent, run, handle),
+            Ok(handle) => {
+                self.options
+                    .registry
+                    .runtime_sessions()
+                    .retain_or_abort_handle(chat, agent, run, handle);
+                // Session publication can enqueue before this reservation is released.
+                microtask_hop().await;
+            }
             Err(error)
                 if is_lost_launch_reply(error.as_ref())
                     && self.options.ledger.is_run_active(chat, Some(run)) =>

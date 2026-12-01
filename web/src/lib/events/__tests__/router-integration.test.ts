@@ -19,6 +19,7 @@ import type { DrainHandle } from '$lib/ws/drain';
 import type { LocalNoticeType } from '$lib/chat/transcript/local-notice.js';
 import { ConversationUiState } from '$lib/chat/conversation/conversation-ui-state.svelte.js';
 import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
+import { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte.js';
 import { StartupCoordinator } from '$lib/chat/conversation/startup-coordinator.js';
 import { getChatSnapshot } from '$lib/api/chats.js';
 import * as chatsApi from '$lib/api/chats.js';
@@ -333,6 +334,102 @@ it.each(['stop', 'idle update', 'reconnect idle snapshot'] as const)(
 			connection.disconnect();
 			vi.unstubAllGlobals();
 		}
+	},
+);
+
+it.each(['start', 'resume'] as const)(
+	'keeps the same client state for the original and native refused %s socket sequences', (action) => {
+		const chatId = 'chat-a';
+		const turnId = 'refused-turn';
+		const error = 'Synthetic Shell refusal';
+		const running = { type: 'chat-processing-updated', chatId, phase: 'running' };
+		const working = { type: 'chat-activity-updated', chatId, activityStatus: 'working' };
+		const idle = { type: 'chat-processing-updated', chatId, phase: null };
+		const failedActivity = { type: 'chat-activity-updated', chatId, activityStatus: 'error' };
+		const terminal = { type: 'agent-run-failed', chatId, turnId, error };
+		const rows = { type: 'chat-messages', chatId, transcriptViewId: 'generation-current', resendCandidates: [] };
+		const prefix = [
+			running, working,
+			{ ...rows, firstOrdinal: 2, lastOrdinal: 2, messages: [
+				rawMessage(2, { type: 'user-message', timestamp: TS, content: 'Synthetic Shell input' }),
+			] },
+			working,
+			{ ...rows, firstOrdinal: 3, lastOrdinal: 3, messages: [], turnId },
+		];
+
+		function replay(tail: Array<Record<string, unknown>>) {
+			const socket = new RouterTestSocket();
+			vi.stubGlobal('WebSocket', class extends RouterTestSocket {
+				constructor() { super(); return socket; }
+			});
+			const connection = new WsConnection();
+			const sessions = new ChatSessionsStore();
+			sessions.byId = { [chatId]: chatRecord({ activityStatus: action === 'resume' ? 'complete' : null }) };
+			sessions.selectedChatId = chatId;
+			const overlays = new ConversationTranscriptOverlayStore();
+			const conversationUi = new ConversationUiState();
+			const processing = new ChatProcessingReconciler(connection, sessions);
+			const lifecycles = new ConversationLifecycleRegistry({
+				sessions, processing, pushEvents: connection, conversationUi,
+			});
+			const stores = createStores({ sessions, conversationUi });
+			stores.lifecycle.clearTurnStatus = id => lifecycles.clearTurnStatus(id);
+			stores.chatState.appendServerNotice = (id, kind, content) => {
+				overlays.appendServerNotice(id, kind, content);
+			};
+			stores.chatState.removeChatTranscript = id => {
+				overlays.remove(id);
+				lifecycles.remove(id);
+			};
+			const drain = createDrainCursor(connection);
+			const view = render(RouterIntegrationHost, { connection, drainHandle: drain, stores });
+			try {
+				connection.connect('token');
+				socket.open();
+				for (const message of prefix) {
+					socket.message(message);
+					flushSync();
+				}
+				expect(lifecycles.get(chatId)?.turnStatus).toBe('running');
+				expect(lifecycles.get(chatId)?.loadingStatusStack).not.toHaveLength(0);
+				expect(sessions.byId[chatId]?.activityStatus).toBe('working');
+				for (const message of tail) {
+					socket.message(message);
+					flushSync();
+				}
+				const lifecycle = lifecycles.get(chatId);
+				return {
+					turnStatus: lifecycle?.turnStatus ?? null,
+					loading: lifecycle?.loadingStatusStack.map(entry => ({ ...entry })) ?? [],
+					activity: sessions.byId[chatId]?.activityStatus ?? null,
+					processing: sessions.processingPhase(chatId),
+					errors: overlays.viewFor(chatId)?.notices.map(({ noticeType, content }) => [noticeType, content]),
+				};
+			} finally {
+				view.unmount();
+				drain.cleanup();
+				lifecycles.destroy();
+				processing.destroy();
+				connection.disconnect();
+				vi.unstubAllGlobals();
+			}
+		}
+
+		const compensated = [{ type: 'chat-session-deleted', chatId }, idle, terminal];
+		const original = replay(action === 'start' ? compensated : [
+			failedActivity, idle, failedActivity, terminal, idle, failedActivity, idle, failedActivity,
+		]);
+		const native = replay(action === 'start' ? compensated : [
+			failedActivity, idle, failedActivity, idle, failedActivity, terminal,
+		]);
+		expect(native).toEqual(original);
+		expect(native).toEqual({
+			turnStatus: action === 'start' ? null : 'idle',
+			loading: [],
+			activity: action === 'start' ? null : 'error',
+			processing: null,
+			errors: [['error', error]],
+		});
 	},
 );
 

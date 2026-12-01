@@ -1,7 +1,7 @@
 //! Event wiring calls settlement on its per-chat task queue after transcript
 //! rows have been published, before the public terminal lifecycle events.
 
-use std::{error::Error, rc::Rc};
+use std::{cell::Cell, error::Error, rc::Rc};
 
 use async_trait::async_trait;
 use garcon_base::errors::{ErrorInput, error_metadata};
@@ -45,6 +45,26 @@ pub struct TurnEventMetadata {
     pub entry_ids: Option<Vec<String>>,
     pub execution_snapshot: Option<TurnExecutionSnapshot>,
     pub working_directory: Option<CommandWorkingDirectory>,
+    pub terminal_visibility: TerminalVisibility,
+}
+
+#[derive(Clone, Default)]
+pub struct TerminalVisibility(Option<Rc<Cell<bool>>>);
+
+impl TerminalVisibility {
+    pub(crate) fn pending_commit() -> Self {
+        Self(Some(Rc::new(Cell::new(false))))
+    }
+
+    pub(crate) fn start_compensated(&self) {
+        if let Some(compensated) = &self.0 {
+            compensated.set(true);
+        }
+    }
+
+    pub fn survives_start_compensation(&self) -> bool {
+        self.0.as_ref().is_some_and(|compensated| compensated.get())
+    }
 }
 
 impl TurnEventMetadata {
