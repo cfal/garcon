@@ -288,8 +288,7 @@ mod tests {
                 unported_log: None,
             },
             Rc::new(auth),
-        )
-        .unwrap();
+        );
         let request = |body: &'static str| {
             Request::builder()
                 .method(Method::POST)

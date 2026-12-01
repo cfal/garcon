@@ -80,8 +80,7 @@ async fn returns_a_quiet_client_closed_response_for_cancelled_local_file_request
                     unported_log: None,
                 },
                 Rc::new(AuthDisabled),
-            )
-            .unwrap();
+            );
             for endpoint in [
                 "tree", "browse", "list", "identity", "revision", "content", "text",
             ] {

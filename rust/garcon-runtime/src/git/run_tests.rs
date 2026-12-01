@@ -4,12 +4,11 @@ use std::future::Future;
 use std::io;
 use std::time::Duration;
 
-use garcon_base::abort_signal::AbortSignal;
 use garcon_base::errors::{DiagnosticError, ErrorInput, diagnostic_error_code};
 use garcon_base::path_boundary::ProjectBoundaryError;
 use garcon_cases::{CaseError, fixtures::write_executable, replay, text};
 use garcon_contract::git_error::{GitServiceError, GitServiceErrorCode};
-use garcon_interface::resources::ExecutorResult;
+use garcon_interface::{abort_signal::AbortSignal, resources::ExecutorResult};
 use serde_json::json;
 use tempfile::TempDir;
 use tokio::sync::oneshot;

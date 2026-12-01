@@ -7,6 +7,7 @@ use std::io;
 use std::time::Duration;
 
 use garcon_base::errors::abort_error;
+use garcon_base::log::{Logger, create_logger};
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
 use garcon_interface::resources::ExecutorResult;
 use garcon_tls::verified_client_config;
@@ -102,7 +103,7 @@ fn create_client(
         version: String,
     }
     let release: Release = garcon_js::json::from_str(include_str!("../../../package.json"))?;
-    let mut tls = verified_client_config()?;
+    let mut tls = verified_client_config(|message| create_logger("tls-roots").warn(message))?;
     tls.alpn_protocols = vec![b"http/1.1".to_vec()];
     let proxy = ProviderProxy::from_lookup(|key| env::var(key).ok());
     let mut headers = HeaderMap::new();

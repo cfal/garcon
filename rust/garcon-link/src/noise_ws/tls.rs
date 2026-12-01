@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use garcon_base::log::{Logger, create_logger};
 use garcon_tls::{client_config_builder, verified_client_config};
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
 use rustls::crypto::ring::default_provider;
@@ -38,7 +39,10 @@ impl ClientTls {
 
     pub fn connector(&self) -> Result<Connector, TlsSetup> {
         let config = match self {
-            Self::Verified => verified_client_config().map_err(|_| TlsSetup)?,
+            Self::Verified => {
+                verified_client_config(|message| create_logger("tls-roots").warn(message))
+                    .map_err(|_| TlsSetup)?
+            }
             Self::Unverified => client_config_builder()
                 .map_err(|_| TlsSetup)?
                 .dangerous()

@@ -3,6 +3,7 @@
 use std::cell::{Cell, RefCell};
 use std::future::poll_fn;
 use std::io;
+use std::mem::MaybeUninit;
 use std::pin::Pin;
 use std::rc::Rc;
 use std::task::{Context, Poll, Waker};
@@ -47,9 +48,11 @@ pub(crate) enum BrowserRead {
 #[derive(PartialEq, Eq)]
 enum ReadBatch {
     Ready,
-    Buffered,
-    Exhausted,
+    HasFrame,
+    Prefetched,
 }
+
+const READ_AHEAD_LIMIT: usize = 8 * 1024;
 
 pub(crate) struct BrowserTransport<S> {
     codec: RefCell<WebSocket<ClientSocket<S>>>,
@@ -65,6 +68,7 @@ struct ClientIo<S> {
     hard_limit: usize,
     last_input: Instant,
     read_batch: ReadBatch,
+    next_read: Bytes,
 }
 
 impl<S: AsyncWrite + Unpin> ClientIo<S> {
@@ -108,17 +112,33 @@ impl<S: AsyncRead + Unpin> AsyncRead for ClientSocket<S> {
         buf: &mut ReadBuf<'_>,
     ) -> Poll<io::Result<()>> {
         let mut socket = self.0.borrow_mut();
-        // The codec has drained the complete frames. poll_frame turns this
-        // Pending into a read boundary rather than waiting for a wake.
-        if socket.read_batch != ReadBatch::Ready {
-            socket.read_batch = ReadBatch::Exhausted;
+        if socket.read_batch == ReadBatch::Prefetched {
+            return Poll::Pending;
+        }
+        if !socket.next_read.is_empty() {
+            let count = buf.remaining().min(socket.next_read.len());
+            buf.put_slice(&socket.next_read.split_to(count));
+            return Poll::Ready(Ok(()));
+        }
+        if socket.read_batch == ReadBatch::HasFrame && buf.remaining() > 0 {
+            socket.read_batch = ReadBatch::Ready;
+            // A real I/O wait already returns to the runtime. Only hold bytes
+            // from an immediately ready read, before the codec can process them.
+            let mut storage = [MaybeUninit::uninit(); READ_AHEAD_LIMIT];
+            let mut next = ReadBuf::uninit(&mut storage[..buf.remaining().min(READ_AHEAD_LIMIT)]);
+            std::task::ready!(Pin::new(&mut socket.socket).poll_read(cx, &mut next))?;
+            if next.filled().is_empty() {
+                return Poll::Ready(Ok(()));
+            }
+            socket.last_input = Instant::now();
+            socket.next_read = Bytes::copy_from_slice(next.filled());
+            socket.read_batch = ReadBatch::Prefetched;
             return Poll::Pending;
         }
         let before = buf.filled().len();
         let result = Pin::new(&mut socket.socket).poll_read(cx, buf);
         if buf.filled().len() > before {
             socket.last_input = Instant::now();
-            socket.read_batch = ReadBatch::Buffered;
         }
         result
     }
@@ -159,6 +179,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> BrowserTransport<S> {
             hard_limit: hard_write_limit,
             last_input: Instant::now(),
             read_batch: ReadBatch::Ready,
+            next_read: Bytes::new(),
         }));
         // The inflater checks an exclusive boundary; the shared Bun limit is inclusive.
         let limit = shared_message_limit.saturating_add(1);
@@ -195,7 +216,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> BrowserTransport<S> {
             Poll::Ready(result) => result,
             Poll::Pending => {
                 let mut socket = self.socket.borrow_mut();
-                if socket.read_batch == ReadBatch::Exhausted {
+                if socket.read_batch == ReadBatch::Prefetched {
                     socket.read_batch = ReadBatch::Ready;
                     return Poll::Ready(Ok(BrowserRead::NextBatch));
                 }
@@ -203,6 +224,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> BrowserTransport<S> {
             }
         };
         if let Ok(frame) = &result {
+            self.socket.borrow_mut().read_batch = ReadBatch::HasFrame;
             match frame.opcode() {
                 OpCode::Ping => {
                     // The codec stages the owed pong when the sink is driven.

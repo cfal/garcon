@@ -11,12 +11,12 @@ use garcon_agents_common::usage::{
     },
 };
 use garcon_base::{
-    abort_signal::AbortSignal,
     errors::{NamedError, SharedDiagnosticError},
     event_loop::EventLoopSteps,
 };
 use garcon_contract::usage::{AgentUsageReportStatus, UsageReadRequest, parse_agent_usage_report};
 use garcon_interface::{
+    abort_signal::AbortSignal,
     errors::{AgentIntegrationError, AgentIntegrationErrorCode},
     resources::ExecutorResult,
     usage_history::{AgentUsageHistory, AgentUsageReadRequest},

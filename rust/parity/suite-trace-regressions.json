@@ -3,12 +3,12 @@
   "lanes": {
     "local": [
       {
-        "suite": "integration-tests/tests/server/pi-scripted-persistence.test.ts",
-        "test": "scripted Pi persistence > indexes Pi transcripts for provider-neutral search after turns settle",
+        "suite": "integration-tests/tests/server/opencode-scripted-persistence.test.ts",
+        "test": "scripted OpenCode persistence > indexes settled OpenCode transcripts for provider-neutral search",
         "path": "$.chatOrder[\"transcript-search-status\"][\"1\"].global",
         "expected": "7 items",
         "actual": "5 items: [{\"type\":\"transcript-search-status\",\"chat\":null,\"detail\":\"opening\"},{\"type\":\"transcript-search-status\",\"chat\":null,\"d...",
-        "classification": "contract: missing degraded and rebuilding startup phases"
+        "note": "Rust skips the distinct degraded and rebuilding (empty 0/0 resync) phases between opening and ready."
       },
       {
         "suite": "integration-tests/tests/server/delegated-start-progress.test.ts",
@@ -26,14 +26,23 @@
         "actual": "17 items: [{\"type\":\"chat-processing-updated\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-processing-update..."
       },
       {
-        "suite": "integration-tests/tests/server/codex-scripted-terminal-errors.test.ts",
-        "test": "preserves terminal model_not_found failures through native pagination and restart",
-        "path": "$.receiveOrder[\"1\"][7]",
-        "expected": "2 items",
-        "actual": "3 items: [\"{{chatId1}}\",\"chat-processing-updated\",\"running\"]"
+        "suite": "integration-tests/tests/server/pi-scripted-persistence.test.ts",
+        "test": "scripted Pi persistence > indexes Pi transcripts for provider-neutral search after turns settle",
+        "path": "$.chatOrder[\"transcript-search-status\"][\"1\"].global",
+        "expected": "7 items",
+        "actual": "5 items: [{\"type\":\"transcript-search-status\",\"chat\":null,\"detail\":\"opening\"},{\"type\":\"transcript-search-status\",\"chat\":null,\"d...",
+        "classification": "contract: missing degraded and rebuilding startup phases"
       }
     ],
     "controller-dials": [
+      {
+        "suite": "integration-tests/tests/server/opencode-scripted-persistence.test.ts",
+        "test": "scripted OpenCode persistence > indexes settled OpenCode transcripts for provider-neutral search",
+        "path": "$.chatOrder[\"transcript-search-status\"][\"1\"].global",
+        "expected": "7 items",
+        "actual": "5 items: [{\"type\":\"transcript-search-status\",\"chat\":null,\"detail\":\"opening\"},{\"type\":\"transcript-search-status\",\"chat\":null,\"d...",
+        "note": "Rust skips the distinct degraded and rebuilding (empty 0/0 resync) phases between opening and ready."
+      },
       {
         "suite": "integration-tests/tests/server/codex-scripted-ledger.test.ts",
         "test": "[TLV5-L10.02-CODEX-SCRIPTED-01] reloads only the bound Codex thread without duplicating the frozen prefix",
@@ -41,20 +50,6 @@
         "expected": "18 items",
         "actual": "17 items: [{\"type\":\"chat-processing-updated\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-processing-update...",
         "intermittent": true
-      },
-      {
-        "suite": "integration-tests/tests/server/codex-scripted-steer.test.ts",
-        "test": "scripted Codex strict steering > steers the active turn once ahead of a paused future queue",
-        "path": "$.broadcastOrder[\"1\"][\"{{chatId1}}\"][3].type",
-        "expected": "\"chat-processing-updated\"",
-        "actual": "\"chat-messages\""
-      },
-      {
-        "suite": "integration-tests/tests/server/codex-scripted-terminal-errors.test.ts",
-        "test": "preserves terminal model_not_found failures through native pagination and restart",
-        "path": "$.broadcastOrder[\"1\"][\"{{chatId1}}\"]",
-        "expected": "22 items",
-        "actual": "21 items: [{\"type\":\"chat-processing-updated\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-messages\"},{\"type..."
       },
       {
         "suite": "integration-tests/tests/server/garcon-tickets.test.ts",
@@ -99,20 +94,20 @@
         "actual": "null"
       },
       {
-        "suite": "integration-tests/tests/server/scripted-agent-commands.test.ts",
-        "test": "scripted provider agent commands > claude accepts a child start with inherited selection and receives its private result through its real binary",
-        "path": "$.chatOrder[\"chat-activity-updated\"][\"1\"][\"{{chatId1}}\"]",
-        "expected": "5 items",
-        "actual": "2 items: [{\"type\":\"chat-activity-updated\",\"chat\":\"{{chatId1}}\",\"detail\":\"working\"},{\"type\":\"chat-activity-updated\",\"chat\":\"{{c...",
-        "intermittent": true
+        "suite": "integration-tests/tests/server/garcon-stop-agent.test.ts",
+        "test": "stop with remove=false releases parent locks before a synchronous child result",
+        "path": "$.chatOrder.transcript[\"1\"][\"{{chatId1}}\"][6].detail[3]",
+        "expected": "1 items",
+        "actual": "0 items: []",
+        "note": "Non-turn notice placement (ADR-033), pending projection update: Bun puts agent-start-outcome and agent-resume-outcome before the respective hidden run-ended rows on this lane, 3/3. Bun Local 3/3 puts both after, like native. The gap-free transcript and outcome payloads are unchanged."
       },
       {
-        "suite": "integration-tests/tests/server/scripted-agent-commands.test.ts",
-        "test": "scripted provider agent commands > claude accepts a child start with model-only selection and receives its private result through its real binary",
-        "path": "$.chatOrder[\"chat-activity-updated\"][\"1\"][\"{{chatId1}}\"]",
-        "expected": "5 items",
-        "actual": "2 items: [{\"type\":\"chat-activity-updated\",\"chat\":\"{{chatId1}}\",\"detail\":\"working\"},{\"type\":\"chat-activity-updated\",\"chat\":\"{{c...",
-        "intermittent": true
+        "suite": "integration-tests/tests/server/executor-rpc-continuity.test.ts",
+        "test": "a new chat start into a silent link fails in time without creating the chat (remote-controller-dials)",
+        "path": "$.broadcasts[\"[null,\\\"executors-changed\\\"]\"][\"1\"]",
+        "expected": "3 items",
+        "actual": "4 items: [{\"executors\":[{\"id\":\"local\",\"label\":\"Local\",\"kind\":\"local\",\"enabled\":true,\"direction\":null,\"allowControllerCli\":true...",
+        "note": "Both sockets receive an extra bulk-reconnecting state and retain EXECUTOR_BULK_UNAVAILABLE, which Bun does not set. Reproduced in both release samples of this lane at 662398497."
       }
     ],
     "worker-dials": [
@@ -159,25 +154,20 @@
         "actual": "null"
       },
       {
-        "suite": "integration-tests/tests/server/scripted-agent-commands.test.ts",
-        "test": "scripted provider agent commands > claude accepts a child start with explicit selection and receives its private result through its real binary",
-        "path": "$.chatOrder[\"chat-activity-updated\"][\"1\"][\"{{chatId1}}\"]",
-        "expected": "5 items",
-        "actual": "2 items: [{\"type\":\"chat-activity-updated\",\"chat\":\"{{chatId1}}\",\"detail\":\"working\"},{\"type\":\"chat-activity-updated\",\"chat\":\"{{c..."
+        "suite": "integration-tests/tests/server/garcon-stop-agent.test.ts",
+        "test": "stop with remove=false releases parent locks before a synchronous child result",
+        "path": "$.chatOrder.transcript[\"1\"][\"{{chatId1}}\"][6].detail[3]",
+        "expected": "1 items",
+        "actual": "0 items: []",
+        "note": "Non-turn notice placement (ADR-033), pending projection update: Bun puts agent-start-outcome and agent-resume-outcome before the respective hidden run-ended rows on this lane, 3/3. Bun Local 3/3 puts both after, like native. The gap-free transcript and outcome payloads are unchanged."
       },
       {
-        "suite": "integration-tests/tests/server/scripted-agent-commands.test.ts",
-        "test": "scripted provider agent commands > claude accepts a child start with inherited selection and receives its private result through its real binary",
-        "path": "$.chatOrder[\"chat-activity-updated\"][\"1\"][\"{{chatId1}}\"]",
-        "expected": "5 items",
-        "actual": "2 items: [{\"type\":\"chat-activity-updated\",\"chat\":\"{{chatId1}}\",\"detail\":\"working\"},{\"type\":\"chat-activity-updated\",\"chat\":\"{{c..."
-      },
-      {
-        "suite": "integration-tests/tests/server/scripted-agent-commands.test.ts",
-        "test": "scripted provider agent commands > claude accepts a child start with model-only selection and receives its private result through its real binary",
-        "path": "$.chatOrder[\"chat-activity-updated\"][\"1\"][\"{{chatId1}}\"]",
-        "expected": "5 items",
-        "actual": "2 items: [{\"type\":\"chat-activity-updated\",\"chat\":\"{{chatId1}}\",\"detail\":\"working\"},{\"type\":\"chat-activity-updated\",\"chat\":\"{{c..."
+        "suite": "integration-tests/tests/server/executor-rpc-continuity.test.ts",
+        "test": "a new chat start into a silent link fails in time without creating the chat (remote-executor-dials)",
+        "path": "$.broadcasts[\"[null,\\\"executors-changed\\\"]\"][\"1\"]",
+        "expected": "3 items",
+        "actual": "4 items: [{\"executors\":[{\"id\":\"local\",\"label\":\"Local\",\"kind\":\"local\",\"enabled\":true,\"direction\":null,\"allowControllerCli\":true...",
+        "note": "Both sockets receive an extra bulk-reconnecting state and retain EXECUTOR_BULK_UNAVAILABLE, which Bun does not set. Reproduced in both release samples of this lane at 662398497."
       }
     ]
   }

@@ -272,8 +272,7 @@ async fn inherits_authenticated_route_wrapping_and_rejects_missing_credentials()
             unported_log: None,
         },
         Rc::new(MissingCredentials),
-    )
-    .unwrap();
+    );
     let response = router
         .handle(
             request(json!({"nativeSessionId":SESSION})),

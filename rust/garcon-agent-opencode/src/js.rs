@@ -11,7 +11,8 @@ use std::rc::Rc;
 use std::sync::LazyLock;
 
 use garcon_base::errors::NamedError;
-pub use garcon_base::{abort_signal::AbortSignal, errors::SharedDiagnosticError as SharedError};
+pub use garcon_base::errors::SharedDiagnosticError as SharedError;
+pub use garcon_interface::abort_signal::AbortSignal;
 use garcon_js::json::Opaque;
 use garcon_js::trim;
 use indexmap::IndexMap;

@@ -52,3 +52,9 @@ named with its count.
 | server-agents/codex/src/agents/codex/__tests__/transcript.test.js | 10 | tests | `tests/app_server_client/transcript.rs`: `native_evidence_keeps_pathless_identity_but_fails_closed_for_explicit_load`. Suite `codex-native-path-preservation.test.ts`. |
 | server-agents/codex/src/agents/codex/__tests__/usage-format.test.ts | 26 | tests | `tests/usage_format.rs`: `recorded_codex_usage_lines_match`, `codex_usage_tracks_baselines_and_clone_branches_through_whole_scans`. Recordings `usage-format` (174 cases) and `usage-format-scan` (4 cases). |
 | server-agents/codex/src/agents/codex/__tests__/user-input.test.ts | 10 | tests | `tests/user_input.rs`: `synchronous_questions_and_historical_answers_match_recorded_cases`. Recording `user-input` (225 cases). |
+
+**Rollout materialization timing.** `src/app_server/durability/tests.rs` uses a
+paused Tokio clock and a filesystem double. A rollout that appears at 3 ms is
+observed at 7 ms; an absent rollout uses the steady 250 ms cadence after the
+early retries and returns the same error at the configured deadline.
+Restoring a fixed first retry fails the quick-materialization test.
