@@ -126,6 +126,29 @@ async fn starts_the_lookup_before_a_caller_can_clear_the_cache() {
 }
 
 #[tokio::test]
+async fn shares_an_immediately_failed_lookup_with_the_next_caller_in_the_same_poll() {
+    LocalSet::new()
+        .run_until(async {
+            let cache = LatestVersionCache::default();
+            let first = cache.get(
+                "shared".into(),
+                Box::new(|| async { Err("npm could not start".into()) }.boxed_local()),
+                false,
+            );
+            let second = cache.get("shared".into(), version(Some("2.0.0")), false);
+            assert_eq!(tokio::join!(first, second), (None, None));
+            assert_eq!(
+                cache
+                    .get("shared".into(), version(Some("3.0.0")), false)
+                    .await
+                    .as_deref(),
+                Some("3.0.0")
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn shares_a_lookup_after_one_caller_leaves_and_forgets_failures() {
     LocalSet::new()
         .run_until(async {

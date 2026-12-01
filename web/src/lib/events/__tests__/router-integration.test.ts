@@ -4,6 +4,7 @@ import { flushSync } from 'svelte';
 import RouterIntegrationHost from './RouterIntegrationHost.svelte';
 import type { EventRouterStores } from '../router.svelte';
 import { WsConnection } from '$lib/ws/connection.svelte';
+import { ChatProcessingReconciler } from '$lib/ws/chat-processing-reconciler.svelte.js';
 import { createDrainCursor } from '$lib/ws/drain';
 import ReconnectCoordinatorTestHost from '$lib/ws/__tests__/ReconnectCoordinatorTestHost.svelte';
 import { ChatTranscriptCache } from '$lib/chat/transcript/chat-transcript-cache.svelte.js';
@@ -263,7 +264,9 @@ it('keeps a fork failure that arrives on the socket before the acceptance reply'
 	const turnId = 'fork-turn';
 	const pendingReply = lifecycles.trackTurnReply(chatId);
 	const reply = Promise.withResolvers<string>();
-	const applied = reply.promise.then((acceptedTurnId) => pendingReply.beginTurn(acceptedTurnId));
+	const applied = reply.promise.then((acceptedTurnId) =>
+		pendingReply.apply({ status: 'accepted', chatId, turnId: acceptedTurnId }),
+	);
 	try {
 		connection.connect('token');
 		socket.open();
@@ -284,6 +287,54 @@ it('keeps a fork failure that arrives on the socket before the acceptance reply'
 		vi.unstubAllGlobals();
 	}
 });
+
+it.each(['stop', 'idle update', 'reconnect idle snapshot'] as const)(
+	'does not revive an idle chat after a %s without a run terminal', (signal) => {
+		const socket = new RouterTestSocket();
+		vi.stubGlobal('WebSocket', class extends RouterTestSocket {
+			constructor() { super(); return socket; }
+		});
+		const connection = new WsConnection();
+		const sessions = {
+			applyProcessingEvent: vi.fn(),
+			processingPhase: () => null,
+			reconcileProcessing: () => [],
+		};
+		const processing = new ChatProcessingReconciler(connection, sessions);
+		const lifecycles = new ConversationLifecycleRegistry({
+			sessions,
+			processing,
+			pushEvents: connection,
+			conversationUi: { clearTurnPermissionRequestsForChat: vi.fn() },
+		});
+		const chatId = 'pending-chat';
+		const pendingReply = lifecycles.trackTurnReply(chatId);
+		try {
+			connection.connect('token');
+			socket.open();
+			if (signal === 'stop') {
+				socket.message({ type: 'chat-session-stopped', chatId, intent: 'stop', outcome: 'interrupt-requested' });
+			} else if (signal === 'idle update') {
+				socket.message({ type: 'chat-processing-updated', chatId, phase: null });
+			} else {
+				socket.message({ type: 'reconnect-state', serverInstanceId: 'server-1',
+					processing: { outcome: 'snapshot', chats: [] }, controlResults: [] });
+			}
+			expect(pendingReply.apply({ status: 'accepted', chatId, turnId: 'turn-1' })).toBe(false);
+			expect(lifecycles.get(chatId)).toBeNull();
+			// The same evidence must not block acceptance of a later request.
+			const next = lifecycles.trackTurnReply(chatId);
+			expect(next.apply({ status: 'accepted', chatId, turnId: 'turn-2' })).toBe(true);
+			next.dispose();
+		} finally {
+			pendingReply.dispose();
+			lifecycles.destroy();
+			processing.destroy();
+			connection.disconnect();
+			vi.unstubAllGlobals();
+		}
+	},
+);
 
 describe('event router integration', () => {
 	afterEach(() => {

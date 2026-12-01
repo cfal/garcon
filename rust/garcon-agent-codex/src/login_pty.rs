@@ -65,7 +65,8 @@ pub(crate) async fn spawn_codex_login_pty(
             let status = loop {
                 match child.try_wait() {
                     Ok(None) if stop.is_cancelled() => {
-                        break child.kill().and_then(|()| child.wait());
+                        let _ = child.kill();
+                        break child.wait();
                     }
                     Ok(None) => std::thread::sleep(Duration::from_millis(8)),
                     Ok(Some(status)) => break Ok(status),

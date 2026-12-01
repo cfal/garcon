@@ -812,7 +812,7 @@ fn spawn_login_process(
             let status = tokio::select! {
                 biased;
                 exit = process.wait() => exit?,
-                _ = cancelled.cancelled() => { process.start_kill()?; process.wait().await? }
+                _ = cancelled.cancelled() => { let _ = process.start_kill(); process.wait().await? }
             };
             Ok(status.code().unwrap_or(1))
         });

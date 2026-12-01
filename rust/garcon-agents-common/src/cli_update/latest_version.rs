@@ -9,7 +9,7 @@ use futures::{
     FutureExt,
     future::{LocalBoxFuture, Shared},
 };
-use garcon_base::event_loop::spawn_started;
+use garcon_base::event_loop::{microtask_hop, spawn_started};
 use garcon_js::{
     clock::{Clock, SystemClock},
     encode_uri_component, json,
@@ -78,7 +78,9 @@ impl LatestVersionCache {
         let lookup_key = key.clone();
         let lookup = lookup();
         let value = async move {
-            match lookup.await {
+            let result = lookup.await;
+            microtask_hop().await;
+            match result {
                 Ok(version) => {
                     let version = version.filter(|version| is_cli_version(version));
                     let ttl = if version.is_some() {

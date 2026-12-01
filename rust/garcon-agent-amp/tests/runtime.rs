@@ -149,7 +149,7 @@ async fn starts_steer_preparation_before_the_caller_can_continue() {
                 release.notify_one();
                 assert_eq!(steer.await.unwrap(), AgentSteerResult::Accepted);
                 terminal.notified().await;
-                runtime.shutdown();
+                runtime.shutdown().await;
             })
             .await
             .unwrap();
@@ -194,12 +194,14 @@ async fn publishes_amp_web_inputs_suppresses_local_echoes_and_acknowledges_steer
             runtime.run_turn(AmpResumeRequest { start: request(root.path(), "fail", failure_events.clone(), failed.clone()), agent_session_id: ID.to_owned() }).await.unwrap();
             failed.notified().await;
             assert_eq!(events.borrow().len(), prior_events);
-            let failure_events = failure_events.borrow();
-            let output = failure_events.iter().filter(|event| !matches!(event, AgentRuntimeEvent::Steerable)).collect::<Vec<_>>();
-            assert!(matches!(output.as_slice(), [AgentRuntimeEvent::RunEnded {
-                run_id, outcome: ProviderRunOutcome::Failed { error: Some(error) }, ..
-            }] if run_id == "fail" && error.message.as_deref() == Some("Amp process exited before result (code 7)")));
-            runtime.shutdown();
+            {
+                let failure_events = failure_events.borrow();
+                let output = failure_events.iter().filter(|event| !matches!(event, AgentRuntimeEvent::Steerable)).collect::<Vec<_>>();
+                assert!(matches!(output.as_slice(), [AgentRuntimeEvent::RunEnded {
+                    run_id, outcome: ProviderRunOutcome::Failed { error: Some(error) }, ..
+                }] if run_id == "fail" && error.message.as_deref() == Some("Amp process exited before result (code 7)")));
+            }
+            runtime.shutdown().await;
         }).await.unwrap();
     }).await;
 }
@@ -309,7 +311,7 @@ async fn reports_the_run_steerable_once_its_amp_process_is_registered() {
                     .count(),
                 1
             );
-            runtime.shutdown();
+            runtime.shutdown().await;
         })
         .await;
 }
@@ -378,7 +380,7 @@ async fn resolves_startsession_on_thread_init_before_the_turn_finishes() {
                 );
                 terminal.notified().await;
                 assert!(runtime.running_sessions().is_empty());
-                runtime.shutdown();
+                runtime.shutdown().await;
             })
             .await
             .unwrap();
@@ -587,7 +589,7 @@ async fn a_cli_that_cannot_be_started_is_reported_as_the_original_reports_it() {
                         .map(|_| ()),
                 ),
             ];
-            runtime.shutdown();
+            runtime.shutdown().await;
 
             // The thread is created by a CLI that exists; the turn is launched by the missing one.
             let vanishing = Rc::new(create_amp_config(Rc::new(Vanishing {
@@ -610,7 +612,7 @@ async fn a_cli_that_cannot_be_started_is_reported_as_the_original_reports_it() {
                     .map(|_| ()),
             ));
             let running = runtime.running_sessions();
-            runtime.shutdown();
+            runtime.shutdown().await;
 
             assert_eq!(
                 json!({
@@ -682,7 +684,7 @@ async fn keeps_malformed_output_and_stderr_content_out_of_diagnostics() {
                         ..
                     })
                 ));
-                runtime.shutdown();
+                runtime.shutdown().await;
             })
             .await
             .unwrap();
@@ -762,7 +764,7 @@ async fn releases_session_sources_without_killing_a_sibling() {
                     assert!(runtime.capture_steer_target(SIBLING_ID).is_some());
                     assert!(!logger.has(exited(SIBLING_ID)));
 
-                    runtime.shutdown();
+                    runtime.shutdown().await;
                     sibling_turn.await.unwrap();
                 })
                 .await
@@ -831,7 +833,7 @@ async fn rejects_a_native_thread_collision_without_disturbing_the_original_chat(
                 terminal.notified().await;
                 assert_amp_reply(&owner.borrow());
                 assert!(colliding.borrow().is_empty());
-                runtime.shutdown();
+                runtime.shutdown().await;
             })
             .await
             .unwrap();
@@ -870,7 +872,7 @@ async fn marks_aborted_sessions_safely_and_allows_a_later_resume_on_the_same_thr
                     .await
                     .unwrap();
                 assert_amp_reply(&resumed.borrow());
-                runtime.shutdown();
+                runtime.shutdown().await;
             })
             .await
             .unwrap();
@@ -997,7 +999,7 @@ async fn admission_cancellation_rejects_a_real_blocked_pipe_write_after_child_ex
                         .iter()
                         .any(|event| matches!(event, AgentRuntimeEvent::Steerable))
                 );
-                runtime.shutdown();
+                runtime.shutdown().await;
             })
             .await
             .unwrap();
@@ -1060,7 +1062,7 @@ async fn a_real_child_exiting_before_reading_a_large_prompt_reports_its_exit_cod
                 AgentRuntimeEvent::RunEnded { .. } => false,
                 _ => true,
             }));
-            runtime.shutdown();
+            runtime.shutdown().await;
         })
         .await;
 }
@@ -1134,6 +1136,7 @@ async fn stop_pending_write(resume: bool, action: StopPath) {
     wait_for_marker(root.path(), "input-blocked").await;
     assert!(!launch.is_finished(), "the child did not read its prompt");
     let mut stopping = None;
+    let mut shutdown = None;
     match action {
         StopPath::Signal => signal.cancel(),
         StopPath::Abort => {
@@ -1143,7 +1146,7 @@ async fn stop_pending_write(resume: bool, action: StopPath) {
             ));
         }
         StopPath::Release => runtime.release_session("synthetic-chat", Some(ID)),
-        StopPath::Shutdown => runtime.shutdown(),
+        StopPath::Shutdown => shutdown = Some(runtime.shutdown()),
     }
     wait_for_marker(root.path(), "input-terminated").await;
     fs::write(root.path().join("exit-blocked-input"), "")
@@ -1157,6 +1160,9 @@ async fn stop_pending_write(resume: bool, action: StopPath) {
     if let Some(stopping) = stopping {
         assert!(stopping.await.unwrap().unwrap());
     }
+    if let Some(shutdown) = shutdown {
+        shutdown.await;
+    }
     while !runtime.running_sessions().is_empty() {
         tokio::task::yield_now().await;
     }
@@ -1166,7 +1172,7 @@ async fn stop_pending_write(resume: bool, action: StopPath) {
             .iter()
             .any(|event| matches!(event, AgentRuntimeEvent::Steerable))
     );
-    runtime.shutdown();
+    runtime.shutdown().await;
 }
 
 #[tokio::test]
@@ -1207,7 +1213,7 @@ async fn release_during_admission_prevents_a_late_spawn() {
                 let error = running.await.unwrap().unwrap_err();
                 assert_eq!(error.to_string(), "Amp session was retired before launch");
                 assert!(runtime.running_sessions().is_empty());
-                runtime.shutdown();
+                runtime.shutdown().await;
             })
             .await
             .unwrap();
@@ -1263,7 +1269,7 @@ async fn kills_and_rolls_back_a_process_whose_prompt_write_fails_synchronously()
                     DEFAULT_TIMINGS,
                 );
                 fail_on_prompt_write(root.path(), &runtime).await;
-                runtime.shutdown();
+                runtime.shutdown().await;
             })
             .await
             .unwrap();
@@ -1334,7 +1340,7 @@ async fn tlv5_l07_07_amp_unit_01_retires_an_established_source_only_after_a_fres
                 assert_eq!(replacement.agent_session_id, SIBLING_ID);
                 logger.wait_for(first_exited).await;
                 assert_eq!(events.borrow().len(), before);
-                runtime.shutdown();
+                runtime.shutdown().await;
             })
             .await
             .unwrap();
@@ -1455,7 +1461,7 @@ async fn overlapping_turns(close_publisher: bool) {
             .unwrap();
         resumed.await.unwrap().unwrap();
         assert_amp_reply(&second.borrow());
-        runtime.shutdown();
+        runtime.shutdown().await;
     })
     .await
     .unwrap();
