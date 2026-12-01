@@ -2,6 +2,8 @@ import { expect, test } from 'bun:test';
 import type { TerminalMetadata, TerminalOutputChunk, TerminalStreamServerMessage } from '../../../../common/terminal.js';
 import type { TraceRecord } from '../trace-sink.js';
 import type { FixtureTraceAlias } from '../trace-literals.js';
+import { decodeTraceTests, serializeTraceTests } from '../trace-storage.js';
+import { TRACE_STRING_LIMIT } from '../trace-string-digest.js';
 import { traceGroup } from '../trace-unstable.js';
 import { PROJECTION_VERSION } from '../chat-order.js';
 import { compareTraces, groupTrace, mergeTraces, strictGolden, type Traces } from '../traces.js';
@@ -74,6 +76,17 @@ test('compares the same terminal bytes across replay and live output chunkings',
   expect(original.get(suite)?.terminal).toMatchObject({
     broadcasts: { [traceGroup(null, 'terminal-status')]: { 1: [{ terminal: { outputByteOffset: 11 } }] } },
   });
+});
+
+test('compacted terminal data still compares exact bytes across chunkings', () => {
+  const data = 'x'.repeat(TRACE_STRING_LIMIT + 1);
+  const original = trace(attached([]), output(1, data), terminated);
+  const text = serializeTraceTests(original.get(suite)!);
+  const compact = new Map([[suite, decodeTraceTests(text)]]);
+  expect(text).toContain('literalStringDigestPaths');
+  const replay = (last: string) => trace(attached([{ sequence: 1, data: data.slice(1) }]), output(2, last), terminated);
+  expect(compareTraces(compact, replay('x')).problems).toEqual([]);
+  expect(compareTraces(compact, replay('y')).problems[0]?.difference.path).toEndWith('.output.data');
 });
 
 test('aliases registered terminal literals after joining chunks without changing other bytes', () => {

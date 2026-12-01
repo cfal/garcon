@@ -174,6 +174,32 @@ test('deletion allows only a repeat of the last whole processing frame on the sa
   }
 });
 
+test('deletion repeats stop at the first changed processing payload or other frame', () => {
+  const chat = 'provisional-chat';
+  const onChat = (type: string, payload: Record<string, Json> = {}) => frame(chat, type, payload, 3);
+  const idle = onChat('chat-processing-updated', { phase: null });
+  const running = onChat('chat-processing-updated', { phase: 'running' });
+  const created = onChat('chat-session-created');
+  const activity = onChat('chat-activity-updated', { activityStatus: 'working' });
+  const rows = onChat('chat-messages', { firstOrdinal: 1, lastOrdinal: 1, messages: [{ ordinal: 1 }] });
+  const tail = [running, idle, onChat('chat-session-deleted')];
+  const path = '$.chatOrder.deletion["3"]["provisional-chat"]';
+  for (const controller of ['original', 'rust'] as const) {
+    const compare = (goldens: Traces, actual: Traces) => compareSuiteTrace(suite, { goldens, known: [], exclusions: [] }, actual, controller);
+    for (const otherFrame of [rows, activity]) {
+      for (const prefix of [tail, [...tail, created]]) {
+        expect(compare(capture(...prefix, running, otherFrame, idle), capture(...prefix, running, idle, otherFrame))
+          .problems[0]?.difference.path).toStartWith(path);
+      }
+    }
+    for (const barrier of [created, activity, running, onChat('chat-processing-updated', { phase: null, reason: 'changed' })]) {
+      expect(compare(capture(...tail, barrier), capture(...tail, barrier, idle)).problems[0]?.difference.path).toBe(path);
+    }
+    expect(compare(capture(...tail, created), capture(...tail, idle, idle, created))).toMatchObject({ problems: [],
+      republications: expect.arrayContaining([{ suite, test: title, path, expected: 0, actual: 2 }]) });
+  }
+});
+
 test('does not impose the original exceptions as ordering invariants', () => {
   const phase = (value: string | null) => frame('chat-a', 'chat-processing-updated', { phase: value });
   const failedBeforeCommit = frame('chat-a', 'agent-run-failed', { turnId: 'literal' });
@@ -513,6 +539,18 @@ test('only collapses identical processing, activity, and reload progress payload
       expect(problems[0]?.difference.path).toStartWith(event.stream === 'replies' ? '$.replyPayloads' : '$.broadcasts');
     }
   }
+});
+
+test('an idle repeat after a run outcome cannot replace the idle transition before it', () => {
+  const phase = (value: string | null) => frame('chat-a', 'chat-processing-updated', { phase: value });
+  const running = phase('running');
+  const idle = phase(null);
+  const finished = frame('chat-a', 'agent-run-finished', { turnId: 'turn' });
+  const goldens = capture(running, idle, finished, idle);
+  const compare = (actual: Traces) => compareSuiteTrace(suite, { goldens, known: [], exclusions: [] }, actual, 'rust');
+  expect(compare(capture(running, idle, finished)).problems).toEqual([]);
+  expect(compare(capture(running, finished, idle)).problems[0]?.difference.path)
+    .toBe('$.chatOrder.processing["1"]["chat-a"][1].detail');
 });
 
 test('frees the stored position of a controller notice written outside a turn, within the order constraints', () => {
