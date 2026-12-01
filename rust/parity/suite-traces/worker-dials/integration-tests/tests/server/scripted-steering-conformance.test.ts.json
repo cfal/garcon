@@ -10398,7 +10398,7 @@
     }
   },
   "OpenCode scripted steering conformance > uses queue position 0 as same-turn steering input exactly once": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -10542,7 +10542,7 @@
                 "entries": [
                   {
                     "attachments": [],
-                    "content": "SCRIPTED_OPENCODE_QUEUE_STEER_PROMPT_{{token1}}",
+                    "content": "SCRIPTED_OPENCODE_QUEUE_STEER_PROMPT_{{marker2}}",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "turn",
@@ -10568,7 +10568,7 @@
                 "entries": [
                   {
                     "attachments": [],
-                    "content": "SCRIPTED_OPENCODE_QUEUE_STEER_PROMPT_{{token1}}",
+                    "content": "SCRIPTED_OPENCODE_QUEUE_STEER_PROMPT_{{marker2}}",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "turn",
@@ -10577,7 +10577,7 @@
                   },
                   {
                     "attachments": [],
-                    "content": "SCRIPTED_OPENCODE_QUEUE_FUTURE_PROMPT_{{token2}}",
+                    "content": "SCRIPTED_OPENCODE_QUEUE_FUTURE_PROMPT_{{marker3}}",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "turn",
@@ -10603,7 +10603,7 @@
                 "entries": [
                   {
                     "attachments": [],
-                    "content": "SCRIPTED_OPENCODE_QUEUE_STEER_PROMPT_{{token1}}",
+                    "content": "SCRIPTED_OPENCODE_QUEUE_STEER_PROMPT_{{marker2}}",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "turn",
@@ -10612,7 +10612,7 @@
                   },
                   {
                     "attachments": [],
-                    "content": "SCRIPTED_OPENCODE_QUEUE_FUTURE_PROMPT_{{token2}}",
+                    "content": "SCRIPTED_OPENCODE_QUEUE_FUTURE_PROMPT_{{marker3}}",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "turn",
@@ -10642,7 +10642,7 @@
                 "entries": [
                   {
                     "attachments": [],
-                    "content": "SCRIPTED_OPENCODE_QUEUE_STEER_PROMPT_{{token1}}",
+                    "content": "SCRIPTED_OPENCODE_QUEUE_STEER_PROMPT_{{marker2}}",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "turn",
@@ -10651,7 +10651,7 @@
                   },
                   {
                     "attachments": [],
-                    "content": "SCRIPTED_OPENCODE_QUEUE_FUTURE_PROMPT_{{token2}}",
+                    "content": "SCRIPTED_OPENCODE_QUEUE_FUTURE_PROMPT_{{marker3}}",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "turn",
@@ -10681,7 +10681,7 @@
                 "entries": [
                   {
                     "attachments": [],
-                    "content": "SCRIPTED_OPENCODE_QUEUE_FUTURE_PROMPT_{{token2}}",
+                    "content": "SCRIPTED_OPENCODE_QUEUE_FUTURE_PROMPT_{{marker3}}",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "turn",
@@ -10717,7 +10717,7 @@
                 "entries": [
                   {
                     "attachments": [],
-                    "content": "SCRIPTED_OPENCODE_QUEUE_FUTURE_PROMPT_{{token2}}",
+                    "content": "SCRIPTED_OPENCODE_QUEUE_FUTURE_PROMPT_{{marker3}}",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "turn",
@@ -10789,7 +10789,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "SCRIPTED_OPENCODE_QUEUE_FIRST_PROMPT_{{token3}}",
+                  "content": "SCRIPTED_OPENCODE_QUEUE_FIRST_PROMPT_{{marker1}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -10819,7 +10819,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "SCRIPTED_OPENCODE_QUEUE_STEER_PROMPT_{{token1}}",
+                  "content": "SCRIPTED_OPENCODE_QUEUE_STEER_PROMPT_{{marker2}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -10840,7 +10840,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "SCRIPTED_OPENCODE_QUEUE_FIRST_REPLY_{{token4}}",
+                  "content": "SCRIPTED_OPENCODE_QUEUE_FIRST_REPLY_{{marker4}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -10858,7 +10858,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "SCRIPTED_OPENCODE_QUEUE_STEER_REPLY_{{token5}}",
+                  "content": "SCRIPTED_OPENCODE_QUEUE_STEER_REPLY_{{marker5}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -10886,7 +10886,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "SCRIPTED_OPENCODE_QUEUE_FUTURE_PROMPT_{{token2}}",
+                  "content": "SCRIPTED_OPENCODE_QUEUE_FUTURE_PROMPT_{{marker3}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -10899,7 +10899,7 @@
             "resendCandidates": [
               {
                 "attachmentNames": [],
-                "content": "SCRIPTED_OPENCODE_QUEUE_FUTURE_PROMPT_{{token2}}",
+                "content": "SCRIPTED_OPENCODE_QUEUE_FUTURE_PROMPT_{{marker3}}",
                 "ordinal": 7
               }
             ],
@@ -10913,7 +10913,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "SCRIPTED_OPENCODE_QUEUE_FUTURE_REPLY_{{token6}}",
+                  "content": "SCRIPTED_OPENCODE_QUEUE_FUTURE_REPLY_{{marker6}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -11614,7 +11614,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -11664,7 +11665,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -11824,98 +11826,10 @@
           }
         ]
       }
-    },
-    "tokenAnchors": [
-      {
-        "path": [
-          "broadcasts",
-          "[\"{{chatId1}}\",\"chat-execution-control-updated\"]",
-          "1",
-          0,
-          "control",
-          "queue",
-          "entries",
-          0,
-          "content"
-        ],
-        "slot": 0,
-        "kind": "hex:32"
-      },
-      {
-        "path": [
-          "broadcasts",
-          "[\"{{chatId1}}\",\"chat-execution-control-updated\"]",
-          "1",
-          1,
-          "control",
-          "queue",
-          "entries",
-          1,
-          "content"
-        ],
-        "slot": 0,
-        "kind": "hex:32"
-      },
-      {
-        "path": [
-          "broadcasts",
-          "[\"{{chatId1}}\",\"chat-messages\"]",
-          "1",
-          0,
-          "messages",
-          0,
-          "message",
-          "content"
-        ],
-        "slot": 0,
-        "kind": "hex:32"
-      },
-      {
-        "path": [
-          "broadcasts",
-          "[\"{{chatId1}}\",\"chat-messages\"]",
-          "1",
-          3,
-          "messages",
-          0,
-          "message",
-          "content"
-        ],
-        "slot": 0,
-        "kind": "hex:32"
-      },
-      {
-        "path": [
-          "broadcasts",
-          "[\"{{chatId1}}\",\"chat-messages\"]",
-          "1",
-          4,
-          "messages",
-          0,
-          "message",
-          "content"
-        ],
-        "slot": 0,
-        "kind": "hex:32"
-      },
-      {
-        "path": [
-          "broadcasts",
-          "[\"{{chatId1}}\",\"chat-messages\"]",
-          "1",
-          7,
-          "messages",
-          0,
-          "message",
-          "content"
-        ],
-        "slot": 0,
-        "kind": "hex:32"
-      }
-    ]
+    }
   },
   "OpenCode scripted steering conformance > uses queue position 1 as same-turn steering input exactly once": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -12059,7 +11973,7 @@
                 "entries": [
                   {
                     "attachments": [],
-                    "content": "SCRIPTED_OPENCODE_QUEUE_FUTURE_PROMPT_{{token1}}",
+                    "content": "SCRIPTED_OPENCODE_QUEUE_FUTURE_PROMPT_{{marker2}}",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "turn",
@@ -12085,7 +11999,7 @@
                 "entries": [
                   {
                     "attachments": [],
-                    "content": "SCRIPTED_OPENCODE_QUEUE_FUTURE_PROMPT_{{token1}}",
+                    "content": "SCRIPTED_OPENCODE_QUEUE_FUTURE_PROMPT_{{marker2}}",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "turn",
@@ -12094,7 +12008,7 @@
                   },
                   {
                     "attachments": [],
-                    "content": "SCRIPTED_OPENCODE_QUEUE_STEER_PROMPT_{{token2}}",
+                    "content": "SCRIPTED_OPENCODE_QUEUE_STEER_PROMPT_{{marker3}}",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "turn",
@@ -12120,7 +12034,7 @@
                 "entries": [
                   {
                     "attachments": [],
-                    "content": "SCRIPTED_OPENCODE_QUEUE_FUTURE_PROMPT_{{token1}}",
+                    "content": "SCRIPTED_OPENCODE_QUEUE_FUTURE_PROMPT_{{marker2}}",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "turn",
@@ -12129,7 +12043,7 @@
                   },
                   {
                     "attachments": [],
-                    "content": "SCRIPTED_OPENCODE_QUEUE_STEER_PROMPT_{{token2}}",
+                    "content": "SCRIPTED_OPENCODE_QUEUE_STEER_PROMPT_{{marker3}}",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "turn",
@@ -12159,7 +12073,7 @@
                 "entries": [
                   {
                     "attachments": [],
-                    "content": "SCRIPTED_OPENCODE_QUEUE_FUTURE_PROMPT_{{token1}}",
+                    "content": "SCRIPTED_OPENCODE_QUEUE_FUTURE_PROMPT_{{marker2}}",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "turn",
@@ -12168,7 +12082,7 @@
                   },
                   {
                     "attachments": [],
-                    "content": "SCRIPTED_OPENCODE_QUEUE_STEER_PROMPT_{{token2}}",
+                    "content": "SCRIPTED_OPENCODE_QUEUE_STEER_PROMPT_{{marker3}}",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "turn",
@@ -12198,7 +12112,7 @@
                 "entries": [
                   {
                     "attachments": [],
-                    "content": "SCRIPTED_OPENCODE_QUEUE_FUTURE_PROMPT_{{token1}}",
+                    "content": "SCRIPTED_OPENCODE_QUEUE_FUTURE_PROMPT_{{marker2}}",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "turn",
@@ -12234,7 +12148,7 @@
                 "entries": [
                   {
                     "attachments": [],
-                    "content": "SCRIPTED_OPENCODE_QUEUE_FUTURE_PROMPT_{{token1}}",
+                    "content": "SCRIPTED_OPENCODE_QUEUE_FUTURE_PROMPT_{{marker2}}",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "turn",
@@ -12306,7 +12220,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "SCRIPTED_OPENCODE_QUEUE_FIRST_PROMPT_{{token3}}",
+                  "content": "SCRIPTED_OPENCODE_QUEUE_FIRST_PROMPT_{{marker1}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -12336,7 +12250,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "SCRIPTED_OPENCODE_QUEUE_STEER_PROMPT_{{token2}}",
+                  "content": "SCRIPTED_OPENCODE_QUEUE_STEER_PROMPT_{{marker3}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -12357,7 +12271,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "SCRIPTED_OPENCODE_QUEUE_FIRST_REPLY_{{token4}}",
+                  "content": "SCRIPTED_OPENCODE_QUEUE_FIRST_REPLY_{{marker4}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -12375,7 +12289,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "SCRIPTED_OPENCODE_QUEUE_STEER_REPLY_{{token5}}",
+                  "content": "SCRIPTED_OPENCODE_QUEUE_STEER_REPLY_{{marker5}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -12403,7 +12317,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "SCRIPTED_OPENCODE_QUEUE_FUTURE_PROMPT_{{token1}}",
+                  "content": "SCRIPTED_OPENCODE_QUEUE_FUTURE_PROMPT_{{marker2}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -12416,7 +12330,7 @@
             "resendCandidates": [
               {
                 "attachmentNames": [],
-                "content": "SCRIPTED_OPENCODE_QUEUE_FUTURE_PROMPT_{{token1}}",
+                "content": "SCRIPTED_OPENCODE_QUEUE_FUTURE_PROMPT_{{marker2}}",
                 "ordinal": 7
               }
             ],
@@ -12430,7 +12344,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "SCRIPTED_OPENCODE_QUEUE_FUTURE_REPLY_{{token6}}",
+                  "content": "SCRIPTED_OPENCODE_QUEUE_FUTURE_REPLY_{{marker6}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -13131,7 +13045,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -13181,7 +13096,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -13341,94 +13257,6 @@
           }
         ]
       }
-    },
-    "tokenAnchors": [
-      {
-        "path": [
-          "broadcasts",
-          "[\"{{chatId1}}\",\"chat-execution-control-updated\"]",
-          "1",
-          0,
-          "control",
-          "queue",
-          "entries",
-          0,
-          "content"
-        ],
-        "slot": 0,
-        "kind": "hex:32"
-      },
-      {
-        "path": [
-          "broadcasts",
-          "[\"{{chatId1}}\",\"chat-execution-control-updated\"]",
-          "1",
-          1,
-          "control",
-          "queue",
-          "entries",
-          1,
-          "content"
-        ],
-        "slot": 0,
-        "kind": "hex:32"
-      },
-      {
-        "path": [
-          "broadcasts",
-          "[\"{{chatId1}}\",\"chat-messages\"]",
-          "1",
-          0,
-          "messages",
-          0,
-          "message",
-          "content"
-        ],
-        "slot": 0,
-        "kind": "hex:32"
-      },
-      {
-        "path": [
-          "broadcasts",
-          "[\"{{chatId1}}\",\"chat-messages\"]",
-          "1",
-          3,
-          "messages",
-          0,
-          "message",
-          "content"
-        ],
-        "slot": 0,
-        "kind": "hex:32"
-      },
-      {
-        "path": [
-          "broadcasts",
-          "[\"{{chatId1}}\",\"chat-messages\"]",
-          "1",
-          4,
-          "messages",
-          0,
-          "message",
-          "content"
-        ],
-        "slot": 0,
-        "kind": "hex:32"
-      },
-      {
-        "path": [
-          "broadcasts",
-          "[\"{{chatId1}}\",\"chat-messages\"]",
-          "1",
-          7,
-          "messages",
-          0,
-          "message",
-          "content"
-        ],
-        "slot": 0,
-        "kind": "hex:32"
-      }
-    ]
+    }
   }
 }
