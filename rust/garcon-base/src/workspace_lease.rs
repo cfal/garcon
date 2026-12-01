@@ -383,7 +383,10 @@ async fn run_heartbeat(
                 if let Err(report) = contain_sync("workspace_lease.on_compromised", || {
                     on_compromised(WorkspaceLeaseCompromised { cause });
                 }) {
-                    report.log(&panic_logger("workspace-lease"), "compromise handler");
+                    report.log(
+                        &panic_logger("workspace-lease"),
+                        "Compromise handler panicked",
+                    );
                 }
             } else {
                 use std::io::Write;
@@ -405,7 +408,7 @@ async fn run_heartbeat(
         }
         Err(report) => {
             // A handler may end the process, so the report is written first.
-            report.log(&panic_logger("workspace-lease"), "heartbeat");
+            report.log(&panic_logger("workspace-lease"), "Heartbeat panicked");
             on_exit.run_now();
             if exit_without_handler && ownership.get() == Ownership::Compromised {
                 std::process::exit(1);
@@ -550,7 +553,7 @@ mod tests {
             let stderr = String::from_utf8_lossy(&output.stderr);
             assert_eq!(output.status.code(), Some(1), "{stderr}");
             let report = stderr
-                .find("[workspace-lease] heartbeat: workspace_lease.heartbeat panicked")
+                .find(r#"[workspace-lease] Heartbeat panicked {"error":"workspace_lease.heartbeat panicked: test fault at workspace_lease.heartbeat","location":"#)
                 .expect(&stderr);
             let cause = stderr
                 .find("Workspace lease heartbeat stopped unexpectedly")

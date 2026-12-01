@@ -187,7 +187,7 @@ impl ChatTaskQueue {
             .get_or_insert_with(|| format!("server-events: {activity} panicked").into());
         // This can run while the settlement guard is unwinding.
         let _ = contain_sync("event_wiring.panic_log", || {
-            report.log(&self.logger, activity)
+            report.log(&self.logger, &format!("server-events: {activity} panicked"))
         });
     }
 

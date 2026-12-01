@@ -331,7 +331,7 @@ impl Controller {
                 match result {
                     Err(report) => {
                         fatal.cancel();
-                        report.log(logger.as_ref(), "HTTP listener");
+                        report.log(logger.as_ref(), "HTTP listener panicked");
                     }
                     Ok(()) if !stop.is_cancelled() => {
                         fatal.cancel();

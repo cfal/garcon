@@ -165,12 +165,20 @@ pub fn create_agent_logger(scope: &str) -> Rc<dyn AgentLogger> {
 
 struct AgentLoggerAdapter<S: Sink>(ScopedLogger<S>);
 
-type AgentLogFields = IndexMap<String, Opaque>;
+pub(crate) type AgentLogFields = IndexMap<String, Opaque>;
+
+/// Writes fields after the message as JSON, as an agent logger writes them.
+pub(crate) fn line_with_fields(message: &str, fields: &AgentLogFields) -> String {
+    match serde_json::to_string(fields) {
+        Ok(fields) => format!("{message} {fields}"),
+        Err(_) => message.to_owned(),
+    }
+}
 
 impl<S: Sink> AgentLoggerAdapter<S> {
     fn log(&self, method: LogMethod, message: &str, fields: Option<&AgentLogFields>) {
-        match fields.and_then(|fields| serde_json::to_string(fields).ok()) {
-            Some(fields) => self.0.emit(method, &format!("{message} {fields}")),
+        match fields {
+            Some(fields) => self.0.emit(method, &line_with_fields(message, fields)),
             None => self.0.emit(method, message),
         }
     }

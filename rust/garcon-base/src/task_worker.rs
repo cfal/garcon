@@ -350,7 +350,7 @@ fn spawn_worker<T: Send + 'static, I: Send + 'static, O: Send + 'static>(
                 handler(task, items, &token)
             })
             .map_err(|report| {
-                report.log(&panic_logger("task-worker"), "worker job");
+                report.log(&panic_logger("task-worker"), "Worker job panicked");
                 report.message
             });
             // The controller retains the permits until it processes the outcome.

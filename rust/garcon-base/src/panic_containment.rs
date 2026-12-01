@@ -1,4 +1,8 @@
 //! Panic boundaries for units of work whose ownership is restored on unwind.
+//!
+//! Every panic log line, contained or not, is a message followed by JSON
+//! fields: `error` (the report's summary), `location` (the panic's source
+//! location, or null) and `backtrace`, then the site's own context fields.
 
 use std::{
     any::Any,
@@ -14,12 +18,18 @@ use std::{
     time::Duration,
 };
 
+use garcon_js::json::Opaque;
+use indexmap::IndexMap;
+use serde_json::Value;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
     event_loop::spawn_started,
-    log::{LOG_LEVEL_VARIABLE, LogLevel, LogMethod, Logger, ScopedLogger, Sink, configured_level},
+    log::{
+        AgentLogFields, LOG_LEVEL_VARIABLE, LogLevel, LogMethod, Logger, ScopedLogger, Sink,
+        configured_level, line_with_fields,
+    },
 };
 
 #[derive(Debug)]
@@ -32,13 +42,33 @@ pub struct PanicReport {
 
 impl PanicReport {
     /// The boundary that handles the report logs it, not the caller it answers.
-    pub fn log(&self, logger: &dyn Logger, context: &str) {
-        let location = self.location.as_deref().unwrap_or("unknown location");
-        logger.error(&format!(
-            "{context}: {} at {location}\nbacktrace:\n{}",
-            self.summary(),
-            self.backtrace
-        ));
+    pub fn log(&self, logger: &dyn Logger, message: &str) {
+        self.log_with(logger, message, &[]);
+    }
+
+    /// Logs the report with the site's context fields after its own.
+    pub fn log_with(&self, logger: &dyn Logger, message: &str, context: &[(&str, Value)]) {
+        logger.error(&line_with_fields(message, &self.log_fields(context)));
+    }
+
+    /// The fields of the report's log line, for a logger that takes fields.
+    /// A context field cannot replace `error`, `location` or `backtrace`.
+    pub fn log_fields(&self, context: &[(&str, Value)]) -> IndexMap<String, Opaque> {
+        let location = self.location.clone().map_or(Value::Null, Value::String);
+        let mut fields: AgentLogFields = [
+            ("error", Value::String(self.summary())),
+            ("location", location),
+            ("backtrace", Value::String(self.backtrace.clone())),
+        ]
+        .into_iter()
+        .map(|(key, value)| (key.to_owned(), Opaque::from_value(value)))
+        .collect();
+        for (key, value) in context {
+            fields
+                .entry((*key).to_owned())
+                .or_insert_with(|| Opaque::from_value(value.clone()));
+        }
+        fields
     }
 
     /// A single-line diagnostic without the stack or source location.
@@ -86,7 +116,7 @@ pub fn install_panic_hook() {
             {
                 captured
                     .into_report("uncontained")
-                    .log(&uncontained_logger(), "process");
+                    .log(&uncontained_logger(), "Uncontained panic");
                 return;
             }
             // Nested boundaries set aside the capture of the panic they interrupt,
@@ -98,8 +128,12 @@ pub fn install_panic_hook() {
             let _ = CAPTURED_PANIC.try_with(|slot| match slot.take() {
                 Some(unwinding) => {
                     let logger = uncontained_logger();
-                    unwinding.into_report("unwinding").log(&logger, "process");
-                    captured.into_report("uncontained").log(&logger, "process");
+                    unwinding
+                        .into_report("unwinding")
+                        .log(&logger, "Unwinding panic");
+                    captured
+                        .into_report("uncontained")
+                        .log(&logger, "Uncontained panic");
                 }
                 None => slot.set(Some(captured)),
             });
@@ -199,7 +233,10 @@ impl<F: Future> Future for ContainedFuture<F> {
             Err(report) => {
                 // An unfinished future may still own guards captured before its first poll.
                 if let Err(dropped) = contain_sync(this.site, || drop(this.future.take())) {
-                    dropped.log(&panic_logger("panic"), "dropping a panicked future");
+                    dropped.log(
+                        &panic_logger("panic"),
+                        "Panic while dropping a panicked future",
+                    );
                 }
                 Poll::Ready(Err(report))
             }
@@ -214,7 +251,7 @@ pub(crate) async fn log_contained<F: Future>(
 ) -> Result<F::Output, PanicReport> {
     let result = contain_future(site, future).await;
     if let Err(report) = &result {
-        report.log(logger.as_ref(), "background task");
+        report.log(logger.as_ref(), "Background task panicked");
     }
     result
 }
@@ -331,7 +368,7 @@ where
                     continue;
                 }
                 Ok(LoopStep::Done) => return,
-                Err(report) => report.log(logger.as_ref(), "background loop"),
+                Err(report) => report.log(logger.as_ref(), "Background loop panicked"),
             }
 
             consecutive = consecutive.saturating_add(1);
@@ -490,6 +527,30 @@ mod tests {
         std::env::var_os(CHILD).is_some()
     }
 
+    /// The error of the one stderr line after `prefix`, whose fields must start
+    /// with exactly error, location and backtrace.
+    fn logged_error(stderr: &str, prefix: &str) -> String {
+        let lines: Vec<_> = stderr
+            .lines()
+            .filter_map(|line| line.strip_prefix(prefix))
+            .collect();
+        assert_eq!(lines.len(), 1, "{stderr}");
+        let fields: IndexMap<String, Value> = garcon_js::json::from_str(lines[0]).unwrap();
+        assert_eq!(
+            fields.keys().collect::<Vec<_>>(),
+            ["error", "location", "backtrace"],
+            "{stderr}"
+        );
+        assert!(fields["location"].is_string(), "{stderr}");
+        assert!(
+            fields["backtrace"]
+                .as_str()
+                .is_some_and(|trace| !trace.is_empty()),
+            "{stderr}"
+        );
+        fields["error"].as_str().unwrap().to_owned()
+    }
+
     /// Reruns one test in a child process, where the hook is process-wide.
     fn run_child(test: &str, envs: &[(&str, &str)]) -> (bool, String) {
         let output = Command::new(std::env::current_exe().unwrap())
@@ -600,6 +661,42 @@ mod tests {
     }
 
     #[test]
+    fn a_report_logs_error_location_and_backtrace_before_its_context_fields() {
+        let logs = Written::default();
+        let logger = ScopedLogger::with_sink("test", LogLevel::Error, logs.clone());
+        let report = PanicReport {
+            site: "test.fields",
+            message: "first line\nsecond line".to_owned(),
+            location: None,
+            backtrace: "frames".to_owned(),
+        };
+        report.log_with(
+            &logger,
+            "Synthetic unit panicked",
+            &[
+                ("chatId", Value::from("chat-1")),
+                ("error", Value::from("replaced")),
+            ],
+        );
+        report.log(&logger, "Synthetic unit panicked");
+        assert_eq!(
+            *logs.0.borrow(),
+            [
+                (
+                    LogMethod::Error,
+                    r#"[test] Synthetic unit panicked {"error":"test.fields panicked: first line","location":null,"backtrace":"frames","chatId":"chat-1"}"#
+                        .to_owned()
+                ),
+                (
+                    LogMethod::Error,
+                    r#"[test] Synthetic unit panicked {"error":"test.fields panicked: first line","location":null,"backtrace":"frames"}"#
+                        .to_owned()
+                ),
+            ]
+        );
+    }
+
+    #[test]
     fn installed_hook_emits_one_log_per_panic() {
         if !in_child() {
             let (success, stderr) = run_child(
@@ -612,13 +709,15 @@ mod tests {
             assert!(success, "{stderr}");
             assert_eq!(stderr.matches("caught-hook-test").count(), 1, "{stderr}");
             assert_eq!(stderr.matches("unhandled-hook-test").count(), 1, "{stderr}");
-            assert!(stderr.contains("[test] handler: test.hook panicked: caught-hook-test"));
-            assert!(stderr.contains("[panic] process: uncontained panicked: unhandled-hook-test"));
             assert_eq!(
-                stderr.lines().filter(|line| *line == "backtrace:").count(),
-                2,
-                "{stderr}"
+                logged_error(&stderr, "[test] handler "),
+                "test.hook panicked: caught-hook-test"
             );
+            assert_eq!(
+                logged_error(&stderr, "[panic] Uncontained panic "),
+                "uncontained panicked: unhandled-hook-test"
+            );
+            assert_eq!(stderr.matches(r#""backtrace":"#).count(), 2, "{stderr}");
             return;
         }
 
@@ -659,9 +758,9 @@ mod tests {
                 &[(LOG_LEVEL_VARIABLE, "silent")],
             );
             assert!(success, "{stderr}");
-            assert!(
-                stderr.contains("[panic] process: uncontained panicked: silent-crash-test"),
-                "{stderr}"
+            assert_eq!(
+                logged_error(&stderr, "[panic] Uncontained panic "),
+                "uncontained panicked: silent-crash-test"
             );
             return;
         }
@@ -678,18 +777,18 @@ mod tests {
                 &[(LOG_LEVEL_VARIABLE, "silent")],
             );
             assert!(!success, "{stderr}");
-            let unwinding = stderr
-                .find("[panic] process: unwinding panicked: first-unwind-test")
-                .expect(&stderr);
-            let escaping = stderr
-                .find("[panic] process: uncontained panicked: drop-during-unwind-test")
-                .expect(&stderr);
+            let unwinding = stderr.find("[panic] Unwinding panic ").expect(&stderr);
+            let escaping = stderr.find("[panic] Uncontained panic ").expect(&stderr);
             assert!(unwinding < escaping, "{stderr}");
             assert_eq!(
-                stderr.lines().filter(|line| *line == "backtrace:").count(),
-                2,
-                "{stderr}"
+                logged_error(&stderr, "[panic] Unwinding panic "),
+                "unwinding panicked: first-unwind-test"
             );
+            assert_eq!(
+                logged_error(&stderr, "[panic] Uncontained panic "),
+                "uncontained panicked: drop-during-unwind-test"
+            );
+            assert_eq!(stderr.matches(r#""backtrace":"#).count(), 2, "{stderr}");
             return;
         }
 
@@ -725,11 +824,9 @@ mod tests {
                 1,
                 "{stderr}"
             );
-            assert!(
-                stderr.contains(
-                    "[panic] dropping a panicked future: test.drop panicked: drop-after-poll-test"
-                ),
-                "{stderr}"
+            assert_eq!(
+                logged_error(&stderr, "[panic] Panic while dropping a panicked future "),
+                "test.drop panicked: drop-after-poll-test"
             );
             assert!(!stderr.contains("poll-panic-test"), "{stderr}");
             return;
