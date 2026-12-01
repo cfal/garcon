@@ -22,6 +22,7 @@ pub mod json_file_store;
 pub mod keyed_lock;
 pub mod listener_set;
 pub mod log;
+pub mod panic_containment;
 pub mod path_boundary;
 pub mod persistence;
 pub mod portable_path;
