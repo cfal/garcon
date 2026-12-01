@@ -96,7 +96,7 @@ async fn buffered_frames(
 }
 
 #[tokio::test]
-async fn buffered_dispatch_runs_queued_work_before_the_second_message() {
+async fn buffered_dispatch_matches_buns_first_hop_before_the_second_message() {
     #[derive(Default)]
     struct Observe(Rc<RefCell<Vec<String>>>);
 
@@ -138,7 +138,7 @@ async fn buffered_dispatch_runs_queued_work_before_the_second_message() {
                 "/tests/cases/websocket-microtasks.json"
             )))
             .unwrap();
-            // A single local hop covers this projection, not Bun's nested chain.
+            // Covers the first hop, not the original's full settled chain.
             let expected: Vec<_> = original["order"]
                 .as_array()
                 .unwrap()

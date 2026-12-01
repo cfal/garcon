@@ -223,6 +223,8 @@ export interface GarconTestClientOptions {
   requestTimeoutMs?: number;
 }
 
+type RequestTraceOptions = { trace?: 'omit' };
+
 export type CommittedUserInputMessage = ChatMessagesMessage;
 
 const WEB_SOCKET_OPEN = 1;
@@ -371,7 +373,7 @@ export class GarconTestClient {
     return this.#baseUrl;
   }
 
-  fetch(path: string, init: RequestInit = {}): Promise<Response> {
+  fetch(path: string, init: RequestInit = {}, options?: RequestTraceOptions): Promise<Response> {
     if (!path.startsWith('/') || path.startsWith('//')) throw new Error('Fixture requests require an app-relative path');
     const url = new URL(this.#baseUrl + path);
     if (url.origin !== new URL(this.#baseUrl).origin) throw new Error('Fixture requests must stay on the controller origin');
@@ -383,7 +385,7 @@ export class GarconTestClient {
       if (!timeout.aborted || init.signal?.aborted) throw error;
       throw new Error(`${init.method ?? 'GET'} ${url.pathname} did not respond within ${this.#requestTimeoutMs} ms`, { cause: error });
     });
-    return this.#trace ? this.#trace.http(url, init, headers, send) : send(init);
+    return this.#trace && options?.trace !== 'omit' ? this.#trace.http(url, init, headers, send) : send(init);
   }
 
   markEvents(): number {
@@ -796,12 +798,12 @@ export class GarconTestClient {
 
   async waitForSearchPhase(
     phases: readonly TranscriptSearchPhase[],
-    options: { timeoutMs: number },
+    options: { timeoutMs: number } & RequestTraceOptions,
   ): Promise<TranscriptSearchStatusResponse> {
     const deadline = Date.now() + options.timeoutMs;
     let last: TranscriptSearchStatusResponse | null = null;
     while (Date.now() < deadline) {
-      last = await this.get<TranscriptSearchStatusResponse>('/api/v1/chats/search/status');
+      last = await this.request<TranscriptSearchStatusResponse>('GET', '/api/v1/chats/search/status', undefined, options);
       if (phases.includes(last.phase)) return last;
       await Bun.sleep(250);
     }
@@ -1218,8 +1220,8 @@ export class GarconTestClient {
     })), this.#redactSensitiveDiagnostics), null, 2);
   }
 
-  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const { response, parsed } = await this.requestRaw(method, path, body);
+  private async request<T>(method: string, path: string, body?: unknown, options?: RequestTraceOptions): Promise<T> {
+    const { response, parsed } = await this.requestRaw(method, path, body, options);
     if (!response.ok) throw new GarconApiError(response.status, parsed, method, path);
     return parsed as T;
   }
@@ -1228,12 +1230,13 @@ export class GarconTestClient {
     method: string,
     path: string,
     body?: unknown,
+    options?: RequestTraceOptions,
   ): Promise<{ response: Response; parsed: unknown }> {
     const response = await this.fetch(path, {
       method,
       headers: body === undefined ? undefined : { 'content-type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
-    });
+    }, options);
     const parsed = await responseBody(response);
     this.#exchanges.push({
       method,

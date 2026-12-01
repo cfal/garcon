@@ -5,12 +5,11 @@ use std::error::Error;
 use garcon_base::errors::{DiagnosticError, ErrorMetadata};
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{json, trim};
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
-
-use crate::shared::provider_http::{
+use garcon_outbound::provider_http::{
     Response, content_type, read_json_response, read_sse, response_has_body, text_body,
 };
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use super::response_media_type::is_json_response;
 use super::strip_think_blocks::strip_think_blocks;

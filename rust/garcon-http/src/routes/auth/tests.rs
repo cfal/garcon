@@ -598,7 +598,7 @@ async fn bounds_chunked_json_before_authentication_work() {
                 unported_log: None,
             },
             Rc::new(fixture.auth),
-        ).unwrap());
+        ));
         let serving = tokio::task::spawn_local(listener.serve(
             move |request, peer| {
                 let routes = routes.clone();

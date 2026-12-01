@@ -1,11 +1,12 @@
 //! The process services exposed on one authenticated executor session.
 
-use garcon_base::{abort_signal::AbortSignal, subscription::Subscription};
+use garcon_base::subscription::Subscription;
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::{Rc, Weak};
 
 use base64::{Engine, engine::general_purpose::STANDARD};
+use garcon_interface::abort_signal::AbortSignal;
 use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome, AgentIntegrationErrorCode};
 use garcon_interface::execution_runtime::{ExecutionRuntimeApi, ExecutorInfo};
 use garcon_interface::execution_v5::{
@@ -745,7 +746,7 @@ async fn handle_integration(
         "singleQuery.run" => {
             let facet = capability(&integration.single_query)?;
             let mut request: AgentSingleQueryRequest = integration_request(request)?;
-            request.signal = garcon_base::abort_signal::AbortSignal::from_token(signal);
+            request.signal = AbortSignal::from_token(signal);
             reply(facet.run(request).await)
         }
         "nativeActivity.lastActivity" => reply(

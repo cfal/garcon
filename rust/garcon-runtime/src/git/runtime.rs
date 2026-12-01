@@ -5,7 +5,6 @@ use std::io::{self, ErrorKind};
 use std::rc::Rc;
 
 use async_trait::async_trait;
-use garcon_base::abort_signal::AbortSignal;
 use garcon_base::errors::ErrorInput;
 use garcon_base::event_loop::{microtask_hop, spawn_started};
 use garcon_base::executor_path::{to_executor_path, to_native_path};
@@ -33,6 +32,7 @@ use garcon_contract::git_execution::{
 };
 use garcon_contract::git_request_validation::{validate_gh_request, validate_git_request};
 use garcon_contract::git_result_validation::{validate_gh_result, validate_git_result};
+use garcon_interface::abort_signal::AbortSignal;
 use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome};
 use garcon_interface::git::ExecutionGhService;
 use garcon_interface::resources::{ExecutorCallOptions, ExecutorResult};

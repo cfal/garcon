@@ -8,11 +8,11 @@ use std::{
 use async_compression::tokio::bufread::ZstdDecoder;
 use futures::{StreamExt, stream};
 use garcon_base::{
-    abort_signal::AbortSignal,
     errors::{ErrorInput, has_node_error_code},
     event_loop::EventLoopSteps,
 };
 use garcon_contract::usage::USAGE_RETENTION_DAYS;
+use garcon_interface::abort_signal::AbortSignal;
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{
     clock::{Clock, SystemClock},

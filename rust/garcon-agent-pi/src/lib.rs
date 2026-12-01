@@ -24,14 +24,15 @@ use std::{future::Future, rc::Rc};
 use async_trait::async_trait;
 use futures::FutureExt;
 use garcon_agents_common::{
-    catalog::model_catalog::ModelCatalog,
+    catalog::model_catalog::{ModelCatalog, static_model_options},
     chats::artificial_native_path::{
         ARTIFICIAL_NATIVE_PATH_PREFIX, create_artificial_native_path,
         get_artificial_agent_session_id,
     },
     errors::has_node_error_code,
     execution::{
-        control_adapters::create_agent_steering, producer_adapter::create_agent_producer_adapter,
+        admission::check_signal, control_adapters::create_agent_steering,
+        producer_adapter::create_agent_producer_adapter,
         project_path_adapter::create_agent_project_path_updates,
     },
     lifecycle::integration_lifecycle::{IntegrationLifecycle, IntegrationLifecycleOptions},
@@ -43,7 +44,9 @@ use garcon_agents_common::{
         path_native_session::{PathNativeSessionCodec, PathNativeSessionValue},
     },
     settings::versioned_settings::VersionedSettings,
-    shared::single_query_control::{run_isolated_single_query, single_query_runtime_options},
+    shared::single_query_control::{
+        CliSingleQueryDirectory, run_isolated_single_query, single_query_cli_options,
+    },
 };
 use garcon_base::errors::ErrorInput;
 use garcon_contract::{
@@ -52,7 +55,6 @@ use garcon_contract::{
         AgentConfigurationDescriptor, AgentConfigurationSource, AgentDescriptor,
         AgentSettingsEnvelope,
     },
-    agents::AgentModelOption,
     chat_modes::{PERMISSION_MODE_VALUES, PermissionMode, THINKING_MODE_VALUES},
     models::PI_MODELS,
 };
@@ -67,7 +69,7 @@ use garcon_interface::{
     services::{AgentAuth, AgentAuthLoginCapabilities, AgentSingleQuery, AgentSingleQueryRequest},
     transcript::{AgentChatReference, AgentNativeSessionRef, AgentTranscriptSourceLocation},
 };
-use serde_json::{Map, Value, json};
+use serde_json::json;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -78,7 +80,7 @@ use crate::{
     native_activity::create_pi_native_activity_probe,
     pi_auth::get_pi_auth_status,
     pi_cli::run_single_query,
-    pi_models::{PiModelCatalogService, check_abort},
+    pi_models::PiModelCatalogService,
     pi_rpc_runtime::PiRpcRuntime,
     pi_session_paths::find_pi_session_file_by_session_id,
 };
@@ -137,7 +139,7 @@ impl AgentIntegrationClass for PiAgentIntegration {
             host.scope,
             Rc::new(|request| {
                 async move {
-                    check_abort(&request.signal)?;
+                    check_signal(Some(&request.signal))?;
                     Ok(None)
                 }
                 .boxed_local()
@@ -160,21 +162,7 @@ impl AgentIntegrationClass for PiAgentIntegration {
         let catalog = ModelCatalog {
             logger: host.logger,
             default_model: PI_MODELS.default.to_owned(),
-            fallback_models: PI_MODELS
-                .options
-                .iter()
-                .map(|model| AgentModelOption {
-                    value: model.value.to_owned(),
-                    label: model.label.to_owned(),
-                    supports_images: model.supports_images,
-                    thinking_modes: None,
-                    is_local: None,
-                    api_provider_id: None,
-                    endpoint_id: None,
-                    raw_model: None,
-                    protocol: None,
-                })
-                .collect(),
+            fallback_models: static_model_options(PI_MODELS.options),
             requires_strict_model_discovery: true,
             generation: None,
             discover: Some(Box::new({
@@ -303,7 +291,7 @@ struct PiAuth {
 #[async_trait(?Send)]
 impl AgentAuth for PiAuth {
     async fn status(&self, signal: CancellationToken) -> ExecutorResult<AgentAuthStatus> {
-        check_abort(&signal)?;
+        check_signal(Some(&signal))?;
         get_pi_auth_status(&self.models, Some(&signal)).await
     }
 
@@ -321,23 +309,9 @@ impl AgentSingleQuery for PiSingleQuery {
     async fn run(&self, request: AgentSingleQueryRequest) -> ExecutorResult<String> {
         let input = &request;
         run_isolated_single_query(input, |directory| async move {
-            let options = single_query_runtime_options(input);
-            let mut values = Map::new();
-            values.insert("model".to_owned(), json!(input.model));
-            values.extend(
-                options
-                    .values
-                    .into_iter()
-                    .map(|(key, value)| (key, value.into_value())),
-            );
-            values.insert("projectPath".to_owned(), json!(directory));
-            run_single_query(
-                &input.prompt,
-                &Value::Object(values),
-                Some(options.signal),
-                &self.config,
-            )
-            .await
+            let (options, signal) =
+                single_query_cli_options(input, CliSingleQueryDirectory::ProjectPath(directory));
+            run_single_query(&input.prompt, &options, Some(signal), &self.config).await
         })
         .await
     }
@@ -398,7 +372,7 @@ impl PiNativeEvidence {
         &self,
         request: AgentHistoryImportRequest,
     ) -> ExecutorResult<AgentNativeEvidenceSnapshot> {
-        check_abort(&request.signal)?;
+        check_signal(Some(&request.signal))?;
         let loaded = async {
             let path = self
                 .resolve_history_path(&self.reference(&request.chat)?)
@@ -425,11 +399,11 @@ impl AgentNativeEvidenceSource for PiNativeEvidence {
         &self,
         request: AgentHistoryImportRequest,
     ) -> ExecutorResult<AgentNativeEvidenceSnapshot> {
-        check_abort(&request.signal)?;
+        check_signal(Some(&request.signal))?;
         let path = self
             .resolve_history_path(&self.reference(&request.chat)?)
             .await?;
-        check_abort(&request.signal)?;
+        check_signal(Some(&request.signal))?;
         let Some(path) = path else {
             return Err(AgentIntegrationError::new(
                 AgentIntegrationErrorCode::TRANSCRIPT_UNAVAILABLE,
@@ -451,7 +425,7 @@ impl AgentNativeSessionAccess for PiNativeEvidence {
         &self,
         request: AgentHistoryImportRequest,
     ) -> ExecutorResult<Option<AgentNativeSessionRef>> {
-        check_abort(&request.signal)?;
+        check_signal(Some(&request.signal))?;
         let reference = self.reference(&request.chat)?;
         let path = self.resolve_history_path(&reference).await?.or_else(|| {
             create_artificial_native_path(Some(ID), reference.agent_session_id.as_deref())
@@ -467,7 +441,7 @@ impl AgentNativeSessionAccess for PiNativeEvidence {
         &self,
         request: AgentHistoryImportRequest,
     ) -> ExecutorResult<Option<AgentTranscriptSourceLocation>> {
-        check_abort(&request.signal)?;
+        check_signal(Some(&request.signal))?;
         let reference = self.reference(&request.chat)?;
         if let Some(value) = self.resolve_history_path(&reference).await? {
             return Ok(Some(AgentTranscriptSourceLocation::FilesystemPath {
@@ -481,7 +455,7 @@ impl AgentNativeSessionAccess for PiNativeEvidence {
     }
 
     async fn release(&self, request: AgentNativeSessionReleaseRequest) -> ExecutorResult<()> {
-        check_abort(&request.request.signal)?;
+        check_signal(Some(&request.request.signal))?;
         let chat = request.request.chat;
         let reference = self.reference(&chat)?;
         self.runtime

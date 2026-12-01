@@ -4,13 +4,14 @@ import { join } from 'node:path';
 import type { ReadTextResponse, SaveTextResponse } from '../../../common/file-contracts.js';
 import type { ExecutorsChangedMessage } from '../../../common/ws-events.js';
 import { tcpLinkProxy } from '../../../server/remote/__tests__/tcp-link-proxy.js';
+import { remoteBackendsForTrace } from '../../support/execution-backend.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { waitForBulk } from '../../support/executor-bulk-fixture.js';
 
 // Matches the browser's request timeout, which the interactive budget answers within.
 const BROWSER_REQUEST_TIMEOUT_MS = 30_000;
 
-for (const executionBackend of ['remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const executionBackend of remoteBackendsForTrace()) {
   test(`a file save sent into a silent link is saved once the executor reconnects (${executionBackend})`, async () => {
     let proxy: Awaited<ReturnType<typeof tcpLinkProxy>> | undefined;
     try {

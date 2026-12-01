@@ -2,11 +2,12 @@
 
 use std::rc::Rc;
 
-use garcon_base::{abort_signal::AbortSignal, keyed_lock::LockAborted};
+use garcon_base::keyed_lock::LockAborted;
 use garcon_contract::{
     agent_integration::AgentSettingsEnvelope, chat_modes::ThinkingMode,
     execution_defaults::normalize_supported_thinking_mode,
 };
+use garcon_interface::abort_signal::AbortSignal;
 use garcon_interface::services::AgentSingleQueryRequest;
 use garcon_js::Number;
 use garcon_stores::api_providers::endpoint_resolver::{
