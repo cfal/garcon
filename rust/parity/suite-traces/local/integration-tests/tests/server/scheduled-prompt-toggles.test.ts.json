@@ -1,5 +1,6 @@
 {
   "persists scheduled prompt pauses across controller restart (in-process)": {
+    "projection": 2,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
@@ -143,6 +144,7 @@
         ]
       }
     },
+    "chatOrder": {},
     "receiveOrder": {
       "1": [
         [
@@ -199,6 +201,34 @@
           "updated"
         ]
       ]
+    },
+    "replyPayloads": {
+      "1": {
+        "{{requestOnSocket1-1}}": [
+          {
+            "processing": {
+              "chats": [],
+              "outcome": "snapshot"
+            },
+            "serverInstanceId": "{{uuid}}",
+            "serverTime": "{{timestamp}}",
+            "type": "ws-pong"
+          }
+        ]
+      },
+      "2": {
+        "{{requestOnSocket2-1}}": [
+          {
+            "processing": {
+              "chats": [],
+              "outcome": "snapshot"
+            },
+            "serverInstanceId": "{{uuid}}",
+            "serverTime": "{{timestamp}}",
+            "type": "ws-pong"
+          }
+        ]
+      }
     }
   }
 }
