@@ -9,7 +9,12 @@ needs a second rerun stops the push.
 | Gated commit | Rerun arguments | Tests that failed under load |
 | --- | --- | --- |
 | 025f1101d | `-p garcon-agents-common --lib` | `acp::transport::tests::accepts_a_final_unterminated_stdout_reply_when_the_child_exits` |
-| 025f1101d | `-p garcon-controller --test catalog_routes` | `broadcasts_each_snippet_and_preamble_catalog_mutation` |
+| 025f1101d | `-p garcon-controller --test integration` | `catalog_routes::broadcasts_each_snippet_and_preamble_catalog_mutation` |
+
+The gate keys reruns by binary, so the controller row now covers the entire
+consolidated integration binary. For just the three tests from the former
+`catalog_routes` binary, run
+`cargo test -p garcon-controller --test integration -- catalog_routes::`.
 
 ## Trace observations
 
