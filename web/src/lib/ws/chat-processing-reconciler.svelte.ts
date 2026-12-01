@@ -16,6 +16,7 @@ import type {
 export interface ChatProcessingPresentation {
 	readonly currentChatId: string | null;
 	matchesChat?: (chatId: string) => boolean;
+	reconnectChatIds?: () => Iterable<string>;
 	applyProcessingPhase: ConversationLifecycleState['applyProcessingPhase'];
 	applyProcessingSnapshotPhase: ConversationLifecycleState['applyProcessingSnapshotPhase'];
 	clearTurnPermissionRequests: (chatId: string) => void;
@@ -110,13 +111,15 @@ export class ChatProcessingReconciler implements ChatProcessingPresentationRegis
 		}
 		for (const presentation of this.#presentations) {
 			const chatId = presentation.currentChatId;
-			if (!chatId || changedChatIds.has(chatId)) continue;
-			this.#applyPresentationSnapshot(
-				presentation,
-				chatId,
-				this.sessions.processingPhase(chatId),
-				sentAt,
-			);
+			const additionalChats = new Set(chatId ? [chatId] : []);
+			if (source === 'reconnect') {
+				for (const id of presentation.reconnectChatIds?.() ?? []) additionalChats.add(id);
+			}
+			for (const id of additionalChats) {
+				if (!changedChatIds.has(id)) {
+					this.#applyPresentationSnapshot(presentation, id, this.sessions.processingPhase(id), sentAt);
+				}
+			}
 		}
 	}
 

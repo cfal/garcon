@@ -1,28 +1,41 @@
+import type { AgentTurnCommandResponse } from '$shared/chat-command-contracts';
+
+type TurnReply = Pick<AgentTurnCommandResponse, 'status' | 'chatId' | 'turnId'>;
+
 export interface PendingTurnReply {
-	beginTurn(turnId: string, chatId?: string): boolean;
+	/** Returns whether the acceptance is still current, even if no status needs seeding. */
+	apply(response: TurnReply): boolean;
 	dispose(): void;
 }
 
-export class ConversationTurnReplies {
-	readonly #pending = new Map<string, Set<Set<string>>>();
+interface PendingEvidence {
+	terminalTurns: Set<string>;
+	stopped: boolean;
+}
 
-	constructor(private readonly beginTurn: (chatId: string) => void) {}
+export class ConversationTurnReplies {
+	readonly #pending = new Map<string, Set<PendingEvidence>>();
+
+	constructor(private readonly beginIfIdle: (chatId: string) => void) {}
 
 	track(chatId: string): PendingTurnReply {
-		const seen = new Set<string>();
-		const pending = this.#pending.get(chatId) ?? new Set<Set<string>>();
-		pending.add(seen);
+		const evidence: PendingEvidence = { terminalTurns: new Set(), stopped: false };
+		const pending = this.#pending.get(chatId) ?? new Set<PendingEvidence>();
+		pending.add(evidence);
 		this.#pending.set(chatId, pending);
 		return {
-			beginTurn: (turnId, acceptedChatId = chatId) => {
-				if (!pending.has(seen) || (acceptedChatId === chatId && seen.has(turnId))) {
+			apply: (response) => {
+				if (
+					response.status !== 'accepted' || response.chatId !== chatId ||
+					!pending.has(evidence) || evidence.stopped || evidence.terminalTurns.has(response.turnId)
+				) {
 					return false;
 				}
-				this.beginTurn(acceptedChatId);
+				this.beginIfIdle(chatId);
 				return true;
 			},
 			dispose: () => {
-				pending.delete(seen);
+				pending.delete(evidence);
 				if (!pending.size && this.#pending.get(chatId) === pending) this.#pending.delete(chatId);
 			},
 		};
@@ -30,7 +43,11 @@ export class ConversationTurnReplies {
 
 	recordTerminal(chatId: string, turnId: string | undefined): void {
 		if (!turnId) return;
-		for (const seen of this.#pending.get(chatId) ?? []) seen.add(turnId);
+		for (const evidence of this.#pending.get(chatId) ?? []) evidence.terminalTurns.add(turnId);
+	}
+
+	recordStopped(chatId: string): void {
+		for (const evidence of this.#pending.get(chatId) ?? []) evidence.stopped = true;
 	}
 
 	pendingChatIds(): Iterable<string> {
