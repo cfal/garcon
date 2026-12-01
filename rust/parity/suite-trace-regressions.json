@@ -76,14 +76,6 @@
         "note": "duplicate processing publication"
       },
       {
-        "suite": "integration-tests/tests/server/antigravity-scripted-steer.test.ts",
-        "test": "scripted Antigravity steering > holds a steer while a command awaits approval and delivers it into the same turn",
-        "path": "$.chatOrder[\"chat-activity-updated\"][\"1\"][\"{{chatId1}}\"]",
-        "expected": "11 items",
-        "actual": "10 items: [{\"type\":\"chat-activity-updated\",\"chat\":\"{{chatId1}}\",\"detail\":\"working\"},{\"type\":\"chat-activity-updated\",\"chat\":\"{{c...",
-        "note": "Duplicate processing/activity publication: the two held stacks end on identical null/complete payloads; Bun's post-terminal empty drain repeats both. Pending the distinct-consecutive-value projection."
-      },
-      {
         "suite": "integration-tests/tests/server/pi-long-history.test.ts",
         "test": "reloads a long Pi active path and retains compaction edits while serving other requests",
         "path": "$.chatOrder.reload[\"1\"][\"{{requestOnSocket1-4}}\"]",
@@ -153,14 +145,6 @@
         "actual": "null",
         "intermittent": true,
         "note": "duplicate processing publication"
-      },
-      {
-        "suite": "integration-tests/tests/server/antigravity-scripted-steer.test.ts",
-        "test": "scripted Antigravity steering > holds a steer while a command awaits approval and delivers it into the same turn",
-        "path": "$.chatOrder[\"chat-activity-updated\"][\"1\"][\"{{chatId1}}\"]",
-        "expected": "11 items",
-        "actual": "10 items: [{\"type\":\"chat-activity-updated\",\"chat\":\"{{chatId1}}\",\"detail\":\"working\"},{\"type\":\"chat-activity-updated\",\"chat\":\"{{c...",
-        "note": "Duplicate processing/activity publication: the two held stacks end on identical null/complete payloads; Bun's post-terminal empty drain repeats both. Pending the distinct-consecutive-value projection."
       },
       {
         "suite": "integration-tests/tests/server/pi-long-history.test.ts",
