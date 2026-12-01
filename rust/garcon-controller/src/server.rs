@@ -98,6 +98,8 @@ pub struct LocalExecutorContext<'a> {
 }
 
 pub(crate) const SHUTDOWN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
+#[cfg(test)]
+pub(crate) const TEST_SHUTDOWN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
 pub struct Controller {
     pub address: SocketAddr,
@@ -342,6 +344,12 @@ impl Controller {
     #[cfg(test)]
     fn scheduled(&self) -> &crate::scheduled_prompts::ScheduledPrompts {
         self.resources.scheduled.as_ref().unwrap()
+    }
+
+    #[cfg(test)]
+    fn with_test_shutdown_timeout(mut self, timeout: std::time::Duration) -> Self {
+        self.resources.shutdown_timeout = Some(timeout);
+        self
     }
 
     pub async fn shutdown(self) -> Result<(), Box<dyn Error>> {
@@ -1376,11 +1384,13 @@ mod tests {
                 started.await.unwrap();
 
                 let mut shutdown = Box::pin(controller.shutdown());
+                tokio::time::pause();
                 assert!(
-                    tokio::time::timeout(Duration::from_millis(100), &mut shutdown)
+                    tokio::time::timeout(SHUTDOWN_TIMEOUT * 2, &mut shutdown)
                         .await
                         .is_err()
                 );
+                tokio::time::resume();
                 assert!(workspace_lock.exists());
                 release.send(()).unwrap();
                 shutdown.await.unwrap();
@@ -1398,7 +1408,8 @@ mod tests {
                 let workspace_lock = PathBuf::from(&config.workspace_dir).join(WORKSPACE_LOCK_NAME);
                 let controller = Controller::start(config, Rc::new(UnavailableLocalExecutor))
                     .await
-                    .unwrap();
+                    .unwrap()
+                    .with_test_shutdown_timeout(SHUTDOWN_TIMEOUT);
                 let (_release, started) = parked_schedule_work(controller.scheduled());
                 started.await.unwrap();
 
@@ -1472,7 +1483,8 @@ mod tests {
                 let workspace_lock = PathBuf::from(&config.workspace_dir).join(WORKSPACE_LOCK_NAME);
                 let controller = Controller::start(config, Rc::new(UnavailableLocalExecutor))
                     .await
-                    .unwrap();
+                    .unwrap()
+                    .with_test_shutdown_timeout(SHUTDOWN_TIMEOUT);
                 add_chat(&controller.chats().registry(), CHAT);
                 let settings = controller.chats().settings.clone();
                 let closed = controller.resources.closed.clone();

@@ -125,12 +125,16 @@ async fn shutdown_ends_a_parked_link_poll_inside_the_bound_and_writes_nothing_af
                 .unwrap()
                 .unwrap();
 
+            let controller = controller.with_test_shutdown_timeout(SHUTDOWN_TIMEOUT);
+            tokio::time::pause();
             let started = Instant::now();
-            controller.shutdown().await.unwrap();
+            let shutdown = controller.shutdown().await;
+            let elapsed = started.elapsed();
+            tokio::time::resume();
+            shutdown.unwrap();
             assert!(
-                started.elapsed() < SHUTDOWN_TIMEOUT,
-                "shutdown took {:?}: a parked Telegram poll outlived the listener",
-                started.elapsed()
+                elapsed < SHUTDOWN_TIMEOUT,
+                "shutdown took {elapsed:?}: a parked Telegram poll outlived the listener",
             );
             drop(client);
             assert_eq!(

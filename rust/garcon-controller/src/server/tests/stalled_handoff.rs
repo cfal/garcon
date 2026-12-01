@@ -29,7 +29,7 @@ use garcon_ledger::store::InitializeViewInput;
 use serde_json::json;
 use tokio::{sync::Notify, task::LocalSet};
 
-use super::{Controller, config};
+use super::{Controller, SHUTDOWN_TIMEOUT, config};
 use crate::server::unavailable_local_executor::rollback_fixture::DisposeProbe;
 
 struct StalledReopen(Notify);
@@ -246,7 +246,10 @@ async fn shutdown_disposes_local_when_producer_recovery_stalls() {
                 let config = config(root.path());
                 let lock = Path::new(&config.workspace_dir).join(WORKSPACE_LOCK_NAME);
                 let local = Rc::new(DisposeProbe::default());
-                let mut controller = Controller::start(config, local.clone()).await.unwrap();
+                let mut controller = Controller::start(config, local.clone())
+                    .await
+                    .unwrap()
+                    .with_test_shutdown_timeout(SHUTDOWN_TIMEOUT);
                 // Wait for the real startup scan before planting an intent for the fixture.
                 let startup_tasks = controller.chats().startup_tasks();
                 startup_tasks.close();
