@@ -26,13 +26,24 @@ thread_local! {
     static SLOW_STEP_REPORTER: RefCell<Option<Rc<SlowStepReporter>>> = const { RefCell::new(None) };
 }
 
-/// Models one JavaScript microtask hop, such as awaiting a settled promise.
-/// Self-waking from a `spawn_local` task queues it on the LocalSet instead of
-/// deferring it behind a driver poll as `tokio::task::yield_now` does. A root
-/// `run_until` future or a task outside the LocalSet wakes on the outer runtime.
-/// Even one hop may be overtaken by I/O or timers when the LocalSet exhausts its
-/// 61-task tick and returns to the driver. Chains are not atomic, and other-thread
-/// wakes can also overtake a hop.
+/// Self-wakes once, normally on the LocalSet, without requiring a driver poll.
+/// Outside a local task the wake goes to the outer runtime. I/O, timers, and
+/// other-thread wakes can overtake even one hop; a chain is not atomic.
+///
+/// Classify existing hops and [`spawn_started`] calls before changing them:
+/// - ADR-033 (`rust/DECISIONS.md`): a held test protects required publication
+///   order, a truthful reply, or a data invariant, not a particular poll.
+/// - Shutdown ownership: admission via `Persistence::enter` or task tracking
+///   must be visible before the caller yields and last until settlement.
+///   Tracking is not itself an admission fence.
+/// - Port-era timing: a test pins the poll order without requiring that edge.
+///   Preserve any real invariant with a held test before removing the timing.
+///
+/// Find call sites with `rg -n 'microtask_hop|spawn_started' rust`; inspect their
+/// holding tests and look for `Persistence::enter`, `track_future`, or tracker
+/// tokens in the prefix. A failing scheduler-order test alone is not a contract.
+/// For new code, express ordering through real dependencies and do admission
+/// synchronously before [`crate::tracked_tasks::TrackedTasks::spawn_local`].
 pub async fn microtask_hop() {
     let mut hopped = false;
     poll_fn(|cx| {
@@ -46,13 +57,10 @@ pub async fn microtask_hop() {
     .await;
 }
 
-/// Runs a JavaScript async call's synchronous prefix inline, then spawns on the current LocalSet.
-/// Its one inline poll spends none of the caller's cooperative budget. A `yield_now` in the prefix
-/// degrades to a local hop without polling the I/O driver, and a panic in the prefix unwinds into
-/// the caller instead of resolving the handle to an error.
-/// The prefix runs inside the caller's borrow scope; do not hold a RefCell borrow across this call.
-/// The first poll runs to a real suspension. Insert [`microtask_hop`] at the original's
-/// first await boundary if its Rust equivalent can complete synchronously.
+/// Polls once inline before spawning on the current LocalSet; see [`microtask_hop`]
+/// for how to classify a site. This does not register shutdown ownership itself.
+/// The prefix spends no caller cooperative budget; `yield_now` here does not poll I/O.
+/// A prefix panic unwinds into the caller. Do not hold a `RefCell` borrow across the call.
 pub fn spawn_started<F>(future: F) -> JoinHandle<F::Output>
 where
     F: Future + 'static,
