@@ -17,7 +17,7 @@ use garcon_js::clock::{Clock, SystemClock};
 use indexmap::IndexMap;
 use serde_json::{Value, json};
 use tokio::sync::oneshot;
-use tokio::task::JoinHandle;
+use tokio::task::{JoinHandle, spawn_local};
 use tokio_util::sync::CancellationToken;
 
 use crate::execution::admission::assert_execution_open;
@@ -181,9 +181,9 @@ impl AcpAgentRuntime {
                 }
             });
             let task = self.0.shutdown.admit()?;
+            // Reserves the turn and binds its source before scheduling configuration.
             let turn = self.run_prompt(Rc::clone(&session), execution, prompt, Some(activated))?;
-            // The prompt is configured here, as the original enters `runPrompt` before it waits.
-            spawn_started(async move {
+            spawn_local(async move {
                 let _task = task;
                 let outcome = turn.await;
                 if let Some(start) = start.take() {

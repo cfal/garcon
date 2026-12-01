@@ -4,14 +4,13 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use futures::future::LocalBoxFuture;
-use garcon_base::event_loop::spawn_started;
 use garcon_base::subscription::Subscription;
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{json::is_truthy, trim};
 use indexmap::IndexSet;
 use serde_json::{Map, Value, json};
-use tokio::task::JoinHandle;
+use tokio::task::{JoinHandle, spawn_local};
 use tokio_util::sync::CancellationToken;
 
 use super::shutdown::AcpShutdown;
@@ -128,8 +127,7 @@ pub async fn run_acp_single_query_with_shutdown(
             })
         })),
     }));
-    // Polled here, as the original's abort listener closes the client at the abort itself.
-    let abort = spawn_started({
+    let abort = spawn_local({
         let client = Rc::downgrade(&client);
         async move {
             options.signal.cancelled().await;
