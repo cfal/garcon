@@ -247,6 +247,7 @@ mod tests {
                 "{stderr}"
             );
             assert_eq!(panic_child::backtraces(&stderr), 2, "{stderr}");
+            assert!(!stderr.contains("[panic]"), "{stderr}");
             return;
         }
         panic_child::run_local(async {

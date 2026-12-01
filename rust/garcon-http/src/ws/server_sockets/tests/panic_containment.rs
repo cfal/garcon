@@ -13,6 +13,7 @@ const PANICS: [&str; 3] = [
 #[derive(Default)]
 struct Faulty {
     drain_failed: Cell<bool>,
+    closed: Cell<usize>,
 }
 
 #[async_trait::async_trait(?Send)]
@@ -28,6 +29,10 @@ impl PrimaryRequests for Faulty {
                 peer.send(bytes);
             }
         }
+    }
+
+    fn closed(&self, _: &Rc<PrimaryPeer>, _: BrowserCloseDiagnostic) {
+        self.closed.set(self.closed.get() + 1);
     }
 
     fn drained(&self, _: &Rc<PrimaryPeer>) {
@@ -87,7 +92,11 @@ fn socket_callback_panics_answer_the_client_and_release_its_slot() {
             let logged = format!("{context} panicked: {panic} at ");
             assert_eq!(stderr.matches(&logged).count(), 1, "{stderr}");
         }
-        assert_eq!(panic_child::backtraces(&stderr), 4, "{stderr}");
+        let unwound =
+            "[panic] process: uncontained panicked: test fault at ws.primary.session_end at ";
+        assert_eq!(stderr.matches(unwound).count(), 1, "{stderr}");
+        assert_eq!(stderr.matches("[panic]").count(), 1, "{stderr}");
+        assert_eq!(panic_child::backtraces(&stderr), 5, "{stderr}");
         return;
     }
     panic_child::run_local(async {
@@ -131,6 +140,7 @@ fn socket_callback_panics_answer_the_client_and_release_its_slot() {
             .unwrap();
         first_driver.await.unwrap();
         drop((armed, first));
+        assert_eq!(handler.closed.get(), 1);
         let (mut third, third_driver) = open(&fixture, 64 * 1024);
         tokio::time::timeout(Duration::from_secs(3), async {
             assert_eq!(exchange(&mut third, b"third").await, b"third");
@@ -138,9 +148,22 @@ fn socket_callback_panics_answer_the_client_and_release_its_slot() {
         })
         .await
         .expect("a released slot admits the next client");
-        drop((second, third));
+
+        // A panic after the session loop and before its release still releases it.
+        let armed = test_fault::arm_once("ws.primary.session_end");
+        drop(third);
+        assert!(third_driver.await.unwrap_err().is_panic());
+        drop(armed);
+        assert_eq!(handler.closed.get(), 2);
+        let (mut fourth, fourth_driver) = open(&fixture, 64 * 1024);
+        tokio::time::timeout(Duration::from_secs(3), async {
+            assert_eq!(exchange(&mut fourth, b"fourth").await, b"fourth");
+        })
+        .await
+        .expect("an unwound session releases its slot");
+        drop((second, fourth));
         second_driver.await.unwrap();
-        third_driver.await.unwrap();
+        fourth_driver.await.unwrap();
         fixture.stop().await;
     });
 }

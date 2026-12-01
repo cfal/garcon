@@ -22,6 +22,7 @@ use hyper_util::rt::TokioIo;
 use tokio::time::{Instant, sleep_until};
 use tokio_util::sync::CancellationToken;
 use tokio_util::task::TaskTracker;
+use uuid::Uuid;
 use yawc::OpCode;
 
 use crate::terminal_controller::TerminalController;
@@ -276,22 +277,32 @@ impl BrowserSockets {
         }
         let id = reservation.id();
         let peer = self.delivery.add(reservation, principal, transport.clone());
-        let close = if peer.is_open() {
+        let session = SessionRelease {
+            sockets: self,
+            id,
+            peer: Some(Rc::clone(&peer)),
+        };
+        let (close, failure) = if peer.is_open() {
             peer.subscribe(CHAT_TOPIC);
-            // A failed session still releases its peer, client slot and terminals below.
             match contain_future("ws.primary.session", self.drive(&peer, &transport)).await {
-                Ok(close) => close,
+                Ok(close) => (close, None),
                 Err(report) => {
-                    report.log(&self.logger, "Browser WebSocket session failed");
                     transport.terminate();
-                    BrowserCloseDiagnostic::ended(transport.local_close(), 1006)
+                    let close = BrowserCloseDiagnostic::ended(transport.local_close(), 1006);
+                    (close, Some(report))
                 }
             }
         } else {
-            BrowserCloseDiagnostic::ended(transport.local_close(), 1006)
+            (
+                BrowserCloseDiagnostic::ended(transport.local_close(), 1006),
+                None,
+            )
         };
-        self.delivery.remove(id);
-        self.primary.closed(&peer, close);
+        test_fault::maybe_panic("ws.primary.session_end");
+        session.release(close);
+        if let Some(report) = failure {
+            report.log(&self.logger, "Browser WebSocket session failed");
+        }
         transport.finish().await;
     }
 
@@ -402,6 +413,39 @@ impl BrowserSockets {
     }
 }
 
+/// Releases a browser session's peer and client slot, then runs its close
+/// cleanup, however the session ends: a panic or a dropped task releases them
+/// with an abnormal close.
+struct SessionRelease<'a> {
+    sockets: &'a BrowserSockets,
+    id: Uuid,
+    peer: Option<Rc<PrimaryPeer>>,
+}
+
+impl SessionRelease<'_> {
+    fn release(mut self, close: BrowserCloseDiagnostic) {
+        if let Some(peer) = self.peer.take() {
+            self.sockets.delivery.remove(self.id);
+            self.sockets.primary.closed(&peer, close);
+        }
+    }
+}
+
+impl Drop for SessionRelease<'_> {
+    fn drop(&mut self) {
+        let Some(peer) = self.peer.take() else {
+            return;
+        };
+        self.sockets.delivery.remove(self.id);
+        let close = BrowserCloseDiagnostic::ended(None, 1006);
+        // The handler contains its own cleanup; a failure here can only come
+        // from its logging, which must not escape a drop.
+        let _ = contain_sync("ws.primary.closed", || {
+            self.sockets.primary.closed(&peer, close);
+        });
+    }
+}
+
 fn operation_failure() -> Bytes {
     let fault = SessionWsMessage::WsFault(WsFaultMessage::new("WebSocket operation failed".into()));
     // INFALLIBLE: a fault is a fixed JSON object with a string field.
@@ -506,7 +550,6 @@ mod tests {
     use std::net::SocketAddr;
     use std::task::Poll;
     use tokio::task::{JoinHandle, LocalSet};
-    use uuid::Uuid;
 
     #[derive(Default)]
     struct Echo {

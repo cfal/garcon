@@ -539,7 +539,6 @@ pub(crate) mod panic_child {
             output.status.success() && stdout.contains(" 1 passed"),
             "{stdout}{stderr}"
         );
-        assert!(!stderr.contains("[panic]"), "{stderr}");
         Some(stderr)
     }
 
@@ -1052,6 +1051,7 @@ mod tests {
                 "{stderr}"
             );
             assert_eq!(panic_child::backtraces(&stderr), 3, "{stderr}");
+            assert!(!stderr.contains("[panic]"), "{stderr}");
             return;
         }
         panic_child::run_local(async {

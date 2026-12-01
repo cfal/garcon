@@ -302,6 +302,7 @@ fn closes_chat_and_reports_a_terminal_cleanup_panic_once() {
         let logged = "[ws:primary] primary WebSocket close failed: ws.primary.closed panicked: terminal cleanup failed at ";
         assert_eq!(stderr.matches(logged).count(), 1, "{stderr}");
         assert_eq!(panic_child::backtraces(&stderr), 1, "{stderr}");
+        assert!(!stderr.contains("[panic]"), "{stderr}");
         return;
     }
     panic_child::run_local(async {
