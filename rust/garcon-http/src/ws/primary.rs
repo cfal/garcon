@@ -1,11 +1,11 @@
 //! Session requests from the controller's primary browser WebSocket.
 
-use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
 use std::rc::Rc;
 
 use bytes::Bytes;
 use garcon_base::event_loop_stalls::ActivityTracker;
 use garcon_base::log::{Logger, ScopedLogger, create_logger};
+use garcon_base::panic_containment::contain_sync;
 use garcon_contract::terminal::parse_terminal_stream_client_message;
 use garcon_contract::ws_events::{
     ChatProcessingSnapshotResult, ClientRequestErrorCode, ClientRequestErrorMessage,
@@ -239,13 +239,13 @@ impl PrimaryRequests for PrimaryHandler {
     }
 
     fn closed(&self, peer: &Rc<PrimaryPeer>, close: BrowserCloseDiagnostic) {
-        // The chat diagnostic is written even when terminal cleanup panics; the
-        // panic then continues, as the original's finally rethrows.
-        let cleanup = catch_unwind(AssertUnwindSafe(|| {
+        // The chat diagnostic is written even when terminal cleanup panics, as
+        // in the original's finally; the panic is then reported once here.
+        let cleanup = contain_sync("ws.primary.closed", || {
             if let Some(terminals) = &self.terminal_streams {
                 terminals.closed(peer);
             }
-        }));
+        });
         let reason = if close.reason.is_empty() {
             String::new()
         } else {
@@ -255,8 +255,8 @@ impl PrimaryRequests for PrimaryHandler {
             "ws: chat client disconnected {} {reason}",
             close.code
         ));
-        if let Err(panic) = cleanup {
-            resume_unwind(panic);
+        if let Err(report) = cleanup {
+            report.log(&self.logger, "primary WebSocket close failed");
         }
     }
 

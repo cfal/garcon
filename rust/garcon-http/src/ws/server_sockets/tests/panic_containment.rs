@@ -1,0 +1,146 @@
+use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
+
+use crate::listener::panic_child;
+
+use super::*;
+
+const PANICS: [&str; 3] = [
+    "message panic before suspension",
+    "message panic after suspension",
+    "drain panic",
+];
+
+#[derive(Default)]
+struct Faulty {
+    drain_failed: Cell<bool>,
+}
+
+#[async_trait::async_trait(?Send)]
+impl PrimaryRequests for Faulty {
+    async fn message(&self, peer: &Rc<PrimaryPeer>, bytes: Bytes) {
+        match bytes.as_ref() {
+            b"panic-now" => panic!("{}", PANICS[0]),
+            b"panic-later" => {
+                tokio::task::yield_now().await;
+                panic!("{}", PANICS[1]);
+            }
+            _ => {
+                peer.send(bytes);
+            }
+        }
+    }
+
+    fn drained(&self, _: &Rc<PrimaryPeer>) {
+        if !self.drain_failed.replace(true) {
+            panic!("{}", PANICS[2]);
+        }
+    }
+}
+
+fn open(fixture: &Fixture, buffer: usize) -> (DuplexStream, JoinHandle<()>) {
+    let reservation = fixture
+        .sockets
+        .admission
+        .try_reserve(Uuid::new_v4())
+        .expect("a free client slot");
+    let (server, client) = tokio::io::duplex(buffer);
+    let transport = BrowserTransport::new(server, None, 1024, 1024).unwrap();
+    let sockets = fixture.sockets.clone();
+    let driver = tokio::task::spawn_local(async move {
+        sockets
+            .open_transport(transport, reservation, BrowserPrincipal::Local)
+            .await;
+    });
+    (client, driver)
+}
+
+async fn exchange(client: &mut DuplexStream, payload: &[u8]) -> Vec<u8> {
+    client.write_all(&client_frame(1, payload)).await.unwrap();
+    let (opcode, reply) = server_frame(client).await;
+    assert_eq!(opcode, 0x81);
+    reply
+}
+
+#[test]
+fn socket_callback_panics_answer_the_client_and_release_its_slot() {
+    if let Some(stderr) = panic_child::stderr_of(
+        "ws::server_sockets::tests::panic_containment::socket_callback_panics_answer_the_client_and_release_its_slot",
+    ) {
+        for (context, panic) in [
+            (
+                "[server] primary WebSocket message failed: ws.primary.message",
+                PANICS[0],
+            ),
+            (
+                "[server] primary WebSocket message failed: ws.primary.message",
+                PANICS[1],
+            ),
+            (
+                "[ws:primary] primary WebSocket drain failed: ws.primary.drained",
+                PANICS[2],
+            ),
+            (
+                "[ws:primary] Browser WebSocket session failed: ws.primary.session",
+                "test fault at ws.primary.session",
+            ),
+        ] {
+            let logged = format!("{context} panicked: {panic} at ");
+            assert_eq!(stderr.matches(&logged).count(), 1, "{stderr}");
+        }
+        assert_eq!(panic_child::backtraces(&stderr), 4, "{stderr}");
+        return;
+    }
+    panic_child::run_local(async {
+        let handler = Rc::new(Faulty::default());
+        let fixture = Fixture::with_primary(
+            true,
+            "",
+            2,
+            Rc::new(JsonFileStore::default()),
+            handler.clone(),
+        )
+        .await;
+        let fault = serde_json::json!({"type": "ws-fault", "error": "WebSocket operation failed"});
+        // The small buffer queues each reply, so reading it drains the socket.
+        let (mut first, first_driver) = open(&fixture, 8);
+        let (mut second, second_driver) = open(&fixture, 64 * 1024);
+        tokio::time::timeout(Duration::from_secs(3), async {
+            for request in [&b"panic-now"[..], b"panic-later"] {
+                let reply = exchange(&mut first, request).await;
+                assert_eq!(garcon_js::json::from_slice::<Value>(&reply).unwrap(), fault);
+            }
+            assert_eq!(exchange(&mut first, b"echo").await, b"echo");
+            assert!(handler.drain_failed.get());
+
+            let broadcast = Bytes::from_static(br#"{"type":"broadcast"}"#);
+            assert_ne!(fixture.sockets.publish(CHAT_TOPIC, &broadcast), 0);
+            for client in [&mut first, &mut second] {
+                assert_eq!(server_frame(client).await, (0x81, broadcast.to_vec()));
+            }
+        })
+        .await
+        .expect("the panicking client stays connected");
+
+        // A panic in the session loop itself ends only that socket.
+        let armed = test_fault::arm_once("ws.primary.session");
+        first.write_all(&client_frame(1, b"fault")).await.unwrap();
+        let mut rest = Vec::new();
+        tokio::time::timeout(Duration::from_secs(3), first.read_to_end(&mut rest))
+            .await
+            .expect("the failed session closes its socket")
+            .unwrap();
+        first_driver.await.unwrap();
+        drop((armed, first));
+        let (mut third, third_driver) = open(&fixture, 64 * 1024);
+        tokio::time::timeout(Duration::from_secs(3), async {
+            assert_eq!(exchange(&mut third, b"third").await, b"third");
+            assert_eq!(exchange(&mut second, b"second").await, b"second");
+        })
+        .await
+        .expect("a released slot admits the next client");
+        drop((second, third));
+        second_driver.await.unwrap();
+        third_driver.await.unwrap();
+        fixture.stop().await;
+    });
+}

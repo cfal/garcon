@@ -6,6 +6,7 @@ use garcon_base::domain_error::DomainError;
 use garcon_base::event_loop::{microtask_hop, spawn_started};
 use garcon_base::http_body::get_token_from_request;
 use garcon_base::http_error::json_error;
+use garcon_base::panic_containment::test_fault;
 use garcon_contract::auth::{
     AuthStatusResponse, AuthTokenIdentity, AuthUser, AuthUserResponse, AuthValidationError,
     LogoutResponse,
@@ -93,6 +94,7 @@ impl AuthRoutes {
     }
 
     async fn status(&self) -> RouteResult {
+        test_fault::maybe_panic("http.route.auth_status");
         let store = &self.service.store;
         store.assert_healthy()?;
         let needs_setup = !self.disabled && store.snapshot().await?.account.is_none();

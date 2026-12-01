@@ -24,8 +24,8 @@ use super::compression::{finish_native, finish_native_buffered, finish_native_fi
 use super::file_response::buffered_body;
 use super::http_request::request_url;
 use super::http_route_types::{
-    AuthenticateHttpRequest, FileRouteResult, HttpRouteContext, Route, RouteBody, RouteMetadata,
-    RouteResponse, RouteResult, ServerPrincipal,
+    AuthenticateHttpRequest, FileRouteResult, HttpRouteContext, LoggedRouteFailure, Route,
+    RouteBody, RouteMetadata, RouteResponse, RouteResult, ServerPrincipal,
 };
 use super::listener::{HttpRequest, HttpResponse};
 use super::route_table::RouteTable;
@@ -302,7 +302,7 @@ impl HttpRouter {
         }
     }
 
-    fn unhandled(&self, error: &dyn Error) -> RouteResponse {
+    fn unhandled(&self, error: &(dyn Error + 'static)) -> RouteResponse {
         unhandled_route_error(&self.logger, error)
     }
 }
@@ -328,12 +328,17 @@ pub(crate) async fn invoke_raw_route(
     }
 }
 
-pub(crate) fn unhandled_route_error(logger: &dyn Logger, error: &dyn Error) -> RouteResponse {
-    logger.error(&format!("Unhandled route error: {error}"));
+pub(crate) fn unhandled_route_error(
+    logger: &dyn Logger,
+    error: &(dyn Error + 'static),
+) -> RouteResponse {
+    if !error.is::<LoggedRouteFailure>() {
+        logger.error(&format!("Unhandled route error: {error}"));
+    }
     route_error("Internal server error", 500.0, None, None)
 }
 
-fn into_http(reply: RouteResponse) -> HttpResponse {
+pub(crate) fn into_http(reply: RouteResponse) -> HttpResponse {
     reply.map(|body| buffered_body(body.unwrap_or_default()))
 }
 

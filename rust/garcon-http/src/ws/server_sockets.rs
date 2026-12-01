@@ -12,8 +12,10 @@ use bytes::Bytes;
 use garcon_base::event_loop::{microtask_hop, yield_to_event_loop};
 use garcon_base::event_loop_stalls::ActivityTracker;
 use garcon_base::log::{Logger, ScopedLogger, create_logger};
+use garcon_base::panic_containment::{contain_future, contain_sync, test_fault};
 use garcon_base::subscription::Subscription;
-use garcon_js::{Clock, Number};
+use garcon_contract::ws_events::{SessionWsMessage, WsFaultMessage};
+use garcon_js::{Clock, Number, json};
 use garcon_stores::auth::service::AuthService;
 use hyper::upgrade::OnUpgrade;
 use hyper_util::rt::TokioIo;
@@ -143,6 +145,8 @@ pub struct BrowserSockets {
     tasks: TaskTracker,
     unsubscribe: RefCell<Option<Subscription>>,
     logger: ScopedLogger,
+    // The original reports a failed message through the server's logger.
+    server_logger: Rc<ScopedLogger>,
 }
 
 impl BrowserSockets {
@@ -186,6 +190,7 @@ impl BrowserSockets {
             tasks: TaskTracker::new(),
             unsubscribe: RefCell::new(None),
             logger: create_logger("ws:primary"),
+            server_logger: Rc::new(create_logger("server")),
         });
         let weak = Rc::downgrade(&sockets);
         let stop = sockets.auth.service.store.on_change(Rc::new(move |_| {
@@ -273,7 +278,15 @@ impl BrowserSockets {
         let peer = self.delivery.add(reservation, principal, transport.clone());
         let close = if peer.is_open() {
             peer.subscribe(CHAT_TOPIC);
-            self.drive(&peer, &transport).await
+            // A failed session still releases its peer, client slot and terminals below.
+            match contain_future("ws.primary.session", self.drive(&peer, &transport)).await {
+                Ok(close) => close,
+                Err(report) => {
+                    report.log(&self.logger, "Browser WebSocket session failed");
+                    transport.terminate();
+                    BrowserCloseDiagnostic::ended(transport.local_close(), 1006)
+                }
+            }
         } else {
             BrowserCloseDiagnostic::ended(transport.local_close(), 1006)
         };
@@ -309,8 +322,13 @@ impl BrowserSockets {
                 frame = poll_fn(|cx| {
                     let pending = transport.buffered_amount() > 0;
                     let frame = transport.poll_frame(cx);
-                    if pending && transport.buffered_amount() == 0 && peer.is_open() {
-                        self.primary.drained(peer);
+                    if pending
+                        && transport.buffered_amount() == 0
+                        && peer.is_open()
+                        && let Err(report) =
+                            contain_sync("ws.primary.drained", || self.primary.drained(peer))
+                    {
+                        report.log(&self.logger, "primary WebSocket drain failed");
                     }
                     frame
                 }) => frame,
@@ -334,6 +352,7 @@ impl BrowserSockets {
                         peer.close(MESSAGE_TOO_LARGE);
                         break;
                     }
+                    test_fault::maybe_panic("ws.primary.session");
                     self.dispatch_message(peer, frame.into_payload());
                     // Bun checkpoints after each message callback, even within a read.
                     // One local hop lets queued work run, but cannot drain arbitrary chains.
@@ -348,7 +367,15 @@ impl BrowserSockets {
     fn dispatch_message(&self, peer: &Rc<PrimaryPeer>, payload: Bytes) {
         let primary = Rc::clone(&self.primary);
         let peer = Rc::clone(peer);
-        let mut handler = Box::pin(async move { primary.message(&peer, payload).await });
+        let logger = Rc::clone(&self.server_logger);
+        let mut handler = Box::pin(async move {
+            let handled =
+                contain_future("ws.primary.message", primary.message(&peer, payload)).await;
+            if let Err(report) = handled {
+                report.log(logger.as_ref(), "primary WebSocket message failed");
+                peer.send(operation_failure());
+            }
+        });
         // Runs through ready awaits without blocking the socket on unsettled work.
         let pending = {
             let mut start = tokio::task::unconstrained(handler.as_mut());
@@ -373,6 +400,12 @@ impl BrowserSockets {
     pub fn publish(&self, topic: BroadcastTopic, payload: &Bytes) -> isize {
         self.delivery.publish(topic, payload)
     }
+}
+
+fn operation_failure() -> Bytes {
+    let fault = SessionWsMessage::WsFault(WsFaultMessage::new("WebSocket operation failed".into()));
+    // INFALLIBLE: a fault is a fixed JSON object with a string field.
+    Bytes::from(json::to_vec(&fault).expect("serializable WebSocket fault"))
 }
 
 impl Drop for BrowserSockets {
@@ -451,6 +484,7 @@ impl IdleTimer {
 #[cfg(test)]
 mod tests {
     mod buffered_messages;
+    mod panic_containment;
 
     use super::*;
     use crate::compose_routes::RouteMap;

@@ -7,13 +7,19 @@ use std::pin::Pin;
 use std::rc::Rc;
 
 use bytes::Bytes;
-use garcon_base::{domain_error::DomainError, event_loop::spawn_started};
+use garcon_base::{
+    domain_error::DomainError, event_loop::spawn_started, panic_containment::contain_future,
+};
 use garcon_execution::execution_errors::server_shutting_down_error;
 use http::{HeaderMap, Response};
 use tokio_util::task::TaskTracker;
 use url::Url;
 
-use crate::{asset_cache::CachedAsset, file_response::FileResponseBody, listener::HttpRequest};
+use crate::{
+    asset_cache::CachedAsset,
+    file_response::FileResponseBody,
+    listener::{HttpRequest, log_route_panic},
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ServerPrincipal {
@@ -92,9 +98,27 @@ impl HttpRouteContext {
             return work.await;
         };
         WorkspaceWriteFence(writes.clone()).check()?;
-        spawn_started(writes.track_future(work)).await?
+        spawn_started(writes.track_future(own_workspace_write(work))).await?
     }
 }
+
+/// The detached owner logs a panic once, whether or not its requester still waits.
+async fn own_workspace_write<T>(
+    work: impl Future<Output = Result<T, Box<dyn Error>>>,
+) -> Result<T, Box<dyn Error>> {
+    contain_future("http.workspace_write", work)
+        .await
+        .unwrap_or_else(|report| {
+            log_route_panic(&report);
+            Err(LoggedRouteFailure.into())
+        })
+}
+
+/// A route failure its owner already logged; renderers answer the ordinary
+/// internal error without logging it again.
+#[derive(Debug, thiserror::Error)]
+#[error("Internal server error")]
+pub(crate) struct LoggedRouteFailure;
 
 #[derive(Clone)]
 pub(crate) struct WorkspaceWriteFence(TaskTracker);
@@ -187,10 +211,97 @@ pub trait AuthenticateHttpRequest {
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;
+    use std::time::Duration;
 
+    use garcon_base::log::create_logger;
     use garcon_contract::error_codes::ErrorCode;
 
     use super::*;
+    use crate::{
+        http_route::unhandled_route_error, json_route::unknown_error_response,
+        listener::panic_child,
+    };
+
+    async fn panicking_write(
+        message: &'static str,
+        release: impl Future<Output = ()>,
+    ) -> Result<(), Box<dyn Error>> {
+        release.await;
+        panic!("{message}");
+    }
+
+    #[test]
+    fn write_owner_logs_a_panic_once_with_or_without_its_requester() {
+        if let Some(stderr) = panic_child::stderr_of(
+            "http_route_types::tests::write_owner_logs_a_panic_once_with_or_without_its_requester",
+        ) {
+            for message in ["awaited write panic", "abandoned write panic"] {
+                let logged = format!(
+                    "[lib:http-route] Unhandled route error: http.workspace_write panicked: {message} at "
+                );
+                assert_eq!(stderr.matches(&logged).count(), 1, "{stderr}");
+            }
+            assert_eq!(
+                stderr.matches("Unhandled route error").count(),
+                2,
+                "{stderr}"
+            );
+            assert_eq!(panic_child::backtraces(&stderr), 2, "{stderr}");
+            return;
+        }
+        panic_child::run_local(async {
+            let peer = SocketAddr::from(([127, 0, 0, 1], 0));
+            let writes = TaskTracker::new();
+            let context = || {
+                HttpRouteContext::new(Some(ServerPrincipal::Local), peer)
+                    .with_workspace_writes(Some(writes.clone()))
+            };
+            let envelope = serde_json::json!({
+                "success": false,
+                "error": "Internal server error",
+                "errorCode": "INTERNAL_ERROR",
+                "retryable": true,
+            });
+
+            let failure = context()
+                .workspace_write(panicking_write(
+                    "awaited write panic",
+                    tokio::task::yield_now(),
+                ))
+                .await
+                .unwrap_err();
+            assert!(failure.is::<LoggedRouteFailure>());
+            for reply in [
+                unknown_error_response(failure.as_ref()).unwrap(),
+                unhandled_route_error(&create_logger("lib:http-route"), failure.as_ref()),
+            ] {
+                assert_eq!(reply.status(), http::StatusCode::INTERNAL_SERVER_ERROR);
+                let body: serde_json::Value =
+                    garcon_js::json::from_slice(reply.body().as_deref().unwrap()).unwrap();
+                assert_eq!(body, envelope);
+            }
+
+            let (release, released) = tokio::sync::oneshot::channel();
+            let abandoned = context();
+            let mut request = Box::pin(abandoned.workspace_write(panicking_write(
+                "abandoned write panic",
+                async {
+                    let _ = released.await;
+                },
+            )));
+            assert!(futures::poll!(&mut request).is_pending());
+            drop(request);
+            release.send(()).unwrap();
+            let next = context()
+                .workspace_write(async { Ok::<_, Box<dyn Error>>(7) })
+                .await;
+            assert_eq!(next.unwrap(), 7);
+            writes.close();
+            tokio::time::timeout(Duration::from_secs(3), writes.wait())
+                .await
+                .expect("the abandoned write settles");
+        });
+    }
 
     #[tokio::test]
     async fn decoded_direct_and_delegated_writes_share_the_same_fence() {
