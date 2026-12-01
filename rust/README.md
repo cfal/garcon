@@ -507,7 +507,7 @@ ports:
 
 | Original file | Tests | Status | Coverage |
 | --- | ---: | --- | --- |
-| server-agents/codex/src/agents/codex/__tests__/usage-format.test.ts | 26 | tests | `tests/usage_format.rs`: `recorded_codex_usage_lines_match`. |
+| server-agents/codex/src/agents/codex/__tests__/usage-format.test.ts | 26 | tests | `tests/cases/usage_format.rs`: `recorded_codex_usage_lines_match`. |
 | server-agents/codex/src/agents/codex/app-server/__tests__/build-user-input.test.js | 7 | recording | `tests/cases/app-server-request-builders` (184 cases). |
 | server-agents/codex/src/agents/codex/app-server/__tests__/paginated-history-source-long.test.js | 1 | suite | `codex-scripted-paginated-history.test.ts`. |
 | <path> | <count> | partial | <existing evidence and the remaining gaps> |
@@ -860,23 +860,13 @@ correlated reply types with chat identity and selected protocol fields. It is
 informational: the report calls a reorder `accepted interleaving` only when
 the payload and `chatOrder` checks pass. A legacy golden without that proof
 produces an unclassified observation instead. All projections respect group
-exclusions and the startup omissions below. The normal record command does
-not opt titles into the additional projections.
+exclusions. The normal record command does not opt titles into the additional
+projections.
 
-The projection leaves out the startup search status frame: the first
-`transcript-search-status` a socket receives, when it carries the empty v1
-disabled payload and no search settings update or rebuild preceded it on that socket.
-The server publishes that frame on a startup timer, so a socket receives it
-only by attaching before the timer fires, and no implementation can promise
-it to a test socket. `STARTUP_SEARCH_STATUS` in `src/trace-unstable.ts`
-records the reason and the tests that pin the publication itself. Every later
-search status frame stays compared in order. Recording, `traces compare` and
-the suite report count the frames left out on each side.
-
-On remote lanes the first observed `executors-changed` in a test may be left
-out if it is the initial worker bulk-ready snapshot and the observing socket
-has not seen chat traffic or an executor mutation. Any executor state broadcast
-closes this window for the whole test, including sockets opened after a flap.
+Traced fixtures fence initial socket attachment on executor readiness and
+search startup. The comparer does not drop initial search status or executor
+bulk-ready frames on live captures. Raw captures from before the fixture fence
+need their original, narrowly scoped startup omissions when reprojected.
 
 On sockets opened by the fixture after a controller restart, the projection
 also leaves out the first list refresh if it is the workspace-wide

@@ -1,6 +1,6 @@
 {
   "scripted Claude background settlement > keeps a rejected TaskStop paired with its target on live delivery and native reload": {
-    "projection": 5,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1211,7 +1211,7 @@
     }
   },
   "scripted Claude background settlement > keeps fork internals out of the main transcript through peer and task continuations": {
-    "projection": 5,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1339,17 +1339,17 @@
                   "content": {
                     "items": [
                       {
-                        "text": "Async agent launched successfully. (This tool result is internal metadata — never quote or paste any part of it, including the agentId below, into a user-facing reply.)\nagentId: [..].output\nDo NOT Read or tail this file via the shell tool — it is the full subagent JSONL transcript and reading it will overflow your context. If the user asks for progress, say the agent is still running; you'll get a completion notification.",
+                        "text": "Async agent launched successfully. (This tool result is internal metadata — never quote or paste any part of it, including the agentId below, into a user-facing reply.)\nagentId: {{token1}} (internal ID - do not mention to user. Use SendMessage with to: '{{token1}}', summary: '<5-10 word recap>' to continue this agent.)\nThe agent is working in the background. You will be notified automatically when it completes. You know nothing about its results until that notification arrives — do not report, assume, or predict them; continue other work or respond to the user in the meantime.\nDo not duplicate this agent's work — avoid working with the same files or topics it is using.\noutput_file: {{fixture1}}/worker-home/tmp/claude-1001/-tmp-garcon-integration-{{token2}}-project/{{uuid}}/tasks/{{token1}}.output\nDo NOT Read or tail this file via the shell tool — it is the full subagent JSONL transcript and reading it will overflow your context. If the user asks for progress, say the agent is still running; you'll get a completion notification.",
                         "type": "text"
                       }
                     ],
                     "toolUseResult": {
-                      "agentId": "[..hex:17]",
+                      "agentId": "{{token1}}",
                       "canContinueAgent": true,
                       "canReadOutputFile": true,
                       "description": "Synthetic fork",
                       "isAsync": true,
-                      "outputFile": "{{fixture1}}/worker-home/tmp/claude-1001/-tmp-garcon-integration-[..].output",
+                      "outputFile": "{{fixture1}}/worker-home/tmp/claude-1001/-tmp-garcon-integration-{{token2}}-project/{{uuid}}/tasks/{{token1}}.output",
                       "prompt": "Synthetic fork directive",
                       "resolvedModel": "claude-haiku-5-5",
                       "status": "async_launched"
@@ -2293,12 +2293,12 @@
       "1": {
         "{{requestOnSocket1-1}}": [
           {
+            "serverTime": "{{timestamp}}",
             "processing": {
-              "chats": [],
-              "outcome": "snapshot"
+              "outcome": "snapshot",
+              "chats": []
             },
             "serverInstanceId": "{{uuid}}",
-            "serverTime": "{{timestamp}}",
             "type": "ws-pong"
           }
         ],
@@ -2323,96 +2323,132 @@
           },
           {
             "chatId": "{{chatId1}}",
-            "hasMore": false,
-            "lastOrdinal": 7,
+            "transcriptViewId": "{{uuid}}",
             "messages": [
               {
+                "ordinal": 2,
                 "message": {
+                  "timestamp": "{{timestamp}}",
                   "content": "Synthetic fork parent prompt",
                   "metadata": {
                     "upstreamRequestId": "{{uuid}}"
                   },
-                  "timestamp": "{{timestamp}}",
                   "type": "user-message"
-                },
-                "ordinal": 2
+                }
               },
               {
+                "ordinal": 3,
                 "message": {
-                  "description": "Synthetic fork",
-                  "prompt": "Synthetic fork directive",
-                  "subagentType": "fork",
                   "timestamp": "{{timestamp}}",
                   "toolId": "toolu_fork_parent",
+                  "subagentType": "fork",
+                  "description": "Synthetic fork",
+                  "prompt": "Synthetic fork directive",
                   "type": "task-tool-use"
-                },
-                "ordinal": 3
+                }
               },
               {
+                "ordinal": 4,
                 "message": {
+                  "timestamp": "{{timestamp}}",
+                  "toolId": "toolu_fork_parent",
                   "content": {
                     "items": [
                       {
-                        "text": "Async agent launched successfully. (This tool result is internal metadata — never quote or paste any part of it, including the agentId below, into a user-facing reply.)\nagentId: [..].output\nDo NOT Read or tail this file via the shell tool — it is the full subagent JSONL transcript and reading it will overflow your context. If the user asks for progress, say the agent is still running; you'll get a completion notification.",
+                        "text": "Async agent launched successfully. (This tool result is internal metadata — never quote or paste any part of it, including the agentId below, into a user-facing reply.)\nagentId: {{token1}} (internal ID - do not mention to user. Use SendMessage with to: '{{token1}}', summary: '<5-10 word recap>' to continue this agent.)\nThe agent is working in the background. You will be notified automatically when it completes. You know nothing about its results until that notification arrives — do not report, assume, or predict them; continue other work or respond to the user in the meantime.\nDo not duplicate this agent's work — avoid working with the same files or topics it is using.\noutput_file: {{fixture1}}/worker-home/tmp/claude-1001/-tmp-garcon-integration-{{token2}}-project/{{uuid}}/tasks/{{token1}}.output\nDo NOT Read or tail this file via the shell tool — it is the full subagent JSONL transcript and reading it will overflow your context. If the user asks for progress, say the agent is still running; you'll get a completion notification.",
                         "type": "text"
                       }
                     ],
                     "toolUseResult": {
-                      "agentId": "[..hex:17]",
+                      "agentId": "{{token1}}",
                       "canContinueAgent": true,
                       "canReadOutputFile": true,
                       "description": "Synthetic fork",
                       "isAsync": true,
-                      "outputFile": "{{fixture1}}/worker-home/tmp/claude-1001/-tmp-garcon-integration-[..].output",
+                      "outputFile": "{{fixture1}}/worker-home/tmp/claude-1001/-tmp-garcon-integration-{{token2}}-project/{{uuid}}/tasks/{{token1}}.output",
                       "prompt": "Synthetic fork directive",
                       "resolvedModel": "claude-haiku-5-5",
                       "status": "async_launched"
                     }
                   },
                   "isError": false,
-                  "timestamp": "{{timestamp}}",
-                  "toolId": "toolu_fork_parent",
                   "type": "tool-result"
-                },
-                "ordinal": 4
+                }
               },
               {
+                "ordinal": 5,
                 "message": {
+                  "timestamp": "{{timestamp}}",
                   "content": "Synthetic parent launched",
-                  "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
-                },
-                "ordinal": 5
+                }
               },
               {
+                "ordinal": 6,
                 "message": {
+                  "timestamp": "{{timestamp}}",
                   "content": "Synthetic parent peer reply",
-                  "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
-                },
-                "ordinal": 6
+                }
               },
               {
+                "ordinal": 7,
                 "message": {
-                  "content": "Synthetic parent settled",
                   "timestamp": "{{timestamp}}",
+                  "content": "Synthetic parent settled",
                   "type": "assistant-message"
-                },
-                "ordinal": 7
+                }
               }
             ],
-            "nextBeforeOrdinal": null,
-            "pageNewestOrdinal": 7,
+            "lastOrdinal": 7,
             "pageOldestOrdinal": 2,
-            "transcriptViewId": "{{uuid}}",
+            "pageNewestOrdinal": 7,
+            "nextBeforeOrdinal": null,
+            "hasMore": false,
             "type": "chat-reloaded"
           }
         ]
       }
-    }
+    },
+    "tokenAnchors": [
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          3,
+          "messages",
+          0,
+          "message",
+          "content",
+          "items",
+          0,
+          "text"
+        ],
+        "slot": 0,
+        "kind": "hex:17"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          3,
+          "messages",
+          0,
+          "message",
+          "content",
+          "items",
+          0,
+          "text"
+        ],
+        "slot": 2,
+        "kind": "temp:6"
+      }
+    ]
   },
   "scripted Claude background settlement > retains native cron requests and their results on reload": {
-    "projection": 5,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2640,11 +2676,11 @@
               {
                 "message": {
                   "content": {
-                    "raw": "Scheduled one-shot task [..hex:8] (0 9 1 1 *). Next run: Jan 1 8:59am. Session-only (not written to disk, dies when Claude exits). It will fire once then auto-delete.",
+                    "raw": "Scheduled one-shot task {{token1}} (0 9 1 1 *). Next run: Jan 1 {{claudeCronTime}}. Session-only (not written to disk, dies when Claude exits). It will fire once then auto-delete.",
                     "toolUseResult": {
                       "durable": false,
                       "humanSchedule": "0 9 1 1 *",
-                      "id": "[..hex:8]",
+                      "id": "{{token1}}",
                       "nextFireAt": "[..]",
                       "recurring": false
                     }
@@ -2691,14 +2727,14 @@
               {
                 "message": {
                   "content": {
-                    "raw": "[..hex:8] — 0 9 1 1 * (one-shot) [session-only], next run Jan 1 8:59am: Review fixture",
+                    "raw": "{{token1}} — 0 9 1 1 * (one-shot) [session-only], next run Jan 1 {{claudeCronTime}}: Review fixture",
                     "toolUseResult": {
                       "jobs": [
                         {
                           "cron": "0 9 1 1 *",
                           "durable": false,
                           "humanSchedule": "0 9 1 1 *",
-                          "id": "[..hex:8]",
+                          "id": "{{token1}}",
                           "nextFireAt": "[..]",
                           "prompt": "Review fixture"
                         }
@@ -3753,11 +3789,11 @@
               {
                 "message": {
                   "content": {
-                    "raw": "Scheduled one-shot task [..hex:8] (0 9 1 1 *). Next run: Jan 1 8:59am. Session-only (not written to disk, dies when Claude exits). It will fire once then auto-delete.",
+                    "raw": "Scheduled one-shot task {{token1}} (0 9 1 1 *). Next run: Jan 1 {{claudeCronTime}}. Session-only (not written to disk, dies when Claude exits). It will fire once then auto-delete.",
                     "toolUseResult": {
                       "durable": false,
                       "humanSchedule": "0 9 1 1 *",
-                      "id": "[..hex:8]",
+                      "id": "{{token1}}",
                       "nextFireAt": "[..]",
                       "recurring": false
                     }
@@ -3784,14 +3820,14 @@
               {
                 "message": {
                   "content": {
-                    "raw": "[..hex:8] — 0 9 1 1 * (one-shot) [session-only], next run Jan 1 8:59am: Review fixture",
+                    "raw": "{{token1}} — 0 9 1 1 * (one-shot) [session-only], next run Jan 1 {{claudeCronTime}}: Review fixture",
                     "toolUseResult": {
                       "jobs": [
                         {
                           "cron": "0 9 1 1 *",
                           "durable": false,
                           "humanSchedule": "0 9 1 1 *",
-                          "id": "[..hex:8]",
+                          "id": "{{token1}}",
                           "nextFireAt": "[..]",
                           "prompt": "Review fixture"
                         }
@@ -3822,10 +3858,27 @@
           }
         ]
       }
-    }
+    },
+    "tokenAnchors": [
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          5,
+          "messages",
+          0,
+          "message",
+          "content",
+          "raw"
+        ],
+        "slot": 0,
+        "kind": "task:8"
+      }
+    ]
   },
   "scripted Claude background settlement > settles background work before queued input and preserves continuation output on reload": {
-    "projection": 5,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -4078,9 +4131,9 @@
               {
                 "message": {
                   "content": {
-                    "raw": "Command running in background with ID: [..].output. You will be notified when it completes. To check interim output, use Read on that file path.",
+                    "raw": "Command running in background with ID: {{token1}}. Output is being written to: {{fixture1}}/worker-home/tmp/claude-1001/-tmp-garcon-integration-{{token2}}-project/{{uuid}}/tasks/{{token1}}.output. You will be notified when it completes. To check interim output, use Read on that file path.",
                     "toolUseResult": {
-                      "backgroundTaskId": "[..base64url:9]",
+                      "backgroundTaskId": "{{token1}}",
                       "interrupted": false,
                       "isImage": false,
                       "noOutputExpected": false,
@@ -5199,23 +5252,23 @@
       "1": {
         "{{requestOnSocket1-1}}": [
           {
+            "serverTime": "{{timestamp}}",
             "processing": {
-              "chats": [],
-              "outcome": "snapshot"
+              "outcome": "snapshot",
+              "chats": []
             },
             "serverInstanceId": "{{uuid}}",
-            "serverTime": "{{timestamp}}",
             "type": "ws-pong"
           }
         ],
         "{{requestOnSocket1-2}}": [
           {
+            "serverTime": "{{timestamp}}",
             "processing": {
-              "chats": [],
-              "outcome": "snapshot"
+              "outcome": "snapshot",
+              "chats": []
             },
             "serverInstanceId": "{{uuid}}",
-            "serverTime": "{{timestamp}}",
             "type": "ws-pong"
           }
         ],
@@ -5240,35 +5293,37 @@
           },
           {
             "chatId": "{{chatId1}}",
-            "hasMore": false,
-            "lastOrdinal": 8,
+            "transcriptViewId": "{{uuid}}",
             "messages": [
               {
+                "ordinal": 2,
                 "message": {
+                  "timestamp": "{{timestamp}}",
                   "content": "SCRIPTED_CLAUDE_BG_SETTLE_PROMPT_{{marker}}",
                   "metadata": {
                     "upstreamRequestId": "{{uuid}}"
                   },
-                  "timestamp": "{{timestamp}}",
                   "type": "user-message"
-                },
-                "ordinal": 2
+                }
               },
               {
+                "ordinal": 3,
                 "message": {
-                  "command": "sleep 1",
                   "timestamp": "{{timestamp}}",
                   "toolId": "toolu_bg_settle",
+                  "command": "sleep 1",
                   "type": "bash-tool-use"
-                },
-                "ordinal": 3
+                }
               },
               {
+                "ordinal": 4,
                 "message": {
+                  "timestamp": "{{timestamp}}",
+                  "toolId": "toolu_bg_settle",
                   "content": {
-                    "raw": "Command running in background with ID: [..].output. You will be notified when it completes. To check interim output, use Read on that file path.",
+                    "raw": "Command running in background with ID: {{token1}}. Output is being written to: {{fixture1}}/worker-home/tmp/claude-1001/-tmp-garcon-integration-{{token2}}-project/{{uuid}}/tasks/{{token1}}.output. You will be notified when it completes. To check interim output, use Read on that file path.",
                     "toolUseResult": {
-                      "backgroundTaskId": "[..base64url:9]",
+                      "backgroundTaskId": "{{token1}}",
                       "interrupted": false,
                       "isImage": false,
                       "noOutputExpected": false,
@@ -5277,56 +5332,86 @@
                     }
                   },
                   "isError": false,
-                  "timestamp": "{{timestamp}}",
-                  "toolId": "toolu_bg_settle",
                   "type": "tool-result"
-                },
-                "ordinal": 4
+                }
               },
               {
+                "ordinal": 5,
                 "message": {
+                  "timestamp": "{{timestamp}}",
                   "content": "SCRIPTED_CLAUDE_BG_SETTLE_LAUNCHED_{{marker}}",
-                  "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
-                },
-                "ordinal": 5
+                }
               },
               {
+                "ordinal": 6,
                 "message": {
+                  "timestamp": "{{timestamp}}",
                   "content": "SCRIPTED_CLAUDE_BG_SETTLE_FINISHED_{{marker}}",
-                  "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
-                },
-                "ordinal": 6
+                }
               },
               {
+                "ordinal": 7,
                 "message": {
+                  "timestamp": "{{timestamp}}",
                   "content": "SCRIPTED_CLAUDE_BG_SETTLE_SUCCESSOR_PROMPT_{{marker}}",
                   "metadata": {
                     "upstreamRequestId": "{{uuid}}"
                   },
-                  "timestamp": "{{timestamp}}",
                   "type": "user-message"
-                },
-                "ordinal": 7
+                }
               },
               {
+                "ordinal": 8,
                 "message": {
-                  "content": "SCRIPTED_CLAUDE_BG_SETTLE_SUCCESSOR_REPLY_{{marker}}",
                   "timestamp": "{{timestamp}}",
+                  "content": "SCRIPTED_CLAUDE_BG_SETTLE_SUCCESSOR_REPLY_{{marker}}",
                   "type": "assistant-message"
-                },
-                "ordinal": 8
+                }
               }
             ],
-            "nextBeforeOrdinal": null,
-            "pageNewestOrdinal": 8,
+            "lastOrdinal": 8,
             "pageOldestOrdinal": 2,
-            "transcriptViewId": "{{uuid}}",
+            "pageNewestOrdinal": 8,
+            "nextBeforeOrdinal": null,
+            "hasMore": false,
             "type": "chat-reloaded"
           }
         ]
       }
-    }
+    },
+    "tokenAnchors": [
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          3,
+          "messages",
+          0,
+          "message",
+          "content",
+          "raw"
+        ],
+        "slot": 0,
+        "kind": "task:b9"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          3,
+          "messages",
+          0,
+          "message",
+          "content",
+          "raw"
+        ],
+        "slot": 1,
+        "kind": "temp:6"
+      }
+    ]
   }
 }

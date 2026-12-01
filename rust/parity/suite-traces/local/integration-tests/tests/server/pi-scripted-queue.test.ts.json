@@ -1,6 +1,6 @@
 {
   "scripted Pi queue lifecycle > [TLV5-CHAT-ID-DISCOVERY.05-PI-SCRIPTED-01] immediately steers a requested chat ID without creating user input": {
-    "projection": 5,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1113,7 +1113,7 @@
     }
   },
   "scripted Pi queue lifecycle > drains queued turns in FIFO order after the active turn": {
-    "projection": 5,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2553,7 +2553,7 @@
     }
   },
   "scripted Pi queue lifecycle > holds queued entries while paused and dispatches on resume": {
-    "projection": 5,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3695,7 +3695,7 @@
     }
   },
   "scripted Pi queue lifecycle > never sends a cancelled queue entry to the model": {
-    "projection": 5,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -4852,7 +4852,7 @@
     }
   },
   "scripted Pi queue lifecycle > rejects a duplicate queued clientRequestId without an extra turn": {
-    "projection": 5,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

@@ -59,9 +59,7 @@ use crate::{
         CURSOR_AGENT_ID, create_cursor_acp_native_path,
         get_cursor_agent_session_id_from_native_path,
     },
-    cursor_transcript_source::{
-        CursorTranscriptReader, CursorTranscriptReference, CursorTranscriptSource,
-    },
+    cursor_transcript_source::{CursorTranscriptReference, CursorTranscriptSource},
     history_loader::is_cursor_transcript_not_found,
     run_single_query::run_single_query,
 };
@@ -85,7 +83,7 @@ impl AgentIntegrationClass for CursorAgentIntegration {
 impl CursorAgentIntegration {
     pub fn with_transcript_source(
         host: AgentHost,
-        reader: Rc<dyn CursorTranscriptReader>,
+        reader: Rc<CursorTranscriptSource>,
     ) -> AgentIntegration {
         let config = CursorConfig::new(host.environment);
         let logger = create_scoped_agent_logger(host.logger.clone(), CURSOR_AGENT_ID);
@@ -307,7 +305,7 @@ impl AgentSingleQuery for SingleQuery {
 }
 
 struct NativeEvidence {
-    reader: Rc<dyn CursorTranscriptReader>,
+    reader: Rc<CursorTranscriptSource>,
     codec: Rc<PathNativeSessionCodec>,
     runtime: AcpAgentRuntime,
 }

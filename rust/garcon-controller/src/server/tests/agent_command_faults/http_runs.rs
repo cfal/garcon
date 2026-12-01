@@ -338,6 +338,121 @@ async fn return_handoff_fences_a_closed_binding_reply_for_the_finished_turn() {
 }
 
 #[tokio::test]
+async fn a_committed_terminal_fences_a_launch_rejection_before_settlement() {
+    use super::transcript_publication::Browser;
+    use garcon_execution::listener_dispatch::ListenerWork;
+    use garcon_interface::errors::{
+        AgentCallError, AgentDeliveryOutcome, AgentIntegrationErrorCode,
+    };
+    use garcon_ledger::service::TranscriptCommitEvent;
+
+    LocalSet::new()
+        .run_until(async {
+            let provider = Rc::new(Provider::default());
+            let (reject_launch, held_reply) = oneshot::channel();
+            provider.start_reply_after_terminal.set(Some(held_reply));
+            let f = Fixture::open_using(false, provider).await;
+
+            let (entered, terminal_committed) = oneshot::channel();
+            let (release_fanout, held_fanout) = oneshot::channel();
+            let barrier = Cell::new(Some((entered, held_fanout)));
+            let _hold = f
+                .controller
+                .chats()
+                .execution
+                .runtime
+                .registry
+                .subscribe_transcript_commits(Rc::new(move |event| {
+                    if let TranscriptCommitEvent::RunEnded {
+                        chat_id, run_id, ..
+                    } = event.as_ref()
+                        && chat_id == CHAT
+                        && let Some((entered, held)) = barrier.take()
+                    {
+                        entered.send(run_id.clone()).unwrap();
+                        return ListenerWork::Pending(Box::pin(async move {
+                            held.await?;
+                            Ok(())
+                        }));
+                    }
+                    ListenerWork::Synchronous(Ok(()))
+                }));
+            let settled = Rc::new(Cell::new(false));
+            let _settled = f.execution().on_turn_settled({
+                let settled = settled.clone();
+                move |chat, _| {
+                    if chat == CHAT {
+                        settled.set(true);
+                    }
+                    Ok(())
+                }
+            });
+            let failure = Rc::new(RefCell::new(None));
+            let _failed = f.execution().on_turn_failed({
+                let failure = failure.clone();
+                move |chat, message, _| {
+                    if chat == CHAT {
+                        failure.replace(Some(message.to_owned()));
+                    }
+                    Ok(())
+                }
+            });
+            timeout(WAIT, async {
+                let mut browser = Browser::connect(&f.controller).await;
+                browser
+                    .send(json!({"type":"ws-ping","clientRequestId":"ready","sentAt":0}))
+                    .await;
+                browser.next_matching(&["ws-pong"]).await;
+                let (status, _, reply) = f
+                    .http("POST", "run", f.direct_input(REQUEST, MESSAGE))
+                    .await;
+                let turn = check_acknowledgement(status, &reply);
+                assert_eq!(terminal_committed.await.unwrap(), turn);
+                assert!(!f.ledger.is_run_active(CHAT, Some(turn)));
+                assert!(!settled.get(), "the committed terminal still awaits fanout");
+
+                reject_launch
+                    .send(Err(AgentCallError::with_code(
+                        AgentDeliveryOutcome::Rejected,
+                        "Producer binding has closed",
+                        AgentIntegrationErrorCode::STALE_RESOURCE,
+                    )
+                    .into()))
+                    .unwrap();
+                f.execution().wait_for_dispatches().await.unwrap();
+                assert!(
+                    !settled.get(),
+                    "the rejection completed while fanout was held"
+                );
+                assert_eq!(
+                    failure.borrow().as_deref(),
+                    None,
+                    "late launch rejection emitted TurnFailed for a committed terminal"
+                );
+
+                release_fanout.send(()).unwrap();
+                let terminal = browser
+                    .next_matching(&["agent-run-finished", "agent-run-failed"])
+                    .await;
+                assert_eq!(terminal["type"], "agent-run-finished", "{terminal}");
+                assert_eq!(terminal["turnId"], turn);
+                assert!(settled.get());
+                browser
+                    .send(json!({"type":"ws-ping","clientRequestId":"after-terminal","sentAt":0}))
+                    .await;
+                let next = browser
+                    .next_matching(&["ws-pong", "agent-run-finished", "agent-run-failed"])
+                    .await;
+                assert_eq!(next["type"], "ws-pong", "second terminal: {next}");
+            })
+            .await
+            .unwrap();
+            f.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn handoff_details_expose_ledger_metadata_only_after_startup_repair() {
     use crate::chat_surface::StartedChatSurface;
     use garcon_ledger::{input_submission::input_detail, service::AppendInput};

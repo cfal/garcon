@@ -1,6 +1,6 @@
 {
   "Anthropic chat lifecycle > generates titles from reasoning-first Anthropic SSE and rejects truncation": {
-    "projection": 5,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -777,7 +777,7 @@
     }
   },
   "Anthropic chat lifecycle > starts, resumes, persists, and rehydrates direct Anthropic history": {
-    "projection": 5,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

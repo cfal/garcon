@@ -1,6 +1,5 @@
 //! The `harness` of `runtime.test.ts`: the fake agent behind an Antigravity
 //! ACP runtime, with the events its turns publish.
-#![allow(dead_code)] // Each test binary uses a different subset of the harness.
 
 use std::{
     cell::{Cell, RefCell},

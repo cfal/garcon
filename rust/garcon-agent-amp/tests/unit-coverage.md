@@ -24,6 +24,10 @@ Diagnostic tests use the common
 [`RecordingLogger`](../../garcon-agents-common/src/test_support/recording_logger.rs)
 through the existing `test-support` feature.
 
+The release and retirement tests exercise the shared
+[`cli_session_table`](../../garcon-agents-common/src/lifecycle/cli_session_table.rs)
+lookup and source collection while keeping stdin and steering settlement in Amp.
+
 | Original file | Tests | Status | Coverage |
 | --- | ---: | --- | --- |
 | server-agents/amp/src/__tests__/integration-contract.test.js | 1 | tests | `tests/conformance.rs`: `exposes_current_amp_modes_without_a_duplicate_mode_setting`. |

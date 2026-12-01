@@ -1,6 +1,6 @@
 {
   "scripted OpenCode interrupt lifecycle > kills the provider process tree before replacing a crashed Garcon": {
-    "projection": 5,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -85,7 +85,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:78]",
+                  "content": "SCRIPTED_OPENCODE_INTERRUPT_CRASH_TOOL_PROMPT_{{marker1}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -191,7 +191,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:87]",
+                  "content": "SCRIPTED_OPENCODE_INTERRUPT_CRASH_TOOL_RECOVERY_PROMPT_{{marker2}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -221,7 +221,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:86]",
+                  "content": "SCRIPTED_OPENCODE_INTERRUPT_CRASH_TOOL_RECOVERY_REPLY_{{marker3}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -988,7 +988,7 @@
     }
   },
   "scripted OpenCode interrupt lifecycle > stops a held active model turn exactly once and recovers on the next turn": {
-    "projection": 5,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1157,7 +1157,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:72]",
+                  "content": "SCRIPTED_OPENCODE_INTERRUPT_HELD_PROMPT_{{marker1}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -1188,7 +1188,7 @@
             "resendCandidates": [
               {
                 "attachmentNames": [],
-                "content": "[..base64url:72]",
+                "content": "SCRIPTED_OPENCODE_INTERRUPT_HELD_PROMPT_{{marker1}}",
                 "ordinal": 1
               }
             ],
@@ -1203,7 +1203,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:76]",
+                  "content": "SCRIPTED_OPENCODE_INTERRUPT_RECOVERY_PROMPT_{{marker2}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -1224,7 +1224,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:75]",
+                  "content": "SCRIPTED_OPENCODE_INTERRUPT_RECOVERY_REPLY_{{marker3}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -2064,7 +2064,7 @@
     }
   },
   "scripted OpenCode interrupt lifecycle > stops an active shell tool and preserves the stopped transcript shape": {
-    "projection": 5,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2254,7 +2254,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:80]",
+                  "content": "SCRIPTED_OPENCODE_INTERRUPT_TOOL_STOPPED_PROMPT_{{marker1}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -2285,7 +2285,7 @@
             "resendCandidates": [
               {
                 "attachmentNames": [],
-                "content": "[..base64url:80]",
+                "content": "SCRIPTED_OPENCODE_INTERRUPT_TOOL_STOPPED_PROMPT_{{marker1}}",
                 "ordinal": 1
               }
             ],
@@ -2333,7 +2333,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:81]",
+                  "content": "SCRIPTED_OPENCODE_INTERRUPT_TOOL_RECOVERY_PROMPT_{{marker2}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -2354,7 +2354,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:80]",
+                  "content": "SCRIPTED_OPENCODE_INTERRUPT_TOOL_RECOVERY_REPLY_{{marker3}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -3365,12 +3365,12 @@
       "1": {
         "{{requestOnSocket1-1}}": [
           {
+            "serverTime": "{{timestamp}}",
             "processing": {
-              "chats": [],
-              "outcome": "snapshot"
+              "outcome": "snapshot",
+              "chats": []
             },
             "serverInstanceId": "{{uuid}}",
-            "serverTime": "{{timestamp}}",
             "type": "ws-pong"
           }
         ]
@@ -3378,12 +3378,12 @@
       "2": {
         "{{requestOnSocket2-1}}": [
           {
+            "serverTime": "{{timestamp}}",
             "processing": {
-              "chats": [],
-              "outcome": "snapshot"
+              "outcome": "snapshot",
+              "chats": []
             },
             "serverInstanceId": "{{uuid}}",
-            "serverTime": "{{timestamp}}",
             "type": "ws-pong"
           }
         ],
@@ -3408,43 +3408,43 @@
           },
           {
             "chatId": "{{chatId1}}",
-            "hasMore": false,
-            "lastOrdinal": 4,
+            "transcriptViewId": "{{uuid}}",
             "messages": [
               {
+                "ordinal": 2,
                 "message": {
-                  "content": "[..base64url:80]",
                   "timestamp": "{{timestamp}}",
+                  "content": "SCRIPTED_OPENCODE_INTERRUPT_TOOL_STOPPED_PROMPT_{{marker1}}",
                   "type": "user-message"
-                },
-                "ordinal": 2
+                }
               },
               {
+                "ordinal": 3,
                 "message": {
-                  "command": "sleep 30 & child=$!; printf \"%s %s\" \"$$\" \"$child\" > stop-pids.marker; touch stop-started.marker; wait \"$child\"; touch stop-completed.marker",
                   "timestamp": "{{timestamp}}",
                   "toolId": "call_stopped_tool",
+                  "command": "sleep 30 & child=$!; printf \"%s %s\" \"$$\" \"$child\" > stop-pids.marker; touch stop-started.marker; wait \"$child\"; touch stop-completed.marker",
                   "type": "bash-tool-use"
-                },
-                "ordinal": 3
+                }
               },
               {
+                "ordinal": 4,
                 "message": {
+                  "timestamp": "{{timestamp}}",
+                  "toolId": "call_stopped_tool",
                   "content": {
                     "raw": "(no output)\n\n<shell_metadata>\nUser aborted the command\n</shell_metadata>"
                   },
                   "isError": false,
-                  "timestamp": "{{timestamp}}",
-                  "toolId": "call_stopped_tool",
                   "type": "tool-result"
-                },
-                "ordinal": 4
+                }
               }
             ],
-            "nextBeforeOrdinal": null,
-            "pageNewestOrdinal": 4,
+            "lastOrdinal": 4,
             "pageOldestOrdinal": 2,
-            "transcriptViewId": "{{uuid}}",
+            "pageNewestOrdinal": 4,
+            "nextBeforeOrdinal": null,
+            "hasMore": false,
             "type": "chat-reloaded"
           }
         ]
@@ -3452,7 +3452,7 @@
     }
   },
   "scripted OpenCode unrequested native abort > surfaces the failure and recovers on the next turn": {
-    "projection": 5,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3575,7 +3575,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:85]",
+                  "content": "SCRIPTED_OPENCODE_INTERRUPT_INTERRUPT_INITIAL_PROMPT_{{marker1}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -3605,7 +3605,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:84]",
+                  "content": "SCRIPTED_OPENCODE_INTERRUPT_INTERRUPT_INITIAL_REPLY_{{marker2}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -3633,7 +3633,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:79]",
+                  "content": "SCRIPTED_OPENCODE_INTERRUPT_INTERRUPTED_PROMPT_{{marker3}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -3682,7 +3682,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:86]",
+                  "content": "SCRIPTED_OPENCODE_INTERRUPT_INTERRUPT_RECOVERY_PROMPT_{{marker4}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -3703,7 +3703,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:85]",
+                  "content": "SCRIPTED_OPENCODE_INTERRUPT_INTERRUPT_RECOVERY_REPLY_{{marker5}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -4852,12 +4852,12 @@
       "1": {
         "{{requestOnSocket1-1}}": [
           {
+            "serverTime": "{{timestamp}}",
             "processing": {
-              "chats": [],
-              "outcome": "snapshot"
+              "outcome": "snapshot",
+              "chats": []
             },
             "serverInstanceId": "{{uuid}}",
-            "serverTime": "{{timestamp}}",
             "type": "ws-pong"
           }
         ],
@@ -4882,38 +4882,38 @@
           },
           {
             "chatId": "{{chatId1}}",
-            "hasMore": false,
-            "lastOrdinal": 4,
+            "transcriptViewId": "{{uuid}}",
             "messages": [
               {
+                "ordinal": 2,
                 "message": {
-                  "content": "[..base64url:85]",
                   "timestamp": "{{timestamp}}",
+                  "content": "SCRIPTED_OPENCODE_INTERRUPT_INTERRUPT_INITIAL_PROMPT_{{marker1}}",
                   "type": "user-message"
-                },
-                "ordinal": 2
+                }
               },
               {
+                "ordinal": 3,
                 "message": {
-                  "content": "[..base64url:84]",
                   "timestamp": "{{timestamp}}",
+                  "content": "SCRIPTED_OPENCODE_INTERRUPT_INTERRUPT_INITIAL_REPLY_{{marker2}}",
                   "type": "assistant-message"
-                },
-                "ordinal": 3
+                }
               },
               {
+                "ordinal": 4,
                 "message": {
-                  "content": "[..base64url:79]",
                   "timestamp": "{{timestamp}}",
+                  "content": "SCRIPTED_OPENCODE_INTERRUPT_INTERRUPTED_PROMPT_{{marker3}}",
                   "type": "user-message"
-                },
-                "ordinal": 4
+                }
               }
             ],
-            "nextBeforeOrdinal": null,
-            "pageNewestOrdinal": 4,
+            "lastOrdinal": 4,
             "pageOldestOrdinal": 2,
-            "transcriptViewId": "{{uuid}}",
+            "pageNewestOrdinal": 4,
+            "nextBeforeOrdinal": null,
+            "hasMore": false,
             "type": "chat-reloaded"
           }
         ]

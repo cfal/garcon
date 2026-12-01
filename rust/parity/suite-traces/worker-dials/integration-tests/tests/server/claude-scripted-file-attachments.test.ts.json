@@ -1,6 +1,6 @@
 {
   "Claude file attachments against a scripted model > delivers a spreadsheet as a readable file and a CSV as inline text": {
-    "projection": 5,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -100,12 +100,12 @@
                   "content": "Summarize the attached files.",
                   "images": [
                     {
-                      "data": "data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,[..base64url:51]=",
+                      "data": "data:application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;base64,{{token1}}",
                       "mimeType": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                       "name": "budget.xlsx"
                     },
                     {
-                      "data": "data:text/csv;base64,[..base64url:66]==",
+                      "data": "data:text/csv;base64,{{token2}}",
                       "mimeType": "text/csv",
                       "name": "table.csv"
                     }
@@ -139,7 +139,7 @@
             "messages": [
               {
                 "message": {
-                  "command": "cat {{fixture1}}/worker-home/tmp/claude-attachments-[..base64url:6]/1-budget.xlsx",
+                  "command": "cat {{fixture1}}/worker-home/tmp/claude-attachments-{{token3}}/1-budget.xlsx",
                   "timestamp": "{{timestamp}}",
                   "toolId": "toolu_read_sheet",
                   "type": "bash-tool-use"
@@ -159,13 +159,13 @@
               {
                 "message": {
                   "content": {
-                    "raw": "[..base64url:38]",
+                    "raw": "SHEET_{{token4}}",
                     "toolUseResult": {
                       "interrupted": false,
                       "isImage": false,
                       "noOutputExpected": false,
                       "stderr": "",
-                      "stdout": "[..base64url:38]"
+                      "stdout": "SHEET_{{token4}}"
                     }
                   },
                   "isError": false,
@@ -187,7 +187,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:46]",
+                  "content": "SCRIPTED_DONE_{{token5}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -872,6 +872,83 @@
           }
         ]
       }
-    }
+    },
+    "tokenAnchors": [
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          0,
+          "messages",
+          0,
+          "message",
+          "images",
+          0,
+          "data"
+        ],
+        "slot": 0,
+        "kind": "data:bytes"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          0,
+          "messages",
+          0,
+          "message",
+          "images",
+          1,
+          "data"
+        ],
+        "slot": 0,
+        "kind": "data:bytes"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          2,
+          "messages",
+          0,
+          "message",
+          "command"
+        ],
+        "slot": 0,
+        "kind": "temp:6"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          3,
+          "messages",
+          0,
+          "message",
+          "content",
+          "raw"
+        ],
+        "slot": 0,
+        "kind": "hex:32"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          4,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32"
+      }
+    ]
   }
 }

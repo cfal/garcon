@@ -2682,6 +2682,89 @@ fn files_list(rpc: &Rc<ExecutorRpc>) -> impl Future<Output = crate::rpc::RpcResu
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_late_silent_link_tick_does_not_expire_bulk_before_primary() {
+    LocalSet::new()
+        .run_until(async {
+            for role in [LinkRole::Controller, LinkRole::Worker] {
+                let pair = PairedRpc::new(role).await;
+                let path = pair.attach_bulk(role, false).await;
+                pair.active_bulk().await;
+                for gate in [
+                    &pair.primary_path.from_left,
+                    &pair.primary_path.from_right,
+                    &path.controller_gate,
+                    &path.worker_gate,
+                ] {
+                    gate.set(Fault::Blackhole);
+                }
+                for link in [&pair.controller, &pair.worker] {
+                    for connection in &link.state.borrow().connections {
+                        connection
+                            .state
+                            .borrow_mut()
+                            .heartbeat
+                            .take()
+                            .unwrap()
+                            .abort();
+                    }
+                }
+                let tracked = |lane| {
+                    pair.controller
+                        .state
+                        .borrow()
+                        .connections
+                        .iter()
+                        .find(|connection| connection.lane() == Some(lane))
+                        .unwrap()
+                        .clone()
+                };
+                let primary = tracked(RpcLane::Primary);
+                let bulk = tracked(RpcLane::Bulk);
+                let (_off, mut closed) = closures(&pair.controller);
+                let start = Instant::now();
+                pair.controller.start_heartbeat(&primary);
+                let bulk_offset = Duration::from_millis(10);
+                tokio::time::advance(bulk_offset).await;
+                bulk.state.borrow_mut().last_received_at =
+                    Instant::now() - Duration::from_micros(500);
+                pair.controller.start_heartbeat(&bulk);
+                tokio::time::advance(bulk_offset).await;
+                // Primary had setup traffic after bulk authenticated.
+                primary.state.borrow_mut().last_received_at = Instant::now();
+
+                for tick in [5, 10, 15] {
+                    // A late millisecond-wheel wake must not move expiry up a whole interval.
+                    let at =
+                        start + Duration::from_secs(tick) + bulk_offset + Duration::from_millis(2);
+                    tokio::time::advance(at - Instant::now()).await;
+                    yield_now().await;
+                }
+                assert!(
+                    closed.try_recv().is_err(),
+                    "bulk must survive its third tick"
+                );
+                assert_eq!(pair.caller.status().phase, BulkPhase::Ready);
+                assert!(pair.caller.status().error.is_none());
+
+                let at = start + Duration::from_secs(20) + Duration::from_millis(2);
+                tokio::time::advance(at - Instant::now()).await;
+                let first = within(closed.recv()).await.unwrap();
+                let retired = within(closed.recv()).await.unwrap();
+                assert_eq!(first.lane, RpcLane::Primary);
+                assert_eq!(first.cause, LinkClosureCause::LivenessTimeout);
+                assert_eq!(retired.lane, RpcLane::Bulk);
+                assert_eq!(retired.cause, LinkClosureCause::SessionRetired);
+                bulk.socket.fail(NoiseErrorCode::TransportClosed);
+                assert!(closed.try_recv().is_err());
+                assert_eq!(pair.caller.status().phase, BulkPhase::Offline);
+                assert!(pair.caller.status().error.is_none());
+                pair.dispose().await;
+            }
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn primary_serves_requests_before_bulk_and_survives_three_replacements() {
     LocalSet::new()
         .run_until(async {

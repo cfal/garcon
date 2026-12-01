@@ -809,6 +809,8 @@ The list is explicit:
 - `agent-start-outcome`: `garcon-stop-agent` stores it at ordinal 8 after the parent terminal on Local Bun and at 7 before that terminal on dial-lane Bun.
 - `agent-resume-outcome`: the `garcon-stop-agent` `remove=false` title stores it at ordinal 14 after the parent terminal on Local Bun and at 13 before that terminal on dial-lane Bun, in all three originals per lane.
 
+`pull-request-reviews-invalidated` is the only revisioned invalidation whose intermediate revisions are free. Both the [Bun microtask](https://github.com/cfal/garcon/blob/01c4a39987a1ff1feb9002ec682e6d63a519e367/server/controller/pull-request-reviews/setup.ts#L143-L152) and the [Rust task](https://github.com/cfal/garcon/blob/01c4a39987a1ff1feb9002ec682e6d63a519e367/rust/garcon-controller/src/pull_request_reviews/setup.rs#L198-L219) send the latest revision when they run. The review suite's originals sent 17/16/17 frames in process, versus 15 on native, and final revisions varied between originals. After identical re-publications are removed, revisions must strictly increase and every other payload field must match. A full HTTP trace checks the last invalidation against its own final GET revision; a broadcasts-only trace cannot make that check and relies on the suite's HTTP assertions for final state.
+
 ### Recording and consequences
 
 A strict golden names the projection that recorded it in
@@ -819,6 +821,24 @@ projected later carries tracks the golden never had. `traces record --strict`
 writes stamped goldens, and `GARCON_PARITY_RAW_TRACES` keeps each recorded and
 compared sample's raw capture under a directory so a golden can be projected
 again without a new run.
+
+Strict recording checks reply payloads, gated tracks, and broadcast payloads
+before merging. Structure, counts, status values, revisions and coordinates
+cannot become wildcards. Only explicitly listed volatile scalar fields, such as
+opaque provider IDs, timestamps, measured durations and generated chat titles,
+may vary. The recorder verifies the merged expectation against every original
+sample and reports each wildcard. Fixture markers are correlated aliases, not
+wildcards.
+
+When strict recording finds a differing string, it can retry with a token
+binding learned from corresponding original paths. Only recognized fixture
+tokens that vary between originals are replaced: the surrounding text and
+any fixed token still compare literally. Aliases are assigned in the
+projection's traversal order, shared across broadcasts and replies, and
+distinct aliases cannot bind the same native token. Image data binds by the
+hash of the decoded bytes, preserving its media type. The binding addresses
+and shapes, not the raw tokens, accompany the golden; titles without bindings
+keep their existing projection.
 
 The JavaScript-ordered executor will not be built. The architecture report
 *Scoping Report: JavaScript-Ordered Current-Thread Executor in `garcon-base`*

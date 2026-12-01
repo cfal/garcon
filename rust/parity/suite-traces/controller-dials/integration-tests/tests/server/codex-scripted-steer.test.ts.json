@@ -1,6 +1,6 @@
 {
   "scripted Codex strict steering > delivers concurrent steers in committed ledger order": {
-    "projection": 5,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -877,7 +877,7 @@
     }
   },
   "scripted Codex strict steering > steers the active turn once ahead of a paused future queue": {
-    "projection": 5,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

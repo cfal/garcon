@@ -12,7 +12,6 @@ use garcon_agents_common::{
         purge_idle_sessions,
     },
 };
-use garcon_base::event_loop::{microtask_hop, spawn_started};
 use garcon_contract::chat_types::{ChatMessage, ErrorMessage};
 use garcon_interface::{
     execution::AgentRunningSession,
@@ -369,9 +368,7 @@ impl CodexAppServerRuntime {
         let previous = self.0.sources.borrow_mut().activate(source.clone());
         for retired in previous {
             self.cleanup_retired(&retired);
-            let runtime = self.clone();
-            let client = retired.client.clone();
-            spawn_started(async move { runtime.shutdown_client(&client).await });
+            tokio::task::spawn_local(self.shutdown_client(&retired.client));
         }
         Ok(source)
     }
@@ -788,7 +785,7 @@ impl CodexAppServerRuntime {
     fn clean_attachments(&self, source: &CodexSessionSource) {
         let cleanup = source.cleanup_attachments.borrow_mut().take();
         if let Some(cleanup) = cleanup {
-            spawn_started(cleanup);
+            tokio::task::spawn_local(cleanup);
         }
     }
 
@@ -1045,10 +1042,7 @@ impl CodexAppServerRuntime {
             |source| source.idle_since.get().unwrap_or(i64::MAX),
             |_, source| {
                 self.retire_source(&source);
-                let runtime = self.clone();
-                spawn_started(async move {
-                    runtime.shutdown_client(&source.client).await;
-                });
+                tokio::task::spawn_local(self.shutdown_client(&source.client));
             },
             self.0.clock.now_ms(),
             self.0.retained_source_idle_ms,
@@ -1068,13 +1062,20 @@ impl CodexAppServerRuntime {
         self.0.utility.shutdown().await;
     }
 
-    async fn shutdown_client(&self, client: &CodexAppServerClient) {
-        let result = client.shutdown().await;
-        microtask_hop().await;
-        if let Err(error) = result {
-            self.log_error("Codex app-server shutdown failed", error.as_ref());
+    fn shutdown_client(&self, client: &CodexAppServerClient) -> impl Future<Output = ()> + use<> {
+        let client = client.clone();
+        let shutdown = client.begin_shutdown();
+        let runtime = self.clone();
+        async move {
+            if let Err(error) = shutdown.await {
+                runtime.log_error("Codex app-server shutdown failed", error.as_ref());
+            }
+            runtime
+                .0
+                .clients
+                .borrow_mut()
+                .shift_remove(&client.identity());
         }
-        self.0.clients.borrow_mut().shift_remove(&client.identity());
     }
 
     fn is_current(&self, source: &CodexSessionSource) -> bool {

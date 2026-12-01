@@ -1,6 +1,6 @@
 {
   "Claude project path relocation > moves native history before resuming from a new project and survives restart": {
-    "projection": 5,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
