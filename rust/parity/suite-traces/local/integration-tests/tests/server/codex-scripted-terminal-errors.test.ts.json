@@ -1,6 +1,6 @@
 {
   "preserves terminal model_not_found failures through native pagination and restart": {
-    "projection": 2,
+    "projection": 4,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -686,11 +686,6 @@
             {
               "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "running"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
               "detail": null
             },
             {
@@ -706,22 +701,12 @@
             {
               "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "running"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
               "detail": null
             },
             {
               "type": "agent-run-failed",
               "chat": "{{chatId1}}",
               "detail": "{{turn2}}"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
-              "detail": "running"
             },
             {
               "type": "chat-processing-updated",
@@ -752,32 +737,7 @@
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
               "detail": "complete"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "complete"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
             },
             {
               "type": "chat-activity-updated",
@@ -792,27 +752,7 @@
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": "error"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
               "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "complete"
             },
             {
               "type": "chat-activity-updated",
@@ -823,11 +763,6 @@
         },
         "2": {
           "{{chatId1}}": [
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
-            },
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",

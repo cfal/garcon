@@ -243,11 +243,16 @@ describe('scripted provider agent commands', () => {
             await waitForCommandDeliveryCount(fixture, 3);
             await writeFile(gates[1]!, 'release', 'utf8');
           }
-          await fixture.client.waitForEvent(
+          const completed = await fixture.client.waitForEvent(
             (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === source
               && event.messages.some(({ message }) => message.type === 'assistant-message' && message.content === 'Synthetic completion observed.'),
             'exact resumed result observed', { afterIndex: cursor, timeoutMs: 90_000 },
           );
+          if (agent === 'codex' && process.env.GARCON_TEST_TRACE_DIR) {
+            const afterIndex = fixture.client.events().lastIndexOf(completed) + 1;
+            await fixture.client.waitForTurnTerminal(source, undefined, { afterIndex, timeoutMs: 15_000 });
+            await fixture.client.ping();
+          }
           const history = await fixture.client.getMessages(source);
           const rejection = rejected as GarconCommandRejection | null;
           expect(rejection?.sourceViewId).toBe(history.transcriptViewId);

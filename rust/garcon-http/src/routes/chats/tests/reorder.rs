@@ -238,6 +238,7 @@ async fn sorting_fixture() -> Fixture {
         metadata,
         chat_mutation_lock: Rc::default(),
         pending: Default::default(),
+        cancel_lock_waits: Default::default(),
     })
     .routes();
     Fixture {

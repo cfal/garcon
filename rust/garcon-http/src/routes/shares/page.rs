@@ -48,15 +48,19 @@ pub fn create_shared_page_routes(
             {
                 return Ok(rate_limited().map(RouteBody::Buffered));
             }
-            let result = page_or_transcript(
-                &share,
-                &options,
-                &url,
-                request.method(),
-                fetch_header_value(request.headers(), &ACCEPT).as_deref(),
-            )
-            .await;
-            handle_storage_error(result)
+            context
+                .workspace_write(async move {
+                    let result = page_or_transcript(
+                        &share,
+                        &options,
+                        &url,
+                        request.method(),
+                        fetch_header_value(request.headers(), &ACCEPT).as_deref(),
+                    )
+                    .await;
+                    handle_storage_error(result)
+                })
+                .await
         }
     });
     let share = deps.clone();
@@ -70,11 +74,16 @@ pub fn create_shared_page_routes(
             {
                 return Ok(rate_limited().map(RouteBody::Buffered));
             }
-            let token = token_from_path(url.path(), "/shared/llm/").unwrap_or_default();
-            let missing = || {
-                no_store(route_error("Share not found", 404.0, None, None)).map(RouteBody::Buffered)
-            };
-            handle_storage_error(plain_text(&share, &token, missing).await)
+            context
+                .workspace_write(async move {
+                    let token = token_from_path(url.path(), "/shared/llm/").unwrap_or_default();
+                    let missing = || {
+                        no_store(route_error("Share not found", 404.0, None, None))
+                            .map(RouteBody::Buffered)
+                    };
+                    handle_storage_error(plain_text(&share, &token, missing).await)
+                })
+                .await
         }
     });
     RouteMap::from([

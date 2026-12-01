@@ -2,12 +2,15 @@ import { isObject, type Json } from './wildcard.js';
 
 type Payload = Record<string, Json>;
 
+// The original varies where these notices land relative to turn rows (ADR-033), not their relative order.
+const independentNotices = new Set(['inter-agent-message-outcome', 'chat-id-disclosure', 'agent-start-outcome']);
+
 function independentNotice(row: Json): boolean {
   return isObject(row) && isObject(row.message) && row.message.type === 'transcript-notice'
-    && isObject(row.message.detail) && row.message.detail.type === 'inter-agent-message-outcome';
+    && isObject(row.message.detail) && typeof row.message.detail.type === 'string' && independentNotices.has(row.message.detail.type);
 }
 
-// An outcome notice that commits on its own arrives as a batch of notices without a turn.
+// A notice that commits on its own arrives as a batch of notices without a turn.
 export function isNoticeBatch(payload: Json): boolean {
   if (!isObject(payload)) return false;
   const { firstOrdinal: first, lastOrdinal: last, messages, turnId } = payload;
