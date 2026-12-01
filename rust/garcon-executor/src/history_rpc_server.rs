@@ -313,6 +313,8 @@ impl Reader {
                 let source = history.load(request, None).then(|result| {
                     let stop = stop.clone();
                     async move {
+                        // A page can consume multiple immediately ready provider batches.
+                        tokio::task::yield_now().await;
                         if stop.is_cancelled() {
                             return Err(stale());
                         }
