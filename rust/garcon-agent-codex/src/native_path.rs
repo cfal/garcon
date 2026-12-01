@@ -1,4 +1,3 @@
-use garcon_base::event_loop::microtask_hop;
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode as Code},
     host::AgentLogger,
@@ -33,9 +32,7 @@ where
         return Ok(Some(path.into()));
     }
 
-    let discovered = discover().await;
-    microtask_hop().await;
-    let discovered = match discovered {
+    let discovered = match discover().await {
         Ok(path) => path,
         Err(error) => {
             check_aborted(signal)?;
@@ -83,7 +80,6 @@ async fn matches_codex_session(
         signal,
     })
     .await;
-    microtask_hop().await;
     let Err(error) = inspected else {
         return Ok(true);
     };
