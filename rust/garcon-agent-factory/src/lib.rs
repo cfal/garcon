@@ -20,7 +20,7 @@ use std::rc::Rc;
 use async_trait::async_trait;
 use futures::FutureExt;
 use garcon_agents_common::{
-    catalog::model_catalog::ModelCatalog,
+    catalog::model_catalog::{ModelCatalog, static_model_options},
     execution::admission::check_signal,
     execution::producer_adapter::create_agent_producer_adapter,
     lifecycle::integration_lifecycle::{IntegrationLifecycle, IntegrationLifecycleOptions},
@@ -40,7 +40,6 @@ use garcon_contract::{
         AgentConfigurationDescriptor, AgentConfigurationSource, AgentDescriptor,
         AgentSettingsEnvelope,
     },
-    agents::AgentModelOption,
     chat_modes::{PERMISSION_MODE_VALUES, PermissionMode, THINKING_MODE_VALUES},
     models::FACTORY_MODELS,
 };
@@ -136,21 +135,7 @@ impl AgentIntegrationClass for FactoryAgentIntegration {
         let catalog = ModelCatalog {
             logger: host.logger,
             default_model: FACTORY_MODELS.default.to_owned(),
-            fallback_models: FACTORY_MODELS
-                .options
-                .iter()
-                .map(|model| AgentModelOption {
-                    value: model.value.to_owned(),
-                    label: model.label.to_owned(),
-                    supports_images: model.supports_images,
-                    thinking_modes: None,
-                    is_local: None,
-                    api_provider_id: None,
-                    endpoint_id: None,
-                    raw_model: None,
-                    protocol: None,
-                })
-                .collect(),
+            fallback_models: static_model_options(FACTORY_MODELS.options),
             requires_strict_model_discovery: false,
             generation: Some(AgentGenerationModel {
                 priority: Number(80.0),

@@ -24,7 +24,7 @@ use std::{future::Future, rc::Rc};
 use async_trait::async_trait;
 use futures::FutureExt;
 use garcon_agents_common::{
-    catalog::model_catalog::ModelCatalog,
+    catalog::model_catalog::{ModelCatalog, static_model_options},
     chats::artificial_native_path::{
         ARTIFICIAL_NATIVE_PATH_PREFIX, create_artificial_native_path,
         get_artificial_agent_session_id,
@@ -53,7 +53,6 @@ use garcon_contract::{
         AgentConfigurationDescriptor, AgentConfigurationSource, AgentDescriptor,
         AgentSettingsEnvelope,
     },
-    agents::AgentModelOption,
     chat_modes::{PERMISSION_MODE_VALUES, PermissionMode, THINKING_MODE_VALUES},
     models::PI_MODELS,
 };
@@ -161,21 +160,7 @@ impl AgentIntegrationClass for PiAgentIntegration {
         let catalog = ModelCatalog {
             logger: host.logger,
             default_model: PI_MODELS.default.to_owned(),
-            fallback_models: PI_MODELS
-                .options
-                .iter()
-                .map(|model| AgentModelOption {
-                    value: model.value.to_owned(),
-                    label: model.label.to_owned(),
-                    supports_images: model.supports_images,
-                    thinking_modes: None,
-                    is_local: None,
-                    api_provider_id: None,
-                    endpoint_id: None,
-                    raw_model: None,
-                    protocol: None,
-                })
-                .collect(),
+            fallback_models: static_model_options(PI_MODELS.options),
             requires_strict_model_discovery: true,
             generation: None,
             discover: Some(Box::new({

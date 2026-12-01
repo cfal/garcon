@@ -13,6 +13,9 @@ Raw cancellation-token checks use
 [`garcon-agents-common::execution::admission::check_signal`](../../garcon-agents-common/src/execution/admission.rs).
 The provider tests below still exercise their original cancellation boundaries.
 
+Static fallback models use
+[`garcon-agents-common::catalog::model_catalog::static_model_options`](../../garcon-agents-common/src/catalog/model_catalog.rs).
+
 | Original file | Tests | Status | Coverage |
 | --- | ---: | --- | --- |
 | server-agents/amp/src/__tests__/integration-contract.test.js | 1 | tests | `tests/conformance.rs`: `exposes_current_amp_modes_without_a_duplicate_mode_setting`. |
