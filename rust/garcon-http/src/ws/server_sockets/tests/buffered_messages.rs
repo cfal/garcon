@@ -323,8 +323,8 @@ async fn chat_replies(first: Value, second: Value, count: usize) -> Vec<Value> {
         publish: Rc::new(|_| unreachable!()),
         publish_execution_control: Rc::new(|_| unreachable!()),
     }));
-    let handler = PrimaryHandler::new("same-read".into(), Rc::new(SystemClock))
-        .with_chat_services(BrowserChatServices {
+    let handler = PrimaryHandler::new("same-read".into(), Rc::new(SystemClock)).with_chat_services(
+        BrowserChatServices {
             subscriptions: Rc::new(ChatSubscribeHandler {
                 registry,
                 reader,
@@ -334,7 +334,8 @@ async fn chat_replies(first: Value, second: Value, count: usize) -> Vec<Value> {
             }),
             session_state: Rc::new(Unused),
             reload: Some(reload),
-        });
+        },
+    );
     let fixture = Fixture::with_primary(
         true,
         "",
