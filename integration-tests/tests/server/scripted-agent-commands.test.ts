@@ -301,10 +301,15 @@ describe('scripted provider agent commands', () => {
   for (const [agent, createsChild] of [['claude', true], ['codex', true], ['claude', false], ['codex', false], ['pi', false]] as const) {
     for (const selection of createsChild ? ['explicit', 'inherited', 'model-only'] : ['explicit']) {
       test(`${agent} accepts ${createsChild ? 'a child start' : 'a schedule'} with ${selection} selection and receives its private result through its real binary`, async () => {
-        const environment = await environmentFor(agent);
+        const holdScheduleTurn = agent === 'codex' && !createsChild;
+        let scheduleGate: string | undefined;
+        const environment = await environmentFor(agent, holdScheduleTurn
+          ? (output) => output.startsWith('<garcon-schedule ') ? scheduleGate : undefined
+          : undefined);
         try {
           await withIntegrationFixture(`${agent}-scripted-agent-commands`, async (fixture) => {
             const source = fixture.newChatId();
+            if (holdScheduleTurn) scheduleGate = join(fixture.executionDirs.project, 'release-schedule-command');
             const start = environment.startRequest({ chatId: source, projectPath: fixture.dirs.project, command: 'Issue the synthetic command.' });
             const childPrompt = 'Independent synthetic child task.';
             let selectionAttributes = '';
@@ -322,7 +327,12 @@ describe('scripted provider agent commands', () => {
             environment.script(reply);
             if (createsChild) environment.script(reply);
             const cursor = fixture.client.markEvents();
-            await fixture.client.startChat(start);
+            const active = await fixture.client.startChat(start);
+            if (scheduleGate) {
+              // Keep the source turn steerable until the private result has been delivered.
+              await waitForCommandDeliveryCount(fixture, 1);
+              await writeFile(scheduleGate, 'release', 'utf8');
+            }
             const acknowledgment = await fixture.client.waitForEvent(
               (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === source
                 && event.messages.some(({ message }) => message.type === 'assistant-message' && message.content === 'Synthetic result acknowledged.'),
@@ -363,16 +373,22 @@ describe('scripted provider agent commands', () => {
                 schedule: { intervalMinutes: 5 }, prompt: '<garcon-schedule-action />',
               }]);
             }
-            if (agent === 'claude' && !createsChild && executionBackend() === 'in-process') {
+            if (holdScheduleTurn || (agent === 'claude' && !createsChild && executionBackend() === 'in-process')) {
               const afterIndex = fixture.client.events().lastIndexOf(acknowledgment) + 1;
-              expect((await fixture.client.waitForTurnTerminal(source, undefined, { afterIndex })).type)
+              expect((await fixture.client.waitForTurnTerminal(source, holdScheduleTurn ? active.turnId : undefined, { afterIndex })).type)
                 .toBe('agent-run-finished');
               await fixture.client.waitForProcessing(source, false, { afterIndex });
               await fixture.client.ping();
             }
             environment.settled();
-          }, environment.fixtureOptions);
-        } finally { await environment.dispose(); }
+          }, holdScheduleTurn ? {
+            ...environment.fixtureOptions,
+            serverEnvironment: { ...environment.fixtureOptions.serverEnvironment, GARCON_LOG_LEVEL: 'debug' },
+          } : environment.fixtureOptions);
+        } finally {
+          if (scheduleGate) await writeFile(scheduleGate, 'release', 'utf8').catch(() => undefined);
+          await environment.dispose();
+        }
       }, 120_000);
     }
   }
