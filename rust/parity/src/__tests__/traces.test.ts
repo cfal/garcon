@@ -294,6 +294,34 @@ test('normalizes only the Pi codemode header timing when projecting raw captures
   }
 });
 
+test('reprojects retained OpenCode queue and interrupt markers across streams', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'garcon-opencode-turn-trace-'));
+  const suite = 'integration-tests/tests/server/opencode-scripted-queue.test.ts';
+  const file = join(root, suite + '.jsonl');
+  const queue = `SCRIPTED_OPENCODE_QUEUE_FIRST_${'a'.repeat(32)}`;
+  const interrupt = `SCRIPTED_OPENCODE_INTERRUPT_SECOND_${'b'.repeat(32)}`;
+  const name = 'replays the same marker';
+  const raw = [
+    { test: name, order: 1, stream: 'replies', socket: 1, request: '{{request1}}', value: { type: 'ws-pong', marker: queue } },
+    { test: name, order: 2, stream: 'broadcasts', socket: 1, group: traceGroup(null, 'agent-run-failed'),
+      value: { type: 'agent-run-failed', error: `${queue}: ${interrupt}` } },
+  ].map(frame => JSON.stringify(frame)).join('\n') + '\n';
+  try {
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, raw);
+    const traces = await readTraces(root, 'jsonl', true);
+    expect(traces.get(suite)?.[name]).toMatchObject({
+      broadcasts: { [traceGroup(null, 'agent-run-failed')]: { 1: [
+        { error: 'SCRIPTED_OPENCODE_QUEUE_FIRST_{{marker1}}: SCRIPTED_OPENCODE_INTERRUPT_SECOND_{{marker2}}' },
+      ] } },
+      replyPayloads: { 1: { '{{request1}}': [{ marker: 'SCRIPTED_OPENCODE_QUEUE_FIRST_{{marker1}}' }] } },
+    });
+    expect(await readFile(file, 'utf8')).toBe(raw);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('keeps the first bulk-ready snapshot when a socket receives it', () => {
   const group = traceGroup(null, 'executors-changed');
   const ready: TraceRecord = {
@@ -511,6 +539,9 @@ test('the opt-in client writes one named trace with HTTP, replies and attributed
             'SCRIPTED_PI_PERSIST_SEARCHABLE_{{marker6}}',
             `SCRIPTED_PI_SEARCH_PROMPT_${'e'.repeat(31)}`,
             'SCRIPTED_PI_FAILURES_HTTP500_PROMPT_{{marker7}}',
+            'SCRIPTED_OPENCODE_QUEUE_FIRST_{{marker8}}',
+            'SCRIPTED_OPENCODE_INTERRUPT_SECOND_{{marker9}}',
+            'SCRIPTED_OPENCODE_QUEUE_FIRST_{{marker8}}',
           ],
         }] },
       },

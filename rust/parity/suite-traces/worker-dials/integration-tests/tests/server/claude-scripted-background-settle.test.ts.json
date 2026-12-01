@@ -1,6 +1,6 @@
 {
   "scripted Claude background settlement > keeps a rejected TaskStop paired with its target on live delivery and native reload": {
-    "projection": 5,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

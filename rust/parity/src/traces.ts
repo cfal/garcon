@@ -6,7 +6,8 @@ import { NoticeRows } from './notice-order.js';
 import { receiveEvent, replyTypes, type ReceiveEvent } from './receive-order.js';
 import type { Lane } from './suite-lanes.js';
 import { comparableTerminalOrder, terminalStreamProjections } from './terminal-trace.js';
-import { normalizePiCodemodeWallTime, PI_SCRIPTED_TOOLS_SUITE } from './trace-literals.js';
+import { aliasRetainedOpenCodeTurnMarkers, normalizePiCodemodeWallTime, PI_SCRIPTED_TOOLS_SUITE } from './trace-literals.js';
+import { variableTraceLeaf } from './trace-variation.js';
 import { RESTART_METADATA_REFRESH, isReceiveOrderPath, isUnstableOriginal, traceGroup, type TraceExclusion } from './trace-unstable.js';
 import { childPath, firstDifference, isObject, mergeRecordings, wildcardPaths, type Difference, type Json } from './wildcard.js';
 import type { TraceRecord } from './trace-sink.js';
@@ -111,6 +112,14 @@ export async function readTraces(
         if (record.stream === 'broadcasts') record.value = normalizePiCodemodeWallTime(record.value);
       }
     }
+    if (/^integration-tests\/tests\/server\/opencode-scripted-(queue|interrupt)\.test\.ts$/.test(suite)) {
+      const byTest = new Map<string, Map<string, string>>();
+      for (const record of records.sort((a, b) => a.order - b.order)) {
+        const ids = byTest.get(record.test) ?? new Map<string, string>();
+        byTest.set(record.test, ids);
+        record.value = aliasRetainedOpenCodeTurnMarkers(record.value, ids);
+      }
+    }
     traces.set(suite, groupTrace(records, broadcastsOnly, excluded));
   }
   return traces;
@@ -123,8 +132,12 @@ function stableJson(value: Json): string {
 }
 
 // Structural and ordering differences are evidence, not wildcard candidates.
-function unstable(left: Json | undefined, right: Json | undefined, path = '$'): Difference | null {
-  if (left === undefined || right === undefined) return firstDifference(left, right, path);
+function unstable(left: Json | undefined, right: Json | undefined, path: string, strict: boolean): Difference | null {
+  if (Object.is(left, right)) return null;
+  const literalDifference = () => firstDifference(left, right, path) ?? (strict ? {
+    path, kind: 'value' as const, expected: JSON.stringify(left) ?? '<missing>', actual: JSON.stringify(right) ?? '<missing>',
+  } : null);
+  if (left === undefined || right === undefined) return literalDifference();
   if (Array.isArray(left) && Array.isArray(right)) {
     if (left.length !== right.length) return firstDifference(left, right, path + '.length');
     const before = left.map(stableJson);
@@ -135,7 +148,7 @@ function unstable(left: Json | undefined, right: Json | undefined, path = '$'): 
       return { path: childPath(path, moved), kind: 'order', expected: before[moved], actual: after[moved] };
     }
     for (let i = 0; i < left.length; i++) {
-      const difference = unstable(left[i], right[i], childPath(path, i));
+      const difference = unstable(left[i], right[i], childPath(path, i), strict);
       if (difference) return difference;
     }
     return null;
@@ -146,14 +159,18 @@ function unstable(left: Json | undefined, right: Json | undefined, path = '$'): 
       const b = Object.hasOwn(right, key) ? right[key] : undefined;
       const field = childPath(path, key);
       const discriminant = key === 'type' || key === 'status' || key === 'method' || path.endsWith('.request') && key === 'path';
-      const difference = discriminant && !isObject(a) && !isObject(b) ? firstDifference(a, b, field) : unstable(a, b, field);
+      const difference = !strict && discriminant && !isObject(a) && !isObject(b)
+        ? firstDifference(a, b, field) : unstable(a, b, field, strict);
       if (difference) return difference;
     }
     return null;
   }
   if (Array.isArray(left) || Array.isArray(right) || isObject(left) || isObject(right)
     || typeof left !== typeof right || left === null || right === null || typeof left === 'boolean') {
-    return firstDifference(left, right, path);
+    return literalDifference();
+  }
+  if (strict && !variableTraceLeaf(path, left, right)) {
+    return literalDifference();
   }
   return null;
 }
@@ -167,10 +184,10 @@ export interface TraceDifference {
   difference: Difference;
 }
 
-function differing(samples: (Json | undefined)[], path = '$'): Difference | null {
+function differing(samples: (Json | undefined)[], path = '$', strict = false): Difference | null {
   for (let i = 1; i < samples.length; i++) {
     for (let j = 0; j < i; j++) {
-      const difference = unstable(samples[j], samples[i], path);
+      const difference = unstable(samples[j], samples[i], path, strict);
       if (difference) return difference;
     }
   }
@@ -359,17 +376,18 @@ function collapseRepublications(value: Json | undefined, path: readonly string[]
 // Merges recordings of the same shape into one expectation, keeping the first recording's key order.
 function mergedAcross(values: readonly Json[]): Json {
   const [first, ...rest] = values;
-  return rest.reduce((pattern, value) => firstDifference(pattern, value) ? mergeRecordings(pattern, value) : pattern, first!);
+  const merged = rest.reduce((pattern, value) => firstDifference(pattern, value) ? mergeRecordings(pattern, value) : pattern, first!);
+  return values.every(value => !firstDifference(merged, value)) ? merged : mergeSamples([...values]);
 }
 
 // Adds the order projections to a merged legacy golden. Re-publications are collapsed before the runs are
 // compared. As with the legacy streams, a value the runs disagree on becomes a wildcard. A title keeps only
 // the legacy streams when its frames or their order differ between runs, since no one sequence is then its
 // contract.
-export function strictGolden(samples: readonly Traces[], legacyTraces: Traces): { golden: Traces; unstable: TraceDifference[] } {
-  const [first] = samples;
+export function strictGolden(samples: readonly Traces[], legacyTraces: Traces): { golden: Traces; unstable: TraceDifference[]; noise: string[] } {
   const golden: Traces = new Map();
   const unstable: TraceDifference[] = [];
+  const noise: string[] = [];
   for (const [suite, tests] of legacyTraces) {
     const recorded: Tests = {};
     for (const [test, legacy] of Object.entries(tests)) {
@@ -384,15 +402,17 @@ export function strictGolden(samples: readonly Traces[], legacyTraces: Traces): 
       const sample = traces[0]!;
       const collapsed = (field: string): Json[] => traces.map(trace => collapseRepublications(trace[field], [field]) ?? null);
       let orders = collapsed('chatOrder');
-      let difference = differing(orders);
+      let difference = differing(orders, '$.chatOrder', true);
       if (difference) {
-        difference = differing(orders.map(order => comparableTerminalOrder(order, legacy.broadcasts)));
+        difference = differing(orders.map(order => comparableTerminalOrder(order, legacy.broadcasts)), '$.chatOrder', true);
         if (!difference) {
           // A strict golden still stores representative raw chunk coordinates.
           const representative = orders[0]!;
           orders = orders.map(order => comparableTerminalOrder(order, legacy.broadcasts, representative));
         }
       }
+      const replies = collapsed('replyPayloads');
+      difference ??= differing(replies, '$.replyPayloads', true);
       if (difference) {
         unstable.push({ suite, test, difference });
         recorded[test] = legacy;
@@ -403,19 +423,40 @@ export function strictGolden(samples: readonly Traces[], legacyTraces: Traces): 
       const groups = (Array.isArray(legacy.unstableBroadcasts) ? legacy.unstableBroadcasts : []).flatMap(entry =>
         isObject(entry) && typeof entry.group === 'string' ? [entry.group] : []);
       const stable = new Map<string, Json[]>();
+      const groupValues = (group: string) => traces.map(trace => collapseRepublications(
+        isObject(trace.broadcasts) ? trace.broadcasts[group] : undefined, ['broadcasts', group]));
+      const preserved = isObject(legacy.broadcasts) ? legacy.broadcasts : {};
       let unstableNotification: Difference | null = null;
+      for (const [group, payload] of Object.entries(preserved)) {
+        // The legacy merge may have wildcarded an otherwise stable group's payload.
+        if (!wildcardPaths(payload).length && broadcastType(['broadcasts', group, 'socket']) !== coalescedReviewInvalidation) continue;
+        const values = groupValues(group);
+        const path = childPath('$.broadcasts', group);
+        if (broadcastType(['broadcasts', group, 'socket']) === coalescedReviewInvalidation) {
+          unstableNotification ??= differingReviewInvalidations(values, path);
+          if (wildcardPaths(payload).length && !unstableNotification) stable.set(group, [values[0]!]);
+        } else {
+          unstableNotification ??= differing(values, path, true);
+        }
+      }
       for (const group of groups) {
         const type = broadcastType(['broadcasts', group, 'socket']);
-        const payloads = traces.map(trace => collapseRepublications(
-          isObject(trace.broadcasts) ? trace.broadcasts[group] : undefined, ['broadcasts', group]) ?? null);
+        const payloads = groupValues(group).map(payload => payload ?? null);
+        const path = childPath('$.broadcasts', group);
+        if (type === coalescedReviewInvalidation) {
+          const difference = differingReviewInvalidations(payloads, path);
+          if (difference) unstableNotification ??= difference;
+          else stable.set(group, [payloads[0]!]);
+          continue;
+        }
         const unordered = type !== undefined && orderFreeFrame(type);
         const ordered = unordered ? payloads.map(payload => isObject(payload)
           ? Object.fromEntries(Object.entries(payload).map(([socket, frames]) => [socket,
             Array.isArray(frames) ? [...frames].sort((left, right) => stableJson(left).localeCompare(stableJson(right))) : frames,
           ])) as Json : payload) : payloads;
-        const difference = differing(ordered, childPath('$.broadcasts', group));
+        const difference = differing(ordered, path, true);
         if (!difference) stable.set(group, ordered);
-        else if (unordered && !revisionedFrame(type!)) unstableNotification ??= difference;
+        else if ((unordered && !revisionedFrame(type!)) || !differing(ordered, path)) unstableNotification ??= difference;
       }
       if (unstableNotification) {
         unstable.push({ suite, test, difference: unstableNotification });
@@ -426,16 +467,18 @@ export function strictGolden(samples: readonly Traces[], legacyTraces: Traces): 
         const broadcasts = isObject(legacy.broadcasts) ? { ...legacy.broadcasts } : {};
         for (const [group, payloads] of stable) broadcasts[group] = mergedAcross(payloads);
         streams.broadcasts = broadcasts;
-        const remaining = (legacy.unstableBroadcasts as Json[]).filter(entry => !isObject(entry) || !stable.has(entry.group as string));
+        const remaining = (Array.isArray(legacy.unstableBroadcasts) ? legacy.unstableBroadcasts : [])
+          .filter(entry => !isObject(entry) || !stable.has(entry.group as string));
         if (remaining.length) streams.unstableBroadcasts = remaining;
         else delete streams.unstableBroadcasts;
       }
       recorded[test] = { projection: PROJECTION_VERSION, ...streams, chatOrder: mergedAcross(orders),
-        receiveOrder: sample.receiveOrder, replyPayloads: mergedAcross(collapsed('replyPayloads')) };
+        receiveOrder: sample.receiveOrder, replyPayloads: mergedAcross(replies) };
+      for (const path of wildcardPaths(recorded[test])) noise.push(`${suite} > ${test} at ${path}`);
     }
     golden.set(suite, recorded);
   }
-  return { golden, unstable };
+  return { golden, unstable, noise };
 }
 
 export async function writeTraces(directory: string, traces: Traces): Promise<void> {
@@ -538,11 +581,78 @@ function scopedPayloads(sample: Json | undefined): { projected: Json | undefined
   return { projected: { ...sample, broadcasts }, notices };
 }
 
+const coalescedReviewInvalidation = 'pull-request-reviews-invalidated';
+
+function finalReviewSnapshot(trace: Json | undefined) {
+  if (!isObject(trace) || !Array.isArray(trace.http)) return;
+  for (let index = trace.http.length - 1; index >= 0; index--) {
+    const exchange = trace.http[index];
+    if (!isObject(exchange) || !isObject(exchange.request) || exchange.request.method !== 'GET'
+      || exchange.request.path !== '/api/v1/pull-request-reviews' || exchange.status !== 200
+      || !isObject(exchange.body) || exchange.body.kind !== 'json' || !isObject(exchange.body.value)) continue;
+    const revision = exchange.body.value.revision;
+    return typeof revision === 'number' && Number.isSafeInteger(revision)
+      ? { index, revision, http: trace.http, exchange, body: exchange.body, snapshot: exchange.body.value } : undefined;
+  }
+}
+
+// Revisions belong to one run. The full trace can check freshness against its
+// final GET; broadcast-only traces rely on the suite's HTTP state assertions.
+function compareReviewInvalidations(original: Json[], candidate: Json[], path: string,
+  originalRevision?: number, candidateRevision?: number): Difference | null {
+  if (!original.length || !candidate.length) return firstDifference(original, candidate, path);
+  const shared = withoutFields(original[0], ['revision']);
+  for (const [series, final] of [[original, originalRevision], [candidate, candidateRevision]] as const) {
+    let previous = -1;
+    for (const [index, frame] of series.entries()) {
+      const at = childPath(path, index);
+      const revision = isObject(frame) ? frame.revision : undefined;
+      if (typeof revision !== 'number' || !Number.isSafeInteger(revision) || revision <= previous) {
+        return { path: childPath(at, 'revision'), kind: 'value', expected: `a safe integer revision after ${previous}`,
+          actual: JSON.stringify(revision) ?? 'missing' };
+      }
+      previous = revision;
+      const payload = withoutFields(frame, ['revision']);
+      if (stableJson(payload!) !== stableJson(shared!)) {
+        return firstDifference(shared, payload, at) ?? {
+          path: at, kind: 'value', expected: stableJson(shared!), actual: stableJson(payload!),
+        };
+      }
+    }
+    if (final !== undefined && previous !== final) {
+      return { path: childPath(childPath(path, series.length - 1), 'revision'), kind: 'value',
+        expected: `final GET revision ${final}`, actual: String(previous) };
+    }
+  }
+  return null;
+}
+
+function differingReviewInvalidations(values: (Json | undefined)[], path: string): Difference | null {
+  const [baseline, ...others] = values;
+  for (const candidate of [baseline, ...others]) {
+    if (!isObject(baseline) || !isObject(candidate)) {
+      const difference = firstDifference(baseline, candidate, path);
+      if (difference) return difference;
+      continue;
+    }
+    for (const socket of keys(baseline, candidate)) {
+      const before = baseline[socket];
+      const after = candidate[socket];
+      const socketPath = childPath(path, socket);
+      const difference = Array.isArray(before) && Array.isArray(after)
+        ? compareReviewInvalidations(before, after, socketPath) : firstDifference(before, after, socketPath);
+      if (difference) return difference;
+    }
+  }
+  return null;
+}
+
 function alignFreePayloads(expected: Json | undefined, actual: Json | undefined, approvals: readonly KnownDifference[],
-  report: (count: Omit<FreeFrameCount, 'suite' | 'test'>) => void): [Json | undefined, Json | undefined] {
-  if (!isObject(expected) || !isObject(expected.broadcasts) || !isObject(actual) || !isObject(actual.broadcasts)) return [expected, actual];
+  report: (count: Omit<FreeFrameCount, 'suite' | 'test'>) => void): [Json | undefined, Json | undefined, Difference | null] {
+  if (!isObject(expected) || !isObject(expected.broadcasts) || !isObject(actual) || !isObject(actual.broadcasts)) return [expected, actual, null];
   const baseline = { ...expected.broadcasts };
   const broadcasts = { ...actual.broadcasts };
+  let coalescedDifference: Difference | null = null;
   for (const group of keys(expected.broadcasts, actual.broadcasts)) {
     let encoded: unknown;
     try { encoded = JSON.parse(group); } catch { continue; }
@@ -558,6 +668,16 @@ function alignFreePayloads(expected: Json | undefined, actual: Json | undefined,
       if (!Array.isArray(original) || !Array.isArray(candidate)) continue;
       if (original.length !== candidate.length) report({ socket, group, expected: original.length, actual: candidate.length });
       if (!original.length || !candidate.length) continue;
+      if (encoded[1] === coalescedReviewInvalidation) {
+        const difference = compareReviewInvalidations(original, candidate, childPath(childPath('$.broadcasts', group), socket),
+          finalReviewSnapshot(expected)?.revision, finalReviewSnapshot(actual)?.revision);
+        coalescedDifference ??= difference;
+        if (!difference) {
+          beforeSockets[socket] = [withoutFields(original[0], ['revision'])!];
+          sockets[socket] = [withoutFields(candidate[0], ['revision'])!];
+        }
+        continue;
+      }
       const scoped = approvals.filter(entry => entry.parts[0] === 'broadcasts' && entry.parts[1] === group
         && (entry.parts.length === 2 || entry.parts[2] === socket));
       if (scoped.some(entry => typeof entry.parts[3] !== 'number')) continue;
@@ -577,7 +697,30 @@ function alignFreePayloads(expected: Json | undefined, actual: Json | undefined,
     if (before !== undefined) baseline[group] = beforeSockets;
     if (after !== undefined) broadcasts[group] = sockets;
   }
-  return [{ ...expected, broadcasts: baseline }, { ...actual, broadcasts }];
+  return [{ ...expected, broadcasts: baseline }, { ...actual, broadcasts }, coalescedDifference];
+}
+
+function alignFullReviewInvalidations(expected: Json | undefined, actual: Json | undefined,
+  report: (count: Omit<FreeFrameCount, 'suite' | 'test'>) => void): [Json | undefined, Json | undefined, Difference | null] {
+  const group = traceGroup(null, coalescedReviewInvalidation);
+  if (!isObject(expected) || !isObject(expected.broadcasts) || !isObject(actual) || !isObject(actual.broadcasts)) return [expected, actual, null];
+  const before = expected.broadcasts[group];
+  const after = actual.broadcasts[group];
+  if (!Array.isArray(before) || !Array.isArray(after) || !before.length || !after.length) return [expected, actual, null];
+  const dedup = (frames: Json[]) => withoutRepublications(frames, frame => latestValueKey(frame, ['broadcasts', group, 'all']), identity).retained;
+  const left = dedup(before), right = dedup(after);
+  if (left.length !== right.length) report({ socket: 'all', group, expected: left.length, actual: right.length });
+  const original = finalReviewSnapshot(expected), candidate = finalReviewSnapshot(actual);
+  const difference = compareReviewInvalidations(left, right, childPath('$.broadcasts', group), original?.revision, candidate?.revision);
+  if (difference) return [expected, actual, difference];
+  const align = (trace: Record<string, Json>, frame: Json, snapshot: ReturnType<typeof finalReviewSnapshot>): Json => {
+    const projected = { ...trace, broadcasts: { ...(trace.broadcasts as Record<string, Json>), [group]: [withoutFields(frame, ['revision'])!] } };
+    if (!snapshot || !original || !candidate) return projected;
+    const http = [...snapshot.http];
+    http[snapshot.index] = { ...snapshot.exchange, body: { ...snapshot.body, value: withoutFields(snapshot.snapshot, ['revision'])! } };
+    return { ...projected, http };
+  };
+  return [align(expected, left[0]!, original), align(actual, right[0]!, candidate), null];
 }
 
 // Gives each expected frame its own candidate, or nothing when a frame is missing, repeated or extra.
@@ -607,7 +750,7 @@ export type StaleGolden = { suite: string; test: string; found: number | null };
 // ADR-033, re-publication of an unchanged value: these frame types carry the latest value of their track.
 const latestValueFrames = new Set(['chat-processing-updated', 'chat-activity-updated', 'chat-reload-progress']);
 const revisionedInvalidations = new Set([
-  'chat-boards-invalidated', 'chat-preambles-invalidated', 'tickets-invalidated', 'pull-request-reviews-invalidated',
+  'chat-boards-invalidated', 'chat-preambles-invalidated', 'tickets-invalidated', coalescedReviewInvalidation,
 ]);
 const revisionedFrame = (type: string) => revisionedInvalidations.has(type)
   || type === 'chat-execution-control-updated' || type === 'settings-changed';
@@ -762,7 +905,8 @@ function withoutLatestValues(order: Json | undefined): Json | undefined {
       groups.set(group, [...(groups.get(group) ?? []), event]);
     }
     const collapsed = [...groups].flatMap(([group, series]) => {
-      const [, type] = JSON.parse(group);
+      const [chat, type] = JSON.parse(group) as [Json, string];
+      if (type === coalescedReviewInvalidation) return [[chat, type]];
       return withoutRepublications(series, receiveKey, type === 'transcript-search-status' ? pulse
         : revisionedFrame(type) ? identity : single).retained;
     });
@@ -831,6 +975,8 @@ export function compareTraces(expected: Traces, actual: Traces, known: readonly 
       const replies = isObject(projectedExpected) && Object.hasOwn(projectedExpected, 'replyPayloads');
       let testApprovals: readonly KnownDifference[] = approvals.filter(entry => entry.case === test);
       let noticeDifference: Difference | null = null;
+      let coalescedDifference: Difference | null = null;
+      const freeCount = (count: Omit<FreeFrameCount, 'suite' | 'test'>) => freeFrameCounts.push({ suite, test, ...count });
       if (contract) {
         const beforePayloads = scopedPayloads(projectedExpected);
         const afterPayloads = scopedPayloads(projectedActual);
@@ -842,8 +988,9 @@ export function compareTraces(expected: Traces, actual: Traces, known: readonly 
         projectedActual = afterPayloads.projected;
         [projectedExpected, projectedActual, testApprovals] = alignRepublications(projectedExpected, projectedActual, testApprovals,
           count => republications.push({ suite, test, ...count }));
-        [projectedExpected, projectedActual] = alignFreePayloads(projectedExpected, projectedActual, testApprovals,
-          count => freeFrameCounts.push({ suite, test, ...count }));
+        [projectedExpected, projectedActual, coalescedDifference] = alignFreePayloads(projectedExpected, projectedActual, testApprovals, freeCount);
+      } else {
+        [projectedExpected, projectedActual, coalescedDifference] = alignFullReviewInvalidations(projectedExpected, projectedActual, freeCount);
       }
       const contractApprovals = testApprovals.filter(entry => entry.parts[0] === 'chatOrder');
       const contractActual: Json = isObject(projectedActual) && Object.hasOwn(projectedActual, 'chatOrder')
@@ -853,6 +1000,7 @@ export function compareTraces(expected: Traces, actual: Traces, known: readonly 
           contractActual, contractApprovals)
         : null;
       const omitted = ['receiveOrder', 'chatOrder', 'projection', ...(contract ? ['broadcastOrder'] : [])];
+      difference ??= coalescedDifference;
       difference ??= compareWithKnown(withoutFields(projectedExpected, omitted),
         withoutFields(projectedActual, replies ? omitted : [...omitted, 'replyPayloads']),
         testApprovals.filter(entry => !omitted.includes(String(entry.parts[0]))));

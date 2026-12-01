@@ -1288,27 +1288,6 @@
     "reason": "2 orders in three original samples (runs 1/2 vs 3). Run 1 vs 3, socket 1 index 17: chat-messages for chat 1 (3,3) vs settings-changed (changed span [17,21) vs [17,21); 31/31 total)."
   },
   {
-    "lane": "controller-dials",
-    "suite": "integration-tests/tests/server/pi-scripted-tools.test.ts",
-    "test": "runs Pi codemode worker assets and renders tool discovery with canonical messages",
-    "path": "$.broadcasts",
-    "reason": "The codemode result on socket 1 printed a wall time of 0.1 seconds in original runs 1 and 3, and 0.2 seconds in run 2."
-  },
-  {
-    "lane": "worker-dials",
-    "suite": "integration-tests/tests/server/pi-scripted-tools.test.ts",
-    "test": "runs Pi codemode worker assets and renders tool discovery with canonical messages",
-    "path": "$.broadcasts",
-    "reason": "The codemode result on socket 1 printed a wall time of 0.2 seconds in original runs 1 and 2, and 0.1 seconds in run 3."
-  },
-  {
-    "lane": "local",
-    "suite": "integration-tests/tests/server/pi-scripted-tools.test.ts",
-    "test": "runs Pi codemode worker assets and renders tool discovery with canonical messages",
-    "path": "$.broadcasts",
-    "reason": "Three original recordings printed a codemode wall time of 0.1 seconds on socket 1; an independent original gate printed 0.2 seconds."
-  },
-  {
     "lane": "local",
     "suite": "integration-tests/tests/server/lazy-native-sessions.test.ts",
     "test": "startup and ledger reads do not require native history (remote-controller-dials)",

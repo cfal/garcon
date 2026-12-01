@@ -92,10 +92,14 @@ test('a strict golden wildcards a value the original varies between runs, but no
   const recorded = strictGolden(runs, mergeTraces(runs as [Traces, Traces, Traces]).golden);
   expect(recorded.unstable).toEqual([]);
   const golden = traceOf(recorded.golden);
+  expect(recorded.noise).toContain(`${suite} > ${title} at $.chatOrder["chat-title-updated"]["1"]["{{chatId1}}"][0].detail`);
   expect(golden.chatOrder).toMatchObject({ 'chat-title-updated': { 1: { [chat]: [{ type: 'chat-title-updated', chat, detail: '[..base64url:24]' }] } } });
   expect(golden.broadcasts).toMatchObject({ [JSON.stringify([chat, 'chat-title-updated'])]: { 1: [{ title: '[..base64url:24]' }] } });
   expect(compareTraces(recorded.golden, titled('GENERATED_TITLE_544f7c18'))).toMatchObject({ total: 1, problems: [], stale: [] });
   expect(compareTraces(recorded.golden, titled('GENERATED_TITLE_short')).problems[0]?.difference.path)
+    .toBe('$.chatOrder["chat-title-updated"]["1"]["{{chatId1}}"][0].detail');
+  const renamed = [titled('First fixed title'), titled('Another fixed title')] as const;
+  expect(strictGolden(renamed, mergeTraces([...renamed]).golden).unstable[0]?.difference.path)
     .toBe('$.chatOrder["chat-title-updated"]["1"]["{{chatId1}}"][0].detail');
   // The session creation and the run end trade places between runs, which the legacy order does not
   // record, so no one contract order is the original's.
@@ -122,6 +126,130 @@ test('a re-publication count that differs between runs does not make a title uns
     .toMatchObject({ total: 1, problems: [], stale: [] });
   expect(compareTraces(recorded.golden, capture(created, activity('idle'), rows, end)).problems[0]?.difference.path)
     .toBe('$.chatOrder["chat-activity-updated"]["1"]["{{chatId1}}"][0].detail');
+});
+
+test('strict recording rejects reply shape, frame type, status and boolean variation', () => {
+  const reply = { type: 'chat-page', status: 'ok', hasMore: true, firstOrdinal: 1 };
+  const withReplies = (...frames: Json[]): Traces => {
+    const sample = capture(created, rows, end);
+    traceOf(sample).replyPayloads = { 1: { '{{request1}}': frames } };
+    return sample;
+  };
+  const first = withReplies(reply);
+  const variants: [Traces, string][] = [
+    [withReplies(reply, reply), '.length'],
+    [withReplies({ type: reply.type, status: reply.status, hasMore: true }), '.firstOrdinal'],
+    [withReplies({ ...reply, type: 'client-request-error' }), '.type'],
+    [withReplies({ ...reply, status: 'error' }), '.status'],
+    [withReplies({ ...reply, hasMore: false }), '.hasMore'],
+    [withReplies({ ...reply, firstOrdinal: '1' }), '.firstOrdinal'],
+  ];
+  for (const [next, suffix] of variants) {
+    const recorded = strictGolden([first, next], mergeTraces([first, next]).golden);
+    expect(recorded.unstable[0]?.difference.path).toBe(`$.replyPayloads["1"]["{{request1}}"]${suffix === '.length' ? '' : '[0]'}${suffix}`);
+    expect(traceOf(recorded.golden)).not.toHaveProperty('projection');
+  }
+  const withTimestamp = (nextFireAt: number) => withReplies({ ...reply, nextFireAt });
+  const samples = [withTimestamp(4), withTimestamp(7)] as const;
+  const allowed = strictGolden(samples, mergeTraces([...samples]).golden);
+  expect(allowed.unstable).toEqual([]);
+  expect(allowed.noise).toEqual([`${suite} > ${title} at $.replyPayloads["1"]["{{request1}}"][0].nextFireAt`]);
+});
+
+test('strict recording never wildcards order-track coordinates and transitions', () => {
+  const cases: [string, Json, Json][] = [
+    ['processing', 'running', 'idle'],
+    ['chat-activity-updated', 'working', 'idle'],
+    ['transcript', ['{{view1}}', 1, 2, [1, 2]], ['{{view1}}', 1, 3, [1, 3]]],
+    ['turnRows', ['{{view1}}', 1, 2, [1, 2]], ['{{view1}}', 1, 2, [1, 1]]],
+    ['reload', ['running', 2], ['running', 3]],
+    ['transient', ['{{server1}}', '{{view1}}', 1, 'upsert'], ['{{server1}}', '{{view1}}', 2, 'upsert']],
+    ['transient', ['{{server1}}', '{{view1}}', 1, 'upsert'], ['{{server1}}', '{{view1}}', 1, 'remove']],
+    ['terminalStatus', ['running', 'attached'], ['closed', 'attached']],
+    ['transcript-search-status', 'rebuilding', 'idle'],
+  ];
+  for (const [track, left, right] of cases) {
+    const sample = (detail: Json) => {
+      const traces = capture(created, rows, end);
+      traceOf(traces).chatOrder = { [track]: { 1: { [chat]: [{ type: 'frame', chat, detail }] } } };
+      return traces;
+    };
+    const first = sample(left), second = sample(right);
+    const recorded = strictGolden([first, second], mergeTraces([first, second]).golden);
+    expect(recorded.unstable[0]?.difference.path).toStartWith('$.chatOrder');
+    expect(recorded.unstable[0]?.difference.path).toContain('.detail');
+  }
+});
+
+test('strict recording rejects literal broadcast differences even if the legacy merge rescued or wildcarded them', () => {
+  for (const field of ['phase', 'activityStatus', 'outcome', 'intent', 'code', 'errorCode', 'reason', 'revision', 'version',
+    'firstOrdinal', 'lastOrdinal', 'ordinal', 'transientRevision', 'rows', 'sequence', 'processStatus', 'attachmentStatus']) {
+    const make = (value: string | number) => capture({ chatId: chat, type: 'example', [field]: value });
+    const left = make(1), right = make(2);
+    const recorded = strictGolden([left, right], mergeTraces([left, right]).golden);
+    expect(recorded.unstable[0]?.difference.path).toEndWith('.' + field);
+  }
+  const sample = (revision: number, extra: boolean) => {
+    const make = { chatId: chat, type: 'tickets-invalidated', revision };
+    return extra ? capture(make, make) : capture(make);
+  };
+  const left = sample(1, true), right = sample(2, false);
+  const recorded = strictGolden([left, right], mergeTraces([left, right]).golden);
+  expect(recorded.unstable[0]?.difference.path).toEndWith('.revision');
+  const withTime = (updatedAt: number, repeat: boolean) => {
+    const frame = { chatId: chat, type: 'tickets-invalidated', revision: 1, updatedAt };
+    return repeat ? capture(frame, frame) : capture(frame);
+  };
+  const varyingTime = [withTime(4, true), withTime(7, false)] as const;
+  const allowed = strictGolden(varyingTime, mergeTraces([...varyingTime]).golden);
+  expect(allowed.unstable).toEqual([]);
+  expect(allowed.noise).toEqual([
+    `${suite} > ${title} at $.broadcasts[${JSON.stringify(JSON.stringify([chat, 'tickets-invalidated']))}]["1"][0].updatedAt`,
+  ]);
+});
+
+test('review invalidations coalesce per run without weakening another revisioned type', () => {
+  const type = 'pull-request-reviews-invalidated';
+  const group = JSON.stringify([null, type]);
+  const before = [12, 13, 15, 16, 19, 19, 20, 21, 23];
+  const after = [12, 13, 16, 19, 20, 21, 25];
+  const sample = (revisions: number[], wrongPayload = false, frameType = type) => {
+    const traces = capture();
+    const frames = revisions.map((revision, index) => ({ type: frameType, revision,
+      ...(wrongPayload && index === 1 ? { reason: 'wrong' } : {}) }));
+    const records: TraceRecord[] = frames.map((value, order) => ({
+      test: title, order, stream: 'broadcasts', socket: 1, group: JSON.stringify([null, frameType]), value,
+    }));
+    traces.set(suite, groupTrace(records, true));
+    return traces;
+  };
+  const originals = [sample(before), sample(after)] as const;
+  const rebuilt = strictGolden(originals, mergeTraces([...originals]).golden);
+  expect(rebuilt.unstable).toEqual([]);
+  expect(traceOf(rebuilt.golden)).not.toHaveProperty('unstableBroadcasts');
+  expect(compareTraces(rebuilt.golden, sample(after))).toMatchObject({
+    problems: [], freeFrameCounts: [{ group, socket: '1', expected: 8, actual: 7 }],
+  });
+  expect(compareTraces(rebuilt.golden, sample([12, 16, 13, 25])).problems[0]?.difference.path).toEndWith('[2].revision');
+  expect(compareTraces(rebuilt.golden, sample(after, true)).problems[0]?.difference.path).toEndWith('[1].reason');
+  expect(compareTraces(sample(before, false, 'tickets-invalidated'), sample(after, false, 'tickets-invalidated')).problems)
+    .toHaveLength(1);
+});
+
+test('a full review trace checks its own final GET and catches a dropped final publication', () => {
+  const type = 'pull-request-reviews-invalidated';
+  const group = JSON.stringify([null, type]);
+  const sample = (revisions: number[], final: number): Traces => new Map([[suite, {
+    [title]: {
+      http: [{ request: { method: 'GET', path: '/api/v1/pull-request-reviews' }, status: 200,
+        body: { kind: 'json', value: { revision: final, inbox: [] } } }],
+      replies: [], broadcasts: { [group]: revisions.map(revision => ({ type, revision })) },
+    },
+  }]]);
+  const original = sample([12, 13, 15, 16, 19, 19, 20, 21, 23], 23);
+  expect(compareTraces(original, sample([12, 13, 16, 19, 20, 21, 25], 25)).problems).toEqual([]);
+  const stale = compareTraces(original, sample([12, 13, 16, 19, 20, 21], 25)).problems[0]?.difference;
+  expect(stale).toMatchObject({ expected: 'final GET revision 25', actual: '21' });
 });
 
 test('a golden recorded by an older projection is re-recorded instead of compared', async () => {

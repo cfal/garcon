@@ -1,6 +1,6 @@
 {
   "a file save sent into a silent link is saved once the executor reconnects (remote-controller-dials)": {
-    "projection": 2,
+    "projection": 6,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
@@ -531,7 +531,7 @@
     }
   },
   "a new chat start into a silent link fails in time without creating the chat (remote-controller-dials)": {
-    "projection": 2,
+    "projection": 6,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
@@ -1097,7 +1097,7 @@
     }
   },
   "a settings change stops waiting for a reconnecting executor in time for a Stop queued behind it (remote-controller-dials)": {
-    "projection": 2,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

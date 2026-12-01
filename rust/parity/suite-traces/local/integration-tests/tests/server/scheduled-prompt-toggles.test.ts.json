@@ -1,6 +1,6 @@
 {
   "persists scheduled prompt pauses across controller restart (in-process)": {
-    "projection": 5,
+    "projection": 6,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {

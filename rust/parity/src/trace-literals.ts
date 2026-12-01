@@ -32,11 +32,25 @@ export function fixtureAliasReplacer(aliases: readonly FixtureTraceAlias[] = [])
 
 export const OPENCODE_PERMISSIONS_SUITE = 'integration-tests/tests/server/opencode-scripted-permissions.test.ts';
 export const PI_SCRIPTED_TOOLS_SUITE = 'integration-tests/tests/server/pi-scripted-tools.test.ts';
+export const OPENCODE_TURN_MARKER_LABEL = 'OPENCODE_(?:QUEUE|INTERRUPT)';
+const OPENCODE_TURN_MARKER = new RegExp(`(SCRIPTED_${OPENCODE_TURN_MARKER_LABEL}_[A-Z_]+)_[0-9a-f]{32}\\b`, 'g');
 const OPENCODE_MESSAGE_ID = /^msg_[a-f0-9]{12}[A-Za-z0-9]{14}$/;
 const OPENCODE_TASK_RESULT = /^(<task id=")(ses_[a-f0-9]{12}[A-Za-z0-9]{14})(" state="completed">\n<task_result>\n[\s\S]*\n<\/task_result>\n<\/task>)$/;
 export const CODEX_READLINE_MARKER = /^SCRIPTED_CODEX_STDIN_(?:FIRST|SECOND)_[a-f0-9]{32}$/;
 const CODEX_READLINE_ECHO = /(\r<)([A-Z_]*[a-f0-9]{32})(?=(?:; exit)?\r\n)/g;
 const PI_CODEMODE_WALL_TIME = /^(Script completed\nWall time )\d+\.\d(?= seconds\nOutput:\n)/;
+
+export function aliasRetainedOpenCodeTurnMarkers(value: Json, ids: Map<string, string>): Json {
+  const alias = (text: string) => text.replace(OPENCODE_TURN_MARKER,
+    (marker, label: string) => `${label}_${traceId(ids, 'marker', marker)}`);
+  const visit = (node: Json): Json => {
+    if (typeof node === 'string') return alias(node);
+    if (Array.isArray(node)) return node.map(visit);
+    if (isObject(node)) return Object.fromEntries(Object.entries(node).map(([key, child]) => [alias(key), visit(child)]));
+    return node;
+  };
+  return visit(value);
+}
 
 export function normalizePiCodemodeWallTime(frame: Json): Json {
   if (!isObject(frame) || frame.type !== 'chat-messages' || !Array.isArray(frame.messages)) return frame;

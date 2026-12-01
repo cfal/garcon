@@ -3138,7 +3138,7 @@
     }
   },
   "scripted Antigravity steering > delivers concurrent steers in committed ledger order within the running turn": {
-    "projection": 5,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

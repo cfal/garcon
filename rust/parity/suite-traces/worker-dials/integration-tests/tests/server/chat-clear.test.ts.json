@@ -1,6 +1,6 @@
 {
   "cold Clear previews never substitute a later input when bounded reconstruction is unavailable": {
-    "projection": 5,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1990,7 +1990,7 @@
     }
   },
   "ledger clear preserves Shell cwd/session and native Reload restores history": {
-    "projection": 5,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3784,7 +3784,7 @@
     }
   },
   "rejects Clear for conversational agents without changing history or native context": {
-    "projection": 5,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

@@ -131,15 +131,17 @@ async function record(repoRoot: string, args: string[]): Promise<number> {
       const declared = exclusions.filter((entry) => entry.suite === name);
       const merged = mergeTraces([first!, second!, ...rest], declared);
       const { problems, noise, unstableBroadcasts } = merged;
+      const wildcards = new Set(noise);
       let golden = merged.golden;
       if (strict) {
         const recorded = strictGolden(samples, golden);
         golden = recorded.golden;
+        for (const path of recorded.noise) wildcards.add(path);
         for (const { test, difference } of recorded.unstable) {
           console.log(`UNSTABLE CONTRACT ${lane} ${name} > ${test}: the original's order differs between runs at ${difference.path}`);
         }
       }
-      for (const wildcard of noise) console.log(`wildcard ${wildcard}`);
+      for (const wildcard of wildcards) console.log(`wildcard ${wildcard}`);
       for (const entry of declared) {
         if (isUnstableOriginal(entry)) {
           console.log(`UNSTABLE ORIGINAL ${lane} ${name} > ${entry.test}: ${entry.reason}`);
@@ -162,7 +164,7 @@ async function record(repoRoot: string, args: string[]): Promise<number> {
         const tests = declared.filter((entry) => 'test' in entry && !entry.path).length;
         const paths = declared.filter((entry) => 'test' in entry && entry.path && !isUnstableOriginal(entry)).length;
         const groups = declared.filter(entry => !('test' in entry)).length;
-        console.log(`Recorded ${name}: ${recorded} tests, ${noise.length} wildcards, ${tests} tests, ${paths} paths, and ${groups + unstableBroadcasts.length} broadcast groups excluded` +
+        console.log(`Recorded ${name}: ${recorded} tests, ${wildcards.size} wildcards, ${tests} tests, ${paths} paths, and ${groups + unstableBroadcasts.length} broadcast groups excluded` +
           (strict ? `, ${Object.values(golden.get(name) ?? {}).filter(isStrictGolden).length} with contract order at projection ${PROJECTION_VERSION}` : ''));
       }
     } catch (error) {

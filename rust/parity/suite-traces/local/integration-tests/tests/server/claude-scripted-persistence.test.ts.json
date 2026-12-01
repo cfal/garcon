@@ -1,6 +1,6 @@
 {
   "scripted Claude persistence > [TLV5-FORK.03-CLAUDE-SCRIPTED-01] seeds a materialized fork from native history ahead of the source ledger": {
-    "projection": 2,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -770,7 +770,7 @@
     }
   },
   "scripted Claude persistence > [TLV5-L10.02-CLAUDE-SCRIPTED-01] reloads the current Claude binding without duplicating the frozen handoff prefix": {
-    "projection": 2,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2158,7 +2158,7 @@
     }
   },
   "scripted Claude persistence > [TLV5-L10.02-CLAUDE-SCRIPTED-02] reloads only the current Claude session after switching away and back": {
-    "projection": 2,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3994,7 +3994,7 @@
     }
   },
   "scripted Claude persistence > [TLV5-PREAMBLE.03-CLAUDE-SCRIPTED-01] [TLV5-PREAMBLE.04-CLAUDE-SCRIPTED-01] sends the selected prefix once and reconstructs its receipt on Reload and native fork": {
-    "projection": 2,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -5328,7 +5328,7 @@
     }
   },
   "scripted Claude persistence > correlates a queued answer within each replacement transcript view": {
-    "projection": 2,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -6593,7 +6593,7 @@
     }
   },
   "scripted Claude persistence > keeps provider-origin native rows out of an explicit reload": {
-    "projection": 2,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -9593,7 +9593,7 @@
     }
   },
   "scripted Claude persistence > repairs stale registry session metadata from the ledger before resume": {
-    "projection": 2,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -10670,7 +10670,7 @@
     }
   },
   "scripted Claude persistence > restores a tool turn from native history after restart": {
-    "projection": 2,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -11545,7 +11545,7 @@
     }
   },
   "scripted Claude persistence > resumes a forked native session after server restart": {
-    "projection": 2,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

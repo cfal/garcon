@@ -1,6 +1,6 @@
 {
   "admits a restarted worker while its own endpoint is kept full of unfinished handshakes": {
-    "projection": 5,
+    "projection": 6,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
@@ -663,7 +663,7 @@
     }
   },
   "admits a restarted worker while other executors fill their endpoints with unfinished handshakes": {
-    "projection": 5,
+    "projection": 6,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
