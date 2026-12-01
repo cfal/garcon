@@ -9,6 +9,7 @@ use garcon_base::executor_connection_url::{
     ExecutorSocketUrlOptions, executor_connection_url, parse_connection_url,
     validate_executor_socket_url,
 };
+use garcon_base::runtime_thread::{build_server_runtime, run_on_server_thread};
 use garcon_contract::cli_runtime_paths::executor_data_directory;
 use garcon_contract::config_dir::{
     ConfigDirectoryEnvironment, resolve_config_directory, resolve_home_directory,
@@ -16,7 +17,6 @@ use garcon_contract::config_dir::{
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{path::native, trim};
 use garcon_link::websocket_link::ExecutorListenerTls;
-use tokio::runtime::Builder;
 use tokio::task::LocalSet;
 use url::Url;
 
@@ -375,7 +375,7 @@ fn prepare(arguments: Vec<String>, mut environment: Environment) -> ExecutorResu
 }
 
 /// Parsed worker startup, with CLI discovery installed for inherited children.
-pub struct WorkerStartup(ExecutorResult<WorkerCommand>);
+pub struct WorkerStartup(Result<WorkerCommand, String>);
 
 /// Prepares the worker command and sets the discovery context inherited directly by providers.
 ///
@@ -396,27 +396,34 @@ pub unsafe fn install_runtime_environment(arguments: Vec<String>) -> WorkerStart
             std::env::set_var("GARCON_RUNTIME", "executor");
         }
     }
-    WorkerStartup(command)
+    WorkerStartup(command.map_err(|error| error.to_string()))
 }
 
 pub fn run(startup: WorkerStartup) -> ExitCode {
-    let result = startup.0.and_then(|command| {
-        let driver = Builder::new_current_thread().enable_all().build()?;
-        LocalSet::new().block_on(&driver, async {
-            match command {
-                WorkerCommand::Help => {
-                    print!("{HELP}");
-                    Ok(())
+    run_on_server_thread("garcon-executor", move || run_worker(startup))
+}
+
+fn run_worker(startup: WorkerStartup) -> ExitCode {
+    let result = startup
+        .0
+        .map_err(Box::<dyn std::error::Error>::from)
+        .and_then(|command| {
+            let driver = build_server_runtime()?;
+            LocalSet::new().block_on(&driver, async {
+                match command {
+                    WorkerCommand::Help => {
+                        print!("{HELP}");
+                        Ok(())
+                    }
+                    WorkerCommand::ConnectionUrl(args, environment) => {
+                        show_connection_url(&args, &environment).await
+                    }
+                    WorkerCommand::Serve(options, environment) => {
+                        Executor::serve(options, environment.0).await
+                    }
                 }
-                WorkerCommand::ConnectionUrl(args, environment) => {
-                    show_connection_url(&args, &environment).await
-                }
-                WorkerCommand::Serve(options, environment) => {
-                    Executor::serve(options, environment.0).await
-                }
-            }
-        })
-    });
+            })
+        });
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

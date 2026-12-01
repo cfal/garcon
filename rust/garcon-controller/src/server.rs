@@ -21,6 +21,7 @@ use garcon_base::event_loop_stalls::{ActivityTracker, EventLoopStallOptions};
 use garcon_base::executor_path::to_executor_path;
 use garcon_base::log::{Logger, create_logger};
 use garcon_base::panic_containment::{contain_future, test_fault};
+use garcon_base::runtime_thread::build_server_runtime;
 use garcon_base::server_runtime::{
     ServerListener, ServerRuntimeState, advertised_server_url, create_server_runtime_state,
     log_server_ready, publish_server_runtime, remove_server_runtime,
@@ -90,6 +91,7 @@ use super::workspace_lease::{ControllerLease, acquire_controller_lease};
 use super::workspace_version::open_workspace;
 
 pub use garcon_base::panic_containment::install_panic_hook;
+pub use garcon_base::runtime_thread::run_on_server_thread;
 pub use runtime_environment::{NativeStartup, install as install_runtime_environment};
 pub use unavailable_local_executor::UnavailableLocalExecutor;
 
@@ -130,14 +132,17 @@ pub fn run_native_with_local(
         LocalExecutorContext<'_>,
     ) -> ExecutorResult<Rc<dyn ExecutionRuntimeApi>>,
 ) -> ExitCode {
-    let result = startup.0.and_then(|config| {
-        if let Some(config) = config {
-            run_process(config, start_local)
-        } else {
-            print!("{HELP_TEXT}");
-            Ok(())
-        }
-    });
+    let result = startup
+        .0
+        .map_err(Box::<dyn Error>::from)
+        .and_then(|config| {
+            if let Some(config) = config {
+                run_process(config, start_local)
+            } else {
+                print!("{HELP_TEXT}");
+                Ok(())
+            }
+        });
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
@@ -153,9 +158,7 @@ fn run_process(
         LocalExecutorContext<'_>,
     ) -> ExecutorResult<Rc<dyn ExecutionRuntimeApi>>,
 ) -> Result<(), Box<dyn Error>> {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()?;
+    let runtime = build_server_runtime()?;
     let result =
         tokio::task::LocalSet::new().block_on(&runtime, run_until_shutdown(config, start_local));
     // The original calls process.exit once its orderly shutdown returns

@@ -26,6 +26,7 @@ use crate::{
     errors::{NamedError, error_metadata},
     keyed_lock::LockAborted,
     panic_containment::{contain_sync, panic_logger, test_fault},
+    runtime_thread::SERVER_STACK_BYTES,
 };
 
 const MAX_QUEUED_TASKS: usize = 8;
@@ -329,7 +330,10 @@ fn spawn_worker<T: Send + 'static, I: Send + 'static, O: Send + 'static>(
     handler: Arc<Handler<T, I, O>>,
 ) -> io::Result<mpsc::Sender<Job<T, I, O>>> {
     let (send, jobs) = mpsc::channel::<Job<T, I, O>>();
-    thread::Builder::new().name(name).spawn(move || {
+    let builder = thread::Builder::new()
+        .name(name)
+        .stack_size(SERVER_STACK_BYTES);
+    builder.spawn(move || {
         for Job {
             task,
             items,

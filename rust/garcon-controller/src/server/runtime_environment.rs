@@ -3,7 +3,7 @@ use std::{error::Error, path::PathBuf};
 use crate::config::{ServerConfig, initialize_server_config, is_help_requested};
 
 /// The parsed native startup, with the child discovery environment installed.
-pub struct NativeStartup(pub(super) Result<Option<ServerConfig>, Box<dyn Error>>);
+pub struct NativeStartup(pub(super) Result<Option<ServerConfig>, String>);
 
 /// Prepares the native startup and sets the CLI discovery context inherited by children.
 ///
@@ -26,7 +26,7 @@ pub unsafe fn install() -> NativeStartup {
             std::env::set_var("GARCON_RUNTIME", "controller");
         }
     }
-    NativeStartup(config)
+    NativeStartup(config.map_err(|error| error.to_string()))
 }
 
 fn prepare(args: &[String]) -> Result<Option<ServerConfig>, Box<dyn Error>> {
