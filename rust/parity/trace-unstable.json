@@ -1572,5 +1572,26 @@
     "test": "a new chat start into a silent link fails in time without creating the chat (remote-executor-dials)",
     "path": "$.broadcasts",
     "reason": "Primary versus bulk heartbeat phase is not ordered (known-differences.md#accepted-interleaving). Socket 1 tuples are (primary status, primary error, bulk status, bulk error), with P=EXECUTOR_UNAVAILABLE, B=EXECUTOR_BULK_UNAVAILABLE, -=null. Primary-first: (ready,P,ready,-), (ready,P,offline,-), (reconnecting,P,offline,-), seen in 2/3 Bun and 3/3 release native samples at 669db7685. Bulk-first: (ready,-,reconnecting,B), (ready,P,reconnecting,B), (ready,P,offline,B), (reconnecting,P,offline,B), seen in 1/3 Bun samples. Both fail the start with 503 without creating a chat."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/executor-bulk-reconnect.test.ts",
+    "test": "bulk mutation recovery preserves native turns and never reapplies a completed save (remote-controller-dials)",
+    "path": "$.broadcasts[\"[null,\\\"executors-changed\\\"]\"][\"1\"][0].executors[1].bulk.lastError.message",
+    "reason": "The proxy disconnect closes both bulk legs at once, and the controller fails the bulk attempt on whichever detection reaches it first: its own transport loss, \"Executor connection lost\" (server/remote/transport/message-session.ts:128), or the worker's bulk-lost frame on the primary socket, \"Peer lost the bulk connection\" (bulk-connection.ts:165, sent at :240). BulkConnection.#fail (bulk-connection.ts:229) publishes the first and drops the second, and nothing orders a close on one socket against a frame on another. code and availability stay compared. Original captures at this frame: 4 \"Executor connection lost\" (fce0b96f3 evidence run on an 8-core host; three criterion3 rehearsal captures whose host core counts were not recorded) against 1 \"Peer lost the bulk connection\" (fce0b96f3 evidence run on a 4-core host). Worker-dials has the same race but stays strict: 3 of 3 original captures there show \"Executor connection lost\"."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/executor-bulk-reconnect.test.ts",
+    "test": "bulk mutation recovery preserves native turns and never reapplies a completed save (remote-controller-dials)",
+    "path": "$.broadcasts[\"[null,\\\"executors-changed\\\"]\"][\"1\"][2].executors[1].bulk.lastError.message",
+    "reason": "The proxy disconnect closes both bulk legs at once, and the controller fails the bulk attempt on whichever detection reaches it first: its own transport loss, \"Executor connection lost\" (server/remote/transport/message-session.ts:128), or the worker's bulk-lost frame on the primary socket, \"Peer lost the bulk connection\" (bulk-connection.ts:165, sent at :240). BulkConnection.#fail (bulk-connection.ts:229) publishes the first and drops the second, and nothing orders a close on one socket against a frame on another. code and availability stay compared. This is the second of the test's three bulk losses, governed by the same race; all 5 original captures show \"Executor connection lost\" here, including the run whose first loss reported the peer. Worker-dials has the same race but stays strict: 3 of 3 original captures there show \"Executor connection lost\"."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/executor-bulk-reconnect.test.ts",
+    "test": "bulk mutation recovery preserves native turns and never reapplies a completed save (remote-controller-dials)",
+    "path": "$.broadcasts[\"[null,\\\"executors-changed\\\"]\"][\"1\"][4].executors[1].bulk.lastError.message",
+    "reason": "The proxy disconnect closes both bulk legs at once, and the controller fails the bulk attempt on whichever detection reaches it first: its own transport loss, \"Executor connection lost\" (server/remote/transport/message-session.ts:128), or the worker's bulk-lost frame on the primary socket, \"Peer lost the bulk connection\" (bulk-connection.ts:165, sent at :240). BulkConnection.#fail (bulk-connection.ts:229) publishes the first and drops the second, and nothing orders a close on one socket against a frame on another. code and availability stay compared. This is the third of the test's three bulk losses, governed by the same race; all 5 original captures show \"Executor connection lost\" here, including the run whose first loss reported the peer. Worker-dials has the same race but stays strict: 3 of 3 original captures there show \"Executor connection lost\"."
   }
 ]
