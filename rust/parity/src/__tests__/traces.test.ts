@@ -12,6 +12,7 @@ import { runSuite, suitesCli } from '../suites-cli.js';
 import { originalOnlyTitle, type OriginalOnlyTest } from '../suite-outcomes.js';
 import type { TraceRecord } from '../trace-sink.js';
 import { namedTracePattern, tracesCli } from '../traces-cli.js';
+import { PI_SCRIPTED_TOOLS_SUITE } from '../trace-literals.js';
 import { RESTART_METADATA_REFRESH, traceGroup } from '../trace-unstable.js';
 import type { Json } from '../wildcard.js';
 
@@ -248,6 +249,46 @@ test('orders HTTP and replies separately from arrival within each chat and event
       broadcasts: { 'chat-1 > changed': ['earlier', 'later'], 'chat-2 > changed': ['other chat'] },
     },
   });
+});
+
+test('normalizes only the Pi codemode header timing when projecting raw captures', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'garcon-pi-codemode-trace-'));
+  const name = 'codemode result';
+  const chatId = '{{chatId1}}';
+  const group = traceGroup(chatId, 'chat-messages');
+  const file = join(root, PI_SCRIPTED_TOOLS_SUITE + '.jsonl');
+  const header = (seconds: string) => `Script completed\nWall time ${seconds} seconds\nOutput:\n`;
+  const read = async (seconds: string, output = header('0.1')) => {
+    const record: TraceRecord = {
+      test: name, order: 1, stream: 'broadcasts', group, socket: 1,
+      value: {
+        type: 'chat-messages', chatId, firstOrdinal: 6, lastOrdinal: 6,
+        messages: [{ ordinal: 6, message: {
+          type: 'tool-result', toolId: 'execute', isError: false,
+          content: { items: [{ type: 'text', text: header(seconds) }, { type: 'text', text: output }] },
+        } }],
+      },
+    };
+    const raw = JSON.stringify(record) + '\n';
+    await writeFile(file, raw);
+    const trace = await readTraces(root, 'jsonl', true);
+    expect(await readFile(file, 'utf8')).toBe(raw);
+    return trace;
+  };
+  try {
+    await mkdir(dirname(file), { recursive: true });
+    const baseline = await read('0.1');
+    expect(baseline.get(PI_SCRIPTED_TOOLS_SUITE)?.[name]).toMatchObject({
+      broadcasts: { [group]: { 1: [{ messages: [{ message: {
+        content: { items: [{ text: header('{{piCodemodeWallTime}}') }, { text: header('0.1') }] },
+      } }] }] } },
+    });
+    expect(compareTraces(baseline, await read('0.2')).problems).toEqual([]);
+    expect(compareTraces(baseline, await read('0.2', header('0.2'))).problems[0]?.difference.path)
+      .toEndWith('.messages[0].message.content.items[1].text');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test('keeps the first bulk-ready snapshot when a socket receives it', () => {

@@ -20,6 +20,7 @@ use garcon_agents_common::{
     execution::runtime_events::{
         AgentRuntimeEvent, AgentRuntimeOperation, ProviderRunOutcome, runtime_event_type,
     },
+    test_support::RecordingLogger,
 };
 use garcon_base::errors::{ErrorInput, error_metadata, has_node_error_code};
 use garcon_contract::{
@@ -32,8 +33,7 @@ use garcon_interface::{
     producer::AgentFinalResponse,
     resources::ExecutorResult,
 };
-use garcon_js::{Clock, ManualClock, json::Opaque};
-use indexmap::IndexMap;
+use garcon_js::{Clock, ManualClock};
 use serde_json::{Value, json};
 use tokio::{process::Command, sync::Notify, task::LocalSet, time::timeout};
 use tokio_util::sync::CancellationToken;
@@ -949,55 +949,6 @@ async fn a_cli_that_cannot_be_started_is_reported_as_the_original_reports_it() {
     }).await;
 }
 
-#[derive(Default)]
-struct RecordingLogger {
-    entries: RefCell<Vec<(String, Value)>>,
-    recorded: Notify,
-}
-
-impl RecordingLogger {
-    fn record(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
-        let fields = fields
-            .map(|fields| {
-                Value::Object(
-                    fields
-                        .iter()
-                        .map(|(key, value)| (key.clone(), value.as_value().clone()))
-                        .collect(),
-                )
-            })
-            .unwrap_or(Value::Null);
-        self.entries.borrow_mut().push((message.to_owned(), fields));
-        self.recorded.notify_one();
-    }
-
-    async fn wait_for(&self, name: &str) {
-        while !self
-            .entries
-            .borrow()
-            .iter()
-            .any(|(message, _)| message == name)
-        {
-            self.recorded.notified().await;
-        }
-    }
-}
-
-impl AgentLogger for RecordingLogger {
-    fn debug(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
-        self.record(message, fields);
-    }
-    fn info(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
-        self.record(message, fields);
-    }
-    fn warn(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
-        self.record(message, fields);
-    }
-    fn error(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
-        self.record(message, fields);
-    }
-}
-
 #[tokio::test]
 async fn keeps_malformed_output_and_stderr_content_out_of_diagnostics() {
     LocalSet::new()
@@ -1013,10 +964,15 @@ async fn keeps_malformed_output_and_stderr_content_out_of_diagnostics() {
                     })
                     .await
                     .unwrap();
-                logger.wait_for("Factory emitted invalid JSON.").await;
-                logger.wait_for("Factory stderr output.").await;
+                logger
+                    .wait_for(|message, _| message == "Factory emitted invalid JSON.")
+                    .await;
+                logger
+                    .wait_for(|message, _| message == "Factory stderr output.")
+                    .await;
                 assert!(
-                    !format!("{:?}", logger.entries.borrow())
+                    !logger
+                        .diagnostics()
                         .contains("synthetic-private-transcript-content")
                 );
                 runtime.shutdown();
@@ -1099,7 +1055,7 @@ async fn overlapping_turns(close_publisher: bool) {
             .unwrap();
         if close_publisher {
             logger
-                .wait_for("Factory publisher rejected an event.")
+                .wait_for(|message, _| message == "Factory publisher rejected an event.")
                 .await;
         } else {
             first_row.notified().await;
@@ -1119,14 +1075,14 @@ async fn overlapping_turns(close_publisher: bool) {
         if close_publisher {
             assert_eq!(event_types(&first), ["run-ended"]);
             assert!(
-                logger.entries.borrow().iter().any(|(message, details)| {
+                logger.has(|message, details| {
                     message == "Factory publisher rejected an event."
                         && details["eventType"] == "rows"
                         && details["error"] == "Transcript producer sink is closed"
                         && details["sessionId"] == id
                 }),
-                "{:?}",
-                logger.entries
+                "{}",
+                logger.diagnostics()
             );
         } else {
             assert_eq!(event_types(&first), ["run-ended", "rows"]);
