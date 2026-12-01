@@ -18,13 +18,6 @@
         "actual": "17 items: [{\"type\":\"chat-processing-updated\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-processing-update..."
       },
       {
-        "suite": "integration-tests/tests/server/codex-scripted-terminal-errors.test.ts",
-        "test": "preserves terminal model_not_found failures through native pagination and restart",
-        "path": "$.receiveOrder[\"1\"][7]",
-        "expected": "2 items",
-        "actual": "3 items: [\"{{chatId1}}\",\"chat-processing-updated\",\"running\"]"
-      },
-      {
         "suite": "integration-tests/tests/server/pi-long-history.test.ts",
         "test": "reloads a long Pi active path and retains compaction edits while serving other requests",
         "path": "$.chatOrder.reload[\"1\"][\"{{requestOnSocket1-4}}\"]",
@@ -42,13 +35,6 @@
         "expected": "18 items",
         "actual": "17 items: [{\"type\":\"chat-processing-updated\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-processing-update...",
         "intermittent": true
-      },
-      {
-        "suite": "integration-tests/tests/server/codex-scripted-terminal-errors.test.ts",
-        "test": "preserves terminal model_not_found failures through native pagination and restart",
-        "path": "$.broadcastOrder[\"1\"][\"{{chatId1}}\"]",
-        "expected": "22 items",
-        "actual": "21 items: [{\"type\":\"chat-processing-updated\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-messages\"},{\"type\":\"chat-messages\"},{\"type..."
       },
       {
         "suite": "integration-tests/tests/server/anthropic-provider-failures.test.ts",
