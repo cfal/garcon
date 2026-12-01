@@ -1,6 +1,6 @@
 {
   "transcript write-fence isolation > pauses a queued turn after terminal storage fails and preserves its successor": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -959,7 +959,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -1009,7 +1010,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -1186,7 +1188,7 @@
     }
   },
   "transcript write-fence isolation > releases execution after a provider-row write fails during a turn": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2212,7 +2214,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -2262,7 +2265,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -2355,7 +2359,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          3
         ],
         [
           "{{chatId2}}",
@@ -2436,7 +2441,7 @@
     }
   },
   "transcript write-fence isolation > releases execution after a run-ended write fails during a turn": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3512,7 +3517,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -3562,7 +3568,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -3661,7 +3668,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          3
         ],
         [
           "{{chatId2}}",
