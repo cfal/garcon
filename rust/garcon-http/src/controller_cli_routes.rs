@@ -17,7 +17,7 @@ use http::{
     Method, Request,
     header::{ACCEPT, CONTENT_TYPE, RETRY_AFTER},
 };
-use tokio_util::sync::CancellationToken;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 use url::Url;
 
 use crate::{
@@ -31,6 +31,7 @@ pub struct HttpControllerCliRoutes {
     routes: RouteMap<Route>,
     logger: ScopedLogger,
     unported_log: Option<PathBuf>,
+    workspace_writes: Option<TaskTracker>,
 }
 
 impl HttpControllerCliRoutes {
@@ -39,7 +40,13 @@ impl HttpControllerCliRoutes {
             routes: routes.clone(),
             logger: create_logger("lib:http-route"),
             unported_log,
+            workspace_writes: None,
         }
+    }
+
+    pub fn with_workspace_writes(mut self, writes: TaskTracker) -> Self {
+        self.workspace_writes = Some(writes);
+        self
     }
 
     async fn dispatch(
@@ -129,7 +136,8 @@ impl ControllerCliRoutes for HttpControllerCliRoutes {
             HttpRouteContext::delegated(origin, SocketAddr::from(([127, 0, 0, 1], 0)), {
                 let context = context.clone();
                 move || context.assert_current()
-            });
+            })
+            .with_workspace_writes(self.workspace_writes.clone());
         let response = self
             .dispatch(request, raw_body, route_context, signal)
             .await

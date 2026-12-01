@@ -23,14 +23,18 @@ pub fn create_session_name_routes(
     registry: Rc<ChatRegistry>,
 ) -> RouteMap<Route> {
     let settings = settings.clone();
-    let route = Route::new(Default::default(), move |request, _, _| {
+    let route = Route::new(Default::default(), move |request, _, context| {
         let (settings, registry) = (settings.clone(), registry.clone());
         async move {
             let body = read_json_body(request).await?;
-            match rename(&settings, &registry, &body).await {
-                Ok(response) => Ok(response),
-                Err(error) => unknown_error_response(error.as_ref()),
-            }
+            context
+                .workspace_write(async move {
+                    match rename(&settings, &registry, &body).await {
+                        Ok(response) => Ok(response),
+                        Err(error) => unknown_error_response(error.as_ref()),
+                    }
+                })
+                .await
         }
     });
     RouteMap::from([(

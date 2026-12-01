@@ -80,14 +80,17 @@ pub fn create_chat_preamble_routes(
     };
     let put = {
         let service = service.clone();
-        Route::new(Default::default(), move |request, _, _| {
+        Route::new(Default::default(), move |request, _, context| {
             let service = service.clone();
             async move {
                 let result: RouteResult = async {
                     let input =
                         parse_update_chat_preamble_selection_request(&limited_json(request).await?)
                             .map_err(validation)?;
-                    let outcome = service.update(input.clone()).await?;
+                    let mutation = input.clone();
+                    let outcome = context
+                        .workspace_write(async move { service.update(mutation).await })
+                        .await?;
                     Ok(json_response(
                         StatusCode::OK,
                         &UpdateChatPreambleSelectionResponse {

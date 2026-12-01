@@ -45,6 +45,7 @@ impl Fixture {
             metadata,
             chat_mutation_lock: mutation_lock,
             pending: Default::default(),
+            cancel_lock_waits: Default::default(),
         })
         .routes();
         Self {
