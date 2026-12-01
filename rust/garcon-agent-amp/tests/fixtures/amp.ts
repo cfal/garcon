@@ -11,7 +11,11 @@ if (args[0] === 'usage') {
   process.stdout.write('Signed in as synthetic\n');
 } else if (args[0] === 'threads' && args[1] === 'new') {
   if (await Bun.file('hold-thread-creation').exists()) {
+    let stopping = false;
+    process.once('SIGTERM', () => { stopping = true; });
     await Bun.write('thread-creation-entered', '');
+    while (!stopping) await Bun.sleep(5);
+    await Bun.write('thread-creation-term-seen', '');
     while (!(await Bun.file('allow-thread-creation').exists())) await Bun.sleep(5);
     await Bun.write('thread-journal', 'settled');
   }
@@ -28,7 +32,7 @@ if (args[0] === 'usage') {
     { role: 'user', messageId: 1, content: [textPart(' fixture '), { type: 'tool_result', toolUseID: 'internal', run: { result: 'ignored' } }] },
   ] });
 } else if (args.includes('--stream-json-input')) {
-  if (await Bun.file('hold-thread-creation').exists()) await Bun.write('turn-launched', '');
+    if (await Bun.file('hold-thread-creation').exists()) await Bun.write('turn-launched', '');
   const thread = args[2];
   if (thread !== id && thread !== sibling) throw Error('Unexpected thread');
   if (await Bun.file('exit-before-reading').exists()) process.exit(3);

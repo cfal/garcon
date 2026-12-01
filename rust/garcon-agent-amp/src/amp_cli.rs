@@ -61,7 +61,7 @@ use indexmap::IndexMap;
 use serde_json::{Value, json};
 use tokio::{
     fs,
-    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader},
     process::{Child, ChildStdin, ChildStdout, Command},
     sync::{Mutex, oneshot, watch},
     task::spawn_local,
@@ -123,17 +123,17 @@ pub fn parse_amp_thread_id(raw: &str) -> Option<&str> {
         })
 }
 
-async fn run_amp_command(
+fn spawn_amp_command(
     args: &[&str],
     cwd: Option<&str>,
-    input: Option<&str>,
+    has_input: bool,
     config: &AmpConfig,
-) -> ExecutorResult<String> {
+) -> ExecutorResult<Child> {
     let binary = config.binary()?;
     let mut command = Command::new(&binary);
     command
         .args(args)
-        .stdin(if input.is_some() {
+        .stdin(if has_input {
             Stdio::piped()
         } else {
             Stdio::null()
@@ -144,23 +144,36 @@ async fn run_amp_command(
     if let Some(cwd) = cwd.filter(|cwd| !cwd.is_empty()) {
         command.current_dir(cwd);
     }
-    let mut child = command
+    command
         .spawn()
-        .map_err(|error| spawn_failure(&binary, error))?;
+        .map_err(|error| spawn_failure(&binary, error).into())
+}
+
+async fn run_amp_command(
+    args: &[&str],
+    cwd: Option<&str>,
+    input: Option<&str>,
+    config: &AmpConfig,
+) -> ExecutorResult<String> {
+    let mut child = spawn_amp_command(args, cwd, input.is_some(), config)?;
     let mut stdin = child.stdin.take();
     let (output, input_failure) = tokio::join!(child.wait_with_output(), async move {
         capture_single_query_input_failure(stdin.as_mut(), input, "Amp").await
     });
     let output = output?;
-    let code = exit_code(output.status);
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let stdout = stdout.strip_prefix('\u{feff}').unwrap_or(&stdout);
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    let stderr = stderr.strip_prefix('\u{feff}').unwrap_or(&stderr);
-    check_exit(code, stdout, stderr)?;
+    let stdout = read_command_output(exit_code(output.status), &output.stdout, &output.stderr)?;
     if let Some(error) = input_failure {
         return Err(error);
     }
+    Ok(stdout)
+}
+
+fn read_command_output(code: i32, stdout: &[u8], stderr: &[u8]) -> ExecutorResult<String> {
+    let stdout = String::from_utf8_lossy(stdout);
+    let stdout = stdout.strip_prefix('\u{feff}').unwrap_or(&stdout);
+    let stderr = String::from_utf8_lossy(stderr);
+    let stderr = stderr.strip_prefix('\u{feff}').unwrap_or(&stderr);
+    check_exit(code, stdout, stderr)?;
     Ok(stdout.to_owned())
 }
 
@@ -178,11 +191,19 @@ fn check_exit(code: i32, stdout: &str, stderr: &str) -> ExecutorResult<()> {
 }
 
 pub async fn create_thread(cwd: &str, config: &AmpConfig) -> ExecutorResult<String> {
+    let raw = run_amp_command(&create_thread_args(), Some(cwd), None, config).await?;
+    thread_id_from_output(&raw)
+}
+
+fn create_thread_args() -> Vec<&'static str> {
     let mut args = vec!["threads", "new"];
     args.extend_from_slice(AMP_DEFAULT_FLAGS);
-    let raw = run_amp_command(&args, Some(cwd), None, config).await?;
-    parse_amp_thread_id(&raw).map(str::to_owned).ok_or_else(|| {
-        let raw = trim(&raw);
+    args
+}
+
+fn thread_id_from_output(raw: &str) -> ExecutorResult<String> {
+    parse_amp_thread_id(raw).map(str::to_owned).ok_or_else(|| {
+        let raw = trim(raw);
         format!(
             "Failed to parse Amp thread ID from output: {}",
             if raw.is_empty() {
@@ -193,6 +214,14 @@ pub async fn create_thread(cwd: &str, config: &AmpConfig) -> ExecutorResult<Stri
         )
         .into()
     })
+}
+
+async fn read_amp_pipe(pipe: Option<impl AsyncRead + Unpin>) -> io::Result<Vec<u8>> {
+    let mut output = Vec::new();
+    if let Some(mut pipe) = pipe {
+        pipe.read_to_end(&mut output).await?;
+    }
+    Ok(output)
 }
 
 pub async fn export_thread(
@@ -358,6 +387,7 @@ struct Runtime {
     clock: Rc<dyn Clock>,
     exits: ProcessExitFence,
     thread_creation: TaskTracker,
+    stop_thread_creation: CancellationToken,
     sessions: RefCell<IndexMap<String, Session>>,
     idle_purger: IdleSessionPurger,
 }
@@ -378,6 +408,7 @@ impl AmpCliRuntime {
             clock,
             exits: ProcessExitFence::new(timings),
             thread_creation: TaskTracker::new(),
+            stop_thread_creation: CancellationToken::new(),
             sessions: RefCell::default(),
             idle_purger: IdleSessionPurger::default(),
         }))
@@ -421,6 +452,27 @@ impl AmpCliRuntime {
         Ok(())
     }
 
+    async fn create_runtime_thread(&self, cwd: &str) -> ExecutorResult<String> {
+        self.assert_admitting()?;
+        let mut child = spawn_amp_command(&create_thread_args(), Some(cwd), false, &self.0.config)?;
+        let stdout = child.stdout.take();
+        let stderr = child.stderr.take();
+        let process = Rc::new(AmpChild::supervise(child));
+        let output =
+            async { tokio::join!(process.wait(), read_amp_pipe(stdout), read_amp_pipe(stderr)) };
+        let (code, stdout, stderr) = tokio::select! {
+            biased;
+            () = self.0.stop_thread_creation.cancelled() => {
+                // Register the native writer before releasing its tracked creation task.
+                drop(self.0.exits.terminate("thread creation", process.clone(), || {}));
+                return Err("Amp runtime has shut down".into());
+            }
+            output = output => output,
+        };
+        let code = code.map_err(|()| io::Error::other("Amp command exit was not observed"))?;
+        thread_id_from_output(&read_command_output(code, &stdout?, &stderr?)?)
+    }
+
     pub async fn start_session(
         &self,
         request: AmpStartRequest,
@@ -432,11 +484,11 @@ impl AmpCliRuntime {
             return Err("chatId is required when starting an Amp session".into());
         }
         let cwd = execution.project_path.clone();
-        let config = self.0.config.clone();
+        let runtime = self.clone();
         let id = spawn_started(
             self.0
                 .thread_creation
-                .track_future(async move { create_thread(&cwd, &config).await }),
+                .track_future(async move { runtime.create_runtime_thread(&cwd).await }),
         )
         .await??;
         assert_amp_execution_open(execution)?;
@@ -1158,6 +1210,7 @@ impl AmpCliRuntime {
 
     pub fn shutdown(&self) -> impl std::future::Future<Output = ()> + use<> {
         self.0.thread_creation.close();
+        self.0.stop_thread_creation.cancel();
         self.0.idle_purger.stop();
         for session in self.0.sessions.take().into_values() {
             self.retire_session(&session);
