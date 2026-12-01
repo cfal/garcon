@@ -4,6 +4,7 @@ import { resolve } from 'node:path';
 import { isRecord } from '../../../common/json.js';
 import { parseLane, type Lane } from './suite-lanes.js';
 import { loadSuiteTraces } from './suite-trace-check.js';
+import { encodeTraceTests } from './trace-storage.js';
 import { isStrictGolden, staleGolden, type TraceDifference } from './traces.js';
 import type { Json } from './wildcard.js';
 
@@ -24,7 +25,7 @@ function currentTitles(goldens: Record<string, Json>): string[] {
   return Object.keys(goldens).filter(title => isStrictGolden(goldens[title]) && !staleGolden(goldens[title]));
 }
 
-const goldenDigest = (goldens: Record<string, Json>) => createHash('sha256').update(JSON.stringify(goldens)).digest('hex');
+const goldenDigest = (goldens: Record<string, Json>) => createHash('sha256').update(JSON.stringify(encodeTraceTests(goldens))).digest('hex');
 
 export function originalTraceEvidence(lane: Lane, suite: string, side: Side, goldens: Record<string, Json>,
   traces: Record<string, Json>, problems: readonly TraceDifference[], originalPassed: boolean): string | undefined {

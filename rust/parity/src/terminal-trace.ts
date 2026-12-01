@@ -1,6 +1,7 @@
 import { parseTerminalStreamServerMessage, terminalIdForMessage, type TerminalOutputChunk } from '../../../common/terminal.js';
 import type { TraceRecord } from './trace-sink.js';
 import { fixtureAliasReplacer } from './trace-literals.js';
+import { isTraceStringDigest } from './trace-string-digest.js';
 import { traceGroup } from './trace-unstable.js';
 import { isObject, type Json } from './wildcard.js';
 
@@ -123,7 +124,7 @@ export function comparableTerminalOrder(order: Json, broadcasts: Json | undefine
       if (!isObject(frame) || !isObject(frame.terminal) || typeof frame.terminal.terminalId !== 'string') continue;
       const scope = JSON.stringify([frame.terminal.terminalId, frame.attachmentId ?? null]);
       const output = frame.output;
-      streams.set(scope, !streams.has(scope) && isObject(output) && typeof output.data === 'string'
+      streams.set(scope, !streams.has(scope) && isObject(output) && (typeof output.data === 'string' || isTraceStringDigest(output.data))
         && Array.isArray(output.sequenceBreaks) && output.sequenceBreaks.length === 0);
     }
     const projected = { ...scopes };

@@ -62,6 +62,14 @@ strict goldens count as unmatched, even if the run did not select their suite.
 Declared unstable originals have no golden, and a native-only skip does not
 exempt a golden from the original-side check.
 
+New suite lane-files store literal payload strings over 16,384 UTF-16 code
+units as a SHA-256 digest of their exact UTF-16LE contents plus their length.
+The golden declares the digest positions; a captured object with the same
+fields is not a string. Wildcards and text used for alias binding or path
+normalization stay literal. Comparison accepts both digest and literal goldens
+without changing the projection stamp. JSON below nesting depth 12 is written
+without indentation, preserving the same values without quadratic whitespace.
+
 For standalone `traces compare` against an original-controller raw capture,
 pass `--controller original`. It reports late failed terminals as diagnostics
 and does not apply Rust's known differences. The default is `rust`.

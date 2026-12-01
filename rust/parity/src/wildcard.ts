@@ -1,3 +1,5 @@
+import { isTraceStringDigest, traceStringDigest } from './trace-string-digest.js';
+
 // Recorded values use the rust-anything wildcard convention: `[..]` inside a
 // string matches any run of characters, and a value that is exactly `[..]`
 // matches any JSON value. Values that differ between two runs of the original
@@ -52,7 +54,7 @@ export interface Difference {
 }
 
 export function isObject(value: Json | undefined): value is { [key: string]: Json } {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
+  return typeof value === 'object' && value !== null && !Array.isArray(value) && !isTraceStringDigest(value);
 }
 
 function typeOf(value: Json | undefined): string {
@@ -193,6 +195,14 @@ export function firstDifference(
   }
   if (expected !== undefined && actual === undefined) {
     return { path, kind: 'missing', expected: describe(expected), actual: describe(actual) };
+  }
+  if (isTraceStringDigest(expected) || isTraceStringDigest(actual)) {
+    const digest = (value: Json | undefined) => isTraceStringDigest(value) ? value
+      : typeof value === 'string' ? traceStringDigest(value) : undefined;
+    const left = digest(expected), right = digest(actual);
+    if (left && right && left.length === right.length && left.sha256 === right.sha256) return null;
+    return { path, kind: left && right ? 'value' : 'type', expected: left ? `string ${describe(left)}` : describe(expected),
+      actual: right ? `string ${describe(right)}` : describe(actual) };
   }
   if (typeOf(expected) !== typeOf(actual)) {
     return { path, kind: 'type', expected: describe(expected), actual: describe(actual) };

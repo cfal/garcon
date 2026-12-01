@@ -14,6 +14,8 @@ import { aliasRetainedOpenCodeTurnMarkers, CLAUDE_BACKGROUND_SETTLE_SUITE, CLAUD
   normalizeClaudeCronTime, normalizeClaudeMalformedLatency, normalizeFixtureToolPaths, normalizePiCodemodeWallTime,
   PI_SCRIPTED_TOOLS_SUITE } from './trace-literals.js';
 import { variableTraceLeaf } from './trace-variation.js';
+import { decodeTraceTests, serializeTraceTests } from './trace-storage.js';
+import { isTraceStringDigest } from './trace-string-digest.js';
 import { alignTokenView, applyTraceTokens, collapseNeutralAliases, learnTraceTokens, readTokenAnchors, storedTokenAnchors } from './trace-tokens.js';
 import { RESTART_METADATA_REFRESH, isReceiveOrderPath, isUnstableOriginal, traceGroup, type TraceExclusion } from './trace-unstable.js';
 import { childPath, firstDifference, isObject, mergeRecordings, wildcardPaths, type Difference, type Json } from './wildcard.js';
@@ -153,7 +155,7 @@ export async function readTraces(
     const text = await readFile(join(directory, file), 'utf8');
     const suite = file.slice(0, -ext.length - 1);
     if (ext === 'json') {
-      const tests = JSON.parse(text) as Tests;
+      const tests = decodeTraceTests(text);
       for (const [title, trace] of Object.entries(tests)) {
         if (isObject(trace) && typeof trace.projection === 'number'
           && Array.isArray(trace.unstableBroadcasts) && trace.unstableBroadcasts.length) {
@@ -190,6 +192,7 @@ export async function readTraces(
 }
 
 function stableJson(value: Json): string {
+  if (isTraceStringDigest(value)) return `digest:${value.length}:${value.sha256}`;
   if (Array.isArray(value)) return `[${value.map(stableJson).join(',')}]`;
   if (isObject(value)) return `{${Object.keys(value).sort().map((key) => `${JSON.stringify(key)}:${stableJson(value[key])}`).join(',')}}`;
   return JSON.stringify(value);
@@ -640,7 +643,7 @@ export async function writeTraces(directory: string, traces: Traces): Promise<vo
   for (const [suite, tests] of traces) {
     const file = join(directory, `${suite}.json`);
     await mkdir(dirname(file), { recursive: true, mode: 0o700 });
-    await writeFile(file, `${JSON.stringify(tests, null, 2)}\n`, { mode: 0o600 });
+    await writeFile(file, serializeTraceTests(tests), { mode: 0o600 });
   }
 }
 
@@ -812,9 +815,11 @@ function compareReviewInvalidations(original: Json[], candidate: Json[], path: s
       previous = revision;
       const payload = withoutFields(frame, ['revision']);
       if (stableJson(payload!) !== stableJson(shared!)) {
-        return firstDifference(shared, payload, at) ?? {
-          path: at, kind: 'value', expected: stableJson(shared!), actual: stableJson(payload!),
-        };
+        const difference = firstDifference(shared, payload, at);
+        if (difference) return difference;
+        if (wildcardPaths(shared!).length) {
+          return { path: at, kind: 'value', expected: stableJson(shared!), actual: stableJson(payload!) };
+        }
       }
     }
     if (final !== undefined && previous !== final) {
