@@ -3,10 +3,11 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { effectiveExecutorId } from '../../../common/executors.js';
 import { withCliFixture, runCli } from '../../support/cli-fixture.js';
+import { remoteBackendsForTrace } from '../../support/execution-backend.js';
 import { GarconTestClient } from '../../support/garcon-client.js';
 import { waitForPersistedNativeSession } from '../../support/persisted-chat.js';
 
-for (const executionBackend of ['remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const executionBackend of remoteBackendsForTrace()) {
   test(`CLI targets catalogs, starts and native lookups independently of its origin (${executionBackend})`, async () => {
     await withCliFixture(`executor-cli-targets-${executionBackend}`, async fixture => {
       const remoteId = fixture.client.executorId;

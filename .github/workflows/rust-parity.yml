@@ -57,6 +57,11 @@ jobs:
       - name: Build the Rust workspace
         run: cargo build --locked --manifest-path rust/Cargo.toml --release --workspace
 
+      - name: Run native smoke suites
+        env:
+          GARCON_SMOKE_RELEASE_DIR: ${{ github.workspace }}/rust/target/release
+        run: bash rust/parity/native-smoke-stage.sh
+
       - name: Exercise the native worker in both dial directions
         env:
           GARCON_TEST_RUST_EXECUTOR_BINARY: ${{ github.workspace }}/rust/target/release/garcon-executor

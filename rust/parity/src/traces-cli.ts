@@ -327,6 +327,7 @@ async function replay(repoRoot: string, args: string[]): Promise<number> {
     }
     for (const observation of comparison.receiveOrder) console.log(formatReceiveOrderObservation(observation));
     for (const count of comparison.freeFrameCounts) console.log(`${count.group} on socket ${count.socket}: expected ${count.expected} frames, got ${count.actual}`);
+    for (const count of comparison.republications) console.log(`TRACE RE-PUBLICATION ${count.path}, expected ${count.expected}, got ${count.actual}`);
     const problem = comparison.problems[0];
     if (!problem) { console.log(`Matched ${suite} > ${name}.`); return 0; }
     console.log(formatTraceDifferences([problem]));
@@ -396,6 +397,9 @@ export async function tracesCli(args: string[], repoRoot: string): Promise<numbe
       }
       for (const count of freeFrameCounts) {
         console.log(`${count.suite} > ${count.test}: ${count.group} on socket ${count.socket}, expected ${count.expected} frames, got ${count.actual}`);
+      }
+      for (const count of republications) {
+        console.log(`TRACE RE-PUBLICATION ${count.suite} :: ${count.test}: ${count.path}, expected ${count.expected}, got ${count.actual}`);
       }
       if (problems.length) console.log(formatTraceDifferences(problems));
       return problems.length || stale.length ? 1 : 0;

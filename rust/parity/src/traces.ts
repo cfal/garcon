@@ -1034,15 +1034,54 @@ function withoutRepublications<T>(values: readonly T[], keyOf: (value: T) => str
 
 type RepublicationRule = { period: number; interrupted: boolean; unique?: true };
 
+function withoutDeletionProcessingRepeats(values: Json[], trace: Record<string, Json>, socket: string, chat: string) {
+  if (values.length < 2) return;
+  const type = 'chat-processing-updated';
+  const received = isObject(trace.receiveOrder) ? trace.receiveOrder[socket] : undefined;
+  const group = isObject(trace.broadcasts) ? trace.broadcasts[traceGroup(chat, type)] : undefined;
+  const payloads = isObject(group) ? group[socket] : undefined;
+  if (!Array.isArray(received) || !Array.isArray(payloads)) return;
+  const events = received.filter((event): event is Json[] => Array.isArray(event) && event[0] === chat);
+  const deletedAt = events.findIndex(event => event[1] === 'chat-session-deleted');
+  if (deletedAt === -1 || events.length - deletedAt !== values.length || !values.every((event, index) =>
+    isObject(event) && event.chat === chat && event.type === events[deletedAt + index]![1])) return;
+  const processing = events.filter(event => event[1] === type);
+  // Receive order places the frames relative to deletion; the broadcast stream proves full payload equality.
+  if (processing.length !== payloads.length || !payloads.every((payload, index) => isObject(payload)
+    && payload.type === type && payload.chatId === chat && stableJson(receiveEvent(chat, type, payload)) === stableJson(processing[index]!))) return;
+  let cursor = events.slice(0, deletedAt).filter(event => event[1] === type).length;
+  if (cursor === 0 || cursor === payloads.length) return;
+  const anchor = payloads[cursor - 1]!;
+  if (wildcardPaths(anchor).length) return;
+  const key = stableJson(anchor);
+  const kept = new Map<number, number>();
+  const retained = values.filter((event, index) => {
+    if (isObject(event) && event.type === type) {
+      const payload = payloads[cursor++]!;
+      if (stableJson(payload) === key && Object.keys(event).length === 2) return false;
+    }
+    kept.set(index, kept.size);
+    return true;
+  });
+  return { retained, kept, dropped: values.length - retained.length };
+}
+
 function alignLatestValues(
   before: Json | undefined, after: Json | undefined, path: readonly string[],
   changes: { path: string[]; kept: Map<number, number>; expected: number; actual: number }[],
+  traces: readonly [Record<string, Json>, Record<string, Json>],
 ): [Json | undefined, Json | undefined] {
   if (Array.isArray(before) || Array.isArray(after)) {
     const rule = republicationRule(path);
     const keyOf = (value: Json) => latestValueKey(value, path);
-    const left = Array.isArray(before) ? withoutRepublications(before, keyOf, rule) : undefined;
-    const right = Array.isArray(after) ? withoutRepublications(after, keyOf, rule) : undefined;
+    const deletion = path[0] === 'chatOrder' && path[1] === 'deletion' && path.length === 4;
+    const drop = (value: Json | undefined, trace: Record<string, Json>) => {
+      if (!Array.isArray(value)) return;
+      const repeats = deletion ? withoutDeletionProcessingRepeats(value, trace, path[2]!, path[3]!) : undefined;
+      return repeats ?? withoutRepublications(value, keyOf, rule);
+    };
+    const left = drop(before, traces[0]);
+    const right = drop(after, traces[1]);
     if (!left?.dropped && !right?.dropped) return [before, after];
     changes.push({ path: [...path], kept: left?.kept ?? new Map(), expected: left?.dropped ?? 0, actual: right?.dropped ?? 0 });
     return [left?.retained ?? before, right?.retained ?? after];
@@ -1051,7 +1090,7 @@ function alignLatestValues(
   const left = { ...before };
   const right = { ...after };
   for (const key of new Set([...Object.keys(left), ...Object.keys(right)])) {
-    const [a, b] = alignLatestValues(left[key], right[key], [...path, key], changes);
+    const [a, b] = alignLatestValues(left[key], right[key], [...path, key], changes, traces);
     if (a !== undefined) left[key] = a;
     if (b !== undefined) right[key] = b;
   }
@@ -1067,7 +1106,7 @@ function alignRepublications(
   let before = expected;
   let after = actual;
   for (const name of ['chatOrder', 'broadcasts', 'replyPayloads']) {
-    const [left, right] = alignLatestValues(expected[name], actual[name], [name], changes);
+    const [left, right] = alignLatestValues(expected[name], actual[name], [name], changes, [expected, actual]);
     if (left !== undefined) before = { ...before, [name]: left };
     if (right !== undefined) after = { ...after, [name]: right };
   }

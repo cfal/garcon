@@ -6,10 +6,9 @@ use std::future::Future;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 
-use garcon_base::executor_disconnect::as_agent_integration_error;
 use garcon_base::{
     errors::{ErrorInput, share_error},
-    event_loop::microtask_hop,
+    executor_disconnect::as_agent_integration_error,
 };
 use garcon_interface::abort_signal::AbortSignal;
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
@@ -40,9 +39,7 @@ where
         builder.permissions(std::fs::Permissions::from_mode(0o700));
         builder.tempdir_in(std::env::temp_dir())
     })
-    .await;
-    microtask_hop().await;
-    let directory = directory??;
+    .await??;
     let result = match signal.throw_if_aborted() {
         Ok(()) => operation(directory.path().to_string_lossy().into_owned()).await,
         Err(error) => Err(error),
