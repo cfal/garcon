@@ -35,7 +35,7 @@ const ARTIFACT_ROOT = join(REPO_ROOT, 'integration-tests', 'artifacts', 'server'
 let chatIdSequence = 0;
 
 async function settleSearchStartup(garcon: GarconProcess, client: GarconTestClient): Promise<void> {
-  const status = await client.waitForSearchPhase(['disabled', 'ready'], { timeoutMs: 60_000 });
+  const status = await client.waitForSearchPhase(['disabled', 'ready'], { timeoutMs: 60_000, trace: 'omit' });
   if (status.phase !== 'disabled') return;
   // The disabled snapshot does not acknowledge publication. Wait out its 250 ms
   // coalescer plus margin from the startup banner (search/controller.ts initialize;
