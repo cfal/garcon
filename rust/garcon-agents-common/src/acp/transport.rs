@@ -19,9 +19,7 @@ use futures::{
     FutureExt,
     future::{LocalBoxFuture, Shared},
 };
-use garcon_base::{
-    event_loop::spawn_started, listener_set::ListenerSet, subscription::Subscription,
-};
+use garcon_base::{listener_set::ListenerSet, subscription::Subscription};
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::json::{Opaque, is_truthy, stringify};
 use garcon_js::{number_to_string, trim};
@@ -395,9 +393,9 @@ impl AcpTransport {
                 "ACP request timed out after {timeout}ms: {method}",
                 timeout = number_to_string(timeout_ms)
             ));
-            // Polled here, so the deadline starts as the request is installed.
-            spawn_started(async move {
-                sleep(delay(timeout_ms)).await;
+            let deadline = sleep(delay(timeout_ms));
+            spawn_local(async move {
+                deadline.await;
                 if let Some(transport) = transport.upgrade() {
                     transport.settle_pending(&id, Err(error));
                 }
@@ -741,12 +739,12 @@ impl TransportInner {
                 } else {
                     timeout_ms
                 };
-                // Polled here, so the deadline starts as the flush is armed.
-                let timer = spawn_started({
+                let deadline = sleep(delay(timeout_ms));
+                let timer = spawn_local({
                     let transport = self.weak();
                     let error = shared_error("ACP frame write timed out");
                     async move {
-                        sleep(delay(timeout_ms)).await;
+                        deadline.await;
                         if let Some(inner) = transport.upgrade() {
                             inner.fail(generation, error);
                         }
