@@ -1,6 +1,6 @@
 {
   "scripted OpenCode long-running fork > [TLV5-ADOPT.08-OPENCODE-SCRIPTED-01] preserves the current view and discards a fork when selected native history is unreadable": {
-    "projection": 4,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -91,7 +91,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:80]",
+                  "content": "SCRIPTED_OPENCODE_FORK_UNREADABLE_NATIVE_SOURCE_{{token1}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -121,7 +121,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:79]",
+                  "content": "SCRIPTED_OPENCODE_FORK_UNREADABLE_NATIVE_REPLY_{{token2}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -184,7 +184,7 @@
         "1": [
           {
             "chatId": "{{chatId2}}",
-            "title": "[..base64url:80] (1)",
+            "title": "SCRIPTED_OPENCODE_FORK_UNREADABLE_NATIVE_SOURCE_{{token1}} (1)",
             "type": "chat-title-updated"
           }
         ]
@@ -438,91 +438,39 @@
       }
     },
     "chatOrder": {
-      "chat-activity-updated": {
-        "1": {
-          "{{chatId1}}": [
-            {
-              "chat": "{{chatId1}}",
-              "detail": "working",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "complete",
-              "type": "chat-activity-updated"
-            }
-          ]
-        }
-      },
-      "chat-title-updated": {
-        "1": {
-          "{{chatId2}}": [
-            {
-              "chat": "{{chatId2}}",
-              "detail": "[..base64url:80] (1)",
-              "type": "chat-title-updated"
-            }
-          ]
-        }
-      },
-      "lifetime": {
-        "1": {
-          "{{chatId1}}": [
-            {
-              "chat": "{{chatId1}}",
-              "type": "chat-session-created"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "{{turn1}}",
-              "type": "agent-run-finished"
-            }
-          ]
-        }
-      },
       "processing": {
         "1": {
           "{{chatId1}}": [
             {
+              "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "running",
-              "type": "chat-processing-updated"
+              "detail": "running"
             },
             {
+              "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": null,
-              "type": "chat-processing-updated"
+              "detail": null
             },
             {
+              "type": "agent-run-finished",
               "chat": "{{chatId1}}",
-              "detail": "{{turn1}}",
-              "type": "agent-run-finished"
+              "detail": "{{turn1}}"
             }
           ]
         }
       },
-      "reload": {
+      "chat-activity-updated": {
         "1": {
-          "{{requestOnSocket1-2}}": [
+          "{{chatId1}}": [
             {
+              "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": [
-                "preparing",
-                0
-              ],
-              "type": "chat-reload-progress"
+              "detail": "working"
             },
             {
+              "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": [
-                "reading",
-                0
-              ],
-              "type": "chat-reload-progress"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "type": "client-request-error"
+              "detail": "complete"
             }
           ]
         }
@@ -531,6 +479,7 @@
         "1": {
           "{{chatId1}}": [
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
@@ -539,20 +488,20 @@
                 [
                   1
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
                 2,
                 2,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
@@ -561,18 +510,17 @@
                 [
                   3
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
                 4,
                 4,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             }
           ]
         }
@@ -581,6 +529,7 @@
         "1": {
           "{{chatId1}}": [
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
@@ -589,20 +538,20 @@
                 [
                   1
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
                 2,
                 2,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
@@ -611,23 +560,22 @@
                 [
                   3
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
                 4,
                 4,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "agent-run-finished",
               "chat": "{{chatId1}}",
-              "detail": "{{turn1}}",
-              "type": "agent-run-finished"
+              "detail": "{{turn1}}"
             }
           ]
         }
@@ -636,24 +584,76 @@
         "1": {
           "{{chatId1}}": [
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
+            }
+          ]
+        }
+      },
+      "lifetime": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-session-created",
+              "chat": "{{chatId1}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn1}}"
+            }
+          ]
+        }
+      },
+      "reload": {
+        "1": {
+          "{{requestOnSocket1-2}}": [
+            {
+              "type": "chat-reload-progress",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "preparing",
+                0
+              ]
+            },
+            {
+              "type": "chat-reload-progress",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "reading",
+                0
+              ]
+            },
+            {
+              "type": "client-request-error",
+              "chat": "{{chatId1}}"
+            }
+          ]
+        }
+      },
+      "chat-title-updated": {
+        "1": {
+          "{{chatId2}}": [
+            {
+              "type": "chat-title-updated",
+              "chat": "{{chatId2}}",
+              "detail": "SCRIPTED_OPENCODE_FORK_UNREADABLE_NATIVE_SOURCE_{{token1}} (1)"
             }
           ]
         }
@@ -691,7 +691,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -741,7 +742,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -806,12 +808,12 @@
       "1": {
         "{{requestOnSocket1-1}}": [
           {
+            "serverTime": "{{timestamp}}",
             "processing": {
-              "chats": [],
-              "outcome": "snapshot"
+              "outcome": "snapshot",
+              "chats": []
             },
             "serverInstanceId": "{{uuid}}",
-            "serverTime": "{{timestamp}}",
             "type": "ws-pong"
           }
         ],
@@ -829,19 +831,71 @@
             "type": "chat-reload-progress"
           },
           {
-            "chatId": "{{chatId1}}",
-            "code": "HISTORY_LOAD_FAILED",
-            "message": "Expected Message, got {\"id\":\"[..]\"}\n  at [0][\"info\"]",
             "requestType": "chat-reload",
+            "code": "HISTORY_LOAD_FAILED",
+            "message": "Expected Message, got {\"id\":\"{{token3}}\",\"sessionID\":\"ses_{{token4}}\"}\n  at [0][\"info\"]",
             "retryable": true,
+            "chatId": "{{chatId1}}",
             "type": "client-request-error"
           }
         ]
       }
-    }
+    },
+    "tokenAnchors": [
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          0,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          2,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32"
+      },
+      {
+        "path": [
+          "replyPayloads",
+          "1",
+          "{{requestOnSocket1-2}}",
+          2,
+          "message"
+        ],
+        "slot": 0,
+        "kind": "base64:30"
+      },
+      {
+        "path": [
+          "replyPayloads",
+          "1",
+          "{{requestOnSocket1-2}}",
+          2,
+          "message"
+        ],
+        "slot": 1,
+        "kind": "session:26"
+      }
+    ]
   },
   "scripted OpenCode long-running fork > finishes replay and deletes the native child when fork-run admission is stopped": {
-    "projection": 4,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -932,7 +986,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:76]",
+                  "content": "SCRIPTED_OPENCODE_FORK_CANCEL_SOURCE_PROMPT_{{token1}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -962,7 +1016,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:75]",
+                  "content": "SCRIPTED_OPENCODE_FORK_CANCEL_SOURCE_REPLY_{{token2}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -1477,7 +1531,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -1527,7 +1582,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -1577,10 +1633,40 @@
           }
         ]
       }
-    }
+    },
+    "tokenAnchors": [
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          0,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          2,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32"
+      }
+    ]
   },
   "scripted OpenCode long-running fork > waits for native replay beyond the ordinary request timeout without warning spam": {
-    "projection": 4,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1671,7 +1757,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:69]",
+                  "content": "SCRIPTED_OPENCODE_FORK_SOURCE_PROMPT_{{token1}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -1701,7 +1787,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:68]",
+                  "content": "SCRIPTED_OPENCODE_FORK_SOURCE_REPLY_{{token2}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -1764,7 +1850,7 @@
         "1": [
           {
             "chatId": "{{chatId2}}",
-            "title": "[..base64url:69] (1)",
+            "title": "SCRIPTED_OPENCODE_FORK_SOURCE_PROMPT_{{token1}} (1)",
             "type": "chat-title-updated"
           }
         ]
@@ -2018,65 +2104,39 @@
       }
     },
     "chatOrder": {
-      "chat-activity-updated": {
-        "1": {
-          "{{chatId1}}": [
-            {
-              "chat": "{{chatId1}}",
-              "detail": "working",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "complete",
-              "type": "chat-activity-updated"
-            }
-          ]
-        }
-      },
-      "chat-title-updated": {
-        "1": {
-          "{{chatId2}}": [
-            {
-              "chat": "{{chatId2}}",
-              "detail": "[..base64url:69] (1)",
-              "type": "chat-title-updated"
-            }
-          ]
-        }
-      },
-      "lifetime": {
-        "1": {
-          "{{chatId1}}": [
-            {
-              "chat": "{{chatId1}}",
-              "type": "chat-session-created"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "{{turn1}}",
-              "type": "agent-run-finished"
-            }
-          ]
-        }
-      },
       "processing": {
         "1": {
           "{{chatId1}}": [
             {
+              "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "running",
-              "type": "chat-processing-updated"
+              "detail": "running"
             },
             {
+              "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": null,
-              "type": "chat-processing-updated"
+              "detail": null
             },
             {
+              "type": "agent-run-finished",
               "chat": "{{chatId1}}",
-              "detail": "{{turn1}}",
-              "type": "agent-run-finished"
+              "detail": "{{turn1}}"
+            }
+          ]
+        }
+      },
+      "chat-activity-updated": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId1}}",
+              "detail": "working"
+            },
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId1}}",
+              "detail": "complete"
             }
           ]
         }
@@ -2085,6 +2145,7 @@
         "1": {
           "{{chatId1}}": [
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
@@ -2093,20 +2154,20 @@
                 [
                   1
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
                 2,
                 2,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
@@ -2115,18 +2176,17 @@
                 [
                   3
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
                 4,
                 4,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             }
           ]
         }
@@ -2135,6 +2195,7 @@
         "1": {
           "{{chatId1}}": [
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
@@ -2143,20 +2204,20 @@
                 [
                   1
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
                 2,
                 2,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
@@ -2165,23 +2226,22 @@
                 [
                   3
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
                 4,
                 4,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "agent-run-finished",
               "chat": "{{chatId1}}",
-              "detail": "{{turn1}}",
-              "type": "agent-run-finished"
+              "detail": "{{turn1}}"
             }
           ]
         }
@@ -2190,24 +2250,50 @@
         "1": {
           "{{chatId1}}": [
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
+            }
+          ]
+        }
+      },
+      "lifetime": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-session-created",
+              "chat": "{{chatId1}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn1}}"
+            }
+          ]
+        }
+      },
+      "chat-title-updated": {
+        "1": {
+          "{{chatId2}}": [
+            {
+              "type": "chat-title-updated",
+              "chat": "{{chatId2}}",
+              "detail": "SCRIPTED_OPENCODE_FORK_SOURCE_PROMPT_{{token1}} (1)"
             }
           ]
         }
@@ -2245,7 +2331,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -2295,7 +2382,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -2354,6 +2442,36 @@
           }
         ]
       }
-    }
+    },
+    "tokenAnchors": [
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          0,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          2,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32"
+      }
+    ]
   }
 }

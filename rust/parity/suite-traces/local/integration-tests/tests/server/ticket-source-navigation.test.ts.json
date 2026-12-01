@@ -1,6 +1,6 @@
 {
   "resolves the exact visible outcome across restart and refuses replaced, missing, or deleted sources": {
-    "projection": 4,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -7070,7 +7070,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -7120,7 +7121,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           null,

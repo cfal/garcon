@@ -1,6 +1,6 @@
 {
   "scripted OpenCode thinking effort > carries a declared effort mode onto the provider request": {
-    "projection": 4,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -629,7 +629,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -679,7 +680,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -732,7 +734,7 @@
     }
   },
   "scripted OpenCode thinking effort > disables generated reasoning variants with empty options": {
-    "projection": 4,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1361,7 +1363,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -1411,7 +1414,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -1464,7 +1468,7 @@
     }
   },
   "scripted OpenCode thinking effort > omits the reasoning control for the default none mode": {
-    "projection": 4,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2093,7 +2097,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -2143,7 +2148,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -2196,7 +2202,7 @@
     }
   },
   "scripted OpenCode thinking effort > preserves configured variant overrides over generated reasoning options": {
-    "projection": 4,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2825,7 +2831,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -2875,7 +2882,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -2928,7 +2936,7 @@
     }
   },
   "scripted OpenCode thinking effort > selects the explicit none variant generated from a native null effort": {
-    "projection": 4,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3557,7 +3565,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -3607,7 +3616,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -3660,7 +3670,7 @@
     }
   },
   "scripted OpenCode thinking effort > steps an above-ceiling effort down to the highest declared variant": {
-    "projection": 4,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -4289,7 +4299,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -4339,7 +4350,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -4392,7 +4404,7 @@
     }
   },
   "scripted OpenCode thinking effort > uses the configured effort ceiling instead of default variants": {
-    "projection": 4,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -5021,7 +5033,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -5071,7 +5084,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",

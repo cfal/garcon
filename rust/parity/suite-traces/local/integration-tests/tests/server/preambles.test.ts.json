@@ -1,6 +1,6 @@
 {
   "preambles > [TLV5-PREAMBLE.03-SERVER-01] applies ordered current preambles once at every boundary": {
-    "projection": 4,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3392,7 +3392,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           null,
@@ -3462,7 +3463,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -4171,7 +4173,7 @@
     }
   },
   "preambles > [TLV5-PREAMBLE.08-SERVER-01] keeps unavailable selections without applying them or blocking slash input": {
-    "projection": 4,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -5406,7 +5408,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           null,
@@ -5466,7 +5469,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -5686,7 +5690,7 @@
     }
   },
   "preambles > [TLV5-PREAMBLE.12-SERVER-01] rechecks selected-order composition at Save, creation and admission": {
-    "projection": 4,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -6704,7 +6708,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           null,
@@ -6764,7 +6769,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -6926,7 +6932,7 @@
     }
   },
   "preambles > backfills partial workspaces without restoring deletions or replacing edits": {
-    "projection": 4,
+    "projection": 7,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
@@ -7085,7 +7091,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ]
       ],
       "2": [
@@ -7125,7 +7132,7 @@
     }
   },
   "preambles > retains newly prepared boundary chats after blocking an opening slash command": {
-    "projection": 4,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -8601,7 +8608,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           null,
@@ -8941,7 +8949,7 @@
     }
   },
   "preambles > ships disabled command preambles and applies one only after explicit enablement and selection": {
-    "projection": 4,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -10039,7 +10047,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -10089,7 +10098,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -10176,7 +10186,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          3
         ],
         [
           "{{chatId2}}",

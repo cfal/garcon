@@ -1,6 +1,6 @@
 {
   "logout revokes only the browser session and preserves execution (in-process)": {
-    "projection": 4,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -923,7 +923,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -973,7 +974,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ]
       ],
       "2": [
@@ -1025,7 +1027,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           null,
@@ -1100,7 +1103,7 @@
     }
   },
   "logout revokes only the browser session and preserves execution (remote-controller-dials)": {
-    "projection": 4,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2037,7 +2040,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -2087,7 +2091,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ]
       ],
       "2": [
@@ -2139,7 +2144,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           null,
@@ -2214,7 +2220,7 @@
     }
   },
   "logout revokes only the browser session and preserves execution (remote-executor-dials)": {
-    "projection": 4,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3151,7 +3157,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -3201,7 +3208,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ]
       ],
       "2": [
@@ -3253,7 +3261,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           null,

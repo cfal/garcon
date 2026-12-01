@@ -2528,7 +2528,7 @@
     }
   },
   "inter-agent messaging > keeps Stop usable while a message waits for a target turn that cannot be steered": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3407,9 +3407,44 @@
             "type": "settings-changed"
           }
         ]
+      },
+      "[null,\"transcript-search-status\"]": {
+        "1": [
+          {
+            "status": {
+              "activeChat": null,
+              "backlogRows": 0,
+              "chats": {
+                "failed": 0,
+                "indexed": 0,
+                "pending": 0,
+                "total": 0,
+                "unindexed": 0
+              },
+              "lastErrorCode": null,
+              "phase": "disabled",
+              "queuedJobs": 0,
+              "resync": null,
+              "updatedAt": "{{timestamp}}",
+              "version": 1
+            },
+            "type": "transcript-search-status"
+          }
+        ]
       }
     },
     "chatOrder": {
+      "transcript-search-status": {
+        "1": {
+          "global": [
+            {
+              "type": "transcript-search-status",
+              "chat": null,
+              "detail": "disabled"
+            }
+          ]
+        }
+      },
       "processing": {
         "1": {
           "{{chatId1}}": [
@@ -3831,7 +3866,15 @@
             {
               "type": "chat-messages",
               "chat": "{{chatId2}}",
-              "detail": "{{view1}}"
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "turn",
+                    3
+                  ]
+                ]
+              ]
             }
           ]
         }
@@ -3869,7 +3912,13 @@
         ],
         [
           null,
-          "settings-changed"
+          "transcript-search-status",
+          "disabled"
+        ],
+        [
+          null,
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -3919,7 +3968,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId2}}",
@@ -3969,7 +4019,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          3
         ],
         [
           "{{chatId2}}",
@@ -4143,7 +4194,7 @@
     }
   },
   "inter-agent messaging > routes an assistant command through a hidden target turn with durable audit notices": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -4979,9 +5030,44 @@
             "type": "settings-changed"
           }
         ]
+      },
+      "[null,\"transcript-search-status\"]": {
+        "1": [
+          {
+            "status": {
+              "activeChat": null,
+              "backlogRows": 0,
+              "chats": {
+                "failed": 0,
+                "indexed": 0,
+                "pending": 0,
+                "total": 0,
+                "unindexed": 0
+              },
+              "lastErrorCode": null,
+              "phase": "disabled",
+              "queuedJobs": 0,
+              "resync": null,
+              "updatedAt": "{{timestamp}}",
+              "version": 1
+            },
+            "type": "transcript-search-status"
+          }
+        ]
       }
     },
     "chatOrder": {
+      "transcript-search-status": {
+        "1": {
+          "global": [
+            {
+              "type": "transcript-search-status",
+              "chat": null,
+              "detail": "disabled"
+            }
+          ]
+        }
+      },
       "processing": {
         "1": {
           "{{chatId1}}": [
@@ -5437,7 +5523,15 @@
             {
               "type": "chat-messages",
               "chat": "{{chatId2}}",
-              "detail": "{{view1}}"
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "turn",
+                    3
+                  ]
+                ]
+              ]
             }
           ]
         }
@@ -5475,7 +5569,13 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
+        ],
+        [
+          null,
+          "transcript-search-status",
+          "disabled"
         ],
         [
           "{{chatId1}}",
@@ -5525,7 +5625,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -5607,7 +5708,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          3
         ],
         [
           "{{chatId2}}",
