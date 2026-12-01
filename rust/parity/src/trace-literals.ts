@@ -47,12 +47,42 @@ const cronCreated = new RegExp(`^(Scheduled one-shot task [0-9a-f]{8} \\([\\d*/?
 const cronListed = new RegExp(`^([0-9a-f]{8} \\u2014 [\\d*/?, -]+ \\(one-shot\\) \\[session-only\\], next run ${cronDate})${cronTime}(?=: )`);
 const malformedClaudeResponse = 'API Error: API returned an empty or malformed response (HTTP 200) \u2014 check for a proxy or gateway intercepting the request.';
 const malformedClaudeTiming = /(, which failed with: no_events, StreamNoEventsError; 1 stream event received, first after )\d+( ms, none in the final )\d+(?= ms\.$)/;
+const claudeFixtureTaskOutput = /\/claude-\d+\/(?:-[\w.-]+)?-garcon-integration-([A-Za-z0-9]{6}|\{\{token\d+\}\})-project(?=\/[\w{}-]+\/tasks\/[\w{}-]+\.output(?![\w/-]|\.\w))/g;
 
 function mapTranscriptMessages(frame: Record<string, Json>, normalize: (message: Record<string, Json>) => Json): Json {
   if (!Array.isArray(frame.messages)) return frame;
   const messages = frame.messages.map(row => isObject(row) && isObject(row.message)
     ? { ...row, message: normalize(row.message) } : row);
   return { ...frame, messages };
+}
+
+export function normalizeClaudeTaskOutputPaths(trace: Json | undefined): Json | undefined {
+  if (!isObject(trace)) return trace;
+  // Keep the nonce so the existing token anchors, including those in old goldens, still bind.
+  const normalize = (text: string) => text.replace(claudeFixtureTaskOutput,
+    '/claude-{{claudeUid}}/-fixture-garcon-integration-$1-project');
+  function frames(value: Json): Json {
+    if (Array.isArray(value)) return value.map(frames);
+    if (!isObject(value)) return value;
+    if (typeof value.type !== 'string') return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, frames(child)]));
+    if (value.type !== 'chat-messages' && value.type !== 'chat-reloaded') return value;
+    return mapTranscriptMessages(value, message => {
+      if (message.type !== 'tool-result' || !isObject(message.content)) return message;
+      const content = { ...message.content };
+      if (typeof content.raw === 'string') content.raw = normalize(content.raw);
+      if (Array.isArray(content.items)) content.items = content.items.map(item =>
+        isObject(item) && item.type === 'text' && typeof item.text === 'string' ? { ...item, text: normalize(item.text) } : item);
+      if (isObject(content.toolUseResult) && typeof content.toolUseResult.outputFile === 'string') {
+        content.toolUseResult = { ...content.toolUseResult, outputFile: normalize(content.toolUseResult.outputFile) };
+      }
+      return { ...message, content };
+    });
+  }
+  const projected = { ...trace };
+  for (const field of ['broadcasts', 'replyPayloads', 'replies'] as const) {
+    if (trace[field] !== undefined) projected[field] = frames(trace[field]);
+  }
+  return projected;
 }
 
 export function normalizeClaudeCronTime(frame: Json): Json {

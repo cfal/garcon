@@ -873,6 +873,10 @@ frames do not establish a binding. The golden stores the addresses and
 shapes, not the raw tokens. A stamp lift for a title without bindings changes
 only its stamp.
 
+For Claude fixture task output paths, comparison aliases the SDK's UID
+and dash-encoded temp root on both sides. The fixture nonce, session and
+task identities, and surrounding tool result text remain compared.
+
 The JavaScript-ordered executor will not be built. The architecture report
 *Scoping Report: JavaScript-Ordered Current-Thread Executor in `garcon-base`*
 (`js-ordered-executor-scope.md`, at `1920bb3ec`, 2026-11-30) estimated about
