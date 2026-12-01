@@ -91,14 +91,6 @@
         "actual": "null"
       },
       {
-        "suite": "integration-tests/tests/server/claude-scripted-chat-id-discovery.test.ts",
-        "test": "scripted Claude chat ID discovery > [TLV5-CHAT-ID-DISCOVERY.05-CLAUDE-SCRIPTED-01] immediately steers the requested chat ID without a user or queue input",
-        "path": "$.chatOrder.turnRows[\"1\"][\"{{chatId1}}\"][3].detail[1]",
-        "expected": "5",
-        "actual": "6",
-        "note": "stored position of a non-turn notice: native stores the chat-id-disclosure notice at ordinal 5 before the bash tool use, the original at 6 after it; the frame sequence is identical"
-      },
-      {
         "suite": "integration-tests/tests/server/scripted-agent-commands.test.ts",
         "test": "scripted provider agent commands > claude accepts a child start with inherited selection and receives its private result through its real binary",
         "path": "$.chatOrder[\"chat-activity-updated\"][\"1\"][\"{{chatId1}}\"]",
@@ -157,14 +149,6 @@
         "path": "$.chatOrder[\"chat-activity-updated\"][\"1\"][\"{{chatId1}}\"][3].detail",
         "expected": "\"working\"",
         "actual": "null"
-      },
-      {
-        "suite": "integration-tests/tests/server/claude-scripted-chat-id-discovery.test.ts",
-        "test": "scripted Claude chat ID discovery > [TLV5-CHAT-ID-DISCOVERY.05-CLAUDE-SCRIPTED-01] immediately steers the requested chat ID without a user or queue input",
-        "path": "$.chatOrder.turnRows[\"1\"][\"{{chatId1}}\"][3].detail[1]",
-        "expected": "5",
-        "actual": "6",
-        "note": "stored position of a non-turn notice: native stores the chat-id-disclosure notice at ordinal 5 before the bash tool use, the original at 6 after it; the frame sequence is identical"
       },
       {
         "suite": "integration-tests/tests/server/scripted-agent-commands.test.ts",

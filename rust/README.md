@@ -841,8 +841,17 @@ projection changes what a golden holds.
 Set `GARCON_PARITY_RAW_TRACES` to a directory to keep each sample's raw JSONL
 beside its JUnit report, in `<directory>/<lane>/<suite>/<stack>-record-<run>/`
 for the recorder and `<directory>/<lane>/<suite>/<stack>-compare-<side>/` for
-the runner. A kept capture projects a golden again with a later projection
-without a new run.
+the runner. Rebuild using the same number of original samples without
+launching a suite:
+
+```bash
+bun rust/parity/cli.ts traces record --strict --from-raw "$HOME/tmp/kept-traces" \
+  --runs 3 --lane controller-dials --suite integration-tests/tests/server/tickets.test.ts \
+  --out "$HOME/tmp/rebuilt"
+```
+
+The rebuild requires complete passing JUnit reports and uses the live
+recorder's projection and merge. It does not use native samples as originals.
 
 `--require-traces` checks every selected lane and file for a golden or a
 whole-test unstable-original declaration before starting tests. The projection
