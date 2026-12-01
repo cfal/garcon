@@ -8,20 +8,6 @@
   },
   {
     "lane": "local",
-    "suite": "integration-tests/tests/server/garcon-agent-commands.test.ts",
-    "test": "assistant start and schedule commands > resolves delegated inherited selection through the server and persistence",
-    "path": "$.broadcasts",
-    "reason": "Bun originals differ on whether socket 1 receives the delegated child's chat-session-created publication. Its absence cannot be recorded as an excluded strict broadcast group."
-  },
-  {
-    "lane": "local",
-    "suite": "integration-tests/tests/server/garcon-agent-commands.test.ts",
-    "test": "assistant start and schedule commands > resolves delegated model-only selection through the server and persistence",
-    "path": "$.broadcasts",
-    "reason": "Bun originals differ on whether socket 1 receives the delegated child's chat-session-created publication. Its absence cannot be recorded as an excluded strict broadcast group."
-  },
-  {
-    "lane": "local",
     "suite": "integration-tests/tests/server/opencode-scripted-model.test.ts",
     "test": "OpenCode against a scripted model > completes concurrent chats in two project directories without cross-attribution",
     "path": "$.broadcasts[\"[null,\\\"settings-changed\\\"]\"][\"1\"][1].settings.paths.recentProjectPaths[0]",
