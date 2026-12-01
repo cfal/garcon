@@ -911,13 +911,6 @@
   {
     "lane": "worker-dials",
     "suite": "integration-tests/tests/server/chat-clear.test.ts",
-    "test": "Clear before a note keeps its suffix and native Reload restores all notes",
-    "path": "$.broadcasts",
-    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 2 index 7: (end) vs chat-activity-updated for chat 1 (null) (changed span [7,7) vs [7,8); 7/8 total). Run 1 vs 3, socket 1 index 54: chat-activity-updated for chat 1 (complete) vs (end) (changed span [54,55) vs [54,54); 55/54 total); socket 2 index 7: (end) vs chat-activity-updated for chat 1 (null) (changed span [7,7) vs [7,8); 7/8 total)."
-  },
-  {
-    "lane": "worker-dials",
-    "suite": "integration-tests/tests/server/chat-clear.test.ts",
     "test": "Clear removes inherited fork history and Reload restores only the bound native session",
     "path": "$.broadcasts",
     "reason": "2 orders in three original samples (runs 1/2 vs 3). Run 1 vs 3, socket 1 index 30: chat-activity-updated for chat 2 (null) vs chat-processing-updated for chat 2 (running) (changed span [30,31) vs [30,30); 98/97 total)."

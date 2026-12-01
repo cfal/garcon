@@ -3,7 +3,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ClearChatRequest, ClearChatResponse } from '../../../common/chat-clear.js';
 import type { ChatDetailsResponse } from '../../../common/chat-details.js';
-import type { SettingsChangedMessage, TranscriptSearchStatusMessage } from '../../../common/ws-events.js';
+import type { ChatActivityUpdatedMessage, ChatTranscriptReplacedMessage, SettingsChangedMessage, TranscriptSearchStatusMessage } from '../../../common/ws-events.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 
@@ -27,9 +27,21 @@ test('Clear before a note keeps its suffix and native Reload restores all notes'
     for (let repeat = 0; repeat < 2; repeat++) {
       const current = await fixture.client.getMessages(chatId);
       const target = repeat === 0 ? selected : current.messages[0]!;
-      await fixture.client.post('/api/v1/chats/clear', { chatId, transcriptViewId: current.transcriptViewId,
+      const clearCursor = fixture.client.markEvents();
+      const cleared = await fixture.client.post<ClearChatResponse>('/api/v1/chats/clear', { chatId, transcriptViewId: current.transcriptViewId,
         lastOrdinal: current.lastOrdinal, target: { kind: 'before-message', ordinal: target.ordinal } } satisfies ClearChatRequest);
       expect((await fixture.client.getMessages(chatId)).messages.map(row => row.message)).toEqual(retained);
+      // A later Clear or restart can supersede the asynchronous outcome repair.
+      const replaced = await fixture.client.waitForEvent(
+        (event): event is ChatTranscriptReplacedMessage => event.type === 'chat-transcript-replaced'
+          && event.chatId === chatId && event.transcriptViewId === cleared.transcriptViewId,
+        'the cleared transcript view', { afterIndex: clearCursor },
+      );
+      await fixture.client.waitForEvent(
+        (event): event is ChatActivityUpdatedMessage => event.type === 'chat-activity-updated'
+          && event.chatId === chatId && event.activityStatus === 'complete',
+        'activity repair for the cleared transcript view', { afterIndex: fixture.client.events().lastIndexOf(replaced) + 1 },
+      );
     }
     await fixture.restartGarcon();
     expect((await fixture.client.getMessages(chatId)).messages.map(row => row.message)).toEqual(retained);
