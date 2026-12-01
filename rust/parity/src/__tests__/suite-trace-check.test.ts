@@ -157,8 +157,8 @@ test('checks original-only goldens on the original without counting a native mat
   const title = 'faults > holds recovery';
   const counterpart = 'rust/native-faults.rs';
   const declarations = [{ file, classname: 'faults', name: 'holds recovery', reason: 'Bun preload', nativeCounterpart: counterpart }];
-  const full = { broadcasts: { group: [{ complete: true }] } };
-  const truncated = { broadcasts: {} };
+  const full = { projection: PROJECTION_VERSION, chatOrder: {}, broadcasts: { group: [{ complete: true }] } };
+  const truncated = { ...full, broadcasts: {} };
   const trace = (value?: typeof full | typeof truncated): Traces => new Map([[suite, {
     ...(value ? { [title]: value } : {}), shared: full,
   }]]);

@@ -60,7 +60,9 @@ reports. The census combines shards for the same SHA, checks all three lanes
 by default, and fails with the missing or unmatched suite and title. Stale
 strict goldens count as unmatched, even if the run did not select their suite.
 Declared unstable originals have no golden, and a native-only skip does not
-exempt a golden from the original-side check.
+exempt a strict golden from the original-side check. An original-only title
+without a strict golden is not trace-compared on either side. An undeclared
+extra trace still fails the runner.
 
 New suite lane-files store literal payload strings over 16,384 UTF-16 code
 units as a SHA-256 digest of their exact UTF-16LE contents plus their length.
