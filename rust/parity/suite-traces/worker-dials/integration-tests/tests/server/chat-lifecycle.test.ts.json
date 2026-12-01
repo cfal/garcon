@@ -1,6 +1,6 @@
 {
   "chat lifecycle > [TLV5-CHAT-ID-DISCOVERY.04-DIRECT-SERVER-01] falls back to one direct control turn": {
-    "projection": 6,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -776,7 +776,15 @@
             {
               "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "fixed",
+                    5
+                  ]
+                ]
+              ]
             }
           ]
         }
@@ -814,7 +822,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -864,7 +873,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
