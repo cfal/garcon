@@ -1,5 +1,6 @@
 {
   "a steer queued before the turn can take it reaches that turn across a link outage (remote-controller-dials)": {
+    "projection": 4,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -958,11 +959,6 @@
             {
               "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "running"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
               "detail": "reconnecting"
             },
             {
@@ -990,41 +986,6 @@
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
               "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "complete"
             },
             {
               "type": "chat-activity-updated",
@@ -1244,48 +1205,9 @@
             {
               "type": "executors-changed",
               "chat": null
-            },
-            {
-              "type": "executors-changed",
-              "chat": null
-            },
-            {
-              "type": "executors-changed",
-              "chat": null
-            },
-            {
-              "type": "executors-changed",
-              "chat": null
-            },
-            {
-              "type": "executors-changed",
-              "chat": null
-            },
-            {
-              "type": "executors-changed",
-              "chat": null
-            },
-            {
-              "type": "executors-changed",
-              "chat": null
             }
           ]
         }
-      }
-    },
-    "replyPayloads": {
-      "1": {
-        "{{requestOnSocket1-1}}": [
-          {
-            "serverTime": "{{timestamp}}",
-            "processing": {
-              "outcome": "snapshot",
-              "chats": []
-            },
-            "serverInstanceId": "{{uuid}}",
-            "type": "ws-pong"
-          }
-        ]
       }
     },
     "receiveOrder": {
@@ -1490,9 +1412,25 @@
           "finished"
         ]
       ]
+    },
+    "replyPayloads": {
+      "1": {
+        "{{requestOnSocket1-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ]
+      }
     }
   },
   "a steer queued before the turn can take it reaches that turn across a link outage (remote-executor-dials)": {
+    "projection": 4,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2398,11 +2336,6 @@
             {
               "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "running"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
               "detail": "reconnecting"
             },
             {
@@ -2430,41 +2363,6 @@
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
               "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "complete"
             },
             {
               "type": "chat-activity-updated",
@@ -2684,44 +2582,9 @@
             {
               "type": "executors-changed",
               "chat": null
-            },
-            {
-              "type": "executors-changed",
-              "chat": null
-            },
-            {
-              "type": "executors-changed",
-              "chat": null
-            },
-            {
-              "type": "executors-changed",
-              "chat": null
-            },
-            {
-              "type": "executors-changed",
-              "chat": null
-            },
-            {
-              "type": "executors-changed",
-              "chat": null
             }
           ]
         }
-      }
-    },
-    "replyPayloads": {
-      "1": {
-        "{{requestOnSocket1-1}}": [
-          {
-            "serverTime": "{{timestamp}}",
-            "processing": {
-              "outcome": "snapshot",
-              "chats": []
-            },
-            "serverInstanceId": "{{uuid}}",
-            "type": "ws-pong"
-          }
-        ]
       }
     },
     "receiveOrder": {
@@ -2880,14 +2743,14 @@
           3
         ],
         [
+          null,
+          "executors-changed"
+        ],
+        [
           "{{chatId1}}",
           "chat-messages",
           4,
           4
-        ],
-        [
-          null,
-          "executors-changed"
         ],
         [
           "{{chatId1}}",
@@ -2922,6 +2785,21 @@
           "finished"
         ]
       ]
+    },
+    "replyPayloads": {
+      "1": {
+        "{{requestOnSocket1-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ]
+      }
     }
   }
 }
