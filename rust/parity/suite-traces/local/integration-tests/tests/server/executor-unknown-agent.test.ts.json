@@ -1,5 +1,6 @@
 {
   "starts on never-connected or unknown executors report executor unavailability": {
+    "projection": 2,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
@@ -232,6 +233,22 @@
         ]
       }
     },
+    "chatOrder": {
+      "executors-changed": {
+        "1": {
+          "global": [
+            {
+              "chat": null,
+              "type": "executors-changed"
+            },
+            {
+              "chat": null,
+              "type": "executors-changed"
+            }
+          ]
+        }
+      }
+    },
     "receiveOrder": {
       "1": [
         [
@@ -275,9 +292,25 @@
           "executors-changed"
         ]
       ]
+    },
+    "replyPayloads": {
+      "1": {
+        "{{requestOnSocket1-1}}": [
+          {
+            "processing": {
+              "chats": [],
+              "outcome": "snapshot"
+            },
+            "serverInstanceId": "{{uuid}}",
+            "serverTime": "{{timestamp}}",
+            "type": "ws-pong"
+          }
+        ]
+      }
     }
   },
   "unknown-agent discovery preserves client responses (remote-controller-dials)": {
+    "projection": 2,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
@@ -457,6 +490,18 @@
         ]
       }
     },
+    "chatOrder": {
+      "executors-changed": {
+        "1": {
+          "global": [
+            {
+              "chat": null,
+              "type": "executors-changed"
+            }
+          ]
+        }
+      }
+    },
     "receiveOrder": {
       "1": [
         [
@@ -496,9 +541,25 @@
           "executors-changed"
         ]
       ]
+    },
+    "replyPayloads": {
+      "1": {
+        "{{requestOnSocket1-1}}": [
+          {
+            "processing": {
+              "chats": [],
+              "outcome": "snapshot"
+            },
+            "serverInstanceId": "{{uuid}}",
+            "serverTime": "{{timestamp}}",
+            "type": "ws-pong"
+          }
+        ]
+      }
     }
   },
   "unknown-agent discovery preserves client responses (remote-executor-dials)": {
+    "projection": 2,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
@@ -678,6 +739,18 @@
         ]
       }
     },
+    "chatOrder": {
+      "executors-changed": {
+        "1": {
+          "global": [
+            {
+              "chat": null,
+              "type": "executors-changed"
+            }
+          ]
+        }
+      }
+    },
     "receiveOrder": {
       "1": [
         [
@@ -717,6 +790,21 @@
           "executors-changed"
         ]
       ]
+    },
+    "replyPayloads": {
+      "1": {
+        "{{requestOnSocket1-1}}": [
+          {
+            "processing": {
+              "chats": [],
+              "outcome": "snapshot"
+            },
+            "serverInstanceId": "{{uuid}}",
+            "serverTime": "{{timestamp}}",
+            "type": "ws-pong"
+          }
+        ]
+      }
     }
   }
 }
