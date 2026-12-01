@@ -254,8 +254,9 @@ mod tests {
             "http_route_types::tests::write_owner_logs_a_panic_once_with_or_without_its_requester",
         ) {
             for message in ["awaited write panic", "abandoned write panic"] {
-                let logged = format!(
-                    "[lib:http-route] Unhandled route error: http.workspace_write panicked: {message} at "
+                let logged = panic_child::report(
+                    "[lib:http-route] Unhandled route error",
+                    &format!("http.workspace_write panicked: {message}"),
                 );
                 assert_eq!(stderr.matches(&logged).count(), 1, "{stderr}");
             }

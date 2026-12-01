@@ -144,7 +144,9 @@ fn assert_one_route_panic_line(errors: &str, site: &str) {
         1,
         "{errors}"
     );
-    let logged = format!("[lib:http-route] Unhandled route error: {site} panicked: test fault at ");
+    let logged = format!(
+        "[lib:http-route] Unhandled route error {{\"error\":\"{site} panicked: test fault at "
+    );
     assert_eq!(errors.matches(&logged).count(), 1, "{errors}");
 }
 

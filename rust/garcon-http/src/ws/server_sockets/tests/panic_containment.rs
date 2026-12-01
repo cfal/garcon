@@ -71,30 +71,31 @@ fn socket_callback_panics_answer_the_client_and_release_its_slot() {
     if let Some(stderr) = panic_child::stderr_of(
         "ws::server_sockets::tests::panic_containment::socket_callback_panics_answer_the_client_and_release_its_slot",
     ) {
-        for (context, panic) in [
+        for (message, summary) in [
             (
-                "[server] primary WebSocket message failed: ws.primary.message",
-                PANICS[0],
+                "[server] primary WebSocket message failed",
+                format!("ws.primary.message panicked: {}", PANICS[0]),
             ),
             (
-                "[server] primary WebSocket message failed: ws.primary.message",
-                PANICS[1],
+                "[server] primary WebSocket message failed",
+                format!("ws.primary.message panicked: {}", PANICS[1]),
             ),
             (
-                "[ws:primary] primary WebSocket drain failed: ws.primary.drained",
-                PANICS[2],
+                "[ws:primary] primary WebSocket drain failed",
+                format!("ws.primary.drained panicked: {}", PANICS[2]),
             ),
             (
-                "[ws:primary] Browser WebSocket session failed: ws.primary.session",
-                "test fault at ws.primary.session",
+                "[ws:primary] Browser WebSocket session failed",
+                "ws.primary.session panicked: test fault at ws.primary.session".to_owned(),
+            ),
+            (
+                "[panic] Uncontained panic",
+                "uncontained panicked: test fault at ws.primary.session_end".to_owned(),
             ),
         ] {
-            let logged = format!("{context} panicked: {panic} at ");
+            let logged = panic_child::report(message, &summary);
             assert_eq!(stderr.matches(&logged).count(), 1, "{stderr}");
         }
-        let unwound =
-            "[panic] process: uncontained panicked: test fault at ws.primary.session_end at ";
-        assert_eq!(stderr.matches(unwound).count(), 1, "{stderr}");
         assert_eq!(stderr.matches("[panic]").count(), 1, "{stderr}");
         assert_eq!(panic_child::backtraces(&stderr), 5, "{stderr}");
         return;

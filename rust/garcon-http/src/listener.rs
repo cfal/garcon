@@ -12,7 +12,7 @@ use std::task::{Context, Poll};
 use std::time::Duration;
 
 use bytes::Bytes;
-use garcon_base::log::{Logger, ScopedLogger, create_logger};
+use garcon_base::log::{ScopedLogger, create_logger};
 use garcon_base::panic_containment::{PanicReport, contain_future};
 use http::header::{CONNECTION, EXPECT, HOST, HeaderValue};
 use http::{Request, Response, StatusCode, Version};
@@ -243,15 +243,9 @@ impl Listener {
             tokio::select! {
                 biased;
                 _ = shutdown.cancelled() => break,
-                Some(joined) = connections.join_next(), if !connections.is_empty() => {
-                    if let Err(error) = joined
-                        && error.is_panic()
-                    {
-                        ROUTE_LOGGER.with(|logger| {
-                            logger.error(&format!("HTTP connection task failed: {error}"));
-                        });
-                    }
-                }
+                // A connection reports its own contained panic and the process
+                // hook reports any other, so a join result needs no second line.
+                Some(_finished) = connections.join_next(), if !connections.is_empty() => {}
                 accepted = self.tcp.accept() => {
                     let Ok((socket, peer)) = accepted else {
                         tokio::time::sleep(ACCEPT_ERROR_BACKOFF).await;
@@ -542,8 +536,13 @@ pub(crate) mod panic_child {
         Some(stderr)
     }
 
+    /// The start of a panic report's log line: its message, then its `error` field.
+    pub(crate) fn report(message: &str, summary: &str) -> String {
+        format!("{message} {{\"error\":\"{summary}\",")
+    }
+
     pub(crate) fn backtraces(stderr: &str) -> usize {
-        stderr.lines().filter(|line| *line == "backtrace:").count()
+        stderr.matches("\"backtrace\":").count()
     }
 
     pub(crate) fn run_local<F: Future>(future: F) -> F::Output {
@@ -1040,8 +1039,9 @@ mod tests {
             "listener::tests::route_panics_answer_500_on_the_same_connection_and_keep_serving",
         ) {
             for panic in PANICS {
-                let logged = format!(
-                    "[lib:http-route] Unhandled route error: http.request panicked: {panic} at "
+                let logged = panic_child::report(
+                    "[lib:http-route] Unhandled route error",
+                    &format!("http.request panicked: {panic}"),
                 );
                 assert_eq!(stderr.matches(&logged).count(), 1, "{stderr}");
             }

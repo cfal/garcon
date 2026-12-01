@@ -688,8 +688,11 @@ fn a_persist_panic_answers_the_unhandled_route_error_and_logs_once() {
     if let Some(stderr) = panic_child::stderr_of(
         "routes::telegram::tests::a_persist_panic_answers_the_unhandled_route_error_and_logs_once",
     ) {
-        let logged = "[lib:http-route] Unhandled route error: http.telegram.persist panicked: test fault at http.telegram.persist at ";
-        assert_eq!(stderr.matches(logged).count(), 1, "{stderr}");
+        let logged = panic_child::report(
+            "[lib:http-route] Unhandled route error",
+            "http.telegram.persist panicked: test fault at http.telegram.persist",
+        );
+        assert_eq!(stderr.matches(&logged).count(), 1, "{stderr}");
         assert_eq!(
             stderr.matches("Unhandled route error").count(),
             1,
