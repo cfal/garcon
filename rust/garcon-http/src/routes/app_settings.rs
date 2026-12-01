@@ -101,12 +101,9 @@ pub fn create_app_settings_routes(
         async move {
             let disable_idle_timeout = request.body().idle_timeout_disabler();
             let raw = read_json_body(request).await?;
-            async {
-                context.assert_current()?;
-                patch::apply(&settings, host.as_ref(), &raw, disable_idle_timeout).await
-            }
-            .await
-            .or_else(|error: Box<dyn std::error::Error>| unknown_error_response(error.as_ref()))
+            patch::apply(settings, host, raw, disable_idle_timeout, &context)
+                .await
+                .or_else(|error| unknown_error_response(error.as_ref()))
         }
     });
     RouteMap::from([(

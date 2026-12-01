@@ -219,14 +219,14 @@ async fn rejects_unsupported_generation_efforts_before_mutating_settings() {
     }
 }
 
-struct SearchHost<'a> {
-    settings: &'a SettingsStore,
-    idle_disabled: &'a Cell<bool>,
+struct SearchHost {
+    settings: Rc<SettingsStore>,
+    idle_disabled: Cell<bool>,
     updates: Cell<usize>,
 }
 
 #[async_trait(?Send)]
-impl RemoteSettingsSource for SearchHost<'_> {
+impl RemoteSettingsSource for SearchHost {
     async fn remote_settings_snapshot(&self) -> ExecutorResult<AppSettingsSnapshot> {
         let saved = self.settings.snapshot();
         Ok(AppSettingsSnapshot {
@@ -259,7 +259,7 @@ impl RemoteSettingsSource for SearchHost<'_> {
 }
 
 #[async_trait(?Send)]
-impl AppSettingsHost for SearchHost<'_> {
+impl AppSettingsHost for SearchHost {
     async fn assert_thinking_modes_supported(&self, _: &Map<String, Value>) -> ExecutorResult<()> {
         panic!("the feature patch does not change a generation selection")
     }
@@ -289,19 +289,19 @@ async fn forwards_the_complete_agent_command_object_through_unbounded_transcript
  {
     let f = Fixture::new().await;
     let before = f.store.feature_settings();
-    let idle_disabled = Cell::new(false);
-    let host = SearchHost {
-        settings: &f.store,
-        idle_disabled: &idle_disabled,
+    let host = Rc::new(SearchHost {
+        settings: f.store.clone(),
+        idle_disabled: Cell::new(false),
         updates: Cell::new(0),
-    };
+    });
     let response = patch::apply(
-        &f.store,
-        &host,
-        &json!({"features":{
+        f.store.clone(),
+        host.clone(),
+        json!({"features":{
             "transcriptSearch":{"enabled":true}, "agentCommands":{"sendMessage":false},
         }}),
-        || idle_disabled.set(true),
+        || host.idle_disabled.set(true),
+        &HttpRouteContext::new(Some(ServerPrincipal::Local), ([127, 0, 0, 1], 12345).into()),
     )
     .await
     .unwrap();

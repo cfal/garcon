@@ -22,6 +22,8 @@ use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::protocol::{CloseFrame, WebSocketConfig};
 use tokio_util::sync::CancellationToken;
 
+use garcon_base::event_loop::microtask_hop;
+
 use super::connection::{NoiseConnection, NoiseFrame, NoiseTransport, RejectedWrite};
 use super::errors::NoiseErrorCode;
 use super::options::MAX_FRAME_BYTES;
@@ -228,6 +230,12 @@ async fn drive<S>(
             activity = next => activity,
         };
         read_first = !matches!(activity, Activity::Incoming(_));
+        // Bun runs what a message queued, and its nested microtasks, before the next message's
+        // callback starts, so a read that holds several messages is not applied in one poll.
+        let delivered = matches!(
+            activity,
+            Activity::Incoming(Some(Ok(Message::Binary(_) | Message::Text(_))))
+        );
         match activity {
             Activity::Flushed(result) => match result {
                 Ok(()) => buffered.set(buffered.get() - std::mem::take(&mut flushing_bytes)),
@@ -255,6 +263,11 @@ async fn drive<S>(
         }
         if closing && buffered.get() == 0 {
             break End::Closing;
+        }
+        // One hop lets what the message queued run. A continuation chain with several hops of its
+        // own is not covered: it resumes after the next message.
+        if delivered {
+            microtask_hop().await;
         }
     };
     match end {
@@ -285,7 +298,7 @@ async fn drive<S>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::noise_ws::NoiseOptions;
+    use crate::noise_ws::{NoiseMessage, NoiseOptions};
     use tokio::io::duplex;
     use tokio::task::LocalSet;
     use tokio_tungstenite::tungstenite::protocol::Role;
@@ -338,6 +351,72 @@ mod tests {
             (1..32).contains(&buffered.get()),
             "queued bytes: {}",
             buffered.get()
+        );
+    }
+
+    #[tokio::test]
+    async fn what_a_message_queues_runs_before_the_next_message_of_the_same_read_is_applied() {
+        LocalSet::new().run_until(two_messages_in_one_read()).await;
+    }
+
+    async fn two_messages_in_one_read() {
+        let (local, remote) = duplex(64 * 1024);
+        let stream = WebSocketStream::from_raw_socket(local, Role::Client, None).await;
+        let peer = WebSocketStream::from_raw_socket(remote, Role::Server, None).await;
+        let order = Rc::new(std::cell::RefCell::new(Vec::<String>::new()));
+        let received = {
+            let order = Rc::clone(&order);
+            Rc::new(move |_: &Rc<NoiseConnection>, message: NoiseMessage| {
+                let queued = Rc::clone(&order);
+                if order.borrow().is_empty() {
+                    spawn_local(async move {
+                        queued
+                            .borrow_mut()
+                            .push("what the first message queued".to_owned());
+                    });
+                }
+                let NoiseMessage::Text(text) = message else {
+                    panic!("a text message");
+                };
+                order.borrow_mut().push(text);
+                Ok(())
+            })
+        };
+        let options = |on_message| NoiseOptions {
+            psk: vec![7; 32],
+            context: "synthetic-boundary".into(),
+            limits: None,
+            on_message,
+            on_open: None,
+            on_error: None,
+            on_close: None,
+        };
+        let client = NoiseConnection::new(true, options(Rc::new(|_, _| Ok(()))), None).unwrap();
+        let server = NoiseConnection::new(false, options(received), None).unwrap();
+        let started = WebSocketTransport::start(Rc::clone(&client), stream, Side::Client);
+        client.attach(started);
+        let started = WebSocketTransport::start(Rc::clone(&server), peer, Side::Server);
+        server.attach(started);
+        timeout(std::time::Duration::from_secs(5), async {
+            client.ready().await.unwrap();
+            server.ready().await.unwrap();
+        })
+        .await
+        .unwrap();
+
+        // Both leave in one turn, so the server reads them together.
+        client.send(NoiseMessage::Text("first".into())).unwrap();
+        client.send(NoiseMessage::Text("second".into())).unwrap();
+        timeout(std::time::Duration::from_secs(5), async {
+            while order.borrow().len() < 3 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .unwrap();
+        assert_eq!(
+            *order.borrow(),
+            ["first", "what the first message queued", "second"]
         );
     }
 }

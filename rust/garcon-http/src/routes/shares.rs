@@ -104,32 +104,40 @@ fn public_share_route() -> RouteMetadata {
 
 pub fn create_share_api_routes(deps: &Rc<ShareApiRoutes>) -> RouteMap<Route> {
     let share = Rc::clone(deps);
-    let post = Route::new(Default::default(), move |request, _, _| {
+    let post = Route::new(Default::default(), move |request, _, context| {
         let deps = Rc::clone(&share);
         async move {
             let signal = request.body().cancellation().clone();
             let body = read_json_body(request).await?;
             // The capture slot and store locks outlive a disconnected caller's wait.
             let writes = deps.writes.clone();
-            spawn_started(writes.track_future(async move {
-                post_share(&deps, &body, &signal)
-                    .await
-                    .or_else(|error| unknown_error_response(error.as_ref()))
-            }))
-            .await?
+            context
+                .workspace_write(async move {
+                    spawn_started(writes.track_future(async move {
+                        post_share(&deps, &body, &signal)
+                            .await
+                            .or_else(|error| unknown_error_response(error.as_ref()))
+                    }))
+                    .await?
+                })
+                .await
         }
     });
     let share = Rc::clone(deps);
-    let delete = Route::new(Default::default(), move |_, url, _| {
+    let delete = Route::new(Default::default(), move |_, url, context| {
         let deps = Rc::clone(&share);
         async move {
             let writes = deps.writes.clone();
-            spawn_started(writes.track_future(async move {
-                delete_share(&deps, &url)
-                    .await
-                    .or_else(|error| unknown_error_response(error.as_ref()))
-            }))
-            .await?
+            context
+                .workspace_write(async move {
+                    spawn_started(writes.track_future(async move {
+                        delete_share(&deps, &url)
+                            .await
+                            .or_else(|error| unknown_error_response(error.as_ref()))
+                    }))
+                    .await?
+                })
+                .await
         }
     });
     let share = Rc::clone(deps);
@@ -148,7 +156,12 @@ pub fn create_share_api_routes(deps: &Rc<ShareApiRoutes>) -> RouteMap<Route> {
             {
                 return Ok(rate_limited());
             }
-            share_storage_errors(public_snapshot(&deps, &url).await)
+            // Reading a legacy share can upgrade its stored format.
+            context
+                .workspace_write(
+                    async move { share_storage_errors(public_snapshot(&deps, &url).await) },
+                )
+                .await
         }
     });
     RouteMap::from([

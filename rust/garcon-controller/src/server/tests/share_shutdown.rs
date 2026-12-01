@@ -1,16 +1,19 @@
-use std::{future::ready, time::Duration};
+use std::{future::ready, net::SocketAddr, time::Duration};
 
+use garcon_base::{json_file_store::testing::hold_rename, workspace_lease::WORKSPACE_LOCK_NAME};
 use garcon_chats::store::ChatRemovalReason;
 use garcon_contract::share_types::SharedChatOrigin;
 use garcon_interface::resources::ExecutorResult;
 use garcon_ledger::store::InitializeViewInput;
 use garcon_stores::shares::{ShareIndexEntry, SharePublication};
 use tokio::{
+    io::AsyncWriteExt,
+    net::TcpStream,
     sync::oneshot,
     task::{JoinHandle, LocalSet},
 };
 
-use super::{add_chat, start_with_chats};
+use super::{add_chat, start_with_chats, workspace_write_shutdown::start_with_http_chats};
 use crate::server::{Controller, SHUTDOWN_TIMEOUT};
 
 const CHAT: &str = "1787000000000001";
@@ -45,6 +48,47 @@ fn share_publication() -> SharePublication {
         origin: None,
         content_start_ordinal: 1,
     }
+}
+
+#[tokio::test]
+async fn shutdown_keeps_the_lease_for_a_revoke_held_past_chat_disposal() {
+    LocalSet::new()
+        .run_until(async {
+            let (_root, workspace, controller) = start_with_http_chats(&[CHAT]).await;
+            let (shares, _) = controller.chats().share_test_handles()();
+            let share = shares.publish(CHAT, share_publication(), vec![], None).await.unwrap();
+            let artifact = shares.get_text_path(&share.share_token).await.unwrap().unwrap();
+            let mut rename = hold_rename(&workspace.join("shared-chats.json"), 0);
+            let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
+            let mut client = TcpStream::connect(address).await.unwrap();
+            client
+                .write_all(format!("DELETE /fixture/api/v1/chats/share?chatId={CHAT} HTTP/1.1\r\nHost: localhost\r\n\r\n").as_bytes())
+                .await
+                .unwrap();
+            // DELETE ignores the body; the real revoke is already parked in its write.
+            tokio::time::timeout(Duration::from_secs(3), &mut rename.entered).await.unwrap().unwrap();
+            let lock = workspace.join(WORKSPACE_LOCK_NAME);
+            let closed = controller.resources.closed.clone();
+            let mut shutdown = Box::pin(controller.shutdown());
+            tokio::select! {
+                biased;
+                _ = &mut shutdown => panic!("shutdown released the lease under an admitted revoke"),
+                disposed = tokio::time::timeout(Duration::from_secs(15), async {
+                    while !closed.borrow().contains(&"chats") {
+                        tokio::task::yield_now().await;
+                    }
+                }) => disposed.expect("chat disposal did not reach listener stop"),
+            }
+            assert!(tokio::time::timeout(Duration::from_millis(100), &mut shutdown).await.is_err(),
+                    "shutdown released the lease under an admitted revoke");
+            assert!(lock.exists());
+            rename.release.send(Ok(())).unwrap();
+            assert_eq!(shutdown.await.unwrap_err().to_string(), "server: shutdown background phases timed out");
+            assert!(shares.get_entry_by_chat_id(CHAT).unwrap().is_none());
+            assert!(!artifact.exists());
+            assert!(!lock.exists());
+        })
+        .await;
 }
 
 async fn park_share_creation(
@@ -148,11 +192,23 @@ async fn shutdown_bounds_a_parked_share_creation() {
             let (shares, writes) = controller.chats().share_test_handles()();
             let (release, creation) = park_share_creation(&controller).await;
 
-            let shutdown = tokio::time::timeout(SHUTDOWN_TIMEOUT * 2, controller.shutdown()).await;
+            let mut shutdown = Box::pin(controller.shutdown());
+            tokio::select! {
+                biased;
+                _ = &mut shutdown => panic!("shutdown skipped the held share creation"),
+                () = async {
+                    while !writes.is_closed() {
+                        tokio::task::yield_now().await;
+                    }
+                } => {}
+            }
+            // Advances the background phase deadline, not a wall-clock bound
+            // on subsequent disposal and filesystem flushes.
+            tokio::time::pause();
+            tokio::time::advance(SHUTDOWN_TIMEOUT).await;
+            tokio::time::resume();
+            let error = shutdown.await.unwrap_err();
             release.send(()).unwrap();
-            let error = shutdown
-                .expect("share creation blocked shutdown")
-                .unwrap_err();
             assert_eq!(
                 error.to_string(),
                 "server: shutdown background phases timed out"
