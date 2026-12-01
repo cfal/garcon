@@ -66,7 +66,7 @@ use tokio::{
     sync::{Mutex, oneshot, watch},
     task::spawn_local,
 };
-use tokio_util::sync::CancellationToken;
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use crate::{
     amp_message::{
@@ -357,6 +357,7 @@ struct Runtime {
     logger: Rc<dyn AgentLogger>,
     clock: Rc<dyn Clock>,
     exits: ProcessExitFence,
+    thread_creation: TaskTracker,
     sessions: RefCell<IndexMap<String, Session>>,
     idle_purger: IdleSessionPurger,
 }
@@ -376,6 +377,7 @@ impl AmpCliRuntime {
             logger,
             clock,
             exits: ProcessExitFence::new(timings),
+            thread_creation: TaskTracker::new(),
             sessions: RefCell::default(),
             idle_purger: IdleSessionPurger::default(),
         }))
@@ -412,17 +414,33 @@ impl AmpCliRuntime {
         })
     }
 
+    fn assert_admitting(&self) -> ExecutorResult<()> {
+        if self.0.thread_creation.is_closed() {
+            return Err("Amp runtime has shut down".into());
+        }
+        Ok(())
+    }
+
     pub async fn start_session(
         &self,
         request: AmpStartRequest,
     ) -> ExecutorResult<AmpStartedSession> {
         let execution = &request.execution;
         assert_amp_execution_open(execution)?;
+        self.assert_admitting()?;
         if execution.chat_id.is_empty() {
             return Err("chatId is required when starting an Amp session".into());
         }
-        let id = create_thread(&execution.project_path, &self.0.config).await?;
+        let cwd = execution.project_path.clone();
+        let config = self.0.config.clone();
+        let id = spawn_started(
+            self.0
+                .thread_creation
+                .track_future(async move { create_thread(&cwd, &config).await }),
+        )
+        .await??;
         assert_amp_execution_open(execution)?;
+        self.assert_admitting()?;
         if self
             .0
             .sessions
@@ -463,6 +481,7 @@ impl AmpCliRuntime {
         let id = &request.agent_session_id;
         let execution = &request.start.execution;
         assert_amp_execution_open(execution)?;
+        self.assert_admitting()?;
         if id.is_empty() {
             return Err("Cannot resume without thread ID".into());
         }
@@ -474,6 +493,7 @@ impl AmpCliRuntime {
             .wait(id, execution.admission.as_deref())
             .await?;
         assert_amp_execution_open(execution)?;
+        self.assert_admitting()?;
         self.0.exits.assert_clear(id)?;
         let current = self.0.sessions.borrow().get(id).cloned();
         let session = if let Some(session) = current {
@@ -1138,10 +1158,16 @@ impl AmpCliRuntime {
             });
     }
 
-    pub fn shutdown(&self) {
+    pub fn shutdown(&self) -> impl std::future::Future<Output = ()> + use<> {
+        self.0.thread_creation.close();
         self.0.idle_purger.stop();
         for session in self.0.sessions.take().into_values() {
             self.retire_session(&session);
+        }
+        let runtime = self.clone();
+        async move {
+            runtime.0.thread_creation.wait().await;
+            runtime.0.exits.drain().await;
         }
     }
 }

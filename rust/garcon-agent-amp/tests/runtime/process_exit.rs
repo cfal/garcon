@@ -177,7 +177,7 @@ async fn public_lifecycle_purges_idle_sources_and_shuts_down_the_live_peer() {
                 assert!(!root.path().join(format!("retired-{SIBLING_ID}")).exists());
                 fixture.mark(&format!("peer-output-{SIBLING_ID}")).await;
                 published.notified().await;
-                runtime.shutdown();
+                runtime.shutdown().await;
                 wait_for_marker(root.path(), &format!("retired-{SIBLING_ID}")).await;
                 peer.await.unwrap();
                 assert!(runtime.running_sessions().is_empty());
@@ -226,6 +226,80 @@ async fn fences_another_turn_until_exit_independent_of_stdout_eof() {
         })
         .await;
     }
+}
+
+#[tokio::test]
+async fn shutdown_joins_current_and_previously_retired_native_writers() {
+    for released in [false, true] {
+        scenario(async move {
+            let runtime = Runtime::new();
+            let running = runtime.begin(runtime.request("hold-exit"));
+            runtime.seen("first-ready").await;
+            if released {
+                runtime.amp.release_session("synthetic-chat", Some(ID));
+                assert!(runtime.amp.running_sessions().is_empty());
+            }
+            let mut stop = pin!(runtime.amp.shutdown());
+            let waited = futures::poll!(&mut stop).is_pending();
+            runtime.seen("term-seen").await;
+            runtime.assert_not_seen("exit-journal");
+            runtime.mark("allow-exit").await;
+            if waited {
+                stop.await;
+                assert!(runtime.root.path().join("exit-journal").exists());
+            }
+            running.await.unwrap().unwrap();
+            assert!(
+                waited,
+                "shutdown returned while the child could still write"
+            );
+        })
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn shutdown_joins_thread_creation_without_activating_or_launching_a_turn() {
+    scenario(async {
+        let runtime = Runtime::new();
+        runtime.mark("hold-thread-creation").await;
+        let activated = Rc::new(Cell::new(false));
+        let mut request = runtime.request("must not launch").start;
+        request.on_session_activated = Some(Rc::new({
+            let activated = activated.clone();
+            move |_| {
+                activated.set(true);
+                Ok(())
+            }
+        }));
+        let start = tokio::task::spawn_local({
+            let amp = runtime.amp.clone();
+            async move { amp.start_session(request).await }
+        });
+        runtime.seen("thread-creation-entered").await;
+        assert!(runtime.amp.running_sessions().is_empty());
+
+        let mut stop = pin!(runtime.amp.shutdown());
+        let waited = futures::poll!(&mut stop).is_pending();
+        runtime.assert_not_seen("thread-journal");
+        runtime.mark("allow-thread-creation").await;
+        if waited {
+            stop.await;
+            assert!(runtime.root.path().join("thread-journal").exists());
+        }
+        let Err(error) = start.await.unwrap() else {
+            panic!("a stopped Amp runtime accepted the old start");
+        };
+        assert_eq!(error.to_string(), "Amp runtime has shut down");
+        assert!(
+            waited,
+            "shutdown returned while thread creation could still write"
+        );
+        assert!(!activated.get());
+        runtime.assert_not_seen("turn-launched");
+        assert!(runtime.events.borrow().is_empty());
+    })
+    .await;
 }
 
 #[tokio::test]
