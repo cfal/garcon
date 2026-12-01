@@ -186,7 +186,6 @@ impl CliUpdateService {
         let service = self.clone();
         spawn_started(async move {
             let result = service.inspect(refresh).await.map_err(Rc::from);
-            microtask_hop().await;
             let mut state = service.0.state.borrow_mut();
             if state
                 .inspection
@@ -254,7 +253,6 @@ impl CliUpdateService {
         let resolved = paths.resolved.clone();
         spawn_started(async move {
             if let Err(error) = service.execute(&resolved, action, env, snapshot).await {
-                microtask_hop().await;
                 let _ = service.finish(State::Failed, &error.to_string(), None);
             }
         });
@@ -274,9 +272,7 @@ impl CliUpdateService {
                 Ok(guard) => guard,
                 Err(_) => {
                     self.progress("Waiting for another update to finish");
-                    let guard = lock.mutex.lock().await;
-                    microtask_hop().await;
-                    guard
+                    lock.mutex.lock().await
                 }
             };
             self.progress(&format!("Running {}", action.command));
@@ -307,7 +303,6 @@ impl CliUpdateService {
             microtask_hop().await;
             work
         };
-        microtask_hop().await;
         let result = result?;
         self.0.latest_versions.clear();
         if let Some(on_updated) = &self.0.options.on_updated {
@@ -441,9 +436,7 @@ impl CliUpdateService {
         &self,
         env: &Environment,
     ) -> ExecutorResult<(CliUpdateTarget, CliInstallation)> {
-        let target = (self.0.options.target)().await;
-        microtask_hop().await;
-        let target = target?;
+        let target = (self.0.options.target)().await?;
         let installation = if target.bundled {
             let real = tokio::fs::canonicalize(&target.command)
                 .await
@@ -626,7 +619,6 @@ impl AgentCliUpdates for CliUpdateService {
                 let service = self.clone();
                 spawn_started(async move {
                     let result = service.begin().await.map_err(Rc::from);
-                    microtask_hop().await;
                     service.0.state.borrow_mut().starting = None;
                     let _ = sender.send(result);
                 });
