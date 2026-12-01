@@ -21,6 +21,27 @@
     "reason": "Bun originals differ on whether socket 1 receives the delegated child's chat-session-created publication. Its absence cannot be recorded as an excluded strict broadcast group."
   },
   {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/opencode-scripted-model.test.ts",
+    "test": "OpenCode against a scripted model > completes concurrent chats in two project directories without cross-attribution",
+    "path": "$.broadcasts[\"[null,\\\"settings-changed\\\"]\"][\"1\"][1].settings.paths.recentProjectPaths[0]",
+    "reason": "Either concurrent start can win admission; see OpenCode recent-path admission in known-differences.md. Compare both snapshot frames and their list lengths."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/opencode-scripted-model.test.ts",
+    "test": "OpenCode against a scripted model > completes concurrent chats in two project directories without cross-attribution",
+    "path": "$.broadcasts[\"[null,\\\"settings-changed\\\"]\"][\"1\"][2].settings.paths.recentProjectPaths[0]",
+    "reason": "The newest path depends on the winner of concurrent admission, as witnessed by the originals on both dial lanes."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/opencode-scripted-model.test.ts",
+    "test": "OpenCode against a scripted model > completes concurrent chats in two project directories without cross-attribution",
+    "path": "$.broadcasts[\"[null,\\\"settings-changed\\\"]\"][\"1\"][2].settings.paths.recentProjectPaths[1]",
+    "reason": "The older path is the other concurrent admission. All other settings fields and the title's transcript and lifetime stay strict."
+  },
+  {
     "lane": "controller-dials",
     "suite": "integration-tests/tests/server/opencode-scripted-model.test.ts",
     "test": "OpenCode against a scripted model > completes concurrent chats in two project directories without cross-attribution",

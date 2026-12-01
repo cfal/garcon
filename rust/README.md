@@ -851,6 +851,16 @@ than mixing files from two attempts. The rebuild uses the live recorder's
 projection and merge, not native samples. See [recording provenance](parity/README.md)
 for the trust boundary, the approved legacy cohorts, and the corrections to
 the stamp-7 and stamp-8 evidence.
+JSONL in `capture.json`. Only historical samples with launch evidence
+retained by the recorder may use `--allow-legacy-launch-set`: a verbatim
+sidecar or a directly recorded launch set, still subject to the same role
+checks. The rebuild report labels each such sample
+`legacy launch set, no capture-time digest`. Wrapper and archive receipts
+are not launch evidence. A rerun replaces the prior sample directory rather than mixing
+files from two attempts. The rebuild uses the live recorder's projection
+and merge, not native samples.
+
+Evidence correction: 31 title entries in `a505706cd`, 230 in `c8bda96c1`, and 163 in `98903d0f1` were rebuilt without a retained original-controller launch log (336 distinct suite/lane/title pairs, listed in `/garcon/harness-tools/original-launch-audit-result/unattested.tsv`); earlier attestation claims did not establish controller provenance.
 
 Fresh raw captures include where the fixture parsed a new turn's HTTP
 acceptance relative to parsed frames on the same socket. This is diagnostic,
