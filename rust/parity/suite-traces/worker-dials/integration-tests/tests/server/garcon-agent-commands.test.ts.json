@@ -3551,7 +3551,7 @@
     }
   },
   "assistant start and schedule commands > delivers an empty scheduled action through the actual UTC cron job as ordinary same-chat input": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

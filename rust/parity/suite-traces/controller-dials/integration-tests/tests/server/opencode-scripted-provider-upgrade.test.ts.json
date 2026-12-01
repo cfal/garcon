@@ -1,6 +1,6 @@
 {
   "scripted OpenCode provider upgrade contracts > forwards the OpenAI ultrafast service tier through the real binary": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -711,7 +711,7 @@
     }
   },
   "scripted OpenCode provider upgrade contracts > replaces the oldest inline images on the model wire without removing them from native history": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

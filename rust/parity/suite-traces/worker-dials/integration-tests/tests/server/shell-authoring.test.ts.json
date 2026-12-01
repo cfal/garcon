@@ -1,6 +1,6 @@
 {
   "Shell permits explicit title generation, prose refinement, and scheduled chat ID templates": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1495,7 +1495,7 @@
     }
   },
   "Shell uses configured automatic title generation (remote-executor-dials)": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2415,7 +2415,7 @@
     }
   },
   "conversation starts trim execution input while exact retries preserve request identity": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

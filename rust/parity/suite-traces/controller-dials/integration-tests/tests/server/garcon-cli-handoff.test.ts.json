@@ -1,6 +1,6 @@
 {
   "garcon-cli handoff > publishes a pinned ordinal artifact without mutating a running chat": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -8838,7 +8838,7 @@
     }
   },
   "garcon-cli handoff > reports missing chats and rejects invalid context sizes through the real CLI": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {

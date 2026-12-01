@@ -1,6 +1,6 @@
 {
   "delegated snapshot turns and results > reports chat-deleted for the exact delegated child turn": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1869,7 +1869,7 @@
     }
   },
   "delegated snapshot turns and results > restart preserves the child but loses its pending callback without replaying either turn": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

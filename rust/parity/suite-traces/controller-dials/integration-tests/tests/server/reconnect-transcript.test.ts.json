@@ -1,6 +1,6 @@
 {
   "reconnect and transcript stability > [TLV5-L02.04-SERVER-01] repeated reads preserve one view and one committed user row": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -739,7 +739,7 @@
     }
   },
   "reconnect and transcript stability > [TLV5-L03.03-SERVER-01] replays missed rows after a socket disconnect": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1585,7 +1585,7 @@
     }
   },
   "reconnect and transcript stability > [TLV5-PAGE.02-SERVER-01] rejects an HTTP page cursor from another transcript view": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2324,7 +2324,7 @@
     }
   },
   "reconnect and transcript stability > [TLV5-REPLAY.03-SERVER-01] replays fifty thousand mixed rows in bounded fixed-watermark pages": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -35186,7 +35186,7 @@
     }
   },
   "reconnect and transcript stability > pages one stable view and reloads it from Direct native history": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -36707,7 +36707,7 @@
     }
   },
   "reconnect and transcript stability > reconnects while processing with view-qualified transcript and control snapshots": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -37527,7 +37527,7 @@
     }
   },
   "reconnect and transcript stability > rejects an obsolete view cursor with a typed stale-view error": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

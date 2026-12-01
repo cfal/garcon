@@ -37,6 +37,7 @@ use garcon_js::{
     is_safe_integer,
     json::{Opaque, as_number},
 };
+use garcon_link::rpc_protocol::method;
 use garcon_link::{
     failure_reason::{Failure, failure_reason},
     message_session::SessionError,
@@ -183,7 +184,7 @@ impl RemoteProducers {
             .rpc
             .call(
                 &self.integration_id,
-                "producers.bind",
+                method::PRODUCERS_BIND,
                 payload,
                 held.rpc_options(&options),
             )
@@ -222,7 +223,7 @@ impl RemoteProducers {
                 .rpc
                 .call(
                     &self.integration_id,
-                    "producers.close",
+                    method::PRODUCERS_CLOSE,
                     payload,
                     held.rpc_options(&closing),
                 )
@@ -230,7 +231,12 @@ impl RemoteProducers {
                 .map_err(own_rpc_error)?;
         } else {
             self.sessions
-                .call(&self.integration_id, "producers.close", payload, closing)
+                .call(
+                    &self.integration_id,
+                    method::PRODUCERS_CLOSE,
+                    payload,
+                    closing,
+                )
                 .await?;
         }
         Ok(())
@@ -263,8 +269,13 @@ impl RemoteProducers {
                         let id = id.clone();
                         Box::pin(async move {
                             if let Some((rpc, handle)) = rpc.zip(handle) {
-                                rpc.call(&id, "execution.abort", handle, RpcCallOptions::default())
-                                    .await?;
+                                rpc.call(
+                                    &id,
+                                    method::EXECUTION_ABORT,
+                                    handle,
+                                    RpcCallOptions::default(),
+                                )
+                                .await?;
                             }
                             Ok(())
                         })
@@ -389,7 +400,7 @@ impl RemoteProducers {
                         session
                             .backing
                             .rpc
-                            .call(id, "producers.cancelLaunch", request, rpc_options)
+                            .call(id, method::PRODUCERS_CANCEL_LAUNCH, request, rpc_options)
                             .await
                             .map_err(own_rpc_error)
                     }
@@ -441,7 +452,7 @@ impl RemoteProducers {
             .rpc
             .call(
                 &self.integration_id,
-                "producers.resume",
+                method::PRODUCERS_RESUME,
                 request,
                 RpcCallOptions::default(),
             )

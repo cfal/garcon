@@ -1,6 +1,6 @@
 {
   "a failed agy listing offers Default for selection but does not confirm login discovery": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
@@ -180,7 +180,7 @@
     }
   },
   "keeps healthy models available if agy disappears after credentials are confirmed": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
@@ -360,7 +360,7 @@
     }
   },
   "retries post-login discovery after temporary spawn pressure on the executor": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
@@ -1318,7 +1318,7 @@
     }
   },
   "scripted Antigravity > denies a command with the agent-defined deny option": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -4223,7 +4223,7 @@
     }
   },
   "scripted Antigravity > lists the account models from agy and reports API-key authentication": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
@@ -4403,7 +4403,7 @@
     }
   },
   "scripted Antigravity > offers no selectable models when the executor lacks agy": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
@@ -4583,7 +4583,7 @@
     }
   },
   "scripted Antigravity > publishes task and message outcomes without inventing completion for a pending timer": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -5803,7 +5803,7 @@
     }
   },
   "scripted Antigravity > refuses a permission change until the first handoff fork prompt binds its session": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -7812,7 +7812,7 @@
     }
   },
   "scripted Antigravity > reports a nonzero command as a tool error, not a failed turn": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -8540,7 +8540,7 @@
     }
   },
   "scripted Antigravity > resumes the native session after a server restart": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -8693,7 +8693,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "{{token1}}",
+                  "content": "RESTART_FIRST_PROMPT_{{token1}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -8723,7 +8723,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "{{token2}}",
+                  "content": "RESTART_FIRST_REPLY_{{token2}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -8774,7 +8774,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "{{token3}}",
+                  "content": "RESTART_SECOND_REPLY_{{token3}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -9085,6 +9085,30 @@
               "version": 2
             },
             "type": "settings-changed"
+          }
+        ]
+      },
+      "[null,\"transcript-search-status\"]": {
+        "2": [
+          {
+            "status": {
+              "activeChat": null,
+              "backlogRows": 0,
+              "chats": {
+                "failed": 0,
+                "indexed": 0,
+                "pending": 0,
+                "total": 0,
+                "unindexed": 0
+              },
+              "lastErrorCode": null,
+              "phase": "disabled",
+              "queuedJobs": 0,
+              "resync": null,
+              "updatedAt": "{{timestamp}}",
+              "version": 1
+            },
+            "type": "transcript-search-status"
           }
         ]
       }
@@ -9405,6 +9429,17 @@
             }
           ]
         }
+      },
+      "transcript-search-status": {
+        "2": {
+          "global": [
+            {
+              "type": "transcript-search-status",
+              "chat": null,
+              "detail": "disabled"
+            }
+          ]
+        }
       }
     },
     "receiveOrder": {
@@ -9439,7 +9474,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -9521,7 +9557,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ]
       ],
       "2": [
@@ -9559,6 +9596,11 @@
           "{{chatId1}}",
           "chat-activity-updated",
           "working"
+        ],
+        [
+          null,
+          "transcript-search-status",
+          "disabled"
         ],
         [
           "{{chatId1}}",
@@ -9635,7 +9677,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "base64:29"
+        "kind": "hex:8/lower"
       },
       {
         "path": [
@@ -9649,7 +9691,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "base64:28"
+        "kind": "hex:8/lower"
       },
       {
         "path": [
@@ -9663,7 +9705,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "base64:29"
+        "kind": "hex:8/lower"
       }
     ]
   },

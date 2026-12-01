@@ -1,6 +1,6 @@
 {
   "startup recents persistence > does not record startup preferences when the start fails dispatch validation": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
@@ -194,7 +194,7 @@
     }
   },
   "startup recents persistence > records interactive startup preferences after a successful start": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

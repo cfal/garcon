@@ -1,6 +1,6 @@
 {
   "a steer queued before the turn can take it reaches that turn across a link outage (remote-controller-dials)": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1540,7 +1540,7 @@
     }
   },
   "a steer queued before the turn can take it reaches that turn across a link outage (remote-executor-dials)": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

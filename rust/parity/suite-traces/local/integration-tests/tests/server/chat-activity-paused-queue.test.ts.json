@@ -1,6 +1,6 @@
 {
   "accepted input clears a failed result while the queue remains paused": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

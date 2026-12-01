@@ -965,7 +965,7 @@
     }
   },
   "chat lifecycle > deduplicates identical commands and rejects conflicting identity reuse": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1704,7 +1704,7 @@
     }
   },
   "chat lifecycle > does not dispatch a second command that reuses a committed client message identity": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2823,7 +2823,7 @@
     }
   },
   "chat lifecycle > isolates concurrent chats completed in reverse order": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -4146,7 +4146,7 @@
     }
   },
   "chat lifecycle > keeps title generation separate from direct transcript execution": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -4923,7 +4923,7 @@
     }
   },
   "chat lifecycle > preserves provider context across direct turns": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -5961,7 +5961,7 @@
     }
   },
   "chat lifecycle > qualifies committed submission identity by exact attachment content": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -6854,7 +6854,7 @@
     }
   },
   "chat lifecycle > rejects a concurrent direct turn before mutating transcript state": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -7927,7 +7927,7 @@
     }
   },
   "chat lifecycle > starts and completes a direct chat through HTTP, WebSocket, and provider sockets": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -9220,7 +9220,7 @@
     }
   },
   "chat lifecycle > uses client message identity rather than content equality for duplicate submission": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

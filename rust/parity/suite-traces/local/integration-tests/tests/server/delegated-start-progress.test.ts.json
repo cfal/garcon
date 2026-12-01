@@ -1,6 +1,6 @@
 {
   "delegated startup progress > preserves committed preparation rows across a crash without replaying startup": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1773,11 +1773,11 @@
               "ui": {
                 "agentSwitchCompaction": {
                   "agentId": "direct-openai-compatible",
-                  "apiProviderId": "{{token1}}",
+                  "apiProviderId": "synthetic_startup_compaction_{{token1}}",
                   "contextWindowTokens": 200000,
                   "enabled": true,
                   "model": "synthetic-startup-summary",
-                  "modelEndpointId": "{{token2}}",
+                  "modelEndpointId": "synthetic_startup_compaction_{{token1}}_openai",
                   "modelProtocol": "openai-compatible",
                   "thinkingMode": "none"
                 },
@@ -1788,12 +1788,12 @@
               "uiEffective": {
                 "agentSwitchCompaction": {
                   "agentId": "direct-openai-compatible",
-                  "apiProviderId": "{{token1}}",
+                  "apiProviderId": "synthetic_startup_compaction_{{token1}}",
                   "contextWindowTokens": 200000,
                   "enabled": true,
                   "executorId": "local",
                   "model": "synthetic-startup-summary",
-                  "modelEndpointId": "{{token2}}",
+                  "modelEndpointId": "synthetic_startup_compaction_{{token1}}_openai",
                   "modelProtocol": "openai-compatible",
                   "source": "manual",
                   "thinkingMode": "none"
@@ -1833,30 +1833,6 @@
               "version": 3
             },
             "type": "settings-changed"
-          }
-        ]
-      },
-      "[null,\"transcript-search-status\"]": {
-        "1": [
-          {
-            "status": {
-              "activeChat": null,
-              "backlogRows": 0,
-              "chats": {
-                "failed": 0,
-                "indexed": 0,
-                "pending": 0,
-                "total": 0,
-                "unindexed": 0
-              },
-              "lastErrorCode": null,
-              "phase": "disabled",
-              "queuedJobs": 0,
-              "resync": null,
-              "updatedAt": "{{timestamp}}",
-              "version": 1
-            },
-            "type": "transcript-search-status"
           }
         ]
       }
@@ -3280,17 +3256,6 @@
           ]
         }
       },
-      "transcript-search-status": {
-        "1": {
-          "global": [
-            {
-              "type": "transcript-search-status",
-              "chat": null,
-              "detail": "disabled"
-            }
-          ]
-        }
-      },
       "chat-title-updated": {
         "1": {
           "{{chatId2}}": [
@@ -3787,11 +3752,6 @@
           "working"
         ],
         [
-          null,
-          "transcript-search-status",
-          "disabled"
-        ],
-        [
           "{{chatId1}}",
           "chat-messages",
           21,
@@ -4169,26 +4129,12 @@
           "apiProviderId"
         ],
         "slot": 0,
-        "kind": "base64:35"
-      },
-      {
-        "path": [
-          "broadcasts",
-          "[null,\"settings-changed\"]",
-          "1",
-          2,
-          "settings",
-          "ui",
-          "agentSwitchCompaction",
-          "modelEndpointId"
-        ],
-        "slot": 0,
-        "kind": "base64:42"
+        "kind": "hex:6/lower"
       }
     ]
   },
   "delegated startup progress > retains the accepted child and returns its failed turn when compaction exhausts retries": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -6112,11 +6058,11 @@
               "ui": {
                 "agentSwitchCompaction": {
                   "agentId": "direct-openai-compatible",
-                  "apiProviderId": "{{token1}}",
+                  "apiProviderId": "synthetic_startup_compaction_{{token1}}",
                   "contextWindowTokens": 200000,
                   "enabled": true,
                   "model": "synthetic-startup-summary",
-                  "modelEndpointId": "{{token2}}",
+                  "modelEndpointId": "synthetic_startup_compaction_{{token1}}_openai",
                   "modelProtocol": "openai-compatible",
                   "thinkingMode": "none"
                 },
@@ -6127,12 +6073,12 @@
               "uiEffective": {
                 "agentSwitchCompaction": {
                   "agentId": "direct-openai-compatible",
-                  "apiProviderId": "{{token1}}",
+                  "apiProviderId": "synthetic_startup_compaction_{{token1}}",
                   "contextWindowTokens": 200000,
                   "enabled": true,
                   "executorId": "local",
                   "model": "synthetic-startup-summary",
-                  "modelEndpointId": "{{token2}}",
+                  "modelEndpointId": "synthetic_startup_compaction_{{token1}}_openai",
                   "modelProtocol": "openai-compatible",
                   "source": "manual",
                   "thinkingMode": "none"
@@ -6172,30 +6118,6 @@
               "version": 3
             },
             "type": "settings-changed"
-          }
-        ]
-      },
-      "[null,\"transcript-search-status\"]": {
-        "1": [
-          {
-            "status": {
-              "activeChat": null,
-              "backlogRows": 0,
-              "chats": {
-                "failed": 0,
-                "indexed": 0,
-                "pending": 0,
-                "total": 0,
-                "unindexed": 0
-              },
-              "lastErrorCode": null,
-              "phase": "disabled",
-              "queuedJobs": 0,
-              "resync": null,
-              "updatedAt": "{{timestamp}}",
-              "version": 1
-            },
-            "type": "transcript-search-status"
           }
         ]
       }
@@ -7696,17 +7618,6 @@
           ]
         }
       },
-      "transcript-search-status": {
-        "1": {
-          "global": [
-            {
-              "type": "transcript-search-status",
-              "chat": null,
-              "detail": "disabled"
-            }
-          ]
-        }
-      },
       "chat-title-updated": {
         "1": {
           "{{chatId2}}": [
@@ -8332,11 +8243,6 @@
           "working"
         ],
         [
-          null,
-          "transcript-search-status",
-          "disabled"
-        ],
-        [
           "{{chatId1}}",
           "chat-processing-updated",
           "running"
@@ -8670,26 +8576,12 @@
           "apiProviderId"
         ],
         "slot": 0,
-        "kind": "base64:35"
-      },
-      {
-        "path": [
-          "broadcasts",
-          "[null,\"settings-changed\"]",
-          "1",
-          2,
-          "settings",
-          "ui",
-          "agentSwitchCompaction",
-          "modelEndpointId"
-        ],
-        "slot": 0,
-        "kind": "base64:42"
+        "kind": "hex:6/lower"
       }
     ]
   },
   "delegated startup progress > stops compaction promptly and reports interruption for the accepted child": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -10649,11 +10541,11 @@
               "ui": {
                 "agentSwitchCompaction": {
                   "agentId": "direct-openai-compatible",
-                  "apiProviderId": "{{token1}}",
+                  "apiProviderId": "synthetic_startup_compaction_{{token1}}",
                   "contextWindowTokens": 200000,
                   "enabled": true,
                   "model": "synthetic-startup-summary",
-                  "modelEndpointId": "{{token2}}",
+                  "modelEndpointId": "synthetic_startup_compaction_{{token1}}_openai",
                   "modelProtocol": "openai-compatible",
                   "thinkingMode": "none"
                 },
@@ -10664,12 +10556,12 @@
               "uiEffective": {
                 "agentSwitchCompaction": {
                   "agentId": "direct-openai-compatible",
-                  "apiProviderId": "{{token1}}",
+                  "apiProviderId": "synthetic_startup_compaction_{{token1}}",
                   "contextWindowTokens": 200000,
                   "enabled": true,
                   "executorId": "local",
                   "model": "synthetic-startup-summary",
-                  "modelEndpointId": "{{token2}}",
+                  "modelEndpointId": "synthetic_startup_compaction_{{token1}}_openai",
                   "modelProtocol": "openai-compatible",
                   "source": "manual",
                   "thinkingMode": "none"
@@ -10709,30 +10601,6 @@
               "version": 3
             },
             "type": "settings-changed"
-          }
-        ]
-      },
-      "[null,\"transcript-search-status\"]": {
-        "1": [
-          {
-            "status": {
-              "activeChat": null,
-              "backlogRows": 0,
-              "chats": {
-                "failed": 0,
-                "indexed": 0,
-                "pending": 0,
-                "total": 0,
-                "unindexed": 0
-              },
-              "lastErrorCode": null,
-              "phase": "disabled",
-              "queuedJobs": 0,
-              "resync": null,
-              "updatedAt": "{{timestamp}}",
-              "version": 1
-            },
-            "type": "transcript-search-status"
           }
         ]
       }
@@ -12233,17 +12101,6 @@
           ]
         }
       },
-      "transcript-search-status": {
-        "1": {
-          "global": [
-            {
-              "type": "transcript-search-status",
-              "chat": null,
-              "detail": "disabled"
-            }
-          ]
-        }
-      },
       "chat-title-updated": {
         "1": {
           "{{chatId2}}": [
@@ -12955,11 +12812,6 @@
           "working"
         ],
         [
-          null,
-          "transcript-search-status",
-          "disabled"
-        ],
-        [
           "{{chatId1}}",
           "chat-messages",
           30,
@@ -13195,21 +13047,7 @@
           "apiProviderId"
         ],
         "slot": 0,
-        "kind": "base64:35"
-      },
-      {
-        "path": [
-          "broadcasts",
-          "[null,\"settings-changed\"]",
-          "1",
-          2,
-          "settings",
-          "ui",
-          "agentSwitchCompaction",
-          "modelEndpointId"
-        ],
-        "slot": 0,
-        "kind": "base64:42"
+        "kind": "hex:6/lower"
       }
     ]
   }

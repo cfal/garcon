@@ -36,6 +36,7 @@ use garcon_link::rpc::{ExecutorRpc, ExecutorRpcContinuity, RpcCallOptions};
 use garcon_link::rpc_admission::RpcAdmissionBudgets;
 use garcon_link::rpc_connection::{ExecutorRpcConnection, RpcConnectionOptions};
 use garcon_link::rpc_journal::RpcReplyJournal;
+use garcon_link::rpc_protocol::method;
 use garcon_link::session_transport::SessionTransport;
 use garcon_link::websocket_link::{
     ExecutorListenerTls, WebSocketLink, WebSocketLinkOptions, should_log_link_failure,
@@ -387,6 +388,19 @@ impl Executor {
         self.api.clone()
     }
 
+    #[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
+    pub(crate) async fn start_shell_for_test(
+        options: ExecutorOptions,
+    ) -> ExecutorResult<(Self, Rc<ExecutorApi>)> {
+        let shell = default_agent_integrations()
+            .into_iter()
+            .find(|integration| integration.integration_id() == "shell")
+            .expect("Shell is in the fixture platform's worker roster");
+        let executor = Self::start_with_integrations(options, &[shell]).await?;
+        let api = Rc::clone(&executor.api);
+        Ok((executor, api))
+    }
+
     /// Runs the remote worker until shutdown. The authenticated controller
     /// supplies its executor identity before the process services are started.
     pub async fn serve(
@@ -536,7 +550,7 @@ impl Worker {
                 rpc.handle(Rc::new(move |call, _, _, _| {
                     let api = Rc::clone(&api);
                     Box::pin(async move {
-                        if call.method == "executor.describe" {
+                        if call.method == method::EXECUTOR_DESCRIBE {
                             describe(api.info(), &[])
                         } else {
                             Err(not_dispatched(
@@ -668,7 +682,7 @@ async fn resolve_credential(
         .primary
         .call(
             &request.agent_id,
-            "credentials.resolve",
+            method::CREDENTIALS_RESOLVE,
             Opaque::from_value(json!({"reference": request.reference})),
             RpcCallOptions {
                 signal: Some(request.signal),

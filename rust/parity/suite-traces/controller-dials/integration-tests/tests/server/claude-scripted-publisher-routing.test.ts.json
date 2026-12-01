@@ -1,6 +1,6 @@
 {
   "[TLV5-L07.09-CLAUDE-SCRIPTED-01] publishes Resume only to its replacement view while a Claude peer is held": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1769,7 +1769,7 @@
     }
   },
   "[TLV5-L07.09-CLAUDE-SCRIPTED-02] publishes permission approval only to its owning turn while a Claude peer is held": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3443,7 +3443,7 @@
     }
   },
   "[TLV5-L07.09-CLAUDE-SCRIPTED-02] publishes permission cancellation only to its owning turn while a Claude peer is held": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

@@ -1,6 +1,6 @@
 {
   "scripted Codex interrupt lifecycle > stops an active command and preserves later delivery": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

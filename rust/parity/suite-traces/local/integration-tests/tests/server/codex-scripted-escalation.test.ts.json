@@ -1,6 +1,6 @@
 {
   "scripted Codex escalation > auto-approves one escalate-first command in manual bypass": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -822,7 +822,7 @@
     }
   },
   "scripted Codex escalation > keeps repeated write-stdin approvals distinct for one native command": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1924,7 +1924,7 @@
     }
   },
   "scripted Codex escalation > persists exactly the streamed sandbox attempts across restart": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

@@ -1,6 +1,6 @@
 {
   "cli delegated child can be removed while active without a stop reply": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1557,7 +1557,7 @@
     }
   },
   "cli delegated child can be stopped and resumed without a stop reply": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3980,7 +3980,7 @@
     }
   },
   "markup delegated child can be removed while active without a stop reply": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -6250,7 +6250,7 @@
     }
   },
   "markup delegated child can be stopped and resumed without a stop reply": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -9378,7 +9378,7 @@
     }
   },
   "stop with remove=false releases parent locks before a synchronous child result": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -12355,7 +12355,7 @@
     }
   },
   "stop with remove=true releases parent locks before a synchronous child result": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

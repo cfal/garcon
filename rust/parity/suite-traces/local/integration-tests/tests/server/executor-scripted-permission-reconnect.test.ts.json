@@ -1,6 +1,6 @@
 {
   "an answer sent during a link blip waits for the executor and reaches a real Claude permission once (remote-controller-dials)": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1694,7 +1694,7 @@
     }
   },
   "an answer sent during a link blip waits for the executor and reaches a real Claude permission once (remote-executor-dials)": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

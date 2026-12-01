@@ -24,6 +24,7 @@ use garcon_link::history_pages::history_pages;
 use garcon_link::message_session::SessionError;
 use garcon_link::rpc::RpcResult;
 use garcon_link::rpc_protocol::ExecutorRpcRequest;
+use garcon_link::rpc_protocol::method;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::sync::{Notify, mpsc, oneshot};
@@ -98,17 +99,17 @@ impl HistoryRpcServer {
         self.assert_open(&signal)?;
         let table = self.table(&call.integration_id, integration.producers)?;
         match call.method.as_str() {
-            "history.open" => {
+            method::HISTORY_OPEN => {
                 let reference = self
                     .open(table, integration, &call.request, &signal)
                     .await?;
                 reply(Ok(reference))
             }
-            "history.next" => {
+            method::HISTORY_NEXT => {
                 let row = self.next(&table, &call.request, &signal).await?;
                 reply(Ok(row))
             }
-            "history.close" => {
+            method::HISTORY_CLOSE => {
                 let reader = table.get(&call.request)?;
                 table.retire(call.request["id"].as_str().unwrap_or_default());
                 reader.finished.cancelled().await;

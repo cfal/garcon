@@ -1,6 +1,6 @@
 {
   "scripted OpenCode long-running fork > [TLV5-ADOPT.08-OPENCODE-SCRIPTED-01] preserves the current view and discards a fork when selected native history is unreadable": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -826,7 +826,7 @@
           {
             "requestType": "chat-reload",
             "code": "HISTORY_LOAD_FAILED",
-            "message": "Expected Message, got {\"id\":\"{{token3}}\",\"sessionID\":\"ses_{{token4}}\"}\n  at [0][\"info\"]",
+            "message": "Expected Message, got {\"id\":\"msg_{{token3}}\",\"sessionID\":\"ses_{{token4}}\"}\n  at [0][\"info\"]",
             "retryable": true,
             "chatId": "{{chatId1}}",
             "type": "client-request-error"
@@ -847,7 +847,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -861,7 +861,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -872,7 +872,7 @@
           "message"
         ],
         "slot": 0,
-        "kind": "base64:30"
+        "kind": "message:26"
       },
       {
         "path": [
@@ -888,7 +888,7 @@
     ]
   },
   "scripted OpenCode long-running fork > finishes replay and deletes the native child when fork-run admission is stopped": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1633,7 +1633,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -1647,12 +1647,12 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       }
     ]
   },
   "scripted OpenCode long-running fork > waits for native replay beyond the ordinary request timeout without warning spam": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2435,7 +2435,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -2449,7 +2449,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       }
     ]
   }

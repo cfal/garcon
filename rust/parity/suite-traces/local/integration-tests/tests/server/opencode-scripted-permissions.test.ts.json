@@ -1,6 +1,6 @@
 {
   "scripted OpenCode permissions > [TLV5-PERM.01-OPENCODE-SCRIPTED-01] allocates a fresh occurrence UUID for each permission on a resumed session": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -874,9 +874,44 @@
             "type": "settings-changed"
           }
         ]
+      },
+      "[null,\"transcript-search-status\"]": {
+        "1": [
+          {
+            "status": {
+              "activeChat": null,
+              "backlogRows": 0,
+              "chats": {
+                "failed": 0,
+                "indexed": 0,
+                "pending": 0,
+                "total": 0,
+                "unindexed": 0
+              },
+              "lastErrorCode": null,
+              "phase": "disabled",
+              "queuedJobs": 0,
+              "resync": null,
+              "updatedAt": "{{timestamp}}",
+              "version": 1
+            },
+            "type": "transcript-search-status"
+          }
+        ]
       }
     },
     "chatOrder": {
+      "transcript-search-status": {
+        "1": {
+          "global": [
+            {
+              "type": "transcript-search-status",
+              "chat": null,
+              "detail": "disabled"
+            }
+          ]
+        }
+      },
       "processing": {
         "1": {
           "{{chatId1}}": [
@@ -1489,7 +1524,13 @@
         ],
         [
           null,
-          "settings-changed"
+          "transcript-search-status",
+          "disabled"
+        ],
+        [
+          null,
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -1539,7 +1580,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -1752,7 +1794,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -1766,12 +1808,12 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       }
     ]
   },
   "scripted OpenCode permissions > [TLV5-PERM.02-OPENCODE-SCRIPTED-01] asks in default mode, resolves allow-once, executes the tool, and continues": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2866,7 +2908,7 @@
     }
   },
   "scripted OpenCode permissions > [TLV5-PERM.02-OPENCODE-SCRIPTED-02] resolves rejection without executing the command or wedging the chat": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3961,7 +4003,7 @@
     }
   },
   "scripted OpenCode permissions > [TLV5-PERM.02-OPENCODE-SCRIPTED-03] [TLV5-PERM.07-OPENCODE-SCRIPTED-01] cancels a pending question once on interrupt and leaves the next turn clean": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -5382,7 +5424,7 @@
     }
   },
   "scripted OpenCode permissions > auto-replies once in manualBypass without emitting a user permission row": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -6185,7 +6227,7 @@
     }
   },
   "scripted OpenCode permissions > delivers steering accepted during a pending question exactly once": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -7371,7 +7413,7 @@
     }
   },
   "scripted OpenCode permissions > emits no permission request in bypassPermissions mode": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -8174,7 +8216,7 @@
     }
   },
   "scripted OpenCode permissions > keeps a pending question inert after restart and rejects its stale control": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -8910,7 +8952,7 @@
     }
   },
   "scripted OpenCode permissions > rejects Skip without letting manual bypass hide the question": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -10263,7 +10305,7 @@
     }
   },
   "scripted OpenCode permissions > rejects a partially unrenderable question request instead of shifting answers": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -11038,7 +11080,7 @@
     }
   },
   "scripted OpenCode permissions > rejects an empty question request instead of leaving the turn blocked": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -11788,7 +11830,7 @@
     }
   },
   "scripted OpenCode permissions > surfaces a nested task blocker through its exact ancestor operation": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -12885,7 +12927,7 @@
     }
   },
   "scripted OpenCode permissions > surfaces a task child blocker without exposing its transcript": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

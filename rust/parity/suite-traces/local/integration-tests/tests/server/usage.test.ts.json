@@ -1,6 +1,6 @@
 {
   "usage counts Codex fork responses once across incremental scans (in-process)": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
@@ -181,7 +181,7 @@
     }
   },
   "usage reads Claude and Codex transcripts on the selected executor (in-process)": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {

@@ -852,10 +852,17 @@ binding learned from corresponding original paths. Only recognized fixture
 tokens that vary between originals are replaced: the surrounding text and
 any fixed token still compare literally. Aliases are assigned in the
 projection's traversal order, shared across broadcasts and replies, and
-distinct aliases cannot bind the same native token. Image data binds by the
-hash of the decoded bytes, preserving its media type. The binding addresses
-and shapes, not the raw tokens, accompany the golden; titles without bindings
-keep their existing projection.
+distinct aliases cannot independently bind the same native token. Hex and
+UUID forms retain their observed case class. Deliberate case variants bind
+their exact spellings to the same underlying value. Fixture and provider
+suffixes keep their literal stems and protocol suffixes. Canonical base64
+binds by the hash and length of its exact encoded string, including padding,
+in image data or text; the media type stays literal. Binding addresses
+refer to the gated, notice-lifted projection, with order-free peers
+aligned by their literal structure and token shapes. Excluded or ambiguous
+frames do not establish a binding. The golden stores the addresses and
+shapes, not the raw tokens. A stamp lift for a title without bindings changes
+only its stamp.
 
 The JavaScript-ordered executor will not be built. The architecture report
 *Scoping Report: JavaScript-Ordered Current-Thread Executor in `garcon-base`*
