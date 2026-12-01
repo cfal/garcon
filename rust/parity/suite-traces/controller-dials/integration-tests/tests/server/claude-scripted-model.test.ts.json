@@ -10412,11 +10412,6 @@
         ],
         [
           "{{chatId1}}",
-          "chat-activity-updated",
-          null
-        ],
-        [
-          "{{chatId1}}",
           "chat-processing-updated",
           "running"
         ],

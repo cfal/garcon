@@ -9392,11 +9392,6 @@
             "type": "chat-activity-updated"
           },
           {
-            "activityStatus": null,
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
-          },
-          {
             "activityStatus": "working",
             "chatId": "{{chatId1}}",
             "type": "chat-activity-updated"
@@ -10355,11 +10350,6 @@
         [
           "{{chatId1}}",
           "chat-reloaded"
-        ],
-        [
-          "{{chatId1}}",
-          "chat-activity-updated",
-          null
         ],
         [
           "{{chatId1}}",
