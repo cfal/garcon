@@ -4,7 +4,7 @@ use garcon_interface::services::{
 use garcon_js::json::{self, Opaque};
 
 use super::*;
-use crate::settings::versioned_settings::VersionedSettings;
+use garcon_interface::versioned_settings::VersionedSettings;
 
 fn settings(values: &str, descriptors: &str) -> Rc<dyn AgentSettings> {
     Rc::new(VersionedSettings::new(

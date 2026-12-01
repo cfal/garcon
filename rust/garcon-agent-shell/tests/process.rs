@@ -345,6 +345,36 @@ async fn stops_a_command_blocked_on_ordinary_stdin() {
 }
 
 #[tokio::test]
+async fn stops_a_blocked_command_with_a_term_it_can_handle_before_escalating() {
+    // POSIX trap syntax; fish declares signal handlers differently.
+    each_family!(
+        &[ShellFamily::Sh, ShellFamily::Bash, ShellFamily::Zsh],
+        |family, executable, root| async {
+            let cancellation = CancellationToken::new();
+            let source = "trap 'echo seen > term-seen; exit 0' TERM\ncat";
+            let command = run(family, &executable, &root, source, &cancellation);
+            tokio::pin!(command);
+            assert!(
+                timeout(Duration::from_secs(1), command.as_mut())
+                    .await
+                    .is_err(),
+                "{family:?}"
+            );
+            cancellation.cancel();
+            assert!(command.await.unwrap().result.interrupted, "{family:?}");
+            // Only the graceful signal runs the trap; the escalation's SIGKILL cannot.
+            assert_eq!(
+                fs::read_to_string(root.join("term-seen"))
+                    .await
+                    .unwrap_or_default(),
+                "seen\n",
+                "{family:?} stopped without a graceful TERM"
+            );
+        }
+    );
+}
+
+#[tokio::test]
 async fn restores_cwd_after_the_usual_profile_changes_it_and_captures_profile_output() {
     each_family!(&SHELL_FAMILIES, |family, executable, root| async {
         let profile = match family {

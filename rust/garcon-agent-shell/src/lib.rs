@@ -19,7 +19,6 @@ use garcon_agents_common::{
     execution::project_path_adapter::create_agent_project_path_updates,
     lifecycle::integration_lifecycle::{IntegrationLifecycle, IntegrationLifecycleOptions},
     migration::version_1_record_migration::Version1RecordMigration,
-    settings::versioned_settings::VersionedSettings,
 };
 use garcon_contract::{
     agent_integration::{
@@ -40,6 +39,7 @@ use garcon_interface::{
     resources::{AgentInstanceCallOptions, ExecutorCallOptions, ExecutorResult},
     services::{AgentCommands, AgentLiteralExecution, AgentReadiness, AgentReadinessStatus},
     transcript::{AgentNativeSessionRef, AgentTranscriptSourceLocation},
+    versioned_settings::VersionedSettings,
 };
 use garcon_js::{Clock, SystemClock};
 use serde_json::json;

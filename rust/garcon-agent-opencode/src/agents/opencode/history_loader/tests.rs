@@ -1,10 +1,8 @@
 use std::{cell::RefCell, collections::VecDeque, rc::Rc, task::Poll};
 
 use async_trait::async_trait;
-use garcon_agents_common::{
-    execution::runtime_events::AgentRuntimeOperation,
-    shared::file_mention_context::FILE_CONTEXT_SEPARATOR,
-};
+use garcon_agents_common::execution::runtime_events::AgentRuntimeOperation;
+use garcon_contract::file_mention_context::FILE_CONTEXT_SEPARATOR;
 use garcon_interface::native_message_source::get_native_message_revision_source;
 use garcon_js::ManualClock;
 use indexmap::IndexMap;

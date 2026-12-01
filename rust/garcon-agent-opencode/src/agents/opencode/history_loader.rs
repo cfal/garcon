@@ -1,9 +1,6 @@
 //! Ports `server-agents/opencode/src/agents/opencode/history-loader.ts`.
 
-use garcon_agents_common::shared::{
-    file_mention_context::strip_resolved_file_mention_context,
-    normalize_util::normalize_tool_result_content,
-};
+use garcon_agents_common::shared::normalize_util::normalize_tool_result_content;
 use garcon_base::event_loop::EventLoopSteps;
 use garcon_contract::{
     chat_message_coercion::ChatImage,
@@ -11,6 +8,7 @@ use garcon_contract::{
         AssistantMessage, ChatMessage, CompactionMessage, CompactionTrigger, ErrorMessage,
         ThinkingMessage, ToolResultMessage, UserMessage,
     },
+    file_mention_context::strip_resolved_file_mention_context,
 };
 use garcon_interface::{
     host::AgentLogger,

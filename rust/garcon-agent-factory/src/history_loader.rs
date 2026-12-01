@@ -6,13 +6,13 @@ use futures::TryStreamExt;
 use garcon_agents_common::{
     execution::admission::check_signal,
     shared::{
-        file_mention_context::strip_resolved_file_mention_context,
         history_loader_utils::{JsonlLineReadOptions, read_jsonl_line_entries},
         normalize_util::normalize_tool_result_content,
     },
 };
 use garcon_base::event_loop::EventLoopSteps;
 use garcon_contract::chat_types::{ChatMessage, ThinkingMessage, ToolResultMessage, UserMessage};
+use garcon_contract::file_mention_context::strip_resolved_file_mention_context;
 use garcon_interface::{
     host::AgentLogger,
     native_message_source::{

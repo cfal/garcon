@@ -1,4 +1,3 @@
-use garcon_agents_common::shared::file_mention_context::strip_resolved_file_mention_context;
 use garcon_contract::{
     async_user_questions::{
         AsyncQuestionReply, AsyncQuestionSet, async_question_reply_text,
@@ -6,6 +5,7 @@ use garcon_contract::{
     },
     chat_message_coercion::ChatMessageMetadata,
     chat_types::UserMessage,
+    file_mention_context::strip_resolved_file_mention_context,
 };
 use garcon_js::{
     json::{from_str, stringify},

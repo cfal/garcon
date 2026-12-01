@@ -21,7 +21,6 @@ use garcon_agents_common::{
         native_history_import::{create_history_import, create_native_history_import},
         path_native_session::PathNativeSessionCodec,
     },
-    settings::versioned_settings::VersionedSettings,
 };
 use garcon_contract::{
     agent_execution::AgentAuthStatus,
@@ -52,6 +51,7 @@ use garcon_interface::{
         AgentSteerResult,
     },
     transcript::{AgentChatReference, AgentNativeSessionRef, AgentTranscriptSourceLocation},
+    versioned_settings::VersionedSettings,
 };
 use garcon_js::{Number, SystemClock};
 use serde_json::json;
