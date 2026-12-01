@@ -847,6 +847,7 @@ impl StartedChatSurface {
     }
 
     pub(crate) fn quiesce_execution(&self) -> QuiescedChatSurface {
+        self.execution.start_commands.cancel_title_generation();
         self.agent_commands.shutdown();
         self.http_workspace_writes.close();
         self.startup_tasks.close();

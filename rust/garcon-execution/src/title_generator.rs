@@ -146,6 +146,9 @@ impl TitleGenerator {
         first_prompt: &str,
         signal: Option<&CancellationToken>,
     ) {
+        if signal.is_some_and(CancellationToken::is_cancelled) {
+            return;
+        }
         let _ = self
             .run(chat_id, first_prompt, TitleModelUse::Automatic, signal)
             .await;
@@ -180,13 +183,21 @@ impl TitleGenerator {
         if source.is_empty() {
             return Ok(None);
         }
+        let shutdown = if usage == TitleModelUse::Automatic {
+            signal
+        } else {
+            None
+        };
         let outcome: ExecutionOperationResult<_> = async {
             let ui = self.settings.ui_settings();
             microtask_hop().await;
-            let Some(query) =
+            let model =
                 resolve_title_model_query(self.discovery.clone(), &ui["chatTitle"], usage, signal)
-                    .await?
-            else {
+                    .await;
+            if shutdown.is_some_and(CancellationToken::is_cancelled) {
+                return Ok(None);
+            }
+            let Some(query) = model? else {
                 return if usage == TitleModelUse::Automatic {
                     Ok(None)
                 } else {
@@ -208,10 +219,17 @@ impl TitleGenerator {
                 return Ok(None);
             }
             let prompt = build_title_generation_prompt(&source, &self.recent_icons.recent_icons());
-            let title = self
-                .query
-                .run(&prompt, &query_options(&query.selection, &query.signal))
-                .await?;
+            let options = query_options(&query.selection, &query.signal);
+            let response = self.query.run(&prompt, &options);
+            let title = if let Some(shutdown) = shutdown {
+                tokio::select! {
+                    biased;
+                    _ = shutdown.cancelled() => return Ok(None),
+                    title = response => title?,
+                }
+            } else {
+                response.await?
+            };
             let title = normalize_title(&title);
             if title.is_empty() {
                 return if usage == TitleModelUse::Automatic {
