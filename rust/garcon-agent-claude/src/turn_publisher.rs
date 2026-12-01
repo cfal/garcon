@@ -117,7 +117,7 @@ pub(crate) fn log_panic(
 ) {
     let fields = IndexMap::from_iter(
         [
-            ("panic", json!(report.summary())),
+            ("error", json!(report.summary())),
             ("location", json!(report.location)),
             ("backtrace", json!(report.backtrace)),
         ]

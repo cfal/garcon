@@ -296,7 +296,7 @@ impl TranscriptSearchService {
 
     pub(super) fn log_panic(&self, message: &str, report: &PanicReport) {
         let fields: IndexMap<String, Opaque> = [
-            ("panic", json!(report.summary())),
+            ("error", json!(report.summary())),
             ("location", json!(report.location)),
             ("backtrace", json!(report.backtrace)),
         ]
