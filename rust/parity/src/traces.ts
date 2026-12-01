@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { createReadStream } from 'node:fs';
 import { cp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { observedActionOrder, type ActionObservation } from './action-order.js';
@@ -595,12 +597,31 @@ export async function writeTraces(directory: string, traces: Traces): Promise<vo
 export const RAW_TRACES_VARIABLE = 'GARCON_PARITY_RAW_TRACES';
 export const RAW_CAPTURE_PROOF = 'capture.json';
 
+export async function readRawCaptureEvidence(trace: string, junit: string) {
+  const launchLog = `${junit}.launches`;
+  const [report, launches] = await Promise.all([readFile(junit), readFile(launchLog).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') throw new Error(`Missing retained launch log ${launchLog}`);
+    throw error;
+  })]);
+  const traceHash = createHash('sha256');
+  const paths = (await Array.fromAsync(new Bun.Glob('**/*.{test,suite}.*.jsonl').scan(trace))).sort();
+  for (const file of paths) {
+    const hash = createHash('sha256');
+    for await (const chunk of createReadStream(join(trace, file))) hash.update(chunk);
+    traceHash.update(JSON.stringify([file, hash.digest('hex')]) + '\n');
+  }
+  const sha256 = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
+  return { xml: report.toString('utf8'), launchLog: launches.toString('utf8'), traceFiles: paths.length, digests: {
+    launchLogSha256: sha256(launches), junitSha256: sha256(report), traceSha256: traceHash.digest('hex'),
+  } };
+}
+
 // Keeps a sample's raw capture when GARCON_PARITY_RAW_TRACES names a directory. Each capture lands in
 // <directory>/<lane>/<suite>/<stack>-<sample>/ as the trace tree beside its JUnit report, so a golden can
 // be projected again with a later projection without running the suite again.
 export async function retainRawCapture(
   lane: Lane, suite: string, stack: readonly string[], sample: string, trace: string, junit: string,
-  proof: { launches: ReadonlySet<string>; rejection?: string },
+  rejection?: string,
 ): Promise<string | undefined> {
   const root = process.env[RAW_TRACES_VARIABLE];
   if (!root) return undefined;
@@ -609,16 +630,22 @@ export async function retainRawCapture(
   await rm(directory, { recursive: true, force: true });
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const copy = (source: string, target: string, recursive = false) => cp(source, target, { recursive }).catch((error: NodeJS.ErrnoException) => {
-    if (error.code !== 'ENOENT' || proof.rejection === undefined) throw error;
+    if (error.code !== 'ENOENT' || rejection === undefined) throw error;
   });
-  if (proof.rejection !== undefined) {
-    // A failed attempt may not have written either file, but still supersedes the prior sample.
-    await writeFile(join(directory, RAW_CAPTURE_PROOF), JSON.stringify({ launches: [...proof.launches], rejection: proof.rejection }), { mode: 0o600 });
-  }
-  await copy(trace, join(directory, 'trace'), true);
-  await copy(junit, join(directory, basename(junit)));
-  if (proof.rejection === undefined) {
-    await writeFile(join(directory, RAW_CAPTURE_PROOF), JSON.stringify({ launches: [...proof.launches] }), { mode: 0o600 });
+  const manifest = join(directory, RAW_CAPTURE_PROOF);
+  // An interrupted copy must not look like a legacy sample with a standalone log.
+  await writeFile(manifest, JSON.stringify({ rejection: rejection ?? 'Capture proof not completed' }), { mode: 0o600 });
+  const keptTrace = join(directory, 'trace');
+  const keptJunit = join(directory, basename(junit));
+  await copy(trace, keptTrace, true);
+  await copy(junit, keptJunit);
+  const logged = await cp(`${junit}.launches`, `${keptJunit}.launches`).then(() => true, (error: NodeJS.ErrnoException) => {
+    if (error.code === 'ENOENT') return false;
+    throw error;
+  });
+  if (rejection === undefined && logged) {
+    const { digests, traceFiles } = await readRawCaptureEvidence(keptTrace, keptJunit);
+    if (traceFiles) await writeFile(manifest, JSON.stringify(digests), { mode: 0o600 });
   }
   return directory;
 }
