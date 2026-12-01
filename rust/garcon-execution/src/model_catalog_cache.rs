@@ -74,31 +74,29 @@ pub fn create_catalog_etag(body: &ModelCatalogResponse) -> ExecutionOperationRes
                 .sort_by(|left, right| collation.compare(&left.value, &right.value));
         }
     }
-    let value = garcon_js::json::from_str(&serde_json::to_string(&body)?)?;
-    let canonical = garcon_js::json::stringify(&stable_object(value));
+    let canonical = stable_catalog_json(garcon_js::json::to_value(&body)?);
     let digest = URL_SAFE_NO_PAD.encode(Sha256::digest(canonical.as_bytes()));
     Ok(format!(r#"W/"model-catalog:{digest}""#))
 }
 
-fn stable_object(value: Value) -> Value {
-    match value {
-        Value::Array(values) => Value::Array(values.into_iter().map(stable_object).collect()),
-        Value::Object(values) => {
-            let mut entries: Vec<_> = values.into_iter().collect();
-            entries.sort_unstable_by(|(left, _), (right, _)| {
-                left.encode_utf16().cmp(right.encode_utf16())
-            });
-            // Assignment on the original's plain object does not create an own __proto__ key.
-            Value::Object(
-                entries
-                    .into_iter()
-                    .filter(|(key, _)| key != "__proto__")
-                    .map(|(key, value)| (key, stable_object(value)))
-                    .collect(),
-            )
+fn stable_catalog_json(mut value: Value) -> String {
+    let mut pending = vec![&mut value];
+    while let Some(item) = pending.pop() {
+        match item {
+            Value::Array(items) => pending.extend(items),
+            Value::Object(map) => {
+                // Assignment on the original's plain object does not create an own __proto__ key.
+                if let Some(discarded) = map.swap_remove("__proto__") {
+                    garcon_js::json::drop_value(discarded);
+                }
+                pending.extend(map.values_mut());
+            }
+            _ => {}
         }
-        value => value,
     }
+    let canonical = garcon_js::json::stable_stringify(&value);
+    garcon_js::json::drop_value(value);
+    canonical
 }
 
 pub async fn build_catalog_response(
@@ -267,5 +265,46 @@ impl ModelCatalogResponseCache {
             resolved.send_replace(Some(result));
         });
         receiver
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use garcon_js::json::{MAX_JSON_DEPTH, from_str};
+
+    #[test]
+    fn canonicalizes_max_depth_catalog_objects_on_a_two_mib_stack() {
+        std::thread::Builder::new()
+            .stack_size(2 * 1024 * 1024)
+            .spawn(|| {
+                let outer_depth = MAX_JSON_DEPTH - 2;
+                let input = format!(
+                    "{}{}{}",
+                    r#"{"z":0,"a":"#.repeat(outer_depth),
+                    r#"[{"10":true,"__proto__":null,"2":false,"\ue000":1,"\ud800\udc00":2},null]"#,
+                    "}".repeat(outer_depth),
+                );
+                let expected = format!(
+                    "{}{}{}",
+                    r#"{"a":"#.repeat(outer_depth),
+                    "[{\"2\":false,\"10\":true,\"\u{10000}\":2,\"\u{e000}\":1},null]",
+                    r#","z":0}"#.repeat(outer_depth),
+                );
+                assert_eq!(stable_catalog_json(from_str(&input).unwrap()), expected);
+
+                let discarded = format!(
+                    r#"{{"__proto__":{}null{},"a":true}}"#,
+                    r#"{"x":"#.repeat(MAX_JSON_DEPTH - 1),
+                    "}".repeat(MAX_JSON_DEPTH - 1),
+                );
+                assert_eq!(
+                    stable_catalog_json(from_str(&discarded).unwrap()),
+                    r#"{"a":true}"#
+                );
+            })
+            .unwrap()
+            .join()
+            .unwrap();
     }
 }

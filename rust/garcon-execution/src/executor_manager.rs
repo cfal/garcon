@@ -20,8 +20,12 @@ use futures::{
     future::{LocalBoxFuture, Shared, join_all, try_join_all},
 };
 use garcon_base::{
-    domain_error::DomainError, listener_set::ListenerSet, log::Logger,
-    reference_retention::RetainReferences, subscription::Subscription,
+    domain_error::DomainError,
+    listener_set::ListenerSet,
+    log::Logger,
+    panic_containment::{contain_future, contain_sync, defer, test_fault},
+    reference_retention::RetainReferences,
+    subscription::Subscription,
 };
 use garcon_contract::{
     error_codes::ErrorCode,
@@ -59,7 +63,7 @@ use crate::{
     },
     reference_writes::ExecutorReferenceWrites,
     remote_client::cli_dispatcher::ControllerCliDispatcher,
-    types::ExecutionOperationResult,
+    types::{ExecutionOperationResult, contained_result},
 };
 
 type Integrations = Rc<IndexMap<String, Rc<AgentIntegration>>>;
@@ -544,39 +548,84 @@ impl ExecutorManager {
         // The process owns the mutation through reconciliation even if its HTTP/RPC waiter drops.
         let task = self.mutation_tasks.spawn_local(async move {
             let _finished = finished;
-            if let Some(previous) = previous {
-                manager.mutation_admission.acquire(previous).await?;
-            }
-            if manager.disposed.get() || manager.quiescing.get() {
-                return Err(DomainError::new(
-                    ErrorCode::SERVER_SHUTTING_DOWN,
-                    "Executors are stopping",
-                    503,
-                    false,
-                )
-                .into());
-            }
-            if let Some(assert_current) = assert_current {
-                assert_current()?;
-            }
-            let changing = Rc::new(RefCell::new(None));
-            let result = operation(manager.clone(), changing.clone()).await;
-            let applied = if manager.disposed.get() {
-                Ok(())
-            } else {
-                manager.apply_config().await
-            };
-            if let Some(id) = changing.take() {
-                manager.changing.borrow_mut().remove(&id);
-                if manager.is_ready(&id) {
-                    manager.publish_availability(&id, ExecutorAvailability::Ready);
+            let body = async {
+                if let Some(previous) = previous {
+                    manager.mutation_admission.acquire(previous).await?;
                 }
-            }
-            manager.changed();
-            applied?;
-            result
+                if manager.disposed.get() || manager.quiescing.get() {
+                    return Err(DomainError::new(
+                        ErrorCode::SERVER_SHUTTING_DOWN,
+                        "Executors are stopping",
+                        503,
+                        false,
+                    )
+                    .into());
+                }
+                if let Some(assert_current) = assert_current {
+                    assert_current()?;
+                }
+                let changing = Rc::new(RefCell::new(None));
+                let exited = Cell::new(false);
+                let cleanup = defer(|| {
+                    let id = changing.take();
+                    if let Some(id) = &id {
+                        manager.changing.borrow_mut().remove(id);
+                    }
+                    // An abnormal exit still announces what reconciliation may have applied.
+                    if !exited.get() {
+                        let notified = contain_sync("execution.executor_mutation.notify", || {
+                            manager.notify_mutation(id.as_deref());
+                        });
+                        if let Err(report) = notified {
+                            report.log(manager.logger.as_ref(), "executor configuration failed");
+                        }
+                    }
+                });
+                let result = manager
+                    .contain_mutation("execution.executor_mutation.operation", async {
+                        operation(manager.clone(), changing.clone()).await
+                    })
+                    .await;
+                let applied = if manager.disposed.get() {
+                    Ok(())
+                } else {
+                    manager
+                        .contain_mutation("execution.executor_mutation.reconcile", async {
+                            test_fault::maybe_panic("execution.executor_mutation.reconcile");
+                            manager.apply_config().await
+                        })
+                        .await
+                };
+                let id = changing.borrow().clone();
+                test_fault::maybe_panic("execution.executor_mutation.cleanup");
+                exited.set(true);
+                cleanup.run_now();
+                manager
+                    .contain_mutation("execution.executor_mutation.notify", async {
+                        manager.notify_mutation(id.as_deref());
+                        Ok(())
+                    })
+                    .await?;
+                applied?;
+                result
+            };
+            manager
+                .contain_mutation("execution.executor_mutation", body)
+                .await
         });
         async move { task.await? }
+    }
+
+    async fn contain_mutation<T>(
+        &self,
+        site: &'static str,
+        operation: impl Future<Output = ExecutionOperationResult<T>>,
+    ) -> ExecutionOperationResult<T> {
+        contained_result(
+            self.logger.as_ref(),
+            "executor configuration failed",
+            contain_future(site, operation).await,
+        )
     }
 
     fn require_idle(
@@ -589,6 +638,7 @@ impl ExecutorManager {
         assert_idle(id)?;
         self.changing.borrow_mut().insert(id.to_owned());
         changing.replace(Some(id.to_owned()));
+        test_fault::maybe_panic("execution.executor_mutation.changing");
         Ok(())
     }
 
@@ -681,6 +731,15 @@ impl ExecutorManager {
             && self
                 .entry(&entry.id)
                 .is_some_and(|current| Rc::ptr_eq(&current, entry))
+    }
+
+    fn notify_mutation(&self, id: Option<&str>) {
+        if let Some(id) = id
+            && self.is_ready(id)
+        {
+            self.publish_availability(id, ExecutorAvailability::Ready);
+        }
+        self.changed();
     }
 
     fn changed(&self) {

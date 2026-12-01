@@ -6,7 +6,10 @@ use std::{
 };
 
 use async_trait::async_trait;
-use garcon_base::json_file_store::JsonFileStore;
+use garcon_base::{
+    json_file_store::JsonFileStore,
+    panic_containment::{contain_future, test_fault},
+};
 use garcon_cases::{CaseError, replay, text};
 use garcon_chats::{
     agent_ownership_journal::{
@@ -20,6 +23,7 @@ use garcon_contract::chat_command_contracts::parse_delete_chat_command_request;
 use garcon_execution::{
     command_ledger::{CommandLedger, InterruptionReason, LedgerAcceptInput},
     command_validation_error::CommandValidationError,
+    turn_terminal_settlement::{AgentTurnSettlementOutcome, TurnEventMetadata},
     types::ExecutionOperationResult,
 };
 use garcon_js::{clock::ManualClock, json::Opaque};
@@ -207,6 +211,181 @@ async fn aborts_the_running_session_before_removing_the_chat_from_the_registry()
             ownership.wait_for_provider_cleanup().await;
         })
         .await;
+}
+
+#[tokio::test]
+async fn deletion_panics_roll_back_a_surviving_chat_but_not_a_removed_one() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let (queue, ports) = fixture("delete-panic");
+            let commands = commands(root.path(), queue.clone()).await;
+            let chats = commands.support.chats.clone();
+            let settings = SettingsStore::open(root.path().to_str().unwrap(), Default::default())
+                .await
+                .unwrap();
+            let cleanups = Rc::new(OwnershipFixture {
+                mode: "delete-panic".into(),
+                ledger: commands.ledger.clone(),
+            });
+            let ownership = AgentOwnershipJournal::open(
+                root.path(),
+                chats.clone(),
+                cleanups.clone(),
+                cleanups,
+                Rc::new(|_| true),
+                Default::default(),
+            )
+            .await
+            .unwrap();
+            let request = || parse_delete_chat_command_request(&json!({"chatId":CHAT})).unwrap();
+            // Before the journal commits, a contained or escaping panic rolls back the chat.
+            for site in ["execution.deletion.journal", "execution.deletion.retired"] {
+                let deleted = {
+                    let _fault = test_fault::arm_once(site);
+                    step(
+                        "rejected deletion",
+                        contain_future(
+                            "test.route",
+                            commands.delete_chat(
+                                request(),
+                                ownership.clone(),
+                                settings.clone(),
+                                &|_| {},
+                            ),
+                        ),
+                    )
+                    .await
+                };
+                assert!(!matches!(deleted, Ok(Ok(_))), "{site}");
+                tokio::task::yield_now().await;
+                assert!(chats.has_chat(CHAT), "{site}");
+                queue
+                    .create_chat_queue_entry(CHAT, format!("after {site}"), None)
+                    .await
+                    .unwrap();
+                let settle = async {
+                    ports.launched.notified().await;
+                    let turn = TurnEventMetadata {
+                        turn_id: ports.last_turn.borrow().clone(),
+                        ..Default::default()
+                    };
+                    queue
+                        .on_agent_turn_terminal(
+                            CHAT,
+                            Some(&turn),
+                            AgentTurnSettlementOutcome::Finished,
+                        )
+                        .await?;
+                    ports.released.notify_one();
+                    ExecutionOperationResult::Ok(())
+                };
+                let (drained, settled) = tokio::time::timeout(Duration::from_secs(5), async {
+                    tokio::join!(queue.trigger_drain(CHAT), settle)
+                })
+                .await
+                .unwrap_or_else(|_| panic!("deletion suppression outlived {site}"));
+                drained.unwrap();
+                settled.unwrap();
+                step("execution owners", queue.wait_for_execution_owners()).await;
+            }
+
+            // After the journal removes the chat, a panic leaves cleanup to the journal.
+            let deleted = {
+                let _fault = test_fault::arm_once("execution.deletion.settle");
+                step(
+                    "committed deletion",
+                    contain_future(
+                        "test.route",
+                        commands.delete_chat(request(), ownership.clone(), settings, &|_| {}),
+                    ),
+                )
+                .await
+            };
+            if let Ok(Ok(reply)) = &deleted {
+                panic!("the planted deletion returned {reply:?}");
+            }
+            tokio::task::yield_now().await;
+            assert!(
+                !chats.has_chat(CHAT),
+                "the guard does not reopen a removed chat"
+            );
+            step("provider cleanup", ownership.wait_for_provider_cleanup()).await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_retried_deletion_keeps_its_fence_after_a_rolled_back_one() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let (queue, _ports) = fixture("delete-fence-race");
+            let commands = commands(root.path(), queue).await;
+            let settings = SettingsStore::open(root.path().to_str().unwrap(), Default::default())
+                .await
+                .unwrap();
+            let cleanups = Rc::new(OwnershipFixture {
+                mode: "delete-fence-race".into(),
+                ledger: commands.ledger.clone(),
+            });
+            let ownership = AgentOwnershipJournal::open(
+                root.path(),
+                commands.support.chats.clone(),
+                cleanups.clone(),
+                cleanups,
+                Rc::new(|_| true),
+                Default::default(),
+            )
+            .await
+            .unwrap();
+            let ledger = &commands.ledger;
+            ledger
+                .accept(&LedgerAcceptInput {
+                    command_type: "agent-run".into(),
+                    chat_id: CHAT.into(),
+                    client_request_id: "request".into(),
+                    payload: Opaque::from_value(json!({"command":"synthetic"})),
+                    turn_id: Some("turn".into()),
+                    entry_id: None,
+                })
+                .await
+                .unwrap();
+            let chat_id = parse_delete_chat_command_request(&json!({"chatId":CHAT}))
+                .unwrap()
+                .chat_id;
+            {
+                let _fault = test_fault::arm_once("execution.deletion.retired");
+                let deleted = contain_future(
+                    "test.route",
+                    commands.delete_chat_locked(chat_id, &ownership, &settings),
+                )
+                .await;
+                assert!(deleted.is_err());
+            }
+            // A retried deletion sets its fence before the rolled-back one's tail runs.
+            ledger.begin_chat_deletion(CHAT);
+            for _ in 0..3 {
+                tokio::task::yield_now().await;
+            }
+            ledger
+                .mark_public_terminal(CHAT, "turn", None)
+                .await
+                .unwrap();
+            let record = ledger.get_turn_record(CHAT, "turn").await.unwrap();
+            assert!(
+                record.public_terminal_at().is_none(),
+                "the stale rollback must not lift the retried deletion's fence"
+            );
+            ledger.cancel_chat_deletion(CHAT).await.unwrap();
+        })
+        .await;
+}
+
+async fn step<T>(name: &str, future: impl std::future::Future<Output = T>) -> T {
+    tokio::time::timeout(Duration::from_secs(5), future)
+        .await
+        .unwrap_or_else(|_| panic!("{name} hung"))
 }
 
 #[test]

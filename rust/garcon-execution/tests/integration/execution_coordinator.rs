@@ -1,6 +1,7 @@
 use std::{
     cell::{Cell, RefCell},
     error::Error,
+    future::Future,
     path::Path,
     rc::Rc,
     time::Duration,
@@ -8,8 +9,13 @@ use std::{
 
 use async_trait::async_trait;
 use garcon_base::{
-    domain_error::DomainError, errors::error_metadata, keyed_lock::KeyedLock, log::create_logger,
-    subscription::Subscription, unhandled_rejection_policy::install_unhandled_rejection_policy,
+    domain_error::DomainError,
+    errors::error_metadata,
+    keyed_lock::KeyedLock,
+    log::create_logger,
+    panic_containment::{contain_future, test_fault},
+    subscription::Subscription,
+    unhandled_rejection_policy::install_unhandled_rejection_policy,
 };
 use garcon_cases::{CaseError, replay, text};
 use garcon_contract::{
@@ -178,6 +184,7 @@ impl AgentTurnRunnerPort for Ports {
         } else if self.scenario != "terminal" {
             self.released.notified().await;
         }
+        test_fault::maybe_panic("test.provider.run");
         if self.scenario == "late-interrupt-rejection" && content == "initial" {
             return Err("late provider failure".into());
         }
@@ -288,6 +295,7 @@ impl AgentTurnRunnerPort for Ports {
         if matches!(self.scenario.as_str(), "coalesced" | "suppressed-drain") {
             self.abort.notified().await;
         }
+        test_fault::maybe_panic("test.provider.abort");
         Ok(matches!(
             self.scenario.as_str(),
             "suppressed-drain" | "interrupt-successor" | "late-interrupt-rejection"
@@ -938,7 +946,8 @@ async fn trace(scenario: &str) -> ExecutionOperationResult<Value> {
             values.push(json!(execution.abort_for_shutdown(CHAT).await?));
         }
         "deletion" => {
-            execution.reserve_transcript_snapshot(CHAT)?;
+            // Queue deletion, not the token's drop, ends this snapshot.
+            let _snapshot = execution.reserve_transcript_snapshot(CHAT)?;
             execution
                 .create_chat_queue_entry(CHAT, "queued".into(), None)
                 .await?;
@@ -2595,6 +2604,664 @@ async fn blocks_hidden_control_delivery_while_chat_deletion_is_suppressing_execu
             );
             assert!(!execution.owns_execution(CHAT));
             execution.rollback_chat_deletion(CHAT).unwrap();
+        })
+        .await;
+}
+
+fn failed_turns(execution: &ChatExecutionCoordinator) -> (Rc<Cell<usize>>, Subscription) {
+    let failures = Rc::new(Cell::new(0));
+    let subscription = execution.on_turn_failed({
+        let failures = failures.clone();
+        move |_, _, _| {
+            failures.set(failures.get() + 1);
+            Ok(())
+        }
+    });
+    (failures, subscription)
+}
+
+async fn queued(execution: &ChatExecutionCoordinator) -> Vec<String> {
+    execution
+        .read_chat_execution_control(CHAT)
+        .await
+        .unwrap()
+        .entries
+        .into_iter()
+        .map(|entry| entry.content)
+        .collect()
+}
+
+fn runs(ports: &Ports) -> Vec<Value> {
+    ports
+        .effects
+        .borrow()
+        .iter()
+        .filter(|effect| effect[0] == "run")
+        .map(|effect| effect[1].clone())
+        .collect()
+}
+
+fn stops(ports: &Ports) -> Vec<Value> {
+    ports
+        .effects
+        .borrow()
+        .iter()
+        .filter(|effect| effect[0] == "stopped")
+        .cloned()
+        .collect()
+}
+
+async fn within<T>(future: impl Future<Output = T>) -> T {
+    tokio::time::timeout(Duration::from_secs(5), future)
+        .await
+        .expect("operation hung")
+}
+
+#[tokio::test]
+async fn drain_panic_releases_owner_without_replaying_dequeued_input() {
+    LocalSet::new()
+        .run_until(async {
+            let (execution, ports) = fixture("drain-panic");
+            execution
+                .create_chat_queue_entry(CHAT, "first".into(), None)
+                .await
+                .unwrap();
+            let held = async {
+                ports.launched.notified().await;
+                assert!(execution.owns_execution(CHAT));
+                execution
+                    .create_chat_queue_entry(CHAT, "second".into(), None)
+                    .await
+                    .unwrap();
+                execution.trigger_drain(CHAT).await.unwrap();
+                let owners = execution.wait_for_execution_owners();
+                tokio::pin!(owners);
+                assert!(futures::poll!(&mut owners).is_pending());
+                let _fault = test_fault::arm_once("test.provider.run");
+                ports.released.notify_one();
+                owners.await;
+            };
+            let (drained, ()) =
+                within(async { tokio::join!(execution.trigger_drain(CHAT), held) }).await;
+            assert_eq!(drained.unwrap_err().to_string(), "Internal server error");
+            assert!(!execution.owns_execution(CHAT));
+            assert!(!execution.is_chat_turn_reserved(CHAT));
+            assert_eq!(ports.discarded_inputs.get(), 1);
+            assert_eq!(queued(&execution).await, ["second"]);
+            assert_eq!(runs(&ports), [json!("first")]);
+
+            let (drained, settled) = within(async {
+                tokio::join!(
+                    execution.trigger_drain(CHAT),
+                    settle_launched(&execution, &ports)
+                )
+            })
+            .await;
+            drained.unwrap();
+            settled.unwrap();
+            within(execution.wait_for_execution_owners()).await;
+            assert_eq!(runs(&ports), [json!("first"), json!("second")]);
+            assert!(queued(&execution).await.is_empty());
+
+            execution
+                .create_chat_queue_entry(CHAT, "third".into(), None)
+                .await
+                .unwrap();
+            let fault = test_fault::arm_once("execution.drain.settle");
+            let (drained, settled) = within(async {
+                tokio::join!(
+                    execution.trigger_drain(CHAT),
+                    settle_launched(&execution, &ports)
+                )
+            })
+            .await;
+            drop(fault);
+            assert_eq!(drained.unwrap_err().to_string(), "Internal server error");
+            settled.unwrap();
+            within(execution.wait_for_execution_owners()).await;
+            assert!(
+                !execution.owns_execution(CHAT),
+                "the drain guard ends the drain when its exit panics"
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn direct_panic_releases_matching_reservation_and_preserves_committed_terminal() {
+    LocalSet::new()
+        .run_until(async {
+            let (execution, ports) = fixture("direct-panic");
+            let (failures, _failed) = failed_turns(&execution);
+            {
+                let _fault = test_fault::arm_once("execution.direct.reserve");
+                let error = execution
+                    .reserve_direct_turn(CHAT, &identity("first"))
+                    .unwrap_err();
+                assert_eq!(error.to_string(), "Internal server error");
+            }
+            assert!(!execution.owns_execution(CHAT));
+            {
+                let _fault = test_fault::arm_once("execution.direct.reserve.settle");
+                let reserved = garcon_base::panic_containment::contain_sync("test.caller", || {
+                    execution.reserve_direct_turn(CHAT, &identity("first"))
+                });
+                assert!(reserved.is_err());
+            }
+            assert!(
+                !execution.owns_execution(CHAT),
+                "the reservation guard releases what the caller never received"
+            );
+
+            let reservation = execution
+                .reserve_direct_turn(CHAT, &identity("first"))
+                .unwrap();
+            {
+                let _fault = test_fault::arm_once("execution.direct.finish");
+                let error = execution.fail_direct_turn(&reservation).await.unwrap_err();
+                assert_eq!(error.to_string(), "Internal server error");
+            }
+            assert!(
+                !execution.owns_execution(CHAT),
+                "a panicked settlement releases its reservation"
+            );
+
+            let reservation = execution
+                .reserve_direct_turn(CHAT, &identity("first"))
+                .unwrap();
+            let fault = test_fault::arm_once("test.provider.run");
+            let panicked = async {
+                ports.launched.notified().await;
+                ports.released.notify_one();
+            };
+            let (ran, ()) =
+                within(async { tokio::join!(run(&execution, reservation), panicked) }).await;
+            drop(fault);
+            assert_eq!(ran.unwrap_err().to_string(), "Internal server error");
+            assert!(!execution.owns_execution(CHAT));
+            assert_eq!(
+                failures.get(),
+                1,
+                "an uncommitted turn publishes its failure"
+            );
+            assert_eq!(ports.discarded_inputs.get(), 1);
+
+            let reservation = execution
+                .reserve_direct_turn(CHAT, &identity("first"))
+                .unwrap();
+            let committed = async {
+                ports.launched.notified().await;
+                execution.mark_run_terminal_committed(CHAT, "first");
+                ports.released.notify_one();
+            };
+            let fault = test_fault::arm_once("test.provider.run");
+            let (ran, ()) =
+                within(async { tokio::join!(run(&execution, reservation), committed) }).await;
+            drop(fault);
+            assert_eq!(ran.unwrap_err().to_string(), "Internal server error");
+            assert_eq!(
+                failures.get(),
+                1,
+                "the committed terminal keeps its outcome"
+            );
+            assert!(
+                execution.owns_execution(CHAT),
+                "the committed terminal still settles its attempt"
+            );
+            execution
+                .on_agent_turn_terminal(
+                    CHAT,
+                    Some(&turn("first")),
+                    AgentTurnSettlementOutcome::Finished,
+                )
+                .await
+                .unwrap();
+            within(execution.wait_for_execution_owners()).await;
+            assert!(!execution.owns_execution(CHAT));
+
+            let reservation = execution
+                .reserve_direct_turn(CHAT, &identity("first"))
+                .unwrap();
+            let (ran, settled) = within(async {
+                tokio::join!(
+                    run(&execution, reservation),
+                    settle_launched(&execution, &ports)
+                )
+            })
+            .await;
+            ran.unwrap();
+            settled.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn snapshot_panic_releases_only_its_holder_and_rearms_pending_drain() {
+    LocalSet::new()
+        .run_until(async {
+            let (execution, ports) = fixture("snapshot-panic");
+            let commands: &dyn ChatExecutionCommands = execution.as_ref();
+            let snapshot = commands.reserve_transcript_snapshot(CHAT).unwrap();
+            drop(snapshot.clone());
+            assert!(
+                commands.owns_execution(CHAT),
+                "another holder keeps the snapshot"
+            );
+            execution
+                .create_chat_queue_entry(CHAT, "queued during snapshot".into(), None)
+                .await
+                .unwrap();
+            execution.trigger_drain(CHAT).await.unwrap();
+            assert!(
+                runs(&ports).is_empty(),
+                "the snapshot defers the drain request"
+            );
+            let owners = execution.wait_for_execution_owners();
+            tokio::pin!(owners);
+            assert!(futures::poll!(&mut owners).is_pending());
+            let mutation = contain_future("test.snapshot.mutation", async move {
+                let _held = snapshot;
+                tokio::task::yield_now().await;
+                panic!("synthetic mutation panic");
+            });
+            assert!(mutation.await.is_err());
+            within(ports.launched.notified()).await;
+            assert_eq!(runs(&ports), [json!("queued during snapshot")]);
+            let id = ports.last_turn.borrow().clone().unwrap();
+            execution
+                .on_agent_turn_terminal(
+                    CHAT,
+                    Some(&turn(&id)),
+                    AgentTurnSettlementOutcome::Finished,
+                )
+                .await
+                .unwrap();
+            ports.released.notify_one();
+            within(owners).await;
+
+            let obsolete = commands.reserve_transcript_snapshot(CHAT).unwrap();
+            let retained = obsolete.clone();
+            commands
+                .release_transcript_snapshot(&obsolete)
+                .await
+                .unwrap();
+            let current = commands.reserve_transcript_snapshot(CHAT).unwrap();
+            drop((obsolete, retained));
+            assert!(
+                commands.owns_execution(CHAT),
+                "an obsolete token cannot clear a newer snapshot"
+            );
+            commands
+                .release_transcript_snapshot(&current)
+                .await
+                .unwrap();
+            drop(current);
+            assert!(!commands.owns_execution(CHAT));
+
+            let reservation = execution
+                .reserve_direct_turn(CHAT, &identity("first"))
+                .unwrap();
+            let repair = execution
+                .replace_turn_with_transcript_snapshot_reservation(CHAT, &identity("first"))
+                .unwrap();
+            let repeated = execution
+                .replace_turn_with_transcript_snapshot_reservation(CHAT, &identity("first"))
+                .unwrap();
+            assert_eq!(repair, repeated);
+            drop(repair);
+            drop(repeated);
+            assert!(
+                execution.owns_execution(CHAT),
+                "the live turn keeps ownership"
+            );
+            execution.release_direct_turn(&reservation).await.unwrap();
+            assert!(
+                !execution.owns_execution(CHAT),
+                "a dropped pending repair does not become the owner"
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn stop_pause_panic_clears_only_owned_suppression() {
+    LocalSet::new()
+        .run_until(async {
+            let (execution, ports) = fixture("stop-pause-panic");
+            {
+                let _fault = test_fault::arm_once("execution.stop.pause");
+                let error = execution.stop_active_turn(CHAT).await.unwrap_err();
+                assert_eq!(error.to_string(), "Internal server error");
+            }
+            assert!(stops(&ports).is_empty(), "a failed pause publishes no Stop");
+            execution
+                .create_chat_queue_entry(CHAT, "after failed stop".into(), None)
+                .await
+                .unwrap();
+            let (drained, settled) = within(async {
+                tokio::join!(
+                    execution.trigger_drain(CHAT),
+                    settle_launched(&execution, &ports)
+                )
+            })
+            .await;
+            drained.unwrap();
+            settled.unwrap();
+            within(execution.wait_for_execution_owners()).await;
+            assert_eq!(runs(&ports), [json!("after failed stop")]);
+            execution.stop_active_turn(CHAT).await.unwrap();
+
+            let (execution, ports) = fixture("stop-release-panic");
+            {
+                let _fault = test_fault::arm_once("execution.stop.release");
+                let error = execution.stop_active_turn(CHAT).await.unwrap_err();
+                assert_eq!(error.to_string(), "Internal server error");
+            }
+            let commands: &dyn ChatExecutionCommands = execution.as_ref();
+            if let Some(pause) = execution
+                .read_chat_execution_control(CHAT)
+                .await
+                .unwrap()
+                .pause
+            {
+                commands.resume_chat_queue(CHAT, &pause.id).await.unwrap();
+            }
+            execution
+                .create_chat_queue_entry(CHAT, "after released stop".into(), None)
+                .await
+                .unwrap();
+            let (drained, settled) = within(async {
+                tokio::join!(
+                    execution.trigger_drain(CHAT),
+                    settle_launched(&execution, &ports)
+                )
+            })
+            .await;
+            drained.unwrap();
+            settled.unwrap();
+            assert_eq!(runs(&ports), [json!("after released stop")]);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn stop_panics_settle_coalesced_waiters_and_allow_retry() {
+    LocalSet::new()
+        .run_until(async {
+            let (execution, ports) = fixture("coalesced");
+            let queries: &dyn ChatExecutionQueries = execution.as_ref();
+            let reservation = execution
+                .reserve_direct_turn(CHAT, &identity("first"))
+                .unwrap();
+            let fault = test_fault::arm_once("test.provider.abort");
+            let release_abort = async {
+                ports.aborting.notified().await;
+                ports.abort.notify_one();
+            };
+            let (first, second, ()) = within(async {
+                tokio::join!(
+                    execution.stop_active_turn(CHAT),
+                    execution.stop_active_turn(CHAT),
+                    release_abort
+                )
+            })
+            .await;
+            drop(fault);
+            assert_eq!(first.unwrap().outcome, ChatStopOutcome::Failed);
+            assert_eq!(second.unwrap().outcome, ChatStopOutcome::Failed);
+            assert_eq!(
+                stops(&ports),
+                [json!(["stopped", "failed", "stop", "first"])]
+            );
+            assert!(!queries.is_chat_stop_in_flight(CHAT));
+            assert!(
+                execution.owns_execution(CHAT),
+                "a failed Stop leaves the turn owned"
+            );
+
+            let fault = test_fault::arm_once("execution.stop.finish");
+            let release_abort = async {
+                ports.aborting.notified().await;
+                ports.abort.notify_one();
+            };
+            let (first, second, ()) = within(async {
+                tokio::join!(
+                    execution.stop_active_turn(CHAT),
+                    execution.stop_active_turn(CHAT),
+                    release_abort
+                )
+            })
+            .await;
+            drop(fault);
+            assert_eq!(first.unwrap_err().to_string(), "Internal server error");
+            assert_eq!(second.unwrap_err().to_string(), "Internal server error");
+            assert_eq!(
+                stops(&ports).len(),
+                1,
+                "no synthetic Stop publication follows a panic"
+            );
+            assert!(!queries.is_chat_stop_in_flight(CHAT));
+
+            let fault = test_fault::arm_once("execution.stop.settle");
+            let release_abort = async {
+                ports.aborting.notified().await;
+                ports.abort.notify_one();
+            };
+            let (first, second, ()) = within(async {
+                tokio::join!(
+                    execution.stop_active_turn(CHAT),
+                    execution.stop_active_turn(CHAT),
+                    release_abort
+                )
+            })
+            .await;
+            drop(fault);
+            assert_eq!(first.unwrap_err().to_string(), "Internal server error");
+            assert_eq!(second.unwrap_err().to_string(), "Internal server error");
+            assert!(
+                !queries.is_chat_stop_in_flight(CHAT),
+                "the task guard settles waiters when settlement itself panics"
+            );
+
+            let retry = async {
+                ports.aborting.notified().await;
+                ports.abort.notify_one();
+            };
+            let (stopped, ()) =
+                within(async { tokio::join!(execution.stop_active_turn(CHAT), retry) }).await;
+            stopped.unwrap();
+            assert_eq!(stops(&ports).len(), 3);
+            execution.release_direct_turn(&reservation).await.unwrap();
+            within(execution.wait_for_execution_owners()).await;
+            execution.wait_for_dispatches().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn an_old_direct_attempt_panic_leaves_the_successor_reservation_untouched() {
+    LocalSet::new()
+        .run_until(async {
+            let (execution, ports) = fixture("successor-panic");
+            for site in ["test.provider.run", "execution.direct.run.settle"] {
+                let old = execution
+                    .reserve_direct_turn(CHAT, &identity("first"))
+                    .unwrap();
+                let fault = test_fault::arm_once(site);
+                let successor = async {
+                    ports.launched.notified().await;
+                    let stopped = execution.stop_active_turn(CHAT).await.unwrap();
+                    assert_eq!(stopped.outcome, ChatStopOutcome::InterruptRequested);
+                    let successor = execution
+                        .reserve_direct_turn(CHAT, &identity("successor"))
+                        .unwrap();
+                    ports.released.notify_one();
+                    successor
+                };
+                let (ran, successor) =
+                    within(async { tokio::join!(run(&execution, old), successor) }).await;
+                drop(fault);
+                assert_eq!(ran.unwrap_err().to_string(), "Internal server error");
+                execution
+                    .assert_direct_turn_reservation_active(&successor)
+                    .expect("the old attempt's cleanup must not touch its successor");
+                assert!(execution.owns_execution(CHAT));
+                execution.release_direct_turn(&successor).await.unwrap();
+                within(execution.wait_for_execution_owners()).await;
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_panicking_handoff_decision_releases_the_queue_control_lock() {
+    LocalSet::new()
+        .run_until(async {
+            let (execution, _ports) = fixture("decision-panic");
+            let decided = contain_future(
+                "test.decision",
+                execution.with_chat_execution_control(CHAT, |_| {
+                    Box::pin(async {
+                        tokio::task::yield_now().await;
+                        decision_panic()
+                    })
+                }),
+            )
+            .await;
+            assert!(decided.is_err());
+            within(execution.with_chat_execution_control(CHAT, |_| Box::pin(async { Ok(()) })))
+                .await
+                .unwrap();
+        })
+        .await;
+}
+
+fn decision_panic() -> ExecutionOperationResult<()> {
+    panic!("synthetic handoff decision panic")
+}
+
+#[tokio::test]
+async fn a_drain_dropped_before_its_first_poll_still_ends_its_owner() {
+    let setup = LocalSet::new();
+    let (execution, ports) = setup
+        .run_until(async {
+            let (execution, ports) = fixture("unpolled-drain");
+            execution
+                .create_chat_queue_entry(CHAT, "unpolled".into(), None)
+                .await
+                .unwrap();
+            (execution, ports)
+        })
+        .await;
+    let unpolled = LocalSet::new();
+    {
+        let _entered = unpolled.enter();
+        let commands: &dyn ChatExecutionCommands = execution.as_ref();
+        commands.rollback_chat_deletion(CHAT).unwrap();
+        assert!(
+            execution.owns_execution(CHAT),
+            "the drain claims its owner before the spawn"
+        );
+    }
+    let invalidations = Rc::new(Cell::new(0));
+    let _invalidations = execution.on_processing_invalidated({
+        let invalidations = invalidations.clone();
+        move |_, _| {
+            invalidations.set(invalidations.get() + 1);
+            Ok(())
+        }
+    });
+    drop(unpolled);
+    assert!(
+        !execution.owns_execution(CHAT),
+        "dropping the unpolled task ends the drain"
+    );
+    assert_eq!(
+        invalidations.get(),
+        1,
+        "clients see the dropped drain end through one processing invalidation"
+    );
+    assert!(runs(&ports).is_empty());
+    setup
+        .run_until(async {
+            let (drained, settled) = within(async {
+                tokio::join!(
+                    execution.trigger_drain(CHAT),
+                    settle_launched(&execution, &ports)
+                )
+            })
+            .await;
+            drained.unwrap();
+            settled.unwrap();
+            assert_eq!(runs(&ports), [json!("unpolled")]);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn an_explicitly_released_snapshot_resumes_a_pending_drain_once() {
+    LocalSet::new()
+        .run_until(async {
+            let (execution, ports) = fixture("snapshot-error-path");
+            let commands: &dyn ChatExecutionCommands = execution.as_ref();
+            let snapshot = commands.reserve_transcript_snapshot(CHAT).unwrap();
+            let held = snapshot.clone();
+            execution
+                .create_chat_queue_entry(CHAT, "after failed mutation".into(), None)
+                .await
+                .unwrap();
+            execution.trigger_drain(CHAT).await.unwrap();
+            // A holder's ordinary error path still releases explicitly, as the original's finally does.
+            let (released, settled) = within(async {
+                tokio::join!(
+                    commands.release_transcript_snapshot(&snapshot),
+                    settle_launched(&execution, &ports)
+                )
+            })
+            .await;
+            released.unwrap();
+            settled.unwrap();
+            within(execution.wait_for_execution_owners()).await;
+            drop((snapshot, held));
+            execution
+                .create_chat_queue_entry(CHAT, "not drained by a late drop".into(), None)
+                .await
+                .unwrap();
+            tokio::task::yield_now().await;
+            assert_eq!(
+                runs(&ports),
+                [json!("after failed mutation")],
+                "dropping a released token does not resume the drain again"
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_deletion_abort_panic_rolls_back_its_suppression() {
+    LocalSet::new()
+        .run_until(async {
+            let (execution, ports) = fixture("deletion-abort-panic");
+            let commands: &dyn ChatExecutionCommands = execution.as_ref();
+            {
+                let _fault = test_fault::arm_once("execution.deletion.abort.settle");
+                let error = commands.abort_for_chat_deletion(CHAT).await.unwrap_err();
+                assert_eq!(error.to_string(), "Internal server error");
+            }
+            execution
+                .create_chat_queue_entry(CHAT, "after aborted deletion".into(), None)
+                .await
+                .unwrap();
+            let (drained, settled) = within(async {
+                tokio::join!(
+                    execution.trigger_drain(CHAT),
+                    settle_launched(&execution, &ports)
+                )
+            })
+            .await;
+            drained.unwrap();
+            settled.unwrap();
+            assert_eq!(runs(&ports), [json!("after aborted deletion")]);
         })
         .await;
 }

@@ -110,7 +110,7 @@ impl HandoffCommands {
                 source,
                 target,
                 command: None,
-                guard_decision: Some(Rc::new(DecisionGuard {
+                guard_decision: Some(Rc::new(IdleHandoffDecision {
                     coordinator: self.coordinator.clone(),
                     chat: chat.clone(),
                     signal: signal.clone(),
@@ -323,14 +323,16 @@ impl HandoffCommands {
     }
 }
 
-struct DecisionGuard {
+/// Decides a handoff under the queue-control lock while the chat is idle. It owns no
+/// resource: `decide` takes the lock and releases it when its future completes or unwinds.
+struct IdleHandoffDecision {
     coordinator: Rc<ChatExecutionCoordinator>,
     chat: ChatId,
     signal: CancellationToken,
 }
 
 #[async_trait(?Send)]
-impl HandoffDecisionGuard for DecisionGuard {
+impl HandoffDecisionGuard for IdleHandoffDecision {
     async fn decide(
         &self,
         work: DecideHandoffWork<'_>,

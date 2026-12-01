@@ -46,6 +46,7 @@ impl HandlerFake {
         fields.insert(0, json!(label));
         self.effects.borrow_mut().push(Value::Array(fields));
         (self.on_effect)(label);
+        assert!(self.spec["panic"] != label, "synthetic {label} panic");
         if let Some(error) = self.spec["fail"].get(label) {
             return Err(decode_error(error));
         }
@@ -849,4 +850,89 @@ async fn consumes_the_queue_source_after_an_unknown_native_outcome() {
         effect_names(&result),
         ["reserve-steer", "steer", "consume", "drain", "steer-failed"]
     );
+}
+
+#[tokio::test]
+async fn a_panicking_preparation_takes_the_existing_failure_path() {
+    let result = trace(&json!({"mode":"schedule","preparation":5,"panic":"prepare"})).await;
+    assert_eq!(
+        result["result"]["error"]["message"],
+        "Internal server error"
+    );
+    let effects = effect_names(&result);
+    assert!(!effects.contains(&"admit"));
+    assert!(effects.ends_with(&["compensate", "discard", "release-direct", "pre-failed"]));
+}
+
+#[tokio::test]
+async fn a_panic_after_preparation_still_releases_the_reservation() {
+    use garcon_base::panic_containment::{contain_future, test_fault};
+
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let effects = Rc::new(RefCell::new(Vec::new()));
+            let traced = {
+                let _fault = test_fault::arm_once("execution.direct.prepare.settle");
+                contain_future(
+                    "test.caller",
+                    trace_with_effects(&json!({"mode":"schedule","preparation":5}), {
+                        let effects = effects.clone();
+                        move |effect| effects.borrow_mut().push(effect.to_owned())
+                    }),
+                )
+                .await
+            };
+            assert!(traced.is_err());
+            tokio::task::yield_now().await;
+            assert!(
+                effects
+                    .borrow()
+                    .ends_with(&["discard".into(), "release-direct".into()]),
+                "{:?}",
+                effects.borrow()
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_panicking_operation_preparation_releases_its_reservation() {
+    let result = trace(&json!({"mode":"scheduleOperation","panic":"project"})).await;
+    assert_eq!(
+        result["result"]["error"]["message"],
+        "Internal server error"
+    );
+    assert!(
+        effect_names(&result).contains(&"release-direct"),
+        "{result}"
+    );
+}
+
+#[tokio::test]
+async fn a_panic_after_operation_preparation_still_releases_the_reservation() {
+    use garcon_base::panic_containment::{contain_future, test_fault};
+
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let effects = Rc::new(RefCell::new(Vec::new()));
+            let traced = {
+                let _fault = test_fault::arm_once("execution.direct.operation.settle");
+                contain_future(
+                    "test.caller",
+                    trace_with_effects(&json!({"mode":"scheduleOperation"}), {
+                        let effects = effects.clone();
+                        move |effect| effects.borrow_mut().push(effect.to_owned())
+                    }),
+                )
+                .await
+            };
+            assert!(traced.is_err());
+            assert_eq!(
+                effects.borrow().last().map(String::as_str),
+                Some("release-direct"),
+                "the release starts inline: {:?}",
+                effects.borrow()
+            );
+        })
+        .await;
 }

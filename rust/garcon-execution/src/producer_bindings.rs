@@ -16,6 +16,8 @@ use futures::future::pending;
 use garcon_base::{
     executor_disconnect::{ExecutorSessionLostError, reconnect_timed_out},
     keyed_lock::LockAborted,
+    log::create_logger,
+    panic_containment::{PanicReport, contain_future, contain_sync, spawn_contained},
 };
 use garcon_interface::{
     errors::{AgentCallError, AgentIntegrationError},
@@ -460,16 +462,28 @@ impl ProducerBindings {
             },
             Entry::Vacant(_) => return,
         };
-        if let Some(mut work) = callback() {
+        let work = contain_sync("execution.producer.started.callback", callback);
+        let work = match work {
+            Ok(work) => work,
+            Err(report) => {
+                log_contained_panic(&report);
+                return;
+            }
+        };
+        if let Some(work) = work {
+            let mut work = Box::pin(contain_future("execution.producer.started", work));
             let first = work.as_mut().poll(&mut Context::from_waker(Waker::noop()));
             let events = self.events.clone();
-            tokio::task::spawn_local(async move {
+            let logger = Rc::new(create_logger("producer-bindings"));
+            spawn_contained("execution.producer.started.settle", logger, async move {
                 let result = match first {
                     Poll::Ready(result) => result,
                     Poll::Pending => work.await,
                 };
-                if let Err(error) = result {
-                    events.on_error(error.as_ref());
+                match result {
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) => events.on_error(error.as_ref()),
+                    Err(report) => log_contained_panic(&report),
                 }
             });
         }
@@ -514,4 +528,11 @@ async fn join_within(
         result = wait_for_registration(registration) => result,
         () = expiry => Err(reconnect_timed_out().into()),
     }
+}
+
+fn log_contained_panic(report: &PanicReport) {
+    report.log(
+        &create_logger("producer-bindings"),
+        "Producer binding failed",
+    );
 }

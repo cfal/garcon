@@ -635,6 +635,67 @@ async fn dropping_the_mutation_waiter_does_not_drop_reconciliation() {
         .await;
 }
 
+#[tokio::test]
+async fn a_panicking_mutation_clears_changing_and_admits_the_next_mutation() {
+    use garcon_base::panic_containment::test_fault;
+
+    LocalSet::new()
+        .run_until(async {
+            let (_root, manager, _remote) = fixture().await;
+            assert!(manager.inbound_link(ID).is_some());
+            {
+                let _fault = test_fault::arm_once("execution.executor_mutation.changing");
+                let failed = manager.remove(ID.into(), None).await;
+                assert_eq!(domain_result(failed)["code"], "INTERNAL_ERROR");
+            }
+            assert!(
+                manager.inbound_link(ID).is_some(),
+                "the changing flag was cleared"
+            );
+            assert_eq!(manager.list().len(), 2);
+            manager.set_guards(ExecutorConfigGuards {
+                assert_removable: Rc::new(|_| {
+                    Err(DomainError::new(ErrorCode::EXECUTOR_IN_USE, "Busy", 409, false).into())
+                }),
+                ..ExecutorConfigGuards::default()
+            });
+            let changes = Rc::new(Cell::new(0));
+            let _changes = manager.on_changed(Rc::new({
+                let changes = changes.clone();
+                move || changes.set(changes.get() + 1)
+            }));
+            {
+                let _fault = test_fault::arm_once("execution.executor_mutation.cleanup");
+                let failed = manager.remove(ID.into(), None).await;
+                assert_eq!(domain_result(failed)["code"], "INTERNAL_ERROR");
+            }
+            assert_eq!(
+                changes.get(),
+                1,
+                "an abnormal exit still announces the mutation"
+            );
+            assert!(
+                manager.inbound_link(ID).is_some(),
+                "the guard clears the flag when the step before cleanup panics"
+            );
+            manager.set_guards(ExecutorConfigGuards::default());
+            {
+                let _fault = test_fault::arm_once("execution.executor_mutation.reconcile");
+                let failed = manager.remove(ID.into(), None).await;
+                assert_eq!(domain_result(failed)["code"], "INTERNAL_ERROR");
+            }
+            let follow = manager.remove(ID.into(), None).await;
+            assert_eq!(
+                domain_result(follow)["code"],
+                "EXECUTOR_NOT_FOUND",
+                "the write before the panicked reconciliation stands"
+            );
+            assert_eq!(manager.list().len(), 1, "the next mutation reconciles");
+            manager.dispose().await.unwrap();
+        })
+        .await;
+}
+
 struct NoRoutes;
 
 #[async_trait(?Send)]
