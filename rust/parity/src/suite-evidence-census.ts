@@ -78,7 +78,12 @@ export async function originalTraceCensus(repoRoot: string, commit: string, lane
     for (const [suite, goldens] of fixtures?.goldens ?? []) {
       const eligible = currentTitles(goldens);
       expected += eligible.length;
-      stale += Object.values(goldens).filter(staleGolden).length;
+      for (const [title, trace] of Object.entries(goldens)) {
+        if (!staleGolden(trace)) continue;
+        stale++;
+        expected++;
+        lines.push(`TRACE CENSUS STALE ${lane} ${suite} :: ${title}`);
+      }
       if (!eligible.length) continue;
       const digest = goldenDigest(goldens);
       const names = new Set(eligible);
@@ -99,7 +104,7 @@ export async function originalTraceCensus(repoRoot: string, commit: string, lane
       }
     }
     complete &&= expected === matched;
-    lines.push(`TRACE CENSUS ${lane}: ${matched}/${expected} strict goldens matched on original; ${stale} stale excluded`);
+    lines.push(`TRACE CENSUS ${lane}: ${matched}/${expected} strict goldens matched on original; ${stale} stale`);
   }
   return { complete, lines };
 }

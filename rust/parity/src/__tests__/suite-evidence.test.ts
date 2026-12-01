@@ -84,7 +84,7 @@ test('Both pass', async () => {
     const root = join(repo, 'rust/parity/evidence', commit);
     const report = await readFile(join(root, 'recovery.md'), 'utf8');
     expect(await originalTraceCensus(repo, commit, ['local'], [join(root, 'recovery.md')])).toEqual({
-      complete: true, lines: ['TRACE CENSUS local: 1/1 strict goldens matched on original; 0 stale excluded'],
+      complete: true, lines: ['TRACE CENSUS local: 1/1 strict goldens matched on original; 0 stale'],
     });
     const [heading] = report.split('\n').filter(line => line.startsWith('| Lane |'));
     const partial = heading!.split('|').indexOf(' Partial stack files ');

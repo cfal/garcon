@@ -22,7 +22,7 @@ bun rust/parity/cli.ts traces evidence-census --commit "$CANDIDATE_SHA" \
 Pass only suite outcome reports, including any separate restart or crash
 reports. The census combines shards for the same SHA, checks all three lanes
 by default, and fails with the missing or unmatched suite and title. Stale
-goldens are counted separately and still fail the runner when selected.
+strict goldens count as unmatched, even if the run did not select their suite.
 Declared unstable originals have no golden, and a native-only skip does not
 exempt a golden from the original-side check.
 

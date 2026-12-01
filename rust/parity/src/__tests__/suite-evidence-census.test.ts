@@ -18,7 +18,7 @@ test('the census requires all original matches across same-SHA shards, including
   const root = await mkdtemp(join(tmpdir(), 'garcon-evidence-census-'));
   try {
     const dir = join(root, 'rust/parity');
-    const a = { match: golden, stale: { ...golden, projection: PROJECTION_VERSION - 1 } };
+    const a = { match: golden };
     const b = { 'original-only title': golden };
     await writeTraces(join(dir, 'suite-traces/local'), new Map<string, Record<string, Json>>([[first, a], [second, b]]));
     await writeTraces(join(dir, 'suite-traces/worker-dials'), new Map([[first, a]]));
@@ -37,8 +37,8 @@ test('the census requires all original matches across same-SHA shards, including
     const census = (files: string[]) => originalTraceCensus(root, commit, ['local', 'worker-dials'], files);
     expect(await census(['one.md'])).toEqual({ complete: false, lines: [
       `TRACE CENSUS MISSING local ${second} :: original-only title`,
-      'TRACE CENSUS local: 1/2 strict goldens matched on original; 1 stale excluded',
-      'TRACE CENSUS worker-dials: 1/1 strict goldens matched on original; 1 stale excluded',
+      'TRACE CENSUS local: 1/2 strict goldens matched on original; 0 stale',
+      'TRACE CENSUS worker-dials: 1/1 strict goldens matched on original; 0 stale',
     ] });
     expect((await census(['one.md', 'two.md'])).complete).toBe(true);
 
@@ -59,6 +59,32 @@ test('the census requires all original matches across same-SHA shards, including
       [first, { match: { ...golden, broadcasts: { changed: true } } }], [second, b],
     ]));
     await expect(census(['one.md', 'two.md'])).rejects.toThrow('Evidence golden digest differs');
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('stale strict goldens prevent a complete census even when every current golden matched', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'garcon-evidence-stale-census-'));
+  try {
+    const dir = join(root, 'rust/parity');
+    const current = { match: golden };
+    const stale = { previous: { ...golden, projection: PROJECTION_VERSION - 1 }, unstamped: { chatOrder: {} } };
+    await writeTraces(join(dir, 'suite-traces/local'), new Map<string, Record<string, Json>>([[first, current], [second, stale]]));
+    await writeFile(join(dir, 'known-differences.json'), '[]');
+    await writeFile(join(dir, 'trace-unstable.json'), '[]');
+    await writeFile(join(dir, 'suite-trace-regressions.json'), '{"lanes":{}}');
+    const row = originalTraceEvidence('local', first, 'left', current, current, [], true);
+    await writeFile(join(root, 'report.md'), [
+      `# Suite parity at ${commit}`,
+      `Stacks (controller, worker, CLI): left=${left}; right=${right}. Bun 1.4.3.`,
+      row,
+    ].join('\n'));
+    expect(await originalTraceCensus(root, commit, ['local'], ['report.md'])).toEqual({ complete: false, lines: [
+      `TRACE CENSUS STALE local ${second} :: previous`,
+      `TRACE CENSUS STALE local ${second} :: unstamped`,
+      'TRACE CENSUS local: 1/3 strict goldens matched on original; 2 stale',
+    ] });
   } finally {
     await rm(root, { recursive: true, force: true });
   }
