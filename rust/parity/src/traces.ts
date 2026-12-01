@@ -6,6 +6,7 @@ import { NoticeRows } from './notice-order.js';
 import { receiveEvent, replyTypes, type ReceiveEvent } from './receive-order.js';
 import type { Lane } from './suite-lanes.js';
 import { terminalStreamProjections } from './terminal-trace.js';
+import { normalizePiCodemodeWallTime, PI_SCRIPTED_TOOLS_SUITE } from './trace-literals.js';
 import { RESTART_METADATA_REFRESH, isReceiveOrderPath, isUnstableOriginal, traceGroup, type TraceExclusion } from './trace-unstable.js';
 import { childPath, firstDifference, isObject, mergeRecordings, wildcardPaths, type Difference, type Json } from './wildcard.js';
 import type { TraceRecord } from './trace-sink.js';
@@ -98,9 +99,19 @@ export async function readTraces(
   const files = (await Array.fromAsync(new Bun.Glob(`**/*.{test,suite}.*.${ext}`).scan(directory))).sort();
   for (const file of files) {
     const text = await readFile(join(directory, file), 'utf8');
-    const tests = ext === 'json' ? JSON.parse(text) as Tests
-      : groupTrace(text.trimEnd().split('\n').map((line) => JSON.parse(line) as TraceRecord), broadcastsOnly, excluded);
-    traces.set(file.slice(0, -ext.length - 1), tests);
+    const suite = file.slice(0, -ext.length - 1);
+    if (ext === 'json') {
+      traces.set(suite, JSON.parse(text) as Tests);
+      continue;
+    }
+    const records = text.trimEnd().split('\n').map(line => JSON.parse(line) as TraceRecord);
+    // Applies to new and retained captures without rewriting their raw evidence.
+    if (suite === PI_SCRIPTED_TOOLS_SUITE) {
+      for (const record of records) {
+        if (record.stream === 'broadcasts') record.value = normalizePiCodemodeWallTime(record.value);
+      }
+    }
+    traces.set(suite, groupTrace(records, broadcastsOnly, excluded));
   }
   return traces;
 }
