@@ -89,6 +89,31 @@ fn get_client(client: Rc<dyn OpenCodeClient>) -> GetClient {
 }
 
 #[tokio::test(start_paused = true)]
+async fn does_not_acquire_a_client_when_closed_before_the_listener_task_polls() {
+    let calls = Rc::new(Cell::new(0));
+    let local = LocalSet::new();
+    local
+        .run_until(async {
+            let listener = OpenCodeGlobalEventListener::new(options(Rc::new({
+                let calls = calls.clone();
+                move || {
+                    calls.set(calls.get() + 1);
+                    async { Err(error("Error", "unexpected client acquisition")) }.boxed_local()
+                }
+            })));
+            let ready = listener.start(None);
+            listener.close();
+            assert_eq!(
+                ready.await.unwrap_err().to_string(),
+                "OpenCode event listener closed before it was ready"
+            );
+        })
+        .await;
+    local.await;
+    assert_eq!(calls.get(), 0);
+}
+
+#[tokio::test(start_paused = true)]
 async fn waits_for_provider_event_delivery_confirmation_after_server_connected() {
     LocalSet::new().run_until(async {
         let (client, provider) = stream();

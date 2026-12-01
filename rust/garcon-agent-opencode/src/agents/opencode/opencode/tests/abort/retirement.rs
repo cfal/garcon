@@ -161,6 +161,80 @@ async fn retires_a_dead_instance_and_respawns_on_the_next_demand_without_arming_
 }
 
 #[tokio::test(start_paused = true)]
+async fn does_not_respawn_when_the_server_retires_before_the_abort_task_polls() {
+    LocalSet::new()
+        .run_until(async {
+            let mut first = InstanceFixture::new(true);
+            let second = InstanceFixture::new(true);
+            let runtime = runtime(&[&first, &second]);
+            let provider = stream_for(&first);
+            connect(&provider);
+            let published = Published::default();
+            let outcome = published.resume(&runtime, "run-a");
+            next_prompt(&mut first).await;
+
+            let session = runtime.session(SESSION).unwrap();
+            let abort = runtime.abort(SESSION);
+            first.exited.set(true);
+            runtime.handle_server_termination(&first.instance, first.termination.borrow().clone());
+            assert_eq!(first.closed.get(), 1);
+            assert!(!abort.await);
+
+            assert_eq!(called(&[&second.client], OpenCodeRequest::SessionAbort), 0);
+            assert!(runtime.get_client_if_initialized().is_none());
+            assert_eq!(session.borrow().aborting, Some(false));
+            assert!(!session.borrow().provider_work_requires_quiescence);
+            assert_eq!(
+                outcome.await.unwrap().unwrap_err().to_string(),
+                PROCESS_EXITED
+            );
+            published.assert_terminal("run-a", Some(PROCESS_EXITED));
+            assert!(Rc::ptr_eq(
+                &runtime.get_client().await.unwrap(),
+                &second.instance.client
+            ));
+            runtime.shutdown().await;
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn still_quiesces_a_live_provider_when_stream_loss_precedes_the_abort_task() {
+    LocalSet::new()
+        .run_until(async {
+            let mut instance = InstanceFixture::new(true);
+            let runtime = runtime(&[&instance]);
+            let provider = stream_for(&instance);
+            connect(&provider);
+            let published = Published::default();
+            let first = published.resume(&runtime, "run-a");
+            next_prompt(&mut instance).await;
+
+            let abort = runtime.abort(SESSION);
+            runtime.fail_running_turns_for_stream_error(shared_error("Error", STREAM_ENDED));
+            assert!(!abort.await);
+            assert_eq!(
+                called(&[&instance.client], OpenCodeRequest::SessionAbort),
+                0
+            );
+            assert_eq!(first.await.unwrap().unwrap_err().to_string(), STREAM_ENDED);
+
+            let prompt = HeldReply::install(&instance.client.prompt_reply);
+            let recovered = Published::default();
+            let next = recovered.resume(&runtime, "run-b");
+            next_request(&mut instance, OpenCodeRequest::SessionAbort).await;
+            next_prompt(&mut instance).await;
+            prompt
+                .success(response(&completion("assistant-b", "user-b", None)))
+                .await;
+            next.await.unwrap().unwrap();
+            recovered.assert_terminal("run-b", None);
+            runtime.shutdown().await;
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn ignores_a_stream_end_that_arrives_after_the_process_exit_already_retired_the_instance() {
     LocalSet::new()
         .run_until(async {
