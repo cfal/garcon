@@ -13,4 +13,6 @@ Each ticket suite ran once on Local against its regenerated golden and three tim
 
 All 71 native test assertions passed. Eleven comparisons had accepted interleavings under [ADR-033](../../../DECISIONS.md#adr-033-match-contract-order-not-scheduler-order). No payload, gated order, or stateless frame count differed.
 
-The 24 original and 20 native JSONL/JUnit pairs are retained under `/home/ubuntu/tmp/scenarios/raw` with the source tag `16530b7b4`. The archive `stamp4-16530b7b4.tar.gz` preserves the recorder's original sample names for offline projection.
+The run saved 24 original and 20 native JSONL/JUnit pairs under source tag
+`16530b7b4`. The archive `stamp4-16530b7b4.tar.gz` preserved the recorder's
+original sample names for offline projection.

@@ -49,9 +49,9 @@ yield. It is not a missing first failure or a killed mutant.
 
 ## Earlier Ledger Failures And Repair Candidates
 
-Filenames below identify retained foundation logs in `~/tmp/foundation`;
-the compact observed failures are transcribed here so the inventory does not
-depend on local log retention. Only case-level records are credited below.
+Filenames identify the original run logs. The observed failures are
+transcribed here so the inventory does not depend on local log retention.
+Only case-level records are credited below.
 
 | Entry | Owning regression | First failure or remaining evidence |
 | --- | --- | --- |

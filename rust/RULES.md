@@ -1,44 +1,37 @@
-# Port rules
+# Rust Engineering Rules
 
-Behavior every unit keeps. Read this before writing code. When the manager or
-the user corrects how a port behaves, the correction is added under
-[Corrections](#corrections) in the same change, so the next unit keeps it.
+Read these with the [workspace guide](README.md) and the relevant product
+contract before changing Rust code. The TypeScript reference and recordings
+pin existing behavior; they do not prescribe the shape of new Rust modules.
 
-## Translation
+## Compatibility
 
-- Translate faithfully first. One Rust module per TypeScript file, named in
-  snake case after it; the same type names; function names in snake case. An
-  exception goes in `GLOSSARY.md`.
-- Keep the original's structure, order of checks, and error paths. When input
-  is invalid in two ways, the port reports the error the original reports.
-- A port keeps behavior, bugs included. Report a bug to the manager; do not
-  fix it in the port.
-- Nothing speculative: no feature, option, or abstraction the original lacks.
-- Idiomatic cleanup comes after the gate passes, and the gate runs again.
+- Preserve observable behavior in refactors, including validation order:
+  when input is invalid in two ways, the first error is part of the contract.
+- Review intentional behavior changes explicitly. Update the contract and its
+  tests together, and record a reviewed divergence from the reference in the
+  [known-difference inventory](parity/known-differences.md) when applicable.
 
 ## Crates
 
-- The shared crates mirror the original's packages and depend on each other in
-  one direction (ADR-024): `garcon-js` (helpers), then `garcon-contract`
-  (`common/`), then `garcon-interface` (`server-agents/interface`), then
-  `garcon-base` (`server/common`), then `garcon-link`.
-- A module path is the crate of its package plus the file name in snake case:
-  `common/error-codes.ts` is `garcon_contract::error_codes`,
-  `server/common/domain-error.ts` is `garcon_base::domain_error`.
-- Register a new module in its crate's `lib.rs` (one sorted `pub mod` line,
-  re-reading the file just before the edit) only when the module compiles, so
-  a crate other sessions depend on is never left broken.
+- Follow the [crate boundaries](MAP.md#crates). Keep shared dependency edges
+  one-way: from link and base toward interface, contract and JS helpers, not
+  from those foundations back into a server role.
+- Keep the executable entry points thin. Controller policy, executor host
+  operations and provider-specific behavior have separate owners. Route
+  Local and remote execution through the same capability interfaces.
+- Expose only modules and types needed across crate boundaries. Check changes
+  to the dependency graph with the workspace structure tests.
 
 ## Errors
 
-- A `throw` becomes an `Err`. `DomainError` and `AgentCallError` keep their
-  fields (code, message, status, retryable, kind) in `garcon-base` and
-  `garcon-interface`.
-- Error codes and error text are contract. Copy string literals exactly.
-- No `unwrap`, `expect`, or `panic!` on a path where the original returns or
-  throws. For a state the original also treats as impossible, write
-  `// INFALLIBLE: <why>` on the line above.
-- No `todo!` or `unimplemented!` in a unit reported as done.
+- Return recoverable failures as `Err`. Preserve the contract fields of
+  `DomainError` and `AgentCallError` (code, message, status, retryable, kind).
+- Error codes and published error text are contract. Preserve them exactly
+  unless the behavior change is intentional.
+- No `unwrap`, `expect`, or `panic!` for recoverable failures. For a genuinely
+  impossible state, write `// INFALLIBLE: <why>` on the line above.
+- No `todo!` or `unimplemented!` on production paths.
 - Silence a lint with `#[expect(lint, reason = "...")]`, not `#[allow]`.
 - No `unsafe` without a `// SAFETY:` comment, and only where no safe API
   exists.
@@ -57,18 +50,15 @@ the user corrects how a port behaves, the correction is added under
   helper that accepts every subclass (`garcon_base::domain_error::as_domain_error`,
   `garcon_base::executor_disconnect::as_agent_call_error`), and test the
   site with each subclass through the erased path.
-- The erased error type stays `Box<dyn Error>`; there is no registry and no
-  workspace-wide diagnostic trait object. The original has 72
-  `hasNodeErrorCode` checks, all but one on OS error codes, which
-  `garcon_base::errors` recognizes through any erasure, and six
-  `diagnosticErrorCode` calls, each filling an `errorCode` field. A typed
-  error of a crate above `garcon-base` that must reach one of those is
-  downcast by its own crate first, as the original does with `instanceof`,
-  and that path has a test.
-- Lone surrogates (standing decision, 2026-11-28, ADR-028). The JSON boundary
+- The erased error type stays `Box<dyn Error>`; do not add a global error
+  registry or diagnostic trait object. `garcon_base::errors` recognizes OS
+  errors through erasure.
+  Higher-level crates downcast their own diagnostic error types before
+  populating a public `errorCode`, with a test of the erased path.
+- Lone surrogates (standing compatibility decision). The JSON boundary
   replaces an unpaired surrogate with U+FFFD. A recorded case in which the
   original rejects or treats specially a string only because of an unpaired
-  surrogate, and the port accepts the replaced text, is listed in the unit's
+  surrogate, and Rust accepts the replaced text, is listed in the case's
   `known-differences.jsonl` with the reason "lone surrogate replaced at the
   JSON boundary" and the port's exact result; it needs no further approval.
   Never make a validator reject a genuine U+FFFD, and never add a lossless
@@ -88,23 +78,23 @@ the user corrects how a port behaves, the correction is added under
   at any depth so the ordinary validation then rejects them as the original
   does, in its order and with its message. The validator itself is unchanged
   and a genuine U+FFFD still passes. A boundary replacement must never turn
-  an input the original refuses into a stored file. A new route of this kind
-  goes to the manager first.
+  a refused input into a stored file. Review new durable text validation
+  against these invariants.
   Shell has the same exception before execution. The controller retains a
   lone escape in the literal command's JSON token and sends it in the existing
   launch prompt field; Local and workers reject it at Shell admission. Do not
   send a separate surrogate flag on the executor link.
   Keep the original refusal for scheduled-prompt names and title templates,
   ticket refinement drafts, and validated text in embedded command JSON.
-- Prototype lookups (standing decision, 2026-11-28, ADR-028). Where the
+- Prototype lookups (standing compatibility decision). Where the
   original indexes a plain object with an untrusted key and so returns an
   inherited member (`table["__proto__"]`, `"constructor"`, `"toString"`),
   or assigns through such a key and changes a prototype instead of adding an
-  entry, the port looks up and stores own keys only and takes the original's
+  entry, Rust looks up and stores own keys only and takes the original's
   normal path for a missing or present key. Each recorded case that differs
-  is listed in the unit's `known-differences.jsonl` with the reason
-  "prototype lookup in the original" and the port's exact result; it needs
-  no further approval. The port never emulates a prototype.
+  is listed in the case's `known-differences.jsonl` with the reason
+  "prototype lookup in the original" and the exact Rust result; it needs
+  no further approval. Rust never emulates a prototype.
 - A request header is read as Fetch's `headers.get()` returns it: every field
   of that name, each trimmed, joined with `", "`. Reading only the first
   field accepts requests the original refuses.
@@ -190,7 +180,7 @@ the user corrects how a port behaves, the correction is added under
   `str::len` or byte slicing. `Buffer.byteLength` and `TextEncoder` are UTF-8
   bytes, which is `str::len`.
 - A JavaScript string can hold a lone surrogate and a Rust `String` cannot.
-  When a recorded case has one, report it to the manager.
+  Use the [boundary rules](#errors) when adding a recorded case with one.
 - `Array.prototype.sort` is stable and, without a comparator, compares string
   forms by UTF-16 code unit. Use a stable sort (`sort_by`), never
   `sort_unstable`, and compare by UTF-16 units where the original does;
@@ -224,8 +214,8 @@ the user corrects how a port behaves, the correction is added under
 - Logic runs on one single-threaded runtime. Share state with `Rc`, `Cell`,
   and `RefCell`, not `Arc<Mutex<_>>`. Never hold a `RefCell` borrow across an
   `.await`; the workspace denies `clippy::await_holding_refcell_ref`.
-- A function that is synchronous in the original is not `async` in the port,
-  so it cannot yield. Do not split a section that must run to completion for
+- Keep an operation synchronous where its contract requires it to run without
+  yielding. Do not split a section that must run to completion for
   correctness, or remove a deliberate yield used for fairness or bounded work
   (`EventLoopSteps`) merely because the awaited work is ready.
 - An inline poll (`now_or_never`, `poll_once`, `spawn_started`, or its tracked
@@ -250,7 +240,7 @@ the user corrects how a port behaves, the correction is added under
   `CancellationToken` alone carries no reason. Do not put a reason on the
   wire where the original transports only cancellation.
 - `KeyedPromiseLock` is `garcon_base::KeyedLock`: first in, first out among
-  waiters per key. The port need not make concurrent requests reach the lock
+  waiters per key. Rust need not make concurrent requests reach the lock
   in the same order as Bun.
 - Listener sets are called synchronously in registration order, and a
   listener that fails is handled as the original handles it.
@@ -271,9 +261,10 @@ the user corrects how a port behaves, the correction is added under
 - A write that must outlive its request (the original keeps running after
   the client disconnects) is spawned on a `TaskTracker` owned by its service,
   never with a bare `spawn_local`. The service exposes `drain`, and the
-  controller's shared teardown closes and awaits it inside the bounded
-  shutdown phase, before the stores it writes are flushed and the workspace
-  lease is released. The same holds for timer and cron callbacks.
+  controller's shared teardown closes admission and drains the service.
+  A bounded shutdown phase may cancel queued lock waits; work that owns
+  persistence must settle before the workspace lease is released, even if
+  the phase times out. The same applies to writes from timer and cron callbacks.
 - A listener registration returns `garcon_base::Subscription`, and whoever
   registers holds it until teardown. Binding it to `_` or to an `_off` name
   that is never run leaks the listener and whatever it captures.
@@ -284,8 +275,8 @@ the user corrects how a port behaves, the correction is added under
   Keep file names, modes (0600 files, 0700 directories), the temporary-name
   and rename sequence of atomic writes, and the JSON layout.
 - The current workspace version is 10 (`workspace/workspace-version.json`,
-  `{"version": 10}`), the only one the port opens (ADR-014). A seeded test
-  workspace carries that file and `workspace/api-provider-assignments.json`;
+  `{"version": 10}`), the only one the native server opens (ADR-014). A seeded
+  test workspace carries that file and `workspace/api-provider-assignments.json`;
   without them the original runs its migration ladder over the seeds or fails
   to start.
 - SQLite schema text, pragmas and their order, `user_version`, and statements
@@ -304,35 +295,31 @@ the user corrects how a port behaves, the correction is added under
 
 ## Tests
 
-- Recorded unit cases come first and must match N of N (ADR-020). Never edit a
-  case file, and never write a recorded result into the code.
-- Port the unit tests that pin observable behavior, with the same names in
-  snake case. Skip tests that only mock the original's internals. Never weaken
-  or delete a test to make it pass.
+- Recorded unit cases must match N of N (ADR-020). Regenerate recordings from
+  the reference; never hand-edit a case or write a recorded result into code.
+- Preserve tests that pin observable behavior. Give equivalent Rust tests
+  the same names in snake case. Do not reproduce mocks of the reference's
+  implementation details. Never weaken or delete a test to make it pass.
 - A replay dispatcher is a thin adapter. It converts the recorded arguments
-  to the port's parameter types, calls the port, and converts what the port
-  returned, value or error, to the recorded form. It builds a result or an
-  error only from what the port returned: it never runs a validation of its
-  own, never copies a recorded argument into the result, and never treats one
+  to native parameter types, calls the implementation, and converts its
+  value or error to the recorded form. It builds a result or an error only
+  from what the implementation returned: it never validates on its own,
+  never copies a recorded argument into the result, and never treats one
   function name specially to make a case match. A dispatcher that does can
-  pass a broken port.
+  hide a regression.
 - The replay compares a result as it would cross the JSON boundary, because
   that is the only way the result leaves the process: a property the original
   returns as `undefined` matches an absent property, `undefined` inside an
   array matches `null`, and `-0` matches an integer zero. A dispatcher does not
   rebuild such values from the recorded arguments to make a case match.
-- Before reporting a unit done, plant a bug in it and confirm its oracle fails
-  on the expected field. The build wrapper syncs sources to the build machine
-  by content and gives every changed file the time of the transfer, so a
-  file planted and restored in the worktree is always rebuilt there; a run
-  that seems to have used an old artifact after such a restore is reported to
-  the manager, not worked around by touching files. A bug planted on the build
-  machine itself, inside a wrapper call, is covered under Build.
+- For new or changed behavior, plant a bug and confirm the test or replay
+  fails on the expected field. Rebuild after restoring the source and confirm
+  the same check passes; a reused artifact is not evidence of either result.
 - A replay dispatcher reads a recorded argument as the JSON it round-trips to:
   a property that is `undefined` is absent, and `undefined` in an array is
   `null`. A function that takes a JavaScript number gets the exact recorded
-  number, negative zero, NaN, and the infinities included; a port that takes a
-  JSON value gets negative zero as `-0.0`. Every recorded case can be
+  number, negative zero, NaN, and the infinities included. A function that
+  takes a JSON value gets negative zero as `-0.0`. Every recorded case can be
   delivered, so N of N has no exceptions: the recorder generates NaN and
   infinity traps only for an argument that is itself a number, and with
   `--guard` it keeps a trap variant of a typed argument only when the
@@ -343,16 +330,11 @@ the user corrects how a port behaves, the correction is added under
   naming each one. Plain `replay` fails on any wildcard, so a nondeterministic
   recording cannot pass unnoticed. Prefer removing the randomness from the
   input.
-- A provider integration is registered by its own session: the roster line
-  in `garcon-executor/src/default_agent_integrations.rs` in the original's
-  order and the dependency line, nothing else. The session then runs worker
-  parity itself: the SACS modules for its driver and its scripted-model
-  suites, with the Rust worker under the unmodified original controller in
-  both dial directions, and the same suites with the original worker on the
-  same machine as the baseline. The report gives Rust against original per
-  suite file and the cause of every differing case. The original
-  controller's Local lane starts no worker and is not counted. No
-  credential-backed live suite is run.
+- Register provider integrations in the worker roster, preserving the
+  reference order. Run the provider's SACS and scripted-model suites.
+  When comparing worker behavior, hold the controller fixed and run each
+  worker in both dial directions on the same machine. Local is not evidence
+  for a standalone worker. Keep credential-backed live tests out of parity runs.
 - Only a test that a lane runs is named `*.test.ts` or `*.spec.ts`. A fixture
   suite, a recorder input, or an oracle script under `rust/` gets another
   suffix: `scripts/__tests__/test-inventory.test.js` fails the server lane
@@ -380,44 +362,17 @@ the user corrects how a port behaves, the correction is added under
   produces; the evidence is the probe of both stacks), `no production caller`
   (the original unit has no caller on a reachable path; the evidence names the
   search and the boundary that replaced it), or `unit stays JavaScript` (a
-  shipped asset that is not ported; the evidence is the asset path and the
-  original test that keeps covering it, and both must survive the lift), or
+  shipped JavaScript asset; the evidence is the asset path and the
+  test that still covers it), or
   `input not representable` (the Rust type or signature excludes the input;
   the evidence names that type and the test at the entry point where the
   untyped value arrives, if there is one).
-  A title reachable in production is never exempted: it is ported, or the
-  difference goes to the user as a known difference.
-- One session owns a disposition table at a time. A second session asked to
-  help with a table is given named rows, and merges the owner's branch before
-  it starts.
+  A title reachable in production is never exempted: cover it or document
+  the reviewed difference.
 
 ## Build
 
-- Nothing intensive runs on the development machine (ADR-026): it has been
-  overloaded into a restart twice. No Rust is compiled there, and no Bun test
-  suite, recorder, replay, oracle, `tsc`, or server runs there either. What
-  runs locally is reading, git, `cargo fmt`, and
-  `bun test ./scripts/__tests__/test-inventory.test.js`.
-- Everything else runs on the build machine through
-  `garcon-rs-remote <label> [--pull <repo path>]... -- <command>`. It mirrors
-  your worktree's sources (`rust`, `common`, `server`, `server-agents`,
-  `cli`, `scripts`, `patches`, `integration-tests`, `docs`, `.github`, and
-  the package files) by content, installs dependencies when a lockfile
-  changed, and runs the command as an unprivileged user in the copy's
-  `rust/` directory (`cd ..` for the repository root) with a target directory
-  per label and Bun 1.4.3 on `PATH`. `rust/Cargo.lock` comes back when the
-  command changed it; anything else the command writes comes back only when
-  named with `--pull` (a recorded case directory, a report). One call costs
-  about 40 seconds before the command starts, and the two build machines
-  (eight cores for the gate, the reviewer, and six sessions; four cores for
-  the five provider sessions) are shared: put a unit's commands in one
-  call, build one crate (`-p`), and build the workspace only for a change
-  to a shared public type. Session commands run at lower priority than the
-  gate. A call that ends with status 3 and no result is run again as it
-  was.
-- Only `/garcon`, `~/bin`, and the agent configuration directories survive a
-  restart of the development machine. Keep nothing you need in `~/tmp` or
-  anywhere else under the home directory.
+- Use the Rust toolchain pinned in `rust-toolchain.toml`.
 - `cargo fmt -p <crate>`, then `cargo clippy -p <crate> --all-targets --
   -D warnings`, then `cargo test -p <crate>`.
 - The reference runtime of the original is the Bun that CI and the release
@@ -425,58 +380,12 @@ the user corrects how a port behaves, the correction is added under
   not with a newer one on the machine: the original itself behaves differently
   on a newer Bun in places (a project path ending in a backslash; twelve
   `bun:sqlite` behaviors in `research/sqlite.md`).
-- Use the versions in `[workspace.dependencies]`. A dependency that is not
-  there goes in your crate's `Cargo.toml` and in your report.
-- A merge conflict where both sides only add lines to a `Cargo.toml`
-  dependency list, the `[workspace] members` list, or a `lib.rs`/`mod.rs`
-  module list is resolved by keeping both sides' lines, in any crate, with
-  no go-ahead needed. `rust/Cargo.lock` takes origin's side and is
-  regenerated by the next remote build. Any other conflict in a file you do
-  not own (a changed line, a removed line, a changed signature) stops and
-  goes to the manager.
-- The same holds for a composition or registration file where both sides
-  added adjacent independent lines or blocks (the controller's chat surface
-  and its startup, `server.rs`, `routes/mod.rs`, the route inventory test's
-  subtraction list): keep both in the original's startup order. In
-  `unported-routes.json` remove what either side removed. Ask only when the
-  two sides changed the same statement differently, and name the files you
-  resolved in the report.
-- Merge `origin/rust-server`, never the local `rust-server` branch: the
-  manager gates before pushing, so the local branch can be ahead of what has
-  passed.
-- Before porting a module another lane owns, or asking for it, look for it in
-  `origin/rust-server`; it may already be there.
-
-- A bug planted on the build machine itself, inside a wrapper call, is
-  restored there with a fresh modification time: `touch` the file after
-  putting it back. Cargo decides what to rebuild from modification times, and
-  a backup renamed into place keeps its old one, so the next build silently
-  reuses the planted artifact. Planting in the worktree needs none of this
-  (see Tests). A run after a restore counts only if the build recompiled the
-  crate.
-- The original's own unit tests run on a build machine with
-  `GARCON_PROJECT_BASE_DIR` set to the mirrored repository root (the parent of
-  the directory the wrapper starts in), scoped to that test command: fixtures
-  that use the current directory as a project path are otherwise refused as
-  outside the project base. The two inventory checks that need Git metadata
-  pass only on the manager's machine.
-- A gate for a commit that touches a `Cargo.toml` includes
-  `cargo test -p garcon-server --test workspace_structure`, and a gate for
-  shared code runs the tests of every crate that uses it.
-
-## Reports
-
-- A report to the manager is at most six short lines: the commit hash and
-  what it adds; "green", or numbers only for what is not; public paths only
-  if another session waits on them; known differences added, with the reason
-  text; one question with a recommendation if a decision is needed; anything
-  that would surprise. No command lines, no lists of passing checks, no
-  mutation narrative, no plans, no status messages without a commit or a
-  question. Detail goes in the commit message and the tests.
-- Worker parity: one line per suite file where Rust differs from the
-  original, with the cause; otherwise "equal on N files, both directions".
-- A review report lists findings only (file and line, what is wrong, the
-  fix), after one line naming the range and whether the replays passed.
+- Inherit versions from `[workspace.dependencies]` where available. Declare
+  crate-specific dependencies in the owning crate's manifest.
+- For reference tests that use the checkout itself as a project, scope
+  `GARCON_PROJECT_BASE_DIR` to the repository root in the test command.
+- Run `cargo test -p garcon-server --test workspace_structure` for manifest
+  changes, and run the tests of affected dependents for shared code changes.
 
 ## Corrections
 
