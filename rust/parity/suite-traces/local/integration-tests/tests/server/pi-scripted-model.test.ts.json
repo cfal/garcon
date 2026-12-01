@@ -1,6 +1,6 @@
 {
   "Pi against a scripted model > [TLV5-L07.03-PI-SCRIPTED-01] accumulates transcript and preview across a second turn on the same session": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1031,7 +1031,7 @@
     }
   },
   "Pi against a scripted model > accepts Pi-clamped thinking for a model without an off level": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1763,7 +1763,7 @@
     }
   },
   "Pi against a scripted model > creates the session identity before the first turn settles": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2617,7 +2617,7 @@
     }
   },
   "Pi against a scripted model > discovers and selects a slash-containing provider over an overlapping provider prefix": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3349,7 +3349,7 @@
     }
   },
   "Pi against a scripted model > exposes the scripted model in the catalog and rejects the default model": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3813,7 +3813,7 @@
     }
   },
   "Pi against a scripted model > generates chat titles through the unchanged single-query path": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -4683,7 +4683,7 @@
     }
   },
   "Pi against a scripted model > publishes a boundary when the pinned Pi CLI automatically compacts": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -5474,7 +5474,7 @@
     }
   },
   "Pi against a scripted model > resumes the same native session through the publisher issued after transcript reload": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -6682,7 +6682,7 @@
     }
   },
   "Pi against a scripted model > streams tool use and results before the turn terminal events": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

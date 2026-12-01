@@ -1,6 +1,6 @@
 {
   "carries history once across Claude to Codex to Claude and drains the destination queue": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

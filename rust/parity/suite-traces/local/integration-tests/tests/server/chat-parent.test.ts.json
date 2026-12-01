@@ -1,6 +1,6 @@
 {
   "fork keeps lineage through parent assignment, replacement, clearing and restart": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1877,7 +1877,7 @@
     }
   },
   "handoff keeps lineage through parent assignment, replacement, clearing and restart": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -4187,7 +4187,7 @@
     }
   },
   "parent edits persist, broadcast, and converge through real CLI processes without changing transcripts or order": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

@@ -742,63 +742,78 @@ mismatch, and eight signatures were intermittent. These are observations,
 not counts of contract defects.
 
 Decision: Keep the order the client relies on within one chat on one socket.
-A turn's `chat-messages` precede its terminal-driven processing, stop, and
-finish or failure frames; rows arrive in ordinal order without gaps; other
-ordering dependencies in the web reducers hold. A response or frame must
-make the correct claim about its payload and status, and required frames must
-be delivered. Do not lose or change data. Preserve the original's first
-`await` boundary where a caller or client can observe it under this bar.
+Payloads, status, and required delivery must match. Preserve the original's
+first `await` boundary where a caller or client can observe it under this
+rule, not elsewhere.
 
-Independent interleavings are not contract: different chats or unrelated
-frame types, which concurrent request acquires a lock first, small broadcast
-delays without loss, and a non-turn notice's position relative to an
-independent row when the transcript is valid in either order. A lock winner
-does not excuse an incorrect response about the state that actually won.
+### Original WebSocket order guarantees
 
-Re-publication of an unchanged value. A `chat-processing-updated` or
-`chat-activity-updated` frame that repeats the value the same socket last
-received for that chat tells the client nothing: the client's state is the
-latest value. The original emits such frames depending on timing (an empty
-drain after a late queued-steer consumption, a session-created refresh racing
-the terminal), so their presence is not part of the contract. The comparison
-gates the sequence of distinct values per socket and chat on these two tracks
-and reports dropped re-publications as information. A processing frame repeats
-the last processing frame of that chat even when a run end lies between them;
-the frames that remain keep their positions against the run ends. The same
-holds for `chat-reload-progress`: both implementations send each phase change
-once and then repeat the latest phase and row count every second as a
-heartbeat, so only consecutive progress frames with the same phase and counts
-are collapsed.
-A changed value, a missing phase, and progress after the reply still fail.
-The entire gated processing, activity, or reload progress payload must
-match the last value, not just the phase or row count. Order-free
-re-publication is limited to execution-control and settings snapshots and
-revisioned board, chat-preamble, ticket, and review invalidations. Compare
-their complete payload, revision included, and drop repeats regardless of
-where they arrive on the same socket. Stateless notifications and normalized
-read receipts keep their full multiplicity. Every retained broadcast pairs
-exactly once with a frame on the other side.
-The `transcript-search-status` cadence (A3) repeats a whole pulse at a time:
-both implementations publish phase edges at once and coalesce same-phase
-progress for 250 ms, so the number of pulses varies with timing. A pulse
-whose payloads equal the pulse before it is dropped and counted. The first
-occurrence of each payload, a payload that appears on one side only, the
-final payload, and same-type order stay exact. Two mutations of an already
-indexed chat can emit identical pulses, so this rule cannot detect a missed
-wake from the pulse count alone.
+The original [serializes ledger fanout by chat](https://github.com/cfal/garcon/blob/9beca918c98929b226b8b4cc1aa1e6fb01ceb95a/server/controller/server-event-wiring.ts#L179-L191).
+The strict comparer gates the following tracks rather than the full
+`receiveOrder`, which remains diagnostic:
 
-Controller notices outside a turn. A transcript notice the controller writes
-outside a provider turn (`independentNotices` in
-`parity/src/notice-order.ts`: the inter-agent message outcome, the chat-ID
-disclosure and the agent start outcome) is stored before or after a row that
-commits at the same time, by lane and run, so its stored position is not
-compared. Every such notice must still arrive on both sides with the same
-payload and in order among themselves, ordinals stay contiguous without a
-duplicate or a backward value, and turn rows keep their order once the
-notices are projected out. A kind joins the list only with evidence that the
-original places it differently; any other notice keeps its stored position.
+- Transcript and processing: keep ordinal continuity within a view,
+  turn rows and processing in their recorded order relative to the run
+  outcome, and replacement boundaries for durable rows, notices, and
+  transient permission revisions. Failures without turn-row evidence stay
+  payload-checked but are not turn-order anchors. A Stop acknowledgment may
+  precede trailing provider rows.
+- Session lifetime: keep creation before the recorded provider outcomes
+  when there is one creation and no relocation. Check deletion and the
+  recorded frames that follow it.
+- Reload: keep progress in order before the correlated reply or error;
+  the reply and the separate view-replacement broadcast may interleave.
+- Same-type tracks: keep title, project path, activity, executor state,
+  and search status in order within their chat or socket scope.
+- Terminals: keep attach, replay-truncation, status, takeover, termination,
+  and detaching errors in their contract order per socket, terminal, and
+  attachment. Authentication expiry ends the socket's terminal stream.
+  Takeover permits a later status or termination, not new output or replay.
+  Plain attach replay and live output compare as one byte stream with
+  contiguous sequence numbers; chunk boundaries and the replay/live split
+  are free. Fragmented delivery and replay batches keep their wire tracks.
 
-Projection stamp. A strict golden names the projection that recorded it in
+**Independent interleavings.** Different chats and unrelated frame types
+may interleave. Pong, reconnect snapshots, operational notices, and socket
+faults are not anchors for live chat rows or processing. Broadcasts ending in
+`-invalidated`, execution-control updates, list refreshes, read receipts,
+subscription replies, and settings changes do not impose arrival order.
+Every retained broadcast still pairs with one frame of the same payload.
+Which concurrent request wins a lock may vary; its reply must describe the
+state that actually won.
+
+**Re-publication.** Processing and activity collapse consecutive equal
+values per socket and chat, including a repeated processing value across a
+run end. Reload progress collapses identical heartbeats only before the
+correlated reply. Payload comparison requires the whole frame to match, not
+just phase or row count. Order-free repeats collapse anywhere in the scope
+only for identical execution-control or settings snapshots and revisioned
+board, chat-preamble, ticket, and review invalidations. Stateless invalidations
+and read receipts retain their full multiplicity.
+
+**Search status (A3).** Each implementation publishes phase edges at once
+and coalesces same-phase progress for 250 ms. An immediately repeated
+identical two-frame pulse is diagnostic. The first occurrence of each
+payload, distinct transitions, and final state still match. This can hide
+a missed wake when two mutations would produce the same pulse, so pulse
+count alone does not establish an index wake.
+
+**Non-turn notice placement.** A contiguous notice-only batch without a turn
+may cross an independent row. Both sides must deliver the same notices in the
+same relative order, with no ordinal gaps, duplicates, or reversals. Turn
+rows keep their relative order; unlisted notices keep their stored position.
+The list is explicit:
+
+- `inter-agent-message-outcome`: [immediate self-send](https://github.com/cfal/garcon/blob/f0f3cd561fc89d47e676088734ee740f7de0b800/rust/parity/suite-trace-regressions.json#L67) puts the notice on opposite sides of the terminal row in the dial captures.
+- `chat-id-disclosure`: [Claude immediate-steer](https://github.com/cfal/garcon/commit/de250c89cdef3377968e9e57a67d02ad26f8276b) places it before the tool row on Local Bun and after it on dial-lane Bun.
+- `agent-start-outcome`: `garcon-stop-agent` stores it at ordinal 8 after the parent terminal on Local Bun and at 7 before that terminal on dial-lane Bun.
+- `agent-resume-outcome`: the `garcon-stop-agent` `remove=false` title stores it at ordinal 14 after the parent terminal on Local Bun and at 13 before that terminal on dial-lane Bun, in all three originals per lane.
+
+`pull-request-reviews-invalidated` is the only revisioned invalidation whose intermediate revisions are free. Both the [Bun microtask](https://github.com/cfal/garcon/blob/01c4a39987a1ff1feb9002ec682e6d63a519e367/server/controller/pull-request-reviews/setup.ts#L143-L152) and the [Rust task](https://github.com/cfal/garcon/blob/01c4a39987a1ff1feb9002ec682e6d63a519e367/rust/garcon-controller/src/pull_request_reviews/setup.rs#L198-L219) send the latest revision when they run. The review suite's originals sent 17/16/17 frames in process, versus 15 on native, and final revisions varied between originals. After identical re-publications are removed, revisions must strictly increase and every other payload field must match. A full HTTP trace checks the last invalidation against its own final GET revision; a broadcasts-only trace cannot make that check and relies on the suite's HTTP assertions for final state.
+
+### Recording and consequences
+
+A strict golden names the projection that recorded it in
 `projection`. The comparer refuses a golden with an older or missing stamp and
 reports `stale-golden` for that suite and lane. That is neither a match nor a
 difference: the file is listed for re-recording, because a native capture
@@ -806,6 +821,24 @@ projected later carries tracks the golden never had. `traces record --strict`
 writes stamped goldens, and `GARCON_PARITY_RAW_TRACES` keeps each recorded and
 compared sample's raw capture under a directory so a golden can be projected
 again without a new run.
+
+Strict recording checks reply payloads, gated tracks, and broadcast payloads
+before merging. Structure, counts, status values, revisions and coordinates
+cannot become wildcards. Only explicitly listed volatile scalar fields, such as
+opaque provider IDs, timestamps, measured durations and generated chat titles,
+may vary. The recorder verifies the merged expectation against every original
+sample and reports each wildcard. Fixture markers are correlated aliases, not
+wildcards.
+
+When strict recording finds a differing string, it can retry with a token
+binding learned from corresponding original paths. Only recognized fixture
+tokens that vary between originals are replaced: the surrounding text and
+any fixed token still compare literally. Aliases are assigned in the
+projection's traversal order, shared across broadcasts and replies, and
+distinct aliases cannot bind the same native token. Image data binds by the
+hash of the decoded bytes, preserving its media type. The binding addresses
+and shapes, not the raw tokens, accompany the golden; titles without bindings
+keep their existing projection.
 
 The JavaScript-ordered executor will not be built. The architecture report
 *Scoping Report: JavaScript-Ordered Current-Thread Executor in `garcon-base`*

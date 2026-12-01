@@ -1,6 +1,6 @@
 {
   "Anthropic provider failures > reports protocol failures without fabricating assistant turns and recovers": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

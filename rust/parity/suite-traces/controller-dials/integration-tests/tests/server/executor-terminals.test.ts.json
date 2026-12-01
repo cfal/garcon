@@ -1,5 +1,6 @@
 {
   "real PTYs preserve identity and jobs through browser/controller replacement (remote-controller-dials)": {
+    "projection": 6,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
@@ -709,6 +710,90 @@
         ]
       }
     },
+    "chatOrder": {
+      "terminal": {
+        "1": {
+          "[\"{{terminalId1}}\",\"{{attachmentId1}}\"]": [
+            {
+              "type": "terminal-attached",
+              "chat": null,
+              "detail": []
+            },
+            {
+              "type": "terminal-output",
+              "chat": null,
+              "detail": 1
+            },
+            {
+              "type": "terminal-output",
+              "chat": null,
+              "detail": 2
+            }
+          ],
+          "[\"{{terminalId1}}\",\"{{attachmentId2}}\"]": [
+            {
+              "type": "terminal-attached",
+              "chat": null,
+              "detail": [
+                1,
+                2
+              ]
+            }
+          ]
+        },
+        "2": {
+          "[\"{{terminalId1}}\",\"{{attachmentId3}}\"]": [
+            {
+              "type": "terminal-attached",
+              "chat": null,
+              "detail": [
+                1,
+                2
+              ]
+            },
+            {
+              "type": "terminal-output",
+              "chat": null,
+              "detail": 3
+            }
+          ]
+        }
+      },
+      "terminalStatus": {
+        "2": {
+          "[\"{{terminalId1}}\",\"{{attachmentId3}}\"]": [
+            {
+              "type": "terminal-status",
+              "chat": null,
+              "detail": [
+                "exited",
+                "attached"
+              ]
+            }
+          ]
+        }
+      },
+      "terminalClosure": {
+        "2": {
+          "[\"{{terminalId1}}\",\"{{attachmentId3}}\"]": [
+            {
+              "type": "terminal-terminated",
+              "chat": null
+            }
+          ]
+        }
+      },
+      "executors-changed": {
+        "2": {
+          "global": [
+            {
+              "type": "executors-changed",
+              "chat": null
+            }
+          ]
+        }
+      }
+    },
     "receiveOrder": {
       "1": [
         [
@@ -764,12 +849,6 @@
         ],
         [
           null,
-          "terminal-output",
-          "{{terminalId1}}",
-          3
-        ],
-        [
-          null,
           "terminal-attached",
           "{{terminalId1}}",
           "running",
@@ -792,7 +871,7 @@
           null,
           "terminal-output",
           "{{terminalId1}}",
-          4
+          3
         ],
         [
           null,
@@ -843,6 +922,34 @@
           "executors-changed"
         ]
       ]
+    },
+    "replyPayloads": {
+      "1": {
+        "{{requestOnSocket1-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ]
+      },
+      "2": {
+        "{{requestOnSocket2-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ]
+      }
     }
   }
 }

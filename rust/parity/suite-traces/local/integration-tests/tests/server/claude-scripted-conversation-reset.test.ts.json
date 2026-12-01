@@ -1,6 +1,6 @@
 {
   "scripted Claude conversation reset > [TLV5-CONVERSATION-RESET.01-CLAUDE-SCRIPTED-01] fails a clearing turn and resumes the unchanged native binding": {
-    "projection": 2,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -229,7 +229,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:64]",
+                  "content": "GARCON_LIVE_RESET_OPENING_REPLY_{{token1}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -309,7 +309,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:66]",
+                  "content": "GARCON_LIVE_RESET_RECOVERED_REPLY_{{token2}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -1273,6 +1273,36 @@
           }
         ]
       }
-    }
+    },
+    "tokenAnchors": [
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          2,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          7,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32"
+      }
+    ]
   }
 }

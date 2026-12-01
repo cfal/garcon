@@ -10,8 +10,8 @@ import { compareNamedTrace, loadSuiteTraces, originalOnlyTraceStatus, originalOn
 import { originalOnlyByFile, parseStack, runSuite, selectSuites, suiteEnvironment } from './suites-cli.js';
 import { RESTART_METADATA_REFRESH, broadcastExclusions, isSuiteTracePath, isUnstableOriginal, readTraceExclusions, traceGroup } from './trace-unstable.js';
 import { PROJECTION_VERSION } from './chat-order.js';
-import { compareTraces, formatReceiveOrderObservation, formatTraceDifferences, isStrictGolden, mergeTraces,
-  retainRawCapture, readTraces, strictGolden, writeTraces, type ExcludedFrames, type Traces } from './traces.js';
+import { assertNoUnstableOriginalGoldens, compareTraces, formatReceiveOrderObservation, formatTraceDifferences, isStrictGolden, mergeTraces,
+  recordStrictTraces, retainRawCapture, readTraces, writeTraces, type ExcludedFrames, type Traces } from './traces.js';
 
 export const TRACES_USAGE = `  bun rust/parity/cli.ts traces record --suite <test file>... --out <dir> [--runs <N>] [--broadcasts-only | --strict] [--lane <lane>]
   bun rust/parity/cli.ts traces record --strict --from-raw <root> --suite <test file>... --out <dir> [--runs <N>] [--lane <lane>]
@@ -129,15 +129,12 @@ async function record(repoRoot: string, args: string[]): Promise<number> {
         console.log(`Restart metadata refresh frames left out in ${name}, per run: ${restartRefreshFrames.join(', ')}; ${RESTART_METADATA_REFRESH.reason} (not gating).`);
       }
       const declared = exclusions.filter((entry) => entry.suite === name);
-      const merged = mergeTraces([first!, second!, ...rest], declared);
-      const { problems, noise, unstableBroadcasts } = merged;
-      let golden = merged.golden;
-      if (strict) {
-        const recorded = strictGolden(samples, golden);
-        golden = recorded.golden;
-        for (const { test, difference } of recorded.unstable) {
-          console.log(`UNSTABLE CONTRACT ${lane} ${name} > ${test}: the original's order differs between runs at ${difference.path}`);
-        }
+      const cohort: [Traces, Traces, ...Traces[]] = [first!, second!, ...rest];
+      const recorded = strict ? recordStrictTraces(cohort, declared) : { ...mergeTraces(cohort, declared), unstable: [] };
+      const { problems, noise, unstableBroadcasts, golden } = recorded;
+      for (const { test, difference } of recorded.unstable) {
+        console.log(`UNSTABLE CONTRACT ${lane} ${name} > ${test}: the originals differ at ${difference.path}`,
+          JSON.stringify({ expected: difference.expected, actual: difference.actual }));
       }
       for (const wildcard of noise) console.log(`wildcard ${wildcard}`);
       for (const entry of declared) {
@@ -155,6 +152,7 @@ async function record(repoRoot: string, args: string[]): Promise<number> {
         console.error(formatTraceDifferences(problems));
         failed = true;
       } else {
+        assertNoUnstableOriginalGoldens(golden, declared);
         const recorded = Object.keys(golden.get(name) ?? {}).length;
         if (recorded === 0 && declared.some(isUnstableOriginal)) await rm(join(output, `${name}.json`), { force: true });
         else await writeTraces(output, golden);

@@ -16,7 +16,7 @@ const detachingErrors = new Set(['terminal-unavailable', 'terminal-backpressure'
 // Names the projection a strict golden was recorded with; every golden recorded before the stamp is older.
 // Bump it whenever the projection changes what such a golden holds, because the comparer refuses an older
 // stamp instead of comparing a native capture against tracks the golden never had.
-export const PROJECTION_VERSION = 4;
+export const PROJECTION_VERSION = 6;
 
 export function orderFreeFrame(type: string): boolean {
   return type.endsWith('-invalidated') || [
@@ -42,7 +42,7 @@ export class ChatOrderProjection {
   private readonly terminalClosed = new Set<string>();
   private readonly terminalTakenOver = new Set<string>();
 
-  // Original guarantees and exceptions: /home/ubuntu/tmp/architecture/client-order-contract.md, Section 6.
+  // See ADR-033, "Original WebSocket order guarantees", in rust/DECISIONS.md.
   add({ socket, chat, type, payload, request }: Frame): void {
     if (!isObject(payload)) return;
     const append = (track: string, scope: string, detail?: Json) => {

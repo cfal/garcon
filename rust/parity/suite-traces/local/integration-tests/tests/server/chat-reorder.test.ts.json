@@ -1,6 +1,6 @@
 {
   "chat placements persist across sections and emit only changed invalidations": {
-    "projection": 2,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3845,7 +3845,7 @@
     }
   },
   "root and child moves persist single-ID priorities without rewriting delegation": {
-    "projection": 2,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -5957,9 +5957,7 @@
                 "{{view1}}",
                 7,
                 7,
-                [
-                  7
-                ]
+                []
               ]
             },
             {
@@ -5981,28 +5979,6 @@
                 "{{view1}}",
                 9,
                 9,
-                []
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                10,
-                10,
-                [
-                  10
-                ]
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                11,
-                11,
                 []
               ]
             }
@@ -6233,18 +6209,6 @@
                 "{{view1}}",
                 6,
                 6,
-                [
-                  6
-                ]
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId4}}",
-              "detail": [
-                "{{view1}}",
-                7,
-                7,
                 []
               ]
             }
@@ -6388,6 +6352,33 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
+                6,
+                6,
+                [
+                  6
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                7,
+                7,
+                []
+              ]
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn2}}"
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
                 8,
                 8,
                 [
@@ -6402,33 +6393,6 @@
                 "{{view1}}",
                 9,
                 9,
-                []
-              ]
-            },
-            {
-              "type": "agent-run-finished",
-              "chat": "{{chatId1}}",
-              "detail": "{{turn2}}"
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                10,
-                10,
-                [
-                  10
-                ]
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                11,
-                11,
                 []
               ]
             },
@@ -6593,10 +6557,10 @@
               "chat": "{{chatId4}}",
               "detail": [
                 "{{view1}}",
-                6,
-                6,
+                5,
+                5,
                 [
-                  6
+                  5
                 ]
               ]
             },
@@ -6605,8 +6569,8 @@
               "chat": "{{chatId4}}",
               "detail": [
                 "{{view1}}",
-                7,
-                7,
+                6,
+                6,
                 []
               ]
             },
@@ -6672,16 +6636,6 @@
       "viewMessages": {
         "1": {
           "{{chatId1}}": [
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
-            },
             {
               "type": "chat-messages",
               "chat": "{{chatId1}}",
@@ -6798,11 +6752,6 @@
             }
           ],
           "{{chatId4}}": [
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId4}}",
-              "detail": "{{view1}}"
-            },
             {
               "type": "chat-messages",
               "chat": "{{chatId4}}",
@@ -6968,6 +6917,29 @@
               "type": "chat-title-updated",
               "chat": "{{chatId5}}",
               "detail": "Synthetic third child"
+            }
+          ]
+        }
+      },
+      "viewNotices": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": "{{view1}}"
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": "{{view1}}"
+            }
+          ],
+          "{{chatId4}}": [
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId4}}",
+              "detail": "{{view1}}"
             }
           ]
         }

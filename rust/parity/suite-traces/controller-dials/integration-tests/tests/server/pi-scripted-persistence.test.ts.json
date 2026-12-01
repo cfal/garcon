@@ -1,6 +1,6 @@
 {
   "scripted Pi persistence > [TLV5-A12-PI-SCRIPTED-01] never backfills output lost before Pi persisted it": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -570,7 +570,7 @@
     }
   },
   "scripted Pi persistence > forks a whole session into a distinct file and isolates further turns": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2079,7 +2079,7 @@
     }
   },
   "scripted Pi persistence > imports and reloads a Pi 0.80.10 session without the CLI, then resumes it after installation": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "2": {
         "{{chatId1}}": [
@@ -2801,7 +2801,7 @@
     }
   },
   "scripted Pi persistence > indexes Pi transcripts for provider-neutral search after turns settle": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3963,7 +3963,7 @@
     }
   },
   "scripted Pi persistence > keeps transcript and session file stable across a graceful restart": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -5047,7 +5047,7 @@
     }
   },
   "scripted Pi persistence > restarts empty after a crash and resumes a renamed session on the next turn": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

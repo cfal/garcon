@@ -1,6 +1,6 @@
 {
   "scripted OpenCode steering > [TLV5-CHAT-ID-DISCOVERY.05-OPENCODE-SCRIPTED-01] immediately steers a requested chat ID without creating user input": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1100,7 +1100,7 @@
     }
   },
   "scripted OpenCode steering > batches concurrent FIFO steers after a held reply without a restart": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2332,7 +2332,7 @@
     }
   },
   "scripted OpenCode steering > delivers a steer at the tool boundary without changing a paused future queue": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

@@ -1,6 +1,6 @@
 {
   "offline native deletion retries after restart (remote-executor-dials)": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -958,7 +958,7 @@
     }
   },
   "offline native deletion retries on reconnect (remote-executor-dials)": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

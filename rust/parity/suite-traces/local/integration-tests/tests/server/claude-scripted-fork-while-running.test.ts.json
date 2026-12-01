@@ -1,6 +1,6 @@
 {
   "scripted Claude fork while running > [TLV5-FORK.01-CLAUDE-SCRIPTED-01] refuses a missing exact native anchor without falling back to an older row": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -789,7 +789,7 @@
     }
   },
   "scripted Claude fork while running > forks streamed ledger points during a gated turn and after settlement": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

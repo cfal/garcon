@@ -1,6 +1,6 @@
 {
   "scripted Codex queue lifecycle > drains a queued turn after a running tool turn": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

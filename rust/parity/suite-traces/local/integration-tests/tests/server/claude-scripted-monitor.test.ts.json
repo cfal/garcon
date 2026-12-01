@@ -1,6 +1,6 @@
 {
   "scripted Claude Monitor > owns command events and completion before admitting queued input": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -325,10 +325,10 @@
               {
                 "message": {
                   "content": {
-                    "raw": "Monitor started (task [..base64url:9], expires in 2m unless the source ends first; you get one notice at expiry — re-arm if you still need the watch). You will be notified on each event. Keep working — do not poll or sleep. Events may arrive while you are waiting for the user — an event is not their reply.",
+                    "raw": "Monitor started (task {{token1}}, expires in 2m unless the source ends first; you get one notice at expiry — re-arm if you still need the watch). You will be notified on each event. Keep working — do not poll or sleep. Events may arrive while you are waiting for the user — an event is not their reply.",
                     "toolUseResult": {
                       "persistent": false,
-                      "taskId": "[..base64url:9]",
+                      "taskId": "{{token1}}",
                       "timeoutMs": 120000
                     }
                   },
@@ -1560,12 +1560,12 @@
       "1": {
         "{{requestOnSocket1-1}}": [
           {
+            "serverTime": "{{timestamp}}",
             "processing": {
-              "chats": [],
-              "outcome": "snapshot"
+              "outcome": "snapshot",
+              "chats": []
             },
             "serverInstanceId": "{{uuid}}",
-            "serverTime": "{{timestamp}}",
             "type": "ws-pong"
           }
         ],
@@ -1590,32 +1590,34 @@
           },
           {
             "chatId": "{{chatId1}}",
-            "hasMore": false,
-            "lastOrdinal": 11,
+            "transcriptViewId": "{{uuid}}",
             "messages": [
               {
+                "ordinal": 2,
                 "message": {
+                  "timestamp": "{{timestamp}}",
                   "content": "Synthetic watch input",
                   "metadata": {
                     "upstreamRequestId": "{{uuid}}"
                   },
-                  "timestamp": "{{timestamp}}",
                   "type": "user-message"
-                },
-                "ordinal": 2
+                }
               },
               {
+                "ordinal": 3,
                 "message": {
-                  "maxResults": 1,
-                  "query": "select:Monitor",
                   "timestamp": "{{timestamp}}",
                   "toolId": "toolu_discover_monitor",
+                  "query": "select:Monitor",
+                  "maxResults": 1,
                   "type": "claude-tool-search-tool-use"
-                },
-                "ordinal": 3
+                }
               },
               {
+                "ordinal": 4,
                 "message": {
+                  "timestamp": "{{timestamp}}",
+                  "toolId": "toolu_discover_monitor",
                   "content": {
                     "items": [
                       {
@@ -1632,98 +1634,113 @@
                     }
                   },
                   "isError": false,
-                  "timestamp": "{{timestamp}}",
-                  "toolId": "toolu_discover_monitor",
                   "type": "tool-result"
-                },
-                "ordinal": 4
+                }
               },
               {
+                "ordinal": 5,
                 "message": {
-                  "allowedDomains": [],
-                  "command": "while [ ! -f {{fixture1}}/project/synthetic-event-gate ]; do sleep 0.05; done; printf 'synthetic-watch-event\n'; while [ ! -f {{fixture1}}/project/synthetic-end-gate ]; do sleep 0.05; done",
-                  "description": "Synthetic event watch",
-                  "persistent": false,
-                  "timeoutMs": 120000,
                   "timestamp": "{{timestamp}}",
                   "toolId": "toolu_monitor",
+                  "description": "Synthetic event watch",
+                  "timeoutMs": 120000,
+                  "command": "while [ ! -f {{fixture1}}/project/synthetic-event-gate ]; do sleep 0.05; done; printf 'synthetic-watch-event\n'; while [ ! -f {{fixture1}}/project/synthetic-end-gate ]; do sleep 0.05; done",
+                  "persistent": false,
+                  "allowedDomains": [],
                   "type": "claude-monitor-tool-use"
-                },
-                "ordinal": 5
+                }
               },
               {
+                "ordinal": 6,
                 "message": {
+                  "timestamp": "{{timestamp}}",
+                  "toolId": "toolu_monitor",
                   "content": {
-                    "raw": "Monitor started (task [..base64url:9], expires in 2m unless the source ends first; you get one notice at expiry — re-arm if you still need the watch). You will be notified on each event. Keep working — do not poll or sleep. Events may arrive while you are waiting for the user — an event is not their reply.",
+                    "raw": "Monitor started (task {{token1}}, expires in 2m unless the source ends first; you get one notice at expiry — re-arm if you still need the watch). You will be notified on each event. Keep working — do not poll or sleep. Events may arrive while you are waiting for the user — an event is not their reply.",
                     "toolUseResult": {
                       "persistent": false,
-                      "taskId": "[..base64url:9]",
+                      "taskId": "{{token1}}",
                       "timeoutMs": 120000
                     }
                   },
                   "isError": false,
-                  "timestamp": "{{timestamp}}",
-                  "toolId": "toolu_monitor",
                   "type": "tool-result"
-                },
-                "ordinal": 6
+                }
               },
               {
+                "ordinal": 7,
                 "message": {
+                  "timestamp": "{{timestamp}}",
                   "content": "Synthetic watch armed",
-                  "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
-                },
-                "ordinal": 7
+                }
               },
               {
+                "ordinal": 8,
                 "message": {
+                  "timestamp": "{{timestamp}}",
                   "content": "Synthetic watch event observed",
-                  "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
-                },
-                "ordinal": 8
+                }
               },
               {
+                "ordinal": 9,
                 "message": {
+                  "timestamp": "{{timestamp}}",
                   "content": "Synthetic watch ended",
-                  "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
-                },
-                "ordinal": 9
+                }
               },
               {
+                "ordinal": 10,
                 "message": {
+                  "timestamp": "{{timestamp}}",
                   "content": "Synthetic successor input",
                   "metadata": {
                     "upstreamRequestId": "{{uuid}}"
                   },
-                  "timestamp": "{{timestamp}}",
                   "type": "user-message"
-                },
-                "ordinal": 10
+                }
               },
               {
+                "ordinal": 11,
                 "message": {
-                  "content": "Synthetic successor reply",
                   "timestamp": "{{timestamp}}",
+                  "content": "Synthetic successor reply",
                   "type": "assistant-message"
-                },
-                "ordinal": 11
+                }
               }
             ],
-            "nextBeforeOrdinal": null,
-            "pageNewestOrdinal": 11,
+            "lastOrdinal": 11,
             "pageOldestOrdinal": 2,
-            "transcriptViewId": "{{uuid}}",
+            "pageNewestOrdinal": 11,
+            "nextBeforeOrdinal": null,
+            "hasMore": false,
             "type": "chat-reloaded"
           }
         ]
       }
-    }
+    },
+    "tokenAnchors": [
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          5,
+          "messages",
+          0,
+          "message",
+          "content",
+          "raw"
+        ],
+        "slot": 0,
+        "kind": "task:b9"
+      }
+    ]
   },
   "scripted Claude Monitor > owns socket events and completion before admitting queued input": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2044,10 +2061,10 @@
               {
                 "message": {
                   "content": {
-                    "raw": "Monitor started (task [..base64url:9], expires in 2m unless the source ends first; you get one notice at expiry — re-arm if you still need the watch). You will be notified on each event. Keep working — do not poll or sleep. Events may arrive while you are waiting for the user — an event is not their reply.",
+                    "raw": "Monitor started (task {{token1}}, expires in 2m unless the source ends first; you get one notice at expiry — re-arm if you still need the watch). You will be notified on each event. Keep working — do not poll or sleep. Events may arrive while you are waiting for the user — an event is not their reply.",
                     "toolUseResult": {
                       "persistent": false,
-                      "taskId": "[..base64url:9]",
+                      "taskId": "{{token1}}",
                       "timeoutMs": 120000
                     }
                   },
@@ -3513,12 +3530,12 @@
       "1": {
         "{{requestOnSocket1-1}}": [
           {
+            "serverTime": "{{timestamp}}",
             "processing": {
-              "chats": [],
-              "outcome": "snapshot"
+              "outcome": "snapshot",
+              "chats": []
             },
             "serverInstanceId": "{{uuid}}",
-            "serverTime": "{{timestamp}}",
             "type": "ws-pong"
           }
         ],
@@ -3543,32 +3560,34 @@
           },
           {
             "chatId": "{{chatId1}}",
-            "hasMore": false,
-            "lastOrdinal": 11,
+            "transcriptViewId": "{{uuid}}",
             "messages": [
               {
+                "ordinal": 2,
                 "message": {
+                  "timestamp": "{{timestamp}}",
                   "content": "Synthetic watch input",
                   "metadata": {
                     "upstreamRequestId": "{{uuid}}"
                   },
-                  "timestamp": "{{timestamp}}",
                   "type": "user-message"
-                },
-                "ordinal": 2
+                }
               },
               {
+                "ordinal": 3,
                 "message": {
-                  "maxResults": 1,
-                  "query": "select:Monitor",
                   "timestamp": "{{timestamp}}",
                   "toolId": "toolu_discover_monitor",
+                  "query": "select:Monitor",
+                  "maxResults": 1,
                   "type": "claude-tool-search-tool-use"
-                },
-                "ordinal": 3
+                }
               },
               {
+                "ordinal": 4,
                 "message": {
+                  "timestamp": "{{timestamp}}",
+                  "toolId": "toolu_discover_monitor",
                   "content": {
                     "items": [
                       {
@@ -3585,99 +3604,114 @@
                     }
                   },
                   "isError": false,
-                  "timestamp": "{{timestamp}}",
-                  "toolId": "toolu_discover_monitor",
                   "type": "tool-result"
-                },
-                "ordinal": 4
+                }
               },
               {
+                "ordinal": 5,
                 "message": {
-                  "description": "Synthetic event watch",
-                  "timeoutMs": 120000,
                   "timestamp": "{{timestamp}}",
                   "toolId": "toolu_monitor",
-                  "type": "claude-monitor-tool-use",
+                  "description": "Synthetic event watch",
+                  "timeoutMs": 120000,
+                  "webSocketUrl": "ws://{{loopback}}:{{port4}}/events",
                   "webSocketProtocols": [
                     "synthetic-events"
                   ],
-                  "webSocketUrl": "ws://{{loopback}}:{{port4}}/events"
-                },
-                "ordinal": 5
+                  "type": "claude-monitor-tool-use"
+                }
               },
               {
+                "ordinal": 6,
                 "message": {
+                  "timestamp": "{{timestamp}}",
+                  "toolId": "toolu_monitor",
                   "content": {
-                    "raw": "Monitor started (task [..base64url:9], expires in 2m unless the source ends first; you get one notice at expiry — re-arm if you still need the watch). You will be notified on each event. Keep working — do not poll or sleep. Events may arrive while you are waiting for the user — an event is not their reply.",
+                    "raw": "Monitor started (task {{token1}}, expires in 2m unless the source ends first; you get one notice at expiry — re-arm if you still need the watch). You will be notified on each event. Keep working — do not poll or sleep. Events may arrive while you are waiting for the user — an event is not their reply.",
                     "toolUseResult": {
                       "persistent": false,
-                      "taskId": "[..base64url:9]",
+                      "taskId": "{{token1}}",
                       "timeoutMs": 120000
                     }
                   },
                   "isError": false,
-                  "timestamp": "{{timestamp}}",
-                  "toolId": "toolu_monitor",
                   "type": "tool-result"
-                },
-                "ordinal": 6
+                }
               },
               {
+                "ordinal": 7,
                 "message": {
+                  "timestamp": "{{timestamp}}",
                   "content": "Synthetic watch armed",
-                  "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
-                },
-                "ordinal": 7
+                }
               },
               {
+                "ordinal": 8,
                 "message": {
+                  "timestamp": "{{timestamp}}",
                   "content": "Synthetic watch event observed",
-                  "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
-                },
-                "ordinal": 8
+                }
               },
               {
+                "ordinal": 9,
                 "message": {
+                  "timestamp": "{{timestamp}}",
                   "content": "Synthetic watch ended",
-                  "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
-                },
-                "ordinal": 9
+                }
               },
               {
+                "ordinal": 10,
                 "message": {
+                  "timestamp": "{{timestamp}}",
                   "content": "Synthetic successor input",
                   "metadata": {
                     "upstreamRequestId": "{{uuid}}"
                   },
-                  "timestamp": "{{timestamp}}",
                   "type": "user-message"
-                },
-                "ordinal": 10
+                }
               },
               {
+                "ordinal": 11,
                 "message": {
-                  "content": "Synthetic successor reply",
                   "timestamp": "{{timestamp}}",
+                  "content": "Synthetic successor reply",
                   "type": "assistant-message"
-                },
-                "ordinal": 11
+                }
               }
             ],
-            "nextBeforeOrdinal": null,
-            "pageNewestOrdinal": 11,
+            "lastOrdinal": 11,
             "pageOldestOrdinal": 2,
-            "transcriptViewId": "{{uuid}}",
+            "pageNewestOrdinal": 11,
+            "nextBeforeOrdinal": null,
+            "hasMore": false,
             "type": "chat-reloaded"
           }
         ]
       }
-    }
+    },
+    "tokenAnchors": [
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          7,
+          "messages",
+          0,
+          "message",
+          "content",
+          "raw"
+        ],
+        "slot": 0,
+        "kind": "task:s9"
+      }
+    ]
   },
   "scripted Claude Monitor > retires a Monitor on expiry without contaminating the next input": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3943,10 +3977,10 @@
               {
                 "message": {
                   "content": {
-                    "raw": "Monitor started (task [..base64url:9], expires in 3s unless the source ends first; you get one notice at expiry — re-arm if you still need the watch). You will be notified on each event. Keep working — do not poll or sleep. Events may arrive while you are waiting for the user — an event is not their reply.",
+                    "raw": "Monitor started (task {{token1}}, expires in 3s unless the source ends first; you get one notice at expiry — re-arm if you still need the watch). You will be notified on each event. Keep working — do not poll or sleep. Events may arrive while you are waiting for the user — an event is not their reply.",
                     "toolUseResult": {
                       "persistent": false,
-                      "taskId": "[..base64url:9]",
+                      "taskId": "{{token1}}",
                       "timeoutMs": 3000
                     }
                   },
@@ -5015,10 +5049,27 @@
           }
         ]
       }
-    }
+    },
+    "tokenAnchors": [
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          5,
+          "messages",
+          0,
+          "message",
+          "content",
+          "raw"
+        ],
+        "slot": 0,
+        "kind": "task:b9"
+      }
+    ]
   },
   "scripted Claude Monitor > retires a Monitor on failure without contaminating the next input": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -5284,10 +5335,10 @@
               {
                 "message": {
                   "content": {
-                    "raw": "Monitor started (task [..base64url:9], expires in 2m unless the source ends first; you get one notice at expiry — re-arm if you still need the watch). You will be notified on each event. Keep working — do not poll or sleep. Events may arrive while you are waiting for the user — an event is not their reply.",
+                    "raw": "Monitor started (task {{token1}}, expires in 2m unless the source ends first; you get one notice at expiry — re-arm if you still need the watch). You will be notified on each event. Keep working — do not poll or sleep. Events may arrive while you are waiting for the user — an event is not their reply.",
                     "toolUseResult": {
                       "persistent": false,
-                      "taskId": "[..base64url:9]",
+                      "taskId": "{{token1}}",
                       "timeoutMs": 120000
                     }
                   },
@@ -6356,10 +6407,27 @@
           }
         ]
       }
-    }
+    },
+    "tokenAnchors": [
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          5,
+          "messages",
+          0,
+          "message",
+          "content",
+          "raw"
+        ],
+        "slot": 0,
+        "kind": "task:b9"
+      }
+    ]
   },
   "scripted Claude Monitor > retires a Monitor on stop without contaminating the next input": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -6649,10 +6717,10 @@
               {
                 "message": {
                   "content": {
-                    "raw": "Monitor started (task [..base64url:9], expires in 2m unless the source ends first; you get one notice at expiry — re-arm if you still need the watch). You will be notified on each event. Keep working — do not poll or sleep. Events may arrive while you are waiting for the user — an event is not their reply.",
+                    "raw": "Monitor started (task {{token1}}, expires in 2m unless the source ends first; you get one notice at expiry — re-arm if you still need the watch). You will be notified on each event. Keep working — do not poll or sleep. Events may arrive while you are waiting for the user — an event is not their reply.",
                     "toolUseResult": {
                       "persistent": false,
-                      "taskId": "[..base64url:9]",
+                      "taskId": "{{token1}}",
                       "timeoutMs": 120000
                     }
                   },
@@ -7729,6 +7797,23 @@
           }
         ]
       }
-    }
+    },
+    "tokenAnchors": [
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          5,
+          "messages",
+          0,
+          "message",
+          "content",
+          "raw"
+        ],
+        "slot": 0,
+        "kind": "task:b9"
+      }
+    ]
   }
 }
