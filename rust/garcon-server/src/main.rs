@@ -5,6 +5,7 @@ mod native_controller;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
+    garcon_controller::server::install_panic_hook();
     let mut args = std::env::args().skip(1);
     if args.next().as_deref() == Some("executor") {
         // SAFETY: no runtime or threads have started.
