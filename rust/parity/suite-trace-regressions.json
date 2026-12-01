@@ -39,7 +39,7 @@
         "path": "$.broadcasts[\"[null,\\\"pull-request-reviews-invalidated\\\"]\"][\"1\"]",
         "expected": "17 items",
         "actual": "15 items: [{\"revision\":1,\"type\":\"pull-request-reviews-invalidated\"},{\"revision\":3,\"type\":\"pull-request-reviews-invalidated\"},{\"...",
-        "note": "Two fewer PR-review invalidations inside the stream in both native samples, with the final revision and per-chat tracks delivered."
+        "note": "Two fewer intermediate PR-review invalidations with the final revision and per-chat tracks delivered. Accepted coalescing class; open until the projection checks monotonic revisions and the final revision."
       },
       {
         "suite": "integration-tests/tests/server/pull-request-reviews.test.ts",
@@ -47,7 +47,7 @@
         "path": "$.broadcasts[\"[null,\\\"pull-request-reviews-invalidated\\\"]\"][\"1\"]",
         "expected": "17 items",
         "actual": "15 items: [{\"revision\":1,\"type\":\"pull-request-reviews-invalidated\"},{\"revision\":3,\"type\":\"pull-request-reviews-invalidated\"},{\"...",
-        "note": "Two fewer PR-review invalidations inside the stream in both native samples, with the final revision and per-chat tracks delivered."
+        "note": "Two fewer intermediate PR-review invalidations with the final revision and per-chat tracks delivered. Accepted coalescing class; open until the projection checks monotonic revisions and the final revision."
       }
     ],
     "controller-dials": [
