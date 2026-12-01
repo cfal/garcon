@@ -52,7 +52,7 @@ async fn reapplies_an_explicitly_saved_default_to_a_turn_with_a_bypass_override(
             .request_permission(&started.agent_session_id, "explicit-reset");
         wait_for(|| permission_requested(&h.events)).await;
         assert!(h.agent.answers("permission-1").is_empty());
-        h.runtime.shutdown();
+        h.runtime.shutdown().await;
     })
     .await;
 }
@@ -92,7 +92,7 @@ async fn preserves_explicit_approval_during_a_cold_resume_when_only_the_saved_mo
             h.agent.result_for("permission-1"),
             Some(json!({ "outcome": { "outcome": "cancelled" } }))
         );
-        h.runtime.shutdown();
+        h.runtime.shutdown().await;
     })
     .await;
 }
@@ -183,7 +183,7 @@ async fn publishes_the_handoff_seed_receipt_only_when_the_first_prompt_is_writte
             )
             .unwrap()
         );
-        h.runtime.shutdown();
+        h.runtime.shutdown().await;
     })
     .await;
 }
@@ -244,7 +244,7 @@ async fn does_not_acknowledge_a_handoff_when_the_child_closes_stdin_before_confi
         assert!(started.is_err());
         assert_eq!(admission.marks.get(), 1);
         assert_eq!(count(&events, "session"), 0);
-        runtime.shutdown();
+        runtime.shutdown().await;
     })
     .await;
 }
@@ -277,7 +277,7 @@ async fn closes_an_unregistered_start(cause: Cause) {
     match cause {
         Cause::Cancel => admission.abort(),
         Cause::Shutdown => {
-            h.runtime.shutdown();
+            h.runtime.shutdown().await;
             h.runtime.start_purge_timer();
         }
     }
@@ -287,7 +287,7 @@ async fn closes_an_unregistered_start(cause: Cause) {
     assert!(joined(start).await.is_err());
     assert!(activated.borrow().is_empty());
     assert!(h.agent.requests("session/prompt").is_empty());
-    h.runtime.shutdown();
+    h.runtime.shutdown().await;
 }
 
 #[tokio::test]
@@ -327,7 +327,7 @@ async fn cancels_a_cold_restore_without_retaining_its_process_or_blocking_a_fres
             .on_prompt(|fake, _| fake.end_prompt("end_turn", None));
         h.runtime.run_turn(h.resume("saved")).await.unwrap();
         assert_eq!(h.agent.requests("session/resume").len(), 2);
-        h.runtime.shutdown();
+        h.runtime.shutdown().await;
     })
     .await;
 }
@@ -379,7 +379,7 @@ async fn never_writes_a_prompt_if_admission_closes_while_mark_started_is_pending
         gate.resolve(());
         assert_rejects(joined(start).await, "aborted");
         assert!(h.agent.requests("session/prompt").is_empty());
-        h.runtime.shutdown();
+        h.runtime.shutdown().await;
     })
     .await;
 }
@@ -430,7 +430,7 @@ async fn fences_both_restore_waiters_at_every_handoff_from_native_reply_through_
             let _ = joined(first).await;
             let _ = joined(second).await;
             assert_eq!(h.agent.requests("session/resume").len(), 1);
-            h.runtime.shutdown();
+            h.runtime.shutdown().await;
         }
     })
     .await;
@@ -481,7 +481,7 @@ async fn leaves_the_replacement_process_failure_with_its_owning_prompt() {
         joined(retired).await.unwrap();
         h.agent.end_prompt("end_turn", None);
         assert_rejects(joined(replacement).await, "synthetic failure");
-        h.runtime.shutdown();
+        h.runtime.shutdown().await;
     })
     .await;
 }
@@ -502,7 +502,7 @@ async fn lets_session_new_report_a_sign_in_error_when_no_in_band_authentication_
             h.agent.received_methods(),
             ["initialize", "notifications/initialized", "session/new"]
         );
-        h.runtime.shutdown();
+        h.runtime.shutdown().await;
     })
     .await;
 }
@@ -528,7 +528,7 @@ async fn shares_one_restore_between_turns_that_arrive_together() {
         assert_eq!(statuses, [false, true]);
         assert_eq!(h.agent.requests("session/resume").len(), 1);
         assert_eq!(h.agent.requests("session/prompt").len(), 2);
-        h.runtime.shutdown();
+        h.runtime.shutdown().await;
     })
     .await;
 }
@@ -561,7 +561,7 @@ async fn leaves_no_session_behind_when_a_restore_fails_partway() {
             .unwrap();
         assert_eq!(h.agent.requests("session/resume").len(), 2);
         assert_eq!(h.agent.requests("session/prompt").len(), 2);
-        h.runtime.shutdown();
+        h.runtime.shutdown().await;
     })
     .await;
 }
@@ -612,7 +612,7 @@ async fn does_not_restore_a_session_its_chat_released_while_a_follow_up_waited()
         assert_rejects(joined(follow_up).await, "was released");
         assert_eq!(h.agent.requests("initialize").len(), 1);
         assert_eq!(h.agent.requests("session/prompt").len(), 1);
-        h.runtime.shutdown();
+        h.runtime.shutdown().await;
     })
     .await;
 }
@@ -646,7 +646,7 @@ async fn shares_a_replacement_restore_between_waiters_after_a_restore_fails() {
         drop(waiters);
 
         assert_eq!(h.agent.requests("session/resume").len(), 2);
-        h.runtime.shutdown();
+        h.runtime.shutdown().await;
     })
     .await;
 }
@@ -693,7 +693,7 @@ async fn does_not_register_a_session_that_finishes_starting_after_shutdown() {
         h.agent.new_session_gate.replace(Some(gate.clone()));
         let start = launch(h.owned().start_session(h.start()));
         wait_for_requests(&h.agent, "session/new", 1).await;
-        h.runtime.shutdown();
+        h.runtime.shutdown().await;
         gate.resolve(());
         assert_rejects(
             joined(start).await,
@@ -731,7 +731,7 @@ async fn lets_a_turn_that_arrives_after_a_release_restore_the_session_afresh() {
         );
         joined(later).await.unwrap();
         assert_eq!(h.agent.requests("session/resume").len(), 2);
-        h.runtime.shutdown();
+        h.runtime.shutdown().await;
     })
     .await;
 }
@@ -765,7 +765,7 @@ async fn reports_a_session_being_restored_as_busy_to_project_path_updates() {
         );
         gate.resolve(());
         joined(turn).await.unwrap();
-        h.runtime.shutdown();
+        h.runtime.shutdown().await;
     })
     .await;
 }
@@ -778,7 +778,7 @@ async fn does_not_register_a_restore_that_starts_after_shutdown() {
             .on_prompt(|fake, _| fake.end_prompt("end_turn", None));
         let started = h.runtime.start_session(h.start()).await.unwrap();
         wait_for(|| run_ended(&h.events).len() == 1).await;
-        h.runtime.shutdown();
+        h.runtime.shutdown().await;
 
         assert_rejects(
             h.runtime
@@ -797,7 +797,7 @@ async fn does_not_register_a_restore_that_starts_after_shutdown() {
 async fn does_not_spawn_agy_for_a_start_that_arrives_after_shutdown() {
     support::bounded(async {
         let h = Harness::default();
-        h.runtime.shutdown();
+        h.runtime.shutdown().await;
         assert_rejects(
             h.runtime.start_session(h.start()).await,
             "runtime is shutting down",

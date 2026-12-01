@@ -93,7 +93,7 @@ impl Cursor {
 
 impl Drop for Cursor {
     fn drop(&mut self) {
-        self.runtime.shutdown();
+        drop(self.runtime.shutdown());
     }
 }
 

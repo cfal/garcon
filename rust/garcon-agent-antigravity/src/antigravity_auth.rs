@@ -8,7 +8,8 @@ use garcon_agents_common::{
     acp::{
         client::{AcpClient, AcpClientOptions},
         protocol::garcon_initialize_params,
-        transport::{AcpSpawnSpec, AcpTransport, AcpTransportOptions},
+        shutdown::AcpShutdown,
+        transport::{AcpCommand, AcpSpawnSpec, AcpTransport, AcpTransportOptions},
     },
     auth::cli_login_controller::CliLoginCommand,
     shared::shared_probe::{InFlightProbes, SharedProbe, shared_probe, wait_unless_aborted},
@@ -82,6 +83,11 @@ impl AntigravityProbes {
             let config = self.config.clone();
             let listings = self.listings.clone();
             Box::pin(async move {
+                let _admitted = config
+                    .shutdown
+                    .as_ref()
+                    .map(AcpShutdown::admit)
+                    .transpose()?;
                 let result = run_antigravity_models(&config, MODELS_TIMEOUT).await;
                 microtask_hop().await;
                 let mut listings = listings.borrow_mut();
@@ -104,6 +110,9 @@ impl AntigravityProbes {
     }
 
     pub async fn list_models(&self) -> ExecutorResult<AntigravityCliResult> {
+        if let Some(shutdown) = &self.config.shutdown {
+            shutdown.assert_open()?;
+        }
         let key = self.models_key()?;
         let listing = self.listings.borrow().get(&key).cloned();
         if let Some(listing) = listing {
@@ -141,11 +150,21 @@ impl AntigravityProbes {
 }
 
 async fn authenticate_once(config: &AntigravityConfig) -> ExecutorResult<bool> {
+    let _admitted = config
+        .shutdown
+        .as_ref()
+        .map(AcpShutdown::admit)
+        .transpose()?;
+    let transport = AcpTransport::new(AcpTransportOptions {
+        request_timeout_ms: Some(AUTHENTICATE_PROBE_TIMEOUT_MS as f64),
+        ..Default::default()
+    });
+    let transport = match &config.shutdown {
+        Some(shutdown) => transport.with_shutdown(shutdown.clone()),
+        None => transport,
+    };
     let client = AcpClient::new(
-        AcpTransport::new(AcpTransportOptions {
-            request_timeout_ms: Some(AUTHENTICATE_PROBE_TIMEOUT_MS as f64),
-            ..Default::default()
-        }),
+        transport,
         AcpClientOptions {
             initialize: garcon_initialize_params(None)?,
             authenticate_method_id: Some(config.auth_method()?.into()),
@@ -242,7 +261,10 @@ async fn check_version(
     binary: &str,
     signal: &CancellationToken,
 ) -> ExecutorResult<()> {
-    let mut child = Command::new(binary)
+    let shutdown = config.shutdown.as_ref();
+    let _admitted = shutdown.map(AcpShutdown::admit).transpose()?;
+    let mut command = Command::new(binary);
+    command
         .arg("--version")
         .env_clear()
         .envs(
@@ -253,25 +275,30 @@ async fn check_version(
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|error| classify_launch_error(error.into(), Some(binary)))?;
+        .kill_on_drop(true);
+    let child = AcpCommand::spawn(&mut command, shutdown, |error| {
+        classify_launch_error(error.into(), Some(binary))
+    })?;
+    let stopping = shutdown.map(AcpShutdown::signal);
     let status = wait_unless_aborted(
-        async {
-            match timeout(
-                Duration::from_millis(AUTHENTICATE_PROBE_TIMEOUT_MS),
-                child.wait(),
-            )
-            .await
-            {
-                Ok(result) => Ok::<_, Box<dyn std::error::Error>>(Some(result?)),
-                Err(_) => Ok(None),
-            }
-        },
+        wait_unless_aborted(
+            async {
+                match timeout(
+                    Duration::from_millis(AUTHENTICATE_PROBE_TIMEOUT_MS),
+                    child.wait(),
+                )
+                .await
+                {
+                    Ok(result) => Ok::<_, Box<dyn std::error::Error>>(Some(result?)),
+                    Err(_) => Ok(None),
+                }
+            },
+            stopping.as_ref(),
+        ),
         Some(signal),
     )
     .await?;
-    if !status.is_some_and(|status| status.success()) {
+    if status != Some(0) {
         return Err("Antigravity CLI version check failed.".into());
     }
     Ok(())

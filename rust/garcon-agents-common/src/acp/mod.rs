@@ -12,6 +12,7 @@ pub mod reconnect_policy;
 pub mod runtime_helpers;
 mod runtime_session;
 pub mod runtime_types;
+pub mod shutdown;
 pub mod single_query;
 pub mod transport;
 pub mod turn_prompts;

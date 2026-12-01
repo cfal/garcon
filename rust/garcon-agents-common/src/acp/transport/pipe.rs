@@ -4,24 +4,24 @@
 //! its environment with the one it is given (leaving out a variable whose
 //! value is `undefined`), and resolves `exited` to 128 plus the signal.
 
-use std::cell::{Cell, RefCell};
+#[cfg(unix)]
+use std::cell::Cell;
+use std::cell::RefCell;
 use std::ffi::OsStr;
 use std::future::Future;
 use std::io;
-#[cfg(unix)]
-use std::os::fd::AsFd;
 use std::pin::Pin;
 use std::process::{ExitStatus, Stdio};
 use std::rc::Rc;
 use std::task::{Context, Poll, Waker};
-#[cfg(unix)]
-use std::{fs::File, io::Write};
 
 use futures::FutureExt;
 use futures::future::{LocalBoxFuture, Shared};
 use garcon_interface::resources::ExecutorResult;
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::process::{ChildStdin, Command};
+use tokio::process::{Child, ChildStdin, Command};
+#[cfg(windows)]
+use tokio_util::sync::CancellationToken;
 
 use super::{
     AcpProcess, AcpSignal, AcpSpawnSpec, AcpStdin, AcpStdinHandle, ExitedFuture, StdinReport,
@@ -50,12 +50,19 @@ pub(super) fn spawn(spec: &AcpSpawnSpec) -> ExecutorResult<Box<dyn AcpProcess>> 
             command.env(name, value);
         }
     }
-    let mut child = command.spawn().map_err(|error| {
+    let child = command.spawn().map_err(|error| {
         let get = |name| spec.env.get(name).and_then(Option::as_deref);
         let path = get("PATH").or_else(|| get("Path")).map(OsStr::new);
         spawn_failure_in(&spec.command, path, error)
     })?;
+    Ok(from_child(child))
+}
+
+pub(super) fn from_child(mut child: Child) -> Box<dyn AcpProcess> {
+    #[cfg(unix)]
     let pid = Rc::new(Cell::new(child.id()));
+    #[cfg(windows)]
+    let terminate = CancellationToken::new();
     let stdout = child
         .stdout
         .take()
@@ -65,7 +72,7 @@ pub(super) fn spawn(spec: &AcpSpawnSpec) -> ExecutorResult<Box<dyn AcpProcess>> 
         .take()
         .map(|stderr| Box::new(stderr) as Box<dyn AsyncRead + Unpin>);
     let stdin = Rc::new(RefCell::new(PipeStdin {
-        stdin: child.stdin.take().map(PipeWriter::new).transpose()?,
+        stdin: child.stdin.take().map(PipeWriter::new),
         buffer: Vec::new(),
         head: 0,
         written: 0,
@@ -74,11 +81,25 @@ pub(super) fn spawn(spec: &AcpSpawnSpec) -> ExecutorResult<Box<dyn AcpProcess>> 
         flush_error: None,
     }));
     let waited: Waited = {
+        #[cfg(unix)]
         let pid = Rc::clone(&pid);
+        #[cfg(windows)]
+        let terminate = terminate.clone();
         let waited = Rc::clone(&stdin);
         let waiting: LocalBoxFuture<'static, Result<i32, Rc<io::Error>>> = Box::pin(async move {
+            #[cfg(unix)]
             let status = child.wait().await;
+            #[cfg(unix)]
             pid.set(None);
+            #[cfg(windows)]
+            let status = tokio::select! {
+                biased;
+                status = child.wait() => status,
+                () = terminate.cancelled() => {
+                    child.start_kill()?;
+                    child.wait().await
+                }
+            };
             {
                 let mut stdin = waited.borrow_mut();
                 stdin.closed = true;
@@ -94,17 +115,23 @@ pub(super) fn spawn(spec: &AcpSpawnSpec) -> ExecutorResult<Box<dyn AcpProcess>> 
         });
         waiting.shared()
     };
-    Ok(Box::new(SpawnedProcess {
+    Box::new(SpawnedProcess {
+        #[cfg(unix)]
         pid,
+        #[cfg(windows)]
+        terminate,
         stdin: Some(Rc::new(RefCell::new(PipeStdinHandle(stdin))) as AcpStdinHandle),
         stdout,
         stderr,
         waited,
-    }))
+    })
 }
 
 struct SpawnedProcess {
+    #[cfg(unix)]
     pid: Rc<Cell<Option<u32>>>,
+    #[cfg(windows)]
+    terminate: CancellationToken,
     stdin: Option<AcpStdinHandle>,
     stdout: Option<Box<dyn AsyncRead + Unpin>>,
     stderr: Option<Box<dyn AsyncRead + Unpin>>,
@@ -135,23 +162,14 @@ impl AcpProcess for SpawnedProcess {
     }
 
     fn kill(&mut self, signal: AcpSignal) {
-        let Some(pid) = self.pid.get() else {
-            return;
-        };
         #[cfg(unix)]
-        if let Ok(pid) = i32::try_from(pid) {
+        if let Some(pid) = self.pid.get().and_then(|pid| i32::try_from(pid).ok()) {
             let _ = signal_process(pid, signal);
         }
         #[cfg(windows)]
         {
             let _ = signal;
-            // TerminateProcess is what both signals mean on Windows.
-            let _ = std::process::Command::new("taskkill")
-                .args(["/PID", &pid.to_string(), "/F"])
-                .stdin(Stdio::null())
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .spawn();
+            self.terminate.cancel();
         }
     }
 }
@@ -174,32 +192,22 @@ fn exit_code(status: ExitStatus) -> i32 {
     }
 }
 
-#[cfg(unix)]
-struct PipeWriter {
-    immediate: File,
-    pending: ChildStdin,
-}
+struct PipeWriter(ChildStdin);
 
 #[cfg(unix)]
 impl PipeWriter {
-    fn new(stdin: ChildStdin) -> io::Result<Self> {
-        // Duplicating the descriptor keeps the original pipe's nonblocking
-        // mode, which `into_owned_fd` would reset.
-        let immediate = File::from(stdin.as_fd().try_clone_to_owned()?);
+    fn new(stdin: ChildStdin) -> Self {
         #[cfg(test)]
         {
             use std::os::fd::AsRawFd;
             // SAFETY: F_GETFL reads flags from the live descriptor owned by the File.
-            let flags = unsafe { libc::fcntl(immediate.as_raw_fd(), libc::F_GETFL) };
+            let flags = unsafe { libc::fcntl(stdin.as_raw_fd(), libc::F_GETFL) };
             assert!(
                 flags >= 0 && flags & libc::O_NONBLOCK != 0,
                 "ACP stdin must not block"
             );
         }
-        Ok(Self {
-            immediate,
-            pending: stdin,
-        })
+        Self(stdin)
     }
 
     fn write(
@@ -210,22 +218,19 @@ impl PipeWriter {
         let Some(context) = context else {
             // Tokio may not have polled the reactor for the pipe's initial
             // writable event yet. The nonblocking write can still succeed.
-            return match self.immediate.write(bytes) {
+            return match nix::unistd::write(&self.0, bytes).map_err(io::Error::from) {
                 Err(error) if error.kind() == io::ErrorKind::WouldBlock => Poll::Pending,
                 result => Poll::Ready(result),
             };
         };
-        Pin::new(&mut self.pending).poll_write(context, bytes)
+        Pin::new(&mut self.0).poll_write(context, bytes)
     }
 }
 
 #[cfg(windows)]
-struct PipeWriter(ChildStdin);
-
-#[cfg(windows)]
 impl PipeWriter {
-    fn new(stdin: ChildStdin) -> io::Result<Self> {
-        Ok(Self(stdin))
+    fn new(stdin: ChildStdin) -> Self {
+        Self(stdin)
     }
 
     fn write(

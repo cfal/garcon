@@ -16,6 +16,8 @@ use tokio::time::timeout;
 
 use super::*;
 use crate::acp::event_converter::AcpSessionUpdateContext;
+use crate::acp::testing::{Deferred, FakeAcpControl, FakeAcpProcess};
+use crate::acp::transport::AcpSignal;
 use crate::execution::runtime_events::{AgentRuntimeEvent, ProviderRunOutcome, runtime_operation};
 use crate::which::which;
 
@@ -122,6 +124,105 @@ fn request(
     }
 }
 
+fn held_runtime() -> (AcpAgentRuntime, FakeAcpControl, Rc<Cell<usize>>) {
+    let (process, control) = FakeAcpProcess::create();
+    let process = Rc::new(RefCell::new(Some(process)));
+    let spawns = Rc::new(Cell::new(0));
+    let runtime = AcpAgentRuntime::new(
+        AcpAgentPolicy::new("synthetic", "synthetic-agent"),
+        AcpAgentRuntimeOptions {
+            converter: Rc::new(Converter::default()),
+            create_transport: Some(Rc::new({
+                let spawns = spawns.clone();
+                move || {
+                    let process = process.clone();
+                    let spawns = spawns.clone();
+                    AcpTransport::new(AcpTransportOptions {
+                        spawn: Some(Rc::new(move |_| {
+                            spawns.set(spawns.get() + 1);
+                            process
+                                .take()
+                                .ok_or_else(|| "unexpected second spawn".into())
+                        })),
+                        ..Default::default()
+                    })
+                }
+            })),
+            logger: None,
+            cancel_settle_timeout_ms: None,
+            steer_decision_timeout_ms: None,
+            clock: None,
+            new_permission_id: None,
+        },
+    );
+    (runtime, control, spawns)
+}
+
+#[tokio::test(start_paused = true)]
+async fn shutdown_signals_a_child_mid_connect_and_confirms_its_exit() {
+    bounded(async {
+        let (runtime, control, spawns) = held_runtime();
+        let exited = Deferred::new();
+        control.exit_after_kill(&exited);
+        let (events, _received) = unbounded_channel();
+        let mut starting = std::pin::pin!(runtime.start_session(AcpStartRequest {
+            execution: request("opening", "must not be sent", &events),
+            on_session_activated: None,
+        }));
+        assert!(futures::poll!(&mut starting).is_pending());
+        assert_eq!(spawns.get(), 1);
+        assert!(control.written().is_empty());
+
+        let mut shutdown = std::pin::pin!(runtime.shutdown());
+        assert_eq!(control.kills(), [AcpSignal::Sigterm]);
+        assert!(futures::poll!(&mut shutdown).is_pending());
+        tokio::time::sleep(Duration::from_millis(
+            crate::lifecycle::process_exit_fence::DEFAULT_TIMINGS.term_ms + 1,
+        ))
+        .await;
+        assert_eq!(control.kills(), [AcpSignal::Sigterm, AcpSignal::Sigkill]);
+        assert!(futures::poll!(&mut shutdown).is_pending());
+        exited.resolve(());
+        shutdown.await;
+        assert!(starting.await.is_err());
+        assert!(control.written().is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn start_is_refused_before_spawn_while_shutdown_is_pending() {
+    bounded(async {
+        let (runtime, control, spawns) = held_runtime();
+        let exited = Deferred::new();
+        control.exit_after_kill(&exited);
+        let (events, mut received) = unbounded_channel();
+        let mut starting = std::pin::pin!(runtime.start_session(AcpStartRequest {
+            execution: request("opening", "must not be sent", &events),
+            on_session_activated: None,
+        }));
+        assert!(futures::poll!(&mut starting).is_pending());
+        let mut shutdown = std::pin::pin!(runtime.shutdown());
+        assert!(futures::poll!(&mut shutdown).is_pending());
+
+        let error = runtime
+            .start_session(AcpStartRequest {
+                execution: request("late", "must not be sent", &events),
+                on_session_activated: None,
+            })
+            .await
+            .err()
+            .expect("the owner has closed admission");
+        assert!(error.to_string().contains("shutting down"));
+        assert_eq!(spawns.get(), 1);
+        assert!(received.try_recv().is_err());
+        exited.resolve(());
+        shutdown.await;
+        assert!(starting.await.is_err());
+    })
+    .await;
+}
+
 async fn bounded(test: impl Future<Output = ()>) {
     LocalSet::new()
         .run_until(async {
@@ -213,7 +314,7 @@ async fn accepts_an_empty_string_id_but_preserves_the_null_reply_type_error() {
             .unwrap();
         assert_eq!(session.agent_session_id, "");
         assert!(session.native_path.is_none());
-        runtime.shutdown();
+        runtime.shutdown().await;
 
         let (runtime, sender, mut events) = setup(AcpAbortStrategy::Cancel, Some("null"));
         let error = runtime
@@ -278,7 +379,7 @@ async fn the_running_runtime_emits_the_same_rows_and_terminal_outcomes_as_bun() 
             "replies": replies,
         });
         assert_eq!(format!("{}\n", garcon_js::json::stringify(&actual)), String::from_utf8(oracle.stdout).unwrap());
-        runtime.shutdown();
+        runtime.shutdown().await;
     }).await;
 }
 
@@ -354,7 +455,7 @@ async fn publishes_permission_and_terminal_output_only_for_the_owning_session() 
             late.to_string(),
             "ACP permission occurrence is no longer pending"
         );
-        runtime.shutdown();
+        runtime.shutdown().await;
     })
     .await;
 }
@@ -403,7 +504,7 @@ async fn resumes_the_exact_session_and_replaces_only_the_restart_policy_process(
             };
             assert_eq!(text, format!("answer:{prompts}"));
             assert!(!runtime.is_running(&id));
-            runtime.shutdown();
+            runtime.shutdown().await;
         }
     })
     .await;

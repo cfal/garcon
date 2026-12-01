@@ -14,6 +14,7 @@ use serde_json::{Map, Value, json};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 
+use super::shutdown::AcpShutdown;
 use crate::execution::admission::check_signal;
 
 use super::client::{AcpClient, AcpClientOptions, AcpNewSessionParams};
@@ -89,6 +90,13 @@ impl Drop for QueryConnection {
 
 /// Runs one prompt in a disposable ACP session, denying all permission requests.
 pub async fn run_acp_single_query(options: AcpSingleQueryOptions) -> ExecutorResult<String> {
+    run_acp_single_query_with_shutdown(options, None).await
+}
+
+pub async fn run_acp_single_query_with_shutdown(
+    options: AcpSingleQueryOptions,
+    shutdown: Option<AcpShutdown>,
+) -> ExecutorResult<String> {
     check_signal(Some(&options.signal))?;
     let transport = options.create_transport.map_or_else(
         || {
@@ -99,6 +107,10 @@ pub async fn run_acp_single_query(options: AcpSingleQueryOptions) -> ExecutorRes
         },
         |create| create(),
     );
+    let transport = match shutdown {
+        Some(shutdown) => transport.with_shutdown(shutdown),
+        None => transport,
+    };
     let client = Rc::new(AcpClient::new(
         transport,
         AcpClientOptions {

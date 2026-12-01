@@ -4,7 +4,9 @@ use std::{collections::HashSet, process::Stdio, rc::Rc, time::Duration};
 
 use futures::future::LocalBoxFuture;
 use garcon_agents_common::{
-    catalog::model_catalog::ModelCatalog, shared::shared_probe::wait_unless_aborted,
+    acp::{shutdown::AcpShutdown, transport::AcpCommand},
+    catalog::model_catalog::ModelCatalog,
+    shared::shared_probe::wait_unless_aborted,
 };
 use garcon_contract::agents::AgentModelOption;
 use garcon_interface::{
@@ -33,7 +35,10 @@ pub async fn run_antigravity_models(
 ) -> ExecutorResult<AntigravityCliResult> {
     let binary = config.binary()?;
     let env = child_environment(config, &Default::default())?;
-    let mut process = Command::new(&binary)
+    let shutdown = config.shutdown.as_ref();
+    let _admitted = shutdown.map(AcpShutdown::admit).transpose()?;
+    let mut command = Command::new(&binary);
+    command
         .arg("models")
         .env_clear()
         .envs(
@@ -43,46 +48,44 @@ pub async fn run_antigravity_models(
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|error| classify_launch_error(error.into(), Some(&binary)))?;
+        .kill_on_drop(true);
+    let process = AcpCommand::spawn(&mut command, shutdown, |error| {
+        classify_launch_error(error.into(), Some(&binary))
+    })?;
     // INFALLIBLE: both streams were configured as pipes above.
-    let mut stdout = process.stdout.take().expect("stdout pipe");
-    let mut stderr = process.stderr.take().expect("stderr pipe");
+    let mut stdout = process.take_stdout().expect("stdout pipe");
+    let mut stderr = process.take_stderr().expect("stderr pipe");
     let mut out = Vec::new();
     let mut err = Vec::new();
     // A descendant can keep the pipes open after agy exits.
-    let status = timeout(deadline, async {
-        let (_, _, status) = tokio::try_join!(
-            stdout.read_to_end(&mut out),
-            stderr.read_to_end(&mut err),
-            async { Ok(process.wait().await.ok()) },
-        )?;
-        std::io::Result::Ok(status)
-    })
-    .await
-    .map_err(|_| format!("agy models timed out after {} ms", deadline.as_millis()))??;
+    let signal = shutdown.map(AcpShutdown::signal);
+    let status = wait_unless_aborted(
+        async {
+            Ok::<_, Box<dyn std::error::Error>>(
+                timeout(deadline, async {
+                    let (_, _, status) = tokio::try_join!(
+                        stdout.read_to_end(&mut out),
+                        stderr.read_to_end(&mut err),
+                        async { Ok(process.wait().await.ok()) },
+                    )?;
+                    std::io::Result::Ok(status)
+                })
+                .await
+                .map_err(|_| format!("agy models timed out after {} ms", deadline.as_millis()))??,
+            )
+        },
+        signal.as_ref(),
+    )
+    .await?;
     Ok(AntigravityCliResult {
         stdout: decode_text(&out),
         stderr: decode_text(&err),
-        exit_code: status.and_then(exit_code),
+        exit_code: status,
     })
 }
 
 fn decode_text(bytes: &[u8]) -> String {
     String::from_utf8_lossy(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(bytes)).into_owned()
-}
-
-fn exit_code(status: std::process::ExitStatus) -> Option<i32> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::ExitStatusExt;
-        status
-            .code()
-            .or_else(|| status.signal().map(|signal| 128 + signal))
-    }
-    #[cfg(not(unix))]
-    status.code()
 }
 
 fn model(value: &str, label: &str) -> AgentModelOption {
