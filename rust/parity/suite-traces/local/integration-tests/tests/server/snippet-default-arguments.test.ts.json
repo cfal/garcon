@@ -1,6 +1,6 @@
 {
   "snippet default arguments > migrates, resolves omission, preserves explicit empty, and survives restart": {
-    "projection": 6,
+    "projection": 8,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
@@ -167,7 +167,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           null,
