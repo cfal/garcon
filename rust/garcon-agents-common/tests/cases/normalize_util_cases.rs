@@ -49,7 +49,9 @@ fn recorded_normalize_util_matches() {
     );
     assert_eq!(
         stats.total,
-        include_str!("inputs/normalize-util.jsonl").lines().count()
+        include_str!("../inputs/normalize-util.jsonl")
+            .lines()
+            .count()
     );
     assert_eq!(stats.with_wildcards, 0);
 }

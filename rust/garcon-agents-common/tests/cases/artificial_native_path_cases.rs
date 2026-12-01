@@ -58,7 +58,7 @@ fn recorded_artificial_native_path_matches() {
     );
     assert_eq!(
         stats.total,
-        include_str!("inputs/artificial-native-path.jsonl")
+        include_str!("../inputs/artificial-native-path.jsonl")
             .lines()
             .count()
     );

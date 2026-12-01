@@ -52,6 +52,6 @@ fn recorded_jsonl_matches() {
             })
         },
     );
-    assert!(stats.total >= include_str!("inputs/jsonl.jsonl").lines().count());
+    assert!(stats.total >= include_str!("../inputs/jsonl.jsonl").lines().count());
     assert_eq!(stats.with_wildcards, 0);
 }

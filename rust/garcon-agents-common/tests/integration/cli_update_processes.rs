@@ -131,7 +131,7 @@ impl Fixture {
     // Installs the npm of `fixtures/vanishing-npm.sh`, shared with the oracle.
     fn vanishing_npm(&self) {
         let npm = self.at("tools/npm");
-        write_executable(&npm, include_bytes!("fixtures/vanishing-npm.sh"), 0o755).unwrap();
+        write_executable(&npm, include_bytes!("../fixtures/vanishing-npm.sh"), 0o755).unwrap();
     }
 
     fn calls(&self) -> Vec<String> {
