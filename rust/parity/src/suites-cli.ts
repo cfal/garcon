@@ -13,10 +13,10 @@ import { prepareEvidenceAttempt, retainSuiteEvidence, writeSuiteReport } from '.
 import { originalTraceEvidence } from './suite-evidence-census.js';
 import { laneBackends, parseLane, type Lane } from './suite-lanes.js';
 import { assertSuiteShell, suitePath } from './suite-shell.js';
-import { compareSuite, originalLaunchRejection, originalOnlyKey, stackEvidence, suiteFailures, type OriginalOnlyTest, type SuiteRun } from './suite-outcomes.js';
+import { capturedOriginalController, compareSuite, originalLaunchRejection, originalOnlyKey, stackEvidence, suiteFailures, type OriginalOnlyTest, type SuiteRun } from './suite-outcomes.js';
 import { compareSuiteTrace, hasSuiteTrace, loadSuiteTraces, originalOnlyTraceStatus, trackTraceRegressions } from './suite-trace-check.js';
 import { PROJECTION_VERSION } from './chat-order.js';
-import { formatReceiveOrderObservation, retainRawCapture, readTraces, type ExcludedFrames } from './traces.js';
+import { formatLateOriginalFailure, formatReceiveOrderObservation, retainRawCapture, readTraces, type ExcludedFrames } from './traces.js';
 import { RESTART_METADATA_REFRESH } from './trace-unstable.js';
 
 type Implementation = 'original' | 'rust';
@@ -248,7 +248,11 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
               result.error ?? (result.failures?.length ? 'Suite assertions failed' : undefined));
             if (kept) details.push(`TRACE CAPTURE KEPT ${location} (${side}): ${kept}`);
             const excluded: ExcludedFrames = { restartMetadataRefresh: 0 };
-            const actual = await readTraces(traceDir, 'jsonl', true, excluded);
+            const controller = stack[0] === 'original' && capturedOriginalController(result.launches) ? 'original' : 'rust';
+            const actual = await readTraces(traceDir, 'jsonl', true, excluded, controller);
+            for (const failure of excluded.lateOriginalFailures ?? []) {
+              details.push(`${formatLateOriginalFailure(failure)} (${lane}, ${side})`);
+            }
             restartRefreshFrames[side] = excluded.restartMetadataRefresh;
             const comparison = compareSuiteTrace(suite, traces, actual, stack[0], tests);
             if (evidence && stack.every(part => part === 'original')) {

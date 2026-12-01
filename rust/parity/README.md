@@ -62,6 +62,10 @@ strict goldens count as unmatched, even if the run did not select their suite.
 Declared unstable originals have no golden, and a native-only skip does not
 exempt a golden from the original-side check.
 
+For standalone `traces compare` against an original-controller raw capture,
+pass `--controller original`. It reports late failed terminals as diagnostics
+and does not apply Rust's known differences. The default is `rust`.
+
 `traces record --strict --from-raw` requires capture-time proof by default.
 `--allow-legacy-launch-set` permits only the 37 historical uses in
 [`legacy-launch-cohorts.json`](legacy-launch-cohorts.json). Each ID binds the
