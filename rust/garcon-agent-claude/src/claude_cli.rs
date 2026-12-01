@@ -913,10 +913,16 @@ impl ClaudeCli {
             });
     }
 
-    pub async fn shutdown(&self) {
+    pub async fn shutdown(&self) -> ExecutorResult<()> {
         self.shutting_down.set(true);
         self.idle_purger.stop();
         self.control.shutdown("Claude runtime shut down");
+        let (version, processes) =
+            tokio::join!(self.version_probe.shutdown(), self.drain_processes());
+        version.and(processes)
+    }
+
+    async fn drain_processes(&self) -> ExecutorResult<()> {
         let sessions: Vec<_> = self.sessions.borrow().values().cloned().collect();
         let retirements =
             futures::future::join_all(sessions.iter().map(|session| self.retire_session(session)))
@@ -933,6 +939,7 @@ impl ClaudeCli {
         }
         self.sessions.borrow_mut().clear();
         self.pending_permissions.borrow_mut().clear();
+        self.retirements.wait_all().await
     }
 
     async fn retire_session(&self, session: &Rc<ClaudeRunningSession>) -> ExecutorResult<()> {
@@ -1628,8 +1635,8 @@ impl ClaudeCli {
         let prior = session.retirement.borrow().clone();
         let retirement = Rc::new(if let Some(prior) = prior {
             let retirement = async move {
-                prior.as_ref().clone().await?;
-                process.transport.retire().await
+                let prior = prior.as_ref().clone().await;
+                prior.and(process.transport.retire().await)
             }
             .boxed_local()
             .shared();

@@ -1,3 +1,9 @@
+//! Quiesce stops new workspace mutation admission without stopping the listener.
+//! A drain deadline cancels queued lock acquisition, not persistence that owns
+//! the lock. The lease is released only after the listener stops and every
+//! admitted controller write has settled, including background writers. Local
+//! runtime disposal owns settlement of provider writes under the same lease.
+
 use std::{error::Error, future::Future, rc::Rc};
 
 use garcon_base::{event_loop_stalls::ActivityTracker, log::Logger, subscription::Subscription};
@@ -40,6 +46,8 @@ pub(super) struct ControllerResources {
     #[cfg(test)]
     pub closed: Rc<std::cell::RefCell<Vec<&'static str>>>,
     #[cfg(test)]
+    pub workspace_route_inventory: Vec<(String, bool)>,
+    #[cfg(test)]
     pub clock: Option<Rc<dyn garcon_js::Clock>>,
 }
 
@@ -64,12 +72,23 @@ impl ControllerResources {
             };
         }
         let mut drain_error = None;
+        let mut persistence = Vec::new();
+        let mut flushes = Vec::new();
         macro_rules! drain {
             ($name:literal, $work:expr) => {
                 if let Err(error) = drain_phase(logger, $name, $work).await {
                     drain_error.get_or_insert(error);
                 }
             };
+        }
+        macro_rules! drain_writes {
+            ($name:literal, $work:expr, $owners:expr) => {{
+                drain!($name, $work);
+                for owner in $owners {
+                    owner.seal();
+                    persistence.push(owner);
+                }
+            }};
         }
 
         if listener.is_some() {
@@ -108,9 +127,10 @@ impl ControllerResources {
             }
             quiesced
         };
-        close!(executors, |executors| drain!(
+        close!(executors, |executors| drain_writes!(
             "executor config drain",
-            executors.drain()
+            executors.drain(),
+            [executors.persistence()]
         ));
         // The original quiesces executors, drains background work, then disposes
         // executors and flushes stores (server/controller/server.ts:903,930-957).
@@ -120,6 +140,9 @@ impl ControllerResources {
             }
             close!(executor_changes, |changes| changes.stop().await);
         });
+        if let Some(chats) = &self.chats {
+            chats.execution.runtime.manager.cancel_mutation_waits();
+        }
         drop(self.executor_changes.take());
         let http_workspace_writes = self
             .chats
@@ -127,8 +150,9 @@ impl ControllerResources {
             .map(|chats| chats.http_workspace_writes.clone());
         let (chats_result, chat_resources) = match self.chats.take().zip(quiesced) {
             Some((chats, quiesced)) => {
-                let retained = (chats.boards.clone(), chats.settings.clone());
-                let result = chats.dispose(quiesced).await;
+                let retained = (chats.boards.clone(), chats.settings.clone(), chats.ledger());
+                persistence.extend(chats.persistence());
+                let result = chats.dispose_with_flushes(quiesced, &mut flushes).await;
                 closed!("chats");
                 (result, Some(retained))
             }
@@ -142,42 +166,69 @@ impl ControllerResources {
             }
             None => Ok(()),
         };
-        // A timed-out drain can report failure, but must not release the lease
-        // while an admitted HTTP operation can still change the workspace.
+        if let Some(scheduled) = self.scheduled.take() {
+            drain_writes!(
+                "scheduled prompt drain",
+                scheduled.drain(),
+                [scheduled.persistence()]
+            );
+        }
+        close!(auth_routes, |auth| drain_writes!(
+            "auth drain",
+            auth.drain(),
+            [auth.persistence()]
+        ));
+        if let Some(features) = &self.features {
+            drain_writes!(
+                "Telegram settings drain",
+                features.drain_telegram_routes(),
+                [features.telegram_persistence()]
+            );
+        }
+        if let Some((_, settings, _)) = &chat_resources {
+            drain_writes!(
+                "chat settings drain",
+                settings.drain_catalog_mutations(),
+                [settings.persistence()]
+            );
+            closed!("chat settings");
+        }
+        close!(providers, |providers| drain_writes!(
+            "provider config drain",
+            providers.drain(),
+            providers.persistence()
+        ));
+        close!(catalogs, |catalogs| drain_writes!(
+            "catalog drain",
+            catalogs.drain(),
+            catalogs.persistence()
+        ));
+        close!(features, |features| features.close());
+        if let Some((boards, _, _)) = &chat_resources {
+            drain_writes!("board drain", boards.drain(), [boards.persistence()]);
+            closed!("boards");
+        }
+        close!(canvases, |canvases| drain_writes!(
+            "canvas drain",
+            canvases.drain(),
+            [canvases.persistence()]
+        ));
+        close!(tickets, |tickets| tickets.close());
         if let Some(writes) = http_workspace_writes {
             writes.wait().await;
         }
-        // Previously admitted HTTP handlers can still read bodies while the
-        // listener is live. Drain their admitted writes after it stops.
-        if let Some(scheduled) = self.scheduled.take() {
-            drain!("scheduled prompt drain", scheduled.drain());
+        for owner in persistence {
+            owner.wait().await;
         }
-        close!(auth_routes, |auth| drain!("auth drain", auth.drain()));
-        if let Some(features) = &self.features {
-            drain!("Telegram settings drain", features.drain_telegram_routes());
+        for flush in flushes {
+            if let Err(error) = flush.await.map_err(Into::into).and_then(|result| result) {
+                logger.warn(&format!("server: shutdown cleanup error: {error}"));
+                drain_error.get_or_insert(error);
+            }
         }
-        if let Some((_, settings)) = &chat_resources {
-            drain!("chat settings drain", settings.drain_catalog_mutations());
-            closed!("chat settings");
+        if let Some((_, _, ledger)) = chat_resources {
+            ledger.wait_for_trash_removals().await;
         }
-        close!(providers, |providers| drain!(
-            "provider config drain",
-            providers.drain()
-        ));
-        close!(catalogs, |catalogs| drain!(
-            "catalog drain",
-            catalogs.drain()
-        ));
-        close!(features, |features| features.close());
-        if let Some((boards, _)) = chat_resources {
-            drain!("board drain", boards.drain());
-            closed!("boards");
-        }
-        close!(canvases, |canvases| drain!(
-            "canvas drain",
-            canvases.drain()
-        ));
-        close!(tickets, |tickets| tickets.close());
         listener_result?;
         if let Some(error) = drain_error {
             return Err(error);

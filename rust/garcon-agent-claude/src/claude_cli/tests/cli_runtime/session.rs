@@ -100,7 +100,7 @@ async fn preserves_existing_resume_options_when_the_caller_omits_unchanged_field
             session.options.borrow().env_overrides.as_ref().unwrap()["SYNTHETIC_ENV"],
             "kept"
         );
-        fixture.runtime.shutdown().await;
+        fixture.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -124,7 +124,7 @@ async fn updates_the_model_through_the_control_protocol_without_restarting() {
                 .contains(&json!({"subtype": "set_model", "model": "opus"}))
         );
         assert_eq!(fixture.spawner.count(), 1);
-        fixture.runtime.shutdown().await;
+        fixture.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -174,7 +174,7 @@ async fn resumes_the_same_session_when_adding_or_removing_a_context_cap_s_s() {
                     assert_eq!(environment[AUTO_COMPACT], "700000");
                 }
             }
-            runtime.shutdown().await;
+            runtime.shutdown().await.unwrap();
         })
         .await;
     }
@@ -246,7 +246,7 @@ async fn verifies_numeric_cap_changes_before_sending_a_prompt_and_remembers_the_
         );
         assert_eq!(spawner.count(), 1);
         assert_eq!(fake.end_count(), 0);
-        runtime.shutdown().await;
+        runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -312,7 +312,7 @@ async fn retires_and_resumes_before_delivering_the_prompt_after_a_failed_context
                     .any(|(_, fields)| fields.to_string().contains("synthetic-private-credential"))
             );
             assert_eq!(spawner.count(), 2);
-            runtime.shutdown().await;
+            runtime.shutdown().await.unwrap();
         })
         .await;
     }
@@ -386,7 +386,7 @@ async fn rejects_concurrent_cap_changes_without_retiring_the_winning_resume_proc
         enqueue_result(&first).await;
         continued.await.unwrap().unwrap();
         assert_eq!(spawner.count(), 1);
-        runtime.shutdown().await;
+        runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -453,7 +453,7 @@ async fn handles_s_during_a_context_update_without_reusing_the_process() {
                 assert_eq!(spawner.count(), 2);
             } else {
                 if action == "shutdown" {
-                    runtime.shutdown().await;
+                    runtime.shutdown().await.unwrap();
                 } else {
                     token.cancel();
                 }
@@ -511,7 +511,7 @@ async fn does_not_let_a_failed_context_update_revive_a_session_superseded_by_ano
         );
         assert_eq!(first.user_messages().len(), 1);
         assert_eq!(second.user_messages().len(), 1);
-        runtime.shutdown().await;
+        runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -547,7 +547,7 @@ async fn falls_back_after_a_context_control_timeout_without_submitting_to_the_st
         assert_eq!(first.user_messages().len(), 1);
         assert_eq!(second.user_messages().len(), 1);
         assert_eq!(spawner.count(), 2);
-        runtime.shutdown().await;
+        runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -598,7 +598,7 @@ async fn uses_a_normalized_set_model_for_same_cap_changes_and_remembers_the_anno
             [json!({"subtype": "set_model", "model": "second[1m]"})]
         );
         assert_eq!(fixture.spawner.count(), 1);
-        fixture.runtime.shutdown().await;
+        fixture.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -635,7 +635,7 @@ async fn rejects_invalid_s_models_without_poisoning_subsequent_resumes() {
             enqueue_result(&fixture.fake).await;
             resumed.await.unwrap().unwrap();
             assert_eq!(fixture.spawner.count(), 1);
-            fixture.runtime.shutdown().await;
+            fixture.runtime.shutdown().await.unwrap();
         })
         .await;
     }
@@ -677,7 +677,7 @@ async fn rejects_an_invalid_cap_before_changing_the_healthy_process_or_its_saved
                 .iter()
                 .any(|request| request["subtype"] == "set_model")
         );
-        fixture.runtime.shutdown().await;
+        fixture.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -710,7 +710,7 @@ async fn waits_for_the_previous_native_session_writer_before_restarting_for_j() 
             enqueue_result(&second).await;
             resumed.await.unwrap().unwrap();
             assert_eq!(spawner.count(), 2);
-            runtime.shutdown().await;
+            runtime.shutdown().await.unwrap();
         })
         .await;
     }
@@ -882,6 +882,45 @@ async fn waits_for_a_process_detached_by_idle_session_eviction() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn shutdown_joins_an_evicted_process_even_after_retirement_expires() {
+    let spawner = Spawner::shared();
+    let child = FakeClaude::new().holding_exit().killing_with(|_| None);
+    spawner.always(child.clone());
+    let logger = Rc::new(Recorder::default());
+    let runtime = runtime(logger.clone());
+    run(spawner.clone(), async {
+        let turn = start(&runtime, start_request(SESSION, quiet()));
+        enqueue_result(&child).await;
+        turn.await.unwrap().unwrap();
+
+        runtime.start_purge_timer();
+        tokio::time::advance(Duration::from_secs(31 * 60)).await;
+        until(|| child.end_count() == 1).await;
+        assert!(runtime.session(SESSION).is_none());
+        advance_retirement().await;
+        assert_eq!(
+            child.kill_signals(),
+            [ClaudeProcessSignal::Sigterm, ClaudeProcessSignal::Sigkill]
+        );
+        tokio::time::advance(crate::cli_process_transport::PROCESS_EXIT_KILL).await;
+        until(|| {
+            logger
+                .at("error")
+                .iter()
+                .any(|(message, _)| message == "Claude idle process retirement failed")
+        })
+        .await;
+
+        let mut shutdown = std::pin::pin!(runtime.shutdown());
+        assert!(futures::poll!(&mut shutdown).is_pending());
+        child.exit(0);
+        shutdown.await.unwrap();
+        assert_eq!(spawner.count(), 1);
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn waits_for_an_evicted_writer_before_recreating_the_native_session() {
     let spawner = Spawner::shared();
     let first = FakeClaude::new().holding_exit();
@@ -907,7 +946,7 @@ async fn waits_for_an_evicted_writer_before_recreating_the_native_session() {
         resumed.await.unwrap().unwrap();
         assert_eq!(spawner.count(), 2);
         runtime.idle_purger.stop();
-        runtime.shutdown().await;
+        runtime.shutdown().await.unwrap();
     })
     .await;
 }

@@ -144,8 +144,9 @@ impl AgentIntegrationClass for AntigravityAgentIntegration {
                     let runtime = runtime.clone();
                     let account = account.clone();
                     Box::pin(async move {
-                        account.stop();
+                        let login = account.stop();
                         runtime.shutdown();
+                        login.await;
                         Ok(())
                     })
                 }

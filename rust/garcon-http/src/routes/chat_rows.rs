@@ -65,9 +65,10 @@ fn chat_row_routes(
             .await;
             no_store(result)
         }
-    });
+    })
+    .workspace_mutation();
     let add = Rc::new(add);
-    let post = Route::new(Default::default(), move |request, _, _| {
+    let post = Route::new(Default::default(), move |request, _, context| {
         let add = add.clone();
         async move {
             let signal = request.body().cancellation().clone();
@@ -79,13 +80,15 @@ fn chat_row_routes(
                 Err(error) => return Err(error),
             };
             let result = async {
+                context.assert_workspace_write()?;
                 let response = add(input, &signal).await?;
                 Ok(json_response(StatusCode::OK, &response)?)
             }
             .await;
             no_store(result)
         }
-    });
+    })
+    .workspace_mutation();
     RouteMap::from([(
         "/api/v1/chats/rows".into(),
         [(Method::GET, get), (Method::POST, post)].into(),

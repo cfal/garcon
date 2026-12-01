@@ -7,9 +7,10 @@ use std::io;
 use std::rc::Rc;
 use std::time::Duration;
 
-use futures::future::LocalBoxFuture;
+use futures::future::{LocalBoxFuture, join_all};
 use garcon_interface::{execution::AgentExecutionAdmission, resources::ExecutorResult};
 use tokio::sync::watch;
+use tokio_util::sync::CancellationToken;
 
 use crate::execution::admission::assert_execution_open;
 
@@ -41,6 +42,7 @@ pub const DEFAULT_TIMINGS: TerminationTimings = TerminationTimings {
 // One termination attempt. Its outcome is `None` until the attempt settles.
 struct Attempt {
     outcome: watch::Sender<Option<bool>>,
+    exited: CancellationToken,
 }
 
 type Pending = Rc<RefCell<HashMap<String, Vec<Rc<Attempt>>>>>;
@@ -92,7 +94,10 @@ impl ProcessExitFence {
         F: FnOnce() + 'static,
     {
         let (outcome, mut settled) = watch::channel(None);
-        let attempt = Rc::new(Attempt { outcome });
+        let attempt = Rc::new(Attempt {
+            outcome,
+            exited: CancellationToken::new(),
+        });
         self.pending
             .borrow_mut()
             .entry(key.to_owned())
@@ -118,6 +123,7 @@ impl ProcessExitFence {
                         map.remove(&key);
                     }
                 }
+                finished_attempt.exited.cancel();
             }
             observed.send_replace(Some(exited));
         });
@@ -195,6 +201,24 @@ impl ProcessExitFence {
             }
         }
     }
+
+    /// Drains retirements after admission has closed, including children
+    /// whose bounded termination attempt ended without confirming exit.
+    pub async fn drain(&self) {
+        loop {
+            let pending: Vec<_> = self
+                .pending
+                .borrow()
+                .values()
+                .flatten()
+                .map(|attempt| attempt.exited.clone().cancelled_owned())
+                .collect();
+            if pending.is_empty() {
+                return;
+            }
+            join_all(pending).await;
+        }
+    }
 }
 
 async fn exited_by(
@@ -214,13 +238,11 @@ mod tests {
     use std::process::Stdio;
     use std::rc::Rc;
 
+    use super::*;
     use garcon_base::errors::NamedError;
     use tokio::io::AsyncReadExt;
     use tokio::process::{Child, Command};
     use tokio::task::LocalSet;
-    use tokio_util::sync::CancellationToken;
-
-    use super::*;
 
     /// Whether `error` is the reason a signal aborted with when nothing gave it one.
     fn aborted(error: &(dyn std::error::Error + 'static)) -> bool {
@@ -490,6 +512,35 @@ mod tests {
 
                 waiting.await.unwrap();
                 fence.assert_clear("session").unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn shutdown_drain_waits_for_every_exit_after_bounded_attempts_expire() {
+        LocalSet::new()
+            .run_until(async {
+                let fence = ProcessExitFence::new(TerminationTimings {
+                    term_ms: 1,
+                    kill_ms: 1,
+                });
+                let first = Scripted::new();
+                let second = Scripted::new();
+                let a = fence.terminate("first", first.clone(), || {});
+                let b = fence.terminate("second", second.clone(), || {});
+                assert_eq!(tokio::join!(a, b), (false, false));
+                let mut drain = std::pin::pin!(fence.drain());
+                assert!(futures::poll!(&mut drain).is_pending());
+
+                fence.wait("first", None).await.unwrap_err();
+                first.exit.send_replace(Some(Ok(())));
+                tokio::task::yield_now().await;
+                fence.assert_clear("first").unwrap();
+                assert!(futures::poll!(&mut drain).is_pending());
+
+                second.exit.send_replace(Some(Ok(())));
+                drain.await;
+                fence.assert_clear("second").unwrap();
             })
             .await;
     }

@@ -59,6 +59,7 @@ pub fn create_chat_tag_routes(service: &Rc<ChatTagMutationService>) -> RouteMap<
                     .await
             }
         })
+        .workspace_mutation()
     };
     let mutation = |kind| {
         let service = service.clone();
@@ -130,6 +131,7 @@ fn mutation_route(
             }
         }
     })
+    .workspace_mutation()
 }
 
 fn record_with_only_keys<'a>(value: &'a Value, keys: &[&str]) -> Option<&'a Map<String, Value>> {

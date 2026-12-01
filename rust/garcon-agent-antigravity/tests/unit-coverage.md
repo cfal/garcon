@@ -1,5 +1,8 @@
 # Unit coverage dispositions
 
+`tests/integration/account.rs`: `account_stop_waits_for_the_login_child_to_finish_its_last_write`
+holds a real fixture login child through native lifecycle stop.
+
 One row per original unit test file owned by `garcon-agent-antigravity`, relative to the
 repository root. `Tests` counts the declarations in the file. A status is
 `tests`, `recording`, `suite`, `not applicable` or `unreviewed`; see

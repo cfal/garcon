@@ -237,7 +237,7 @@ function createDeps(chat = createChat()) {
 		composerState,
 		agentState: { model: 'sonnet' },
 		trackTurnReply: () => ({
-			beginTurn: (_turnId: string, chatId?: string) => {
+			apply: ({ chatId }) => {
 				beginTurn(chatId);
 				return true;
 			},

@@ -122,7 +122,8 @@ pub fn create_share_api_routes(deps: &Rc<ShareApiRoutes>) -> RouteMap<Route> {
                 })
                 .await
         }
-    });
+    })
+    .workspace_mutation();
     let share = Rc::clone(deps);
     let delete = Route::new(Default::default(), move |_, url, context| {
         let deps = Rc::clone(&share);
@@ -139,7 +140,8 @@ pub fn create_share_api_routes(deps: &Rc<ShareApiRoutes>) -> RouteMap<Route> {
                 })
                 .await
         }
-    });
+    })
+    .workspace_mutation();
     let share = Rc::clone(deps);
     let status = Route::new(Default::default(), move |_, url, _| {
         let deps = Rc::clone(&share);
@@ -163,7 +165,8 @@ pub fn create_share_api_routes(deps: &Rc<ShareApiRoutes>) -> RouteMap<Route> {
                 )
                 .await
         }
-    });
+    })
+    .workspace_mutation();
     RouteMap::from([
         (
             SHARE_PATH.into(),

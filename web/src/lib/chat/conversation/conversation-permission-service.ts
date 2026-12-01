@@ -174,7 +174,7 @@ export class ConversationPermissionService {
 				.submit()
 				.then((response) => {
 					if (!deps.sessions.byId[chatId]) return;
-					pendingReply.beginTurn(response.turnId);
+					pendingReply.apply(response);
 				})
 				.catch(async (error) => {
 					if (isExecutionControlAdmissionConflict(error)) {

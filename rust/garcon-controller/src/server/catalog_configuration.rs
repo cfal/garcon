@@ -148,6 +148,14 @@ impl CatalogConfiguration {
         self.stores.snippets.drain().await;
         self.stores.preambles.drain().await;
     }
+
+    pub fn persistence(&self) -> [garcon_base::persistence::Persistence; 3] {
+        [
+            self.short_names.persistence(),
+            self.stores.snippets.persistence(),
+            self.stores.preambles.persistence(),
+        ]
+    }
 }
 
 struct CatalogProjectInspector(Rc<ExecutorManager>);
