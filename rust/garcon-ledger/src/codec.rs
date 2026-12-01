@@ -180,8 +180,23 @@ pub fn decode_ledger_row(row: &StoredLedgerRow) -> Result<LedgerRow, LedgerCodec
 }
 
 fn decode_row(payload_json: &str, fields: RowFields<'_>) -> Result<LedgerRow, LedgerCodecError> {
-    let (provider_meta, value) = parse_payload(payload_json)?;
-    decode_row_parts(provider_meta, &value, fields)
+    let mut payload = match parse_stored_json(payload_json, "Ledger payload")?.into_value() {
+        Value::Object(payload) => payload,
+        other => {
+            json::drop_value(other);
+            return Err(type_error("ledger payload must be an object"));
+        }
+    };
+    let provider_meta = match payload.get("providerMeta") {
+        Some(Value::Null) => Ok(None),
+        Some(Value::Object(_)) => Ok(payload.shift_remove("providerMeta").map(Opaque::from_value)),
+        _ => Err(type_error("provider metadata must be an object")),
+    };
+    // The stored parser already normalized the tree; typed decoding only borrows its value.
+    let decoded = provider_meta
+        .and_then(|metadata| decode_row_parts(metadata, field(&payload, "value"), fields));
+    json::drop_value(Value::Object(payload));
+    decoded
 }
 
 pub(super) fn materialize_staged_row(
@@ -482,28 +497,6 @@ pub fn parse_ledger_preamble_selection_changed_notice_detail(
             .map(Opaque::from_ref)
             .collect(),
     }))
-}
-
-fn parse_payload(text: &str) -> Result<(Option<Opaque>, Opaque), LedgerCodecError> {
-    let parsed = parse_stored_json(text, "Ledger payload")?.into_value();
-    let mut parsed = match parsed {
-        Value::Object(parsed) => parsed,
-        other => {
-            json::drop_value(other);
-            return Err(type_error("ledger payload must be an object"));
-        }
-    };
-    let provider_meta = parsed.shift_remove("providerMeta").map(Opaque::from_value);
-    let value = parsed
-        .shift_remove("value")
-        .map_or_else(Opaque::default, Opaque::from_value);
-    json::drop_value(Value::Object(parsed));
-    let provider_meta = match provider_meta {
-        Some(value) if value.is_null() => None,
-        Some(value) if value.is_object() => Some(value),
-        _ => return Err(type_error("provider metadata must be an object")),
-    };
-    Ok((provider_meta, value))
 }
 
 fn parse_user_input(value: &Value) -> Result<LedgerUserInputDetail, LedgerCodecError> {
