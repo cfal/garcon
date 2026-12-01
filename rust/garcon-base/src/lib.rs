@@ -23,6 +23,7 @@ pub mod keyed_lock;
 pub mod listener_set;
 pub mod log;
 pub mod path_boundary;
+pub mod persistence;
 pub mod portable_path;
 pub mod private_file;
 #[cfg(all(unix, feature = "test-support"))]

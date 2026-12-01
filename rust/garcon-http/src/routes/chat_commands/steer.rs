@@ -82,7 +82,8 @@ pub fn create_chat_steer_routes(
                 )?,
             })
         }
-    });
+    })
+    .workspace_mutation();
     let entry = queue_entry_steer_route(
         async move |input| commands.submit_queue_entry(input).await,
         async move |chat| {
@@ -149,6 +150,7 @@ fn queue_entry_steer_route(
             }
         }
     })
+    .workspace_mutation()
 }
 
 fn inline_steer_error(error: &(dyn Error + 'static)) -> RouteResult {

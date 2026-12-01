@@ -38,7 +38,6 @@ async fn installs_terminal_consumers_before_scheduled_producers_start() {
             let Fixture {
                 controller,
                 provider,
-                store,
                 _root: root,
                 ..
             } = fixture;
@@ -48,6 +47,13 @@ async fn installs_terminal_consumers_before_scheduled_producers_start() {
             config.auth_disabled = true;
             let base = root.path().to_str().unwrap().to_owned();
             config.project_base_path = base.clone();
+            let store = TranscriptLedgerStore::new(
+                &PathBuf::from(&config.workspace_dir)
+                    .join("transcript-ledgers")
+                    .to_string_lossy(),
+                Default::default(),
+            )
+            .unwrap();
             let local = Rc::new(Local::new(base, &provider));
             let clock = Rc::new(ManualClock::new(fire_at - 1));
             let (resumed, launch) = oneshot::channel();
@@ -88,6 +94,7 @@ async fn installs_terminal_consumers_before_scheduled_producers_start() {
                         }
                     })
                     .await?;
+                    store.close()?;
                     observed.replace(Some(run));
                     bind_listener(config, runtime, logger).await
                 },

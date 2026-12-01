@@ -36,7 +36,8 @@ pub fn create_session_name_routes(
                 })
                 .await
         }
-    });
+    })
+    .workspace_mutation();
     RouteMap::from([(
         "/api/v1/app/session-name".into(),
         [(Method::PUT, route)].into(),

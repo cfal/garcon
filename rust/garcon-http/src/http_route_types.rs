@@ -76,6 +76,12 @@ impl HttpRouteContext {
         self
     }
 
+    pub(crate) fn assert_workspace_write(&self) -> Result<(), DomainError> {
+        self.workspace_writes
+            .as_ref()
+            .map_or(Ok(()), |writes| WorkspaceWriteFence(writes.clone()).check())
+    }
+
     /// Admits persistent work after reading the request. Disconnecting the requester
     /// does not cancel its write or release the workspace lease under it.
     pub(crate) async fn workspace_write<T: 'static>(
@@ -85,10 +91,20 @@ impl HttpRouteContext {
         let Some(writes) = &self.workspace_writes else {
             return work.await;
         };
-        if writes.is_closed() {
-            return Err(server_shutting_down_error().into());
-        }
+        WorkspaceWriteFence(writes.clone()).check()?;
         spawn_started(writes.track_future(work)).await?
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct WorkspaceWriteFence(TaskTracker);
+
+impl WorkspaceWriteFence {
+    pub(crate) fn check(&self) -> Result<(), DomainError> {
+        if self.0.is_closed() {
+            return Err(server_shutting_down_error());
+        }
+        Ok(())
     }
 }
 
@@ -113,6 +129,7 @@ pub struct RouteMetadata {
     pub no_auth: bool,
     pub no_store: bool,
     pub response_headers: HeaderMap,
+    pub workspace_mutation: bool,
 }
 
 #[derive(Clone)]
@@ -122,6 +139,24 @@ pub struct Route {
 }
 
 impl Route {
+    /// Uses the same admission fence for direct and delegated workspace writes.
+    /// JSON body readers recheck it after decoding an already-admitted request.
+    pub fn workspace_mutation(mut self) -> Self {
+        self.metadata.workspace_mutation = true;
+        let handler = self.handler;
+        self.handler = Rc::new(move |mut request, url, context| {
+            if let Some(writes) = &context.workspace_writes {
+                let fence = WorkspaceWriteFence(writes.clone());
+                if let Err(error) = fence.check() {
+                    return Box::pin(async move { Err(error.into()) });
+                }
+                request.extensions_mut().insert(fence);
+            }
+            handler(request, url, context)
+        });
+        self
+    }
+
     pub fn new<F, R>(metadata: RouteMetadata, handler: F) -> Self
     where
         F: Fn(HttpRequest, Url, HttpRouteContext) -> R + 'static,
@@ -159,6 +194,51 @@ mod tests {
     use garcon_contract::error_codes::ErrorCode;
 
     use super::*;
+
+    #[tokio::test]
+    async fn decoded_direct_and_delegated_writes_share_the_same_fence() {
+        let peer = SocketAddr::from(([127, 0, 0, 1], 0));
+        for context in [
+            HttpRouteContext::new(Some(ServerPrincipal::Local), peer),
+            HttpRouteContext::delegated("executor-fixture".into(), peer, || Ok(())),
+        ] {
+            let writes = TaskTracker::new();
+            let mutated = Rc::new(Cell::new(false));
+            let route = Route::new(Default::default(), {
+                let mutated = mutated.clone();
+                move |request, _, _| {
+                    let mutated = mutated.clone();
+                    async move {
+                        crate::json_route::read_json_body(request).await?;
+                        mutated.set(true);
+                        Ok(Response::new(None))
+                    }
+                }
+            })
+            .workspace_mutation();
+            let url = Url::parse("http://localhost/api/v1/synthetic").unwrap();
+            let request = http::Request::post(url.as_str())
+                .header(http::header::CONTENT_TYPE, "application/json")
+                .body(crate::listener::RequestBody::deferred(
+                    Bytes::from_static(b"{}"),
+                    Default::default(),
+                ))
+                .unwrap();
+            let mut reply = (route.handler)(
+                request,
+                url,
+                context.with_workspace_writes(Some(writes.clone())),
+            );
+            assert!(futures::poll!(&mut reply).is_pending());
+            writes.close();
+            let error = reply.await.err().expect("late write must be refused");
+            assert_eq!(
+                error.downcast_ref::<DomainError>().unwrap().code,
+                ErrorCode::SERVER_SHUTTING_DOWN,
+            );
+            assert!(!mutated.get());
+        }
+    }
 
     #[test]
     fn rechecks_the_captured_executor_lease_without_reauthenticating_http() {

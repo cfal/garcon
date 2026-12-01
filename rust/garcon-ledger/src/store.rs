@@ -81,6 +81,8 @@ pub struct TranscriptLedgerStore {
     staging: Rc<StagingViews>,
     anchor_read_epoch: Cell<u64>,
     activity_reads: activity::ActivityReads,
+    trash_removals: tokio_util::task::TaskTracker,
+    shutdown: Cell<bool>,
     create_view_id: Rc<dyn Fn() -> LedgerResult<TranscriptViewId>>,
     now: Rc<dyn Fn() -> LedgerResult<String>>,
     #[cfg(feature = "test-support")]
@@ -130,6 +132,8 @@ impl TranscriptLedgerStore {
             staging,
             anchor_read_epoch: Cell::new(0),
             activity_reads: activity::ActivityReads::default(),
+            trash_removals: tokio_util::task::TaskTracker::new(),
+            shutdown: Cell::new(false),
             create_view_id,
             now: options
                 .now
@@ -605,6 +609,7 @@ impl TranscriptLedgerStore {
         chat_id: &str,
         work: impl FnOnce(&mut ConnectionEntry) -> LedgerResult<T>,
     ) -> LedgerResult<T> {
+        self.require_open()?;
         let StoreState {
             connections,
             fences,
@@ -617,6 +622,7 @@ impl TranscriptLedgerStore {
         chat_id: &str,
         work: impl FnOnce(&mut ConnectionEntry) -> LedgerResult<T>,
     ) -> LedgerResult<T> {
+        self.require_open()?;
         let StoreState {
             connections,
             fences,
@@ -627,6 +633,18 @@ impl TranscriptLedgerStore {
             work,
             rehydrate_connection,
         )
+    }
+
+    pub(crate) fn require_open(&self) -> LedgerResult<()> {
+        if self.shutdown.get() {
+            return Err("Transcript ledger store is closed".into());
+        }
+        Ok(())
+    }
+
+    pub(crate) fn seal(&self) {
+        self.shutdown.set(true);
+        self.trash_removals.close();
     }
 }
 

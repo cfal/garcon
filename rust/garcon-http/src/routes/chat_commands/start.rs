@@ -77,6 +77,7 @@ pub fn create_chat_start_routes(commands: Rc<StartCommands>) -> RouteMap<Route> 
                 Err(error) => command_error(error.as_ref()),
             }
         }
-    });
+    })
+    .workspace_mutation();
     RouteMap::from([("/api/v1/chats/start".into(), [(Method::POST, start)].into())])
 }

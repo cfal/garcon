@@ -682,6 +682,9 @@ impl TranscriptSearchController {
     }
 
     pub async fn disable_and_delete(&self) -> ExecutorResult<()> {
+        if self.closed.get() {
+            return Err("Transcript search controller is closed".into());
+        }
         self.enabled.set(false);
         self.admission_failed.set(false);
         self.cancel_enable();

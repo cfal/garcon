@@ -105,25 +105,26 @@ pub fn create_files_routes(
         ("/api/v1/files/text", Method::PUT, SaveText),
     ] {
         let files = files.clone();
-        routes.entry(path.into()).or_default().insert(
-            method,
-            Route::new(Default::default(), move |request, url, _| {
-                let files = files.clone();
-                async move {
-                    let signal = request.body().cancellation().clone();
-                    match files.handle(operation, request, &url, &signal).await {
-                        Ok(response) => Ok(response),
-                        Err(error) if error.is::<MalformedJsonError>() => {
-                            Ok(malformed_json_response())
-                        }
-                        Err(_) if signal.is_cancelled() => {
-                            Ok(Response::builder().status(499).body(None)?)
-                        }
-                        Err(error) => unknown_error_response(error.as_ref()),
+        let route = Route::new(Default::default(), move |request, url, _| {
+            let files = files.clone();
+            async move {
+                let signal = request.body().cancellation().clone();
+                match files.handle(operation, request, &url, &signal).await {
+                    Ok(response) => Ok(response),
+                    Err(error) if error.is::<MalformedJsonError>() => Ok(malformed_json_response()),
+                    Err(_) if signal.is_cancelled() => {
+                        Ok(Response::builder().status(499).body(None)?)
                     }
+                    Err(error) => unknown_error_response(error.as_ref()),
                 }
-            }),
-        );
+            }
+        });
+        let route = if matches!(operation, CreateDirectory | SaveText) {
+            route.workspace_mutation()
+        } else {
+            route
+        };
+        routes.entry(path.into()).or_default().insert(method, route);
     }
     routes
 }

@@ -6,6 +6,7 @@ use std::io;
 use std::path::Path;
 use std::rc::Rc;
 
+use garcon_base::persistence::Persistence;
 use garcon_base::{
     domain_error::DomainError,
     event_loop::{microtask_hop, spawn_started},
@@ -107,6 +108,7 @@ pub struct ApiProviderAssignmentStore {
     path: String,
     state: RefCell<Option<AssignmentFile>>,
     lock: KeyedLock,
+    persistence: Persistence,
     tasks: TaskTracker,
     listeners: ListenerSet<Listener>,
     writer: Rc<dyn SnapshotWriter<AssignmentFile>>,
@@ -114,6 +116,10 @@ pub struct ApiProviderAssignmentStore {
 }
 
 impl ApiProviderAssignmentStore {
+    pub fn persistence(&self) -> Persistence {
+        self.persistence.clone()
+    }
+
     pub async fn initialize_fresh_workspace(workspace: &Path) -> io::Result<()> {
         // An interrupted first write leaves a fail-closed file instead of an absent legacy policy.
         let mut options = fs::OpenOptions::new();
@@ -169,6 +175,7 @@ impl ApiProviderAssignmentStore {
             path,
             state: RefCell::new(Some(state)),
             lock: KeyedLock::new(),
+            persistence: Persistence::default(),
             tasks: TaskTracker::new(),
             listeners: ListenerSet::default(),
             writer,
@@ -308,36 +315,32 @@ impl ApiProviderAssignmentStore {
         let store = self.clone();
         spawn_started(self.tasks.track_future(async move {
             store
-                .lock
-                .run_exclusive(
-                    WRITE_LOCK,
-                    || async {
-                        let _retained = if let Some(Publication {
-                            assert_current,
-                            executors,
-                        }) = publication
-                        {
-                            if let Some(assert_current) = assert_current {
-                                assert_current()?;
-                            }
-                            let retain = store.retain.get().ok_or_else(storage_unavailable)?;
-                            Some(retain(&executors, &[])?)
-                        } else {
-                            None
-                        };
-                        let before = store.snapshot()?;
-                        let mut state = before.clone();
-                        mutate(&mut state);
-                        if state == before {
-                            // The original awaits a no-op save while still holding the lease.
-                            microtask_hop().await;
-                            return Ok(());
+                .persistence
+                .run_exclusive(&store.lock, WRITE_LOCK, || async {
+                    let _retained = if let Some(Publication {
+                        assert_current,
+                        executors,
+                    }) = publication
+                    {
+                        if let Some(assert_current) = assert_current {
+                            assert_current()?;
                         }
-                        state.revision += 1;
-                        store.save(AssignmentFile { version: 1, state }).await
-                    },
-                    None,
-                )
+                        let retain = store.retain.get().ok_or_else(storage_unavailable)?;
+                        Some(retain(&executors, &[])?)
+                    } else {
+                        None
+                    };
+                    let before = store.snapshot()?;
+                    let mut state = before.clone();
+                    mutate(&mut state);
+                    if state == before {
+                        // The original awaits a no-op save while still holding the lease.
+                        microtask_hop().await;
+                        return Ok(());
+                    }
+                    state.revision += 1;
+                    store.save(AssignmentFile { version: 1, state }).await
+                })
                 .await?
         }))
         .await?
