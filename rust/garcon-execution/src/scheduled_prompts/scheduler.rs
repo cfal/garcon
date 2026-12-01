@@ -10,7 +10,6 @@ use std::{
 use futures::future::LocalBoxFuture;
 use garcon_base::{
     domain_error::as_domain_error,
-    event_loop::spawn_started,
     keyed_lock::KeyedLock,
     listener_set::ListenerSet,
     log::{Logger, create_logger},
@@ -409,7 +408,7 @@ impl ScheduledPromptScheduler {
         &self,
         work: impl Future<Output = T> + 'static,
     ) -> JoinHandle<T> {
-        spawn_started(self.tasks.track_future(work))
+        self.tasks.spawn_local(work)
     }
 
     /// Awaits the callbacks and route work still in flight. The caller stops the timers
