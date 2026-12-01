@@ -14,6 +14,7 @@ use garcon_base::{
     event_loop::{EventLoopSteps, microtask_hop},
     executor_disconnect::as_agent_call_error,
     log::{Logger, create_logger},
+    panic_containment::{PanicReport, contain_future, contain_sync},
     tracked_tasks::TrackedTasks,
 };
 use garcon_contract::{
@@ -172,6 +173,12 @@ impl PullRequestReviewScanner {
     }
 
     pub fn scan_due(self: &Rc<Self>) {
+        if let Err(report) = contain_sync("pull_request_reviews.scan_due", || self.dispatch_due()) {
+            log_panic(&report, "Pull request review scan stopped");
+        }
+    }
+
+    fn dispatch_due(self: &Rc<Self>) {
         if !self.running() || !self.deps.store.available() {
             return;
         }
@@ -205,8 +212,10 @@ impl PullRequestReviewScanner {
             drop(state);
             let scanner = self.clone();
             self.deps.tasks.spawn_started(async move {
-                if let Err(error) = scanner.scan(&repository).await {
-                    warn("Pull request review scan stopped.", error.as_ref());
+                match contain_future("pull_request_reviews.scan", scanner.scan(&repository)).await {
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) => warn("Pull request review scan stopped.", error.as_ref()),
+                    Err(report) => log_panic(&report, "Pull request review scan stopped"),
                 }
                 // A ready scan must not recursively dispatch more scans in the eager poll.
                 microtask_hop().await;
@@ -455,9 +464,17 @@ impl PullRequestReviewScanner {
                 let Some(before) = before else {
                     break;
                 };
-                if let Err(error) = scanner.maintain_closed(&id, &before).await {
-                    warn("Review history maintenance failed.", error.as_ref());
-                    break;
+                let maintenance = scanner.maintain_closed(&id, &before);
+                match contain_future("pull_request_reviews.maintenance", maintenance).await {
+                    Ok(Ok(())) => {}
+                    Ok(Err(error)) => {
+                        warn("Review history maintenance failed.", error.as_ref());
+                        break;
+                    }
+                    Err(report) => {
+                        log_panic(&report, "Review history maintenance failed");
+                        break;
+                    }
                 }
             }
             scanner.state.borrow_mut().maintaining.remove(&id);
@@ -555,6 +572,10 @@ impl PullRequestReviewScanner {
         }
         Ok(())
     }
+}
+
+fn log_panic(report: &PanicReport, context: &str) {
+    report.log(&create_logger("pull-request-review-scanner"), context);
 }
 
 fn warn(message: &str, error: &(dyn std::error::Error + 'static)) {

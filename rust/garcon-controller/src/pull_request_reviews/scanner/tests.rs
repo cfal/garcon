@@ -9,7 +9,7 @@ use std::{
     time::Duration,
 };
 
-use garcon_base::tracked_tasks::TrackedTasks;
+use garcon_base::{panic_containment::test_fault, tracked_tasks::TrackedTasks};
 use garcon_contract::{
     gh::{ListPullRequestsRequest, PullRequestListResult, PullRequestSummary},
     pull_request_reviews::{
@@ -38,7 +38,7 @@ use super::super::{
 };
 use super::{
     DAY_MS, MAX_CONCURRENT_SCANS, PullRequestReviewScanner, PullRequestReviewScannerDeps,
-    ReviewScanRunner,
+    ReviewScanRunner, SCAN_INTERVAL_MS, TICK,
 };
 
 const REPOSITORY: &str = "repository";
@@ -535,6 +535,144 @@ async fn refills_scan_slots_after_ready_failures_outside_the_eager_scan_poll() {
         scanning.start();
         assert_eq!(reads.get(), MAX_CONCURRENT_SCANS);
         until(|| reads.get() == MAX_CONCURRENT_SCANS + 1).await;
+        scanning.stop();
+        scanning.deps.tasks.close();
+        scanning.deps.tasks.wait().await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_panicked_scan_releases_its_slot_and_scans_again_only_on_request() {
+    const FAULT: &str = "pull_request_reviews.test.list";
+    on_local_set(async {
+        let fixture = Fixture::new();
+        fixture.insert_repository(&for_checkout("other"));
+        let reads = Rc::new(RefCell::new(Vec::<String>::new()));
+        let scanning = fixture.scanner({
+            let reads = reads.clone();
+            Box::new(move |request| {
+                reads.borrow_mut().push(request.project_path.clone());
+                if request.project_path == "/work/app" {
+                    test_fault::maybe_panic(FAULT);
+                }
+                let name = request
+                    .project_path
+                    .strip_prefix("/work/")
+                    .unwrap()
+                    .to_owned();
+                Box::pin(async move {
+                    scoped(list_result(
+                        vec![scan_pull(NEXT_HEAD)],
+                        &format!("acme/{name}"),
+                        &format!("https://github.com/acme/{name}"),
+                    ))
+                })
+            })
+        });
+        {
+            let _fault = test_fault::arm_once(FAULT);
+            scanning.start();
+        }
+        until(|| scanning.state.borrow().scanning.is_empty()).await;
+        settle().await;
+        let mut scanned = reads.borrow().clone();
+        scanned.sort();
+        assert_eq!(scanned, ["/work/app", "/work/other"]);
+        assert_eq!(fixture.head("other").as_deref(), Some(NEXT_HEAD));
+        assert_eq!(fixture.head(REPOSITORY).as_deref(), Some(HEAD));
+
+        scanning.request_scan(Some(REPOSITORY)).unwrap();
+        until(|| fixture.head(REPOSITORY).as_deref() == Some(NEXT_HEAD)).await;
+        assert_eq!(reads.borrow().len(), 3);
+        scanning.stop();
+        scanning.deps.tasks.close();
+        scanning.deps.tasks.wait().await;
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_panicked_tick_keeps_the_timer_dispatching_due_scans() {
+    const FAULT: &str = "pull_request_reviews.test.clock";
+    struct FaultClock(Rc<ManualClock>);
+    impl Clock for FaultClock {
+        fn now_ms(&self) -> i64 {
+            test_fault::maybe_panic(FAULT);
+            self.0.now_ms()
+        }
+    }
+
+    on_local_set(async {
+        let fixture = Fixture::new();
+        let reads = Rc::new(Cell::new(0));
+        let read: Answer<ListPullRequestsRequest, PullRequestListResult> = {
+            let reads = reads.clone();
+            Box::new(move |_| {
+                reads.set(reads.get() + 1);
+                Box::pin(async { scoped(list(vec![scan_pull(HEAD)])) })
+            })
+        };
+        let scanning = Rc::new(PullRequestReviewScanner::new(
+            PullRequestReviewScannerDeps {
+                store: fixture.store.clone(),
+                executors: Rc::new(Executors(Rc::new(Gh::new(
+                    read,
+                    unused(),
+                    unused(),
+                    unused(),
+                )))),
+                runner: fixture.runner.clone(),
+                archive: fixture.archive.clone(),
+                clock: Rc::new(FaultClock(fixture.clock.clone())),
+                changed: Rc::new(|| {}),
+                tasks: TrackedTasks::default(),
+            },
+        ));
+        scanning.start();
+        until(|| scanning.state.borrow().scanning.is_empty()).await;
+        assert_eq!(reads.get(), 1);
+
+        fixture.clock.advance(SCAN_INTERVAL_MS);
+        {
+            let _fault = test_fault::arm_once(FAULT);
+            tokio::time::advance(TICK).await;
+            settle().await;
+        }
+        assert_eq!(reads.get(), 1);
+        tokio::time::advance(TICK).await;
+        until(|| reads.get() == 2).await;
+        scanning.stop();
+        scanning.deps.tasks.close();
+        scanning.deps.tasks.wait().await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_panicked_history_maintenance_releases_the_repository_for_the_next_request() {
+    const FAULT: &str = "pull_request_reviews.test.archive";
+    on_local_set(async {
+        let fixture = Fixture::new();
+        fixture.archive.once(|_| {
+            test_fault::maybe_panic(FAULT);
+            Box::pin(async { Ok(()) })
+        });
+        let retry = fixture.archive.gated(None);
+        let scanning = fixture.scanner(resolve(list(Vec::new())));
+        {
+            let _fault = test_fault::arm_once(FAULT);
+            scanning.start();
+        }
+        until(|| scanning.state.borrow().maintaining.is_empty()).await;
+        assert_eq!(*fixture.archive.calls.borrow(), [CHAT]);
+        assert!(!fixture.current_run(RUN).unwrap().payload.chat_archived);
+        fixture.clock.advance(31 * DAY_MS);
+        scanning.request_scan(None).unwrap();
+        archival_started(&retry).await;
+        retry.release();
+        until(|| fixture.current_run(RUN).is_none()).await;
+        assert_eq!(*fixture.archive.calls.borrow(), [CHAT, CHAT]);
         scanning.stop();
         scanning.deps.tasks.close();
         scanning.deps.tasks.wait().await;
