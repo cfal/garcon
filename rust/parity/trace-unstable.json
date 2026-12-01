@@ -1300,5 +1300,40 @@
     "test": "[TLV5-PERM.02-CLAUDE-SCRIPTED-02] preserves the requested Claude permission occurrence through stop",
     "path": "$.broadcasts",
     "reason": "One of three original Bun 1.4.3 samples ends with a seventh row where the other two end at the sixth (run 2 against the others): chat-messages for chat 1, 7-7 at socket 1 index 37 right after 6-6 at index 36, 38 against 37 frames. The trailing row races the client detach, so the transcript track differs in frame count between the original's own runs and no single order is its contract. The title has no golden on this lane."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/scripted-agent-commands.test.ts",
+    "test": "scripted provider agent commands > claude accepts a child start with inherited selection and receives its private result through its real binary",
+    "path": "$.broadcasts",
+    "reason": "Control disposition race (known-differences.md#accepted-interleaving): parent ordinals 5-7 are terminal, acknowledgment, terminal when queued; ordinals 5-6 are acknowledgment, terminal when steered. Both deliver the acknowledgment once. No single golden represents both branches."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/scripted-agent-commands.test.ts",
+    "test": "scripted provider agent commands > claude accepts a child start with model-only selection and receives its private result through its real binary",
+    "path": "$.broadcasts",
+    "reason": "Control disposition race (known-differences.md#accepted-interleaving): parent ordinals 5-7 are terminal, acknowledgment, terminal when queued; ordinals 5-6 are acknowledgment, terminal when steered. Bun itself took the steered branch in one of three samples. No single golden represents both branches."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/scripted-agent-commands.test.ts",
+    "test": "scripted provider agent commands > claude accepts a child start with explicit selection and receives its private result through its real binary",
+    "path": "$.broadcasts",
+    "reason": "Control disposition race (known-differences.md#accepted-interleaving): parent ordinals 5-7 are terminal, acknowledgment, terminal when queued; ordinals 5-6 are acknowledgment, terminal when steered. Both deliver the acknowledgment once. No single golden represents both branches."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/scripted-agent-commands.test.ts",
+    "test": "scripted provider agent commands > claude accepts a child start with inherited selection and receives its private result through its real binary",
+    "path": "$.broadcasts",
+    "reason": "Control disposition race (known-differences.md#accepted-interleaving): parent ordinals 5-7 are terminal, acknowledgment, terminal when queued; ordinals 5-6 are acknowledgment, terminal when steered. Both deliver the acknowledgment once. No single golden represents both branches."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/scripted-agent-commands.test.ts",
+    "test": "scripted provider agent commands > claude accepts a child start with model-only selection and receives its private result through its real binary",
+    "path": "$.broadcasts",
+    "reason": "Control disposition race (known-differences.md#accepted-interleaving): parent ordinals 5-7 are terminal, acknowledgment, terminal when queued; ordinals 5-6 are acknowledgment, terminal when steered. Both deliver the acknowledgment once. No single golden represents both branches."
   }
 ]
