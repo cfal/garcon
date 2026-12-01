@@ -59,6 +59,7 @@ use serde::Serialize;
 use serde_json::json;
 use tokio::fs;
 use tokio_util::sync::CancellationToken;
+use tokio_util::task::TaskTracker;
 use url::Url;
 use uuid::Uuid;
 
@@ -507,6 +508,7 @@ struct Worker {
     mismatched: RefCell<Option<Rc<ExecutorRpc>>>,
     relay: Rc<ProducerRelay>,
     journal: Rc<RpcReplyJournal>,
+    handlers: TaskTracker,
     admission: Rc<RpcAdmissionBudgets>,
     activity: Rc<ActivityTracker>,
 }
@@ -532,6 +534,7 @@ impl Worker {
             mismatched: RefCell::default(),
             relay: ProducerRelay::new(Default::default()),
             journal: RpcReplyJournal::new(Default::default()),
+            handlers: TaskTracker::new(),
             admission: Rc::default(),
             activity: Rc::new(ActivityTracker::default()),
         })
@@ -633,7 +636,12 @@ impl Worker {
                 ..Default::default()
             },
         )?;
-        let server = ExecutorRpcServer::new(api, &connection.primary, Rc::clone(&self.relay));
+        let server = ExecutorRpcServer::new(
+            api,
+            &connection.primary,
+            Rc::clone(&self.relay),
+            self.handlers.clone(),
+        );
         let endpoint = connection.on_endpoint(Rc::new({
             let server = Rc::downgrade(&server);
             move |endpoint| {
@@ -871,6 +879,7 @@ async fn serve_leased(
         Ok(())
     }
     .await;
+    worker.handlers.close();
     stop_monitor();
     let gateway_cleanup = match gateway {
         Some(gateway) => gateway.dispose().await,
@@ -891,6 +900,8 @@ async fn serve_leased(
         Some(executor) => executor.api.dispose().await,
         None => Ok(()),
     };
+    // Cancellation fences new work, not a durable write already in progress.
+    worker.handlers.wait().await;
     // Cleanup runs even after startup fails and reports its own first error.
     gateway_cleanup.and(executor_cleanup).and(result)
 }

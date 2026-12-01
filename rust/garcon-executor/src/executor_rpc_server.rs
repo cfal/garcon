@@ -33,6 +33,7 @@ use garcon_runtime::agents::integration_registry::UnknownAgentIntegration;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
+use tokio_util::task::TaskTracker;
 
 use crate::git_rpc_server::GitRpcServer;
 use crate::history_rpc_server::HistoryRpcServer;
@@ -48,6 +49,7 @@ pub(crate) struct ExecutorRpcServer {
     terminals: Rc<TerminalRpcServer>,
     git: GitRpcServer,
     histories: RefCell<HashMap<String, Rc<HistoryRpcServer>>>,
+    handlers: TaskTracker,
     disposed: Cell<bool>,
     unsubscribe: RefCell<Vec<Subscription>>,
 }
@@ -57,6 +59,7 @@ impl ExecutorRpcServer {
         api: Rc<ExecutorApi>,
         primary: &Rc<ExecutorRpc>,
         relay: Rc<ProducerRelay>,
+        handlers: TaskTracker,
     ) -> Rc<Self> {
         let producer_session: ProducerRelaySession = Rc::new({
             let primary = Rc::downgrade(primary);
@@ -78,6 +81,7 @@ impl ExecutorRpcServer {
             primary: Rc::downgrade(primary),
             relay,
             producer_session,
+            handlers,
             disposed: Cell::new(false),
             unsubscribe: RefCell::default(),
         });
@@ -202,6 +206,9 @@ impl ExecutorRpcServer {
         history: Option<&Rc<HistoryRpcServer>>,
         observe: ObserveUndeliveredReply,
     ) -> RpcResult {
+        if self.handlers.is_closed() {
+            return Err(not_dispatched("Worker is shutting down"));
+        }
         if signal.is_cancelled()
             || self.disposed.get() && rpc_continuity(&call.method) != RpcContinuity::Journaled
         {
@@ -209,6 +216,7 @@ impl ExecutorRpcServer {
                 "Worker session retired or request cancelled",
             ));
         }
+        let _admitted = self.handlers.token();
         let method = call.method.as_str();
         let request = &call.request;
         match method {
