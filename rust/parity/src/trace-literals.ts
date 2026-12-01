@@ -31,10 +31,28 @@ export function fixtureAliasReplacer(aliases: readonly FixtureTraceAlias[] = [])
 }
 
 export const OPENCODE_PERMISSIONS_SUITE = 'integration-tests/tests/server/opencode-scripted-permissions.test.ts';
+export const PI_SCRIPTED_TOOLS_SUITE = 'integration-tests/tests/server/pi-scripted-tools.test.ts';
 const OPENCODE_MESSAGE_ID = /^msg_[a-f0-9]{12}[A-Za-z0-9]{14}$/;
 const OPENCODE_TASK_RESULT = /^(<task id=")(ses_[a-f0-9]{12}[A-Za-z0-9]{14})(" state="completed">\n<task_result>\n[\s\S]*\n<\/task_result>\n<\/task>)$/;
 export const CODEX_READLINE_MARKER = /^SCRIPTED_CODEX_STDIN_(?:FIRST|SECOND)_[a-f0-9]{32}$/;
 const CODEX_READLINE_ECHO = /(\r<)([A-Z_]*[a-f0-9]{32})(?=(?:; exit)?\r\n)/g;
+const PI_CODEMODE_WALL_TIME = /^(Script completed\nWall time )\d+\.\d(?= seconds\nOutput:\n)/;
+
+export function normalizePiCodemodeWallTime(frame: Json): Json {
+  if (!isObject(frame) || frame.type !== 'chat-messages' || !Array.isArray(frame.messages)) return frame;
+  const messages = frame.messages.map(row => {
+    if (!isObject(row) || !isObject(row.message)) return row;
+    const { message } = row;
+    const { content } = message;
+    if (message.type !== 'tool-result' || message.isError !== false || !isObject(content) || !Array.isArray(content.items)) return row;
+    const [header, ...output] = content.items;
+    if (!isObject(header) || header.type !== 'text' || typeof header.text !== 'string') return row;
+    const text = header.text.replace(PI_CODEMODE_WALL_TIME, '$1{{piCodemodeWallTime}}');
+    if (text === header.text) return row;
+    return { ...row, message: { ...message, content: { ...content, items: [{ ...header, text }, ...output] } } };
+  });
+  return { ...frame, messages };
+}
 
 function broadcastMessages(frame: Json): Array<Record<string, Json>> {
   if (!isObject(frame)) return [];
