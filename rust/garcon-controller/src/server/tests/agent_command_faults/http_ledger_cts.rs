@@ -1,7 +1,7 @@
 use std::pin::pin;
 
 use garcon_http::{
-    http_route_types::{HttpRouteContext, Route, RouteBody},
+    http_route_types::{HttpRouteContext, RouteBody},
     listener::{HttpRequest, RequestBody},
 };
 use url::Url;
@@ -90,9 +90,7 @@ async fn append_row(f: &Fixture, view: &TranscriptViewId) -> (u16, Value) {
     request
         .headers_mut()
         .insert("content-type", "application/json".parse().unwrap());
-    let Route::Ported { handler, .. } = &f.controller.chats().routes[ROWS][request.method()] else {
-        panic!("expected a native chat row route");
-    };
+    let handler = &f.controller.chats().routes[ROWS][request.method()].handler;
     let reply = handler(
         request,
         url,

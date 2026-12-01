@@ -644,7 +644,6 @@ mod tests {
                     "fixture-local-capability".into(),
                 )),
             )
-            .unwrap()
             .with_browser_sockets(sockets.clone());
             if let Some(executor) = executor {
                 router = router.with_executor_sockets(executor);
