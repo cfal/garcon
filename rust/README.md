@@ -660,6 +660,8 @@ even when outcomes differ; `--report` then names the Markdown file in that
 directory (default `suite-outcomes.md`). Pass the SHA explicitly because the
 build-machine mirror has no `.git`. Pull the evidence directory back through
 the wrapper and commit only the generated Markdown outcome reports (`*.md`).
+Evidence runs and `traces record` require `command -v sh` to select
+`/usr/bin/sh` resolving to dash. Shell goldens retain that path in stderr.
 For every suite and side, the report points to
 `raw/<report>/<attempt>/<lane>/<suite>/`. That ignored directory keeps the
 runner's JUnit XML and verbatim `.xml.launches` file when produced, even for
