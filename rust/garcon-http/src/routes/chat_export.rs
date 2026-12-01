@@ -179,10 +179,7 @@ mod tests {
                 Ok(exported(request))
             }
         });
-        let Route::Ported { metadata, .. } = &route else {
-            panic!("expected installed route");
-        };
-        assert!(!metadata.no_auth);
+        assert!(!route.metadata.no_auth);
         let (status, headers, body) = get(
             &route,
             &format!(

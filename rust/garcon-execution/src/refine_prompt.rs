@@ -3,7 +3,6 @@
 use std::{borrow::Cow, error::Error};
 
 use garcon_base::{
-    abort_signal::AbortSignal,
     domain_error::DomainError,
     executor_disconnect::as_agent_integration_error,
     log::{Logger, create_logger},
@@ -21,6 +20,7 @@ use garcon_contract::{
     },
     snippets::has_same_snippet_template_token_signature,
 };
+use garcon_interface::abort_signal::AbortSignal;
 use garcon_interface::errors::{
     AgentIntegrationErrorCode, is_unsupported_single_query_thinking_mode,
 };

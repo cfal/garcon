@@ -21,7 +21,7 @@ use tokio::io::AsyncWriteExt;
 use tokio_util::task::TaskTracker;
 use url::Url;
 
-use super::compose_routes::{DuplicateRoute, RouteMap, compose_routes};
+use super::compose_routes::RouteMap;
 use super::compression::{finish_native, finish_native_file};
 use super::file_response::buffered_body;
 use super::http_request::request_url;
@@ -31,7 +31,6 @@ use super::http_route_types::{
 };
 use super::listener::{HttpRequest, HttpResponse};
 use super::route_table::RouteTable;
-use super::unported_routes::unported_routes;
 use super::ws::{BrowserSockets, ExecutorSockets, UpgradeTarget, upgrade_target};
 
 pub struct HttpRouteOptions {
@@ -41,20 +40,6 @@ pub struct HttpRouteOptions {
     pub server_instance_id: Option<String>,
     pub shutting_down: Rc<Cell<bool>>,
     pub unported_log: Option<PathBuf>,
-}
-
-#[derive(Debug, thiserror::Error)]
-pub enum RouteInventoryError {
-    #[error(transparent)]
-    Json(#[from] serde_json::Error),
-    #[error(transparent)]
-    DuplicateRoute(#[from] DuplicateRoute),
-    #[error(transparent)]
-    Method(#[from] http::method::InvalidMethod),
-    #[error(transparent)]
-    HeaderName(#[from] http::header::InvalidHeaderName),
-    #[error(transparent)]
-    HeaderValue(#[from] http::header::InvalidHeaderValue),
 }
 
 pub struct HttpRouter {
@@ -75,19 +60,6 @@ struct MountedRoute {
 
 impl HttpRouter {
     pub fn new(
-        routes: RouteMap<Route>,
-        options: HttpRouteOptions,
-        auth: Rc<dyn AuthenticateHttpRequest>,
-    ) -> Result<Self, RouteInventoryError> {
-        let original = unported_route_map()?;
-        Ok(Self::from_routes(
-            compose_routes([&routes, &original])?,
-            options,
-            auth,
-        ))
-    }
-
-    fn from_routes(
         routes: RouteMap<Route>,
         options: HttpRouteOptions,
         auth: Rc<dyn AuthenticateHttpRequest>,
@@ -191,9 +163,7 @@ impl HttpRouter {
             }
             return into_http(not_found(method));
         };
-        let metadata = match &mounted.route {
-            Route::Ported { metadata, .. } | Route::Unported(metadata) => metadata,
-        };
+        let metadata = &mounted.route.metadata;
         let mut response = self
             .wrap_route(mounted, metadata, request, peer)
             .await
@@ -348,10 +318,7 @@ pub(crate) async fn invoke_raw_route(
     url: Url,
     context: HttpRouteContext,
 ) -> FileRouteResult {
-    let Route::Ported { handler, .. } = route else {
-        return Err(UnportedRequest.into());
-    };
-    match handler(request, url, context).await {
+    match (route.handler)(request, url, context).await {
         Err(error)
             if error
                 .downcast_ref::<DomainError>()
@@ -486,37 +453,6 @@ pub(crate) async fn log_unported(
     log.flush().await
 }
 
-fn unported_route_map() -> Result<RouteMap<Route>, RouteInventoryError> {
-    let mut routes = RouteMap::new();
-    for route in unported_routes()? {
-        let method = Method::from_bytes(route.method.as_bytes())?;
-        let mut metadata = RouteMetadata {
-            no_auth: route.no_auth,
-            no_store: route.no_store,
-            ..Default::default()
-        };
-        for (name, value) in route.response_headers {
-            metadata.response_headers.insert(
-                HeaderName::from_bytes(name.as_bytes())?,
-                HeaderValue::from_str(&value)?,
-            );
-        }
-        if routes
-            .entry(route.path.clone())
-            .or_default()
-            .insert(method.clone(), Route::Unported(metadata))
-            .is_some()
-        {
-            return Err(DuplicateRoute {
-                method,
-                path: route.path,
-            }
-            .into());
-        }
-    }
-    Ok(routes)
-}
-
 #[cfg(test)]
 mod wrapper_tests;
 
@@ -571,7 +507,7 @@ mod tests {
                         }
                     },
                 );
-                let router = HttpRouter::from_routes(
+                let router = HttpRouter::new(
                     [("/shared/:token".into(), [(Method::GET, route)].into())].into(),
                     HttpRouteOptions {
                         base_path: "/mounted".into(),

@@ -15,12 +15,12 @@ use std::rc::Rc;
 use async_trait::async_trait;
 use futures::FutureExt;
 use garcon_agents_common::{
+    execution::admission::check_signal,
     execution::project_path_adapter::create_agent_project_path_updates,
     lifecycle::integration_lifecycle::{IntegrationLifecycle, IntegrationLifecycleOptions},
     migration::version_1_record_migration::Version1RecordMigration,
     settings::versioned_settings::VersionedSettings,
 };
-use garcon_base::errors::abort_error;
 use garcon_contract::{
     agent_integration::{
         AgentConfigurationDescriptor, AgentConfigurationSource, AgentDescriptor,
@@ -187,7 +187,7 @@ struct ShellReadiness;
 #[async_trait(?Send)]
 impl AgentReadiness for ShellReadiness {
     async fn status(&self, signal: CancellationToken) -> ExecutorResult<AgentReadinessStatus> {
-        check_signal(&signal)?;
+        check_signal(Some(&signal))?;
         Ok(AgentReadinessStatus {
             ready: true,
             reason:
@@ -206,7 +206,7 @@ impl AgentCommands for ShellCommands {
         _project_path: &str,
         signal: CancellationToken,
     ) -> ExecutorResult<Vec<SlashCommand>> {
-        check_signal(&signal)?;
+        check_signal(Some(&signal))?;
         Ok(["markdown", "md"]
             .into_iter()
             .map(|name| SlashCommand {
@@ -228,7 +228,7 @@ impl AgentConfigurationValidation for ShellConfigurationValidation {
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<()> {
         if let Some(signal) = options.as_ref().and_then(|options| options.signal.as_ref()) {
-            check_signal(signal)?;
+            check_signal(Some(signal))?;
         }
         if !is_notes_mode(&configuration.model) {
             require_shell(self.0.as_ref(), &configuration.model)?;
@@ -276,7 +276,7 @@ impl AgentNativeSessionAccess for ShellNativeAccess {
         &self,
         request: AgentHistoryImportRequest,
     ) -> ExecutorResult<Option<AgentNativeSessionRef>> {
-        check_signal(&request.signal)?;
+        check_signal(Some(&request.signal))?;
         let session_id = self.store.session_id(
             request.chat.native_session.as_ref(),
             request.chat.agent_session_id.as_deref(),
@@ -289,7 +289,7 @@ impl AgentNativeSessionAccess for ShellNativeAccess {
         &self,
         request: AgentHistoryImportRequest,
     ) -> ExecutorResult<Option<AgentTranscriptSourceLocation>> {
-        check_signal(&request.signal)?;
+        check_signal(Some(&request.signal))?;
         let session_id = self.store.session_id(
             request.chat.native_session.as_ref(),
             request.chat.agent_session_id.as_deref(),
@@ -301,7 +301,7 @@ impl AgentNativeSessionAccess for ShellNativeAccess {
 
     async fn release(&self, request: AgentNativeSessionReleaseRequest) -> ExecutorResult<()> {
         let request = request.request;
-        check_signal(&request.signal)?;
+        check_signal(Some(&request.signal))?;
         if request.chat.native_session.is_some() {
             let session_id = self.store.session_id(
                 request.chat.native_session.as_ref(),
@@ -313,11 +313,4 @@ impl AgentNativeSessionAccess for ShellNativeAccess {
         }
         Ok(())
     }
-}
-
-fn check_signal(signal: &CancellationToken) -> ExecutorResult<()> {
-    if signal.is_cancelled() {
-        return Err(abort_error());
-    }
-    Ok(())
 }

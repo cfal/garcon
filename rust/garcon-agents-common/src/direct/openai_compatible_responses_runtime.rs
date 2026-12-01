@@ -6,10 +6,10 @@ use async_trait::async_trait;
 use garcon_contract::agent_execution::AgentAttachment;
 use garcon_contract::chat_modes::ThinkingMode;
 use garcon_interface::resources::ExecutorResult;
+use garcon_outbound::provider_http::{ProviderHttpEndpoint, post_json, until_done};
 use serde::Serialize;
 
 use crate::shared::attachments::{append_text_attachment_context, image_attachments};
-use crate::shared::provider_http::{ProviderHttpEndpoint, post_json, until_done};
 
 use super::direct_chat_runtime_base::{
     DirectChatProtocol, DirectStreamSession, DirectTurnCompletion,

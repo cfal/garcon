@@ -47,7 +47,7 @@ use garcon_agents_common::{
     },
     spawn_failure::spawn_failure,
 };
-use garcon_base::{abort_signal::AbortSignal, event_loop::spawn_started};
+use garcon_base::event_loop::spawn_started;
 use garcon_contract::{
     agent_execution::AgentAttachment,
     chat_modes::{
@@ -57,6 +57,7 @@ use garcon_contract::{
     chat_types::{ChatMessage, ThinkingMessage, ToolResultMessage},
 };
 use garcon_interface::{
+    abort_signal::AbortSignal,
     execution::AgentRunningSession,
     host::AgentLogger,
     native_message_source::NativeSourced,

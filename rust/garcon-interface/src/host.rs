@@ -21,10 +21,6 @@ pub struct AgentHost {
     pub api_providers: Rc<dyn AgentApiProviderReader>,
 }
 
-pub trait AgentHostFactory {
-    fn for_agent(&self, agent_id: &str) -> AgentHost;
-}
-
 #[async_trait(?Send)]
 pub trait AgentScopedStorage {
     fn root_directory(&self) -> &str;

@@ -5,7 +5,6 @@ use std::{
     time::Duration,
 };
 
-use crate::shared::provider_http::get_public_metadata;
 use futures::{
     FutureExt,
     future::{LocalBoxFuture, Shared},
@@ -14,6 +13,7 @@ use garcon_js::{
     clock::{Clock, SystemClock},
     encode_uri_component, json,
 };
+use garcon_outbound::provider_http::get_public_metadata;
 use serde_json::Value;
 
 use super::{

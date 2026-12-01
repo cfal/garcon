@@ -2,13 +2,12 @@
 
 use std::rc::Rc;
 
-use garcon_base::{
-    abort_signal::AbortSignal, http_body::MalformedJsonError, http_error::json_error,
-};
+use garcon_base::{http_body::MalformedJsonError, http_error::json_error};
 use garcon_execution::{
     generation_services::GenerationServices,
     refine_prompt::{PromptRefinementError, refine_prompt},
 };
+use garcon_interface::abort_signal::AbortSignal;
 use garcon_js::{Clock, json::parse_with_unpaired_surrogate_fields};
 use http::{Method, StatusCode};
 use serde_json::Value;

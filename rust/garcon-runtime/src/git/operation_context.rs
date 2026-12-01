@@ -4,13 +4,12 @@ use std::cell::{Cell, RefCell};
 use std::future::Future;
 use std::rc::Rc;
 
-use garcon_base::abort_signal::AbortSignal;
 use garcon_base::errors::error_metadata;
 use garcon_base::keyed_lock::LockAborted;
 use garcon_base::path_boundary::resolve_real_within_base;
 use garcon_contract::git_error::{GitServiceError, GitServiceErrorCode};
 use garcon_contract::git_execution::GIT_OPERATION_TIMEOUT_MS;
-use garcon_interface::resources::ExecutorResult;
+use garcon_interface::{abort_signal::AbortSignal, resources::ExecutorResult};
 use garcon_js::timer_delay;
 use tokio::sync::Notify;
 use tokio::task::JoinHandle;

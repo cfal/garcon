@@ -154,21 +154,18 @@ impl Fixture {
             requests: requests.clone(),
             writes: writes.clone(),
         });
-        let router = Rc::new(
-            HttpRouter::new(
-                routes,
-                HttpRouteOptions {
-                    base_path: "/fixture".into(),
-                    auth_disabled: true,
-                    compression_enabled: false,
-                    server_instance_id: None,
-                    shutting_down: Rc::new(Cell::new(false)),
-                    unported_log: None,
-                },
-                Rc::new(LocalPrincipal),
-            )
-            .unwrap(),
-        );
+        let router = Rc::new(HttpRouter::new(
+            routes,
+            HttpRouteOptions {
+                base_path: "/fixture".into(),
+                auth_disabled: true,
+                compression_enabled: false,
+                server_instance_id: None,
+                shutting_down: Rc::new(Cell::new(false)),
+                unported_log: None,
+            },
+            Rc::new(LocalPrincipal),
+        ));
         let changes = Rc::new(Cell::new(0));
         let counted = Rc::clone(&changes);
         let subscription = telegram.subscribe_changes(Rc::new(move || {

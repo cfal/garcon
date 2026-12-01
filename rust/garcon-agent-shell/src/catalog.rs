@@ -104,7 +104,7 @@ pub struct ShellCatalog {
 #[async_trait(?Send)]
 impl AgentCatalog for ShellCatalog {
     async fn snapshot(&self, request: AgentCatalogRequest) -> ExecutorResult<AgentCatalogSnapshot> {
-        crate::check_signal(&request.signal)?;
+        crate::check_signal(Some(&request.signal))?;
         let shells = discover_shells(self.environment.as_ref())?;
         let configured = match self.environment.get("GARCON_TERMINAL_SHELL")? {
             Some(preferred) => preferred,
