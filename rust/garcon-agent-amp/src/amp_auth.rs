@@ -2,6 +2,7 @@
 
 use std::process::Stdio;
 
+use garcon_agents_common::lifecycle::process_control::probe_executable;
 use garcon_contract::agent_execution::{AgentAuthSource, AgentAuthStatus};
 use garcon_js::trim;
 use tokio::process::Command;
@@ -9,16 +10,20 @@ use tokio::process::Command;
 use crate::config::AmpConfig;
 
 pub async fn get_amp_auth_status(config: &AmpConfig) -> AgentAuthStatus {
-    let output = match config.binary() {
-        Ok(executable) => Command::new(executable)
-            .arg("usage")
-            .stdin(Stdio::null())
-            .kill_on_drop(true)
-            .output()
-            .await
-            .ok(),
-        Err(_) => None,
-    };
+    let output = async {
+        let executable = config.binary().ok()?;
+        let path = std::env::var_os("PATH");
+        let probe = probe_executable(&executable, path.as_deref(), || async {
+            Command::new(&executable)
+                .arg("usage")
+                .stdin(Stdio::null())
+                .kill_on_drop(true)
+                .output()
+                .await
+        });
+        probe.ok()?.await.ok()
+    }
+    .await;
     let output = output.filter(|output| output.status.success());
     let label = output
         .as_ref()

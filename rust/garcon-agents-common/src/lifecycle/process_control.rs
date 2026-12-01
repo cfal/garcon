@@ -1,4 +1,11 @@
-use std::{ffi::OsStr, future::Future, io, process::ExitStatus, time::Duration};
+use std::{
+    ffi::{OsStr, OsString},
+    future::Future,
+    io,
+    path::PathBuf,
+    process::ExitStatus,
+    time::Duration,
+};
 
 #[cfg(unix)]
 use nix::{
@@ -31,8 +38,7 @@ pub fn spawn_with_child_path(
         command
     };
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    if !binary.is_empty()
-        && !binary.as_encoded_bytes().contains(&b'/')
+    if is_bare(binary)
         && let Some(path) = path
     {
         let mut entries = std::env::split_paths(path).peekable();
@@ -40,10 +46,7 @@ pub fn spawn_with_child_path(
             if !directory.is_absolute() {
                 break;
             }
-            // A script's interpreter sees the exec filename as $0, slashes included.
-            let mut candidate = directory.into_os_string();
-            candidate.push("/");
-            candidate.push(binary);
+            let candidate = path_candidate(directory, binary);
             match build(&candidate).arg0(binary).spawn() {
                 Err(error)
                     if matches!(error.raw_os_error(), Some(libc::ENOENT | libc::ENOTDIR)) =>
@@ -75,6 +78,48 @@ pub fn spawn_with_child_path(
     let _ = path;
     // Keep execvp's CWD-relative search, errno precedence, and script fallback.
     build(binary).spawn()
+}
+
+/// Skips a discovery launch in the current directory when PATH cannot contain
+/// the bare executable. The caller still classifies the error as a spawn failure.
+pub fn probe_executable<T>(
+    binary: impl AsRef<OsStr>,
+    path: Option<&OsStr>,
+    launch: impl FnOnce() -> T,
+) -> io::Result<T> {
+    let binary = binary.as_ref();
+    let absent = cfg!(unix)
+        && is_bare(binary)
+        && path.is_some_and(|path| {
+            std::env::split_paths(path).all(|entry| {
+                std::fs::metadata(path_candidate(entry, binary)).is_err_and(|error| {
+                    matches!(
+                        error.kind(),
+                        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                    )
+                })
+            })
+        });
+    #[cfg(any(test, feature = "test-support"))]
+    crate::test_support::record_cli_probe(binary, !absent);
+    if absent {
+        return Err(io::Error::from_raw_os_error(libc::ENOENT));
+    }
+    Ok(launch())
+}
+
+fn is_bare(binary: &OsStr) -> bool {
+    !binary.is_empty() && !binary.as_encoded_bytes().contains(&b'/')
+}
+
+fn path_candidate(directory: PathBuf, binary: &OsStr) -> OsString {
+    let mut candidate = directory.into_os_string();
+    if !candidate.is_empty() {
+        // A script's interpreter sees the exec filename as $0, slashes included.
+        candidate.push("/");
+    }
+    candidate.push(binary);
+    candidate
 }
 
 /// Spawns a detached session leader on Unix.
@@ -161,6 +206,24 @@ mod tests {
     use std::{cell::RefCell, future::ready};
 
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn a_missing_probe_rechecks_path_on_the_next_request() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = Some(directory.path().as_os_str());
+        let error = probe_executable::<()>("tool", path, || panic!("missing executable launched"))
+            .unwrap_err();
+        assert_eq!(error.raw_os_error(), Some(libc::ENOENT));
+
+        // An existing candidate is the real launcher's responsibility, even if
+        // this file is not executable or has an invalid image.
+        std::fs::write(directory.path().join("tool"), "not a program").unwrap();
+        assert_eq!(
+            probe_executable("tool", path, || "attempted").unwrap(),
+            "attempted"
+        );
+    }
 
     #[cfg(all(target_os = "linux", target_env = "gnu"))]
     mod child_path {

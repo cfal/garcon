@@ -2,6 +2,7 @@ use std::{io, process::Stdio, time::Duration};
 
 use garcon_agents_common::{
     acp::{shutdown::AcpShutdown, transport::AcpCommand},
+    lifecycle::process_control::probe_executable,
     shared::shared_probe::wait_unless_aborted,
     spawn_failure::spawn_failure,
 };
@@ -24,16 +25,20 @@ pub(crate) async fn output(
     let binary = config.binary()?;
     let shutdown = config.shutdown.as_ref();
     let _admitted = shutdown.map(AcpShutdown::admit).transpose()?;
-    let mut command = Command::new(&binary);
-    command
-        .args(arguments)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    let child = AcpCommand::spawn(&mut command, shutdown, |error| {
-        spawn_failure(&binary, error).into()
-    })?;
+    let path = std::env::var_os("PATH");
+    let child = probe_executable(&binary, path.as_deref(), || {
+        let mut command = Command::new(&binary);
+        command
+            .args(arguments)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true);
+        AcpCommand::spawn(&mut command, shutdown, |error| {
+            spawn_failure(&binary, error).into()
+        })
+    })
+    .map_err(|error| spawn_failure(&binary, error))??;
     // INFALLIBLE: both streams were configured as pipes.
     let mut stdout = child.take_stdout().expect("stdout pipe");
     let mut stderr = child.take_stderr().expect("stderr pipe");

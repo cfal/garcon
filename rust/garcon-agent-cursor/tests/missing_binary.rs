@@ -6,11 +6,12 @@
 
 #![cfg(unix)]
 
-use std::{cell::RefCell, os::unix::fs::PermissionsExt, path::Path, rc::Rc};
+use std::{cell::RefCell, ffi::OsStr, os::unix::fs::PermissionsExt, path::Path, rc::Rc};
 
 use garcon_agent_cursor::{
     config::CursorConfig, cursor_auth::get_cursor_auth_status, cursor_models::get_cursor_models,
 };
+use garcon_agents_common::test_support::assert_cli_probe_skipped;
 use garcon_interface::{
     host::{AgentEnvironmentReader, AgentLogger},
     resources::ExecutorResult,
@@ -93,10 +94,12 @@ async fn a_cli_that_cannot_be_started_is_reported_as_the_original_reports_it() {
             }
             let directory = tempfile::tempdir().unwrap();
             let missing_path = directory.path().join("missing");
-            for binary in [MISSING_NAME, missing_path.to_str().unwrap()] {
-                assert_eq!(port(binary).await, original(binary, None).await, "{binary}");
-            }
+            let explicit = missing_path.to_str().unwrap();
+            assert_eq!(port(explicit).await, original(explicit, None).await);
             let missing = original(MISSING_NAME, None).await;
+            let actual =
+                assert_cli_probe_skipped(OsStr::new(MISSING_NAME), 2, port(MISSING_NAME)).await;
+            assert_eq!(actual, missing);
             let not_found = format!("Executable not found in $PATH: \"{MISSING_NAME}\"");
             assert_eq!(missing["auth"]["detail"], not_found);
             assert_eq!(missing["warnings"], json!([not_found]));

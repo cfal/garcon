@@ -1,6 +1,6 @@
 #![cfg(unix)]
 
-use std::{cell::Cell, io, path::Path, rc::Rc, time::Duration};
+use std::{cell::Cell, ffi::OsStr, io, path::Path, rc::Rc, time::Duration};
 
 use futures::FutureExt;
 use garcon_agent_pi::{
@@ -10,6 +10,7 @@ use garcon_agent_pi::{
         PiModelCatalogService, PiModelListingError, get_pi_available_models, parse_pi_model_listing,
     },
 };
+use garcon_agents_common::test_support::assert_cli_probe_skipped;
 use garcon_base::errors::{ErrorInput, NamedError, diagnostic_error_code, error_metadata};
 use garcon_cases::fixtures::write_executable;
 use garcon_contract::{
@@ -501,6 +502,42 @@ async fn a_discovery_timeout_stops_a_hanging_cli_and_its_descendant() {
             assert_descendant_stopped(&binary).await;
         })
         .await;
+}
+
+#[tokio::test]
+async fn a_missing_pi_model_probe_reports_the_original_diagnostic_without_launching() {
+    let binary = "garcon-pi-missing-75f2ce";
+    let signal = CancellationToken::new();
+    let error = assert_cli_probe_skipped(
+        OsStr::new(binary),
+        1,
+        get_pi_available_models(binary, &signal),
+    )
+    .await
+    .unwrap_err();
+    assert_eq!(
+        diagnostic_error_code(ErrorInput::Error(error.as_ref())),
+        "ENOENT"
+    );
+    let original = Command::new("bun")
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/oracles/model-discovery.ts"
+        ))
+        .arg(binary)
+        .output()
+        .await
+        .unwrap();
+    assert!(
+        original.status.success(),
+        "{}",
+        String::from_utf8_lossy(&original.stderr)
+    );
+    assert_eq!(
+        error.to_string(),
+        format!("Executable not found in $PATH: \"{binary}\"")
+    );
+    assert_eq!(error.to_string().as_bytes(), original.stdout);
 }
 
 #[tokio::test]
