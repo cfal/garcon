@@ -5,7 +5,7 @@ use std::{
 };
 
 use async_trait::async_trait;
-use garcon_base::event_loop::{microtask_hop, spawn_started};
+use garcon_base::event_loop::microtask_hop;
 use garcon_contract::chat_search::TranscriptSearchActiveChat;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
@@ -152,7 +152,7 @@ impl TranscriptSearchService {
         if let Some(first) = first {
             let service = self.clone();
             let life = self.lifecycle_token();
-            spawn_started(async move {
+            tokio::task::spawn_local(async move {
                 service.drain_ingest(first, life).await;
             });
         }
