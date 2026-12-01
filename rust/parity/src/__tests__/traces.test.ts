@@ -6,10 +6,12 @@ import { backendsForTrace, remoteBackendsForTrace } from '../../../../integratio
 import { junitTestIdentity, parseJunit } from '../../compare-junit.js';
 import originalOnlyTests from '../../suite-original-only.json';
 import { PIN } from '../bun-version.js';
+import { PROJECTION_VERSION } from '../chat-order.js';
 import { compareTraces, formatTraceDifferences, groupTrace, mergeTraces, readTraces, recordStrictTraces, writeTraces,
   type ExcludedFrames, type Traces } from '../traces.js';
 import { contractHeaders } from '../capture.js';
 import { runSuite, suitesCli } from '../suites-cli.js';
+import { originalTraceCensus } from '../suite-evidence-census.js';
 import { originalOnlyTitle, type OriginalOnlyTest } from '../suite-outcomes.js';
 import type { TraceRecord } from '../trace-sink.js';
 import { namedTracePattern, tracesCli } from '../traces-cli.js';
@@ -149,8 +151,10 @@ test('suite and named replay report original-only trace titles without accepting
   const binary = join(root, 'garcon-server');
   const report = join(root, 'outcomes.md');
   const broken = join(root, 'break-original');
+  const extra = join(root, 'capture-unrecorded');
   const group = traceGroup(null, 'fixture-frame');
-  const baseline = { broadcasts: { [group]: { 1: [{ type: 'fixture-frame', complete: true }] } }, broadcastOrder: {} };
+  const baseline = { projection: PROJECTION_VERSION, chatOrder: {}, replyPayloads: {},
+    broadcasts: { [group]: { 1: [{ type: 'fixture-frame', complete: true }] } } };
   const previous = process.env.GARCON_TEST_RUST_CONTROLLER_BINARY;
   try {
     await mkdir(join(root, 'integration-tests/tests/server'), { recursive: true });
@@ -188,6 +192,9 @@ for (const entry of ${JSON.stringify(declarations)}) {
   else declare();
 }
 test('shared', () => capture('shared', true));
+test('unrecorded', async () => {
+  if (await Bun.file(${JSON.stringify(extra)}).exists()) await capture('unrecorded', true);
+});
 `);
     const goldens = Object.fromEntries([...titles, 'shared'].map(title => [title, baseline]));
     await writeTraces(join(root, 'rust/parity/suite-traces/local'), new Map([[suite, goldens]]));
@@ -206,6 +213,25 @@ test('shared', () => capture('shared', true));
     await writeFile(broken, '');
     expect(await suitesCli(compare, root)).toBe(1);
     expect(await readFile(report, 'utf8')).toContain(`TRACE DIFFERS local ${suite} :: ${titles[0]} (left)`);
+
+    await writeTraces(join(root, 'rust/parity/suite-traces/local'), new Map([[suite, { shared: baseline }]]));
+    const commit = 'a'.repeat(40);
+    const evidence = join(root, 'rust/parity/evidence', commit, 'restart-crash-local-all-rust.md');
+    expect(await suitesCli(['--lanes', 'local', '--evidence', commit, '--report', 'restart-crash-local-all-rust.md',
+      '--left', 'original,original,original', '--right', 'rust,original,original', suite], root)).toBe(0);
+    const evidenceText = await readFile(evidence, 'utf8');
+    expect(evidenceText.split('\n').filter(line => line.startsWith(`TRACE NOT COMPARED local ${suite}`))).toEqual(
+      titles.map((title, index) =>
+        `TRACE NOT COMPARED local ${suite} :: ${title} (both sides): not compared (original-only, counterpart: ${entries[index]!.nativeCounterpart})`),
+    );
+    expect(evidenceText).not.toContain('TRACE DIFFERS');
+    expect(await originalTraceCensus(root, commit, ['local'], [evidence])).toEqual({ complete: true,
+      lines: ['TRACE CENSUS local: 1/1 strict goldens matched on original; 0 stale'] });
+
+    await writeFile(extra, '');
+    expect(await suitesCli(compare, root)).toBe(1);
+    const undeclared = await readFile(report, 'utf8');
+    for (const side of ['left', 'right']) expect(undeclared).toContain(`TRACE DIFFERS local ${suite} :: unrecorded (${side}) $`);
   } finally {
     if (previous === undefined) delete process.env.GARCON_TEST_RUST_CONTROLLER_BINARY;
     else process.env.GARCON_TEST_RUST_CONTROLLER_BINARY = previous;

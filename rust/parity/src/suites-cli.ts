@@ -200,7 +200,7 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
       laneTraces.set(lane, traces);
     }
     const originalSide = left[0] === right[0] ? undefined : left[0] === 'original' ? 'left' : 'right';
-    const originalOnly = left[0] === 'rust' || right[0] === 'rust' ? await originalOnlyByFile(repoRoot, files) : new Map<string, OriginalOnlyTest[]>();
+    const originalOnly = await originalOnlyByFile(repoRoot, files);
     const counterparts: Readonly<Record<string, string>> = nativeCounterparts;
     for (const file of files) {
       const path = counterparts[file];
@@ -239,6 +239,7 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
           let traceRegression = false;
           const restartRefreshFrames = { left: 0, right: 0 };
           const unstableOriginal = new Map<string, string>();
+          const reportedBothSides = new Set<string>();
           const run = async (side: 'left' | 'right', stack: Stack, env: NodeJS.ProcessEnv): Promise<SuiteRun> => {
             if (!hasSuiteTrace(traces, suite)) return runSuite(cwd, file, xml[side], env);
             const traceDir = join(directory, 'trace');
@@ -262,8 +263,10 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
                 actual.get(suite) ?? {}, comparison.problems, passed);
               if (receipt) details.push(receipt);
             }
-            for (const { test, nativeCounterpart } of comparison.notCompared) {
-              details.push(`TRACE NOT COMPARED ${location} :: ${test} (${side}): ${originalOnlyTraceStatus(nativeCounterpart)}`);
+            for (const { test, nativeCounterpart, bothSides } of comparison.notCompared) {
+              if (bothSides && reportedBothSides.has(test)) continue;
+              if (bothSides) reportedBothSides.add(test);
+              details.push(`TRACE NOT COMPARED ${location} :: ${test} (${bothSides ? 'both sides' : side}): ${originalOnlyTraceStatus(nativeCounterpart)}`);
             }
             for (const observation of comparison.receiveOrder) {
               details.push(`TRACE RECEIVE ORDER ${lane} ${observation.suite} :: ${observation.test} (${side}): ${formatReceiveOrderObservation(observation)}`);

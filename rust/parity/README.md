@@ -46,6 +46,9 @@ using `--lanes local` for `restart-crash-local-all-rust.md` and
 Use `--files-from` for both. Do not pass `--require-traces` for these inventories:
 they also contain files without goldens.
 
+Suite-wide launch evidence can report `partial-stack` for a role launched only by original-only titles.
+Check `STACK EVIDENCE` for `missing changed=<role>` and confirm that only the `ORIGINAL ONLY` titles launch that role.
+
 Run the census on the first evidence reports from the final candidate, using
 the candidate's golden tree:
 
@@ -60,7 +63,9 @@ reports. The census combines shards for the same SHA, checks all three lanes
 by default, and fails with the missing or unmatched suite and title. Stale
 strict goldens count as unmatched, even if the run did not select their suite.
 Declared unstable originals have no golden, and a native-only skip does not
-exempt a golden from the original-side check.
+exempt a strict golden from the original-side check. An original-only title
+without a strict golden is not trace-compared on either side. An undeclared
+extra trace still fails the runner.
 
 New suite lane-files store literal payload strings over 16,384 UTF-16 code
 units as a SHA-256 digest of their exact UTF-16LE contents plus their length.

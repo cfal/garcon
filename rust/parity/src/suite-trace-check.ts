@@ -4,7 +4,7 @@ import { readKnownDifferences, suiteKnownDifferencesForLane, type KnownDifferenc
 import type { Lane } from './suite-lanes.js';
 import { originalOnlyTitle, type OriginalOnlyTest } from './suite-outcomes.js';
 import { broadcastExclusions, isReceiveOrderPath, isSuiteTracePath, isUnstableOriginal, readTraceExclusions, type TraceExclusion } from './trace-unstable.js';
-import { compareTraces, readTraces, type TraceDifference, type Traces } from './traces.js';
+import { compareTraces, isStrictGolden, readTraces, type TraceDifference, type Traces } from './traces.js';
 import { isObject, parseJsonPath, type Json } from './wildcard.js';
 
 type TraceRegression = Pick<TraceDifference, 'suite' | 'test'> & Pick<TraceDifference['difference'], 'path' | 'expected' | 'actual'> & {
@@ -79,18 +79,21 @@ export function compareSuiteTrace(
   const expected = goldens.goldens.get(suite) ?? {};
   const known = controller === 'rust' ? goldens.known : [];
   const received = actual.get(suite) ?? {};
-  const skipped = controller === 'rust' && originalOnly.length ? originalOnlyTraceTitles([
+  const skipped = originalOnly.length ? originalOnlyTraceTitles([
     ...Object.keys(expected), ...Object.keys(received),
     ...known.flatMap(entry => entry.scope === 'suite' && entry.name === suite ? [entry.case] : []),
     ...(goldens.regressions ?? []).flatMap(entry => entry.suite === suite ? [entry.test] : []),
   ], originalOnly) : new Map<string, string>();
+  if (controller === 'original') {
+    for (const test of skipped.keys()) if (isStrictGolden(expected[test])) skipped.delete(test);
+  }
   const retain = (titles: Record<string, Json>) => skipped.size
     ? Object.fromEntries(Object.entries(titles).filter(([test]) => !skipped.has(test))) : titles;
   const compared = skipped.size && actual.has(suite) ? new Map(actual).set(suite, retain(received)) : actual;
   return {
     ...compareTraces(new Map([[suite, retain(expected)]]), compared,
       known.filter(entry => entry.name !== suite || !skipped.has(entry.case)), goldens.exclusions),
-    notCompared: [...skipped].map(([test, nativeCounterpart]) => ({ test, nativeCounterpart })),
+    notCompared: [...skipped].map(([test, nativeCounterpart]) => ({ test, nativeCounterpart, bothSides: !isStrictGolden(expected[test]) })),
   };
 }
 
