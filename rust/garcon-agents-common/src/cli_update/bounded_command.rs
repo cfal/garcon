@@ -167,7 +167,7 @@ async fn collect(
     let mut buffer = [0; 8192];
     loop {
         let count = stream.read(&mut buffer).await;
-        // A buffered chunk must not publish progress in the launcher's stack.
+        // Yield between ready chunks even during an unconstrained first poll.
         garcon_base::event_loop::microtask_hop().await;
         let count = count?;
         if count == 0 {
@@ -275,4 +275,27 @@ pub fn output_lines(text: &str) -> Vec<String> {
             (!line.is_empty()).then_some(line)
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn buffered_output_does_not_drain_in_one_poll() {
+        let total = 8192;
+        let input = "x\n".repeat(total);
+        let lines = Cell::new(0);
+        let on_line = |_: &str| lines.set(lines.get() + 1);
+        let work = collect(input.as_bytes(), input.len(), Some(&on_line));
+        tokio::pin!(work);
+
+        assert!(futures::poll!(work.as_mut()).is_pending());
+        assert!(futures::poll!(work.as_mut()).is_pending());
+        assert!((1..total).contains(&lines.get()));
+        assert_eq!(work.await.unwrap().text, input);
+        assert_eq!(lines.get(), total);
+    }
 }
