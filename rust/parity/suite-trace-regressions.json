@@ -19,25 +19,8 @@
         "expected": "7 items",
         "actual": "5 items: [{\"type\":\"transcript-search-status\",\"chat\":null,\"detail\":\"opening\"},{\"type\":\"transcript-search-status\",\"chat\":null,\"d...",
         "note": "Rust skips the distinct degraded and rebuilding (empty 0/0 resync) phases between opening and ready."
-      },
-      {
-        "suite": "integration-tests/tests/server/executor-rpc-continuity.test.ts",
-        "test": "a new chat start into a silent link fails in time without creating the chat (remote-controller-dials)",
-        "path": "$.broadcasts[\"[null,\\\"executors-changed\\\"]\"][\"1\"]",
-        "expected": "3 items",
-        "actual": "4 items: [{\"executors\":[{\"id\":\"local\",\"label\":\"Local\",\"kind\":\"local\",\"enabled\":true,\"direction\":null,\"allowControllerCli\":true...",
-        "note": "Both sockets receive an extra bulk-reconnecting state and retain EXECUTOR_BULK_UNAVAILABLE, which Bun does not set. Reproduced in both release samples of this lane at 662398497."
       }
     ],
-    "worker-dials": [
-      {
-        "suite": "integration-tests/tests/server/executor-rpc-continuity.test.ts",
-        "test": "a new chat start into a silent link fails in time without creating the chat (remote-executor-dials)",
-        "path": "$.broadcasts[\"[null,\\\"executors-changed\\\"]\"][\"1\"]",
-        "expected": "3 items",
-        "actual": "4 items: [{\"executors\":[{\"id\":\"local\",\"label\":\"Local\",\"kind\":\"local\",\"enabled\":true,\"direction\":null,\"allowControllerCli\":true...",
-        "note": "Both sockets receive an extra bulk-reconnecting state and retain EXECUTOR_BULK_UNAVAILABLE, which Bun does not set. Reproduced in both release samples of this lane at 662398497."
-      }
-    ]
+    "worker-dials": []
   }
 }
