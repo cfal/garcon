@@ -62,17 +62,17 @@ The case remains visible in the suite evidence because it also tests current-for
 
 The original parses Code Mode programs with Acorn and returns no projection
 when JavaScriptCore runs out of stack; its cutoff depends on JIT state. Rust
-parses every program up to the shared 64 KiB limit on a stack grown in
-proportion to the source length, so no nesting cutoff applies to the program
-itself. Brackets inside strings, templates, comments and regex literals are
-therefore not counted. Regex patterns are parsed separately and are bounded by
-their count of `(` and `[` characters, escaped or not.
+parses every program up to the shared 64 KiB limit with a stack sized from the
+source length, so no nesting cutoff applies to the program itself. Brackets
+inside strings, templates, comments and regex literals are therefore not
+counted. Regex patterns are bounded by their count of `(` and `[` characters,
+escaped or not.
 
 | Difference | Who can observe it, and how | Why | Acceptance |
 | --- | --- | --- | --- |
-| Rust projects commands from programs nested beyond the original's stack. | A Codex user whose model emits such a program sees Bash rows on Rust and one plain Exec row on Bun, live, on rollout import and when cutting a fork. The depths are in the table below. | Oxc recurses without a depth limit and its aborts cannot be caught. Each nesting level consumes at least one source byte, so Rust grows the stack by 2 KiB per source byte in release and 6 KiB in debug, over a 256 KiB base. Measured worst cases on x86-64 Linux: 1,216 and 4,992 bytes per source byte (unclosed array destructuring and unclosed `(`). | Pending manager acceptance. |
-| A regex literal with more than 4,096 `(` and `[` characters yields no projection. | Bun still projects patterns nested up to about 4,987 groups or 12,264 `v`-mode classes, and any number of unnested groups. | Pattern parsing costs up to 18,689 bytes of debug stack per nesting level and 1,312 in release. The pattern stack grows by 24 KiB and 2 KiB per bracket. | Pending manager acceptance. |
-| Rust projects deeply nested reporter blocks where the original throws. | From 19,443 nested `{}` reporter blocks the original's own validation throws an uncaught `RangeError` out of the projection; above Acorn's limit of about 24,576 it returns no projection. Rust projects the commands at every depth to the limit. | The original catches stack exhaustion only around `acorn.parse`. | Pending manager acceptance. |
+| Rust projects commands from programs nested beyond the original's stack. | A Codex user whose model emits such a program sees Bash rows on Rust and one plain Exec row on Bun, live, on rollout import and when cutting a fork. The depths are in the table below. | Oxc recurses without a depth limit and its aborts cannot be caught. Each nesting level consumes at least one source byte. A small program runs inline when its sized need fits the caller's remaining stack; otherwise the projection runs on a scoped thread reserving 8x the measured worst case per source byte, plus the regex term. Measured worst cases on x86-64 Linux: 1,216 bytes of stack per source byte in release and 4,992 in debug (unclosed array destructuring and unclosed `(`). | Manager accepted. |
+| A regex literal with more than 4,096 `(` and `[` characters yields no projection. | Bun still projects patterns nested up to about 4,987 groups or 12,264 `v`-mode classes, and any number of unnested groups. | Pattern parsing costs up to 18,689 bytes of debug stack per nesting level and 1,456 in release, and runs at the program's depth. | Manager accepted. |
+| Rust projects deeply nested reporter blocks where the original throws. | From 19,443 nested `{}` reporter blocks the original's own validation throws an uncaught `RangeError` out of the projection; above Acorn's limit of about 24,576 it returns no projection. Rust projects the commands at every depth to the limit. | The original catches stack exhaustion only around `acorn.parse`. | Manager accepted. |
 
 Measured at `fce0b96f3` with Bun 1.4.3 and Acorn 8.19.0. Bun columns give the last depth at which
 `projectCodexCodeModeCommands` returned commands in two cold processes, after

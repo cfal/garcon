@@ -45,6 +45,11 @@ jobs:
       - name: Test PTY thread start failures
         run: cargo test --locked --manifest-path rust/Cargo.toml -p garcon-runtime --lib terminals::pty::thread_refusal_tests
 
+      - name: Test deep Code Mode programs on small stacks
+        run: |
+          cargo test --locked --manifest-path rust/Cargo.toml -p garcon-agent-codex --lib code_mode_command_parser
+          cargo test --locked --manifest-path rust/Cargo.toml -p garcon-agent-codex --test cases code_mode_command_parser
+
       - name: Build the controller and executor
         run: cargo build --locked --manifest-path rust/Cargo.toml -p garcon-controller -p garcon-executor
 

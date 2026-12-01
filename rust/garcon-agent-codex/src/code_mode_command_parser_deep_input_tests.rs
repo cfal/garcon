@@ -1,14 +1,11 @@
 // Deep-input regression tests from the test warden's independent robustness check at fce0b96f3.
 // Each case runs on a thread with an explicit stack size, so a stack overflow aborts only that
-// test's process and names the case. Declare at the end of garcon-agent-codex/src/code_mode_command_parser.rs:
-//     #[cfg(test)]
-//     #[path = "code_mode_command_parser_deep_input_tests.rs"]
-//     mod deep_input_tests;
+// test's process and names the case.
 use super::*;
 
-// Model-supplied Code Mode source of at most MAX_SOURCE_BYTES. At fce0b96f3 the deep cases abort the
-// process with a stack overflow; the original's acorn parse throws a catchable RangeError and the
-// projection returns null. Every case below is not a command, so the projection must return None.
+// Model-supplied Code Mode source of at most MAX_SOURCE_BYTES. At fce0b96f3 the deep cases aborted
+// the process with a stack overflow; the original's acorn parse throws a catchable RangeError and
+// the projection returns null. Every case below is not a command, so the projection must return None.
 fn project_on(stack: usize, source: String) {
     assert!(source.len() <= MAX_SOURCE_BYTES);
     std::thread::Builder::new()

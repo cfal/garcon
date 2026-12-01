@@ -1,3 +1,5 @@
+#[cfg(target_os = "linux")]
+use std::process::Command;
 use std::thread;
 
 use garcon_agent_codex::{
@@ -50,6 +52,14 @@ fn deepest_reporters_at_the_size_limit_project_on_every_caller_stack() {
         filled(&text_call, "1?", "0", ":0", ");"),
         filled(EXEC, "{", "", "}", ""),
         filled(&format!("{EXEC}const a="), "[", "0", "]", ";"),
+        filled(&text_call, "([", "1", "])", ");"),
+        filled(
+            &text_call,
+            "[",
+            &format!("/{}a{}/", "(".repeat(4096), ")".repeat(4096)),
+            "]",
+            ");",
+        ),
     ];
     for stack in CALLER_STACKS {
         for source in &sources {
@@ -69,6 +79,9 @@ fn deep_sources_without_a_command_return_none_on_every_caller_stack() {
             ";const r=await Promise.all(a.map((c)=>tools.exec_command({cmd:c})));",
         ),
         "(".repeat(SOURCE_LIMIT),
+        "([".repeat(SOURCE_LIMIT / 2),
+        filled("", "[", "a", "]", "=1;"),
+        filled("(", "[", "a", "]", ")=>0;"),
         "[".repeat(SOURCE_LIMIT),
         "{".repeat(SOURCE_LIMIT),
         format!("const {}", "[".repeat(SOURCE_LIMIT - 6)),
@@ -164,6 +177,63 @@ fn fork_rewrite_cuts_a_deep_projected_batch_on_the_smallest_stack() {
     });
     let prefix = prefix.as_str().unwrap().to_owned();
     assert_eq!(projected_on(MIB, &prefix), Some(vec!["a".to_owned()]));
+}
+
+#[cfg(target_os = "linux")]
+const STREAM_CHILD: &str = "GARCON_CODE_MODE_STREAM_CHILD";
+
+#[cfg(target_os = "linux")]
+#[test]
+fn hostile_inputs_in_sequence_release_each_grown_stack() {
+    let output = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "code_mode_command_parser::hostile_input_stream_child",
+            "--exact",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(STREAM_CHILD, "1")
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+// Runs alone in a child process so that other tests cannot move its resident
+// set. Each call touches about 30 MiB of thread stack in release and 327 MiB in
+// debug; a stack kept past its call would add that to the resident set.
+#[cfg(target_os = "linux")]
+#[test]
+fn hostile_input_stream_child() {
+    if std::env::var_os(STREAM_CHILD).is_none() {
+        return;
+    }
+    let growth = on_stack(MIB, || {
+        let source = "(".repeat(SOURCE_LIMIT);
+        assert_eq!(project_codex_code_mode_commands(&source), None);
+        let settled = resident_bytes();
+        for _ in 0..16 {
+            assert_eq!(project_codex_code_mode_commands(&source), None);
+        }
+        resident_bytes().saturating_sub(settled)
+    });
+    eprintln!("resident growth over 16 hostile inputs: {growth} bytes");
+    assert!(growth < 16 * MIB, "resident set grew by {growth} bytes");
+}
+
+#[cfg(target_os = "linux")]
+fn resident_bytes() -> usize {
+    let status = std::fs::read_to_string("/proc/self/status").unwrap();
+    let kib: usize = status
+        .lines()
+        .find_map(|line| line.strip_prefix("VmRSS:"))
+        .and_then(|value| value.trim().strip_suffix("kB"))
+        .and_then(|value| value.trim().parse().ok())
+        .unwrap();
+    kib * 1024
 }
 
 fn filled(prefix: &str, open: &str, leaf: &str, close: &str, suffix: &str) -> String {

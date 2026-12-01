@@ -1,5 +1,9 @@
-use std::collections::HashMap;
+use std::{collections::HashMap, io, thread};
 
+use garcon_base::{
+    log::{Logger, create_logger},
+    panic_containment::{PanicReport, contain_sync, test_fault},
+};
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
     ArrowFunctionBody, BindingPattern, CallExpression, Expression, ForStatementLeft,
@@ -22,28 +26,34 @@ const MAX_SOURCE_BYTES: usize = 64 * 1024;
 const MAX_COMMANDS: usize = 64;
 
 // Oxc parses and SemanticBuilder walks with unbounded recursion, and every
-// nesting level consumes at least one source byte, so the stack a program can
-// need grows with its length. The measured worst cases on x86-64 Linux are
-// 4,992 bytes per source byte in debug (unclosed `(`) and 1,216 in release
-// (unclosed array destructuring); rust/parity/known-differences.md has the
-// table. A grown segment is committed only as deep as the parse reaches. The
-// projection's own walks run on the same segment, and Oxc's arena AST drops
-// without recursion.
-const STACK_BASE_BYTES: usize = 256 * 1024;
-const STACK_BYTES_PER_SOURCE_BYTE: usize = if cfg!(debug_assertions) {
-    6 * 1024
+// nesting level consumes at least one source byte, so only the source length
+// bounds the stack a program can need. The worst cases measured on x86-64
+// Linux are 4,992 bytes per source byte in debug (unclosed `(`) and 1,216 in
+// release (unclosed array destructuring); rust/parity/known-differences.md has
+// the table. The projection's own walks run on the same stack, and Oxc's arena
+// AST drops without recursion.
+const MEASURED_STACK_PER_SOURCE_BYTE: usize = if cfg!(debug_assertions) { 4_992 } else { 1_216 };
+// Regex patterns are parsed inside the program walk, at its depth, and their
+// parser costs up to 18,689 bytes of debug stack per nesting level (1,456 in
+// release, for `v`-mode classes). A pattern's nesting is bounded by its `(`
+// and `[` count, and so by the source's.
+const MEASURED_STACK_PER_REGEX_BRACKET: usize = if cfg!(debug_assertions) {
+    18_689
 } else {
-    2 * 1024
+    1_456
 };
-// Regex patterns are parsed after the program because their parser costs up
-// to 18.7 KiB of debug stack per nesting level; they are bounded by their `(`
-// and `[` count, which bounds that nesting, instead of by source length.
 const MAX_REGEX_BRACKETS: usize = 4 * 1024;
-const STACK_BYTES_PER_REGEX_BRACKET: usize = if cfg!(debug_assertions) {
-    24 * 1024
-} else {
-    2 * 1024
-};
+const STACK_BASE_BYTES: usize = 256 * 1024;
+// A thread's stack is reserved address space, committed only as it is
+// touched (std requests a reservation on Windows), so its margin is free.
+// Starting and joining the thread costs about 80 to 90 us; a program whose
+// need at a smaller margin, still above other targets' frame sizes, fits the
+// caller's remaining stack runs inline instead (up to about 2 KiB on an 8 MiB
+// release stack).
+const THREAD_STACK_FACTOR: usize = 8;
+const INLINE_STACK_FACTOR: usize = 3;
+const PROJECTION_SITE: &str = "codex.code_mode.projection";
+const LOG_SITE: &str = "codex.code_mode.projection_log";
 
 struct RecognizedProgram<'a> {
     commands: Vec<String>,
@@ -61,17 +71,65 @@ pub fn project_codex_code_mode_commands(source: &str) -> Option<CodexCodeModeCom
     if source.len() > MAX_SOURCE_BYTES {
         return None;
     }
-    with_stack(source.len() * STACK_BYTES_PER_SOURCE_BYTE, || {
-        project(source)
+    let fits_inline = stacker::remaining_stack()
+        .is_some_and(|remaining| remaining >= stack_bytes(source, INLINE_STACK_FACTOR));
+    settle(if fits_inline {
+        Ok(contain_sync(PROJECTION_SITE, || project(source)))
+    } else {
+        on_projection_thread(stack_bytes(source, THREAD_STACK_FACTOR), || project(source))
     })
 }
 
-fn with_stack<R>(bytes: usize, callback: impl FnOnce() -> R) -> R {
-    let bytes = STACK_BASE_BYTES + bytes;
-    stacker::maybe_grow(bytes, bytes, callback)
+fn stack_bytes(source: &str, factor: usize) -> usize {
+    let brackets = source
+        .bytes()
+        .filter(|byte| matches!(byte, b'(' | b'['))
+        .count()
+        .min(MAX_REGEX_BRACKETS);
+    STACK_BASE_BYTES
+        + factor
+            * (source.len() * MEASURED_STACK_PER_SOURCE_BYTE
+                + brackets * MEASURED_STACK_PER_REGEX_BRACKET)
+}
+
+/// Runs `work` contained on a scoped thread with a `stack`-byte reservation
+/// and joins it before returning.
+fn on_projection_thread<T: Send>(
+    stack: usize,
+    work: impl FnOnce() -> T + Send,
+) -> io::Result<Result<T, PanicReport>> {
+    thread::scope(|scope| {
+        thread::Builder::new()
+            .name("codex-code-mode".into())
+            .stack_size(stack)
+            .spawn_scoped(scope, || contain_sync(PROJECTION_SITE, work))?
+            .join()
+            .map_err(|_| io::Error::other("the projection thread panicked"))
+    })
+}
+
+fn settle(
+    projected: io::Result<Result<Option<CodexCodeModeCommandProjection>, PanicReport>>,
+) -> Option<CodexCodeModeCommandProjection> {
+    let failure = match projected {
+        Ok(Ok(projection)) => return projection,
+        Ok(Err(report)) => Ok(report),
+        Err(error) => Err(error),
+    };
+    // A panicking logger must not unwind out of the projection.
+    let _ = contain_sync(LOG_SITE, || {
+        test_fault::maybe_panic(LOG_SITE);
+        let logger = create_logger("codex-code-mode");
+        match failure {
+            Ok(report) => report.log(&logger, "Code Mode projection"),
+            Err(error) => logger.warn(&format!("Code Mode projection thread failed: {error}")),
+        }
+    });
+    None
 }
 
 fn project(source: &str) -> Option<CodexCodeModeCommandProjection> {
+    test_fault::maybe_panic(PROJECTION_SITE);
     let allocator = Allocator::default();
     let parsed = Parser::new(&allocator, source, SourceType::mjs())
         .with_options(ParseOptions {
@@ -145,11 +203,9 @@ fn is_valid_regular_expression(allocator: &Allocator, literal: &RegExpLiteral<'_
         .filter(|byte| matches!(byte, b'(' | b'['))
         .count();
     brackets <= MAX_REGEX_BRACKETS
-        && with_stack(brackets * STACK_BYTES_PER_REGEX_BRACKET, || {
-            LiteralParser::new(allocator, pattern, Some(flags), Options::default())
-                .parse()
-                .is_ok()
-        })
+        && LiteralParser::new(allocator, pattern, Some(flags), Options::default())
+            .parse()
+            .is_ok()
 }
 
 fn recognize_direct_command<'p>(program: &'p Program<'_>) -> Option<RecognizedProgram<'p>> {
@@ -603,3 +659,7 @@ fn is_reserved_binding(name: &str) -> bool {
 #[cfg(test)]
 #[path = "code_mode_command_parser_deep_input_tests.rs"]
 mod deep_input_tests;
+
+#[cfg(test)]
+#[path = "code_mode_command_parser_tests.rs"]
+mod tests;
