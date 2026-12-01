@@ -263,6 +263,15 @@
           }
         ]
       },
+      "[\"{{chatId1}}\",\"chat-read-updated-v1\"]": {
+        "1": [
+          {
+            "chatId": "{{chatId1}}",
+            "lastReadAt": "{{timestamp}}",
+            "type": "chat-read-updated-v1"
+          }
+        ]
+      },
       "[\"{{chatId1}}\",\"chat-session-created\"]": {
         "1": [
           {
@@ -964,6 +973,10 @@
         [
           "{{chatId1}}",
           "agent-run-failed"
+        ],
+        [
+          "{{chatId1}}",
+          "chat-read-updated-v1"
         ]
       ]
     },
