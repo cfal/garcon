@@ -8,7 +8,6 @@ import { CodexAppServerClient } from '../../../server-agents/codex/src/agents/co
 import { buildThreadResumeParams } from '../../../server-agents/codex/src/agents/codex/app-server/request-builders.js';
 import { projectCodexCodeModeCommands } from '../../../server-agents/codex/src/agents/codex/code-mode-command-projection.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
-import { captureFixtureSettingsBeforeRestart } from '../../support/startup-preferences-barrier.js';
 
 describe('Codex fork at message', () => {
   test('preserves resumable Code Mode prefixes across forks and reforks', async () => {
@@ -27,7 +26,6 @@ describe('Codex fork at message', () => {
     };
 
     await withIntegrationFixture('codex-fork-at-message', async (fixture) => {
-      await captureFixtureSettingsBeforeRestart(fixture.client);
       await restartWithSeededChat(fixture, sourceChatId, {
         agentId: 'codex', model: 'gpt-5.6-sol', agentSessionId: sourceAgentSessionId,
         nativeSession: { ownerId: 'codex', schemaVersion: 1, value: { path: sourceNativePath, agentSessionId: sourceAgentSessionId } },

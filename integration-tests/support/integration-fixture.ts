@@ -413,6 +413,8 @@ export class IntegrationFixture {
 
   get executionProcessIds(): ReadonlySet<number> { return this.#backend.executionProcessIds; }
 
+  get hasRestartedController(): boolean { return this.#completedRuns.length > 0; }
+
   get executionLogs(): readonly string[] {
     return this.#backend.backend === 'in-process' ? this.garcon.logs : this.#backend.logs;
   }
@@ -433,7 +435,7 @@ export class IntegrationFixture {
       executorId: this.#backend.executorId,
       redactSensitiveDiagnostics: this.#redactSensitiveDiagnostics,
       requestTimeoutMs: options.requestTimeoutMs,
-      traceAfterControllerRestart: this.#completedRuns.length > 0,
+      traceAfterControllerRestart: this.hasRestartedController,
       traceServerTimeZone: this.#serverEnvironment.TZ,
     });
     try {
