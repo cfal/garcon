@@ -337,24 +337,27 @@ it.each(['stop', 'idle update', 'reconnect idle snapshot'] as const)(
 	},
 );
 
-it.each(['start', 'resume'] as const)(
+it.each(['start', 'resume', 'cold-start'] as const)(
 	'keeps the same client state for the original and native refused %s socket sequences', (action) => {
 		const chatId = 'chat-a';
 		const turnId = 'refused-turn';
-		const error = 'Synthetic Shell refusal';
+		const coldStart = action === 'cold-start';
+		const error = coldStart ? 'Synthetic Codex refusal' : 'Synthetic Shell refusal';
 		const running = { type: 'chat-processing-updated', chatId, phase: 'running' };
 		const working = { type: 'chat-activity-updated', chatId, activityStatus: 'working' };
 		const idle = { type: 'chat-processing-updated', chatId, phase: null };
 		const failedActivity = { type: 'chat-activity-updated', chatId, activityStatus: 'error' };
 		const terminal = { type: 'agent-run-failed', chatId, turnId, error };
 		const rows = { type: 'chat-messages', chatId, transcriptViewId: 'generation-current', resendCandidates: [] };
+		const inputOrdinal = coldStart ? 1 : 2;
 		const prefix = [
 			running, working,
-			{ ...rows, firstOrdinal: 2, lastOrdinal: 2, messages: [
-				rawMessage(2, { type: 'user-message', timestamp: TS, content: 'Synthetic Shell input' }),
+			{ ...rows, firstOrdinal: inputOrdinal, lastOrdinal: inputOrdinal, messages: [
+				rawMessage(inputOrdinal, { type: 'user-message', timestamp: TS, content: 'Synthetic refused input' }),
 			] },
 			working,
-			{ ...rows, firstOrdinal: 3, lastOrdinal: 3, messages: [], turnId },
+			{ ...rows, firstOrdinal: inputOrdinal + 1, lastOrdinal: inputOrdinal + 1, messages: [], turnId },
+			...(coldStart ? [working] : []),
 		];
 
 		function replay(tail: Array<Record<string, unknown>>) {
@@ -399,6 +402,7 @@ it.each(['start', 'resume'] as const)(
 				}
 				const lifecycle = lifecycles.get(chatId);
 				return {
+					exists: sessions.byId[chatId] !== undefined,
 					turnStatus: lifecycle?.turnStatus ?? null,
 					loading: lifecycle?.loadingStatusStack.map(entry => ({ ...entry })) ?? [],
 					activity: sessions.byId[chatId]?.activityStatus ?? null,
@@ -415,20 +419,29 @@ it.each(['start', 'resume'] as const)(
 			}
 		}
 
-		const compensated = [{ type: 'chat-session-deleted', chatId }, idle, terminal];
-		const original = replay(action === 'start' ? compensated : [
-			failedActivity, idle, failedActivity, terminal, idle, failedActivity, idle, failedActivity,
-		]);
-		const native = replay(action === 'start' ? compensated : [
-			failedActivity, idle, failedActivity, idle, failedActivity, terminal,
-		]);
+		const deleted = { type: 'chat-session-deleted', chatId };
+		const tails = {
+			start: { original: [deleted, idle, terminal], native: [deleted, idle, terminal] },
+			resume: {
+				original: [failedActivity, idle, failedActivity, terminal, idle, failedActivity, idle, failedActivity],
+				native: [failedActivity, idle, failedActivity, idle, failedActivity, terminal],
+			},
+			'cold-start': {
+				// Bun's failure fallback republishes idle before deduplicating the terminal.
+				original: [idle, failedActivity, terminal, deleted, idle],
+				native: [idle, failedActivity, terminal, deleted],
+			},
+		};
+		const original = replay(tails[action].original);
+		const native = replay(tails[action].native);
 		expect(native).toEqual(original);
 		expect(native).toEqual({
-			turnStatus: action === 'start' ? null : 'idle',
+			exists: action === 'resume',
+			turnStatus: action === 'resume' ? 'idle' : null,
 			loading: [],
-			activity: action === 'start' ? null : 'error',
+			activity: action === 'resume' ? 'error' : null,
 			processing: null,
-			errors: [['error', error]],
+			errors: coldStart ? undefined : [['error', error]],
 		});
 	},
 );
