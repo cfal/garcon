@@ -4,6 +4,7 @@
 
 use std::{
     ffi::OsStr,
+    io::Write,
     path::{Path, PathBuf},
     time::Duration,
 };
@@ -14,7 +15,7 @@ use garcon_agent_shell::{
     process::{ShellProcessOptions, ShellProcessResult, ShellWorkingDirectory, execute_shell},
     source::parse_submission,
 };
-use garcon_agents_common::which::which_in;
+use garcon_agents_common::which::which;
 use garcon_base::errors::{ErrorInput, has_node_error_code};
 use garcon_contract::{
     chat_types::{CommandOutputChannel, CommandOutputFormat},
@@ -124,15 +125,34 @@ async fn run(
     })
 }
 
-/// The families whose shell this machine has, each with its executable.
+/// The families whose shell is on this machine's PATH, each with its
+/// executable. `sh` is required, so the suite cannot pass by running nothing.
 fn available() -> Vec<(ShellFamily, PathBuf)> {
-    let cwd = std::env::current_dir().unwrap();
-    SHELL_FAMILIES
+    let found: Vec<_> = SHELL_FAMILIES
         .into_iter()
         .filter_map(|family| {
-            which_in(OsStr::new(family.as_str()), None, &cwd).map(|executable| (family, executable))
+            which(OsStr::new(family.as_str())).map(|executable| (family, executable))
         })
-        .collect()
+        .collect();
+    assert!(
+        found.iter().any(|(family, _)| *family == ShellFamily::Sh),
+        "sh is not on PATH"
+    );
+    found
+}
+
+/// Names an optional shell the current test could not run, on stderr that
+/// the test harness does not capture.
+fn report_skipped(family: ShellFamily) {
+    let test = std::thread::current()
+        .name()
+        .unwrap_or("unnamed test")
+        .to_owned();
+    let _ = writeln!(
+        std::io::stderr().lock(),
+        "SKIPPED {test} for {}: not on PATH",
+        family.as_str()
+    );
 }
 
 fn reported(path: &Path) -> ShellWorkingDirectory {
@@ -144,10 +164,16 @@ fn reported(path: &Path) -> ShellWorkingDirectory {
 macro_rules! each_family {
     ($families:expr, |$family:ident, $executable:ident, $root:ident| $body:expr) => {{
         let families: &[ShellFamily] = $families;
-        for ($family, $executable) in available()
-            .into_iter()
-            .filter(|(family, _)| families.contains(family))
-        {
+        let available = available();
+        for &requested in families {
+            let Some(($family, $executable)) = available
+                .iter()
+                .find(|(family, _)| *family == requested)
+                .cloned()
+            else {
+                report_skipped(requested);
+                continue;
+            };
             let (_directory, $root) = directory().await;
             $body.await;
         }
@@ -357,7 +383,7 @@ async fn fails_on_capture_errors_instead_of_reporting_success() {
 #[tokio::test]
 async fn lets_descendants_finish_term_cleanup_after_their_shell_exits() {
     each_family!(&[ShellFamily::Sh], |family, executable, root| async {
-        let bun = which_in(OsStr::new("bun"), None, &root).expect("bun runs the descendant");
+        let bun = which(OsStr::new("bun")).expect("bun runs the descendant");
         fs::write(
             root.join("cleanup.cjs"),
             r#"
