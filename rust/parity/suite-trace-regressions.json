@@ -3,15 +3,6 @@
   "lanes": {
     "local": [
       {
-        "suite": "integration-tests/tests/server/lazy-native-sessions.test.ts",
-        "test": "startup and ledger reads do not require native history (remote-controller-dials)",
-        "path": "$.broadcasts[\"[null,\\\"executors-changed\\\"]\"][\"2\"]",
-        "expected": "7 items",
-        "actual": "8 items: [{\"executors\":[{\"id\":\"local\",\"label\":\"Local\",\"kind\":\"local\",\"enabled\":true,\"direction\":null,\"allowControllerCli\":true...",
-        "classification": "Extra offline executor snapshot with an initialization failure between TRANSPORT_CLOSED and TRANSPORT_ERROR during worker restart.",
-        "intermittent": true
-      },
-      {
         "suite": "integration-tests/tests/server/delegated-start-progress.test.ts",
         "test": "delegated startup progress > retains the accepted child and returns its failed turn when compaction exhausts retries",
         "path": "$.broadcasts[\"[\\\"{{chatId2}}\\\",\\\"chat-messages\\\"]\"][\"1\"][4].messages[0].message.content",

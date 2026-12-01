@@ -1300,5 +1300,12 @@
     "test": "[TLV5-PERM.02-CLAUDE-SCRIPTED-02] preserves the requested Claude permission occurrence through stop",
     "path": "$.broadcasts",
     "reason": "One of three original Bun 1.4.3 samples ends with a seventh row where the other two end at the sixth (run 2 against the others): chat-messages for chat 1, 7-7 at socket 1 index 37 right after 6-6 at index 36, 38 against 37 frames. The trailing row races the client detach, so the transcript track differs in frame count between the original's own runs and no single order is its contract. The title has no golden on this lane."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/lazy-native-sessions.test.ts",
+    "test": "startup and ledger reads do not require native history (remote-controller-dials)",
+    "path": "$.broadcasts",
+    "reason": "Re-enabling the controller dial can race the old worker's exit. Socket 2 reports TRANSPORT_CLOSED then TRANSPORT_ERROR if the dial closes before a session attaches. If it attaches first, describe fails after the close and inserts an offline setup-error snapshot between those two errors. Three of thirteen native release runs saw the second variant; four original samples saw the first. Accepted shared admission race; see Accepted interleaving in known-differences.md."
   }
 ]
