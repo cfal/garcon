@@ -1,9 +1,15 @@
 import { expect, spyOn, test } from 'bun:test';
 import { DelayedExitProcess, processExitConformance } from '../../../../../common/src/lifecycle/__tests__/process-exit-conformance.js';
+import { publicCliLifecycle } from '../../../../../common/src/lifecycle/__tests__/public-cli-lifecycle.js';
 import type { AgentRuntimeEvent } from '../../../../../common/src/execution/runtime-events.js';
 import { AmpCliRuntime } from '../amp-cli.js';
 
 processExitConformance(() => new AmpCliRuntime({ terminationTimings: { termMs: 20, killMs: 20 } }));
+publicCliLifecycle(
+  new URL('../../../../../../rust/garcon-agent-amp/tests/fixtures/amp.ts', import.meta.url),
+  'T-00000000-0000-4000-8000-000000000002',
+  binary => new AmpCliRuntime({ config: { binary: () => binary } }),
+);
 
 test('admission cancellation rejects a real blocked pipe write after child exit', async () => {
   const threadId = 'T-11111111-2222-4333-8444-555555555555';

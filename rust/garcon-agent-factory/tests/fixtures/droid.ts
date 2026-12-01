@@ -114,13 +114,17 @@ if (prompt === 'fence-next') {
   send({ type: 'completion' });
   process.exit(0);
 }
-if (prompt === 'release-idle' || prompt === 'release-active') {
+if (prompt === 'release-idle' || prompt === 'release-active' || prompt === 'release-peer') {
   process.once('SIGTERM', async () => {
     await writeFile(join(cwd!, `retired-${id}`), '');
     process.exit(0);
   });
   await writeFile(join(cwd!, `ready-${id}`), '');
   if (prompt === 'release-idle') send({ type: 'completion' });
+  if (prompt === 'release-peer') {
+    while (!(await Bun.file(join(cwd!, `peer-output-${id}`)).exists())) await Bun.sleep(5);
+    send({ type: 'message', role: 'assistant', text: 'live peer output', timestamp });
+  }
   await Bun.sleep(30_000);
 }
 if (prompt === 'diagnostics') {
