@@ -42,3 +42,4 @@ libc = "0.2"
 garcon-interface = { workspace = true, features = ["test-support"] }
 garcon-agents-common = { workspace = true, features = ["test-support"] }
 garcon-cases.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
