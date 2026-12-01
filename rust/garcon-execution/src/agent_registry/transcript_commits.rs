@@ -68,6 +68,17 @@ impl AgentRegistry {
         command_ledger: Rc<CommandLedger>,
     ) -> Subscription {
         let owner = Rc::downgrade(self);
+        let off_committed = ledger.subscribe_run_ended_committed(Rc::new({
+            let owner = owner.clone();
+            move |run| {
+                if let Some(registry) = owner.upgrade() {
+                    registry
+                        .events
+                        .retain_committed_terminal(&run.chat_id, &run.run_id);
+                }
+                Ok(())
+            }
+        }));
         let off_abandoned = ledger.subscribe_run_abandoned(Rc::new({
             let owner = owner.clone();
             move |run| {
@@ -196,6 +207,7 @@ impl AgentRegistry {
         Subscription::new(move || {
             drop(off_transcript);
             drop(off_abandoned);
+            drop(off_committed);
         })
     }
 
