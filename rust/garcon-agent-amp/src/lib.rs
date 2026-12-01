@@ -155,8 +155,12 @@ impl AgentIntegrationClass for AmpAgentIntegration {
                 }
             })),
             stop: Some(Box::new(move || {
-                runtime.shutdown();
-                async { Ok(()) }.boxed_local()
+                let shutdown = runtime.shutdown();
+                async move {
+                    shutdown.await;
+                    Ok(())
+                }
+                .boxed_local()
             })),
             migrate_owned_storage: None,
         });

@@ -1,6 +1,6 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::future::Future;
+use std::future::{Future, pending};
 use std::rc::Rc;
 
 use tokio::sync::Mutex;
@@ -34,20 +34,39 @@ impl KeyedLock {
         F: FnOnce() -> Fut,
         Fut: Future<Output = T>,
     {
-        if signal.is_some_and(CancellationToken::is_cancelled) {
+        self.run_exclusive_until(key, work, signal, None).await
+    }
+
+    pub(crate) async fn run_exclusive_until<T, F, Fut>(
+        &self,
+        key: &str,
+        work: F,
+        signal: Option<&CancellationToken>,
+        shutdown: Option<&CancellationToken>,
+    ) -> Result<T, LockAborted>
+    where
+        F: FnOnce() -> Fut,
+        Fut: Future<Output = T>,
+    {
+        let stopped = || {
+            signal.is_some_and(CancellationToken::is_cancelled)
+                || shutdown.is_some_and(CancellationToken::is_cancelled)
+        };
+        if stopped() {
             return Err(LockAborted);
         }
         let entry = self.entry(key);
-        let _guard = if let Some(signal) = signal {
+        let _guard = if signal.is_some() || shutdown.is_some() {
             tokio::select! {
                 biased;
-                () = signal.cancelled() => return Err(LockAborted),
+                () = cancelled(signal) => return Err(LockAborted),
+                () = cancelled(shutdown) => return Err(LockAborted),
                 guard = entry.mutex.lock() => guard,
             }
         } else {
             entry.mutex.lock().await
         };
-        if signal.is_some_and(CancellationToken::is_cancelled) {
+        if stopped() {
             return Err(LockAborted);
         }
         Ok(work().await)
@@ -102,6 +121,13 @@ impl KeyedLock {
             key,
             mutex,
         }
+    }
+}
+
+async fn cancelled(signal: Option<&CancellationToken>) {
+    match signal {
+        Some(signal) => signal.cancelled().await,
+        None => pending().await,
     }
 }
 

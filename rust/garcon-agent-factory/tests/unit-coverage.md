@@ -1,5 +1,11 @@
 # Unit coverage dispositions
 
+`tests/runtime/process_exit.rs`: `shutdown_joins_current_and_previously_retired_native_writers`
+holds real fixture children through native shutdown, including after session release.
+`shutdown_retires_the_provisional_source_before_it_can_activate` covers the child before session discovery.
+`src/factory_cli/tests.rs`: `a_native_path_discovery_finishing_after_shutdown_cannot_activate`
+holds the path lookup across shutdown to exercise the late callback fence.
+
 One row per original unit test file owned by `garcon-agent-factory`, relative to the
 repository root. `Tests` counts the declarations in the file. A status is
 `tests`, `recording`, `suite`, `not applicable` or `unreviewed`; see

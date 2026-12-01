@@ -1,0 +1,100 @@
+GET / | Serves the SPA.
+GET /_app/* | Serves bundled static assets.
+GET /api/v1/agents | Projects the integration catalog.
+GET /api/v1/agents/auth | Queries provider authentication status.
+GET /api/v1/agents/auth/login | Reads existing login status; POST starts login.
+GET /api/v1/agents/cli-updates | Queries installed and available provider versions.
+GET /api/v1/agents/readiness | Reads integration readiness.
+GET /api/v1/api-provider-assignments | Reads configured assignments.
+GET /api/v1/api-providers | Lists provider profiles without updating them.
+GET /api/v1/app/folders | Lists folders from settings.
+GET /api/v1/app/saved-searches | Lists saved searches from settings.
+GET /api/v1/app/settings | Projects a settings snapshot.
+GET /api/v1/auth/status | Reads the account snapshot.
+GET /api/v1/auth/user | Reads and validates the current principal.
+GET /api/v1/chat-boards | Loads board records.
+GET /api/v1/chat-canvases | Reads and parses stored canvases; corruption is returned, not quarantined.
+GET /api/v1/chats | Projects the chat list without repairing order.
+GET /api/v1/chats/details | Projects stored chat metadata.
+GET /api/v1/chats/preambles | Reads chat preamble selections.
+GET /api/v1/chats/queue | Reads the in-memory queue.
+GET /api/v1/chats/running | Projects execution state.
+GET /api/v1/chats/search/status | Reads index status.
+GET /api/v1/chats/share/status | Reads share index state.
+GET /api/v1/chats/turn-receipt | Reads a turn receipt.
+GET /api/v1/chats/validate-start | Checks whether launch parameters are admissible.
+GET /api/v1/cli/context | Reports CLI discovery context.
+GET /api/v1/commands | Enumerates provider and workspace commands.
+GET /api/v1/executors | Lists executor configuration and availability.
+GET /api/v1/executors/:executorId/connection | Renders existing executor connection details.
+GET /api/v1/files/browse | Lists directories on the selected executor.
+GET /api/v1/files/content | Streams an existing file.
+GET /api/v1/files/identity | Resolves file identity.
+GET /api/v1/files/list | Lists file entries.
+GET /api/v1/files/revision | Reads revision metadata.
+GET /api/v1/files/text | Reads text and revision metadata.
+GET /api/v1/files/tree | Lists a directory tree.
+GET /api/v1/gh/pull-request | Reads pull request details.
+GET /api/v1/gh/pull-requests | Lists remote pull requests.
+GET /api/v1/gh/status | Queries GitHub availability and authentication.
+GET /api/v1/git/blame | Reads line attribution.
+GET /api/v1/git/branches | Lists local and remote branches.
+GET /api/v1/git/conflict-details | Reads the unresolved conflict stages.
+GET /api/v1/git/conflicts | Lists unresolved files.
+GET /api/v1/git/file-history | Reads file revisions.
+GET /api/v1/git/graph | Reads commit topology.
+GET /api/v1/git/refs | Lists matching refs.
+GET /api/v1/git/remote-status | Queries upstream status without fetching.
+GET /api/v1/git/remotes | Reads configured remotes.
+GET /api/v1/git/stashes | Lists stashed revisions.
+GET /api/v1/git/status | Queries worktree and index state.
+GET /api/v1/git/targets | Enumerates repository targets.
+GET /api/v1/git/worktrees | Lists existing worktrees.
+GET /api/v1/models | Reads the selected model catalog.
+GET /api/v1/preambles | Lists stored preambles.
+GET /api/v1/projects/resolve | Resolves a directory to project identity.
+GET /api/v1/pull-request-reviews | Reads review repository and run state.
+GET /api/v1/pull-request-reviews/runs | Lists persisted review runs.
+GET /api/v1/pull-request-reviews/runs/detail | Reads a persisted review.
+GET /api/v1/pull-request-reviews/runs/recovery | Lists recovery candidates without acting on them.
+GET /api/v1/runtime | Reports runtime discovery information.
+GET /api/v1/snippets | Lists stored snippets.
+GET /api/v1/terminals | Lists available terminal sessions.
+GET /api/v1/tickets | Queries ticket records.
+GET /api/v1/tickets/bootstrap | Reads current ticket revision and caller capabilities.
+GET /api/v1/tickets/comments | Pages ticket comments.
+GET /api/v1/tickets/counts | Reads aggregate ticket counts.
+GET /api/v1/tickets/detail | Reads a ticket record.
+GET /api/v1/tickets/facets | Queries ticket projects and labels.
+GET /api/v1/tickets/history | Reads ticket activity.
+GET /api/v1/usage | Reads provider usage statistics.
+GET /chat | Serves the SPA.
+GET /chat/ | Serves the SPA.
+GET /chat/:id | Serves the SPA.
+GET /icons/* | Serves bundled icons.
+GET /index.html | Serves the SPA.
+GET /login | Serves the login page.
+GET /service-worker.js | Serves the bundled service worker.
+GET /setup | Serves the setup page.
+GET /site.webmanifest | Serves the bundled manifest.
+POST /api/v1/api-providers/models | Queries models with supplied credentials without storing them.
+POST /api/v1/api-providers/test | Tests provider credentials without storing them.
+POST /api/v1/app/generation/test | Runs sample generation without saving the configuration.
+POST /api/v1/app/telegram/test | Sends a test notification without changing workspace state.
+POST /api/v1/app/telegram/token/test | Queries the bot identity without storing the token.
+POST /api/v1/chats/lookup-native-session | Queries provider history without adopting a session.
+POST /api/v1/git/comparisons/freshness | Reads comparison revision identity.
+POST /api/v1/git/comparisons/snapshot | Reads a diff for the supplied endpoints.
+POST /api/v1/git/generate-commit-message | Generates text without committing it.
+POST /api/v1/git/generate-name | Generates a name without changing a repo.
+POST /api/v1/git/history/commit/snapshot | Reads a single commit snapshot.
+POST /api/v1/git/history/commits | Reads a bounded commit history.
+POST /api/v1/git/quick-summary | Reads a bounded Git status projection.
+POST /api/v1/git/review-documents/files | Reads the revision-specific bodies of selected files.
+POST /api/v1/git/workbench/snapshot | Reads index, worktree and diff projections.
+POST /api/v1/git/working-tree/fingerprint | Reads and fingerprints file state.
+POST /api/v1/preambles/selection-preview | Renders a preview without saving the selection.
+POST /api/v1/prompts/refine | Returns generated text without replacing the prompt.
+POST /api/v1/scheduled-prompts/render | Previews a prompt without scheduling or claiming it.
+POST /api/v1/snippets/expand | Expands text without changing snippets.
+POST /api/v1/tickets/project-default | Resolves an executor directory without writing a ticket.

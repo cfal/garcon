@@ -53,7 +53,8 @@ fn chat_messages_routes(deps: &Rc<ChatMessagesRoutes>, logger: Rc<dyn Logger>) -
         let deps = Rc::clone(&deps);
         let logger = logger.clone();
         async move { get_messages(&deps, &url, request.body().cancellation(), &*logger).await }
-    });
+    })
+    .workspace_mutation();
     RouteMap::from([("/api/v1/chats/messages".into(), [(Method::GET, get)].into())])
 }
 

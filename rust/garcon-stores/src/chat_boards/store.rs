@@ -11,6 +11,7 @@ use garcon_base::{
     chat_board_error::ChatBoardDomainError,
     event_loop::spawn_started,
     json_file_store::{JsonFileStore, WriteFileError},
+    persistence::{Persistence, WriteGuard},
     stored_json::parse_stored_json,
 };
 use garcon_contract::chat_boards::{
@@ -20,10 +21,7 @@ use garcon_contract::chat_boards::{
 use garcon_js::{json, path::native};
 use serde::Serialize;
 use serde_json::{Value, json};
-use tokio::{
-    fs,
-    sync::{Mutex, MutexGuard},
-};
+use tokio::{fs, sync::Mutex};
 use tokio_util::task::TaskTracker;
 
 use super::{Result, errors::ChatBoardCatalogCommittedUnknownError};
@@ -99,7 +97,7 @@ impl CatalogWriter for JsonFileStore {
 }
 
 pub struct CatalogRevisionLease<'a> {
-    _guard: MutexGuard<'a, ()>,
+    _guard: WriteGuard<'a, ()>,
     catalog: ChatBoardCatalog,
 }
 
@@ -112,6 +110,7 @@ impl CatalogRevisionLease<'_> {
 pub struct ChatBoardStore {
     path: String,
     lock: Mutex<()>,
+    persistence: Persistence,
     catalog: RefCell<ChatBoardCatalog>,
     unknown_durability: Cell<bool>,
     tasks: TaskTracker,
@@ -144,6 +143,7 @@ impl ChatBoardStore {
         Ok(Rc::new(Self {
             path,
             lock: Mutex::new(()),
+            persistence: Persistence::default(),
             catalog: RefCell::new(catalog),
             unknown_durability: Cell::new(false),
             tasks: TaskTracker::new(),
@@ -156,12 +156,16 @@ impl ChatBoardStore {
         self.tasks.wait().await;
     }
 
+    pub fn persistence(&self) -> Persistence {
+        self.persistence.clone()
+    }
+
     pub fn snapshot(&self) -> ChatBoardCatalog {
         self.catalog.borrow().clone()
     }
 
     pub async fn acquire_revision(&self, expected: u64) -> Result<CatalogRevisionLease<'_>> {
-        let guard = self.lock.lock().await;
+        let guard = self.persistence.lock(&self.lock).await?;
         self.assert_readable(expected)?;
         Ok(CatalogRevisionLease {
             _guard: guard,
@@ -260,7 +264,7 @@ impl ChatBoardStore {
     ) -> Result<ChatBoardMutationCommit<T>> {
         let store = self.clone();
         spawn_started(self.tasks.track_future(async move {
-            let _guard = store.lock.lock().await;
+            let _guard = store.persistence.lock(&store.lock).await?;
             store.assert_readable(expected_revision)?;
             let mut catalog = store.snapshot();
             if catalog.revision == MAX_REVISION {

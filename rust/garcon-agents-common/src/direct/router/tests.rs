@@ -179,7 +179,7 @@ async fn starts_purge_timers_for_existing_and_newly_created_endpoint_runtimes() 
         .await
         .unwrap();
     router.start_purge_timer();
-    router.shutdown();
+    router.shutdown().await;
     assert_eq!(
         *trace.calls.borrow(),
         [

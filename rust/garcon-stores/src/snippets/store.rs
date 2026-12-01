@@ -7,6 +7,7 @@ use std::{
     rc::Rc,
 };
 
+use garcon_base::persistence::Persistence;
 use garcon_base::{
     errors::{DiagnosticError, ErrorInput, ErrorMetadata, js_string},
     event_loop::spawn_started,
@@ -150,6 +151,7 @@ impl Writer for JsonFileStore {
 pub struct SnippetStore {
     path: String,
     lock: KeyedLock,
+    persistence: Persistence,
     file: RefCell<SnippetsFile>,
     unknown_durability: Cell<bool>,
     tasks: TaskTracker,
@@ -157,6 +159,10 @@ pub struct SnippetStore {
 }
 
 impl SnippetStore {
+    pub fn persistence(&self) -> Persistence {
+        self.persistence.clone()
+    }
+
     pub async fn open(workspace_dir: &str) -> Result<Rc<Self>> {
         Self::open_with_writer(workspace_dir, Rc::new(JsonFileStore::default())).await
     }
@@ -178,6 +184,7 @@ impl SnippetStore {
         Ok(Rc::new(Self {
             path,
             lock: KeyedLock::new(),
+            persistence: Persistence::default(),
             file: RefCell::new(file),
             unknown_durability: Cell::new(false),
             tasks: TaskTracker::new(),
@@ -292,7 +299,7 @@ impl SnippetStore {
     ) -> Result<()> {
         let store = self.clone();
         spawn_started(self.tasks.track_future(async move {
-            store.lock.run_exclusive(LOCK, || async {
+            store.persistence.run_exclusive(&store.lock, LOCK, || async {
                 if store.unknown_durability.get() {
                     return Err(SnippetDomainError::new(SnippetErrorCode::CATALOG_SAVE_UNKNOWN,
                         "The snippets catalog has an unconfirmed save; restart the server before further catalog changes.", 503).into());
@@ -318,7 +325,7 @@ impl SnippetStore {
                     store.unknown_durability.set(committed_unknown);
                 }
                 result
-            }, None).await?
+            }).await?
         })).await?
     }
 }

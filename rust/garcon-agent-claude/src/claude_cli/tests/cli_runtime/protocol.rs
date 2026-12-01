@@ -57,7 +57,7 @@ async fn releases_an_s_process_without_retiring_another_chat_or_a_replacement() 
             enqueue_result(&replacement).await;
             sibling_turn.await.unwrap().unwrap();
             next.await.unwrap().unwrap();
-            runtime.shutdown().await;
+            runtime.shutdown().await.unwrap();
         })
         .await;
     }
@@ -179,7 +179,7 @@ async fn tlv5_l07_03_claude_unit_01_publishes_two_turns_on_one_native_session_th
             )]
         );
         assert_eq!(fixture.spawner.count(), 1);
-        fixture.runtime.shutdown().await;
+        fixture.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -205,7 +205,7 @@ async fn reports_the_turn_steerable_once_the_cli_starts_its_input() {
         enqueue_provider_state(&fixture.fake, "idle");
         turn.await.unwrap().unwrap();
         assert_eq!(published.types(), ["steerable", "rows", "run-ended"]);
-        fixture.runtime.shutdown().await;
+        fixture.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -296,7 +296,7 @@ async fn forces_claude_session_state_events_after_inherited_endpoint_overrides()
         let environment = fixture.spawner.environment(0);
         assert_eq!(environment["ANTHROPIC_BASE_URL"], "https://example.test");
         assert_eq!(environment["CLAUDE_CODE_EMIT_SESSION_STATE_EVENTS"], "1");
-        fixture.runtime.shutdown().await;
+        fixture.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -337,7 +337,7 @@ async fn retires_a_process_when_resume_initialization_fails_and_spawns_a_fresh_r
         enqueue_result(&retry).await;
         next_turn.await.unwrap().unwrap();
         assert_eq!(spawner.count(), 2);
-        runtime.shutdown().await;
+        runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -399,7 +399,7 @@ async fn fails_an_active_turn_on_name() {
             };
             assert_eq!(turn.await.unwrap().unwrap(), SESSION);
             assert_eq!(published.failures(), [expected]);
-            fixture.runtime.shutdown().await;
+            fixture.runtime.shutdown().await.unwrap();
         })
         .await;
     }
@@ -448,7 +448,7 @@ async fn preserves_a_structured_result_failure_when_stdout_ends_before_idle() {
         fixture.fake.close_stdout();
         assert_eq!(turn.await.unwrap().unwrap(), SESSION);
         assert_eq!(published.failures(), ["Provider request failed"]);
-        fixture.runtime.shutdown().await;
+        fixture.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -519,7 +519,7 @@ async fn resumes_the_unchanged_native_binding_on_the_turn_after_a_conversation_r
                 .arguments(1)
                 .contains(&"--resume=expected-session".to_owned())
         );
-        runtime.shutdown().await;
+        runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -533,7 +533,7 @@ async fn handles_a_terminal_result_without_a_trailing_newline() {
         fixture.fake.push_raw(&format!("{RESULT}\n{IDLE}"));
         fixture.fake.exit(0);
         assert_eq!(turn.await.unwrap().unwrap(), SESSION);
-        fixture.runtime.shutdown().await;
+        fixture.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -628,7 +628,7 @@ async fn emits_tool_results_carried_by_live_user_frames() {
             json!({"type":"tool-result","toolId":"tool-1","isError":false}),
             json!({"type":"assistant-message","content":"done"}),
         ]);
-        fixture.runtime.shutdown().await;
+        fixture.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -667,7 +667,7 @@ async fn surfaces_a_setup_failure_that_cancels_the_submitted_input_before_it_sta
             retry.terminal(),
             [("run-setup-retry".to_owned(), Outcome::Finished(Some("retry succeeded".into())))]
         );
-        fixture.runtime.shutdown().await;
+        fixture.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -687,7 +687,7 @@ async fn fails_when_the_submitted_input_is_s_without_starting() {
             } else {
                 "Claude CLI discarded the submitted message before it started."
             }]);
-            fixture.runtime.shutdown().await;
+            fixture.runtime.shutdown().await.unwrap();
         })
         .await;
     }
@@ -713,7 +713,7 @@ async fn fails_a_matched_user_turn_that_completes_without_a_response() {
             published.failures(),
             ["Claude CLI completed the submitted message without producing a response."]
         );
-        fixture.runtime.shutdown().await;
+        fixture.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -738,7 +738,7 @@ async fn surfaces_structured_claude_result_errors() {
         enqueue_provider_state(&fixture.fake, "idle");
         assert_eq!(turn.await.unwrap().unwrap(), SESSION);
         assert_eq!(published.failures(), ["API Error: 529 overloaded"]);
-        fixture.runtime.shutdown().await;
+        fixture.runtime.shutdown().await.unwrap();
     })
     .await;
 }

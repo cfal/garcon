@@ -201,6 +201,7 @@ fn queue_write_route(
                 .or_else(|error| queue_error(error.as_ref()))
         }
     })
+    .workspace_mutation()
 }
 
 fn queue_entry_create_route(
@@ -374,7 +375,8 @@ pub fn create_chat_run_routes(
                 Err(error) => command_error_with_control(error.as_ref()),
             }
         }
-    });
+    })
+    .workspace_mutation();
     RouteMap::from([("/api/v1/chats/run".into(), [(Method::POST, post)].into())])
 }
 
@@ -494,7 +496,8 @@ fn clear_routes(
             .await;
             outcome.or_else(|error: Box<dyn Error>| unknown_error_response(error.as_ref()))
         }
-    });
+    })
+    .workspace_mutation();
     RouteMap::from([("/api/v1/chats/clear".into(), [(Method::POST, post)].into())])
 }
 

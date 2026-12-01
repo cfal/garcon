@@ -16,7 +16,8 @@ use regress::Regex;
 use tokio::{io::AsyncReadExt, time::Instant};
 
 use crate::cli_process_transport::{
-    ClaudeExitStatus, ClaudeProcessOptions, ProcessOutput, spawn_claude_subprocess_with_stdin,
+    ClaudeExitStatus, ClaudeProbeTasks, ClaudeProcessOptions, ProcessOutput,
+    spawn_claude_subprocess_with_stdin,
 };
 
 pub type CliVersion = [Number; 3];
@@ -92,7 +93,11 @@ async fn read_probe_output(stream: Option<ProcessOutput>) -> Result<String, Stri
     Ok(String::from_utf8_lossy(&output).into_owned())
 }
 
-async fn probe_claude_cli_version(binary: OsString) -> Result<CliVersion, String> {
+async fn probe_claude_cli_version(
+    binary: OsString,
+    tasks: &ClaudeProbeTasks,
+) -> Result<CliVersion, String> {
+    tasks.assert_open()?;
     let cwd = std::env::current_dir().map_err(|error| error.to_string())?;
     let process = spawn_claude_subprocess_with_stdin(
         ClaudeProcessOptions {
@@ -107,6 +112,7 @@ async fn probe_claude_cli_version(binary: OsString) -> Result<CliVersion, String
     let stdout = tokio::task::spawn_local(read_probe_output(process.stdout));
     let stderr = tokio::task::spawn_local(read_probe_output(process.stderr));
     let exited = process.exited.shared();
+    tasks.observe_exit(exited.clone());
     let exit_code =
         match wait_for_version_exit(exited.clone(), Instant::now() + VERSION_PROBE_TIMEOUT).await {
             Some(exit_code) => exit_code?,
@@ -146,10 +152,12 @@ type VersionCache = Rc<RefCell<IndexMap<OsString, VersionEntry>>>;
 #[derive(Default)]
 pub struct ClaudeCliVersionProbe {
     versions: VersionCache,
+    tasks: ClaudeProbeTasks,
 }
 
 impl ClaudeCliVersionProbe {
     pub async fn assert_compatible(&self, binary: &OsStr) -> ExecutorResult<CliVersion> {
+        self.tasks.assert_open()?;
         let version = self.version(binary).await?;
         if is_version_before(version, MINIMUM_CLAUDE_CLI_VERSION) {
             return Err(format!(
@@ -166,6 +174,12 @@ impl ClaudeCliVersionProbe {
         self.versions.borrow_mut().clear();
     }
 
+    pub async fn shutdown(&self) -> ExecutorResult<()> {
+        let result = self.tasks.shutdown().await;
+        self.invalidate();
+        result
+    }
+
     fn version(&self, binary: &OsStr) -> VersionFuture {
         if let Some(cached) = self.versions.borrow().get(binary) {
             return cached.status.clone();
@@ -175,8 +189,9 @@ impl ClaudeCliVersionProbe {
         let probe_token = token.clone();
         let probe_binary = binary.clone();
         let cache = Rc::downgrade(&self.versions);
+        let tasks = self.tasks.clone();
         let version = async move {
-            let result = probe_claude_cli_version(probe_binary.clone()).await;
+            let result = probe_claude_cli_version(probe_binary.clone(), &tasks).await;
             if result.is_err()
                 && let Some(cache) = cache.upgrade()
             {
@@ -200,7 +215,7 @@ impl ClaudeCliVersionProbe {
             },
         );
         let task = version.clone();
-        tokio::task::spawn_local(async move {
+        self.tasks.spawn(async move {
             let _ = task.await;
         });
         version
@@ -213,6 +228,71 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn shutdown_cancels_an_unpolled_version_probe() {
+        use crate::cli_process_transport::override_subprocess_spawn;
+
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let _spawn = override_subprocess_spawn(Rc::new(|_| {
+                    panic!("a version probe started after close");
+                }));
+                let probe = ClaudeCliVersionProbe::default();
+                let pending = probe.version(OsStr::new("fake-claude"));
+                probe.shutdown().await.unwrap();
+                assert_eq!(
+                    pending.await.unwrap_err(),
+                    "Claude CLI probe owner is shut down"
+                );
+                assert!(
+                    probe
+                        .assert_compatible(OsStr::new("fake-claude"))
+                        .await
+                        .is_err()
+                );
+            })
+            .await;
+    }
+
+    #[cfg(unix)]
+    #[tokio::test(start_paused = true)]
+    async fn shutdown_waits_for_the_version_child_after_the_probe_times_out() {
+        use crate::cli_process_transport::{ClaudeSubprocess, override_subprocess_spawn};
+        use tokio::sync::oneshot;
+
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (child, status) = oneshot::channel();
+                let status = RefCell::new(Some(status));
+                let _spawn = override_subprocess_spawn(Rc::new(move |_| {
+                    let status = status.take().unwrap();
+                    Ok(ClaudeSubprocess {
+                        stdin: None,
+                        stdout: None,
+                        stderr: None,
+                        exited: Box::pin(async move { Ok(status.await.unwrap()) }),
+                        pid: None,
+                        kill: Rc::new(|_| Ok(())),
+                    })
+                }));
+                let probe = ClaudeCliVersionProbe::default();
+                let error = probe
+                    .assert_compatible(OsStr::new("fake-claude"))
+                    .await
+                    .unwrap_err();
+                assert_eq!(
+                    error.to_string(),
+                    "Claude CLI version probe did not exit after SIGKILL"
+                );
+                let mut shutdown = std::pin::pin!(probe.shutdown());
+                assert!(futures::poll!(&mut shutdown).is_pending());
+                child.send(0).unwrap();
+                shutdown.await.unwrap();
+            })
+            .await;
+    }
 
     #[test]
     fn recorded_version_helpers_match() {

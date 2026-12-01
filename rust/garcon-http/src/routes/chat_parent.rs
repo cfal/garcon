@@ -35,7 +35,8 @@ pub fn create_chat_parent_routes(service: Rc<ChatParentMutationService>) -> Rout
                 })
                 .await
         }
-    });
+    })
+    .workspace_mutation();
     RouteMap::from([("/api/v1/chats/parent".into(), [(Method::PUT, route)].into())])
 }
 

@@ -316,12 +316,8 @@ pub(crate) async fn start_chat_surface(
             foundation.dispose_after_failed_start().await;
             artifacts.close().await;
             opened.carryover.close();
-            let mut cleanup_error = None;
-            record_error(
-                &mut cleanup_error,
-                opened.storage.transcript.service.close(),
-                logger.as_ref(),
-            );
+            opened.carryover.drain().await;
+            close_startup_ledger(&opened.storage.transcript.service, logger.as_ref()).await;
             opened.metadata.close().await;
             return Err(error);
         }
@@ -453,13 +449,14 @@ pub(crate) async fn start_chat_surface(
             drain_startup_ownership(&opened.ownership, logger.as_ref()).await;
             artifacts.close().await;
             opened.carryover.close();
+            opened.carryover.drain().await;
             let mut cleanup_error = None;
             record_error(
                 &mut cleanup_error,
                 execution.manager.dispose().await,
                 logger.as_ref(),
             );
-            record_error(&mut cleanup_error, ledger.close(), logger.as_ref());
+            close_startup_ledger(&ledger, logger.as_ref()).await;
             opened.metadata.close().await;
             return Err(error);
         }
@@ -716,11 +713,7 @@ async fn open_chat_stores(
     {
         Ok(ownership) => ownership,
         Err(error) => {
-            record_error(
-                &mut None,
-                storage.transcript.service.close(),
-                logger.as_ref(),
-            );
+            close_startup_ledger(&storage.transcript.service, logger.as_ref()).await;
             return Err(error);
         }
     };
@@ -729,11 +722,7 @@ async fn open_chat_stores(
             Ok(carryover) => carryover,
             Err(error) => {
                 drain_startup_ownership(&ownership, logger.as_ref()).await;
-                record_error(
-                    &mut None,
-                    storage.transcript.service.close(),
-                    logger.as_ref(),
-                );
+                close_startup_ledger(&storage.transcript.service, logger.as_ref()).await;
                 return Err(error.into());
             }
         };
@@ -751,11 +740,7 @@ async fn open_chat_stores(
         Err(error) => {
             carryover_lifecycle.close();
             drain_startup_ownership(&ownership, logger.as_ref()).await;
-            record_error(
-                &mut None,
-                storage.transcript.service.close(),
-                logger.as_ref(),
-            );
+            close_startup_ledger(&storage.transcript.service, logger.as_ref()).await;
             return Err(error);
         }
     };
@@ -772,6 +757,11 @@ async fn open_chat_stores(
     })
 }
 
+async fn close_startup_ledger(ledger: &TranscriptLedgerService, logger: &dyn Logger) {
+    record_error(&mut None, ledger.close_for_shutdown(), logger);
+    ledger.wait_for_trash_removals().await;
+}
+
 async fn drain_startup_ownership(ownership: &AgentOwnershipJournal, logger: &dyn Logger) {
     if tokio::time::timeout(SHUTDOWN_TIMEOUT, ownership.drain())
         .await
@@ -779,6 +769,9 @@ async fn drain_startup_ownership(ownership: &AgentOwnershipJournal, logger: &dyn
     {
         logger.warn("server: startup ownership cleanup timed out");
     }
+    let persistence = ownership.persistence();
+    persistence.seal();
+    persistence.wait().await;
 }
 
 impl StartedChatSurface {
@@ -924,7 +917,30 @@ impl StartedChatSurface {
         .await
     }
 
-    pub(crate) async fn dispose(mut self, quiesced: QuiescedChatSurface) -> ExecutorResult<()> {
+    #[cfg(test)]
+    pub(crate) async fn dispose(self, quiesced: QuiescedChatSurface) -> ExecutorResult<()> {
+        let ledger = self.ledger.clone();
+        let persistence = self.persistence();
+        let mut flushes = Vec::new();
+        let mut result = self.dispose_with_flushes(quiesced, &mut flushes).await;
+        for flush in flushes {
+            let flushed = flush.await?;
+            if result.is_ok() {
+                result = flushed;
+            }
+        }
+        ledger.wait_for_trash_removals().await;
+        for owner in persistence {
+            owner.wait().await;
+        }
+        result
+    }
+
+    pub(crate) async fn dispose_with_flushes(
+        mut self,
+        quiesced: QuiescedChatSurface,
+        flushes: &mut Vec<tokio::task::JoinHandle<ExecutorResult<()>>>,
+    ) -> ExecutorResult<()> {
         let metadata_closed = quiesced.metadata_closed;
         let mut error = None;
         let drained = BackgroundDrain {
@@ -937,6 +953,9 @@ impl StartedChatSurface {
         }
         .wait(SHUTDOWN_TIMEOUT, &mut error, self.logger.as_ref())
         .await;
+        for persistence in self.persistence() {
+            persistence.seal();
+        }
         if drained.is_err() {
             self.cancel_order_lock_waits.cancel();
             self.artifacts.close_without_draining();
@@ -965,30 +984,65 @@ impl StartedChatSurface {
                         .manager
                         .dispose_after_mutation_drain(),
                 ),
-                Box::pin(async { self.ledger.close() }),
+                Box::pin(async { self.ledger.close_for_shutdown() }),
                 Box::pin(async {
-                    tokio::time::timeout(SHUTDOWN_TIMEOUT, async {
-                        metadata_closed.await?;
-                        self.metadata.drain_saves().await;
-                        self.metadata.flush().await
-                    })
-                    .await
-                    .unwrap_or_else(|_| Err("server: metadata drain timed out".into()))
-                }),
-                Box::pin(async {
-                    tokio::time::timeout(SHUTDOWN_TIMEOUT, async {
-                        self.chats.drain().await;
-                        self.chats.flush().await.map_err(Into::into)
-                    })
-                    .await
-                    .unwrap_or_else(|_| Err("server: chat registry drain timed out".into()))
+                    let deadline = tokio::time::Instant::now() + SHUTDOWN_TIMEOUT;
+                    let closed = tokio::time::timeout_at(deadline, metadata_closed).await;
+                    let metadata = self.metadata.clone();
+                    let mut flush = spawn_started(async move {
+                        metadata.drain_saves().await;
+                        metadata.flush_on_shutdown().await
+                    });
+                    match tokio::time::timeout_at(deadline, &mut flush).await {
+                        Ok(result) => {
+                            closed.map_err(|_| "server: metadata drain timed out")??;
+                            result?
+                        }
+                        Err(_) => {
+                            self.metadata.cancel_save_waits();
+                            flushes.push(flush);
+                            Err("server: metadata drain timed out".into())
+                        }
+                    }
                 }),
             ],
             &mut error,
             self.logger.as_ref(),
         )
         .await;
+        let carryover = self.carryover.clone();
+        flushes.push(spawn_started(async move {
+            carryover.drain().await;
+            Ok(())
+        }));
+        record_error(
+            &mut error,
+            {
+                let chats = self.chats.clone();
+                let mut flush = spawn_started(async move {
+                    chats.drain().await;
+                    chats.flush_on_shutdown().await.map_err(Into::into)
+                });
+                match tokio::time::timeout(SHUTDOWN_TIMEOUT, &mut flush).await {
+                    Ok(result) => result.map_err(Into::into).and_then(|result| result),
+                    Err(_) => {
+                        self.chats.cancel_save_waits();
+                        flushes.push(flush);
+                        Err("server: chat registry drain timed out".into())
+                    }
+                }
+            },
+            self.logger.as_ref(),
+        );
         error.map_or(Ok(()), Err)
+    }
+
+    pub(crate) fn persistence(&self) -> [garcon_base::persistence::Persistence; 2] {
+        [self.artifacts.persistence(), self.ownership.persistence()]
+    }
+
+    pub(crate) fn ledger(&self) -> Rc<TranscriptLedgerService> {
+        self.ledger.clone()
     }
 
     async fn drain_command_producers(&self) -> ExecutorResult<()> {

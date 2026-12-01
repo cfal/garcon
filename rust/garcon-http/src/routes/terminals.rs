@@ -89,6 +89,11 @@ pub fn create_terminal_routes(controller: Rc<TerminalController>) -> RouteMap<Ro
                 }
             }
         });
+        let route = if method == Method::GET {
+            route
+        } else {
+            route.workspace_mutation()
+        };
         (method, route)
     });
     RouteMap::from([("/api/v1/terminals".into(), routes.into())])

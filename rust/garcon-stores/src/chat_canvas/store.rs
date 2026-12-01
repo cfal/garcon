@@ -2,6 +2,7 @@
 
 use std::{error::Error, rc::Rc};
 
+use garcon_base::persistence::Persistence;
 use garcon_base::{
     errors::{DiagnosticError, ErrorInput, ErrorMetadata, has_node_error_code},
     event_loop::spawn_started,
@@ -59,15 +60,21 @@ pub struct CanvasStore {
     directory: String,
     clock: Rc<dyn Clock>,
     lock: KeyedLock,
+    persistence: Persistence,
     tasks: TaskTracker,
 }
 
 impl CanvasStore {
+    pub fn persistence(&self) -> Persistence {
+        self.persistence.clone()
+    }
+
     pub fn new(workspace_dir: &str, clock: Rc<dyn Clock>) -> Rc<Self> {
         Rc::new(Self {
             directory: native::join(&[workspace_dir, "chat-canvases"]),
             clock,
             lock: KeyedLock::new(),
+            persistence: Persistence::default(),
             tasks: TaskTracker::new(),
         })
     }
@@ -172,30 +179,54 @@ impl CanvasStore {
         let store = self.clone();
         spawn_started(self.tasks.track_future(async move {
             let key = format!("canvas:{id}");
-            store.lock.run_exclusive("catalog", || async {
-                store.lock.run_exclusive(&key, || async {
-                    match store.get(&id).await {
-                        Ok(existing) if existing.content == content => {
-                            sync_directory(&store.directory).await?;
-                            return Ok(existing);
-                        }
-                        Ok(_) => return Err(CanvasError::new("CANVAS_EXISTS", "A canvas with this ID already exists", 409).into()),
-                        Err(error) if is_not_found(error.as_ref()) => {}
-                        Err(error) => return Err(error),
-                    }
-                    let catalog = store.list().await?;
-                    if catalog.canvases.len() + catalog.unavailable_ids.len() >= CANVAS_MAX_COUNT {
-                        return Err(CanvasError::new("CANVAS_LIMIT", format!("A maximum of {CANVAS_MAX_COUNT} canvases is allowed"), 409).into());
-                    }
-                    let canvas = ChatCanvas {
-                        version: 1, id, revision: 1,
-                        updated_at: to_iso_string(store.clock.now_ms())?, content,
-                    };
-                    write(&path, &canvas).await?;
-                    Ok(canvas)
-                }, None).await?
-            }, None).await?
-        })).await?
+            store
+                .persistence
+                .run_exclusive(&store.lock, "catalog", || async {
+                    store
+                        .persistence
+                        .run_exclusive(&store.lock, &key, || async {
+                            match store.get(&id).await {
+                                Ok(existing) if existing.content == content => {
+                                    sync_directory(&store.directory).await?;
+                                    return Ok(existing);
+                                }
+                                Ok(_) => {
+                                    return Err(CanvasError::new(
+                                        "CANVAS_EXISTS",
+                                        "A canvas with this ID already exists",
+                                        409,
+                                    )
+                                    .into());
+                                }
+                                Err(error) if is_not_found(error.as_ref()) => {}
+                                Err(error) => return Err(error),
+                            }
+                            let catalog = store.list().await?;
+                            if catalog.canvases.len() + catalog.unavailable_ids.len()
+                                >= CANVAS_MAX_COUNT
+                            {
+                                return Err(CanvasError::new(
+                                    "CANVAS_LIMIT",
+                                    format!("A maximum of {CANVAS_MAX_COUNT} canvases is allowed"),
+                                    409,
+                                )
+                                .into());
+                            }
+                            let canvas = ChatCanvas {
+                                version: 1,
+                                id,
+                                revision: 1,
+                                updated_at: to_iso_string(store.clock.now_ms())?,
+                                content,
+                            };
+                            write(&path, &canvas).await?;
+                            Ok(canvas)
+                        })
+                        .await?
+                })
+                .await?
+        }))
+        .await?
     }
 
     pub async fn update(
@@ -208,37 +239,33 @@ impl CanvasStore {
         spawn_started(self.tasks.track_future(async move {
             let key = format!("canvas:{id}");
             store
-                .lock
-                .run_exclusive(
-                    &key,
-                    || async {
-                        let current = store.get(&id).await?;
-                        // Repeating an identical update confirms durability before checking the revision.
-                        if current.content == content {
-                            sync_directory(&store.directory).await?;
-                            return Ok(current);
-                        }
-                        assert_revision(&current, expected_revision)?;
-                        if current.revision == MAX_REVISION {
-                            return Err(CanvasError::new(
-                                "CANVAS_REVISION_EXHAUSTED",
-                                "Canvas revision limit reached",
-                                409,
-                            )
-                            .into());
-                        }
-                        let previous = date_parse(&current.updated_at).ok_or(InvalidTimeValue)?;
-                        let canvas = ChatCanvas {
-                            revision: current.revision + 1,
-                            updated_at: to_iso_string(store.clock.now_ms().max(previous + 1))?,
-                            content,
-                            ..current
-                        };
-                        write(&store.path(&id)?, &canvas).await?;
-                        Ok(canvas)
-                    },
-                    None,
-                )
+                .persistence
+                .run_exclusive(&store.lock, &key, || async {
+                    let current = store.get(&id).await?;
+                    // Repeating an identical update confirms durability before checking the revision.
+                    if current.content == content {
+                        sync_directory(&store.directory).await?;
+                        return Ok(current);
+                    }
+                    assert_revision(&current, expected_revision)?;
+                    if current.revision == MAX_REVISION {
+                        return Err(CanvasError::new(
+                            "CANVAS_REVISION_EXHAUSTED",
+                            "Canvas revision limit reached",
+                            409,
+                        )
+                        .into());
+                    }
+                    let previous = date_parse(&current.updated_at).ok_or(InvalidTimeValue)?;
+                    let canvas = ChatCanvas {
+                        revision: current.revision + 1,
+                        updated_at: to_iso_string(store.clock.now_ms().max(previous + 1))?,
+                        content,
+                        ..current
+                    };
+                    write(&store.path(&id)?, &canvas).await?;
+                    Ok(canvas)
+                })
                 .await?
         }))
         .await?
@@ -249,29 +276,25 @@ impl CanvasStore {
         spawn_started(self.tasks.track_future(async move {
             let key = format!("canvas:{id}");
             store
-                .lock
-                .run_exclusive(
-                    &key,
-                    || async {
-                        let current = match store.get(&id).await {
-                            Ok(current) => current,
-                            Err(error) if is_not_found(error.as_ref()) => {
-                                if let Err(sync) = sync_directory(&store.directory).await
-                                    && !has_node_error_code(ErrorInput::Error(&sync), "ENOENT")
-                                {
-                                    return Err(sync.into());
-                                }
-                                return Err(error);
+                .persistence
+                .run_exclusive(&store.lock, &key, || async {
+                    let current = match store.get(&id).await {
+                        Ok(current) => current,
+                        Err(error) if is_not_found(error.as_ref()) => {
+                            if let Err(sync) = sync_directory(&store.directory).await
+                                && !has_node_error_code(ErrorInput::Error(&sync), "ENOENT")
+                            {
+                                return Err(sync.into());
                             }
-                            Err(error) => return Err(error),
-                        };
-                        assert_revision(&current, expected_revision)?;
-                        fs::remove_file(store.path(&id)?).await?;
-                        sync_directory(&store.directory).await?;
-                        Ok(())
-                    },
-                    None,
-                )
+                            return Err(error);
+                        }
+                        Err(error) => return Err(error),
+                    };
+                    assert_revision(&current, expected_revision)?;
+                    fs::remove_file(store.path(&id)?).await?;
+                    sync_directory(&store.directory).await?;
+                    Ok(())
+                })
                 .await?
         }))
         .await?

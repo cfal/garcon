@@ -1,6 +1,6 @@
 {
   "Codex fork at message > preserves resumable Code Mode prefixes across forks and reforks": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {},
     "broadcasts": {
       "[\"{{chatId2}}\",\"chat-list-refresh-requested\"]": {
@@ -266,7 +266,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           null,

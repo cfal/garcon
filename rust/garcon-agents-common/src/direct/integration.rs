@@ -127,7 +127,7 @@ pub fn create_direct_integration<R: DirectCompatibleRuntime + 'static>(
             move || {
                 let runtime = runtime.clone();
                 Box::pin(async move {
-                    runtime.shutdown();
+                    runtime.shutdown().await;
                     Ok(())
                 })
             }
