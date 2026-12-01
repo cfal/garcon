@@ -103,7 +103,7 @@ async fn publishes_prose_between_pending_tools_without_including_it_in_the_final
             run_ended(&h.events)[0]["finalResponse"],
             json!({ "type": "text", "text": "Final answer" })
         );
-        h.runtime.shutdown().await;
+        h.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -133,7 +133,7 @@ async fn publishes_pending_rows_separately_so_an_aggregate_flush_cannot_exceed_t
             assert_eq!(rows.len(), 1);
             assert_eq!(rows[0]["toolId"], format!("pending-{index}"));
         }
-        h.runtime.shutdown().await;
+        h.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -162,7 +162,7 @@ async fn orders_pending_tools(mode: PermissionMode, expected: &[&str]) {
     h.runtime.start_session(h.starting(request)).await.unwrap();
     wait_ended(&h.events, 1).await;
     assert_eq!(published_order(&h.events), expected);
-    h.runtime.shutdown().await;
+    h.runtime.shutdown().await.unwrap();
 }
 
 #[tokio::test]
@@ -224,7 +224,7 @@ async fn keeps_a_streamed_answer_whole_across_stderr_while_a_tool_is_pending() {
             run_ended(&h.events)[0]["finalResponse"]["text"],
             "**Report complete**"
         );
-        h.runtime.shutdown().await;
+        h.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -285,7 +285,7 @@ async fn leaves_the_requested_call_and_newer_calls_open_to_later_identity_and_ar
             json!({ "type": "agent-message-tool-use", "message": "Hello" })
         );
         assert_eq!(tail[2]["type"], "tool-result");
-        h.runtime.shutdown().await;
+        h.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -321,7 +321,7 @@ async fn publishes_unrelated_pending_calls_before_the_controller_can_record_a_su
             run_ended(&h.events)[0]["finalResponse"]["text"],
             "**Report complete**"
         );
-        h.runtime.shutdown().await;
+        h.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -356,7 +356,7 @@ async fn does_not_freeze_a_newer_plan_while_approving_an_already_published_comma
             message_types(&h.events),
             ["bash-tool-use", "update-plan-tool-use", "tool-result"]
         );
-        h.runtime.shutdown().await;
+        h.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -466,7 +466,7 @@ async fn leaves_non_edit_requests_to_the_user_in_accept_edits_where_agy_approves
             h.agent.requests("session/set_config_option")[0]["params"]["value"],
             "accept-edits"
         );
-        h.runtime.shutdown().await;
+        h.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -495,7 +495,7 @@ async fn applies_the_mode_after_a_resume_that_reports_no_config_options() {
                 json!({ "sessionId": started.agent_session_id, "configId": "mode", "value": "plan" }),
             ]
         );
-        h.runtime.shutdown().await;
+        h.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -554,7 +554,7 @@ async fn approves_once_in_bypass_even_when_a_persistent_grant_is_offered() {
             h.agent.result_for("permission-1"),
             Some(json!({ "outcome": { "outcome": "selected", "optionId": "once" } }))
         );
-        h.runtime.shutdown().await;
+        h.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -591,7 +591,7 @@ async fn does_not_reinterpret_an_executor_error_when_the_same_pipe_read_also_car
             "{errors:?}"
         );
         assert_eq!(contents("assistant-message"), ["Late output."]);
-        h.runtime.shutdown().await;
+        h.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -624,7 +624,7 @@ async fn keeps_the_arguments_an_auto_approved_permission_request_carried() {
             .find(|message| message["type"] == "bash-tool-use")
             .expect("a command row");
         assert_eq!(pick(bash, &["command"]), json!({ "command": "echo synthetic" }));
-        h.runtime.shutdown().await;
+        h.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -646,7 +646,7 @@ async fn does_not_resume_in_an_unconfirmed_default_mode_when_the_native_options_
             "default"
         );
         assert!(h.agent.requests("session/prompt").is_empty());
-        h.runtime.shutdown().await;
+        h.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -697,7 +697,7 @@ async fn rejects_malformed_mode_options_instead_of_treating_them_as_omitted() {
             })]
         );
         assert!(h.agent.requests("session/set_config_option").is_empty());
-        h.runtime.shutdown().await;
+        h.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -727,7 +727,7 @@ async fn sets_the_mode_again_on_a_turn_whose_cached_mode_already_matches() {
                 .collect::<Vec<_>>(),
             ["plan", "plan"]
         );
-        h.runtime.shutdown().await;
+        h.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -759,7 +759,7 @@ async fn rejects_a_second_turn_that_starts_while_the_first_is_still_being_config
         gate.resolve(());
         joined(first).await.unwrap();
         assert_eq!(h.agent.requests("session/prompt").len(), 2);
-        h.runtime.shutdown().await;
+        h.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -789,7 +789,7 @@ async fn starts_the_next_turn_after_stop_on_a_turn_that_run_turn_started() {
             .unwrap();
         joined(second).await.unwrap();
         assert_eq!(h.agent.requests("session/prompt").len(), 3);
-        h.runtime.shutdown().await;
+        h.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -827,7 +827,7 @@ async fn counts_a_turn_that_is_still_being_configured_as_busy() {
         );
         gate.resolve(());
         joined(turn).await.unwrap();
-        h.runtime.shutdown().await;
+        h.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -860,7 +860,7 @@ async fn remembers_a_model_switch_made_before_a_later_configuration_step_failed(
             .unwrap();
 
         assert_eq!(model_ids(&h), ["gemini-test-high", "gemini-test-low"]);
-        h.runtime.shutdown().await;
+        h.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -894,7 +894,7 @@ async fn returns_to_the_agent_default_after_a_resumed_session_reports_another_mo
 
         assert_eq!(h.agent.requests("session/resume").len(), 1);
         assert_eq!(model_ids(&h), ["gemini-test-high", "gemini-test-low"]);
-        h.runtime.shutdown().await;
+        h.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -908,7 +908,7 @@ async fn gives_a_session_resumed_first_the_default_a_later_new_session_reveals()
         request.model = "gemini-test-high".into();
         let started = h.runtime.start_session(h.starting(request)).await.unwrap();
         wait_ended(&h.events, 1).await;
-        h.runtime.shutdown().await;
+        h.runtime.shutdown().await.unwrap();
         // A server restart: a new runtime whose first act is resuming the chat.
         let restarted = restarted_runtime(&h.agent);
 
@@ -933,7 +933,7 @@ async fn gives_a_session_resumed_first_the_default_a_later_new_session_reveals()
 
         assert_ne!(other.agent_session_id, started.agent_session_id);
         assert_eq!(model_ids(&h), ["gemini-test-high", "gemini-test-low"]);
-        restarted.shutdown().await;
+        restarted.shutdown().await.unwrap();
     })
     .await;
 }
@@ -965,7 +965,7 @@ async fn keeps_the_current_selection_on_default_when_only_a_resumed_model_is_kno
                 .collect::<Vec<_>>(),
             [json!({ "sessionId": "restored", "modelId": "gemini-test-high" })]
         );
-        h.runtime.shutdown().await;
+        h.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -990,7 +990,7 @@ async fn leaves_a_remembered_default_alone(resume_available_models: serde_json::
 
     assert_eq!(model_ids(&h), ["gemini-test-high"]);
     assert_eq!(h.agent.requests("session/prompt").len(), 2);
-    h.runtime.shutdown().await;
+    h.runtime.shutdown().await.unwrap();
 }
 
 #[tokio::test]
@@ -1043,7 +1043,7 @@ async fn applies_a_permission_mode_change_made_while_the_turn_is_configured() {
         assert_eq!(count(&h.events, "permission"), 0);
         h.agent.end_prompt("end_turn", None);
         joined(turn).await.unwrap();
-        h.runtime.shutdown().await;
+        h.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -1102,7 +1102,7 @@ async fn rejects_an_unsupported_attachment_before_changing_the_session_model_or_
 
         assert!(h.agent.requests("session/set_model").is_empty());
         assert_eq!(h.agent.requests("session/set_config_option").len(), 1);
-        h.runtime.shutdown().await;
+        h.runtime.shutdown().await.unwrap();
     })
     .await;
 }
@@ -1267,7 +1267,7 @@ async fn keeps_reused_native_ids_on_two_actionable_occurrences(
     assert_eq!(callbacks(), [allow(), deny()]);
     h.agent.end_prompt("end_turn", None);
     wait_ended(&h.events, 1).await;
-    h.runtime.shutdown().await;
+    h.runtime.shutdown().await.unwrap();
 }
 
 #[tokio::test]

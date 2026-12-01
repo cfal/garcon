@@ -13,6 +13,13 @@ ACP shutdown holds native work across process exit and caller cancellation
 in `src/acp/shutdown.rs`. The runtime tests in `src/acp/agent_runtime/tests.rs`
 hold an opening child through TERM, KILL, and reap; they also verify that a
 second start cannot spawn while shutdown is pending.
+`lifecycle_stop_joins_a_resumed_turn_with_an_open_producer` exercises the real
+producer adapter and verifies that its open subscriber receives no late event
+when shutdown waits for held ACP configuration.
+`shutdown_reports_every_failed_exit_after_other_children_and_work_drain`
+holds the combined graceful and pre-killed exit errors until an observable
+peer and an admitted task settle. `a_failed_termination_still_joins_the_exit_wait`
+covers the Windows kill/wait race with a held wait and a failed signal.
 
 One row per original unit test file owned by `garcon-agents-common`, relative to the
 repository root. `Tests` counts the declarations in the file. A status is

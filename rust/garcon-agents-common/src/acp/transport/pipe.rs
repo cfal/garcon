@@ -95,10 +95,7 @@ pub(super) fn from_child(mut child: Child) -> Box<dyn AcpProcess> {
             let status = tokio::select! {
                 biased;
                 status = child.wait() => status,
-                () = terminate.cancelled() => {
-                    child.start_kill()?;
-                    child.wait().await
-                }
+                () = terminate.cancelled() => wait_after_kill(child.start_kill(), child.wait()).await,
             };
             {
                 let mut stdin = waited.borrow_mut();
@@ -125,6 +122,16 @@ pub(super) fn from_child(mut child: Child) -> Box<dyn AcpProcess> {
         stderr,
         waited,
     })
+}
+
+#[cfg(any(windows, test))]
+async fn wait_after_kill<T>(
+    kill: io::Result<()>,
+    wait: impl Future<Output = io::Result<T>>,
+) -> io::Result<T> {
+    // The child can exit between the wait poll and the signal attempt.
+    let _ = kill;
+    wait.await
 }
 
 struct SpawnedProcess {
@@ -403,6 +410,18 @@ impl PipeStdinHandle {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_failed_termination_still_joins_the_exit_wait() {
+        let (exited, wait) = tokio::sync::oneshot::channel();
+        let mut result = std::pin::pin!(wait_after_kill(
+            Err(io::Error::from(io::ErrorKind::PermissionDenied)),
+            async { Ok(wait.await.unwrap()) },
+        ));
+        assert!(futures::poll!(&mut result).is_pending());
+        exited.send(0).unwrap();
+        assert_eq!(result.await.unwrap(), 0);
+    }
 
     #[test]
     fn a_sink_whose_process_exited_reports_a_closed_write() {

@@ -22,6 +22,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::execution::admission::assert_execution_open;
 use crate::execution::runtime_events::{RuntimeSteerRequest, RuntimeSteerTarget};
+use crate::lifecycle::process_exit_fence::UnconfirmedProcessExit;
 use crate::shared::idle_session_purger::{
     DEFAULT_IDLE_SESSION_MAX_AGE_MS, DEFAULT_IDLE_SESSION_PURGE_INTERVAL_MS, IdleSessionPurger,
     purge_idle_sessions,
@@ -144,6 +145,7 @@ impl AcpAgentRuntime {
         assert_acp_execution_open(&execution)?;
         let prompt = prompt_for(&self.0.policy, &execution)?;
         let signal = self.admission_signal(&execution, None)?;
+        let _opening = self.0.shutdown.admit()?;
         let session = self.open_session(&execution, None, &signal).await?;
         let id = session.borrow().id.clone();
         let result = Rc::new(AcpStartedSession {
@@ -216,6 +218,7 @@ impl AcpAgentRuntime {
             permission_mode: Cell::new(request.execution.permission_mode),
         });
         let signal = self.admission_signal(&request.execution, Some(&pending))?;
+        let _resuming = self.0.shutdown.admit()?;
         self.0
             .state
             .borrow_mut()
@@ -540,7 +543,7 @@ impl AcpAgentRuntime {
         self.0.shutdown.clone()
     }
 
-    pub fn shutdown(&self) -> impl Future<Output = ()> + use<> {
+    pub fn shutdown(&self) -> impl Future<Output = Result<(), UnconfirmedProcessExit>> + use<> {
         self.0.shutdown.seal();
         self.0.idle_purger.stop();
         for session in self.sessions() {
