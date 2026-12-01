@@ -328,6 +328,36 @@ mod tests {
         queue.wait_for_idle().await.unwrap();
     }
 
+    #[test]
+    fn dropping_held_chat_tasks_settles_their_ownership() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let local = tokio::task::LocalSet::new();
+        let queue = ChatTaskQueue::new(Rc::default());
+        let mut successor = None;
+        local.block_on(&runtime, async {
+            let (entered, running) = oneshot::channel();
+            queue.schedule_fanout("chat", async move {
+                entered.send(()).unwrap();
+                std::future::pending::<()>().await;
+                Ok(())
+            });
+            successor = Some(queue.schedule("chat", "terminal lifecycle", async { Ok(()) }));
+            running.await.unwrap();
+        });
+        assert_eq!(queue.pending.borrow().active.len(), 2);
+        drop(local);
+        {
+            let pending = queue.pending.borrow();
+            assert!(pending.active.is_empty());
+            assert!(pending.chat_tails.is_empty());
+            assert!(pending.fanout_tails.is_empty());
+        }
+        assert!(successor.unwrap().now_or_never().is_some());
+    }
+
     #[tokio::test(start_paused = true)]
     async fn chat_task_panic_unblocks_after_fanout_and_wait_for_idle() {
         tokio::task::LocalSet::new()
