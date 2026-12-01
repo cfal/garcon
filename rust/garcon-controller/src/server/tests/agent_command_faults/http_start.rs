@@ -450,15 +450,32 @@ async fn definite_start_rejection_publishes_one_terminal_after_compensation() {
         timeout(WAIT, async {
             let (reply, turn) = tokio::join!(f.http("POST", "start", f.start_input()), async {
                 let turn = committed.await.unwrap();
-                let deleted = browser
-                    .next_matching(&[
-                        "chat-session-deleted",
-                        "agent-run-failed",
-                        "agent-run-finished",
-                    ])
-                    .await;
-                assert_eq!(deleted["type"], "chat-session-deleted", "{deleted}");
-                assert_eq!(deleted["chatId"], CHILD);
+                let mut activity = Vec::new();
+                let mut saw_terminal_row = false;
+                loop {
+                    let event = browser
+                        .next_matching(&[
+                            "chat-messages",
+                            "chat-activity-updated",
+                            "chat-session-deleted",
+                            "agent-run-failed",
+                            "agent-run-finished",
+                        ])
+                        .await;
+                    if event["chatId"] != CHILD {
+                        continue;
+                    }
+                    match event["type"].as_str().unwrap() {
+                        "chat-messages" if event["turnId"] == turn => saw_terminal_row = true,
+                        "chat-messages" => {}
+                        "chat-activity-updated" => activity.push(event["activityStatus"].clone()),
+                        "chat-session-deleted" => break,
+                        _ => panic!("terminal preceded compensation: {event}"),
+                    }
+                }
+                activity.dedup();
+                assert_eq!(activity, [json!("working")]);
+                assert!(saw_terminal_row, "compensation overtook the committed row");
                 assert!(!f.controller.chats().registry().has_chat(CHILD));
                 release.send(()).unwrap();
                 turn
@@ -473,6 +490,7 @@ async fn definite_start_rejection_publishes_one_terminal_after_compensation() {
                 let event = browser
                     .next_matching(&[
                         "chat-processing-updated",
+                        "chat-activity-updated",
                         "agent-run-failed",
                         "agent-run-finished",
                         "ws-pong",
@@ -488,7 +506,7 @@ async fn definite_start_rejection_publishes_one_terminal_after_compensation() {
             assert_eq!(
                 tail.len(),
                 2,
-                "expected idle and one committed failure: {tail:?}"
+                "expected idle and one committed failure, with no activity for a deleted chat: {tail:?}"
             );
             assert_eq!(tail[0]["type"], "chat-processing-updated");
             assert_eq!(tail[0]["phase"], Value::Null);
