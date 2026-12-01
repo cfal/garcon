@@ -166,7 +166,7 @@ async fn a_route_panic_answers_500_on_the_same_connection_and_keeps_serving() {
     let (code, reply) = send(&mut server.connect().await, "GET", status, None).await;
     assert_eq!(code, 200, "{reply}");
     drop(connection);
-    assert_one_route_panic_line(&server.stop().await, "http.request");
+    assert_one_route_panic_line(&server.stop().await, "http.route");
 }
 
 /// Plants a panic at the start of a detached owner and checks that a waiting

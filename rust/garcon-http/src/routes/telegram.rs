@@ -28,7 +28,9 @@ use super::app_settings::{AppSettingsSnapshot, RemoteSettingsSource};
 use crate::{
     compose_routes::RouteMap,
     http_route::shutting_down,
-    http_route_types::{Route, RouteMetadata, RouteResponse, RouteResult, own_detached_route},
+    http_route_types::{
+        LoggedRouteFailure, Route, RouteMetadata, RouteResponse, RouteResult, own_detached_route,
+    },
     json_route::{json_response, read_json_body, unknown_error_response},
 };
 
@@ -484,6 +486,8 @@ fn reply_to_test(result: ExecutorResult<RouteResponse>) -> RouteResult {
 fn reply_or_corrupt(result: ExecutorResult<RouteResponse>) -> RouteResult {
     match result {
         Ok(response) => Ok(response),
+        // A panic in the persisting write was already logged as an unhandled route error.
+        Err(error) if error.is::<LoggedRouteFailure>() => unknown_error_response(error.as_ref()),
         Err(error) => {
             let corrupt = error.is::<CorruptStateFileError>()
                 || matches!(

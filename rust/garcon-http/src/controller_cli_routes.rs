@@ -8,6 +8,7 @@ use futures::{StreamExt, stream};
 use garcon_base::{
     http_body::fetch_header_value,
     log::{ScopedLogger, create_logger},
+    panic_containment::contain_future,
 };
 use garcon_execution::remote_client::cli_dispatcher::{
     CliRouteResponse, ControllerCliRoutes, DelegatedCliContext,
@@ -22,7 +23,7 @@ use url::Url;
 
 use crate::{
     compose_routes::RouteMap,
-    http_route::{invoke_raw_route, unhandled_route_error},
+    http_route::{invoke_raw_route, route_error, unhandled_route_error},
     http_route_types::{HttpRouteContext, Route, RouteBody, RouteResponse},
     listener::RequestBody,
 };
@@ -119,12 +120,18 @@ impl ControllerCliRoutes for HttpControllerCliRoutes {
                 move || context.assert_current()
             })
             .with_workspace_writes(self.workspace_writes.clone());
-        let response = match self
-            .dispatch(request, raw_body, route_context, signal)
-            .await
-        {
-            Ok(response) => response?,
-            Err(error) => unhandled_route_error(&self.logger, error.as_ref()),
+        // The original answers a handler's throw with the unhandled route error, as HTTP does.
+        let dispatched = contain_future(
+            "http.cli_route",
+            self.dispatch(request, raw_body, route_context, signal),
+        );
+        let response = match dispatched.await {
+            Ok(Ok(response)) => response?,
+            Ok(Err(error)) => unhandled_route_error(&self.logger, error.as_ref()),
+            Err(report) => {
+                report.log(&self.logger, "Unhandled route error");
+                route_error("Internal server error", 500.0, None, None)
+            }
         };
         Some(CliRouteResponse {
             status: response.status().as_u16(),

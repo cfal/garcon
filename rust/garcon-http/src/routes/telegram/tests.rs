@@ -678,3 +678,74 @@ async fn a_request_that_shutdown_has_ended_neither_reads_telegram_nor_persists()
         })
         .await;
 }
+
+#[test]
+fn a_persist_panic_answers_the_unhandled_route_error_and_logs_once() {
+    use garcon_base::panic_containment::test_fault;
+
+    use crate::listener::panic_child;
+
+    if let Some(stderr) = panic_child::stderr_of(
+        "routes::telegram::tests::a_persist_panic_answers_the_unhandled_route_error_and_logs_once",
+    ) {
+        let logged = "[lib:http-route] Unhandled route error: http.telegram.persist panicked: test fault at http.telegram.persist at ";
+        assert_eq!(stderr.matches(logged).count(), 1, "{stderr}");
+        assert_eq!(
+            stderr.matches("Unhandled route error").count(),
+            1,
+            "{stderr}"
+        );
+        assert_eq!(panic_child::backtraces(&stderr), 1, "{stderr}");
+        assert!(!stderr.contains("[panic]"), "{stderr}");
+        return;
+    }
+    panic_child::run_local(async {
+        let root = tempfile::tempdir().unwrap();
+        let fixture = fixture(
+            &root.path().join("config"),
+            &root.path().join("workspace"),
+            Delivery::new(),
+        )
+        .await;
+        let token = Value::Object(Map::from_iter([(
+            "botToken".to_owned(),
+            Value::String("123:token".to_owned()),
+        )]));
+        assert_eq!(
+            call(&fixture.routes, "PUT", TOKEN, Sent::Json(&token))
+                .await
+                .0,
+            200
+        );
+        let unmatched = || TelegramLinkResolution {
+            recipient: None,
+            next_offset: Some(Number(4.0)),
+        };
+        let empty = Value::Object(Default::default());
+
+        // The pending link makes the resolve read Telegram and then persist.
+        fixture.delivery.links.borrow_mut().push(unmatched());
+        let armed = test_fault::arm_once("http.telegram.persist");
+        assert_eq!(
+            call(&fixture.routes, "POST", RESOLVE, Sent::Json(&empty)).await,
+            (
+                500,
+                serde_json::json!({
+                    "success": false,
+                    "error": "Internal server error",
+                    "errorCode": "INTERNAL_ERROR",
+                    "retryable": true,
+                })
+            )
+        );
+        drop(armed);
+
+        fixture.delivery.links.borrow_mut().push(unmatched());
+        let (status, resolved) = call(&fixture.routes, "POST", RESOLVE, Sent::Json(&empty)).await;
+        assert_eq!(
+            (status, &resolved["success"]),
+            (200, &Value::Bool(false)),
+            "{resolved}"
+        );
+    });
+}

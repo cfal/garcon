@@ -15,7 +15,8 @@ use garcon_http::compose_routes;
 use garcon_http::compression::Encoding;
 use garcon_http::http_route::{HttpRouteOptions, HttpRouter, cli_instance_mismatch};
 use garcon_http::http_route_types::{
-    AuthenticateHttpRequest, Route, RouteFuture, RouteMetadata, RouteResponse, ServerPrincipal,
+    AuthenticateHttpRequest, Route, RouteFuture, RouteMetadata, RouteResponse, RouteResult,
+    ServerPrincipal,
 };
 use garcon_http::json_route::json_response;
 use garcon_http::listener::{HttpRequest, Listener};
@@ -385,6 +386,45 @@ async fn unmatched_paths_and_methods_validate_host_unless_shutting_down() {
                 let result = exchange(addr, "GET", "/tools/unknown", headers).await;
                 assert!(result.starts_with("HTTP/1.1 503 "), "{result}");
                 assert!(result.contains("SERVER_SHUTTING_DOWN"), "{result}");
+            }
+            shutdown.cancel();
+        })
+        .await;
+}
+
+async fn inline_route_panic() -> RouteResult {
+    panic!("inline route panic")
+}
+
+#[tokio::test]
+async fn an_inline_route_panic_keeps_the_route_headers_on_its_500() {
+    LocalSet::new()
+        .run_until(async {
+            let mut metadata = RouteMetadata {
+                no_auth: true,
+                ..Default::default()
+            };
+            for (name, value) in [("x-robots-tag", "noindex"), ("referrer-policy", "no-referrer")] {
+                metadata
+                    .response_headers
+                    .insert(name, HeaderValue::from_static(value));
+            }
+            let route = Route::new(metadata, |_, _, _| inline_route_panic());
+            let router = HttpRouter::new(
+                one_route("/shared-fixture", Method::GET, route),
+                options(Rc::new(Cell::new(false)), false),
+                Rc::new(FixtureAuth),
+            );
+            let (addr, shutdown) = start(router).await;
+            for _ in 0..2 {
+                let result = exchange(addr, "GET", "/tools/shared-fixture", HOST).await;
+                assert!(result.starts_with("HTTP/1.1 500 "), "{result}");
+                assert!(result.contains("x-robots-tag: noindex"), "{result}");
+                assert!(result.contains("referrer-policy: no-referrer"), "{result}");
+                assert!(
+                    result.ends_with(r#"{"success":false,"error":"Internal server error","errorCode":"INTERNAL_ERROR","retryable":true}"#),
+                    "{result}"
+                );
             }
             shutdown.cancel();
         })

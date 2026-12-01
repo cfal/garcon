@@ -15,7 +15,7 @@ use garcon_execution::{
 use garcon_http::{
     compose_routes::RouteMap,
     controller_cli_routes::HttpControllerCliRoutes,
-    http_route_types::{HttpRouteContext, Route, RouteBody, RouteMetadata},
+    http_route_types::{HttpRouteContext, Route, RouteBody, RouteMetadata, RouteResult},
     listener::RequestBody,
     routes::agent_turn_receipt::create_agent_turn_receipt_routes,
 };
@@ -166,6 +166,37 @@ async fn missing_cli_handler_returns_the_original_retryable_service_error() {
                 "success": false, "error": "Controller CLI services are not initialized",
                 "errorCode": "CLI_CONTROLLER_UNAVAILABLE", "retryable": true,
             }));
+        },
+    ).await;
+}
+}
+
+async fn panicking_route() -> RouteResult {
+    panic!("forwarded route panic")
+}
+
+remote_fault_test! {
+async fn a_forwarded_route_panic_answers_the_unhandled_route_error() {
+    let route = Route::new(RouteMetadata::default(), |_, _, _| panicking_route());
+    let adapter = HttpControllerCliRoutes::new(&RouteMap::from([(
+        "/api/v1/chats".into(),
+        [(Method::GET, route)].into(),
+    )]));
+    remote_faults::in_both_directions_with_reverse_requests(
+        bind_dispatcher(Rc::new(adapter)),
+        async |fixture| {
+            let endpoint = gateway(fixture).await;
+            // The link and the dispatcher keep serving after each contained panic.
+            for _ in 0..2 {
+                let (status, headers, body) =
+                    request_json(&endpoint, Method::GET, "/api/v1/chats", Bytes::new()).await;
+                assert_eq!(status, 500);
+                assert_eq!(headers[header::CONTENT_TYPE], "application/json;charset=utf-8");
+                assert_eq!(body, json!({
+                    "success": false, "error": "Internal server error",
+                    "errorCode": "INTERNAL_ERROR", "retryable": true,
+                }));
+            }
         },
     ).await;
 }
