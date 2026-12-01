@@ -1,6 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import type { ChatTitleUpdatedMessage } from '../../../common/ws-events.js';
 import { codexAssistantMessage } from '../../support/fake-codex-model.js';
 import {
   type IntegrationDirectories,
@@ -12,6 +13,7 @@ import {
   startScriptedCodexTestEnvironment,
   type ScriptedCodexTestEnvironment,
 } from '../../support/scripted-codex.js';
+import { startAndObserveStartupPreferences } from '../../support/startup-preferences-barrier.js';
 
 const SCRIPTED_MODEL_DEFAULTS = {
   'gpt-6.2-sol': 'low',
@@ -185,6 +187,7 @@ describe('Codex scripted default effort model switching', () => {
           model,
           command: 'Use the highest effort.',
           start: true,
+          observeStartupPreferences: model === 'gpt-6-sol',
           thinkingMode: 'ultra',
           expectedEffort: ultraEffort,
           expectedRequestText: 'Proactive multi-agent delegation is active.',
@@ -318,10 +321,18 @@ describe('Codex scripted default effort model switching', () => {
 
       const requestIndex = testEnvironment.model.requests().length;
       testEnvironment.model.scriptTurn([codexAssistantMessage(title)]);
+      const titleCursor = fixture.client.markEvents();
       expect(await fixture.client.generateChatTitle({
         chatId,
         message: 'A conversation about one-shot Codex metadata.',
       })).toMatchObject({ success: true, title });
+      if (process.env.GARCON_TEST_TRACE_DIR) {
+        await fixture.client.waitForEvent(
+          (event): event is ChatTitleUpdatedMessage =>
+            event.type === 'chat-title-updated' && event.chatId === chatId && event.title === title,
+          'generated chat title publication', { afterIndex: titleCursor },
+        );
+      }
 
       const request = testEnvironment.model.requests()[requestIndex]?.body;
       expect(readReasoningEffort(request)).toBe('max');
@@ -346,6 +357,7 @@ async function runScriptedTurn(options: {
   model: keyof typeof SCRIPTED_MODEL_DEFAULTS | 'gpt-6.1-terra';
   command: string;
   start?: boolean;
+  observeStartupPreferences?: boolean;
   thinkingMode?: 'none' | 'high' | 'max' | 'ultra';
   expectedEffort: string;
   expectedRequestText?: string;
@@ -364,8 +376,9 @@ async function runScriptedTurn(options: {
   const requestIndex = testEnvironment.model.requests().length;
   testEnvironment.model.scriptTurn([codexAssistantMessage(reply)]);
   const cursor = fixture.client.markEvents();
-  const turn = start
-    ? await fixture.client.startChat({
+  let turn;
+  if (start) {
+    const request = {
       ...liveCodexStartRequest({
         chatId,
         projectPath: fixture.dirs.project,
@@ -373,12 +386,13 @@ async function runScriptedTurn(options: {
       }),
       model,
       thinkingMode,
-    })
-    : await fixture.client.runChat({
-      ...liveCodexRunRequest({ chatId, command }),
-      model,
-      thinkingMode,
-    });
+    };
+    turn = options.observeStartupPreferences && process.env.GARCON_TEST_TRACE_DIR
+      ? await startAndObserveStartupPreferences(fixture.client, request)
+      : await fixture.client.startChat(request);
+  } else {
+    turn = await fixture.client.runChat({ ...liveCodexRunRequest({ chatId, command }), model, thinkingMode });
+  }
   await waitForVisibleResponse({
     fixture,
     chatId,
