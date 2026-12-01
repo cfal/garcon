@@ -8,7 +8,7 @@ use garcon_agents_common::execution::runtime_events::AgentRuntimeOperation;
 use serde_json::{Value, json};
 use tokio::task::LocalSet;
 
-use crate::harness::{
+use super::harness::{
     ExecutionOptions, Harness, Level, SESSION_ID, assert_matches, assistant, joined, settle_io,
     settled, spawn_turn, wait_until,
 };

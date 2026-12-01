@@ -108,7 +108,7 @@ impl Harness {
         let executable = root.join("fake-pi.ts");
         garcon_cases::fixtures::write_executable(
             &executable,
-            include_bytes!("../fixtures/rpc-pi.ts"),
+            include_bytes!("../../fixtures/rpc-pi.ts"),
             0o700,
         )
         .unwrap();

@@ -15,7 +15,7 @@ use tokio::{
     task::{JoinHandle, LocalSet},
 };
 
-use crate::harness::{
+use super::harness::{
     ExecutionOptions, Fake, Harness, SESSION_ID, assert_matches, assistant, joined, launch,
     matches, run_ended, settle_io, settled, spawn_turn, wait_until,
 };
