@@ -2,10 +2,7 @@
 
 use std::{collections::HashSet, future::Future, rc::Rc};
 
-use garcon_base::{
-    event_loop::{microtask_hop, spawn_started},
-    reference_retention::RetainReferences,
-};
+use garcon_base::{event_loop::spawn_started, reference_retention::RetainReferences};
 use garcon_contract::{
     executors::effective_executor_id,
     preambles::{
@@ -249,8 +246,6 @@ async fn resolve_rules(
         // Promise.all rejects immediately without cancelling sibling inspections.
         spawn_started(async move {
             let result = resolve_project_path(&*inspect, rule.project_path, rule.executor_id).await;
-            // An immediately available result still completes after the other inspections start.
-            microtask_hop().await;
             let _ = send.send((index, result));
         });
     }
