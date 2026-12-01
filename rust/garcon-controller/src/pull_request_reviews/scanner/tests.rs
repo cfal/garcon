@@ -36,7 +36,10 @@ use super::super::{
     service::{PullRequestReviewRepositories, PullRequestReviewRepositoriesDeps},
     test_support::*,
 };
-use super::{DAY_MS, PullRequestReviewScanner, PullRequestReviewScannerDeps, ReviewScanRunner};
+use super::{
+    DAY_MS, MAX_CONCURRENT_SCANS, PullRequestReviewScanner, PullRequestReviewScannerDeps,
+    ReviewScanRunner,
+};
 
 const REPOSITORY: &str = "repository";
 const RUN: &str = "run";
@@ -506,6 +509,32 @@ async fn captures_the_scan_revision_before_the_caller_edits_a_run() {
             "the first result must be discarded and read again"
         );
         assert_eq!(fixture.head(REPOSITORY).as_deref(), Some(HEAD));
+        scanning.stop();
+        scanning.deps.tasks.close();
+        scanning.deps.tasks.wait().await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn refills_scan_slots_after_ready_failures_outside_the_eager_scan_poll() {
+    on_local_set(async {
+        let fixture = Fixture::new();
+        for index in 0..MAX_CONCURRENT_SCANS {
+            fixture.insert_repository(&for_checkout(&format!("repo-{index}")));
+        }
+        let reads = Rc::new(Cell::new(0));
+        let scanning = fixture.scanner({
+            let reads = reads.clone();
+            Box::new(move |_| {
+                reads.set(reads.get() + 1);
+                Box::pin(async { Err("Synthetic GitHub read failure".into()) })
+            })
+        });
+
+        scanning.start();
+        assert_eq!(reads.get(), MAX_CONCURRENT_SCANS);
+        until(|| reads.get() == MAX_CONCURRENT_SCANS + 1).await;
         scanning.stop();
         scanning.deps.tasks.close();
         scanning.deps.tasks.wait().await;
