@@ -117,3 +117,118 @@ async fn a_dead_utility_reader_retires_the_cached_client_before_the_queue_moves_
         ))
         .await;
 }
+
+#[tokio::test]
+async fn a_panicking_startup_settles_its_waiters_and_the_next_connect_succeeds() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new(FIXTURE);
+            let client = CodexAppServerClient::new(fixture.options(""));
+            {
+                // Planted after the process is spawned and initialized.
+                let _fault = test_fault::arm_once("codex.app_server.start");
+                let (first, second) = tokio::join!(client.connect(), client.connect());
+                for error in [first.unwrap_err(), second.unwrap_err()] {
+                    assert!(
+                        error
+                            .to_string()
+                            .starts_with("codex.app_server.start panicked"),
+                        "{error}"
+                    );
+                }
+            }
+            client.connect().await.unwrap();
+            client.request("ping", None::<&()>, None).await.unwrap();
+            client.shutdown().await.unwrap();
+            let initializations = fixture
+                .frames()
+                .iter()
+                .filter(|frame| frame["method"] == "initialize")
+                .count();
+            assert_eq!(initializations, 2);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_panicking_shutdown_releases_its_slot_and_the_next_shutdown_settles() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new(FIXTURE);
+            let client = CodexAppServerClient::new(fixture.options(""));
+            client.connect().await.unwrap();
+            {
+                // Planted after the process has exited and before the release.
+                let _fault = test_fault::arm_once("codex.app_server.shutdown");
+                let error = client.shutdown().await.unwrap_err();
+                assert!(
+                    error
+                        .to_string()
+                        .starts_with("codex.app_server.shutdown panicked"),
+                    "{error}"
+                );
+            }
+            client.shutdown().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_panicking_skills_probe_settles_its_waiters_and_the_next_probe_succeeds() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Rc::new(Fixture::new(FIXTURE));
+            let discovery = CodexSkillDiscovery::new(
+                Rc::new({
+                    let fixture = fixture.clone();
+                    move || Ok(CodexAppServerClient::new(fixture.options("")))
+                }),
+                Rc::new(DiscoveryLogger::default()),
+            );
+            {
+                let _fault = test_fault::arm_once("codex.skill_discovery.probe");
+                let (commands, skills) =
+                    tokio::join!(discovery.commands("/repo"), discovery.skill_refs("/repo"));
+                for error in [commands.unwrap_err(), skills.unwrap_err()] {
+                    assert!(
+                        error
+                            .to_string()
+                            .starts_with("codex.skill_discovery.probe panicked"),
+                        "{error}"
+                    );
+                }
+            }
+            discovery.skill_refs("/repo").await.unwrap();
+            discovery.clear().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_panicking_interrupt_attempt_settles_false_and_the_next_attempt_runs() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new(FIXTURE);
+            let client = CodexAppServerClient::new(fixture.options(""));
+            client.connect().await.unwrap();
+            let interrupt = Rc::new(CodexInterrupt::default());
+            let begin = || {
+                interrupt.begin(
+                    client.clone(),
+                    "thread".into(),
+                    "turn".into(),
+                    Rc::new(NoopLogger),
+                    || {},
+                )
+            };
+            {
+                let _fault = test_fault::arm_once("codex.interrupt.attempt");
+                let (first, second) = tokio::join!(begin(), begin());
+                assert_eq!((first, second), (false, false));
+            }
+            assert!(interrupt.current().is_none());
+            assert!(begin().await);
+            client.shutdown().await.unwrap();
+        })
+        .await;
+}

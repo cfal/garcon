@@ -19,11 +19,11 @@ use garcon_agents_common::lifecycle::process_control::{
 use garcon_agents_common::lifecycle::process_control::{signal_group, signal_process};
 use garcon_agents_common::spawn_failure::spawn_failure_in;
 use garcon_base::{
-    errors::{SharedDiagnosticError, error_metadata},
+    errors::{NamedError, SharedDiagnosticError, error_metadata},
     event_loop::microtask_hop,
     listener_set::ListenerSet,
     log::create_logger,
-    panic_containment::{contain_future, contain_sync, defer, test_fault},
+    panic_containment::{PanicReport, contain_future, contain_sync, defer, test_fault},
     subscription::Subscription,
 };
 use garcon_interface::{
@@ -63,6 +63,8 @@ const STDOUT_READER_SITE: &str = "codex.app_server.stdout_reader";
 const STDOUT_LINE_SITE: &str = "codex.app_server.stdout_line";
 const STDERR_LINE_SITE: &str = "codex.app_server.stderr_line";
 const EXIT_SITE: &str = "codex.app_server.exit";
+const START_SITE: &str = "codex.app_server.start";
+const SHUTDOWN_SITE: &str = "codex.app_server.shutdown";
 
 pub type CodexCliResolver = Rc<
     dyn Fn(&IndexMap<String, String>) -> LocalBoxFuture<'static, ExecutorResult<ResolvedCodexCli>>,
@@ -273,6 +275,30 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_panicking_exit_listener_does_not_skip_a_later_one() {
+        let client = idle_client();
+        let _first = client.on_event(Rc::new(|event| {
+            assert!(
+                !matches!(event, CodexAppServerEvent::Exit(_)),
+                "planted exit listener panic"
+            );
+            Ok(())
+        }));
+        let seen = Rc::new(Cell::new(None));
+        let _second = client.on_event(Rc::new({
+            let seen = seen.clone();
+            move |event| {
+                if let CodexAppServerEvent::Exit(code) = event {
+                    seen.set(Some(*code));
+                }
+                Ok(())
+            }
+        }));
+        client.watch_exit(7);
+        assert_eq!(seen.get(), Some(7));
+    }
+
+    #[tokio::test]
     async fn a_panicking_stderr_line_is_contained_and_the_next_line_is_delivered() {
         let client = idle_client();
         let (_subscription, seen) = recorder(&client, "first");
@@ -382,13 +408,26 @@ impl CodexAppServerClient {
                 ready.clone()
             } else {
                 let client = self.clone();
-                let ready = async move {
+                // Armed before the spawn: a failed or panicking start, or one
+                // dropped before it settles, leaves no cached startup behind.
+                let mut forget = defer({
+                    let client = Rc::downgrade(&self.0);
+                    move || {
+                        if let Some(client) = client.upgrade()
+                            && let Ok(mut state) = client.state.try_borrow_mut()
+                        {
+                            state.ready = None;
+                        }
+                    }
+                });
+                let ready = contain_future(START_SITE, async move {
                     let result = client.start().await.map_err(Rc::from);
-                    if result.is_err() {
-                        client.0.state.borrow_mut().ready = None;
+                    if result.is_ok() {
+                        forget.disarm();
                     }
                     result
-                }
+                })
+                .map(|contained| contained.unwrap_or_else(|report| Err(contained_failure(&report))))
                 .boxed_local()
                 .shared();
                 state.ready = Some(ready.clone());
@@ -499,14 +538,30 @@ impl CodexAppServerClient {
                 state.ready = None;
                 if let Some(proc) = state.process.take() {
                     let client = self.clone();
-                    // Releases the wiring even if the caller drops its shutdown wait.
-                    let task = async move {
+                    // Releases the wiring even if the caller drops its shutdown
+                    // wait, and from a guard armed before the spawn, so a panic
+                    // or an unsettled drop releases it too.
+                    let release = defer({
+                        let client = Rc::downgrade(&self.0);
+                        move || {
+                            if let Some(client) = client.upgrade() {
+                                if let Ok(mut state) = client.state.try_borrow_mut() {
+                                    state.shutdown = None;
+                                }
+                                CodexAppServerClient(client).release_owned();
+                            }
+                        }
+                    });
+                    let task = contain_future(SHUTDOWN_SITE, async move {
                         let result = client.shutdown_process(&proc).await.map_err(Rc::from);
-                        client.0.state.borrow_mut().shutdown = None;
+                        test_fault::maybe_panic(SHUTDOWN_SITE);
                         // The process watcher emits Exit before shutdown resolves.
-                        client.release_owned();
+                        drop(release);
                         result
-                    }
+                    })
+                    .map(|contained| {
+                        contained.unwrap_or_else(|report| Err(contained_failure(&report)))
+                    })
                     .boxed_local()
                     .shared();
                     state.shutdown = Some(task.clone());
@@ -528,7 +583,11 @@ impl CodexAppServerClient {
     }
 
     fn release_owned(&self) {
-        let owned = std::mem::take(&mut self.0.state.borrow_mut().owned);
+        let Ok(mut state) = self.0.state.try_borrow_mut() else {
+            return;
+        };
+        let owned = std::mem::take(&mut state.owned);
+        drop(state);
         drop(owned);
     }
 
@@ -580,6 +639,7 @@ impl CodexAppServerClient {
             self.shutdown().await?;
             return Err(Box::new(error));
         }
+        test_fault::maybe_panic(START_SITE);
         self.emit(CodexAppServerEvent::Metric(CodexAppServerMetric::Startup {
             duration_ms: math_round(performance_now_ms() - started),
             command_source: resolved.source,
@@ -720,6 +780,24 @@ impl CodexAppServerClient {
             listener(&event)?;
         }
         Ok(())
+    }
+
+    /// Contains each Exit listener, so one that panics cannot keep a later
+    /// one from retiring its state; a listener's error still ends the emission.
+    fn emit_exit(&self, code: i32) {
+        let event = CodexAppServerEvent::Exit(code);
+        for listener in self.0.listeners.snapshot() {
+            match contain_sync(EXIT_SITE, || {
+                test_fault::maybe_panic(EXIT_SITE);
+                listener(&event)
+            }) {
+                Ok(Ok(())) => {}
+                Ok(Err(_)) => return,
+                Err(report) => {
+                    report.log(&create_logger(LOG_SCOPE), "Codex app-server exit listener")
+                }
+            }
+        }
     }
 
     fn warn(&self, text: impl Into<String>) {
@@ -1027,8 +1105,7 @@ impl CodexAppServerClient {
                 message(format!("Codex app-server exited with code {code}")),
             );
         }
-        test_fault::maybe_panic(EXIT_SITE);
-        let _ = self.emit(CodexAppServerEvent::Exit(code));
+        self.emit_exit(code);
     }
 
     async fn shutdown_process(&self, process: &CodexAppServerProcess) -> ExecutorResult<()> {
@@ -1063,6 +1140,17 @@ fn reject_pending(pending: PendingRequest, error: Box<dyn Error>) {
         None => error,
     };
     let _ = pending.resolve.send(Err(error));
+}
+
+// The error a contained panic settles a shared startup or shutdown with, after
+// logging it once.
+fn contained_failure(report: &PanicReport) -> Rc<dyn Error> {
+    report.log(&create_logger(LOG_SCOPE), "Codex app-server");
+    Rc::new(NamedError {
+        name: "Error".to_owned(),
+        message: report.summary(),
+        code: None,
+    })
 }
 
 fn stdin_unavailable() -> Box<dyn Error> {

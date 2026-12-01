@@ -7,6 +7,7 @@ use futures::{
     FutureExt,
     future::{LocalBoxFuture, Shared},
 };
+use garcon_base::panic_containment::{contain_future, defer, test_fault};
 use garcon_interface::host::AgentLogger;
 use garcon_js::json::Opaque;
 use indexmap::IndexMap;
@@ -15,6 +16,8 @@ use serde_json::json;
 use crate::app_server::client::CodexAppServerClient;
 
 type Acknowledgement = Shared<LocalBoxFuture<'static, bool>>;
+
+const INTERRUPT_SITE: &str = "codex.interrupt.attempt";
 
 #[derive(Default)]
 pub struct CodexInterrupt {
@@ -48,7 +51,23 @@ impl CodexInterrupt {
         let generation = self.next_generation.get();
         self.next_generation.set(generation + 1);
         let owner = Rc::downgrade(self);
-        let acknowledgement = async move {
+        // Armed before the spawn: an attempt that panics or is dropped before
+        // it settles is cleared, so the next interrupt can try again.
+        let mut forget = defer({
+            let owner = owner.clone();
+            move || {
+                if let Some(owner) = owner.upgrade()
+                    && let Ok(mut attempt) = owner.attempt.try_borrow_mut()
+                    && attempt
+                        .as_ref()
+                        .is_some_and(|(current, _)| *current == generation)
+                {
+                    attempt.take();
+                }
+            }
+        });
+        let (panic_logger, panic_turn_id) = (logger.clone(), turn_id.clone());
+        let acknowledgement = contain_future(INTERRUPT_SITE, async move {
             let result = client
                 .request(
                     "turn/interrupt",
@@ -58,7 +77,8 @@ impl CodexInterrupt {
                     None,
                 )
                 .await;
-            match result {
+            test_fault::maybe_panic(INTERRUPT_SITE);
+            let acknowledged = match result {
                 Ok(_) => true,
                 Err(error) => {
                     if let Some(owner) = owner.upgrade() {
@@ -81,8 +101,20 @@ impl CodexInterrupt {
                     );
                     false
                 }
-            }
-        }
+            };
+            forget.disarm();
+            acknowledged
+        })
+        .map(move |contained| {
+            contained.unwrap_or_else(|report| {
+                report.log_agent(
+                    panic_logger.as_ref(),
+                    "Codex turn interruption panicked",
+                    &[("turnId", json!(panic_turn_id))],
+                );
+                false
+            })
+        })
         .boxed_local()
         .shared();
         *self.attempt.borrow_mut() = Some((generation, acknowledgement.clone()));

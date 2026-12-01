@@ -12,7 +12,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::time::Instant;
 
+use garcon_base::{
+    errors::NamedError,
+    panic_containment::{contain_future, defer, test_fault},
+};
+
 use crate::app_server::client::{CodexAppServerClient, shared_error};
+
+const PROBE_SITE: &str = "codex.skill_discovery.probe";
 
 const CACHE_TTL: Duration = Duration::from_secs(5 * 60);
 const EMPTY_CACHE_TTL: Duration = Duration::from_secs(5);
@@ -115,26 +122,49 @@ impl CodexSkillDiscovery {
                 let path = project_path.to_owned();
                 let client = (self.0.create_client)()?;
                 state.active_clients.insert(probe, client.clone());
-                let task = async move {
+                // Armed before the spawn: however the probe ends, its slot is
+                // released. A probe client left registered is shut down by clear().
+                let forget = defer({
+                    let discovery = Rc::downgrade(&self.0);
+                    let path = path.clone();
+                    move || {
+                        if let Some(discovery) = discovery.upgrade()
+                            && let Ok(mut state) = discovery.state.try_borrow_mut()
+                            && state
+                                .in_flight
+                                .get(&path)
+                                .is_some_and(|(id, _)| *id == probe)
+                        {
+                            state.in_flight.shift_remove(&path);
+                        }
+                    }
+                });
+                let logger = self.0.logger.clone();
+                let task = contain_future(PROBE_SITE, async move {
                     let result = discovery
                         .probe(probe, &path, &client)
                         .await
                         .map(cache_entry);
-                    let mut state = discovery.0.state.borrow_mut();
-                    if let Ok(entry) = &result
-                        && state.generation == generation
-                    {
-                        state.cache.insert(path.clone(), entry.clone());
+                    test_fault::maybe_panic(PROBE_SITE);
+                    if let Ok(entry) = &result {
+                        let mut state = discovery.0.state.borrow_mut();
+                        if state.generation == generation {
+                            state.cache.insert(path.clone(), entry.clone());
+                        }
                     }
-                    if state
-                        .in_flight
-                        .get(&path)
-                        .is_some_and(|(id, _)| *id == probe)
-                    {
-                        state.in_flight.shift_remove(&path);
-                    }
+                    drop(forget);
                     result.map_err(Rc::from)
-                }
+                })
+                .map(move |contained| {
+                    contained.unwrap_or_else(|report| {
+                        report.log_agent(logger.as_ref(), "Codex skills discovery panicked", &[]);
+                        Err(Rc::new(NamedError {
+                            name: "Error".to_owned(),
+                            message: report.summary(),
+                            code: None,
+                        }) as Rc<dyn Error>)
+                    })
+                })
                 .boxed_local()
                 .shared();
                 state
