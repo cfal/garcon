@@ -20,6 +20,10 @@ The single-query adapter uses the common CLI option assembly in
 [`single_query_control.rs`](../../garcon-agents-common/src/shared/single_query_control.rs)
 with its provider-specific `cwd` directory field.
 
+Diagnostic tests use the common
+[`RecordingLogger`](../../garcon-agents-common/src/test_support/recording_logger.rs)
+through the existing `test-support` feature.
+
 | Original file | Tests | Status | Coverage |
 | --- | ---: | --- | --- |
 | server-agents/factory/src/__tests__/legacy-history-import.test.js | 3 | tests | `tests/history_import.rs`: `tlv5_adopt_07_factory_read_failure_unit_01_retries_the_same_source_after_an_unreadable_legacy_file`, `tlv5_adopt_07_factory_unit_01_rejects_invalid_events_and_recognized_content_payloads_before_retry`, `tlv5_adopt_08_factory_native_unit_01_rejects_selected_source_failures_and_incomplete_content_payloads`. |
