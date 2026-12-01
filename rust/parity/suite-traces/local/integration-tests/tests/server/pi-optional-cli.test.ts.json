@@ -1,0 +1,182 @@
+{
+  "a missing Pi on PATH reports discovery unavailable and a new install is picked up without restart": {
+    "projection": 2,
+    "broadcasts": {
+      "[null,\"api-providers-invalidated\"]": {
+        "1": [
+          {
+            "type": "api-providers-invalidated"
+          },
+          {
+            "type": "api-providers-invalidated"
+          },
+          {
+            "type": "api-providers-invalidated"
+          },
+          {
+            "type": "api-providers-invalidated"
+          },
+          {
+            "type": "api-providers-invalidated"
+          },
+          {
+            "type": "api-providers-invalidated"
+          }
+        ]
+      },
+      "[null,\"settings-changed\"]": {
+        "1": [
+          {
+            "settings": {
+              "version": 1,
+              "features": {
+                "transcriptSearch": {
+                  "enabled": false
+                },
+                "agentCommands": {
+                  "enabled": true,
+                  "chatIdDiscovery": true,
+                  "sendMessage": true,
+                  "startAgent": true,
+                  "resumeAgent": true,
+                  "schedule": true,
+                  "tickets": true
+                }
+              },
+              "ui": {
+                "chatTitle": {
+                  "enabled": false
+                }
+              },
+              "uiEffective": {
+                "chatTitle": {
+                  "enabled": false,
+                  "executorId": "local",
+                  "agentId": "claude",
+                  "model": "haiku",
+                  "apiProviderId": null,
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "thinkingMode": "none",
+                  "source": "manual"
+                },
+                "agentSwitchCompaction": {
+                  "executorId": "local",
+                  "enabled": false,
+                  "agentId": "claude",
+                  "model": "haiku",
+                  "apiProviderId": null,
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "thinkingMode": "none",
+                  "source": "auto",
+                  "contextWindowTokens": 500000
+                },
+                "commitMessage": {
+                  "executorId": "local",
+                  "agentId": "claude",
+                  "model": "haiku",
+                  "apiProviderId": null,
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "thinkingMode": "none",
+                  "source": "auto"
+                },
+                "promptRefinement": {
+                  "executorId": "local",
+                  "agentId": "claude",
+                  "model": "haiku",
+                  "apiProviderId": null,
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "thinkingMode": "none",
+                  "source": "auto"
+                }
+              },
+              "paths": {
+                "pinnedProjectPaths": [],
+                "browseStartPath": "",
+                "recentProjectPaths": []
+              },
+              "pinnedChatIds": [],
+              "recentAgentSettings": [],
+              "executionDefaults": {
+                "global": {
+                  "permissionMode": "default",
+                  "thinkingMode": "none",
+                  "agentSettingsById": {}
+                },
+                "byAgent": {}
+              },
+              "projectBasePath": "{{fixture1}}/project",
+              "telegram": {
+                "botTokenAvailable": false,
+                "botUsername": null,
+                "botFirstName": null,
+                "recipientUsername": null,
+                "recipientDisplayName": null,
+                "recipientLinked": false,
+                "pendingLink": false,
+                "linkUrl": null
+              }
+            },
+            "type": "settings-changed"
+          }
+        ]
+      }
+    },
+    "broadcastOrder": {},
+    "chatOrder": {},
+    "replyPayloads": {
+      "1": {
+        "{{requestOnSocket1-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ]
+      }
+    },
+    "receiveOrder": {
+      "1": [
+        [
+          null,
+          "ws-pong"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "settings-changed"
+        ]
+      ]
+    }
+  }
+}
