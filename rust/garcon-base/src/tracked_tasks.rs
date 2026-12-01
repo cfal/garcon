@@ -1,11 +1,15 @@
 //! Tasks that shutdown drains, and may cancel.
 
-use std::future::Future;
+use std::{future::Future, rc::Rc};
 
 use tokio::task::JoinHandle;
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
-use crate::event_loop::spawn_started;
+use crate::{
+    event_loop::spawn_started,
+    log::Logger,
+    panic_containment::{PanicReport, log_contained},
+};
 
 /// Tasks that `wait` drains at shutdown. Cancellation drops a running task
 /// without polling it again, so it can neither publish nor admit work afterwards.
@@ -38,6 +42,30 @@ impl TrackedTasks {
             self.tracker
                 .track_future(until_cancelled(self.cancel.clone(), task)),
         )
+    }
+
+    pub fn spawn_local_contained<F: Future + 'static>(
+        &self,
+        site: &'static str,
+        logger: Rc<dyn Logger>,
+        task: F,
+    ) -> JoinHandle<Option<Result<F::Output, PanicReport>>>
+    where
+        F::Output: 'static,
+    {
+        self.spawn_local(log_contained(site, logger, task))
+    }
+
+    pub fn spawn_started_contained<F: Future + 'static>(
+        &self,
+        site: &'static str,
+        logger: Rc<dyn Logger>,
+        task: F,
+    ) -> JoinHandle<Option<Result<F::Output, PanicReport>>>
+    where
+        F::Output: 'static,
+    {
+        self.spawn_started(log_contained(site, logger, task))
     }
 
     /// Lets `wait` return once no task is running.
@@ -208,6 +236,36 @@ mod tests {
                 });
                 assert_eq!(task.await.unwrap(), None);
                 assert!(tasks.is_empty());
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn contained_inline_panic_releases_tracking_before_returning_the_handle() {
+        LocalSet::new()
+            .run_until(async {
+                let tasks = TrackedTasks::default();
+                let logger = Rc::new(crate::log::create_logger("test"));
+                let handle =
+                    tasks.spawn_started_contained("test.tracked_prefix", logger.clone(), {
+                        let tasks = tasks.clone();
+                        async move {
+                            assert!(!tasks.is_empty());
+                            panic!("synthetic tracked prefix");
+                        }
+                    });
+                assert!(tasks.is_empty());
+                let report = handle.await.unwrap().unwrap().unwrap_err();
+                assert_eq!(report.message, "synthetic tracked prefix");
+                tasks.close();
+                tasks.wait().await;
+
+                tasks.cancel();
+                let cancelled =
+                    tasks.spawn_local_contained("test.tracked_cancelled", logger, async {
+                        panic!("an already cancelled task must not be polled");
+                    });
+                assert!(cancelled.await.unwrap().is_none());
             })
             .await;
     }

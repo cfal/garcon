@@ -20,6 +20,7 @@ use garcon_base::event_loop::report_slow_steps;
 use garcon_base::event_loop_stalls::{ActivityTracker, EventLoopStallOptions};
 use garcon_base::executor_path::to_executor_path;
 use garcon_base::log::{Logger, create_logger};
+use garcon_base::panic_containment::{contain_future, test_fault};
 use garcon_base::server_runtime::{
     ServerListener, ServerRuntimeState, advertised_server_url, create_server_runtime_state,
     log_server_ready, publish_server_runtime, remove_server_runtime,
@@ -88,6 +89,7 @@ use super::workspace_features::{WorkspaceFeaturesOptions, compose_workspace_feat
 use super::workspace_lease::{ControllerLease, acquire_controller_lease};
 use super::workspace_version::open_workspace;
 
+pub use garcon_base::panic_containment::install_panic_hook;
 pub use runtime_environment::{NativeStartup, install as install_runtime_environment};
 pub use unavailable_local_executor::UnavailableLocalExecutor;
 
@@ -110,6 +112,7 @@ pub struct Controller {
     listener: RunningListener,
     resources: ControllerResources,
     lease_lost: CancellationToken,
+    fatal_shutdown: CancellationToken,
     shutting_down: Rc<Cell<bool>>,
     logger: Rc<dyn Logger>,
 }
@@ -189,11 +192,23 @@ async fn run_until_shutdown(
         }
     };
     let controller = Controller::start_with_local(config, start_local).await?;
+    wait_for_shutdown(controller, shutdown_signal).await
+}
+
+async fn wait_for_shutdown(
+    controller: Controller,
+    shutdown_signal: impl std::future::Future<Output = ()>,
+) -> Result<(), Box<dyn Error>> {
+    let fatal = controller.fatal_shutdown_token();
     tokio::select! {
         () = shutdown_signal => {}
-        _ = controller.lease_lost() => {}
+        () = fatal.cancelled() => {}
     }
-    controller.shutdown().await
+    controller.shutdown().await?;
+    if fatal.is_cancelled() {
+        return Err("A critical controller task stopped; the controller shut down".into());
+    }
+    Ok(())
 }
 
 impl Controller {
@@ -238,13 +253,16 @@ impl Controller {
         }
         let lease_lost = CancellationToken::new();
         let lost = lease_lost.clone();
+        let fatal_shutdown = CancellationToken::new();
+        let fatal = fatal_shutdown.clone();
         let lease_logger = create_logger("server");
         let lease = acquire_controller_lease(
             Path::new(&config.config_dir),
             Path::new(&config.workspace_dir),
             Rc::new(move |error| {
-                lease_logger.error(&format!("Workspace lease was compromised: {error}"));
                 lost.cancel();
+                fatal.cancel();
+                lease_logger.error(&format!("Workspace lease was compromised: {error}"));
             }),
         )
         .await?;
@@ -283,13 +301,36 @@ impl Controller {
         resources.event_loop_reporting = Some(observe_event_loop(&activities, logger.clone()));
         let listener_shutdown = CancellationToken::new();
         let router = Rc::new(router);
-        let listener = tokio::task::spawn_local(listener.serve(
-            move |request, peer| {
-                let router = Rc::clone(&router);
-                async move { router.handle(request, peer).await }
-            },
-            listener_shutdown.clone(),
-        ));
+        let listener = tokio::task::spawn_local({
+            let stop = listener_shutdown.clone();
+            let fatal = fatal_shutdown.clone();
+            let logger = logger.clone();
+            async move {
+                let serve = listener.serve(
+                    move |request, peer| {
+                        let router = Rc::clone(&router);
+                        async move { router.handle(request, peer).await }
+                    },
+                    stop.clone(),
+                );
+                let result = contain_future("http.accept", async {
+                    test_fault::maybe_panic("http.accept");
+                    serve.await;
+                })
+                .await;
+                match result {
+                    Err(report) => {
+                        fatal.cancel();
+                        report.log(logger.as_ref(), "HTTP listener");
+                    }
+                    Ok(()) if !stop.is_cancelled() => {
+                        fatal.cancel();
+                        logger.error("HTTP listener stopped without a shutdown request");
+                    }
+                    Ok(()) => {}
+                }
+            }
+        });
         log_server_ready(
             &logger.as_ref(),
             ServerListener {
@@ -314,6 +355,7 @@ impl Controller {
             },
             resources,
             lease_lost,
+            fatal_shutdown,
             shutting_down,
             logger,
         })
@@ -334,6 +376,10 @@ impl Controller {
 
     pub async fn lease_lost(&self) {
         self.lease_lost.cancelled().await;
+    }
+
+    pub fn fatal_shutdown_token(&self) -> CancellationToken {
+        self.fatal_shutdown.clone()
     }
 
     #[cfg(test)]
@@ -853,6 +899,39 @@ mod tests {
             },
         )
         .unwrap()
+    }
+
+    #[tokio::test]
+    async fn accept_loop_panic_runs_orderly_shutdown_and_fails_the_run() {
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let config = config(root.path());
+                let workspace_lock = Path::new(&config.workspace_dir).join(WORKSPACE_LOCK_NAME);
+                let config_lock = Path::new(&config.config_dir).join(WORKSPACE_LOCK_NAME);
+                let _fault = test_fault::arm_once("http.accept");
+                let controller = Controller::start(config, Rc::new(UnavailableLocalExecutor))
+                    .await
+                    .unwrap()
+                    .with_test_shutdown_timeout(TEST_SHUTDOWN_TIMEOUT);
+                let runtime = PathBuf::from(&controller.runtime_file);
+                assert!(runtime.is_file());
+                let error = tokio::time::timeout(
+                    TEST_SHUTDOWN_TIMEOUT * 3,
+                    wait_for_shutdown(controller, std::future::pending()),
+                )
+                .await
+                .unwrap()
+                .unwrap_err();
+                assert_eq!(
+                    error.to_string(),
+                    "A critical controller task stopped; the controller shut down"
+                );
+                assert!(!runtime.exists());
+                assert!(!workspace_lock.exists());
+                assert!(!config_lock.exists());
+            })
+            .await;
     }
 
     #[tokio::test]
