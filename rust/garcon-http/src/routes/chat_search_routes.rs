@@ -34,7 +34,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     compose_routes::RouteMap,
     http_route::route_error,
-    http_route_types::{Route, RouteResult},
+    http_route_types::{Route, RouteResult, own_detached},
     json_route::{json_response, read_json_body, unknown_error_response},
 };
 
@@ -486,7 +486,11 @@ impl ChatSearchRouteDeps {
         };
         disable_idle_timeout();
         let maintenance = maintenance.clone();
-        match spawn_started(async move { maintenance.rebuild().await }).await? {
+        let rebuild = own_detached(
+            "http.search.rebuild",
+            async move { maintenance.rebuild().await },
+        );
+        match spawn_started(rebuild).await?? {
             Ok(()) => Ok(json_response(
                 StatusCode::OK,
                 &TranscriptSearchRebuildResponse {

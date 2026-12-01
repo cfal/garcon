@@ -27,7 +27,7 @@ use url::Url;
 use crate::{
     compose_routes::RouteMap,
     http_route::route_error,
-    http_route_types::{Route, RouteResult},
+    http_route_types::{Route, RouteResult, own_detached_route},
     json_route::{json_response, read_json_body, unknown_error_response},
 };
 
@@ -117,7 +117,7 @@ impl ChatOrderRoutes {
         };
         // Keeps the chat lock through the settings write if the requester disconnects.
         let pending = self.pending.clone();
-        spawn_started(pending.track_future(async move {
+        let toggle = async move {
             self.chat_mutation_lock
                 .run_exclusive(
                     &format!("chat:{chat_id}"),
@@ -141,8 +141,9 @@ impl ChatOrderRoutes {
                 )
                 .await
                 .map_err(|_| server_shutting_down_error())?
-        }))
-        .await?
+        };
+        spawn_started(pending.track_future(own_detached_route("http.chat_order.toggle", toggle)))
+            .await?
     }
 
     async fn set_state(&self, group: OrderGroup, body: &Value) -> RouteResult {
@@ -208,7 +209,7 @@ impl ChatOrderRoutes {
         let reverse_pinned = request.sort_key == ChatOrderSortKey::Activity
             && self.settings.snapshot().ui["pinnedInsertPosition"].as_str() == Some("bottom");
         let pending = self.pending.clone();
-        spawn_started(pending.track_future(async move {
+        let sort = async move {
             let compare = build_chat_order_comparator(request.sort_key, &metadata);
             let compare_pinned = |left: &str, right: &str| compare(right, left);
             let changed = self
@@ -230,8 +231,9 @@ impl ChatOrderRoutes {
                     changed,
                 },
             )?)
-        }))
-        .await?
+        };
+        spawn_started(pending.track_future(own_detached_route("http.chat_order.sort", sort)))
+            .await?
     }
 }
 

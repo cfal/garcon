@@ -8,7 +8,9 @@ use std::rc::Rc;
 
 use bytes::Bytes;
 use garcon_base::{
-    domain_error::DomainError, event_loop::spawn_started, panic_containment::contain_future,
+    domain_error::DomainError,
+    event_loop::spawn_started,
+    panic_containment::{contain_future, test_fault},
 };
 use garcon_execution::execution_errors::server_shutting_down_error;
 use http::{HeaderMap, Response};
@@ -98,20 +100,36 @@ impl HttpRouteContext {
             return work.await;
         };
         WorkspaceWriteFence(writes.clone()).check()?;
-        spawn_started(writes.track_future(own_workspace_write(work))).await?
+        spawn_started(writes.track_future(own_detached_route("http.workspace_write", work))).await?
     }
 }
 
-/// The detached owner logs a panic once, whether or not its requester still waits.
-async fn own_workspace_write<T>(
+/// Contains work that outlives a requester that disconnects. A panic is logged
+/// here once, whether or not the requester still waits, and reaches a waiting
+/// requester as an already-logged failure.
+pub(crate) async fn own_detached<F: Future>(
+    site: &'static str,
+    work: F,
+) -> Result<F::Output, LoggedRouteFailure> {
+    contain_future(site, async move {
+        test_fault::maybe_panic(site);
+        work.await
+    })
+    .await
+    .map_err(|report| {
+        log_route_panic(&report);
+        LoggedRouteFailure
+    })
+}
+
+/// [`own_detached`] for route work, whose errors then include an already-logged failure.
+pub(crate) async fn own_detached_route<T>(
+    site: &'static str,
     work: impl Future<Output = Result<T, Box<dyn Error>>>,
 ) -> Result<T, Box<dyn Error>> {
-    contain_future("http.workspace_write", work)
+    own_detached(site, work)
         .await
-        .unwrap_or_else(|report| {
-            log_route_panic(&report);
-            Err(LoggedRouteFailure.into())
-        })
+        .unwrap_or_else(|failure| Err(failure.into()))
 }
 
 /// A route failure its owner already logged; renderers answer the ordinary

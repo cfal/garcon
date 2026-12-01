@@ -24,7 +24,7 @@ use tokio_util::task::TaskTracker;
 use crate::auth_body::AuthBodyReaders;
 use crate::compose_routes::RouteMap;
 use crate::http_route_types::{
-    HttpRouteContext, Route, RouteMetadata, RouteResult, ServerPrincipal,
+    HttpRouteContext, Route, RouteMetadata, RouteResult, ServerPrincipal, own_detached_route,
 };
 use crate::json_route::{json_response, unknown_error_response};
 use crate::listener::HttpRequest;
@@ -304,7 +304,12 @@ where
                 // Dropping the HTTP future signals cancellation, but cannot release a write's
                 // admission or store lock while its filesystem operation is still settling.
                 let result = match writes {
-                    Some(writes) => spawn_started(writes.track_future(result)).await?,
+                    Some(writes) => {
+                        spawn_started(
+                            writes.track_future(own_detached_route("http.auth.write", result)),
+                        )
+                        .await?
+                    }
                     None => result.await,
                 };
                 let mut response = match result {
