@@ -18,7 +18,7 @@ use std::{
 use async_trait::async_trait;
 use futures::{Stream, StreamExt};
 use garcon_base::{
-    event_loop::{EventLoopSteps, spawn_started, yield_to_event_loop},
+    event_loop::{EventLoopSteps, yield_to_event_loop},
     json_file_store::{JsonFileStore, JsonWriteOptions},
     log::{Logger, create_logger},
     stored_json::parse_stored_json,
@@ -672,7 +672,7 @@ impl MetadataIndex {
     pub async fn flush(self: &Rc<Self>) -> Result<(), BoxError> {
         self.cancel_save_timer();
         let index = self.clone();
-        spawn_started(self.saves.track_future(async move { index.save().await })).await?
+        tokio::task::spawn_local(self.saves.track_future(async move { index.save().await })).await?
     }
 
     async fn save(&self) -> Result<(), BoxError> {
