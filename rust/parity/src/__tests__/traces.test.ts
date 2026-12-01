@@ -13,7 +13,7 @@ import { runSuite, suitesCli } from '../suites-cli.js';
 import { originalOnlyTitle, type OriginalOnlyTest } from '../suite-outcomes.js';
 import type { TraceRecord } from '../trace-sink.js';
 import { namedTracePattern, tracesCli } from '../traces-cli.js';
-import { CLAUDE_BACKGROUND_SETTLE_SUITE, CLAUDE_SCRIPTED_MODEL_SUITE, PI_SCRIPTED_TOOLS_SUITE } from '../trace-literals.js';
+import { CLAUDE_BACKGROUND_SETTLE_SUITE, CLAUDE_SCRIPTED_MODEL_SUITE, OPENCODE_SCRIPTED_MODEL_SUITE, PI_SCRIPTED_TOOLS_SUITE } from '../trace-literals.js';
 import { RESTART_METADATA_REFRESH, traceGroup } from '../trace-unstable.js';
 import type { Json } from '../wildcard.js';
 
@@ -417,6 +417,31 @@ test('compares Claude task output paths across fixture temp roots and UIDs witho
     expect(compareTraces(golden, sample('-home-build-tmp-vm.4', 2070, 'Vwx789', change)).problems).toHaveLength(1);
   }
   expect(JSON.stringify(golden.get(suite)?.[test])).toBe(stored);
+});
+
+test('compares slashless OpenCode patch result paths without dropping the file name or surrounding text', () => {
+  const test = 'conditional apply_patch result';
+  const result = (root: string) => `Success. Updated the following files:\nA ${root}{{fixture2}}/project/patch.txt`;
+  const sample = (raw: string, suite = OPENCODE_SCRIPTED_MODEL_SUITE): Traces => new Map([[suite, groupTrace([
+    { test, order: 1, stream: 'broadcasts', socket: 1, group: traceGroup('chat', 'chat-messages'),
+      value: { type: 'chat-messages', chatId: 'chat', firstOrdinal: 1, lastOrdinal: 1, messages: [{
+        ordinal: 1, message: { type: 'tool-result', isError: false, toolId: 'patch', content: { raw } },
+      }] } },
+  ], true)]]);
+  const golden = sample(result('tmp'));
+  const stored = JSON.stringify(golden.get(OPENCODE_SCRIPTED_MODEL_SUITE));
+  expect(compareTraces(golden, sample(result('work'))).problems).toEqual([]);
+  expect(compareTraces(golden, sample(result(''))).problems).toEqual([]);
+  for (const changed of [
+    result('work').replace('patch.txt', 'other.txt'),
+    result('work').replace('{{fixture2}}', '{{fixture3}}'),
+    result('work').replace('\nA ', '\nD '),
+    result('work').replace('Updated', 'Checked'),
+  ]) {
+    expect(compareTraces(golden, sample(changed)).problems).toHaveLength(1);
+  }
+  expect(compareTraces(sample(result('tmp'), 'another-suite'), sample(result('work'), 'another-suite')).problems).toHaveLength(1);
+  expect(JSON.stringify(golden.get(OPENCODE_SCRIPTED_MODEL_SUITE))).toBe(stored);
 });
 
 test('keeps the first bulk-ready snapshot when a socket receives it', () => {

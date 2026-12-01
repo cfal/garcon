@@ -10,6 +10,42 @@ final-candidate lift evidence run, as shown by the completeness census. No
 test-level exclusion may cover a title with a strict golden. Record-time
 proof is a secondary guard.
 
+For the binding server run, generate a manifest from the final candidate for
+each lane (`local`, `controller-dials`, `worker-dials`). The ordinary
+`run-server-tests.ts --list` inventory omits some suites with strict goldens
+on the dial lanes. `traces evidence-files` writes the union to stdout, one
+integration-tests-relative file per line, and lists the additions on stderr.
+Stale strict goldens are included in the selection, but must be refreshed
+before they can match.
+
+Keep the restart/crash cells separate. Their reports supply every strict
+title in the following files on the indicated lanes (all under `tests/server/`
+with the `.test.ts` suffix):
+
+- All three lanes: `chat-activity-recovery`, `delegated-start-progress`,
+  `persistence-lifecycle`, `repeated-agent-handoff`.
+- Local only, in addition: `execution-backend`, `execution-worker-process`,
+  `executor-delete-cleanup`, `executor-reference-deletion`, `executor-restart`.
+
+For each lane, put only its separately scheduled files in `restart_manifest`,
+one exact path per line. Exclude those files from its server cell, not from
+other lanes. For example, `executor-restart` goldens on a dial lane belong in
+that lane's server report, not the Local restart report.
+
+```bash
+bun rust/parity/cli.ts traces evidence-files --lane "$lane" > "$manifest"
+grep -vxFf "$restart_manifest" "$manifest" > "$server_manifest"
+bun rust/parity/cli.ts suites --evidence "$CANDIDATE_SHA" --lanes "$lane" \
+  --left original,original,original --right rust,rust,rust \
+  --report "server-${lane}-all-rust.md" --files-from "$server_manifest"
+```
+
+Run `suites --evidence` with the same SHA and stacks on the restart manifests,
+using `--lanes local` for `restart-crash-local-all-rust.md` and
+`--lanes controller-dials,worker-dials` for `restart-crash-remote-all-rust.md`.
+Use `--files-from` for both. Do not pass `--require-traces` for these inventories:
+they also contain files without goldens.
+
 Run the census on the first evidence reports from the final candidate, using
 the candidate's golden tree:
 
@@ -25,6 +61,10 @@ by default, and fails with the missing or unmatched suite and title. Stale
 strict goldens count as unmatched, even if the run did not select their suite.
 Declared unstable originals have no golden, and a native-only skip does not
 exempt a golden from the original-side check.
+
+For standalone `traces compare` against an original-controller raw capture,
+pass `--controller original`. It reports late failed terminals as diagnostics
+and does not apply Rust's known differences. The default is `rust`.
 
 `traces record --strict --from-raw` requires capture-time proof by default.
 `--allow-legacy-launch-set` permits only the 37 historical uses in

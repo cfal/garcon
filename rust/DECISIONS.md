@@ -812,6 +812,13 @@ only for identical execution-control or settings snapshots and revisioned
 board, chat-preamble, ticket, and review invalidations. Stateless invalidations
 and read receipts retain their full multiplicity.
 
+**Original late launch failure.** An original controller's `agent-run-failed`
+is diagnostic after a terminal for the same correlated turn on the same chat and
+socket. It is reported with the turn and error, and left out of all projections
+before recording or comparing. A first failure or a second `agent-run-finished`
+stays compared. Rust must not publish the extra failure; see the
+[accepted one-terminal contract](parity/known-differences.md#release-and-transport-behavior).
+
 **Search status (A3).** Each implementation publishes phase edges at once
 and coalesces same-phase progress for 250 ms. An immediately repeated
 identical two-frame pulse is diagnostic. The first occurrence of each
@@ -876,6 +883,10 @@ only its stamp.
 For Claude fixture task output paths, comparison aliases the SDK's UID
 and dash-encoded temp root on both sides. The fixture nonce, session and
 task identities, and surrounding tool result text remain compared.
+
+In `opencode-scripted-model`, comparison treats the temp-root component
+left before a fixture alias in a slashless `apply_patch` result path as part
+of the alias. The fixture identity, relative file path, and result text stay exact.
 
 In the Pi provider-failures and scripted-model suites, `chat-messages`
 compaction rows require non-negative integer `preTokens` and `postTokens`.

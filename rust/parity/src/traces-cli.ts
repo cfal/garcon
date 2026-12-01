@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { isRecord } from '../../../common/json.js';
+import { scanServerSuiteFiles, selectServerSuites } from '../../../integration-tests/support/server-suite-inventory.js';
 import { parseJunit, type JunitFailure } from '../compare-junit.js';
 import legacyLaunchCohorts from '../legacy-launch-cohorts.json';
 import { pinnedBunVersion } from './bun-version.js';
@@ -11,18 +12,19 @@ import { readKnownDifferences, suiteKnownDifferencesForLane } from './known-diff
 import { laneBackends, parseLane, type Lane } from './suite-lanes.js';
 import { assertSuiteShell } from './suite-shell.js';
 import { originalTraceCensus } from './suite-evidence-census.js';
-import { originalLaunchRejection } from './suite-outcomes.js';
+import { capturedOriginalController, originalLaunchRejection } from './suite-outcomes.js';
 import { compareNamedTrace, loadSuiteTraces, originalOnlyTraceStatus, originalOnlyTraceTitles, traceContext } from './suite-trace-check.js';
 import { originalOnlyByFile, parseStack, runSuite, selectSuites, suiteEnvironment } from './suites-cli.js';
 import { RESTART_METADATA_REFRESH, broadcastExclusions, isSuiteTracePath, isUnstableOriginal, readTraceExclusions, traceGroup } from './trace-unstable.js';
 import { PROJECTION_VERSION } from './chat-order.js';
-import { RAW_CAPTURE_PROOF, assertTraceGoldenExclusions, compareTraces, formatReceiveOrderObservation, formatTraceDifferences, isStrictGolden, mergeTraces,
+import { RAW_CAPTURE_PROOF, assertTraceGoldenExclusions, compareTraces, formatLateOriginalFailure, formatReceiveOrderObservation, formatTraceDifferences, isStrictGolden, mergeTraces,
   readRawCaptureEvidence, recordStrictTraces, retainRawCapture, readTraces, traceActionOrder, writeTraces, type ExcludedFrames, type Traces } from './traces.js';
 
 export const TRACES_USAGE = `  bun rust/parity/cli.ts traces record --suite <test file>... --out <dir> [--runs <N>] [--broadcasts-only | --strict] [--lane <lane>]
   bun rust/parity/cli.ts traces record --strict --from-raw <root> --suite <test file>... --out <dir> [--runs <N>] [--lane <lane>] [--allow-legacy-launch-set]
-  bun rust/parity/cli.ts traces compare <golden dir> <run dir> [--broadcasts-only] [--lane <lane>]
+  bun rust/parity/cli.ts traces compare <golden dir> <run dir> [--broadcasts-only] [--lane <lane>] [--controller original|rust]
   bun rust/parity/cli.ts traces action-order <raw trace dir>
+  bun rust/parity/cli.ts traces evidence-files --lane <lane>
   bun rust/parity/cli.ts traces evidence-census --commit <full SHA> [--lanes <lanes>] <evidence report>...
   bun rust/parity/cli.ts traces replay --suite <test file> --test <full test name> [--lane <lane>] [--stack <controller,worker,cli>]
   Lanes: local (default), controller-dials, worker-dials.`;
@@ -207,7 +209,8 @@ async function record(repoRoot: string, args: string[]): Promise<number> {
           if (rejection !== undefined) throw new Error(rejection);
         }
         const excluded: ExcludedFrames = { restartMetadataRefresh: 0 };
-        const trace = await readTraces(sample, 'jsonl', broadcastsOnly, excluded);
+        const trace = await readTraces(sample, 'jsonl', broadcastsOnly, excluded, 'original');
+        reportLateOriginalFailures(excluded, ` (${lane}, sample ${index + 1})`);
         if (!trace.has(name)) throw new Error(`The client captured no traces in run ${index + 1}`);
         samples.push(trace);
         restartRefreshFrames.push(excluded.restartMetadataRefresh);
@@ -267,6 +270,10 @@ export function namedTracePattern(name: string): string {
   return `^${name.replaceAll(' > ', ' ').replace(/[.*+?^\${}()|[\]\\]/g, '\\$&')}$`;
 }
 
+function reportLateOriginalFailures(excluded: ExcludedFrames, context = ''): void {
+  for (const failure of excluded.lateOriginalFailures ?? []) console.log(formatLateOriginalFailure(failure) + context);
+}
+
 function reportMetadataRefresh(excluded: ExcludedFrames): void {
   if (excluded.restartMetadataRefresh) {
     console.log(`Left out ${excluded.restartMetadataRefresh} restart metadata refresh frame(s): ${RESTART_METADATA_REFRESH.reason} (not gating).`);
@@ -308,8 +315,10 @@ async function replay(repoRoot: string, args: string[]): Promise<number> {
     const run = await runSuite(cwd, file, join(directory, 'suite.xml'), env, undefined, namedTracePattern(name));
     if (run.error) throw new Error(run.error);
     const excluded = { restartMetadataRefresh: 0 };
-    const actual = (await readTraces(directory, 'jsonl', true, excluded)).get(suite)?.[name];
+    const controller = stack[0] === 'original' && capturedOriginalController(run.launches) ? 'original' : 'rust';
+    const actual = (await readTraces(directory, 'jsonl', true, excluded, controller)).get(suite)?.[name];
     if (!actual) throw new Error(`No trace recorded for ${name}.`);
+    reportLateOriginalFailures(excluded);
     reportMetadataRefresh(excluded);
     const comparison = compareNamedTrace(fixtures, suite, name, expected, actual, stack[0]);
     if (comparison.stale.length) {
@@ -353,16 +362,18 @@ export async function tracesCli(args: string[], repoRoot: string): Promise<numbe
     }
     if (command === 'compare') {
       const { values, positionals: paths } = parseArgs({ args: operands, allowPositionals: true, options: {
-        'broadcasts-only': { type: 'boolean' }, lane: { type: 'string' },
+        'broadcasts-only': { type: 'boolean' }, lane: { type: 'string' }, controller: { type: 'string' },
       } });
       if (paths.length !== 2) throw new Error('Trace comparison requires a golden directory and a run directory.');
       const broadcastsOnly = values['broadcasts-only'] ?? false;
       const lane = parseLane(values.lane ?? 'local');
+      const controller = values.controller ?? 'rust';
+      if (controller !== 'original' && controller !== 'rust') throw new Error('--controller must be original or rust');
       const declared = await readTraceExclusions(repoRoot, lane);
       const expected = await readTraces(paths[0]!, 'json', declared);
       const excluded = { restartMetadataRefresh: 0 };
-      const actual = await readTraces(paths[1]!, 'jsonl', broadcastsOnly, excluded);
-      const known = suiteKnownDifferencesForLane(await readKnownDifferences(repoRoot), lane);
+      const actual = await readTraces(paths[1]!, 'jsonl', broadcastsOnly, excluded, controller);
+      const known = controller === 'original' ? [] : suiteKnownDifferencesForLane(await readKnownDifferences(repoRoot), lane);
       const exclusions = broadcastsOnly ? broadcastExclusions(declared) : declared;
       if (expected.size === 0 && !exclusions.some(entry => isUnstableOriginal(entry) && actual.has(entry.suite))) {
         throw new Error('No golden traces found');
@@ -375,6 +386,7 @@ export async function tracesCli(args: string[], repoRoot: string): Promise<numbe
       }
       console.log(`Matched ${total - problems.length}/${total} traced tests` + (stale.length ? `, ${stale.length} stale golden(s) not compared` : ''));
       for (const entry of unstableOriginal) console.log(`UNSTABLE ORIGINAL ${lane} ${entry.suite} > ${entry.test}: ${entry.reason}`);
+      reportLateOriginalFailures(excluded);
       reportMetadataRefresh(excluded);
       if (excludedBroadcasts || excludedTests || excludedPaths) {
         console.log(`Excluded as unstable: ${excludedTests} tests, ${excludedPaths} paths, ${excludedBroadcasts} broadcast groups`);
@@ -387,6 +399,20 @@ export async function tracesCli(args: string[], repoRoot: string): Promise<numbe
       }
       if (problems.length) console.log(formatTraceDifferences(problems));
       return problems.length || stale.length ? 1 : 0;
+    }
+    if (command === 'evidence-files') {
+      const { values } = parseArgs({ args: operands, options: { lane: { type: 'string' } } });
+      if (!values.lane) throw new Error('Evidence file selection requires --lane.');
+      const lane = parseLane(values.lane);
+      const cwd = join(repoRoot, 'integration-tests');
+      const ordinary = new Set(selectServerSuites(scanServerSuiteFiles(cwd), laneBackends[lane]));
+      const fixtures = await loadSuiteTraces(repoRoot, lane);
+      const strict = [...(fixtures?.goldens ?? [])].flatMap(([suite, titles]) =>
+        Object.values(titles).some(isStrictGolden) ? [suite] : []);
+      const added = strict.length ? (await selectSuites(cwd, strict)).filter(file => !ordinary.has(file)) : [];
+      for (const file of added) console.error(`EVIDENCE FILE ADDED ${lane} ${file}`);
+      console.log([...ordinary, ...added].sort().join('\n'));
+      return 0;
     }
     if (command === 'evidence-census') {
       const { values, positionals: reports } = parseArgs({ args: operands, allowPositionals: true, options: {

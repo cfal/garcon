@@ -57,6 +57,10 @@ export function serverSuiteName(file: string): string {
   return file.slice(file.lastIndexOf('/') + 1).replace(/\.test\.[jt]s$/, '');
 }
 
+export function scanServerSuiteFiles(cwd: string): string[] {
+  return [...new Bun.Glob('tests/server/*.test.{ts,js}').scanSync({ cwd })];
+}
+
 export function selectServerSuites(files: readonly string[], backend: ExecutionBackend): string[] {
   return files.filter(file => backend === 'in-process' || !SINGLE_RUN_SUITES[serverSuiteName(file)]).sort();
 }

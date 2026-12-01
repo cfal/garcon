@@ -11,7 +11,7 @@ import { receiveEvent, replyTypes, type ReceiveEvent } from './receive-order.js'
 import type { Lane } from './suite-lanes.js';
 import { comparableTerminalOrder, terminalStreamProjections } from './terminal-trace.js';
 import { aliasRetainedOpenCodeTurnMarkers, CLAUDE_BACKGROUND_SETTLE_SUITE, CLAUDE_SCRIPTED_MODEL_SUITE,
-  normalizeClaudeCronTime, normalizeClaudeMalformedLatency, normalizeClaudeTaskOutputPaths, normalizePiCodemodeWallTime,
+  normalizeClaudeCronTime, normalizeClaudeMalformedLatency, normalizeFixtureToolPaths, normalizePiCodemodeWallTime,
   PI_SCRIPTED_TOOLS_SUITE } from './trace-literals.js';
 import { variableTraceLeaf } from './trace-variation.js';
 import { alignTokenView, applyTraceTokens, collapseNeutralAliases, learnTraceTokens, readTokenAnchors, storedTokenAnchors } from './trace-tokens.js';
@@ -35,6 +35,14 @@ type BroadcastStreams = {
 
 export interface ExcludedFrames {
   restartMetadataRefresh: number;
+  lateOriginalFailures?: LateOriginalFailure[];
+}
+
+type LateOriginalFailure = { suite: string; test: string; socket: number; chat: string; turn: string; error: string };
+type TraceController = 'original' | 'rust';
+
+export function formatLateOriginalFailure({ suite, test, socket, chat, turn, error }: LateOriginalFailure): string {
+  return `TRACE ORIGINAL LATE FAILURE ${suite} :: ${test} socket ${socket} chat ${chat} turn ${turn}: ${JSON.stringify(error)} (not gating)`;
 }
 
 // Reply positions are diagnostic, not a golden or a merge input.
@@ -108,10 +116,31 @@ export function groupTrace(records: TraceRecord[], broadcastsOnly = false, exclu
   return Object.fromEntries(tests);
 }
 
+function withoutLateOriginalFailures(suite: string, records: TraceRecord[], excluded?: ExcludedFrames): TraceRecord[] {
+  const ended = new Set<string>();
+  return records.sort((a, b) => a.order - b.order).filter(({ test, socket, stream, group, value, contractIds }) => {
+    if (stream !== 'broadcasts' || socket === undefined || !isObject(value) || typeof value.chatId !== 'string') return true;
+    const { type, chatId: chat, error } = value;
+    if ((type !== 'agent-run-finished' && type !== 'agent-run-failed') || group !== traceGroup(chat, type)) return true;
+    // The payload's {{uuid}} does not distinguish turns; the correlated raw alias does.
+    const turn = contractIds?.turnId;
+    if (!turn) return true;
+    const key = JSON.stringify([test, socket, chat, turn]);
+    if (type === 'agent-run-failed' && typeof error === 'string' && ended.has(key)) {
+      if (excluded) (excluded.lateOriginalFailures ??= []).push({ suite, test, socket, chat, turn, error });
+      return false;
+    }
+    ended.add(key);
+    return true;
+  });
+}
+
 export function readTraces(directory: string, ext: 'json', exclusions?: readonly TraceExclusion[]): Promise<Traces>;
-export function readTraces(directory: string, ext: 'jsonl', broadcastsOnly?: boolean, excluded?: ExcludedFrames): Promise<Traces>;
+export function readTraces(directory: string, ext: 'jsonl', broadcastsOnly?: boolean, excluded?: ExcludedFrames,
+  controller?: TraceController): Promise<Traces>;
 export async function readTraces(
   directory: string, ext: 'json' | 'jsonl', options: boolean | readonly TraceExclusion[] = false, excluded?: ExcludedFrames,
+  controller?: TraceController,
 ): Promise<Traces> {
   const broadcastsOnly = options === true;
   const traces: Traces = new Map();
@@ -134,7 +163,8 @@ export async function readTraces(
       traces.set(suite, tests);
       continue;
     }
-    const records = text.trimEnd().split('\n').map(line => JSON.parse(line) as TraceRecord);
+    let records = text.trimEnd().split('\n').map(line => JSON.parse(line) as TraceRecord);
+    if (controller === 'original') records = withoutLateOriginalFailures(suite, records, excluded);
     // Applies to new and retained captures without rewriting their raw evidence.
     if (suite === PI_SCRIPTED_TOOLS_SUITE) {
       for (const record of records) {
@@ -1174,8 +1204,8 @@ export function compareTraces(expected: Traces, actual: Traces, known: readonly 
       const tokenAnchors = isObject(expectedTest) ? readTokenAnchors(expectedTest.tokenAnchors) : [];
       expectedTest = withoutFields(expectedTest, ['tokenAnchors']);
       const paths = declarations.paths.get(test);
-      let projectedExpected = normalizeClaudeTaskOutputPaths(withoutPaths(withoutGroups(expectedTest, groups), paths));
-      let projectedActual = normalizeClaudeTaskOutputPaths(withoutPaths(withoutGroups(received, groups), paths));
+      let projectedExpected = normalizeFixtureToolPaths(suite, withoutPaths(withoutGroups(expectedTest, groups), paths));
+      let projectedActual = normalizeFixtureToolPaths(suite, withoutPaths(withoutGroups(received, groups), paths));
       const contract = isObject(projectedExpected) && Object.hasOwn(projectedExpected, 'chatOrder');
       const replies = isObject(projectedExpected) && Object.hasOwn(projectedExpected, 'replyPayloads');
       let testApprovals: readonly KnownDifference[] = approvals.filter(entry => entry.case === test);

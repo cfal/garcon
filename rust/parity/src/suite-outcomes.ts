@@ -26,6 +26,10 @@ export function originalLaunchRejection(launches: ReadonlySet<string>, lane: Lan
   if (lane !== 'local' && !launches.has('worker:original')) return `No original worker launch in ${context}`;
 }
 
+export function capturedOriginalController(launches: ReadonlySet<string> | undefined): boolean {
+  return !!launches?.has('controller:original') && !launches.has('controller:rust');
+}
+
 const roles = ['controller', 'worker', 'cli'] as const;
 type StackCoverage = 'complete' | 'partial' | 'none';
 

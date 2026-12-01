@@ -31,6 +31,7 @@ export function fixtureAliasReplacer(aliases: readonly FixtureTraceAlias[] = [])
 }
 
 export const OPENCODE_PERMISSIONS_SUITE = 'integration-tests/tests/server/opencode-scripted-permissions.test.ts';
+export const OPENCODE_SCRIPTED_MODEL_SUITE = 'integration-tests/tests/server/opencode-scripted-model.test.ts';
 export const PI_SCRIPTED_TOOLS_SUITE = 'integration-tests/tests/server/pi-scripted-tools.test.ts';
 export const CLAUDE_BACKGROUND_SETTLE_SUITE = 'integration-tests/tests/server/claude-scripted-background-settle.test.ts';
 export const CLAUDE_SCRIPTED_MODEL_SUITE = 'integration-tests/tests/server/claude-scripted-model.test.ts';
@@ -48,6 +49,8 @@ const cronListed = new RegExp(`^([0-9a-f]{8} \\u2014 [\\d*/?, -]+ \\(one-shot\\)
 const malformedClaudeResponse = 'API Error: API returned an empty or malformed response (HTTP 200) \u2014 check for a proxy or gateway intercepting the request.';
 const malformedClaudeTiming = /(, which failed with: no_events, StreamNoEventsError; 1 stream event received, first after )\d+( ms, none in the final )\d+(?= ms\.$)/;
 const claudeFixtureTaskOutput = /\/claude-\d+\/(?:-[\w.-]+)?-garcon-integration-([A-Za-z0-9]{6}|\{\{token\d+\}\})-project(?=\/[\w{}-]+\/tasks\/[\w{}-]+\.output(?![\w/-]|\.\w))/g;
+const opencodePatchSummary = 'Success. Updated the following files:\n';
+const slashlessPatchFixtureRoot = /^([AMD] )[\w.-]+(?=\{\{fixture\d+\}\}\/)/gm;
 
 function mapTranscriptMessages(frame: Record<string, Json>, normalize: (message: Record<string, Json>) => Json): Json {
   if (!Array.isArray(frame.messages)) return frame;
@@ -56,7 +59,7 @@ function mapTranscriptMessages(frame: Record<string, Json>, normalize: (message:
   return { ...frame, messages };
 }
 
-export function normalizeClaudeTaskOutputPaths(trace: Json | undefined): Json | undefined {
+export function normalizeFixtureToolPaths(suite: string, trace: Json | undefined): Json | undefined {
   if (!isObject(trace)) return trace;
   // Keep the nonce so the existing token anchors, including those in old goldens, still bind.
   const normalize = (text: string) => text.replace(claudeFixtureTaskOutput,
@@ -69,7 +72,13 @@ export function normalizeClaudeTaskOutputPaths(trace: Json | undefined): Json | 
     return mapTranscriptMessages(value, message => {
       if (message.type !== 'tool-result' || !isObject(message.content)) return message;
       const content = { ...message.content };
-      if (typeof content.raw === 'string') content.raw = normalize(content.raw);
+      if (typeof content.raw === 'string') {
+        content.raw = normalize(content.raw);
+        if (suite === OPENCODE_SCRIPTED_MODEL_SUITE && message.isError === false && content.raw.startsWith(opencodePatchSummary)) {
+          // The sink aliases from the first slash, leaving one component of the root-relative path.
+          content.raw = content.raw.replace(slashlessPatchFixtureRoot, '$1');
+        }
+      }
       if (Array.isArray(content.items)) content.items = content.items.map(item =>
         isObject(item) && item.type === 'text' && typeof item.text === 'string' ? { ...item, text: normalize(item.text) } : item);
       if (isObject(content.toolUseResult) && typeof content.toolUseResult.outputFile === 'string') {
