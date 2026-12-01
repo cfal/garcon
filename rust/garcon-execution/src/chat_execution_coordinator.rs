@@ -3,8 +3,7 @@
 //! terminals through the subscription port and queues per-chat lifecycle
 //! events after transcript publication.
 //! Chat commands use [`ChatExecutionCommands`], read-only consumers use
-//! [`ChatExecutionQueries`], and shutdown uses [`ChatExecutionLifecycle`].
-//! These facets are declared in [`crate::types`]; the coordinator implements all three.
+//! [`ChatExecutionQueries`], and shutdown calls the coordinator directly.
 
 use std::{
     cell::{Cell, RefCell},
@@ -2309,33 +2308,6 @@ impl ChatExecutionCommands for ChatExecutionCoordinator {
         let control = self.resume_chat_queue(chat, pause_id).await?;
         self.request_drain(chat, "queue resume")?;
         Ok(control)
-    }
-}
-
-#[async_trait(?Send)]
-impl ChatExecutionLifecycle for ChatExecutionCoordinator {
-    fn begin_shutdown(&self) -> Vec<String> {
-        ChatExecutionCoordinator::begin_shutdown(self)
-    }
-
-    async fn abort_for_shutdown(&self, chat: &str) -> ExecutionOperationResult<bool> {
-        ChatExecutionCoordinator::abort_for_shutdown(self, chat).await
-    }
-
-    async fn wait_for_execution_owners(&self) {
-        ChatExecutionCoordinator::wait_for_execution_owners(self).await;
-    }
-
-    async fn wait_for_dispatches(&self) -> ExecutionOperationResult<()> {
-        ChatExecutionCoordinator::wait_for_dispatches(self).await
-    }
-
-    fn get_queued_turn_finalization(
-        &self,
-        chat: &str,
-        turn_id: Option<&str>,
-    ) -> Option<QueuedTurnFinalization> {
-        ChatExecutionCoordinator::get_queued_turn_finalization(self, chat, turn_id)
     }
 }
 

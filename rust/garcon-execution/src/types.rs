@@ -716,19 +716,6 @@ pub trait ChatExecutionCommands {
 }
 
 #[async_trait(?Send)]
-pub trait ChatExecutionLifecycle {
-    fn begin_shutdown(&self) -> Vec<String>;
-    async fn abort_for_shutdown(&self, chat_id: &str) -> ExecutionOperationResult<bool>;
-    async fn wait_for_execution_owners(&self);
-    async fn wait_for_dispatches(&self) -> ExecutionOperationResult<()>;
-    fn get_queued_turn_finalization(
-        &self,
-        chat_id: &str,
-        turn_id: Option<&str>,
-    ) -> Option<crate::turn_finalization_tracker::QueuedTurnFinalization>;
-}
-
-#[async_trait(?Send)]
 pub trait ChatExecutionQueries {
     async fn read_chat_execution_control(
         &self,
