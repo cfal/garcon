@@ -1,4 +1,4 @@
-use std::rc::Rc;
+use std::{future::Future, rc::Rc};
 
 use garcon_base::domain_error::DomainError;
 use garcon_base::event_loop::spawn_started;
@@ -530,9 +530,13 @@ impl ChatRegistry {
         .await?
     }
 
-    pub async fn drain(&self) {
+    fn stop_save_scheduling(&self) {
         self.writes.close();
         self.cancel_save();
+    }
+
+    pub async fn drain(&self) {
+        self.stop_save_scheduling();
         self.writes.wait().await;
     }
 
@@ -540,10 +544,21 @@ impl ChatRegistry {
         self.persistence.seal();
     }
 
-    pub async fn flush_on_shutdown(&self) -> Result<(), RegistryError> {
-        self.cancel_save_waits();
-        let _lock = self.write_lock.lock().await;
-        self.flush_current().await
+    pub fn flush_on_shutdown(
+        self: &Rc<Self>,
+    ) -> impl Future<Output = Result<(), RegistryError>> + use<> {
+        self.stop_save_scheduling();
+        // Pending writes keep their drain window, but an idle registry seals immediately.
+        if self.writes.is_empty() {
+            self.cancel_save_waits();
+        }
+        let registry = self.clone();
+        async move {
+            registry.writes.wait().await;
+            registry.cancel_save_waits();
+            let _lock = registry.write_lock.lock().await;
+            registry.flush_current().await
+        }
     }
 
     async fn flush_ordered(&self) -> Result<(), RegistryError> {

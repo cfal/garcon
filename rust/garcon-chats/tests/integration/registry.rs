@@ -20,6 +20,7 @@ use garcon_chats::{
 };
 use garcon_contract::{
     chat_id::{ChatId, parse_chat_id},
+    error_codes::ErrorCode,
     ws_events::ChatProjectPathUpdatedPayload,
 };
 use garcon_js::{
@@ -308,6 +309,32 @@ async fn dropping_a_scoped_listener_removes_only_its_registration() {
             add(&registry, THIRD);
             assert_eq!(calls.get(), 3);
             registry.flush().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn shutdown_flush_seals_an_idle_registry_before_the_future_is_polled() {
+    LocalSet::new()
+        .run_until(async {
+            let directory = directory();
+            let registry = ChatRegistry::open(directory.path()).await.unwrap();
+            let flush = registry.flush_on_shutdown();
+            let result = registry.add_chat(NewChatRegistryEntry {
+                id: id(LOCAL),
+                entry: fixture(LOCAL),
+            });
+            assert!(matches!(
+                result,
+                Err(RegistryError::Domain(error)) if error.code == ErrorCode::SERVER_SHUTTING_DOWN
+            ));
+            flush.await.unwrap();
+            assert!(
+                !ChatRegistry::open(directory.path())
+                    .await
+                    .unwrap()
+                    .has_chat(LOCAL)
+            );
         })
         .await;
 }
