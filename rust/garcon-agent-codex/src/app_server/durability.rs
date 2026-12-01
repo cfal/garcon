@@ -70,9 +70,6 @@ async fn wait_for_materialized_thread_with(
         }
         let delay = early_retries.next().unwrap_or(poll_interval);
         sleep(delay.min(poll_interval).min(remaining)).await;
-        if started.elapsed() > options.timeout {
-            break;
-        }
     }
     Err(MaterializedThreadError::NotMaterialized {
         thread_id: thread_id.into(),
