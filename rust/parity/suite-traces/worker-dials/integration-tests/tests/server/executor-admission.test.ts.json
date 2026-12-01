@@ -1,6 +1,6 @@
 {
   "admits a restarted worker while its own endpoint is kept full of unfinished handshakes": {
-    "projection": 2,
+    "projection": 4,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
@@ -571,36 +571,8 @@
         "1": {
           "global": [
             {
-              "chat": null,
-              "type": "executors-changed"
-            },
-            {
-              "chat": null,
-              "type": "executors-changed"
-            },
-            {
-              "chat": null,
-              "type": "executors-changed"
-            },
-            {
-              "chat": null,
-              "type": "executors-changed"
-            },
-            {
-              "chat": null,
-              "type": "executors-changed"
-            },
-            {
-              "chat": null,
-              "type": "executors-changed"
-            },
-            {
-              "chat": null,
-              "type": "executors-changed"
-            },
-            {
-              "chat": null,
-              "type": "executors-changed"
+              "type": "executors-changed",
+              "chat": null
             }
           ]
         }
@@ -678,12 +650,12 @@
       "1": {
         "{{requestOnSocket1-1}}": [
           {
+            "serverTime": "{{timestamp}}",
             "processing": {
-              "chats": [],
-              "outcome": "snapshot"
+              "outcome": "snapshot",
+              "chats": []
             },
             "serverInstanceId": "{{uuid}}",
-            "serverTime": "{{timestamp}}",
             "type": "ws-pong"
           }
         ]
@@ -691,7 +663,7 @@
     }
   },
   "admits a restarted worker while other executors fill their endpoints with unfinished handshakes": {
-    "projection": 2,
+    "projection": 4,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
@@ -2470,52 +2442,8 @@
         "1": {
           "global": [
             {
-              "chat": null,
-              "type": "executors-changed"
-            },
-            {
-              "chat": null,
-              "type": "executors-changed"
-            },
-            {
-              "chat": null,
-              "type": "executors-changed"
-            },
-            {
-              "chat": null,
-              "type": "executors-changed"
-            },
-            {
-              "chat": null,
-              "type": "executors-changed"
-            },
-            {
-              "chat": null,
-              "type": "executors-changed"
-            },
-            {
-              "chat": null,
-              "type": "executors-changed"
-            },
-            {
-              "chat": null,
-              "type": "executors-changed"
-            },
-            {
-              "chat": null,
-              "type": "executors-changed"
-            },
-            {
-              "chat": null,
-              "type": "executors-changed"
-            },
-            {
-              "chat": null,
-              "type": "executors-changed"
-            },
-            {
-              "chat": null,
-              "type": "executors-changed"
+              "type": "executors-changed",
+              "chat": null
             }
           ]
         }
@@ -2609,12 +2537,12 @@
       "1": {
         "{{requestOnSocket1-1}}": [
           {
+            "serverTime": "{{timestamp}}",
             "processing": {
-              "chats": [],
-              "outcome": "snapshot"
+              "outcome": "snapshot",
+              "chats": []
             },
             "serverInstanceId": "{{uuid}}",
-            "serverTime": "{{timestamp}}",
             "type": "ws-pong"
           }
         ]
