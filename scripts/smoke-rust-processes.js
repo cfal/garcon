@@ -125,15 +125,40 @@ try {
   assert.deepEqual((await api(terminalList)).terminals, []);
   if (staticExecutor) {
     // The same executable path worked with a shebang; musl does not retry naked text through sh.
+    // The PTY child cannot report its failed exec, so the terminal is created and exits at once.
+    const git = Bun.which('git');
+    assert.ok(git, 'The smoke needs git on PATH');
     await writeFile(shell, shellBody);
-    const refusal = await api('terminals', 'POST', {
+    const { terminal: naked } = await api('terminals', 'POST', {
       executorId: id, expectedTerminalRuntimeId: terminalRuntimeId, requestId: 'smoke-no-shebang',
       requestedInitialWorkingDirectory: executorPath,
-    }, 500);
-    assert.equal(refusal.errorCode, 'terminal-internal');
-    assert.equal(refusal.error, 'Unable to start terminal.');
+    });
+    const exitDeadline = performance.now() + 30_000;
+    let exited;
+    while (true) {
+      exited = (await api(terminalList)).terminals.find(item => item.terminalId === naked.terminalId);
+      if (exited?.processStatus === 'exited') break;
+      assert.ok(performance.now() < exitDeadline, `The terminal kept running without a shebang: ${JSON.stringify(exited)}`);
+      await Bun.sleep(50);
+    }
+    assert.notEqual(exited.exitCode, 0, JSON.stringify(exited));
+    console.log(`Without its shebang the same executable exited at once: ${JSON.stringify({ exitCode: exited.exitCode })}`);
+    await api('terminals', 'DELETE', { terminalId: naked.terminalId, requestId: 'smoke-no-shebang-close' });
     assert.deepEqual((await api(terminalList)).terminals, []);
-    console.log('The static executor rejected the same executable after its shebang was removed.');
+
+    // A child launched through PATH, here Git through a shebang-less wrapper, fails to start.
+    for (const args of [['init', '-q'], ['-c', 'user.name=Smoke', '-c', 'user.email=smoke@example.invalid',
+      'commit', '-q', '--allow-empty', '-m', 'smoke']]) {
+      assert.equal(Bun.spawnSync([git, ...args], { cwd: project }).exitCode, 0);
+    }
+    const wrapperRan = join(root, 'git-wrapper-ran');
+    await writeFile(join(root, 'git'), `: > '${wrapperRan}'\nexec '${git}' "$@"\n`);
+    await chmod(join(root, 'git'), 0o755);
+    const refused = await api(`git/status?${new URLSearchParams({ executorId: id, project: executorPath })}`, 'GET', undefined, 500);
+    assert.equal(refused.errorCode, 'GIT_OPERATION_FAILED', JSON.stringify(refused));
+    assert.match(refused.error, /Exec format error/);
+    assert.equal(await Bun.file(wrapperRan).exists(), false);
+    console.log('Git through a shebang-less wrapper on PATH failed to start.');
   }
   console.log('Controller and executor started, connected, and created and closed an executor PTY.');
 } catch (error) {
