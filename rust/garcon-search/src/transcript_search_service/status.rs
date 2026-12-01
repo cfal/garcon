@@ -4,7 +4,10 @@ use std::{
 };
 
 use garcon_base::{
-    event_loop::spawn_started, listener_set::ListenerSet, subscription::Subscription,
+    event_loop::spawn_started,
+    listener_set::ListenerSet,
+    panic_containment::{contain_future, contain_sync, defer, test_fault},
+    subscription::Subscription,
 };
 use garcon_contract::chat_search::{
     TranscriptSearchChatCounts, TranscriptSearchPhase, TranscriptSearchResync,
@@ -238,9 +241,31 @@ impl TranscriptSearchService {
         if refresh {
             let service = self.clone();
             let life = self.lifecycle_token();
+            // Every return of refresh_status clears active itself; this covers unwind and drop.
+            let mut release = defer({
+                let service = Rc::downgrade(self);
+                move || {
+                    if let Some(service) = service.upgrade()
+                        && let Ok(mut status) = service.status.try_borrow_mut()
+                    {
+                        status.active = false;
+                    }
+                }
+            });
             // The initial counts request precedes the controller's ChatStates request.
             spawn_started(async move {
-                service.refresh_status(&life).await;
+                let refresh =
+                    contain_future("search.status_refresh", service.refresh_status(&life));
+                match refresh.await {
+                    Ok(()) => release.disarm(),
+                    Err(report) => {
+                        release.run_now();
+                        if service.status.borrow().counts_dirty {
+                            service.schedule_retry();
+                        }
+                        service.log_panic("Transcript search status refresh failed.", &report);
+                    }
+                }
             });
         } else {
             self.publish_status();
@@ -273,6 +298,7 @@ impl TranscriptSearchService {
                     // Do not let the later ChatStates reply overtake this snapshot.
                     reply = self.request_indexer(IndexerRequest::StatusSnapshot) => reply,
                 };
+                test_fault::maybe_panic("search.status_refresh");
                 let Ok(IndexerEvent::Status { counts }) = event else {
                     self.status.borrow_mut().active = false;
                     self.schedule_retry();
@@ -476,7 +502,9 @@ impl TranscriptSearchService {
         }
         let listeners = self.status.borrow().listeners.clone();
         for listener in listeners.iter_live() {
-            listener(&snapshot);
+            if let Err(report) = contain_sync("search.status_listener", || listener(&snapshot)) {
+                self.log_panic("Transcript search status listener failed.", &report);
+            }
         }
     }
 }

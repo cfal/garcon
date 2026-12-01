@@ -29,7 +29,9 @@ async fn unavailable_indexer_does_not_drain_the_entire_backlog_in_one_poll() {
                 (ingest.next().unwrap(), replies)
             };
 
-            let mut drain = std::pin::pin!(service.drain_ingest(first, service.lifecycle_token()));
+            let guard = DrainGuard::claim(&service, &first);
+            let mut drain =
+                std::pin::pin!(service.drain_ingest(first, service.lifecycle_token(), guard));
             assert!(
                 poll_fn(|cx| Poll::Ready(drain.as_mut().poll(cx)))
                     .await

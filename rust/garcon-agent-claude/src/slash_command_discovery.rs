@@ -1,6 +1,7 @@
 use std::{cell::RefCell, collections::HashSet, ffi::OsString, rc::Rc, time::Duration};
 
 use futures::future::{FutureExt, LocalBoxFuture, Shared};
+use garcon_base::panic_containment::{contain_future, defer, test_fault};
 use garcon_contract::slash_commands::{SlashCommand, SlashCommandSource};
 use garcon_interface::{host::AgentLogger, resources::ExecutorResult};
 use garcon_js::{Clock, SystemClock, collation::Collation, json::Opaque};
@@ -9,9 +10,10 @@ use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
 use crate::cli_process_transport::{
-    ClaudeExitUnconfirmed, ClaudeProbeTasks, ClaudeProcessOptions, ClaudeProcessTransport,
-    ClaudeProcessTransportOptions, spawn_claude_subprocess,
+    ClaudeExitUnconfirmed, ClaudeProbeTasks, ClaudeProcessOptions, ClaudeProcessSignal,
+    ClaudeProcessTransport, ClaudeProcessTransportOptions, spawn_claude_subprocess,
 };
+use crate::turn_publisher::log_panic;
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(12);
 const CACHE_TTL_MS: i64 = 5 * 60_000;
@@ -141,25 +143,61 @@ impl ClaudeSlashCommandDiscovery {
         let state = Rc::downgrade(&self.0);
         let tasks = self.0.tasks.clone();
         let probe = async move {
-            let commands =
-                probe_claude_slash_commands(&probe_path, binary, env_overrides, logger, id, &tasks)
-                    .await;
-            if let Some(state) = state.upgrade() {
-                let ttl = if commands.is_empty() {
-                    EMPTY_CACHE_TTL_MS
-                } else {
-                    CACHE_TTL_MS
-                };
-                state.cache.borrow_mut().insert(
-                    probe_path.clone(),
-                    CacheEntry {
-                        commands: commands.clone(),
-                        expires_at: state.clock.now_ms() + ttl,
-                    },
+            // Releases the in-flight claim on completion, unwind or drop.
+            let _release = defer(|| {
+                if let Some(state) = state.upgrade()
+                    && let Ok(mut in_flight) = state.in_flight.try_borrow_mut()
+                {
+                    in_flight.shift_remove(&probe_path);
+                }
+            });
+            let settled = contain_future("claude.commands.settle", async {
+                let probe = probe_claude_slash_commands(
+                    &probe_path,
+                    binary,
+                    env_overrides,
+                    logger.clone(),
+                    id,
+                    &tasks,
                 );
-                state.in_flight.borrow_mut().shift_remove(&probe_path);
-            }
-            commands
+                let commands = match contain_future("claude.commands.probe", probe).await {
+                    Ok(commands) => commands,
+                    Err(report) => {
+                        log_panic(
+                            logger.as_ref(),
+                            "Claude slash-command probe rejected",
+                            &report,
+                            [("projectPath", json!(probe_path))],
+                        );
+                        Vec::new()
+                    }
+                };
+                if let Some(state) = state.upgrade() {
+                    let ttl = if commands.is_empty() {
+                        EMPTY_CACHE_TTL_MS
+                    } else {
+                        CACHE_TTL_MS
+                    };
+                    state.cache.borrow_mut().insert(
+                        probe_path.clone(),
+                        CacheEntry {
+                            commands: commands.clone(),
+                            expires_at: state.clock.now_ms() + ttl,
+                        },
+                    );
+                }
+                commands
+            })
+            .await;
+            settled.unwrap_or_else(|report| {
+                log_panic(
+                    logger.as_ref(),
+                    "Claude slash-command probe failed",
+                    &report,
+                    [("projectPath", json!(probe_path))],
+                );
+                Vec::new()
+            })
         }
         .boxed_local()
         .shared();
@@ -285,6 +323,9 @@ async fn probe_claude_slash_commands(
         max_stdout_frame_bytes: None,
     });
     tasks.observe_exit("slash-command probe", transport.exited());
+    let mut kill_on_abandon = defer(|| {
+        let _ = transport.kill(ClaudeProcessSignal::Sigkill);
+    });
     let request = json!({ "type": "control_request", "request_id": request_id, "request": { "subtype": "initialize" } });
     let write = transport.write_line(request.to_string(), Default::default());
     tokio::task::spawn_local(async move {
@@ -297,6 +338,7 @@ async fn probe_claude_slash_commands(
         () = tasks.cancellation().cancelled() => None,
         result = tokio::time::timeout(PROBE_TIMEOUT, response) => Some(result),
     };
+    test_fault::maybe_panic("claude.commands.probe");
     let commands = match response {
         None => Vec::new(),
         Some(Ok(Ok(Ok(commands)))) => commands,
@@ -336,6 +378,7 @@ async fn probe_claude_slash_commands(
             error,
         );
     }
+    kill_on_abandon.disarm();
     commands
 }
 
@@ -364,6 +407,125 @@ mod tests {
         fn info(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
         fn warn(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
         fn error(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
+    }
+
+    #[tokio::test]
+    async fn discovery_probe_panic_wakes_waiters_and_retries_same_path() {
+        struct Errors(RefCell<Vec<String>>);
+        impl AgentLogger for Errors {
+            fn debug(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
+            fn info(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
+            fn warn(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
+            fn error(&self, message: &str, _: Option<&IndexMap<String, Opaque>>) {
+                self.0.borrow_mut().push(message.to_owned());
+            }
+        }
+
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let cli = root.path().join("fake-claude");
+                // The first child outlives stdin closure, so only the abandonment kill ends it.
+                write_executable(&cli, r#"#!/usr/bin/env bun
+                    const { appendFileSync, existsSync } = require('node:fs');
+                    const { createInterface } = require('node:readline');
+                    if (!existsSync('spawns')) setInterval(() => {}, 60_000);
+                    appendFileSync('spawns', 'x');
+                    createInterface({ input: process.stdin }).on('line', line => {
+                        const request_id = JSON.parse(line).request_id;
+                        console.log(JSON.stringify({
+                            type: 'control_response',
+                            response: { request_id, subtype: 'success', response: { commands: ['compact'] } },
+                        }));
+                    });
+                "#, 0o700).unwrap();
+                let errors = Rc::new(Errors(RefCell::default()));
+                let clock = Rc::new(ManualClock::new(10));
+                let discovery = ClaudeSlashCommandDiscovery::with_clock_and_ids(
+                    Rc::new(move || Ok(cli.clone().into_os_string())),
+                    Rc::new(|| Ok(IndexMap::new())),
+                    errors.clone(),
+                    clock.clone(),
+                    Rc::new(|| "synthetic-request".to_owned()),
+                );
+                let path = root.path().to_str().unwrap();
+                let spawns = root.path().join("spawns");
+                {
+                    let _fault = test_fault::arm_once("claude.commands.probe");
+                    let (first, second) =
+                        tokio::join!(discovery.discover(path), discovery.discover(path));
+                    assert!(first.unwrap().is_empty());
+                    assert!(second.unwrap().is_empty());
+                }
+                assert_eq!(*errors.0.borrow(), ["Claude slash-command probe rejected"]);
+                assert!(discovery.0.in_flight.borrow().is_empty());
+                assert!(discovery.discover(path).await.unwrap().is_empty());
+                assert_eq!(fs::read_to_string(&spawns).await.unwrap(), "x");
+                clock.advance(EMPTY_CACHE_TTL_MS);
+                let commands = discovery.discover(path).await.unwrap();
+                assert_eq!(commands.iter().map(|command| command.name.as_str()).collect::<Vec<_>>(), ["compact"]);
+                assert_eq!(fs::read_to_string(&spawns).await.unwrap(), "xx");
+                tokio::time::timeout(Duration::from_secs(5), discovery.shutdown())
+                    .await
+                    .unwrap()
+                    .unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn a_panic_while_caching_a_discovery_releases_the_probe_and_retries() {
+        const FAULT: &str = "claude.test.discovery_clock";
+        struct FaultClock(ManualClock);
+        impl Clock for FaultClock {
+            fn now_ms(&self) -> i64 {
+                test_fault::maybe_panic(FAULT);
+                self.0.now_ms()
+            }
+        }
+
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let cli = root.path().join("fake-claude");
+                write_executable(&cli, r#"#!/usr/bin/env bun
+                    const { appendFileSync } = require('node:fs');
+                    const { createInterface } = require('node:readline');
+                    appendFileSync('spawns', 'x');
+                    createInterface({ input: process.stdin }).on('line', line => {
+                        const request_id = JSON.parse(line).request_id;
+                        console.log(JSON.stringify({
+                            type: 'control_response',
+                            response: { request_id, subtype: 'success', response: { commands: ['compact'] } },
+                        }));
+                    });
+                "#, 0o700).unwrap();
+                let discovery = ClaudeSlashCommandDiscovery::with_clock_and_ids(
+                    Rc::new(move || Ok(cli.clone().into_os_string())),
+                    Rc::new(|| Ok(IndexMap::new())),
+                    Rc::new(Logger),
+                    Rc::new(FaultClock(ManualClock::new(10))),
+                    Rc::new(|| "synthetic-request".to_owned()),
+                );
+                let path = root.path().to_str().unwrap();
+                {
+                    let _fault = test_fault::arm_once(FAULT);
+                    let (first, second) =
+                        tokio::join!(discovery.discover(path), discovery.discover(path));
+                    assert!(first.unwrap().is_empty());
+                    assert!(second.unwrap().is_empty());
+                }
+                assert!(discovery.0.in_flight.borrow().is_empty());
+                assert!(!discovery.0.cache.borrow().contains_key(path));
+                let commands = discovery.discover(path).await.unwrap();
+                assert_eq!(commands.iter().map(|command| command.name.as_str()).collect::<Vec<_>>(), ["compact"]);
+                assert_eq!(fs::read_to_string(root.path().join("spawns")).await.unwrap(), "xx");
+                tokio::time::timeout(Duration::from_secs(5), discovery.shutdown())
+                    .await
+                    .unwrap()
+                    .unwrap();
+            })
+            .await;
     }
 
     #[tokio::test(start_paused = true)]

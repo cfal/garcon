@@ -26,6 +26,7 @@ tokio.workspace = true
 tokio-util.workspace = true
 
 [dev-dependencies]
+garcon-base = { workspace = true, features = ["test-support"] }
 garcon-cases.workspace = true
 rusqlite = { workspace = true, features = ["hooks"] }
 tempfile.workspace = true

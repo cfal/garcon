@@ -1,11 +1,11 @@
 use std::{
     collections::{HashSet, VecDeque},
     error::Error,
-    rc::Rc,
+    rc::{Rc, Weak},
 };
 
 use async_trait::async_trait;
-use garcon_base::event_loop::microtask_hop;
+use garcon_base::{event_loop::microtask_hop, panic_containment::contain_future};
 use garcon_contract::chat_search::TranscriptSearchActiveChat;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
@@ -83,6 +83,45 @@ pub(super) struct Ingest {
     pub(super) progress: Option<TranscriptSearchActiveChat>,
 }
 
+/// Releases the queue's active claim and the current job's chat if a drain
+/// stops before settling them, including when its task is dropped unpolled.
+struct DrainGuard {
+    service: Option<Weak<TranscriptSearchService>>,
+    chat: Option<String>,
+}
+
+impl DrainGuard {
+    fn claim(service: &Rc<TranscriptSearchService>, job: &Job) -> Self {
+        Self {
+            service: Some(Rc::downgrade(service)),
+            chat: Some(job.work.chat_id().to_owned()),
+        }
+    }
+
+    fn track(&mut self, job: Option<&Job>) {
+        self.chat = job.map(|job| job.work.chat_id().to_owned());
+    }
+
+    fn disarm(mut self) {
+        self.service = None;
+    }
+}
+
+impl Drop for DrainGuard {
+    fn drop(&mut self) {
+        let Some(service) = self.service.take().and_then(|service| service.upgrade()) else {
+            return;
+        };
+        if let Ok(mut ingest) = service.ingest.try_borrow_mut() {
+            if let Some(chat) = self.chat.take() {
+                ingest.chats.remove(&chat);
+            }
+            ingest.progress = None;
+            ingest.active = false;
+        }
+    }
+}
+
 impl Ingest {
     pub(super) fn queued(&self) -> usize {
         self.urgent.len() + self.builds.len() + usize::from(self.active)
@@ -148,12 +187,16 @@ impl TranscriptSearchService {
             queue.push_back(Job { work, answer });
             if ingest.active { None } else { ingest.next() }
         };
+        let first = first.map(|job| {
+            let guard = DrainGuard::claim(self, &job);
+            (job, guard)
+        });
         self.note_status();
-        if let Some(first) = first {
+        if let Some((first, guard)) = first {
             let service = self.clone();
             let life = self.lifecycle_token();
             tokio::task::spawn_local(async move {
-                service.drain_ingest(first, life).await;
+                service.drain_ingest(first, life, guard).await;
             });
         }
         receive
@@ -171,11 +214,20 @@ impl TranscriptSearchService {
         }
     }
 
-    async fn drain_ingest(self: &Rc<Self>, mut job: Job, mut life: CancellationToken) {
+    async fn drain_ingest(
+        self: &Rc<Self>,
+        mut job: Job,
+        mut life: CancellationToken,
+        mut guard: DrainGuard,
+    ) {
         loop {
+            let run = contain_future("search.ingest_job", self.run_job(&job.work, &life));
             let outcome = tokio::select! { biased;
                 () = life.cancelled() => Err(SearchServiceError::Unavailable),
-                result = self.run_job(&job.work, &life) => result,
+                result = run => result.unwrap_or_else(|report| {
+                    self.log_panic("Transcript search job failed.", &report);
+                    Err(SearchServiceError::Unavailable)
+                }),
             };
             // An unavailable worker can fail the entire queued backlog without suspending.
             microtask_hop().await;
@@ -191,6 +243,7 @@ impl TranscriptSearchService {
                     None
                 }
             };
+            guard.track(next.as_ref());
             self.note_durable();
             let Some(next) = next else { break };
             if life.is_cancelled() {
@@ -198,6 +251,7 @@ impl TranscriptSearchService {
             }
             job = next;
         }
+        guard.disarm();
     }
 
     async fn run_job(self: &Rc<Self>, work: &Work, life: &CancellationToken) -> SearchResult<()> {
@@ -270,9 +324,13 @@ impl TranscriptSearchService {
             return Ok(());
         }
         self.set_progress(indexed_through, request.target_through);
-        let result = self
-            .stream_sync(&session, request, indexed_through, stale_rows)
-            .await;
+        let stream = self.stream_sync(&session, request, indexed_through, stale_rows);
+        let result = contain_future("search.ingest_stream", stream)
+            .await
+            .unwrap_or_else(|report| {
+                self.log_panic("Transcript search sync failed.", &report);
+                Err(SearchServiceError::Unavailable)
+            });
         if let Err(error) = &result
             && !life.is_cancelled()
         {

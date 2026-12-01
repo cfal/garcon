@@ -16,6 +16,9 @@ use garcon_agents_common::lifecycle::process_control::{
     spawn_with_child_path, terminate_gracefully,
 };
 use garcon_agents_common::spawn_failure::spawn_failure_in;
+#[cfg(unix)]
+use garcon_base::panic_containment::defer;
+use garcon_base::panic_containment::{PanicReport, contain_future, contain_sync};
 use garcon_interface::{host::AgentLogger, resources::ExecutorResult};
 use garcon_js::{
     json::{self, Opaque, is_truthy},
@@ -31,6 +34,8 @@ use tokio::{
     time::Instant,
 };
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
+
+use crate::turn_publisher::log_panic;
 
 pub use garcon_agents_common::lifecycle::process_control::TerminationSignal as ClaudeProcessSignal;
 
@@ -80,6 +85,28 @@ pub type Retirement = Shared<LocalBoxFuture<'static, Result<(), String>>>;
 pub type ProcessInput = Pin<Box<dyn AsyncWrite>>;
 pub type ProcessOutput = Pin<Box<dyn AsyncRead>>;
 pub type KillProcess = dyn Fn(ClaudeProcessSignal) -> io::Result<()>;
+
+pub(crate) fn shared_exit(
+    exited: LocalBoxFuture<'static, Result<i32, String>>,
+    logger: Rc<dyn AgentLogger>,
+) -> ClaudeExitStatus {
+    async move {
+        match contain_future("claude.transport.wait", exited).await {
+            Ok(result) => result,
+            Err(report) => {
+                log_panic(
+                    logger.as_ref(),
+                    "Claude child exit observation failed",
+                    &report,
+                    [],
+                );
+                Err("Claude child exit observation panicked".to_owned())
+            }
+        }
+    }
+    .boxed_local()
+    .shared()
+}
 
 type ExitObservation = (&'static str, String);
 
@@ -250,9 +277,12 @@ pub(crate) fn spawn_claude_subprocess_with_stdin(
             };
             signal_process(pid, signal)
         });
+        let clear_pid = defer(move || {
+            running_pid.take();
+        });
         let exited: LocalBoxFuture<'static, _> = Box::pin(async move {
             let result = child.wait().await;
-            running_pid.take();
+            clear_pid.run_now();
             let status = result.map_err(|error| error.to_string())?;
             Ok(status
                 .code()
@@ -348,7 +378,7 @@ impl ClaudeProcessTransport {
             kill,
         } = options.process;
         let (writer, writes) = mpsc::unbounded_channel();
-        let exit = exited.shared();
+        let exit = shared_exit(exited, options.logger.clone());
         let inner = Rc::new(Inner {
             writer,
             exited: exit.clone(),
@@ -364,42 +394,58 @@ impl ClaudeProcessTransport {
             stdout_noise_count: Cell::default(),
             stderr: RefCell::default(),
         });
-        tokio::task::spawn_local(run_writer(Rc::downgrade(&inner), stdin, writes));
+        let writer_owner = Rc::downgrade(&inner);
+        tokio::task::spawn_local(async move {
+            let writer = run_writer(writer_owner.clone(), stdin, writes);
+            if let Err(report) = contain_future("claude.transport.writer", writer).await
+                && let Some(owner) = writer_owner.upgrade()
+            {
+                owner.driver_panicked(ClaudeTransportFailureKind::Write, &report);
+            }
+        });
         if let Some(stdout) = stdout {
             let inner = inner.clone();
             let max_bytes = options
                 .max_stdout_frame_bytes
                 .unwrap_or(MAX_STDOUT_FRAME_BYTES);
             tokio::task::spawn_local(async move {
-                let result = read_bounded_stdout(
-                    stdout,
-                    options.on_message.as_ref(),
-                    || inner.record_stdout_noise(),
-                    max_bytes,
-                )
-                .await;
-                match result {
-                    Ok(())
-                        if !inner.retiring.get()
-                            && !wait_for_exit(inner.exited.clone(), Duration::ZERO).await =>
-                    {
-                        (options.on_eof)()
+                let reader = async {
+                    let result = read_bounded_stdout(
+                        stdout,
+                        options.on_message.as_ref(),
+                        || inner.record_stdout_noise(),
+                        max_bytes,
+                    )
+                    .await;
+                    match result {
+                        Ok(())
+                            if !inner.retiring.get()
+                                && !wait_for_exit(inner.exited.clone(), Duration::ZERO).await =>
+                        {
+                            (options.on_eof)()
+                        }
+                        Err(error) if !inner.retiring.get() => inner
+                            .report_failure(ClaudeTransportFailureKind::Stdout, error.to_string()),
+                        _ => {}
                     }
-                    Err(error) if !inner.retiring.get() => {
-                        inner.report_failure(ClaudeTransportFailureKind::Stdout, error.to_string())
-                    }
-                    _ => {}
+                };
+                if let Err(report) = contain_future("claude.transport.stdout", reader).await {
+                    inner.driver_panicked(ClaudeTransportFailureKind::Stdout, &report);
                 }
             });
         }
         let stderr_reader = stderr.map(|stderr| {
             let inner = inner.clone();
             tokio::task::spawn_local(async move {
-                if let Err(error) =
-                    drain_stderr(stderr, |text| inner.stderr.borrow_mut().record(text)).await
-                    && !inner.retiring.get()
-                {
-                    inner.report_failure(ClaudeTransportFailureKind::Stderr, error.to_string());
+                let reader = drain_stderr(stderr, |text| inner.stderr.borrow_mut().record(text));
+                match contain_future("claude.transport.stderr", reader).await {
+                    Ok(Err(error)) if !inner.retiring.get() => {
+                        inner.report_failure(ClaudeTransportFailureKind::Stderr, error.to_string());
+                    }
+                    Err(report) => {
+                        inner.driver_panicked(ClaudeTransportFailureKind::Stderr, &report)
+                    }
+                    _ => {}
                 }
             })
         });
@@ -411,14 +457,28 @@ impl ClaudeProcessTransport {
                         let _ = reader.await;
                     }
                     let summary = process.stderr.borrow().summary();
-                    (options.on_exit)(ClaudeProcessExit {
+                    let observation = ClaudeProcessExit {
                         exit_code,
                         stderr_bytes: summary.bytes,
                         stderr_lines: summary.lines,
                         stderr_retained_bytes: summary.retained_bytes,
                         stderr_tail_digest: summary.tail_digest,
                         stderr_truncated: summary.truncated,
-                    });
+                    };
+                    if let Err(report) = contain_sync("claude.transport.exit_callback", || {
+                        (options.on_exit)(observation);
+                    }) {
+                        log_panic(
+                            process.logger.as_ref(),
+                            "Claude exit callback failed",
+                            &report,
+                            [],
+                        );
+                        process.report_failure(
+                            ClaudeTransportFailureKind::Stdout,
+                            "Claude CLI exit callback panicked".to_owned(),
+                        );
+                    }
                 }
                 Err(error) => process.report_failure(
                     ClaudeTransportFailureKind::Stdout,
@@ -485,9 +545,17 @@ impl ClaudeProcessTransport {
         self.0.retiring.set(true);
         let _ = self.0.writer.send(WriteCommand::End);
         let process = self.0.clone();
-        let retirement = async move { process.retire(shutdown).await }
-            .boxed_local()
-            .shared();
+        let retirement = async move {
+            match contain_future("claude.transport.retire", process.retire(shutdown)).await {
+                Ok(result) => result,
+                Err(report) => {
+                    log_panic(process.logger.as_ref(), "Claude CLI retirement failed", &report, []);
+                    Err("Claude CLI retirement panicked".to_owned())
+                }
+            }
+        }
+        .boxed_local()
+        .shared();
         self.0.retirement.replace(Some(retirement.clone()));
         let retirement_task = retirement.clone();
         tokio::task::spawn_local(async move {
@@ -498,6 +566,24 @@ impl ClaudeProcessTransport {
 }
 
 impl Inner {
+    fn driver_panicked(&self, kind: ClaudeTransportFailureKind, report: &PanicReport) {
+        // The I/O task does not own Child. Close this process through its signal path
+        // and leave the shared exit observation running for retirement and shutdown.
+        let signal_error = self.kill(ClaudeProcessSignal::Sigkill).err();
+        log_panic(
+            self.logger.as_ref(),
+            "Claude CLI transport stopped",
+            report,
+            [(
+                "signalError",
+                json!(signal_error.map(|error| error.to_string())),
+            )],
+        );
+        if !self.retiring.get() {
+            self.report_failure(kind, "Claude CLI transport task panicked".to_owned());
+        }
+    }
+
     fn kill(&self, signal: ClaudeProcessSignal) -> io::Result<()> {
         (self.kill)(signal)?;
         self.killed.set(true);
@@ -505,8 +591,17 @@ impl Inner {
     }
 
     fn report_failure(&self, kind: ClaudeTransportFailureKind, message: String) {
-        if !self.failure_reported.replace(true) {
-            (self.on_failure)(ClaudeTransportFailure { kind, message });
+        if !self.failure_reported.replace(true)
+            && let Err(report) = contain_sync("claude.transport.failure_callback", || {
+                (self.on_failure)(ClaudeTransportFailure { kind, message });
+            })
+        {
+            log_panic(
+                self.logger.as_ref(),
+                "Claude failure callback failed",
+                &report,
+                [],
+            );
         }
     }
 
