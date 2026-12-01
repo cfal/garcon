@@ -1429,8 +1429,9 @@ impl AmpChild {
                     }
                 }
             };
+            // A failed wait may already have reaped the child, so no later unwind may signal it.
+            disarm.iter().for_each(ChildKillDisarm::disarm);
             if let Ok(status) = status {
-                disarm.iter().for_each(ChildKillDisarm::disarm);
                 sender.send_replace(Some(exit_code(status)));
             }
         });
