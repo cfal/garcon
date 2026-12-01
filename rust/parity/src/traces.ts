@@ -1049,21 +1049,22 @@ function withoutDeletionProcessingRepeats(values: Json[], trace: Record<string, 
   // Receive order places the frames relative to deletion; the broadcast stream proves full payload equality.
   if (processing.length !== payloads.length || !payloads.every((payload, index) => isObject(payload)
     && payload.type === type && payload.chatId === chat && stableJson(receiveEvent(chat, type, payload)) === stableJson(processing[index]!))) return;
-  let cursor = events.slice(0, deletedAt).filter(event => event[1] === type).length;
+  const cursor = events.slice(0, deletedAt).filter(event => event[1] === type).length;
   if (cursor === 0 || cursor === payloads.length) return;
   const anchor = payloads[cursor - 1]!;
   if (wildcardPaths(anchor).length) return;
   const key = stableJson(anchor);
-  const kept = new Map<number, number>();
-  const retained = values.filter((event, index) => {
-    if (isObject(event) && event.type === type) {
-      const payload = payloads[cursor++]!;
-      if (stableJson(payload) === key && Object.keys(event).length === 2) return false;
-    }
-    kept.set(index, kept.size);
-    return true;
-  });
-  return { retained, kept, dropped: values.length - retained.length };
+  let end = 1;
+  while (end < values.length) {
+    const event = values[end];
+    if (!isObject(event) || event.type !== type || Object.keys(event).length !== 2
+      || stableJson(payloads[cursor + end - 1]!) !== key) break;
+    end++;
+  }
+  if (end === 1) return;
+  const kept = new Map([[0, 0]]);
+  for (let index = end; index < values.length; index++) kept.set(index, index - end + 1);
+  return { retained: [values[0]!, ...values.slice(end)], kept, dropped: end - 1 };
 }
 
 function alignLatestValues(
