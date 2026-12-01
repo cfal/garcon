@@ -9,6 +9,10 @@ with a parameterized title's placeholder removed. `Missing` lists the original
 titles that have no Rust test of that name; a file named with its test count
 stands for the original file without carrying every title by name.
 
+Raw cancellation-token checks use
+[`garcon-agents-common::execution::admission::check_signal`](../../garcon-agents-common/src/execution/admission.rs).
+The provider tests below still exercise their original cancellation boundaries.
+
 | Original file | Tests | Status | Coverage |
 | --- | ---: | --- | --- |
 | server-agents/shell/src/__tests__/catalog.test.ts | 1 | tests | `tests/catalog.rs`: `discovers_only_supported_shell_families`. |

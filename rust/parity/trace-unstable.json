@@ -1300,5 +1300,26 @@
     "test": "[TLV5-PERM.02-CLAUDE-SCRIPTED-02] preserves the requested Claude permission occurrence through stop",
     "path": "$.broadcasts",
     "reason": "One of three original Bun 1.4.3 samples ends with a seventh row where the other two end at the sixth (run 2 against the others): chat-messages for chat 1, 7-7 at socket 1 index 37 right after 6-6 at index 36, 38 against 37 frames. The trailing row races the client detach, so the transcript track differs in frame count between the original's own runs and no single order is its contract. The title has no golden on this lane."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/pi-scripted-tools.test.ts",
+    "test": "runs Pi codemode worker assets and renders tool discovery with canonical messages",
+    "path": "$.broadcasts",
+    "reason": "The codemode result on socket 1 printed a wall time of 0.1 seconds in original runs 1 and 3, and 0.2 seconds in run 2."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/pi-scripted-tools.test.ts",
+    "test": "runs Pi codemode worker assets and renders tool discovery with canonical messages",
+    "path": "$.broadcasts",
+    "reason": "The codemode result on socket 1 printed a wall time of 0.2 seconds in original runs 1 and 2, and 0.1 seconds in run 3."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/pi-scripted-tools.test.ts",
+    "test": "runs Pi codemode worker assets and renders tool discovery with canonical messages",
+    "path": "$.broadcasts",
+    "reason": "Three original recordings printed a codemode wall time of 0.1 seconds on socket 1; an independent original gate printed 0.2 seconds."
   }
 ]

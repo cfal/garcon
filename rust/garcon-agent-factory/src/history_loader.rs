@@ -3,12 +3,15 @@
 use std::io;
 
 use futures::TryStreamExt;
-use garcon_agents_common::shared::{
-    file_mention_context::strip_resolved_file_mention_context,
-    history_loader_utils::{JsonlLineReadOptions, read_jsonl_line_entries},
-    normalize_util::normalize_tool_result_content,
+use garcon_agents_common::{
+    execution::admission::check_signal,
+    shared::{
+        file_mention_context::strip_resolved_file_mention_context,
+        history_loader_utils::{JsonlLineReadOptions, read_jsonl_line_entries},
+        normalize_util::normalize_tool_result_content,
+    },
 };
-use garcon_base::{errors::abort_error, event_loop::EventLoopSteps};
+use garcon_base::event_loop::EventLoopSteps;
 use garcon_contract::chat_types::{ChatMessage, ThinkingMessage, ToolResultMessage, UserMessage};
 use garcon_interface::{
     host::AgentLogger,
@@ -49,13 +52,6 @@ pub(crate) fn to_timestamp(value: &Value) -> Result<Option<String>, InvalidTimeV
         .filter(|value| !trim(value).is_empty())
         .and_then(date_parse);
     parsed.map(to_iso_string).transpose()
-}
-
-pub(crate) fn check_signal(signal: Option<&CancellationToken>) -> ExecutorResult<()> {
-    if signal.is_some_and(CancellationToken::is_cancelled) {
-        return Err(abort_error());
-    }
-    Ok(())
 }
 
 async fn read_factory_session_discovery_index(

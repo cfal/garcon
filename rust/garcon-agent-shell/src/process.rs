@@ -41,7 +41,7 @@ pub use unix::execute_shell;
 
 #[cfg(not(unix))]
 pub async fn execute_shell(options: ShellProcessOptions<'_>) -> ExecutorResult<ShellProcessResult> {
-    crate::check_signal(options.signal)?;
+    crate::check_signal(Some(options.signal))?;
     Err("Shell execution is unavailable on this platform.".into())
 }
 
@@ -76,7 +76,7 @@ mod unix {
     pub async fn execute_shell(
         options: ShellProcessOptions<'_>,
     ) -> ExecutorResult<ShellProcessResult> {
-        crate::check_signal(options.signal)?;
+        crate::check_signal(Some(options.signal))?;
         let directory = tempfile::Builder::new()
             .prefix("command-")
             .permissions(std::fs::Permissions::from_mode(0o700))
@@ -97,7 +97,7 @@ mod unix {
         let cwd_path = directory.join("cwd");
         write_private(&source_path, options.source).await?;
         write_private(&cwd_path, CWD_REPORT_PENDING).await?;
-        crate::check_signal(options.signal)?;
+        crate::check_signal(Some(options.signal))?;
         let mut command = Command::new(options.executable);
         command
             .args(shell_invocation(
