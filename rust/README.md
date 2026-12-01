@@ -986,12 +986,16 @@ again, so obsolete entries must be removed.
 
 ## Benchmarks
 
-`bun run rust:bench` compares the original with the default front door and
-writes [`BENCHMARKS.md`](BENCHMARKS.md). That checked-in run also records
-the historical all-fallback configuration. The script needs a production web build
-(`bun run build`) and `bun run rust:build`, which also builds the
-`garcon-bench` load generator. Run it on an otherwise idle machine; the load
-generator shares the CPU with the servers.
+`bun run rust:bench` compares the original, the native Rust controller, and
+the default front door. It writes [`BENCHMARKS.md`](BENCHMARKS.md) and raw
+samples (`--raw` sets their path). Build the production web app with
+`bun run build` and release binaries with `bun run rust:build`, which also
+builds the `garcon-bench` load generator. Run it on an otherwise idle Linux
+machine; the driver and servers share its CPU. `--phase core` measures
+process, HTTP, and WebSocket ping first. `--phase workloads --previous <raw>`
+adds the stateful and remote workloads to those results on the same build.
+`--phase recheck --previous <full-raw>` reruns only settled shutdown and the
+remote executor workloads, retaining the other measurements.
 
 ## Porting a unit
 
