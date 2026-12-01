@@ -1,5 +1,15 @@
 # Decisions
 
+> **Historical record.** These ADRs document the Rust port. Once the front
+> door is removed, ADR-001, ADR-004, ADR-005 and ADR-007 no longer describe
+> request handling. The phased handover, front-door fixture wiring, proxy
+> shadowing, relay implementation and dual-mode startup in ADR-003, ADR-006,
+> ADR-009, ADR-010 and ADR-012 are historical too. ADR-023 describes role
+> composition, not the complete binary list. The session procedures in
+> ADR-021, ADR-025, ADR-026 and ADR-032 are not current instructions; the
+> reference-runtime pin still applies. See the [workspace guide](README.md)
+> and [engineering rules](RULES.md) for current practice.
+
 Architecture decisions for the Rust rewrite. ADRs are numbered in order and
 never renumbered; a changed decision gets a new ADR that supersedes the old one.
 
