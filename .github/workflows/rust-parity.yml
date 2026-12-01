@@ -60,7 +60,7 @@ jobs:
       - name: Exercise the native worker in both dial directions
         env:
           GARCON_TEST_RUST_EXECUTOR_BINARY: ${{ github.workspace }}/rust/target/release/garcon-executor
-        run: cargo test --locked --manifest-path rust/Cargo.toml --release -p garcon-execution --test integration -- --include-ignored remote_client_interop::
+        run: cargo test --locked --manifest-path rust/Cargo.toml --release -p garcon-execution --test integration -- --include-ignored remote_client_interop
 
       # The original must replay its own recordings, so a TypeScript change to
       # recorded behavior fails here until the recordings are made again.
