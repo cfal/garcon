@@ -6,6 +6,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use garcon_base::event_loop::microtask_hop;
+use garcon_base::panic_containment::{contain_sync, test_fault};
 use garcon_contract::terminal::{
     TERMINAL_MAX_INPUT_BYTES, TerminalAttachIntent, TerminalCreateRequest,
     TerminalErrorCode as Code, TerminalMetadata, TerminalProcessStatus as Process,
@@ -41,6 +42,7 @@ struct Peer {
     ids: RefCell<IndexSet<String>>,
     events: RefCell<Vec<Message>>,
     reject_terminal_error: Cell<bool>,
+    panic_on_terminal_error: Cell<bool>,
 }
 
 impl TerminalPeer for Peer {
@@ -56,6 +58,11 @@ impl TerminalPeer for Peer {
             && self.reject_terminal_error.replace(false)
         {
             return;
+        }
+        if matches!(&message.payload, Message::TerminalError { .. })
+            && self.panic_on_terminal_error.replace(false)
+        {
+            panic!("synthetic peer failure");
         }
         self.events.borrow_mut().push(message.payload);
     }
@@ -1490,6 +1497,221 @@ async fn failed_creates_bind_the_original_path_and_reject_stale_targets() {
             ..Default::default()
         };
         assert!(service.list(alice(), Some(options)).await.is_err());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_panicking_operation_reports_its_error_releases_its_budget_and_hands_over_the_next() {
+    // The manager's queue holds this many operations; its byte budget is 16 maximal inputs.
+    const PENDING_OPERATIONS: usize = 1024;
+    run(async {
+        let (_temp, options, spawns) = options();
+        let manager = TerminalManager::new(options);
+        let id = create(&manager, "one").await.terminal_id;
+        let peer = Rc::new(Peer::default());
+        manager
+            .attach(&alice(), peer.clone(), attach_request(&id, "one", None))
+            .unwrap();
+        peer.take();
+        let pty = spawns.borrow()[0].pty.clone();
+        {
+            let _fault = test_fault::arm_once("terminals.input");
+            manager
+                .input(alice(), peer.clone(), &id, "fails".into())
+                .unwrap();
+            manager
+                .input(alice(), peer.clone(), &id, "next".into())
+                .unwrap();
+            until(|| !pty.operations.borrow().is_empty()).await;
+        }
+        assert_eq!(&*pty.operations.borrow(), &[Op::Write("next".into())]);
+        assert!(matches!(
+            peer.take().as_slice(),
+            [Message::TerminalError { terminal_id: Some(terminal), code, .. }]
+                if *code == Code::TERMINAL_INTERNAL && terminal == &id
+        ));
+
+        let backpressure = |data: &str| {
+            manager
+                .input(alice(), peer.clone(), &id, data.into())
+                .unwrap_err()
+                .code
+        };
+        for _ in 0..16 {
+            manager
+                .input(
+                    alice(),
+                    peer.clone(),
+                    &id,
+                    "x".repeat(TERMINAL_MAX_INPUT_BYTES),
+                )
+                .unwrap();
+        }
+        assert_eq!(backpressure("x"), Code::TERMINAL_BACKPRESSURE);
+        until(|| pty.operations.borrow().len() == 17).await;
+        for _ in 0..PENDING_OPERATIONS {
+            manager
+                .input(alice(), peer.clone(), &id, "y".into())
+                .unwrap();
+        }
+        assert_eq!(backpressure("y"), Code::TERMINAL_BACKPRESSURE);
+        until(|| pty.operations.borrow().len() == 17 + PENDING_OPERATIONS).await;
+        assert!(peer.take().is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_panicking_prune_tick_leaves_later_ticks_to_evict_expired_results() {
+    run(async {
+        let (_temp, mut options, _spawns) = options();
+        let clock = Rc::new(ManualClock::new(100));
+        options.clock = clock.clone();
+        options.create_result_ttl = Duration::from_millis(10);
+        options.request_results_total = 2;
+        let manager = TerminalManager::new(options);
+        let _fault = test_fault::arm_once("terminals.prune");
+        for request in ["b1", "b2"] {
+            manager
+                .create(principal("bob"), create_request(request, None))
+                .await
+                .unwrap();
+        }
+        clock.advance(10);
+        // Only the periodic tick prunes another principal's expired results.
+        assert_eq!(
+            error_code(manager.create(alice(), create_request("a", None)).await),
+            Code::TERMINAL_BACKPRESSURE
+        );
+        timeout(Duration::from_secs(5), async {
+            while manager
+                .create(alice(), create_request("a", None))
+                .await
+                .is_err()
+            {
+                sleep(Duration::from_millis(50)).await;
+            }
+        })
+        .await
+        .expect("a tick after the panicking one evicts the expired results");
+        assert!(
+            contain_sync("probe", || test_fault::maybe_panic("terminals.prune")).is_ok(),
+            "the first tick consumed the planted panic"
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_failed_pty_reports_an_exit_without_a_code_and_the_next_terminal_starts() {
+    run(async {
+        let (_temp, options, spawns) = options();
+        let manager = TerminalManager::new(options);
+        let id = create(&manager, "one").await.terminal_id;
+        let peer = Rc::new(Peer::default());
+        manager
+            .attach(&alice(), peer.clone(), attach_request(&id, "one", None))
+            .unwrap();
+        peer.take();
+        assert!(spawns.borrow()[0].output.try_send(PtyEvent::Failed).is_ok());
+        until(|| !peer.events.borrow().is_empty()).await;
+        assert!(matches!(
+            peer.take().as_slice(),
+            [Message::TerminalStatus { terminal }]
+                if terminal.process_status == Process::Exited && terminal.exit_code.is_none()
+        ));
+        assert_eq!(
+            manager
+                .input(alice(), peer.clone(), &id, "late".into())
+                .unwrap_err()
+                .code,
+            Code::TERMINAL_PROCESS_EXITED
+        );
+        let next = create(&manager, "two").await;
+        assert_eq!(next.process_status, Process::Running);
+        assert_eq!(spawns.borrow().len(), 2);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_panic_while_reporting_a_failed_operation_still_lets_the_next_input_drain() {
+    run(async {
+        let (_temp, options, spawns) = options();
+        let manager = TerminalManager::new(options);
+        let id = create(&manager, "one").await.terminal_id;
+        let peer = Rc::new(Peer::default());
+        manager
+            .attach(&alice(), peer.clone(), attach_request(&id, "one", None))
+            .unwrap();
+        peer.take();
+        let pty = spawns.borrow()[0].pty.clone();
+        peer.panic_on_terminal_error.set(true);
+        {
+            let _fault = test_fault::arm_once("terminals.input");
+            manager
+                .input(alice(), peer.clone(), &id, "fails".into())
+                .unwrap();
+            until(|| !peer.panic_on_terminal_error.get()).await;
+        }
+        assert!(peer.take().is_empty());
+        for _ in 0..16 {
+            manager
+                .input(
+                    alice(),
+                    peer.clone(),
+                    &id,
+                    "x".repeat(TERMINAL_MAX_INPUT_BYTES),
+                )
+                .unwrap();
+        }
+        assert_eq!(
+            manager
+                .input(alice(), peer.clone(), &id, "x".into())
+                .unwrap_err()
+                .code,
+            Code::TERMINAL_BACKPRESSURE
+        );
+        until(|| pty.operations.borrow().len() == 16).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_drain_dropped_before_its_first_poll_lets_later_input_drain_in_order() {
+    let (_temp, options, spawns) = options();
+    let local = LocalSet::new();
+    let (manager, peer, id) = local
+        .run_until(async {
+            let manager = TerminalManager::new(options);
+            let id = create(&manager, "one").await.terminal_id;
+            let peer = Rc::new(Peer::default());
+            manager
+                .attach(&alice(), peer.clone(), attach_request(&id, "one", None))
+                .unwrap();
+            (manager, peer, id)
+        })
+        .await;
+    // The drain task is spawned but the LocalSet is dropped before it is polled.
+    local
+        .run_until(async {
+            manager
+                .input(alice(), peer.clone(), &id, "first".into())
+                .unwrap();
+        })
+        .await;
+    drop(local);
+    run(async {
+        manager
+            .input(alice(), peer.clone(), &id, "second".into())
+            .unwrap();
+        let pty = spawns.borrow()[0].pty.clone();
+        until(|| pty.operations.borrow().len() == 2).await;
+        assert_eq!(
+            &*pty.operations.borrow(),
+            &[Op::Write("first".into()), Op::Write("second".into())]
+        );
     })
     .await;
 }

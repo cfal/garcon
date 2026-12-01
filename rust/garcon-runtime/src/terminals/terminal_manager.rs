@@ -10,6 +10,9 @@ use garcon_base::event_loop::{microtask_hop, spawn_started, yield_to_event_loop}
 use garcon_base::executor_path::{to_executor_path, to_native_path};
 use garcon_base::keyed_lock::KeyedLock;
 use garcon_base::log::{Logger, ScopedLogger, create_logger};
+use garcon_base::panic_containment::{
+    LoopPolicy, LoopStep, contain_sync, defer, spawn_supervised_loop, test_fault,
+};
 use garcon_base::path_boundary::assert_real_within_base;
 use garcon_base::user_shell::default_user_shell;
 use garcon_contract::terminal::{
@@ -27,7 +30,9 @@ use garcon_js::{
     Number,
     clock::{Clock, SystemClock, to_iso_string},
 };
+use serde_json::Value;
 use tokio::task::JoinHandle;
+use tokio_util::sync::CancellationToken;
 use uuid::Uuid;
 
 use crate::{ChildEnvironment, projects::project_directory_service::access_directory};
@@ -39,6 +44,7 @@ const CREATE_RESULT_TTL: Duration = Duration::from_secs(10 * 60);
 const MAX_PENDING_OPERATIONS: usize = 1024;
 const MAX_PENDING_BYTES: usize = 1024 * 1024;
 const OUTPUT_TURN_BYTES: usize = 64 * 1024;
+const PRUNE_MAX_PANICS: u32 = 5;
 pub const MAX_TERMINAL_REQUEST_RESULTS_PER_PRINCIPAL: usize = 256;
 pub const MAX_TERMINAL_REQUEST_RESULTS: usize = 4096;
 
@@ -259,16 +265,30 @@ impl TerminalManager {
             logger: create_logger("terminals:manager"),
         });
         let weak = Rc::downgrade(&inner);
-        *inner.cleanup.borrow_mut() = Some(tokio::task::spawn_local(async move {
-            loop {
-                tokio::time::sleep(period).await;
-                let Some(inner) = weak.upgrade() else { break };
-                inner
-                    .state
-                    .borrow_mut()
-                    .prune(inner.options.clock.now_ms(), None);
-            }
-        }));
+        *inner.cleanup.borrow_mut() = Some(spawn_supervised_loop(
+            "terminals.prune",
+            Rc::new(create_logger("terminals:manager")),
+            CancellationToken::new(),
+            LoopPolicy::ContinueNextTick {
+                max_consecutive: PRUNE_MAX_PANICS,
+                cooldown: Duration::ZERO,
+            },
+            move || {
+                let weak = weak.clone();
+                async move {
+                    tokio::time::sleep(period).await;
+                    let Some(inner) = weak.upgrade() else {
+                        return LoopStep::Done;
+                    };
+                    test_fault::maybe_panic("terminals.prune");
+                    inner
+                        .state
+                        .borrow_mut()
+                        .prune(inner.options.clock.now_ms(), None);
+                    LoopStep::Continue
+                }
+            },
+        ));
         Self(inner)
     }
 
@@ -844,28 +864,49 @@ impl TerminalManager {
         };
         if start {
             let manager = self.clone();
+            // However the drain ends, including a panic while reporting a failed operation or a
+            // task dropped before its first poll, the next enqueue can start another.
+            let drained = defer({
+                let session = Rc::clone(&session);
+                move || session.borrow_mut().draining = false
+            });
             tokio::task::spawn_local(async move {
+                let _drained = drained;
                 loop {
-                    let operation = {
-                        let mut state = session.borrow_mut();
-                        match state.queue.pop_front() {
-                            Some(operation) => operation,
-                            None => {
-                                state.draining = false;
-                                break;
-                            }
-                        }
+                    let Some(operation) = session.borrow_mut().queue.pop_front() else {
+                        break;
                     };
                     // The original chains queued operations on promises, which never yield to
                     // the event loop between them, so neither does this loop.
-                    manager.run_operation(&session, operation);
+                    manager.run_contained(&session, operation);
                 }
             });
         }
         Ok(())
     }
 
+    /// Contains one operation, as the original's chain catches a failed link and goes on.
+    fn run_contained(&self, session: &SessionRef, queued: QueuedOperation) {
+        let peer = Rc::clone(&queued.peer);
+        if let Err(report) = contain_sync("terminals.input", || self.run_operation(session, queued))
+        {
+            let id = session.borrow().metadata.terminal_id.clone();
+            report.log_with(
+                &self.0.logger,
+                "terminal operation failed",
+                &[("id", Value::String(id.clone()))],
+            );
+            operation_failed(&peer, id);
+        }
+    }
+
     fn run_operation(&self, session: &SessionRef, queued: QueuedOperation) {
+        let bytes = queued.bytes;
+        let _settled = defer(|| {
+            let mut state = session.borrow_mut();
+            state.pending_bytes -= bytes;
+            state.pending_operations -= 1;
+        });
         let pty = if expired(&queued.principal, self.now()) {
             None
         } else {
@@ -899,6 +940,7 @@ impl TerminalManager {
             // hand-off (the original releases them in the chain's finally). They bound what is
             // queued in the manager, not what the thread still holds for a shell that reads
             // nothing, which grows with the input sent.
+            test_fault::maybe_panic("terminals.input");
             let result = match queued.operation {
                 Operation::Input(data) => pty.write(data),
                 Operation::Resize(resize) => {
@@ -911,19 +953,9 @@ impl TerminalManager {
                 self.0
                     .logger
                     .warn(&format!("terminal operation failed id={id}: {error}"));
-                send(
-                    &queued.peer,
-                    Message::TerminalError {
-                        terminal_id: Some(id),
-                        code: Code::TERMINAL_INTERNAL,
-                        message: "Terminal operation failed.".into(),
-                    },
-                );
+                operation_failed(&queued.peer, id);
             }
         }
-        let mut state = session.borrow_mut();
-        state.pending_bytes -= queued.bytes;
-        state.pending_operations -= 1;
     }
 
     fn wire_session(
@@ -976,15 +1008,22 @@ impl TerminalManager {
                             yield_to_event_loop().await;
                         }
                     }
-                    PtyEvent::Exited(code) => {
+                    PtyEvent::Exited(_) | PtyEvent::Failed => {
+                        let code = if let PtyEvent::Exited(code) = event {
+                            Some(code)
+                        } else {
+                            None
+                        };
                         let id = {
                             let mut state = session.borrow_mut();
                             state.metadata.process_status = Process::Exited;
-                            state.metadata.exit_code = Some(Number(f64::from(code)));
+                            state.metadata.exit_code = code.map(|code| Number(f64::from(code)));
                             state.pty = None;
                             state.metadata.terminal_id.clone()
                         };
                         broadcast_status(&session);
+                        let code =
+                            code.map_or_else(|| "unknown".to_owned(), |code| code.to_string());
                         logger.info(&format!(
                             "terminal exited id={id} principal={principal} code={code}"
                         ));
@@ -1126,6 +1165,17 @@ fn send(peer: &Peer, payload: Message) {
         payload,
         attachment_id: None,
     });
+}
+
+fn operation_failed(peer: &Peer, terminal_id: String) {
+    send(
+        peer,
+        Message::TerminalError {
+            terminal_id: Some(terminal_id),
+            code: Code::TERMINAL_INTERNAL,
+            message: "Terminal operation failed.".into(),
+        },
+    );
 }
 
 fn broadcast_status(session: &SessionRef) {

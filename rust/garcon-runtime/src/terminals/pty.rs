@@ -3,12 +3,16 @@
 use std::ffi::OsString;
 use std::io::{self, Read, Write};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Receiver, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
 use encoding_rs::{Decoder, UTF_8};
 use garcon_base::log::{Logger, create_logger};
+#[cfg(windows)]
+use garcon_base::panic_containment::defer;
+use garcon_base::panic_containment::{contain_sync, test_fault};
 use garcon_interface::resources::ExecutorResult;
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 #[cfg(all(test, unix))]
@@ -19,6 +23,10 @@ use tokio_util::sync::CancellationToken;
 const READ_BYTES: usize = 4096;
 const OUTPUT_QUEUE: usize = 16;
 const POLL_INTERVAL: Duration = Duration::from_millis(8);
+/// PTY threads copy bounded chunks and never recurse on input, so they keep std's 2 MiB
+/// default rather than the server stack, independent of `RUST_MIN_STACK`. That leaves room to
+/// capture and format the backtrace of a contained panic.
+const PTY_THREAD_STACK_BYTES: usize = 2 * 1024 * 1024;
 
 pub(super) struct PtyCommand {
     pub file: String,
@@ -34,6 +42,8 @@ pub(super) struct PtyCommand {
 pub(super) enum PtyEvent {
     Output(String),
     Exited(u32),
+    /// A PTY thread panicked: the child was reaped, and it has no native exit code to report.
+    Failed,
 }
 
 pub(super) trait PtyControl {
@@ -71,6 +81,35 @@ struct Handles {
     // reader thread: the last holder of the handles releases it.
     writer: Mutex<Writer>,
     stopped: CancellationToken,
+    /// Set before `stopped` when a thread's panic ends the terminal, so its exit is reported.
+    failed: AtomicBool,
+}
+
+impl Handles {
+    fn fail(&self) {
+        self.failed.store(true, Ordering::SeqCst);
+        self.stopped.cancel();
+    }
+
+    fn failed(&self) -> bool {
+        self.failed.load(Ordering::SeqCst)
+    }
+}
+
+/// Runs a PTY thread's body; a panic in it ends the terminal instead of leaving it half served.
+fn contain_thread(site: &'static str, handles: &Handles, body: impl FnOnce()) {
+    if let Err(report) = contain_sync(site, || {
+        test_fault::maybe_panic(site);
+        body();
+    }) {
+        handles.fail();
+        // A second planted panic stands for a failing logger after the terminal is ended.
+        test_fault::maybe_panic(site);
+        report.log(
+            &create_logger("terminals:manager"),
+            "terminal PTY thread failed",
+        );
+    }
 }
 
 /// What the writer thread does next, in the order it was handed over.
@@ -135,7 +174,7 @@ impl PtyControl for NativePty {
 
 // The PTY's writer thread, as bun-pty has one: every write and resize is done here, in the
 // order handed over, so the caller's loop never waits on the terminal.
-fn write_loop(pending: Receiver<Instruction>, handles: Arc<Handles>) {
+fn write_loop(pending: Receiver<Instruction>, handles: &Handles) {
     for instruction in pending {
         // Input handed over just before a kill is dropped there, as bun-pty's write returns
         // at once while its terminal is closing.
@@ -145,7 +184,7 @@ fn write_loop(pending: Receiver<Instruction>, handles: Arc<Handles>) {
         let result = match instruction {
             Instruction::Write(data) => lock(&handles.writer)
                 .and_then(|mut writer| write_all(&mut writer, &data, &handles.stopped)),
-            Instruction::Resize { cols, rows } => resize(&handles, cols, rows),
+            Instruction::Resize { cols, rows } => resize(handles, cols, rows),
         };
         // bun-pty's writer thread drops the chunk that failed and goes on with the next.
         if let Err(error) = result {
@@ -209,6 +248,10 @@ thread_local! {
     /// The thread `start_thread` refuses, as a start fails for want of a resource.
     static REFUSED_THREAD: std::cell::RefCell<Option<&'static str>> =
         const { std::cell::RefCell::new(None) };
+    /// A fault site, and how often it fires, armed on each thread `start_thread` starts, as
+    /// `test_fault` arms only the thread that asks.
+    static THREAD_FAULT: std::cell::Cell<Option<(&'static str, usize)>> =
+        const { std::cell::Cell::new(None) };
 }
 
 fn start_thread(name: &str, body: impl FnOnce() + Send + 'static) -> io::Result<()> {
@@ -218,8 +261,17 @@ fn start_thread(name: &str, body: impl FnOnce() + Send + 'static) -> io::Result<
             "synthetic refusal of the {name} thread"
         )));
     }
+    #[cfg(test)]
+    let body = {
+        let fault = THREAD_FAULT.get();
+        move || {
+            let _fault = fault.map(|(site, times)| test_fault::arm_times(site, times));
+            body();
+        }
+    };
     std::thread::Builder::new()
         .name(name.to_owned())
+        .stack_size(PTY_THREAD_STACK_BYTES)
         .spawn(body)
         .map(|_| ())
 }
@@ -251,6 +303,7 @@ fn launch(command: PtyCommand) -> io::Result<(NativePty, mpsc::Receiver<PtyEvent
         master: Mutex::new(Some(pair.master)),
         writer: Mutex::new(writer),
         stopped: CancellationToken::new(),
+        failed: AtomicBool::new(false),
     });
     let (sender, receiver) = mpsc::channel(OUTPUT_QUEUE);
     let instructions = start(Arc::clone(&handles), reader, child, sender)?;
@@ -274,7 +327,11 @@ fn start(
     let started = start_reader(reader, child, Arc::clone(&handles), sender).and_then(|()| {
         start_thread("garcon-pty-send", {
             let handles = Arc::clone(&handles);
-            move || write_loop(pending, handles)
+            move || {
+                contain_thread("terminals.pty_writer", &handles, || {
+                    write_loop(pending, &handles)
+                })
+            }
         })
     });
     // A thread that did start stops on the stop signal and the closed master, and the one
@@ -290,13 +347,17 @@ fn start(
 struct Output {
     sender: mpsc::Sender<PtyEvent>,
     decoder: Decoder,
+    handles: Arc<Handles>,
+    exited: bool,
 }
 
 impl Output {
-    fn new(sender: mpsc::Sender<PtyEvent>) -> Self {
+    fn new(sender: mpsc::Sender<PtyEvent>, handles: Arc<Handles>) -> Self {
         Self {
             sender,
             decoder: UTF_8.new_decoder(),
+            handles,
+            exited: false,
         }
     }
 
@@ -309,8 +370,20 @@ impl Output {
     }
 
     fn exit(mut self, code: u32) {
+        self.exited = true;
         if self.data(&[], true) {
             let _ = self.sender.blocking_send(PtyEvent::Exited(code));
+        }
+    }
+}
+
+impl Drop for Output {
+    /// Reports a terminal that a panic ended, however its reader thread leaves. Readers drop
+    /// their child first, so it is reaped by then. The decoder may hold the panic's partial
+    /// state, so it is not flushed.
+    fn drop(&mut self) {
+        if !self.exited && self.handles.failed() {
+            let _ = self.sender.blocking_send(PtyEvent::Failed);
         }
     }
 }
@@ -337,70 +410,72 @@ fn open_reader(master: &dyn MasterPty) -> io::Result<std::fs::File> {
 #[cfg(unix)]
 fn start_reader(
     mut reader: std::fs::File,
-    mut child: ReapChild,
+    child: ReapChild,
     handles: Arc<Handles>,
     sender: mpsc::Sender<PtyEvent>,
 ) -> io::Result<()> {
-    std::thread::Builder::new()
-        .name("garcon-pty".into())
-        .spawn(move || {
-            use rustix::event::{PollFd, PollFlags, Timespec, poll};
+    start_thread("garcon-pty", move || {
+        use rustix::event::{PollFd, PollFlags, Timespec, poll};
 
-            let mut output = Output::new(sender);
-            let run = || -> io::Result<()> {
-                let mut buffer = [0; READ_BYTES];
-                let mut read_open = true;
-                loop {
-                    if handles.stopped.is_cancelled() || output.sender.is_closed() {
-                        return Ok(());
-                    }
-                    let status = child.0.try_wait()?;
-                    if read_open {
-                        let mut fds = [PollFd::new(&reader, PollFlags::IN)];
-                        let wait = Timespec {
-                            tv_sec: 0,
-                            tv_nsec: if status.is_some() {
-                                0
-                            } else {
-                                POLL_INTERVAL.as_nanos() as i64
-                            },
-                        };
-                        match poll(&mut fds, Some(&wait)) {
-                            Ok(0) => {}
-                            Ok(_) => match reader.read(&mut buffer) {
-                                Ok(0) => read_open = false,
-                                Ok(count) => {
-                                    if !output.data(&buffer[..count], false) {
-                                        return Ok(());
-                                    }
-                                    continue;
-                                }
-                                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
-                                Err(error) if error.raw_os_error() == Some(libc::EIO) => {
-                                    read_open = false
-                                }
-                                Err(error) if error.kind() == io::ErrorKind::Interrupted => {
-                                    continue;
-                                }
-                                Err(error) => return Err(error),
-                            },
-                            Err(rustix::io::Errno::INTR) => continue,
-                            Err(error) => return Err(error.into()),
-                        }
-                    } else if status.is_none() {
-                        std::thread::sleep(POLL_INTERVAL);
-                    }
-                    if let Some(status) = status {
-                        output.exit(status.exit_code());
-                        return Ok(());
-                    }
+        let mut output = Output::new(sender, Arc::clone(&handles));
+        // Declared after `output`, so the child is reaped before a failure is reported.
+        let mut child = child;
+        let mut run = || -> io::Result<Option<u32>> {
+            let mut buffer = [0; READ_BYTES];
+            let mut read_open = true;
+            loop {
+                if handles.stopped.is_cancelled() || output.sender.is_closed() {
+                    return Ok(None);
                 }
-            };
-            if let Err(error) = run() {
-                log_read_error(error);
+                let status = child.0.try_wait()?;
+                if read_open {
+                    let mut fds = [PollFd::new(&reader, PollFlags::IN)];
+                    let wait = Timespec {
+                        tv_sec: 0,
+                        tv_nsec: if status.is_some() {
+                            0
+                        } else {
+                            POLL_INTERVAL.as_nanos() as i64
+                        },
+                    };
+                    match poll(&mut fds, Some(&wait)) {
+                        Ok(0) => {}
+                        Ok(_) => match reader.read(&mut buffer) {
+                            Ok(0) => read_open = false,
+                            Ok(count) => {
+                                if !output.data(&buffer[..count], false) {
+                                    return Ok(None);
+                                }
+                                continue;
+                            }
+                            Err(error) if error.kind() == io::ErrorKind::WouldBlock => {}
+                            Err(error) if error.raw_os_error() == Some(libc::EIO) => {
+                                read_open = false
+                            }
+                            Err(error) if error.kind() == io::ErrorKind::Interrupted => {
+                                continue;
+                            }
+                            Err(error) => return Err(error),
+                        },
+                        Err(rustix::io::Errno::INTR) => continue,
+                        Err(error) => return Err(error.into()),
+                    }
+                } else if status.is_none() {
+                    std::thread::sleep(POLL_INTERVAL);
+                }
+                if let Some(status) = status {
+                    return Ok(Some(status.exit_code()));
+                }
             }
-        })?;
-    Ok(())
+        };
+        let mut outcome = Ok(None);
+        contain_thread("terminals.pty_reader", &handles, || outcome = run());
+        match outcome {
+            Ok(Some(code)) => output.exit(code),
+            Ok(None) => {}
+            Err(error) => log_read_error(error),
+        }
+    })
 }
 
 #[cfg(windows)]
@@ -411,50 +486,67 @@ fn open_reader(master: &dyn MasterPty) -> io::Result<Box<dyn Read + Send>> {
 #[cfg(windows)]
 fn start_reader(
     mut reader: Box<dyn Read + Send>,
-    mut child: ReapChild,
+    child: ReapChild,
     handles: Arc<Handles>,
     sender: mpsc::Sender<PtyEvent>,
 ) -> io::Result<()> {
     let (done, status) = std::sync::mpsc::sync_channel(1);
-    start_thread("garcon-pty-read", move || {
-        let mut output = Output::new(sender);
-        let mut buffer = [0; READ_BYTES];
-        let mut delivering = true;
-        loop {
-            match reader.read(&mut buffer) {
-                Ok(0) => break,
-                // ClosePseudoConsole can wait for its final output to be drained.
-                Ok(count) if delivering => delivering = output.data(&buffer[..count], false),
-                Ok(_) => {}
-                Err(error) if error.kind() == io::ErrorKind::BrokenPipe => break,
-                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
-                Err(error) => {
-                    log_read_error(error);
-                    return;
+    start_thread("garcon-pty-read", {
+        let handles = Arc::clone(&handles);
+        move || {
+            let mut output = Output::new(sender, Arc::clone(&handles));
+            let mut read = || -> io::Result<()> {
+                let mut buffer = [0; READ_BYTES];
+                let mut delivering = true;
+                loop {
+                    match reader.read(&mut buffer) {
+                        Ok(0) => return Ok(()),
+                        // ClosePseudoConsole can wait for its final output to be drained.
+                        Ok(count) if delivering => {
+                            delivering = output.data(&buffer[..count], false)
+                        }
+                        Ok(_) => {}
+                        Err(error) if error.kind() == io::ErrorKind::BrokenPipe => return Ok(()),
+                        Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                        Err(error) => return Err(error),
+                    }
                 }
+            };
+            let mut result = Ok(());
+            contain_thread("terminals.pty_reader", &handles, || result = read());
+            // A failed reader releases its pipe before it waits for ConPTY to close.
+            drop(reader);
+            if let Err(error) = result {
+                log_read_error(error);
+                return;
             }
-        }
-        if let Ok(Some(code)) = status.recv() {
-            output.exit(code);
+            if let Ok(Some(code)) = status.recv() {
+                output.exit(code);
+            }
         }
     })?;
     start_thread("garcon-pty-wait", move || {
-        let code = loop {
-            match child.0.try_wait() {
-                Ok(Some(status)) => break Some(status.exit_code()),
-                Ok(None) if handles.stopped.is_cancelled() => break None,
-                Ok(None) => std::thread::sleep(POLL_INTERVAL),
-                Err(error) => {
-                    log_read_error(error);
-                    break None;
+        // Closing ConPTY lets the reader drain and reach EOF, even if the terminal's retained
+        // metadata still holds its control handle. It closes after the child is reaped, and
+        // also when this thread panics.
+        let close = defer(|| drop(lock(&handles.master).ok().and_then(|mut slot| slot.take())));
+        let mut child = child;
+        let mut code = None;
+        contain_thread("terminals.pty_wait", &handles, || {
+            code = loop {
+                match child.0.try_wait() {
+                    Ok(Some(status)) => break Some(status.exit_code()),
+                    Ok(None) if handles.stopped.is_cancelled() => break None,
+                    Ok(None) => std::thread::sleep(POLL_INTERVAL),
+                    Err(error) => {
+                        log_read_error(error);
+                        break None;
+                    }
                 }
-            }
-        };
+            };
+        });
         drop(child);
-        // Closing ConPTY lets the reader drain and reach EOF, even if the
-        // terminal's retained metadata still holds its control handle.
-        let master = lock(&handles.master).ok().and_then(|mut slot| slot.take());
-        drop(master);
+        drop(close);
         let _ = done.send(code);
     })
 }
@@ -523,6 +615,7 @@ mod thread_refusal_tests {
             master: Mutex::new(None),
             writer: Mutex::new(Box::new(io::sink())),
             stopped: CancellationToken::new(),
+            failed: AtomicBool::new(false),
         });
         let (sender, mut receiver) = mpsc::channel(OUTPUT_QUEUE);
         #[cfg(unix)]
@@ -547,6 +640,71 @@ mod thread_refusal_tests {
         })
         .await
         .expect("the child is reaped and no output thread remains");
+    }
+
+    /// A second panic is planted after the terminal is ended, as a failing logger would be.
+    async fn assert_failed_thread(site: &'static str, panics: usize) {
+        let reaped = Arc::new(Notify::new());
+        let child = ReapChild(Box::new(RunningChild {
+            killed: false,
+            reaped: Arc::clone(&reaped),
+        }));
+        let handles = Arc::new(Handles {
+            master: Mutex::new(None),
+            writer: Mutex::new(Box::new(io::sink())),
+            stopped: CancellationToken::new(),
+            failed: AtomicBool::new(false),
+        });
+        let (sender, mut receiver) = mpsc::channel(OUTPUT_QUEUE);
+        #[cfg(unix)]
+        let reader = std::fs::File::open("/dev/null").unwrap();
+        #[cfg(windows)]
+        let reader = Box::new(io::empty());
+        THREAD_FAULT.set(Some((site, panics)));
+        let started = start(Arc::clone(&handles), reader, child, sender);
+        THREAD_FAULT.set(None);
+        let pty = NativePty {
+            handles: Arc::clone(&handles),
+            instructions: started.unwrap(),
+        };
+        timeout(Duration::from_secs(5), async {
+            reaped.notified().await;
+            assert!(matches!(receiver.recv().await, Some(PtyEvent::Failed)));
+            assert!(receiver.recv().await.is_none());
+        })
+        .await
+        .expect("the child is reaped and one exit without a code is reported");
+        assert!(handles.stopped.is_cancelled());
+        assert_eq!(
+            pty.write("late".into()).unwrap_err().to_string(),
+            "Terminal PTY is closed"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_panicking_writer_thread_reaps_the_child_and_reports_one_exit_without_a_code() {
+        #[cfg(unix)]
+        let _real = REAL_PTY.acquire().await.unwrap();
+        for panics in [1, 2] {
+            assert_failed_thread("terminals.pty_writer", panics).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn a_panicking_reader_thread_reaps_the_child_and_reports_one_exit_without_a_code() {
+        #[cfg(unix)]
+        let _real = REAL_PTY.acquire().await.unwrap();
+        for panics in [1, 2] {
+            assert_failed_thread("terminals.pty_reader", panics).await;
+        }
+    }
+
+    #[cfg(windows)]
+    #[tokio::test]
+    async fn a_panicking_windows_wait_thread_reaps_the_child_and_reports_one_exit_without_a_code() {
+        for panics in [1, 2] {
+            assert_failed_thread("terminals.pty_wait", panics).await;
+        }
     }
 
     #[tokio::test]
@@ -719,7 +877,7 @@ exit 7
                     assert_eq!(code, 7);
                     break;
                 }
-                None => panic!("shell closed without an exit status"),
+                Some(PtyEvent::Failed) | None => panic!("shell closed without an exit status"),
             }
         }
         assert_eq!(
