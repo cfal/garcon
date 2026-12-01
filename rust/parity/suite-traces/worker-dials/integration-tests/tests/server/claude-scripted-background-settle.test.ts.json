@@ -2676,7 +2676,7 @@
               {
                 "message": {
                   "content": {
-                    "raw": "Scheduled one-shot task {{token1}} (0 9 1 1 *). Next run: Jan 1 8:59am. Session-only (not written to disk, dies when Claude exits). It will fire once then auto-delete.",
+                    "raw": "Scheduled one-shot task {{token1}} (0 9 1 1 *). Next run: Jan 1 {{claudeCronTime}}. Session-only (not written to disk, dies when Claude exits). It will fire once then auto-delete.",
                     "toolUseResult": {
                       "durable": false,
                       "humanSchedule": "0 9 1 1 *",
@@ -2727,7 +2727,7 @@
               {
                 "message": {
                   "content": {
-                    "raw": "{{token1}} — 0 9 1 1 * (one-shot) [session-only], next run Jan 1 8:59am: Review fixture",
+                    "raw": "{{token1}} — 0 9 1 1 * (one-shot) [session-only], next run Jan 1 {{claudeCronTime}}: Review fixture",
                     "toolUseResult": {
                       "jobs": [
                         {
@@ -3789,7 +3789,7 @@
               {
                 "message": {
                   "content": {
-                    "raw": "Scheduled one-shot task {{token1}} (0 9 1 1 *). Next run: Jan 1 8:59am. Session-only (not written to disk, dies when Claude exits). It will fire once then auto-delete.",
+                    "raw": "Scheduled one-shot task {{token1}} (0 9 1 1 *). Next run: Jan 1 {{claudeCronTime}}. Session-only (not written to disk, dies when Claude exits). It will fire once then auto-delete.",
                     "toolUseResult": {
                       "durable": false,
                       "humanSchedule": "0 9 1 1 *",
@@ -3820,7 +3820,7 @@
               {
                 "message": {
                   "content": {
-                    "raw": "{{token1}} — 0 9 1 1 * (one-shot) [session-only], next run Jan 1 8:59am: Review fixture",
+                    "raw": "{{token1}} — 0 9 1 1 * (one-shot) [session-only], next run Jan 1 {{claudeCronTime}}: Review fixture",
                     "toolUseResult": {
                       "jobs": [
                         {

@@ -12,7 +12,7 @@ import { runSuite, suitesCli } from '../suites-cli.js';
 import { originalOnlyTitle, type OriginalOnlyTest } from '../suite-outcomes.js';
 import type { TraceRecord } from '../trace-sink.js';
 import { namedTracePattern, tracesCli } from '../traces-cli.js';
-import { PI_SCRIPTED_TOOLS_SUITE } from '../trace-literals.js';
+import { CLAUDE_BACKGROUND_SETTLE_SUITE, CLAUDE_SCRIPTED_MODEL_SUITE, PI_SCRIPTED_TOOLS_SUITE } from '../trace-literals.js';
 import { RESTART_METADATA_REFRESH, traceGroup } from '../trace-unstable.js';
 import type { Json } from '../wildcard.js';
 
@@ -317,6 +317,64 @@ test('reprojects retained OpenCode queue and interrupt markers across streams', 
       replyPayloads: { 1: { '{{request1}}': [{ marker: 'SCRIPTED_OPENCODE_QUEUE_FIRST_{{marker1}}' }] } },
     });
     expect(await readFile(file, 'utf8')).toBe(raw);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('normalizes the Claude one-shot Cron clock without hiding a schedule or result change', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'garcon-claude-cron-'));
+  const suite = CLAUDE_BACKGROUND_SETTLE_SUITE;
+  const file = join(root, suite + '.jsonl');
+  const read = async (time: string, cron = '0 9 1 1 *', result = 'Review fixture') => {
+    const test = 'cron results';
+    const rows = [
+      `Scheduled one-shot task 0123abcd (${cron}). Next run: Jan 1 ${time}. Session-only (not written to disk).`,
+      `0123abcd \u2014 ${cron} (one-shot) [session-only], next run Jan 1 ${time}: ${result}`,
+    ].map((raw, index) => ({ ordinal: index + 1, message: { type: 'tool-result', content: { raw } } }));
+    const frames: TraceRecord[] = [
+      { test, order: 1, stream: 'broadcasts', socket: 1, group: traceGroup('chat', 'chat-messages'),
+        value: { type: 'chat-messages', chatId: 'chat', firstOrdinal: 1, lastOrdinal: 2, messages: rows } },
+      { test, order: 2, stream: 'replies', socket: 1, request: 'reload',
+        value: { type: 'chat-reloaded', chatId: 'chat', messages: rows } },
+    ];
+    await writeFile(file, frames.map(frame => JSON.stringify(frame)).join('\n') + '\n');
+    return readTraces(root, 'jsonl', true);
+  };
+  try {
+    await mkdir(dirname(file), { recursive: true });
+    const before = await read('8:59am');
+    expect(compareTraces(before, await read('9:00am')).problems).toEqual([]);
+    expect(compareTraces(before, await read('9:00am', '0 8 1 1 *')).problems).toHaveLength(1);
+    expect(compareTraces(before, await read('9:00am', '0 9 1 1 *', 'Different output')).problems).toHaveLength(1);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('normalizes only the measured times in the Claude malformed-response error', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'garcon-claude-malformed-latency-'));
+  const suite = CLAUDE_SCRIPTED_MODEL_SUITE;
+  const file = join(root, suite + '.jsonl');
+  const read = async (latency: number, last = 1, bytes = 857) => {
+    const test = 'malformed response';
+    const error = 'API Error: API returned an empty or malformed response (HTTP 200) \u2014 check for a proxy or gateway intercepting the request. '
+      + `Response: ${bytes} bytes. This was the non-streaming retry, which failed with: no_events, StreamNoEventsError; 1 stream event received, first after ${latency} ms, none in the final ${last} ms.`;
+    const frames: TraceRecord[] = [
+      { test, order: 1, stream: 'broadcasts', socket: 1, group: traceGroup('chat', 'agent-run-failed'),
+        value: { type: 'agent-run-failed', chatId: 'chat', error } },
+      { test, order: 2, stream: 'broadcasts', socket: 1, group: traceGroup('chat', 'chat-messages'),
+        value: { type: 'chat-messages', chatId: 'chat', firstOrdinal: 1, lastOrdinal: 1,
+          messages: [{ ordinal: 1, message: { type: 'assistant-message', content: error } }] } },
+    ];
+    await writeFile(file, frames.map(frame => JSON.stringify(frame)).join('\n') + '\n');
+    return readTraces(root, 'jsonl', true);
+  };
+  try {
+    await mkdir(dirname(file), { recursive: true });
+    const before = await read(9);
+    expect(compareTraces(before, await read(10, 2)).problems).toEqual([]);
+    expect(compareTraces(before, await read(10, 2, 900)).problems).toHaveLength(1);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

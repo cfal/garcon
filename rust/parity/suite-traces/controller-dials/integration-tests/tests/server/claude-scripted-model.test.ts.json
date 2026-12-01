@@ -2918,7 +2918,7 @@
     }
   },
   "Claude against a scripted model > fails the turn after a truncated-stream despite a successful retry response": {
-    "projection": 5,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2955,7 +2955,7 @@
           {
             "chatId": "{{chatId1}}",
             "clientRequestId": "{{uuid}}",
-            "error": "API Error: API returned an empty or malformed response (HTTP 200) — check for a proxy or gateway intercepting the request. Response: content-type event-stream, body is an event stream (the non-streaming request was answered with a stream), 857 bytes, request-id absent, intermediary headers transfer-encoding. This was the non-streaming retry of streaming request (no Anthropic request-id), which failed with: no_events, StreamNoEventsError; 1 stream event received, first after [..] ms, none in the final 1 ms.",
+            "error": "API Error: API returned an empty or malformed response (HTTP 200) — check for a proxy or gateway intercepting the request. Response: content-type event-stream, body is an event stream (the non-streaming request was answered with a stream), 857 bytes, request-id absent, intermediary headers transfer-encoding. This was the non-streaming retry of streaming request (no Anthropic request-id), which failed with: no_events, StreamNoEventsError; 1 stream event received, first after {{claudeFirstEventLatency}} ms, none in the final {{claudeFinalEventWindow}} ms.",
             "turnId": "{{uuid}}",
             "type": "agent-run-failed"
           }
@@ -3038,7 +3038,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "API Error: API returned an empty or malformed response (HTTP 200) — check for a proxy or gateway intercepting the request. Response: content-type event-stream, body is an event stream (the non-streaming request was answered with a stream), 857 bytes, request-id absent, intermediary headers transfer-encoding. This was the non-streaming retry of streaming request (no Anthropic request-id), which failed with: no_events, StreamNoEventsError; 1 stream event received, first after [..] ms, none in the final 1 ms.",
+                  "content": "API Error: API returned an empty or malformed response (HTTP 200) — check for a proxy or gateway intercepting the request. Response: content-type event-stream, body is an event stream (the non-streaming request was answered with a stream), 857 bytes, request-id absent, intermediary headers transfer-encoding. This was the non-streaming retry of streaming request (no Anthropic request-id), which failed with: no_events, StreamNoEventsError; 1 stream event received, first after {{claudeFirstEventLatency}} ms, none in the final {{claudeFinalEventWindow}} ms.",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },

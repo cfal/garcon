@@ -2434,7 +2434,7 @@
     ]
   },
   "scripted Claude background settlement > retains native cron requests and their results on reload": {
-    "projection": 5,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2662,11 +2662,11 @@
               {
                 "message": {
                   "content": {
-                    "raw": "Scheduled one-shot task [..]. Session-only (not written to disk, dies when Claude exits). It will fire once then auto-delete.",
+                    "raw": "Scheduled one-shot task {{token1}} (0 9 1 1 *). Next run: Jan 1 {{claudeCronTime}}. Session-only (not written to disk, dies when Claude exits). It will fire once then auto-delete.",
                     "toolUseResult": {
                       "durable": false,
                       "humanSchedule": "0 9 1 1 *",
-                      "id": "[..hex:8]",
+                      "id": "{{token1}}",
                       "nextFireAt": "[..]",
                       "recurring": false
                     }
@@ -2713,14 +2713,14 @@
               {
                 "message": {
                   "content": {
-                    "raw": "[..]: Review fixture",
+                    "raw": "{{token1}} — 0 9 1 1 * (one-shot) [session-only], next run Jan 1 {{claudeCronTime}}: Review fixture",
                     "toolUseResult": {
                       "jobs": [
                         {
                           "cron": "0 9 1 1 *",
                           "durable": false,
                           "humanSchedule": "0 9 1 1 *",
-                          "id": "[..hex:8]",
+                          "id": "{{token1}}",
                           "nextFireAt": "[..]",
                           "prompt": "Review fixture"
                         }
@@ -3768,11 +3768,11 @@
               {
                 "message": {
                   "content": {
-                    "raw": "Scheduled one-shot task [..]. Session-only (not written to disk, dies when Claude exits). It will fire once then auto-delete.",
+                    "raw": "Scheduled one-shot task {{token1}} (0 9 1 1 *). Next run: Jan 1 {{claudeCronTime}}. Session-only (not written to disk, dies when Claude exits). It will fire once then auto-delete.",
                     "toolUseResult": {
                       "durable": false,
                       "humanSchedule": "0 9 1 1 *",
-                      "id": "[..]",
+                      "id": "{{token1}}",
                       "nextFireAt": "[..]",
                       "recurring": false
                     }
@@ -3799,14 +3799,14 @@
               {
                 "message": {
                   "content": {
-                    "raw": "[..]: Review fixture",
+                    "raw": "{{token1}} — 0 9 1 1 * (one-shot) [session-only], next run Jan 1 {{claudeCronTime}}: Review fixture",
                     "toolUseResult": {
                       "jobs": [
                         {
                           "cron": "0 9 1 1 *",
                           "durable": false,
                           "humanSchedule": "0 9 1 1 *",
-                          "id": "[..]",
+                          "id": "{{token1}}",
                           "nextFireAt": "[..]",
                           "prompt": "Review fixture"
                         }
@@ -3837,7 +3837,24 @@
           }
         ]
       }
-    }
+    },
+    "tokenAnchors": [
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          5,
+          "messages",
+          0,
+          "message",
+          "content",
+          "raw"
+        ],
+        "slot": 0,
+        "kind": "task:8"
+      }
+    ]
   },
   "scripted Claude background settlement > settles background work before queued input and preserves continuation output on reload": {
     "projection": 6,

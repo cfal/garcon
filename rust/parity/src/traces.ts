@@ -6,7 +6,8 @@ import { NoticeRows } from './notice-order.js';
 import { receiveEvent, replyTypes, type ReceiveEvent } from './receive-order.js';
 import type { Lane } from './suite-lanes.js';
 import { comparableTerminalOrder, terminalStreamProjections } from './terminal-trace.js';
-import { aliasRetainedOpenCodeTurnMarkers, normalizePiCodemodeWallTime, PI_SCRIPTED_TOOLS_SUITE } from './trace-literals.js';
+import { aliasRetainedOpenCodeTurnMarkers, CLAUDE_BACKGROUND_SETTLE_SUITE, CLAUDE_SCRIPTED_MODEL_SUITE,
+  normalizeClaudeCronTime, normalizeClaudeMalformedLatency, normalizePiCodemodeWallTime, PI_SCRIPTED_TOOLS_SUITE } from './trace-literals.js';
 import { variableTraceLeaf } from './trace-variation.js';
 import { applyTraceTokens, learnTraceTokens } from './trace-tokens.js';
 import { RESTART_METADATA_REFRESH, isReceiveOrderPath, isUnstableOriginal, traceGroup, type TraceExclusion } from './trace-unstable.js';
@@ -112,6 +113,10 @@ export async function readTraces(
       for (const record of records) {
         if (record.stream === 'broadcasts') record.value = normalizePiCodemodeWallTime(record.value);
       }
+    }
+    if (suite === CLAUDE_BACKGROUND_SETTLE_SUITE || suite === CLAUDE_SCRIPTED_MODEL_SUITE) {
+      const normalize = suite === CLAUDE_BACKGROUND_SETTLE_SUITE ? normalizeClaudeCronTime : normalizeClaudeMalformedLatency;
+      for (const record of records) if (record.stream !== 'http') record.value = normalize(record.value);
     }
     if (/^integration-tests\/tests\/server\/opencode-scripted-(queue|interrupt)\.test\.ts$/.test(suite)) {
       const byTest = new Map<string, Map<string, string>>();
