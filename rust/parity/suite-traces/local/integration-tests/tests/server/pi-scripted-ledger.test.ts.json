@@ -1,6 +1,6 @@
 {
   "commits exact steer input before the real Pi input hook": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -801,7 +801,7 @@
     }
   },
   "commits input before Pi starts and stores session and provider events in order": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1954,7 +1954,7 @@
     }
   },
   "keeps a Pi failure and recovery on their own ledger while another source is active": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3511,7 +3511,7 @@
     }
   },
   "keeps an established Pi source after a fresh start fails": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -4802,7 +4802,7 @@
     }
   },
   "records one core interruption before a held Pi turn can finish": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

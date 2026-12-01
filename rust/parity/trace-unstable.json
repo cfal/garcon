@@ -1,5 +1,19 @@
 [
   {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-model.test.ts",
+    "test": "OpenCode against a scripted model > completes concurrent chats in two project directories without cross-attribution",
+    "path": "$.broadcasts",
+    "reason": "Concurrent starts admit either path first. Socket 1's recent-path snapshots in original runs 1 and 3 list [project/b] then [project/a, project/b]; run 2 lists [project/a] then [project/b, project/a]. Both snapshots are delivered and contain the right paths for the winning admission order."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-model.test.ts",
+    "test": "OpenCode against a scripted model > completes concurrent chats in two project directories without cross-attribution",
+    "path": "$.broadcasts",
+    "reason": "Concurrent starts admit either path first. Socket 1's recent-path snapshots in original runs 1 and 2 list [project/a] then [project/b, project/a]; run 3 lists [project/b] then [project/a, project/b]. Both snapshots are delivered and contain the right paths for the winning admission order."
+  },
+  {
     "lane": "local",
     "suite": "integration-tests/tests/server/shell-authoring.test.ts",
     "test": "agent commands can start and resume Shell tasks",
@@ -1288,27 +1302,6 @@
     "reason": "2 orders in three original samples (runs 1/2 vs 3). Run 1 vs 3, socket 1 index 17: chat-messages for chat 1 (3,3) vs settings-changed (changed span [17,21) vs [17,21); 31/31 total)."
   },
   {
-    "lane": "controller-dials",
-    "suite": "integration-tests/tests/server/pi-scripted-tools.test.ts",
-    "test": "runs Pi codemode worker assets and renders tool discovery with canonical messages",
-    "path": "$.broadcasts",
-    "reason": "The codemode result on socket 1 printed a wall time of 0.1 seconds in original runs 1 and 3, and 0.2 seconds in run 2."
-  },
-  {
-    "lane": "worker-dials",
-    "suite": "integration-tests/tests/server/pi-scripted-tools.test.ts",
-    "test": "runs Pi codemode worker assets and renders tool discovery with canonical messages",
-    "path": "$.broadcasts",
-    "reason": "The codemode result on socket 1 printed a wall time of 0.2 seconds in original runs 1 and 2, and 0.1 seconds in run 3."
-  },
-  {
-    "lane": "local",
-    "suite": "integration-tests/tests/server/pi-scripted-tools.test.ts",
-    "test": "runs Pi codemode worker assets and renders tool discovery with canonical messages",
-    "path": "$.broadcasts",
-    "reason": "Three original recordings printed a codemode wall time of 0.1 seconds on socket 1; an independent original gate printed 0.2 seconds."
-  },
-  {
     "lane": "local",
     "suite": "integration-tests/tests/server/lazy-native-sessions.test.ts",
     "test": "startup and ledger reads do not require native history (remote-controller-dials)",
@@ -1377,5 +1370,47 @@
     "test": "scripted provider agent commands > claude accepts a child start with model-only selection and receives its private result through its real binary",
     "path": "$.broadcasts",
     "reason": "Control disposition race (known-differences.md#accepted-interleaving): parent ordinals 5-7 are terminal, acknowledgment, terminal when queued; ordinals 5-6 are acknowledgment, terminal when steered. Both deliver the acknowledgment once. No single golden represents both branches."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/claude-scripted-persistence.test.ts",
+    "test": "scripted Claude persistence > preserves parallel tool branches through reload, fork, and resume",
+    "path": "$.broadcasts",
+    "reason": "The original reload can store the parallel tool results in either completion order: SCRIPTED_PARALLEL_ALPHA then SCRIPTED_PARALLEL_BETA, or BETA then ALPHA. Both literal results are present; no single strict golden represents both orders."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/claude-scripted-persistence.test.ts",
+    "test": "scripted Claude persistence > preserves parallel tool branches through reload, fork, and resume",
+    "path": "$.broadcasts",
+    "reason": "The original reload can store the parallel tool results in either completion order: SCRIPTED_PARALLEL_ALPHA then SCRIPTED_PARALLEL_BETA, or BETA then ALPHA. Both literal results are present; no single strict golden represents both orders."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/claude-scripted-persistence.test.ts",
+    "test": "scripted Claude persistence > preserves parallel tool branches through reload, fork, and resume",
+    "path": "$.broadcasts",
+    "reason": "The original reload can store the parallel tool results in either completion order: SCRIPTED_PARALLEL_ALPHA then SCRIPTED_PARALLEL_BETA, or BETA then ALPHA. Both literal results are present; no single strict golden represents both orders."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/shell-continuity.test.ts",
+    "test": "Shell output and side effects survive reconnect without replay (remote-executor-dials)",
+    "path": "$.broadcasts",
+    "reason": "Two orders in three held Bun captures: runs 1/2 have 50 socket-1 frames and run 3 has 47. Reconnect sometimes publishes a brief running/working pair plus another executor-state frame before replay; optimized native matches the 47-frame original's contract tracks."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/pull-request-reviews.test.ts",
+    "test": "reviews a pull request in a chat and posts it once through the executor's gh (in-process)",
+    "path": "$.broadcasts",
+    "reason": "Three original captures have 17, 16, and 17 pull-request-reviews-invalidated frames on socket 1. The second capture has one fewer invalidation before the second review chat starts, not a missing capture tail. The original publication count has no single golden."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/scripted-agent-commands.test.ts",
+    "test": "scripted provider agent commands > claude reports exact snapshot-child results and repairs a malformed resume with literal prompts through its real binary",
+    "path": "$.broadcasts",
+    "reason": "Control disposition race (known-differences.md#accepted-interleaving): three Bun runs queue the start and resume acknowledgments after their source terminals, ending parent turns at ordinals 6, 11, 13, 18. Activity is working, complete, null, working, complete, working, complete, null, working, complete. Two release native captures steer both acknowledgments into the running turns, ending at 10 and 16 with activity working, complete, working, complete. Both deliver each accepted and completed result exactly once; both capture the final terminal. No single golden represents both turn structures."
   }
 ]

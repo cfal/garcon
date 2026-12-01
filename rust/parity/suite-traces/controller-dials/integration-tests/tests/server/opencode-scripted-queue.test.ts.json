@@ -1,6 +1,6 @@
 {
   "scripted OpenCode queue lifecycle > cancels a queued turn before any model request": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -133,7 +133,7 @@
                 "entries": [
                   {
                     "attachments": [],
-                    "content": "[..base64url:77]",
+                    "content": "SCRIPTED_OPENCODE_QUEUE_CANCEL_QUEUED_PROMPT_{{marker2}}",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "turn",
@@ -159,7 +159,7 @@
                 "entries": [
                   {
                     "attachments": [],
-                    "content": "[..base64url:77]",
+                    "content": "SCRIPTED_OPENCODE_QUEUE_CANCEL_QUEUED_PROMPT_{{marker2}}",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "turn",
@@ -168,7 +168,7 @@
                   },
                   {
                     "attachments": [],
-                    "content": "[..base64url:79]",
+                    "content": "SCRIPTED_OPENCODE_QUEUE_CANCEL_SURVIVOR_PROMPT_{{marker3}}",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "turn",
@@ -194,7 +194,7 @@
                 "entries": [
                   {
                     "attachments": [],
-                    "content": "[..base64url:79]",
+                    "content": "SCRIPTED_OPENCODE_QUEUE_CANCEL_SURVIVOR_PROMPT_{{marker3}}",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "turn",
@@ -255,7 +255,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:77]",
+                  "content": "SCRIPTED_OPENCODE_QUEUE_CANCEL_ACTIVE_PROMPT_{{marker1}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -285,7 +285,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:76]",
+                  "content": "SCRIPTED_OPENCODE_QUEUE_CANCEL_ACTIVE_REPLY_{{marker4}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -313,7 +313,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:79]",
+                  "content": "SCRIPTED_OPENCODE_QUEUE_CANCEL_SURVIVOR_PROMPT_{{marker3}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -326,7 +326,7 @@
             "resendCandidates": [
               {
                 "attachmentNames": [],
-                "content": "[..base64url:79]",
+                "content": "SCRIPTED_OPENCODE_QUEUE_CANCEL_SURVIVOR_PROMPT_{{marker3}}",
                 "ordinal": 5
               }
             ],
@@ -340,7 +340,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:78]",
+                  "content": "SCRIPTED_OPENCODE_QUEUE_CANCEL_SURVIVOR_REPLY_{{marker5}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -1164,7 +1164,7 @@
     }
   },
   "scripted OpenCode queue lifecycle > deduplicates a repeated client request identity": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1292,7 +1292,7 @@
                 "entries": [
                   {
                     "attachments": [],
-                    "content": "[..base64url:74]",
+                    "content": "SCRIPTED_OPENCODE_QUEUE_DUP_QUEUED_PROMPT_{{marker2}}",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "turn",
@@ -1353,7 +1353,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:74]",
+                  "content": "SCRIPTED_OPENCODE_QUEUE_DUP_ACTIVE_PROMPT_{{marker1}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -1383,7 +1383,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:73]",
+                  "content": "SCRIPTED_OPENCODE_QUEUE_DUP_ACTIVE_REPLY_{{marker3}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -1411,7 +1411,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:74]",
+                  "content": "SCRIPTED_OPENCODE_QUEUE_DUP_QUEUED_PROMPT_{{marker2}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -1424,7 +1424,7 @@
             "resendCandidates": [
               {
                 "attachmentNames": [],
-                "content": "[..base64url:74]",
+                "content": "SCRIPTED_OPENCODE_QUEUE_DUP_QUEUED_PROMPT_{{marker2}}",
                 "ordinal": 5
               }
             ],
@@ -1438,7 +1438,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:73]",
+                  "content": "SCRIPTED_OPENCODE_QUEUE_DUP_QUEUED_REPLY_{{marker4}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -2247,7 +2247,7 @@
     }
   },
   "scripted OpenCode queue lifecycle > dispatches queued turns FIFO after a held active turn": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2421,7 +2421,7 @@
                 "entries": [
                   {
                     "attachments": [],
-                    "content": "[..base64url:70]",
+                    "content": "SCRIPTED_OPENCODE_QUEUE_SECOND_PROMPT_{{marker2}}",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "turn",
@@ -2447,7 +2447,7 @@
                 "entries": [
                   {
                     "attachments": [],
-                    "content": "[..base64url:70]",
+                    "content": "SCRIPTED_OPENCODE_QUEUE_SECOND_PROMPT_{{marker2}}",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "turn",
@@ -2456,7 +2456,7 @@
                   },
                   {
                     "attachments": [],
-                    "content": "[..base64url:69]",
+                    "content": "SCRIPTED_OPENCODE_QUEUE_THIRD_PROMPT_{{marker3}}",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "turn",
@@ -2482,7 +2482,7 @@
                 "entries": [
                   {
                     "attachments": [],
-                    "content": "[..base64url:69]",
+                    "content": "SCRIPTED_OPENCODE_QUEUE_THIRD_PROMPT_{{marker3}}",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "turn",
@@ -2554,7 +2554,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:69]",
+                  "content": "SCRIPTED_OPENCODE_QUEUE_FIRST_PROMPT_{{marker1}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -2584,7 +2584,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:68]",
+                  "content": "SCRIPTED_OPENCODE_QUEUE_FIRST_REPLY_{{marker4}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -2612,7 +2612,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:70]",
+                  "content": "SCRIPTED_OPENCODE_QUEUE_SECOND_PROMPT_{{marker2}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -2625,7 +2625,7 @@
             "resendCandidates": [
               {
                 "attachmentNames": [],
-                "content": "[..base64url:70]",
+                "content": "SCRIPTED_OPENCODE_QUEUE_SECOND_PROMPT_{{marker2}}",
                 "ordinal": 5
               }
             ],
@@ -2639,7 +2639,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:69]",
+                  "content": "SCRIPTED_OPENCODE_QUEUE_SECOND_REPLY_{{marker5}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -2667,7 +2667,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:69]",
+                  "content": "SCRIPTED_OPENCODE_QUEUE_THIRD_PROMPT_{{marker3}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -2680,7 +2680,7 @@
             "resendCandidates": [
               {
                 "attachmentNames": [],
-                "content": "[..base64url:69]",
+                "content": "SCRIPTED_OPENCODE_QUEUE_THIRD_PROMPT_{{marker3}}",
                 "ordinal": 8
               }
             ],
@@ -2694,7 +2694,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:68]",
+                  "content": "SCRIPTED_OPENCODE_QUEUE_THIRD_REPLY_{{marker6}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -3694,7 +3694,7 @@
     }
   },
   "scripted OpenCode queue lifecycle > pauses and resumes without sending paused entries to OpenCode": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3822,7 +3822,7 @@
                 "entries": [
                   {
                     "attachments": [],
-                    "content": "[..base64url:76]",
+                    "content": "SCRIPTED_OPENCODE_QUEUE_PAUSE_QUEUED_PROMPT_{{marker2}}",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "turn",
@@ -3848,7 +3848,7 @@
                 "entries": [
                   {
                     "attachments": [],
-                    "content": "[..base64url:76]",
+                    "content": "SCRIPTED_OPENCODE_QUEUE_PAUSE_QUEUED_PROMPT_{{marker2}}",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "turn",
@@ -3878,7 +3878,7 @@
                 "entries": [
                   {
                     "attachments": [],
-                    "content": "[..base64url:76]",
+                    "content": "SCRIPTED_OPENCODE_QUEUE_PAUSE_QUEUED_PROMPT_{{marker2}}",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "turn",
@@ -3939,7 +3939,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:76]",
+                  "content": "SCRIPTED_OPENCODE_QUEUE_PAUSE_ACTIVE_PROMPT_{{marker1}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -3969,7 +3969,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:75]",
+                  "content": "SCRIPTED_OPENCODE_QUEUE_PAUSE_ACTIVE_REPLY_{{marker3}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -3997,7 +3997,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:76]",
+                  "content": "SCRIPTED_OPENCODE_QUEUE_PAUSE_QUEUED_PROMPT_{{marker2}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -4010,7 +4010,7 @@
             "resendCandidates": [
               {
                 "attachmentNames": [],
-                "content": "[..base64url:76]",
+                "content": "SCRIPTED_OPENCODE_QUEUE_PAUSE_QUEUED_PROMPT_{{marker2}}",
                 "ordinal": 5
               }
             ],
@@ -4024,7 +4024,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:75]",
+                  "content": "SCRIPTED_OPENCODE_QUEUE_PAUSE_QUEUED_REPLY_{{marker4}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -4843,7 +4843,7 @@
     }
   },
   "scripted OpenCode queue lifecycle > removes a failed head and pauses the remaining queue": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -4931,7 +4931,7 @@
           {
             "chatId": "{{chatId1}}",
             "clientRequestId": "{{uuid}}",
-            "error": "[..base64url:74]",
+            "error": "SCRIPTED_OPENCODE_QUEUE_FAIL_QUEUED_FAULT_{{marker5}}",
             "turnId": "{{uuid}}",
             "type": "agent-run-failed"
           }
@@ -5035,7 +5035,7 @@
                 "entries": [
                   {
                     "attachments": [],
-                    "content": "[..base64url:75]",
+                    "content": "SCRIPTED_OPENCODE_QUEUE_FAIL_QUEUED_PROMPT_{{marker2}}",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "turn",
@@ -5061,7 +5061,7 @@
                 "entries": [
                   {
                     "attachments": [],
-                    "content": "[..base64url:75]",
+                    "content": "SCRIPTED_OPENCODE_QUEUE_FAIL_QUEUED_PROMPT_{{marker2}}",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "turn",
@@ -5070,7 +5070,7 @@
                   },
                   {
                     "attachments": [],
-                    "content": "[..base64url:77]",
+                    "content": "SCRIPTED_OPENCODE_QUEUE_FAIL_SURVIVOR_PROMPT_{{marker3}}",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "turn",
@@ -5096,7 +5096,7 @@
                 "entries": [
                   {
                     "attachments": [],
-                    "content": "[..base64url:77]",
+                    "content": "SCRIPTED_OPENCODE_QUEUE_FAIL_SURVIVOR_PROMPT_{{marker3}}",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "turn",
@@ -5128,7 +5128,7 @@
                 "entries": [
                   {
                     "attachments": [],
-                    "content": "[..base64url:77]",
+                    "content": "SCRIPTED_OPENCODE_QUEUE_FAIL_SURVIVOR_PROMPT_{{marker3}}",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "turn",
@@ -5165,7 +5165,7 @@
                 "entries": [
                   {
                     "attachments": [],
-                    "content": "[..base64url:77]",
+                    "content": "SCRIPTED_OPENCODE_QUEUE_FAIL_SURVIVOR_PROMPT_{{marker3}}",
                     "createdAt": "{{timestamp}}",
                     "id": "{{uuid}}",
                     "kind": "turn",
@@ -5237,7 +5237,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:75]",
+                  "content": "SCRIPTED_OPENCODE_QUEUE_FAIL_ACTIVE_PROMPT_{{marker1}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -5267,7 +5267,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:74]",
+                  "content": "SCRIPTED_OPENCODE_QUEUE_FAIL_ACTIVE_REPLY_{{marker4}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -5295,7 +5295,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:75]",
+                  "content": "SCRIPTED_OPENCODE_QUEUE_FAIL_QUEUED_PROMPT_{{marker2}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -5308,7 +5308,7 @@
             "resendCandidates": [
               {
                 "attachmentNames": [],
-                "content": "[..base64url:75]",
+                "content": "SCRIPTED_OPENCODE_QUEUE_FAIL_QUEUED_PROMPT_{{marker2}}",
                 "ordinal": 5
               }
             ],
@@ -5322,7 +5322,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "Model provider retrying (attempt 1): [..base64url:74]. Next attempt at {{timestamp}}.",
+                  "content": "Model provider retrying (attempt 1): SCRIPTED_OPENCODE_QUEUE_FAIL_QUEUED_FAULT_{{marker5}}. Next attempt at {{timestamp}}.",
                   "timestamp": "{{timestamp}}",
                   "title": "Provider retry",
                   "type": "transcript-notice"
@@ -5341,7 +5341,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "Model provider retrying (attempt 2): [..base64url:74]. Next attempt at {{timestamp}}.",
+                  "content": "Model provider retrying (attempt 2): SCRIPTED_OPENCODE_QUEUE_FAIL_QUEUED_FAULT_{{marker5}}. Next attempt at {{timestamp}}.",
                   "timestamp": "{{timestamp}}",
                   "title": "Provider retry",
                   "type": "transcript-notice"
@@ -5360,7 +5360,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "Model provider retrying (attempt 3): [..base64url:74]. Next attempt at {{timestamp}}.",
+                  "content": "Model provider retrying (attempt 3): SCRIPTED_OPENCODE_QUEUE_FAIL_QUEUED_FAULT_{{marker5}}. Next attempt at {{timestamp}}.",
                   "timestamp": "{{timestamp}}",
                   "title": "Provider retry",
                   "type": "transcript-notice"
@@ -5379,7 +5379,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "Model provider retrying (attempt 4): [..base64url:74]. Next attempt at {{timestamp}}.",
+                  "content": "Model provider retrying (attempt 4): SCRIPTED_OPENCODE_QUEUE_FAIL_QUEUED_FAULT_{{marker5}}. Next attempt at {{timestamp}}.",
                   "timestamp": "{{timestamp}}",
                   "title": "Provider retry",
                   "type": "transcript-notice"
@@ -5398,7 +5398,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "Model provider retrying (attempt 5): [..base64url:74]. Next attempt at {{timestamp}}.",
+                  "content": "Model provider retrying (attempt 5): SCRIPTED_OPENCODE_QUEUE_FAIL_QUEUED_FAULT_{{marker5}}. Next attempt at {{timestamp}}.",
                   "timestamp": "{{timestamp}}",
                   "title": "Provider retry",
                   "type": "transcript-notice"
@@ -5417,7 +5417,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:74]",
+                  "content": "SCRIPTED_OPENCODE_QUEUE_FAIL_QUEUED_FAULT_{{marker5}}",
                   "timestamp": "{{timestamp}}",
                   "type": "error"
                 },
@@ -5445,7 +5445,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:77]",
+                  "content": "SCRIPTED_OPENCODE_QUEUE_FAIL_SURVIVOR_PROMPT_{{marker3}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -5458,7 +5458,7 @@
             "resendCandidates": [
               {
                 "attachmentNames": [],
-                "content": "[..base64url:77]",
+                "content": "SCRIPTED_OPENCODE_QUEUE_FAIL_SURVIVOR_PROMPT_{{marker3}}",
                 "ordinal": 13
               }
             ],
@@ -5472,7 +5472,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:76]",
+                  "content": "SCRIPTED_OPENCODE_QUEUE_FAIL_SURVIVOR_REPLY_{{marker6}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },

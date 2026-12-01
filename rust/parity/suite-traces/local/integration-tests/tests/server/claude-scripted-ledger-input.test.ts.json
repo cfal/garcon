@@ -1,6 +1,6 @@
 {
   "[TLV5-L04.01-CLAUDE-SCRIPTED-01] [TLV5-L05.01-CLAUDE-SCRIPTED-01] [TLV5-L06.02-CLAUDE-SCRIPTED-01] commits input before Claude starts and orders the session and turn rows": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1155,7 +1155,7 @@
     }
   },
   "[TLV5-L04.02-CLAUDE-SCRIPTED-01] commits the addressed steer before the real Claude CLI receives it": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2080,7 +2080,7 @@
     }
   },
   "[TLV5-L07.07-CLAUDE-SCRIPTED-01] a fresh CLI startup failure leaves the established source intact": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3578,7 +3578,7 @@
     }
   },
   "reports a missing Claude executable on the receipt, broadcast, and ledger": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

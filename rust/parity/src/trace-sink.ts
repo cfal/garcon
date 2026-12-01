@@ -6,7 +6,8 @@ import { normalizeBody, normalizeValue, type Normalization } from './normalize.j
 import { replyTypes } from './receive-order.js';
 import { currentTraceTest, type TraceTest } from './trace-context.js';
 import {
-  aliasCodexReadlineEchoes, aliasOpenCodePermissionIds, CODEX_READLINE_MARKER, OPENCODE_PERMISSIONS_SUITE, traceId,
+  aliasCodexReadlineEchoes, aliasOpenCodePermissionIds, CODEX_READLINE_MARKER, OPENCODE_PERMISSIONS_SUITE,
+  OPENCODE_TURN_MARKER_LABEL, traceId,
   type FixtureAliasKind, type FixtureTraceAlias,
 } from './trace-literals.js';
 import { traceGroup } from './trace-unstable.js';
@@ -37,7 +38,7 @@ const FIXTURE_PATH = /(?:\/[^/\s"'\\?&=#]+)*\/garcon-[\w-]+-[a-zA-Z0-9]{6}\b/g;
 const LOOPBACK = /\b(https?|wss?):\/\/(?:127\.0\.0\.1|localhost):(\d+)\b/g;
 const CHAT_ID = /\b\d{16}\b/g;
 const FIXTURE_PROVIDER = /\bintegration_fake_[a-z0-9_]+_[0-9a-f]{6}\b/g;
-const SCRIPTED_MARKER = /(SCRIPTED_(?:(?:CODEX|OPENCODE_PERMISSION)_[A-Z_]+|PI_[A-Z0-9_]+))_[0-9a-f]{32}\b/g;
+const SCRIPTED_MARKER = new RegExp(`(SCRIPTED_(?:(?:CODEX|OPENCODE_PERMISSION|${OPENCODE_TURN_MARKER_LABEL})_[A-Z_]+|PI_[A-Z0-9_]+))_[0-9a-f]{32}\\b`, 'g');
 const LEGACY_SCRIPTED_MARKER = /(SCRIPTED_(?:CLAUDE|OPENCODE_COMPACTION)_[A-Z_]+)_[0-9a-f]{32}\b/g;
 
 export function aliasTraceFixture(kind: FixtureAliasKind, literal: string, ...otherForms: string[]): void {

@@ -5,7 +5,6 @@ use garcon_agents_common::shared::{
     single_query_input::capture_single_query_input_failure,
 };
 use garcon_agents_common::spawn_failure::spawn_failure_in;
-use garcon_base::event_loop::{microtask_hop, spawn_started};
 use garcon_contract::chat_modes::{PermissionMode, ThinkingMode};
 use garcon_interface::abort_signal::AbortSignal;
 use garcon_interface::resources::ExecutorResult;
@@ -47,7 +46,8 @@ pub async fn run_single_query(
         timeout_ms: timeout_ms.as_ref(),
     };
     with_single_query_control(control, |signal| async move {
-        spawn_started(async move {
+        // Cancellation can drop the wait before the temporary files are removed.
+        tokio::task::spawn_local(async move {
             run_query_in_directory(prompt, options, signal.token().clone()).await
         })
         .await?
@@ -82,9 +82,7 @@ async fn run_query_in_directory(
             .tempdir()
             .map(tempfile::TempDir::keep)
     })
-    .await;
-    microtask_hop().await;
-    let directory = directory??;
+    .await??;
     let output_path = directory.join("last-message.txt");
     let result = async {
         let args = exec_args(working_directory, &output_path, &options)?;

@@ -1,6 +1,6 @@
 {
   "completes a real handled prompt in a adopt session without losing the next turn": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1031,7 +1031,7 @@
     }
   },
   "completes a real handled prompt in a established session without losing the next turn": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2305,7 +2305,7 @@
     }
   },
   "completes a real handled prompt in a new session without losing the next turn": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3280,7 +3280,7 @@
     }
   },
   "finishes a handled extension command before shutdown and respawns for the next turn": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

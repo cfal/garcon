@@ -5,7 +5,7 @@
 //! ('opencode')`, and the same for every other CLI), so the lookup lives once
 //! here for every integration. The behavior is the one Bun 1.4.3 showed on
 //! generated PATH layouts on Linux as an unprivileged user;
-//! `tests/which_oracle.rs` replays those layouts against this module.
+//! `tests/integration/which_oracle.rs` replays those layouts against this module.
 //!
 //! - A name without a separator is searched on PATH, split at `:`, in order.
 //!   An empty segment is skipped; it does not stand for the working directory.

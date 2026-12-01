@@ -1,6 +1,6 @@
 {
   "scripted Codex fork while running > forks streamed ledger points and rejects only a replaced view": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

@@ -434,6 +434,34 @@ test('frees the stored position of a controller notice written outside a turn, w
     .toStartWith('$.chatOrder.turnRows');
 });
 
+test('accepts the resume outcome on either side of the garcon-stop-agent parent terminal', () => {
+  const row = (ordinal: number, payload: Record<string, Json> = {}) => frame('parent', 'chat-messages', {
+    firstOrdinal: ordinal, lastOrdinal: ordinal, transcriptViewId: 'view', messages: [], ...payload,
+  });
+  const terminal = (ordinal: number) => row(ordinal, { turnId: 'parent-turn' });
+  const notice = (ordinal: number, type = 'agent-resume-outcome', status = 'rejected') => row(ordinal, {
+    messages: [{ ordinal, message: { type: 'transcript-notice', detail: { type, status } } }],
+  });
+  const finished = frame('parent', 'agent-run-finished', { turnId: 'parent-turn' });
+  const compare = (goldens: Traces, actual: Traces) => compareSuiteTrace(suite, { goldens, known: [], exclusions: [] }, actual, 'rust');
+  const remote = capture(row(12), notice(13), terminal(14), finished, row(15));
+  const after = capture(row(12), terminal(13), finished, notice(14), row(15));
+  expect(compare(remote, after)).toMatchObject({ problems: [], receiveOrder: [{ kind: 'accepted interleaving' }] });
+  for (const invalid of [
+    capture(row(12), terminal(13), finished, row(14)),
+    capture(row(12), terminal(13), finished, notice(14, 'agent-resume-outcome', 'accepted'), row(15)),
+    capture(row(12), terminal(13), finished, notice(15), row(16)),
+    capture(row(12), terminal(13), finished, notice(13), row(14)),
+    capture(row(12), terminal(13), finished, notice(12), row(14)),
+  ]) expect(compare(remote, invalid).problems).toHaveLength(1);
+  const start = (ordinal: number) => notice(ordinal, 'agent-start-outcome');
+  expect(compare(capture(row(12), start(13), notice(14), terminal(15), finished),
+    capture(row(12), notice(13), terminal(14), finished, start(15))).problems).toHaveLength(1);
+  const unlisted = (ordinal: number) => notice(ordinal, 'resume-diagnostic');
+  expect(compare(capture(row(12), unlisted(13), terminal(14), finished),
+    capture(row(12), terminal(13), finished, unlisted(14))).problems).toHaveLength(1);
+});
+
 test('collapses a repeated search status pulse but keeps its payloads and order exact', () => {
   const status = (phase: string, queuedJobs: number, resync: Json = null) => frame(null, 'transcript-search-status', { status: { phase, queuedJobs, resync } });
   const rebuilding = status('rebuilding', 1);

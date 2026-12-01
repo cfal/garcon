@@ -1081,7 +1081,7 @@
     ]
   },
   "scripted provider agent commands > codex accepts a child start with explicit selection and receives its private result through its real binary": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2498,7 +2498,7 @@
     }
   },
   "scripted provider agent commands > codex accepts a child start with inherited selection and receives its private result through its real binary": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -4477,7 +4477,7 @@
     ]
   },
   "scripted provider agent commands > codex accepts a schedule with explicit selection and receives its private result through its real binary": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -5376,7 +5376,7 @@
     }
   },
   "scripted provider agent commands > codex reports exact snapshot-child results and repairs a malformed resume with literal prompts through its real binary": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -6810,9 +6810,10 @@
               "detail": [
                 "{{view1}}",
                 11,
-                11,
+                12,
                 [
-                  11
+                  11,
+                  12
                 ]
               ]
             },
@@ -6821,10 +6822,9 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                12,
+                13,
                 13,
                 [
-                  12,
                   13
                 ]
               ]
@@ -6836,30 +6836,6 @@
                 "{{view1}}",
                 14,
                 14,
-                [
-                  14
-                ]
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                15,
-                15,
-                [
-                  15
-                ]
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                16,
-                16,
                 []
               ]
             }
@@ -7087,10 +7063,22 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
+                11,
                 12,
+                [
+                  11,
+                  12
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                13,
                 13,
                 [
-                  12,
                   13
                 ]
               ]
@@ -7100,20 +7088,8 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                15,
-                15,
-                [
-                  15
-                ]
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                16,
-                16,
+                14,
+                14,
                 []
               ]
             },
@@ -7218,16 +7194,6 @@
       "viewMessages": {
         "1": {
           "{{chatId1}}": [
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
-            },
             {
               "type": "chat-messages",
               "chat": "{{chatId1}}",
@@ -7388,6 +7354,16 @@
       "viewNotices": {
         "1": {
           "{{chatId1}}": [
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": "{{view1}}"
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": "{{view1}}"
+            },
             {
               "type": "chat-messages",
               "chat": "{{chatId1}}",
@@ -7820,7 +7796,7 @@
     }
   },
   "scripted provider agent commands > opencode accepts a schedule and consumes its result at an active tool boundary": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -8742,7 +8718,7 @@
     }
   },
   "scripted provider agent commands > opencode receives child acknowledgment and completion at active Bash boundaries": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -10366,7 +10342,7 @@
     }
   },
   "scripted provider agent commands > pi accepts a schedule with explicit selection and receives its private result through its real binary": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -11383,7 +11359,7 @@
     }
   },
   "scripted provider agent commands > pi receives child acknowledgment and completion at active Bash boundaries": {
-    "projection": 4,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
