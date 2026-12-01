@@ -31,6 +31,7 @@ tokio-util.workspace = true
 uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
+garcon-base = { workspace = true, features = ["test-support"] }
 garcon-interface = { workspace = true, features = ["test-support"] }
 garcon-agents-common = { workspace = true, features = ["test-support"] }
 garcon-cases.workspace = true

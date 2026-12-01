@@ -985,7 +985,8 @@ impl ClaudeCli {
             let input = turn.protocol.borrow_mut().observe_input(message);
             match input {
                 Some(ClaudeTurnInputEvent::Started { source }) => {
-                    (turn.operation.publish)(AgentRuntimeEvent::Steerable);
+                    self.publisher
+                        .event(&session.id, &turn, AgentRuntimeEvent::Steerable);
                     let details = cli_log_fields([
                         ("chatId", json!(session.chat_id)),
                         ("runId", json!(turn.operation.run_id)),

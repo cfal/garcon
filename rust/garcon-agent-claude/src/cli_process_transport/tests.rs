@@ -106,6 +106,135 @@ async fn drains_real_cli_pipes_and_preserves_ordered_json_lines_and_redacted_std
 }
 
 #[tokio::test]
+async fn signalling_a_live_child_keeps_its_exit_observable() {
+    use tokio::io::{AsyncBufReadExt, BufReader};
+
+    let directory = tempfile::tempdir().unwrap();
+    let mut child = spawn_claude_subprocess(ClaudeProcessOptions {
+        executable: "bun".into(),
+        arguments: vec![
+            "-e".into(),
+            "console.log('ready'); setInterval(() => {}, 1000);".into(),
+        ],
+        cwd: directory.path().to_owned(),
+        environment: std::env::vars_os().collect(),
+    })
+    .unwrap();
+    let mut stdout = BufReader::new(child.stdout.take().unwrap());
+    let mut ready = String::new();
+    let limit = Duration::from_secs(5);
+    tokio::time::timeout(limit, stdout.read_line(&mut ready))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(ready.trim_end(), "ready");
+    assert!(futures::poll!(&mut child.exited).is_pending());
+
+    (child.kill)(ClaudeProcessSignal::Sigkill).unwrap();
+    let code = tokio::time::timeout(limit, child.exited)
+        .await
+        .unwrap()
+        .unwrap();
+    #[cfg(unix)]
+    assert_eq!(code, 128 + libc::SIGKILL);
+    #[cfg(windows)]
+    assert_ne!(code, 0);
+}
+
+#[tokio::test]
+async fn stdout_driver_panic_retires_and_reaps_the_child() {
+    use garcon_base::panic_containment::test_fault;
+
+    LocalSet::new()
+        .run_until(async {
+            const FAULT: &str = "claude.test.stdout_callback";
+            let _fault = test_fault::arm_once(FAULT);
+            let directory = tempfile::tempdir().unwrap();
+            let limit = Duration::from_secs(5);
+            for panics in [true, false] {
+                let process = spawn_claude_subprocess(ClaudeProcessOptions {
+                    executable: "bun".into(),
+                    arguments: vec![
+                        "-e".into(),
+                        "console.log(JSON.stringify({ ready: true })); setInterval(() => {}, 1000);"
+                            .into(),
+                    ],
+                    cwd: directory.path().to_owned(),
+                    environment: std::env::vars_os().collect(),
+                })
+                .unwrap();
+                let (send_message, mut messages) = mpsc::unbounded_channel();
+                let (send_failure, mut failures) = mpsc::unbounded_channel();
+                let (send_exit, mut exits) = mpsc::unbounded_channel();
+                let transport = ClaudeProcessTransport::new(ClaudeProcessTransportOptions {
+                    process,
+                    logger: Rc::new(Logger::default()),
+                    session_id: "synthetic-session".into(),
+                    on_message: Rc::new(move |frame| {
+                        test_fault::maybe_panic(FAULT);
+                        let _ = send_message.send(frame);
+                    }),
+                    on_failure: Rc::new(move |failure| {
+                        let _ = send_failure.send(failure);
+                    }),
+                    on_eof: Rc::new(|| {}),
+                    on_exit: Rc::new(move |exit| {
+                        let _ = send_exit.send(exit);
+                    }),
+                    max_stdout_frame_bytes: None,
+                });
+                if panics {
+                    let failure = tokio::time::timeout(limit, failures.recv())
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    assert_eq!(failure.kind, ClaudeTransportFailureKind::Stdout);
+                    assert!(failure.message.contains("panicked"));
+                    assert!(messages.try_recv().is_err());
+                } else {
+                    let frame = tokio::time::timeout(limit, messages.recv())
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    assert_eq!(frame["ready"], true);
+                    transport.kill(ClaudeProcessSignal::Sigkill).unwrap();
+                }
+                let code = tokio::time::timeout(limit, transport.exited())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                #[cfg(unix)]
+                assert_eq!(code, 128 + libc::SIGKILL);
+                let observed = tokio::time::timeout(limit, exits.recv())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(observed.exit_code, code);
+                assert!(failures.try_recv().is_err());
+                transport.retire().await.unwrap();
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn failed_exit_observation_does_not_poison_shared_waiters() {
+    use garcon_base::panic_containment::test_fault;
+
+    let _fault = test_fault::arm_once("claude.test.wait");
+    let exit = shared_exit(
+        Box::pin(async {
+            test_fault::maybe_panic("claude.test.wait");
+            Ok(0)
+        }),
+        Rc::new(Logger::default()),
+    );
+    let (first, second) = tokio::join!(exit.clone(), exit);
+    assert_eq!(first, Err("Claude child exit observation panicked".into()));
+    assert_eq!(second, first);
+}
+
+#[tokio::test]
 async fn recognizes_malformed_and_oversized_frames_and_delivers_a_split_eof_frame() {
     LocalSet::new()
         .run_until(async {

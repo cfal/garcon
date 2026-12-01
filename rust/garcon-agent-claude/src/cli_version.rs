@@ -9,6 +9,10 @@ use std::{
 
 use futures::future::{FutureExt, LocalBoxFuture, Shared};
 use garcon_agents_common::lifecycle::process_control::terminate_gracefully;
+use garcon_base::{
+    log::create_agent_logger,
+    panic_containment::{contain_future, defer, test_fault},
+};
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{Number, trim};
 use indexmap::IndexMap;
@@ -16,9 +20,11 @@ use regress::Regex;
 use tokio::{io::AsyncReadExt, time::Instant};
 
 use crate::cli_process_transport::{
-    ClaudeExitStatus, ClaudeExitUnconfirmed, ClaudeProbeTasks, ClaudeProcessOptions, ProcessOutput,
+    ClaudeExitStatus, ClaudeExitUnconfirmed, ClaudeProbeTasks, ClaudeProcessOptions,
+    ClaudeProcessSignal, ClaudeSubprocess, ProcessOutput, shared_exit,
     spawn_claude_subprocess_with_stdin,
 };
+use crate::turn_publisher::log_panic;
 
 pub type CliVersion = [Number; 3];
 pub const MINIMUM_CLAUDE_CLI_VERSION: CliVersion = [Number(2.0), Number(1.0), Number(238.0)];
@@ -109,10 +115,24 @@ async fn probe_claude_cli_version(
         Stdio::null,
     )
     .map_err(|error| error.to_string())?;
+    let kill = process.kill.clone();
+    let mut kill_on_abandon = defer(move || {
+        let _ = kill(ClaudeProcessSignal::Sigkill);
+    });
+    let result = read_cli_version(process, tasks).await;
+    kill_on_abandon.disarm();
+    result
+}
+
+async fn read_cli_version(
+    process: ClaudeSubprocess,
+    tasks: &ClaudeProbeTasks,
+) -> Result<CliVersion, String> {
     let stdout = tokio::task::spawn_local(read_probe_output(process.stdout));
     let stderr = tokio::task::spawn_local(read_probe_output(process.stderr));
-    let exited = process.exited.shared();
+    let exited = shared_exit(process.exited, create_agent_logger("claude"));
     tasks.observe_exit("version probe", exited.clone());
+    test_fault::maybe_panic("claude.version.probe");
     let status = tokio::select! {
         biased;
         status = wait_for_version_exit(exited.clone(), Instant::now() + VERSION_PROBE_TIMEOUT) => status,
@@ -195,7 +215,19 @@ impl ClaudeCliVersionProbe {
         let cache = Rc::downgrade(&self.versions);
         let tasks = self.tasks.clone();
         let version = async move {
-            let result = probe_claude_cli_version(probe_binary.clone(), &tasks).await;
+            let probe = probe_claude_cli_version(probe_binary.clone(), &tasks);
+            let result = match contain_future("claude.version.probe", probe).await {
+                Ok(result) => result,
+                Err(report) => {
+                    log_panic(
+                        create_agent_logger("claude").as_ref(),
+                        "Claude CLI version probe failed",
+                        &report,
+                        [],
+                    );
+                    Err("Claude CLI version probe failed".to_owned())
+                }
+            };
             if result.is_err()
                 && let Some(cache) = cache.upgrade()
             {
@@ -232,6 +264,78 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn version_probe_panic_wakes_shared_waiters_and_retries() {
+        use crate::cli_process_transport::override_subprocess_spawn;
+        use std::cell::Cell;
+        use tokio::sync::oneshot;
+
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let calls = Rc::new(Cell::new(0));
+                let kills = Rc::new(RefCell::new(Vec::new()));
+                let _spawn = override_subprocess_spawn(Rc::new({
+                    let calls = calls.clone();
+                    let kills = kills.clone();
+                    move |_| {
+                        if calls.replace(calls.get() + 1) == 0 {
+                            let (send, exit) = oneshot::channel();
+                            let send = RefCell::new(Some(send));
+                            let kills = kills.clone();
+                            Ok(ClaudeSubprocess {
+                                stdin: None,
+                                stdout: None,
+                                stderr: None,
+                                exited: Box::pin(async move { Ok(exit.await.unwrap()) }),
+                                pid: None,
+                                kill: Rc::new(move |signal| {
+                                    kills.borrow_mut().push(signal);
+                                    if let Some(send) = send.take() {
+                                        let _ = send.send(137);
+                                    }
+                                    Ok(())
+                                }),
+                            })
+                        } else {
+                            Ok(ClaudeSubprocess {
+                                stdin: None,
+                                stdout: Some(Box::pin(b"2.1.238\n".as_slice())),
+                                stderr: None,
+                                exited: Box::pin(async { Ok(0) }),
+                                pid: None,
+                                kill: Rc::new(|_| panic!("healthy probe requested a kill")),
+                            })
+                        }
+                    }
+                }));
+                let binary = OsStr::new("synthetic-claude");
+                let probe = ClaudeCliVersionProbe::default();
+                let _fault = test_fault::arm_once("claude.version.probe");
+                let first = probe.version(binary);
+                let second = probe.version(binary);
+                let (first, second) = tokio::join!(first, second);
+                assert_eq!(first, Err("Claude CLI version probe failed".into()));
+                assert_eq!(second, first);
+                assert_eq!(calls.get(), 1);
+                assert_eq!(*kills.borrow(), [ClaudeProcessSignal::Sigkill]);
+                assert_eq!(
+                    probe.assert_compatible(binary).await.unwrap(),
+                    MINIMUM_CLAUDE_CLI_VERSION
+                );
+                assert_eq!(
+                    probe.assert_compatible(binary).await.unwrap(),
+                    MINIMUM_CLAUDE_CLI_VERSION
+                );
+                assert_eq!(calls.get(), 2);
+                tokio::time::timeout(Duration::from_secs(5), probe.shutdown())
+                    .await
+                    .unwrap()
+                    .unwrap();
+            })
+            .await;
+    }
 
     #[cfg(unix)]
     #[tokio::test]

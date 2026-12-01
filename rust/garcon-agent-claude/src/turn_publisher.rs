@@ -1,18 +1,16 @@
-use std::{
-    panic::{AssertUnwindSafe, catch_unwind},
-    rc::Rc,
-};
+use std::rc::Rc;
 
 use garcon_agents_common::execution::runtime_events::{
     AgentRuntimeEvent, ProviderRunOutcome, runtime_rows,
 };
+use garcon_base::panic_containment::{PanicReport, contain_sync};
 use garcon_contract::chat_types::ChatMessage;
 use garcon_interface::{
     host::AgentLogger, native_message_source::NativeSourced, producer::AgentRunFailureDetail,
 };
 use garcon_js::json::Opaque;
 use indexmap::IndexMap;
-use serde_json::json;
+use serde_json::{Value, json};
 
 use crate::active_turn::ClaudeActiveTurn;
 
@@ -34,26 +32,20 @@ impl ClaudeTurnPublisher {
             AgentRuntimeEvent::RunEnded { .. } => "run-ended",
             AgentRuntimeEvent::Steerable => "steerable",
         };
-        // A publisher failure must not leave a turn waiting for settlement.
-        if let Err(error) = catch_unwind(AssertUnwindSafe(|| (turn.operation.publish)(event))) {
-            let error = error
-                .downcast_ref::<String>()
-                .map(String::as_str)
-                .or_else(|| error.downcast_ref::<&str>().copied())
-                .unwrap_or("Unknown error");
+        if let Err(report) = contain_sync("claude.turn.publish", || (turn.operation.publish)(event))
+        {
             let prefix =
                 String::from_utf16_lossy(&session_id.encode_utf16().take(8).collect::<Vec<_>>());
-            let fields = IndexMap::from_iter(
+            log_panic(
+                self.logger.as_ref(),
+                "Claude publisher rejected an event",
+                &report,
                 [
                     ("sessionId", json!(prefix)),
                     ("runId", json!(turn.operation.run_id)),
                     ("eventType", json!(kind)),
-                    ("error", json!(error)),
-                ]
-                .map(|(key, value)| (key.to_owned(), Opaque::from_value(value))),
+                ],
             );
-            self.logger
-                .warn("Claude publisher rejected an event", Some(&fields));
         }
     }
 
@@ -115,4 +107,23 @@ impl ClaudeTurnPublisher {
             },
         );
     }
+}
+
+pub(crate) fn log_panic(
+    logger: &dyn AgentLogger,
+    context: &str,
+    report: &PanicReport,
+    context_fields: impl IntoIterator<Item = (&'static str, Value)>,
+) {
+    let fields = IndexMap::from_iter(
+        [
+            ("panic", json!(report.summary())),
+            ("location", json!(report.location)),
+            ("backtrace", json!(report.backtrace)),
+        ]
+        .into_iter()
+        .chain(context_fields)
+        .map(|(key, value)| (key.to_owned(), Opaque::from_value(value))),
+    );
+    logger.error(context, Some(&fields));
 }
