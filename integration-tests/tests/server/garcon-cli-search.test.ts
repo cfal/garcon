@@ -14,10 +14,6 @@ import {
 const REPO_ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const WORKSPACE = 'cli-search-integration';
 
-function marker(prefix: string): string {
-  return `${prefix}${crypto.randomUUID().replaceAll('-', '')}`;
-}
-
 async function runCli(
   fixture: IntegrationFixture,
   arguments_: readonly string[],
@@ -182,12 +178,12 @@ describe('garcon-cli chat research', () => {
       await fs.mkdir(projectPath);
       const parentChatId = fixture.newChatId();
       const chatId = fixture.newChatId();
-      const firstTerm = marker('firstclause');
-      const secondTerm = marker('secondclause');
+      const firstTerm = 'syntheticfirstclause';
+      const secondTerm = 'syntheticsecondclause';
       const agent = fixture.directAgents.openAi;
       const parent = await fixture.client.startDirectChat({
         chatId: parentChatId,
-        content: marker('parentclause'),
+        content: 'syntheticparentclause',
         projectPath: fixture.executionDirs.project,
         agent,
       });
