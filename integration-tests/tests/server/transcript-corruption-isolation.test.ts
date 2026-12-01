@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { userContents } from '../../support/chat-assertions.js';
 import { UnavailableChatHistoryError } from '../../support/garcon-client.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
+import { captureFixtureSettingsBeforeRestart } from '../../support/startup-preferences-barrier.js';
 
 describe('transcript corruption isolation', () => {
   test('[TLV5-L11.01-SERVER-01] fences only the chat whose SQLite ledger is corrupt', async () => {
@@ -30,7 +31,18 @@ describe('transcript corruption isolation', () => {
       await fixture.client.waitForChatSearch(searchRequest, ({ index }) =>
         index.pendingChatCount === 0 && index.indexedChatCount === 2);
 
+      await captureFixtureSettingsBeforeRestart(fixture.client);
       await fixture.restartGarcon({
+        observeStartupEvents: true,
+        beforeConnect: process.env.GARCON_TEST_TRACE_DIR ? async (client) => {
+          // Wait for the restarted catalog to finish, not the initial degraded phase.
+          await client.waitForSearchPhase(['degraded'], {
+            timeoutMs: 10_000,
+            trace: 'omit',
+            matches: ({ chats, queuedJobs, resync }) =>
+              chats.failed === 1 && chats.indexed === 1 && chats.pending === 0 && queuedJobs === 0 && resync === null,
+          });
+        } : undefined,
         beforeStart: () => writeFile(
           join(
             fixture.dirs.workspace,
@@ -92,7 +104,7 @@ describe('transcript corruption isolation', () => {
         'healthy-ledger-chat',
         'healthy-after-corruption',
       ]);
-    }, { observeStartupEvents: true, executorReadiness: 'primary-and-bulk' });
+    }, { executorReadiness: 'primary-and-bulk' });
   });
 
   test('bounds failed-chat search details while preserving the complete failure count', async () => {
@@ -116,7 +128,9 @@ describe('transcript corruption isolation', () => {
           && response.index.indexedChatCount === chatIds.length,
       );
 
+      await captureFixtureSettingsBeforeRestart(fixture.client);
       await fixture.restartGarcon({
+        observeStartupEvents: true,
         beforeStart: () => Promise.all(chatIds.map((chatId) => writeFile(
           join(fixture.dirs.workspace, 'transcript-ledgers', chatId, 'ledger.sqlite'),
           'not a sqlite database',
@@ -142,6 +156,7 @@ describe('transcript corruption isolation', () => {
         targetThroughOrdinal: null,
         recovery: 'source-required',
       })));
-    }, { observeStartupEvents: true, executorReadiness: 'primary-and-bulk' });
+      if (process.env.GARCON_TEST_TRACE_DIR) await fixture.client.ping({ trace: 'omit' });
+    }, { executorReadiness: 'primary-and-bulk' });
   }, 120_000);
 });

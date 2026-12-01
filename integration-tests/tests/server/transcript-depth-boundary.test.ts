@@ -8,6 +8,7 @@ import { isCompleteTranscriptAnchorResponse, parseTranscriptAnchorResponse } fro
 import { TranscriptLedgerStore } from '../../../server/controller/ledger/store.js';
 import { runCli, withCliFixture, type IntegrationFixture } from '../../support/cli-fixture.js';
 import { remoteBackendsForTrace } from '../../support/execution-backend.js';
+import { captureFixtureSettingsBeforeRestart } from '../../support/startup-preferences-barrier.js';
 
 const LEAF = 'synthetic depth limit leaf';
 const DEPTH = 3_072;
@@ -36,6 +37,7 @@ async function seedDepthLimitChats(fixture: IntegrationFixture, count: number): 
     });
     await fixture.client.waitForTurnTerminal(chatId, turn.turnId);
   }
+  await captureFixtureSettingsBeforeRestart(fixture.client);
   await fixture.restartGarcon({ beforeStart: async () => {
     const store = new TranscriptLedgerStore(join(fixture.dirs.workspace, 'transcript-ledgers'));
     try {

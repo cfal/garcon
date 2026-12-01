@@ -798,17 +798,17 @@ export class GarconTestClient {
 
   async waitForSearchPhase(
     phases: readonly TranscriptSearchPhase[],
-    options: { timeoutMs: number } & RequestTraceOptions,
+    options: { timeoutMs: number; matches?: (status: TranscriptSearchStatusResponse) => boolean } & RequestTraceOptions,
   ): Promise<TranscriptSearchStatusResponse> {
     const deadline = Date.now() + options.timeoutMs;
     let last: TranscriptSearchStatusResponse | null = null;
     while (Date.now() < deadline) {
       last = await this.request<TranscriptSearchStatusResponse>('GET', '/api/v1/chats/search/status', undefined, options);
-      if (phases.includes(last.phase)) return last;
+      if (phases.includes(last.phase) && (options.matches?.(last) ?? true)) return last;
       await Bun.sleep(250);
     }
     throw new Error(
-      `Search phase ${JSON.stringify(phases)} not reached. Last: ${JSON.stringify(last)}`,
+      `Timed out waiting for search phase ${JSON.stringify(phases)} to match. Last: ${JSON.stringify(last)}`,
     );
   }
 
