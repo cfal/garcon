@@ -877,6 +877,14 @@ For Claude fixture task output paths, comparison aliases the SDK's UID
 and dash-encoded temp root on both sides. The fixture nonce, session and
 task identities, and surrounding tool result text remain compared.
 
+In the Pi provider-failures and scripted-model suites, `chat-messages`
+compaction rows require non-negative integer `preTokens` and `postTokens`.
+Both estimates may include cwd text in Pi 1.6.0; 256 characters of path
+can shift the estimate by 64 tokens. Recording requires all captured pairs
+to be within 64 tokens per field and keeps the first sample's literal
+values. Comparison applies the same bound against the stored values.
+Other row types, providers, fields, and streams still compare exactly.
+
 The JavaScript-ordered executor will not be built. The architecture report
 *Scoping Report: JavaScript-Ordered Current-Thread Executor in `garcon-base`*
 (`js-ordered-executor-scope.md`, at `1920bb3ec`, 2026-11-30) estimated about
