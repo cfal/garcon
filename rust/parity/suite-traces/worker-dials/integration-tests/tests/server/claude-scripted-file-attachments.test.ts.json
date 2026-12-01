@@ -1,6 +1,6 @@
 {
   "Claude file attachments against a scripted model > delivers a spreadsheet as a readable file and a CSV as inline text": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

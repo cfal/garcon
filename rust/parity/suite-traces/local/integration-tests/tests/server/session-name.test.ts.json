@@ -1,6 +1,6 @@
 {
   "a committed session name is broadcast to connected clients": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {},
     "broadcasts": {
       "[\"1000000000000001\",\"chat-title-updated\"]": {

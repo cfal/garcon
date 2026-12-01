@@ -1,6 +1,6 @@
 {
   "scripted Pi interrupt lifecycle > kills preparation before any model request and respawns for the next operation": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

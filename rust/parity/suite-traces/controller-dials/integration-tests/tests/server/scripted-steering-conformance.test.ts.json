@@ -2494,7 +2494,7 @@
     }
   },
   "Claude scripted steering conformance > keeps accepted guidance durable across best-effort stop": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3644,7 +3644,7 @@
     }
   },
   "Claude scripted steering conformance > uses queue position 0 as same-turn steering input exactly once": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -5073,7 +5073,7 @@
     }
   },
   "Claude scripted steering conformance > uses queue position 1 as same-turn steering input exactly once": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -6502,7 +6502,7 @@
     }
   },
   "Codex scripted steering conformance > keeps accepted guidance durable across best-effort stop": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -7652,7 +7652,7 @@
     }
   },
   "Codex scripted steering conformance > uses queue position 0 as same-turn steering input exactly once": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -9025,7 +9025,7 @@
     }
   },
   "Codex scripted steering conformance > uses queue position 1 as same-turn steering input exactly once": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -10398,7 +10398,7 @@
     }
   },
   "OpenCode scripted steering conformance > keeps accepted guidance durable across best-effort stop": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -11665,7 +11665,7 @@
     ]
   },
   "OpenCode scripted steering conformance > uses queue position 0 as same-turn steering input exactly once": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -13182,7 +13182,7 @@
     ]
   },
   "OpenCode scripted steering conformance > uses queue position 1 as same-turn steering input exactly once": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

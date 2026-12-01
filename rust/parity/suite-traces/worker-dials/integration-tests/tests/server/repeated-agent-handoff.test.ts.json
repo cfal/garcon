@@ -1,6 +1,6 @@
 {
   "repeated agent handoff lifecycle > [TLV5-HANDOFF.07-SERVER-01] advances the binding boundary before the new owner establishes its session": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1185,7 +1185,7 @@
     }
   },
   "repeated agent handoff lifecycle > preserves Direct native history through handoffs, restart, and a point fork": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -4979,7 +4979,7 @@
     }
   },
   "repeated agent handoff lifecycle > preserves a paused queue when it blocks an in-place handoff": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

@@ -794,7 +794,9 @@ by turn ID instead of marking a terminal turn running again.
 
 **Re-publication.** Processing and activity collapse consecutive equal
 values per socket and chat, including a repeated processing value across a
-run end. Reload progress collapses identical heartbeats only before the
+run end. Moving an equal repeat is indistinguishable from one chat omitting
+it and the other independently publishing it.
+Reload progress collapses identical heartbeats only before the
 correlated reply. Payload comparison requires the whole frame to match, not
 just phase or row count. Order-free repeats collapse anywhere in the scope
 only for identical execution-control or settings snapshots and revisioned
@@ -814,7 +816,8 @@ same relative order, with no ordinal gaps, duplicates, or reversals. Turn
 rows keep their relative order; unlisted notices keep their stored position.
 The notice cannot cross its triggering transcript row or the next turn's
 rows. A child outcome names its request ordinal; for the untagged classes the
-preceding assistant row anchors the window. Without an anchor the ordinal
+preceding assistant row or, for inter-agent delivery, the private command row
+anchors the window. Without an anchor the ordinal
 stays strict. Replay of the same view keeps already observed notice offsets.
 The list is explicit:
 

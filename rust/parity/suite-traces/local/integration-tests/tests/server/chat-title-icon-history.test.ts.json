@@ -1,6 +1,6 @@
 {
   "chat title icon history > shares title icons across chats, records generated titles, and resets on restart": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

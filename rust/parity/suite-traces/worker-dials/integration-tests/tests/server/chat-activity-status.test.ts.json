@@ -1,6 +1,6 @@
 {
   "chat list activity follows working, completion, and failure": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

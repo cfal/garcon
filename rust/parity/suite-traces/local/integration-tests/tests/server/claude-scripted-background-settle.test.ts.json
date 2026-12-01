@@ -1,6 +1,6 @@
 {
   "scripted Claude background settlement > keeps a rejected TaskStop paired with its target on live delivery and native reload": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1204,7 +1204,7 @@
     }
   },
   "scripted Claude background settlement > keeps fork internals out of the main transcript through peer and task continuations": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2434,7 +2434,7 @@
     ]
   },
   "scripted Claude background settlement > retains native cron requests and their results on reload": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3857,7 +3857,7 @@
     ]
   },
   "scripted Claude background settlement > settles background work before queued input and preserves continuation output on reload": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

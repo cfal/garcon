@@ -1,6 +1,6 @@
 {
   "persists scheduled prompt pauses across controller restart (remote-executor-dials)": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {

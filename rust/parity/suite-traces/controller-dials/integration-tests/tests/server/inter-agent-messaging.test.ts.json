@@ -1,6 +1,6 @@
 {
   "inter-agent messaging > broadcasts the triggering assistant row before the immediate self-send outcome": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -641,7 +641,15 @@
             {
               "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "turn",
+                    4
+                  ]
+                ]
+              ]
             }
           ]
         }
@@ -679,7 +687,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -729,7 +738,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -788,7 +798,7 @@
     }
   },
   "inter-agent messaging > drops queued control input on restart without redispatching durable request evidence": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2197,7 +2207,15 @@
             {
               "type": "chat-messages",
               "chat": "{{chatId2}}",
-              "detail": "{{view1}}"
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "turn",
+                    3
+                  ]
+                ]
+              ]
             }
           ]
         }
@@ -2235,7 +2253,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -2285,7 +2304,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -2350,7 +2370,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          3
         ],
         [
           "{{chatId2}}",
@@ -2528,7 +2549,7 @@
     }
   },
   "inter-agent messaging > keeps Stop usable while a message waits for a target turn that cannot be steered": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3831,7 +3852,15 @@
             {
               "type": "chat-messages",
               "chat": "{{chatId2}}",
-              "detail": "{{view1}}"
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "turn",
+                    3
+                  ]
+                ]
+              ]
             }
           ]
         }
@@ -3869,7 +3898,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -3919,7 +3949,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId2}}",
@@ -3969,7 +4000,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          3
         ],
         [
           "{{chatId2}}",
@@ -4143,7 +4175,7 @@
     }
   },
   "inter-agent messaging > routes an assistant command through a hidden target turn with durable audit notices": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -5437,7 +5469,15 @@
             {
               "type": "chat-messages",
               "chat": "{{chatId2}}",
-              "detail": "{{view1}}"
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "turn",
+                    3
+                  ]
+                ]
+              ]
             }
           ]
         }
@@ -5475,7 +5515,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -5525,7 +5566,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -5607,7 +5649,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          3
         ],
         [
           "{{chatId2}}",

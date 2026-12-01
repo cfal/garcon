@@ -217,6 +217,20 @@ test('does not collapse executor availability, title, or project-path publicatio
   expect(contract(...stable.slice(0, -1)).problems[0]?.difference.path).toContain('chat-project-path-updated');
 });
 
+test('a processing value cannot move to another chat unless both already hold it', () => {
+  const processing = (chat: string, phase: string | null) => frame(chat, 'chat-processing-updated', { phase });
+  const first = processing('chat-a', 'running'), second = processing('chat-b', 'running');
+  const repeat = capture(first, second, first, processing('chat-a', null), processing('chat-b', null));
+  const compare = (goldens: Traces, actual: Traces) =>
+    compareSuiteTrace(suite, { goldens, known: [], exclusions: [] }, actual, 'rust');
+  // Moving an equal repeat is indistinguishable from one chat omitting it and the other independently publishing it.
+  expect(compare(repeat, capture(first, second, second, processing('chat-a', null), processing('chat-b', null)))
+    .problems).toEqual([]);
+  const transition = capture(first, second, processing('chat-a', 'reconnecting'), processing('chat-a', null), processing('chat-b', null));
+  expect(compare(transition, capture(first, second, processing('chat-b', 'reconnecting'),
+    processing('chat-a', null), processing('chat-b', null))).problems[0]?.difference.path).toStartWith('$.chatOrder.processing');
+});
+
 test('versioned settings and board invalidations deduplicate in the receive inventory', () => {
   const settings = frame(null, 'settings-changed', { settings: { version: 1 } });
   const boards = frame(null, 'chat-boards-invalidated', { revision: 1, reason: 'changed' });
@@ -247,6 +261,23 @@ test('a mid-session replay keeps previously observed notice offsets', () => {
   expect(rows.project(later).rows?.firstOrdinal).toBe(2);
   rows.project(trigger);
   expect(rows.project(later).rows?.firstOrdinal).toBe(2);
+});
+
+test('an inter-agent outcome can follow a hidden command but cannot cross it', () => {
+  const row = (ordinal: number, turnId?: string) => frame('chat-a', 'chat-messages', {
+    transcriptViewId: 'view', firstOrdinal: ordinal, lastOrdinal: ordinal, messages: [],
+    ...(turnId ? { turnId } : {}),
+  });
+  const notice = (ordinal: number) => frame('chat-a', 'chat-messages', {
+    transcriptViewId: 'view', firstOrdinal: ordinal, lastOrdinal: ordinal, messages: [
+      { ordinal, message: { type: 'transcript-notice', detail: { type: 'inter-agent-message-outcome' } } },
+    ],
+  });
+  const goldens = capture(row(2), row(3), notice(4), row(5, 'run'));
+  const compare = (...frames: Parameters<typeof capture>) =>
+    compareSuiteTrace(suite, { goldens, known: [], exclusions: [] }, capture(...frames), 'rust');
+  expect(compare(row(2), row(3), row(4, 'run'), notice(5)).problems).toEqual([]);
+  expect(compare(row(2), notice(3), row(4), row(5, 'run')).problems[0]?.difference.path).toStartWith('$.chatOrder.viewNotices');
 });
 
 test('reports a settings capture ending at a shared payload prefix without ignoring changed payloads', () => {

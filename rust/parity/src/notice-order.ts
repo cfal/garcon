@@ -1,6 +1,7 @@
 import { isObject, type Json } from './wildcard.js';
 
 type Payload = Record<string, Json>;
+type NoticeWindow = { first: number; closed: boolean; assistant?: number; hidden?: number };
 
 // The original varies where these notices land relative to turn rows (ADR-033), not their relative order.
 const independentNotices = new Set(['inter-agent-message-outcome', 'chat-id-disclosure', 'agent-start-outcome', 'agent-resume-outcome']);
@@ -21,7 +22,7 @@ export function isNoticeBatch(payload: Json): boolean {
 
 export class NoticeRows {
   private readonly positions = new Map<Json, Set<number>>();
-  private readonly windows = new Map<Json, { first: number; closed: boolean; assistant?: number }>();
+  private readonly windows = new Map<Json, NoticeWindow>();
 
   project(payload: Payload): { rows?: Payload; notices?: Json[]; anchors?: Json[] } {
     const view = payload.transcriptViewId ?? null;
@@ -35,12 +36,13 @@ export class NoticeRows {
         const message = row.message as Payload;
         const detail = message.detail as Payload;
         const request = detail.requestOrdinal;
-        // Child outcomes identify the hidden request row. Disclosure and
-        // self-send do not, so they may cross tool and terminal rows, not
-        // their preceding assistant row or a later turn's first row.
+        // Child outcomes name the request row. Inter-agent delivery can
+        // come from a private command with no visible assistant message.
+        const recentCommand = detail.type === 'inter-agent-message-outcome'
+          ? Math.max(window?.assistant ?? 0, window?.hidden ?? 0) || undefined : window?.assistant;
         const trigger = typeof request === 'number'
           ? window && request >= window.first && request < ordinal ? at(request) : undefined
-          : window?.assistant;
+          : recentCommand;
         return trigger === undefined ? ['fixed', ordinal] : ['turn', trigger];
       });
       rows.forEach(row => earlier.add(row.ordinal as number));
@@ -53,12 +55,15 @@ export class NoticeRows {
     const previous = this.windows.get(view);
     // A replay begins a new observation of the same view, not a new ordinal
     // space. Previously observed notice offsets still apply to replayed rows.
-    const window = !previous || previous.closed || first === 1 ? { first, closed: false } : previous;
+    const window: NoticeWindow = !previous || previous.closed || first === 1 ? { first, closed: false } : previous;
     for (const row of messages) {
       if (isObject(row) && typeof row.ordinal === 'number' && isObject(row.message)
         && row.message.type === 'assistant-message') window.assistant = at(last);
     }
-    if (typeof payload.turnId === 'string' && messages.length === 0) window.closed = true;
+    if (messages.length === 0) {
+      if (typeof payload.turnId === 'string') window.closed = true;
+      else window.hidden = at(last);
+    }
     this.windows.set(view, window);
     if (!earlier.size) return { rows: payload };
     const rowAt = (row: Json): Json => isObject(row) && typeof row.ordinal === 'number' ? { ...row, ordinal: at(row.ordinal) } : row;

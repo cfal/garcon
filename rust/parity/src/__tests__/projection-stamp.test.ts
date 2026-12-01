@@ -65,6 +65,18 @@ test('the projection stamps its traces, and only a strict golden carries the sta
   }
 });
 
+test('refuses to load a stamped golden with an omitted broadcast group', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'garcon-stamped-hole-'));
+  try {
+    const trace = capture(rows, end);
+    traceOf(trace).unstableBroadcasts = [{ group: JSON.stringify([null, 'executors-changed']) }];
+    await writeTraces(directory, trace);
+    await expect(readTraces(directory, 'json')).rejects.toThrow('Strict golden omits unstable broadcast groups');
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 test('projection 3 retains the projection 2 tracks without either added notice kind', () => {
   const messages = (ordinal: number, message: Json, turnId?: string) => ({
     type: 'chat-messages', chatId: chat, transcriptViewId: 'view',
@@ -124,6 +136,7 @@ test('a re-publication count that differs between runs does not make a title uns
   expect(legacy.unstableBroadcasts.map(entry => entry.difference.path)).toEqual([`$.broadcasts[${JSON.stringify(group)}]["1"].length`]);
   const recorded = strictGolden(runs, legacy.golden);
   expect(recorded.unstable).toEqual([]);
+  expect(recordStrictTraces(runs as [Traces, Traces, Traces]).unstableBroadcasts).toEqual([]);
   const golden = traceOf(recorded.golden);
   expect(golden.chatOrder).toMatchObject({ 'chat-activity-updated': { 1: { [chat]: [{ type: 'chat-activity-updated', chat, detail: 'working' }] } } });
   expect(golden.broadcasts).toMatchObject({ [group]: { 1: [activity('working')] } });

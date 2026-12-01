@@ -117,7 +117,14 @@ export async function readTraces(
     const text = await readFile(join(directory, file), 'utf8');
     const suite = file.slice(0, -ext.length - 1);
     if (ext === 'json') {
-      traces.set(suite, JSON.parse(text) as Tests);
+      const tests = JSON.parse(text) as Tests;
+      for (const [title, trace] of Object.entries(tests)) {
+        if (isObject(trace) && typeof trace.projection === 'number'
+          && Array.isArray(trace.unstableBroadcasts) && trace.unstableBroadcasts.length) {
+          throw new Error(`Strict golden omits unstable broadcast groups: ${suite} > ${title}`);
+        }
+      }
+      traces.set(suite, tests);
       continue;
     }
     const records = text.trimEnd().split('\n').map(line => JSON.parse(line) as TraceRecord);
@@ -535,7 +542,6 @@ export function recordStrictTraces(runs: [Traces, Traces, ...Traces[]], exclusio
   const merged = mergeTraces(runs, exclusions);
   const strict = strictGolden(runs, merged.golden);
   const unstable: TraceDifference[] = [];
-  const recovered = new Map<string, Set<string>>();
   for (const issue of strict.unstable) {
     const { suite, test } = issue;
     const raw = runs.map(run => run.get(suite)?.[test]);
@@ -563,15 +569,12 @@ export function recordStrictTraces(runs: [Traces, Traces, ...Traces[]], exclusio
     const missing = (Array.isArray(golden.unstableBroadcasts) ? golden.unstableBroadcasts : []).some(entry =>
       isObject(entry) && !excluded.some(group => isObject(group) && group.group === entry.group));
     if (missing) { unstable.push(issue); continue; }
-    const titles = recovered.get(suite) ?? new Set<string>();
-    titles.add(test);
-    recovered.set(suite, titles);
     strict.golden.get(suite)![test] = { ...golden, tokenAnchors };
   }
   const noise = [...strict.golden].flatMap(([suite, tests]) => Object.entries(tests).flatMap(([test, trace]) =>
     wildcardPaths(trace).map(path => `${suite} > ${test} at ${path}`)));
   return { ...merged, ...strict, unstable, noise,
-    unstableBroadcasts: merged.unstableBroadcasts.filter(({ suite, test }) => !recovered.get(suite)?.has(test)) };
+    unstableBroadcasts: merged.unstableBroadcasts.filter(({ suite, test }) => !isStrictGolden(strict.golden.get(suite)?.[test])) };
 }
 
 export async function writeTraces(directory: string, traces: Traces): Promise<void> {

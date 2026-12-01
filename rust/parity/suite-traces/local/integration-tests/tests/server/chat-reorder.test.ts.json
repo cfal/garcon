@@ -1,6 +1,6 @@
 {
   "chat placements persist across sections and emit only changed invalidations": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3845,7 +3845,7 @@
     }
   },
   "root and child moves persist single-ID priorities without rewriting delegation": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -6927,19 +6927,43 @@
             {
               "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "turn",
+                    3
+                  ]
+                ]
+              ]
             },
             {
               "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "turn",
+                    4
+                  ]
+                ]
+              ]
             }
           ],
           "{{chatId4}}": [
             {
               "type": "chat-messages",
               "chat": "{{chatId4}}",
-              "detail": "{{view1}}"
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "turn",
+                    3
+                  ]
+                ]
+              ]
             }
           ]
         }
@@ -6977,7 +7001,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -7027,7 +7052,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -7415,7 +7441,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          3
         ],
         [
           "{{chatId4}}",

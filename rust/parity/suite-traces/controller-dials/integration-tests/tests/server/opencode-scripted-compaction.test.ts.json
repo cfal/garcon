@@ -1,6 +1,6 @@
 {
   "OpenCode V1 automatic compaction against a scripted model > [TLV5-L07.09-OPENCODE-SCRIPTED-01] [TLV5-L11.03-OPENCODE-SCRIPTED-02] an uncompactable session fails visibly on its owning operation while a peer is held": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1268,7 +1268,7 @@
     }
   },
   "OpenCode V1 automatic compaction against a scripted model > [TLV5-OPENCODE.01-SCRIPTED-02] first-turn overflow compacts without replay and continues": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2064,7 +2064,7 @@
     }
   },
   "OpenCode V1 automatic compaction against a scripted model > [TLV5-OPENCODE.01-SCRIPTED-03] overflow replay inherits operation metadata without duplicating the user row": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3159,7 +3159,7 @@
     }
   },
   "OpenCode V1 automatic compaction against a scripted model > classifies a plain HTTP 400 \"Request body too large\" as overflow and continues through compaction": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3955,7 +3955,7 @@
     }
   },
   "OpenCode V1 automatic compaction against a scripted model > classifies a plain HTTP 400 \"multimodal data size is too large\" as overflow and continues through compaction": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

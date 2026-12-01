@@ -1,6 +1,6 @@
 {
   "cross-provider fork lifecycle > shares direct handoff history across repeated whole-chat forks": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
