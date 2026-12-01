@@ -9,6 +9,7 @@ use futures::{
     FutureExt,
     future::{LocalBoxFuture, Shared},
 };
+use garcon_base::event_loop::spawn_started;
 use garcon_js::{
     clock::{Clock, SystemClock},
     encode_uri_component, json,
@@ -111,7 +112,8 @@ impl LatestVersionCache {
                 expires_at,
             },
         );
-        tokio::task::spawn_local(value.clone());
+        // npm and brew start their child in the prefix, before a caller can clear the cache.
+        spawn_started(value.clone());
         value
     }
 

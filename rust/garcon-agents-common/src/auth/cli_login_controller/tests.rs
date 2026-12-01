@@ -211,7 +211,7 @@ async fn propagates_lazy_command_and_environment_read_failures_in_both_login_mod
                         "terminal": {"state":"failed", "running":running, "error":terminal_error},
                     }))
                     .unwrap();
-                    controller.stop();
+                    controller.stop().await;
                     let original = Command::new("bun")
                         .arg(concat!(
                             env!("CARGO_MANIFEST_DIR"),
@@ -282,7 +282,7 @@ async fn owns_one_session_per_controller_and_keeps_stdin_open_while_rejecting_du
                 controller.status(Some(id)),
                 AgentAuthLoginStatus::Succeeded { .. }
             ));
-            controller.stop();
+            controller.stop().await;
         })
         .await;
 }
@@ -308,7 +308,10 @@ async fn validates_codes_before_writing_and_retains_a_safe_retry_error() {
         let mut written = String::new();
         fixture.input.read_line(&mut written).await.unwrap();
         assert_eq!(written, "full#code\n");
-        controller.stop();
+        let mut stop = std::pin::pin!(controller.stop().into_future());
+        assert!(futures::poll!(&mut stop).is_pending());
+        fixture.exit.take().unwrap().send(0).unwrap();
+        stop.await;
     }).await;
 }
 
@@ -441,7 +444,7 @@ async fn drains_real_process_pipes_after_the_url_and_retries_without_closing_std
         controller.complete(&launch.session_id, "complete#suffix").await.unwrap();
         tokio::time::timeout(Duration::from_secs(5), wait_succeeded).await.unwrap().unwrap();
         assert!(matches!(controller.status(Some(&launch.session_id)), AgentAuthLoginStatus::Succeeded { .. }));
-        controller.stop();
+        controller.stop().await;
     }).await;
 }
 
@@ -484,8 +487,10 @@ async fn parses_device_codes_and_kills_active_processes_during_stop() {
                 .unwrap();
             let kills = Rc::new(Cell::new(0));
             let kill_count = kills.clone();
+            let (exit, exited) = oneshot::channel();
             let pty = RefCell::new(Some(CliLoginPty {
                 events: receive,
+                exited: Box::pin(async move { exited.await.map_err(io::Error::other) }),
                 kill: Rc::new(move || {
                     kill_count.set(kill_count.get() + 1);
                     Ok(())
@@ -508,9 +513,60 @@ async fn parses_device_codes_and_kills_active_processes_during_stop() {
                     ..
                 }
             ));
-            controller.stop();
+            let mut stopping = std::pin::pin!(controller.stop().into_future());
             assert_eq!(kills.get(), 1);
+            assert!(futures::poll!(&mut stopping).is_pending());
+            exit.send(0).unwrap();
+            stopping.await;
             drop(events);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn stop_drains_a_pty_spawn_already_in_progress() {
+    LocalSet::new()
+        .run_until(async {
+            let mut opts = options(Rc::new(Logger::default()));
+            opts.mode = CliLoginMode::DeviceCode;
+            let (spawn, pending) = oneshot::channel();
+            let (exit, exited) = oneshot::channel();
+            let (_output, events) = mpsc::unbounded_channel();
+            let kills = Rc::new(Cell::new(0));
+            let pty = CliLoginPty {
+                events,
+                exited: Box::pin(async move { exited.await.map_err(io::Error::other) }),
+                kill: Rc::new({
+                    let kills = kills.clone();
+                    move || {
+                        kills.set(kills.get() + 1);
+                        Ok(())
+                    }
+                }),
+            };
+            opts.spawn_pty = Some(Rc::new({
+                let setup = RefCell::new(Some((pending, pty)));
+                move |_, _| {
+                    let (pending, pty) = setup.take().unwrap();
+                    Box::pin(async move {
+                        pending.await.unwrap();
+                        Ok(pty)
+                    })
+                }
+            }));
+            let controller = CliLoginController::new(opts);
+            let mut launch = std::pin::pin!(controller.launch());
+            assert!(futures::poll!(&mut launch).is_pending());
+            let mut stop = std::pin::pin!(controller.stop().into_future());
+            assert!(futures::poll!(&mut stop).is_pending());
+            assert_eq!(kills.get(), 0);
+
+            spawn.send(()).unwrap();
+            assert_eq!(launch.await.unwrap_err().to_string(), SESSION_EXPIRED_ERROR);
+            assert_eq!(kills.get(), 1);
+            assert!(futures::poll!(&mut stop).is_pending());
+            exit.send(0).unwrap();
+            stop.await;
         })
         .await;
 }
@@ -580,7 +636,9 @@ async fn ignores_stale_output_and_exit_callbacks_after_a_stopped_session_is_repl
             let controller = CliLoginController::new(opts);
             old.stdout.write_all(URL_LINE).await.unwrap();
             let prior = controller.launch().await.unwrap();
-            controller.stop();
+            let stop = controller.stop();
+            old.exit.take().unwrap().send(1).unwrap();
+            stop.await;
             next.stdout.write_all(URL_LINE).await.unwrap();
             let later = controller.launch().await.unwrap();
             assert_ne!(prior.session_id, later.session_id);
@@ -590,7 +648,6 @@ async fn ignores_stale_output_and_exit_callbacks_after_a_stopped_session_is_repl
                 .unwrap();
             old.stderr.write_all(b"Stale output\n").await.unwrap();
             old.stderr.write_all(&[b'x'; 8192]).await.unwrap();
-            old.exit.take().unwrap().send(1).unwrap();
             old.stdout.shutdown().await.unwrap();
             old.stderr.shutdown().await.unwrap();
             assert_eq!(output_count.get(), 0);
@@ -602,7 +659,9 @@ async fn ignores_stale_output_and_exit_callbacks_after_a_stopped_session_is_repl
                     ..
                 }
             ));
-            controller.stop();
+            let stop = controller.stop();
+            next.exit.take().unwrap().send(0).unwrap();
+            stop.await;
         })
         .await;
 }
@@ -618,7 +677,7 @@ async fn does_not_publish_a_url_after_stop_interrupts_its_discovery() {
             while matches!(controller.status(None), AgentAuthLoginStatus::Idle { .. }) {
                 tokio::task::yield_now().await;
             }
-            controller.stop();
+            let stop = controller.stop();
             fixture.stdout.write_all(URL_LINE).await.unwrap();
             assert_eq!(
                 launch.await.unwrap().unwrap_err().to_string(),
@@ -628,6 +687,8 @@ async fn does_not_publish_a_url_after_stop_interrupts_its_discovery() {
                 controller.status(None),
                 AgentAuthLoginStatus::Idle { .. }
             ));
+            fixture.exit.take().unwrap().send(0).unwrap();
+            stop.await;
         })
         .await;
 }

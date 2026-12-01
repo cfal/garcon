@@ -86,6 +86,46 @@ async fn keeps_found_versions_for_an_hour_and_misses_for_a_minute() {
 }
 
 #[tokio::test]
+async fn starts_the_lookup_before_a_caller_can_clear_the_cache() {
+    LocalSet::new()
+        .run_until(async {
+            let cache = LatestVersionCache::default();
+            let started = Rc::new(Cell::new(false));
+            let (release, gate) = oneshot::channel();
+            let pending = cache.get(
+                "key".into(),
+                Box::new({
+                    let started = started.clone();
+                    move || {
+                        async move {
+                            started.set(true);
+                            gate.await.unwrap();
+                            Ok(Some("1.0.0".into()))
+                        }
+                        .boxed_local()
+                    }
+                }),
+                false,
+            );
+            cache.clear();
+            assert!(
+                started.get(),
+                "clearing the cache cannot leave a child launch queued"
+            );
+            release.send(()).unwrap();
+            assert_eq!(pending.await.as_deref(), Some("1.0.0"));
+            assert_eq!(
+                cache
+                    .get("key".into(), version(Some("2.0.0")), false)
+                    .await
+                    .as_deref(),
+                Some("2.0.0")
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn shares_a_lookup_after_one_caller_leaves_and_forgets_failures() {
     LocalSet::new()
         .run_until(async {
