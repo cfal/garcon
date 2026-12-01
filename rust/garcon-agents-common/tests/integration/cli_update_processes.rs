@@ -82,7 +82,7 @@ impl Fixture {
         let root = tempdir().unwrap();
         let tools = root.path().join("tools");
         fs::create_dir(&tools).unwrap();
-        for command in ["cat", "rm", "seq", "sleep", "touch"] {
+        for command in ["cat", "mv", "rm", "seq", "sleep", "touch"] {
             symlink(Path::new("/usr/bin").join(command), tools.join(command)).unwrap();
         }
         let prefix = root.path().join("npm-prefix");
@@ -122,9 +122,11 @@ impl Fixture {
     }
 
     fn install(&self, after: &str) -> String {
+        // A later install must not expose an empty version file to a running probe.
+        let next = quoted(&self.version.with_extension("next"));
+        let version = quoted(&self.version);
         format!(
-            "echo 'added 1 package'; printf '%s\\n' '{after} (Synthetic CLI)' > {}",
-            quoted(&self.version)
+            "echo 'added 1 package'; printf '%s\\n' '{after} (Synthetic CLI)' > {next} && mv -f {next} {version}"
         )
     }
 
@@ -1134,8 +1136,10 @@ async fn reports_the_snapshot_taken_before_a_run_while_the_installer_runs() {
             assert_eq!(snapshot.current_version.as_deref(), Some(BEFORE));
             assert_eq!(snapshot.run.state, State::Running);
             fs::write(gate, "release").unwrap();
-            assert_eq!(settled(&first).await.run.state, State::Succeeded);
-            assert_eq!(settled(&second).await.run.state, State::Succeeded);
+            for service in [&first, &second] {
+                let run = settled(service).await.run;
+                assert_eq!(run.state, State::Succeeded, "{:?}", run.message);
+            }
         })
         .await;
 }
