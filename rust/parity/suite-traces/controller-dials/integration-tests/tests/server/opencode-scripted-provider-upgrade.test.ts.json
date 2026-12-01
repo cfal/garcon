@@ -1665,7 +1665,7 @@
     }
   },
   "scripted OpenCode provider upgrade contracts > replays xAI PNG native tool attachments but omits GIFs without losing tool text": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1780,9 +1780,9 @@
             "messages": [
               {
                 "message": {
-                  "filePath": "{{fixture1}}/project/pixel.[..base64url:3]",
+                  "filePath": "{{fixture1}}/project/pixel.png",
                   "timestamp": "{{timestamp}}",
-                  "toolId": "[..base64url:17]",
+                  "toolId": "call_xai_read_png",
                   "type": "read-tool-use"
                 },
                 "ordinal": 3
@@ -1794,7 +1794,7 @@
                   },
                   "isError": false,
                   "timestamp": "{{timestamp}}",
-                  "toolId": "[..base64url:17]",
+                  "toolId": "call_xai_read_png",
                   "type": "tool-result"
                 },
                 "ordinal": 4
@@ -1811,9 +1811,9 @@
             "messages": [
               {
                 "message": {
-                  "filePath": "{{fixture1}}/project/pixel.[..base64url:3]",
+                  "filePath": "{{fixture1}}/project/pixel.gif",
                   "timestamp": "{{timestamp}}",
-                  "toolId": "[..base64url:17]",
+                  "toolId": "call_xai_read_gif",
                   "type": "read-tool-use"
                 },
                 "ordinal": 5
@@ -1825,7 +1825,7 @@
                   },
                   "isError": false,
                   "timestamp": "{{timestamp}}",
-                  "toolId": "[..base64url:17]",
+                  "toolId": "call_xai_read_gif",
                   "type": "tool-result"
                 },
                 "ordinal": 6
@@ -2605,7 +2605,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -2655,7 +2656,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -2793,6 +2795,11 @@
         [
           "{{chatId1}}",
           "chat-processing-updated",
+          null
+        ],
+        [
+          "{{chatId1}}",
+          "chat-activity-updated",
           null
         ]
       ]

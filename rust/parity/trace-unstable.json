@@ -56,6 +56,48 @@
     "reason": "Concurrent starts admit either path first. Socket 1's recent-path snapshots in original runs 1 and 2 list [project/a] then [project/b, project/a]; run 3 lists [project/b] then [project/a, project/b]. Both snapshots are delivered and contain the right paths for the winning admission order."
   },
   {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-provider-upgrade.test.ts",
+    "test": "scripted OpenCode provider upgrade contracts > replays xAI PNG native tool attachments but omits GIFs without losing tool text",
+    "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-messages\\\"]\"][\"1\"][2].messages[0].message.toolId",
+    "reason": "Either parallel Read pair can complete first. The fixture requires both pairs once, adjacent matching results, and the final reply at ordinal 7."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-provider-upgrade.test.ts",
+    "test": "scripted OpenCode provider upgrade contracts > replays xAI PNG native tool attachments but omits GIFs without losing tool text",
+    "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-messages\\\"]\"][\"1\"][2].messages[0].message.filePath",
+    "reason": "The first Read path follows its tool ID and the fixture verifies the pairing."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-provider-upgrade.test.ts",
+    "test": "scripted OpenCode provider upgrade contracts > replays xAI PNG native tool attachments but omits GIFs without losing tool text",
+    "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-messages\\\"]\"][\"1\"][2].messages[1].message.toolId",
+    "reason": "The first result follows first completion; the fixture verifies its ID matches the adjacent use."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-provider-upgrade.test.ts",
+    "test": "scripted OpenCode provider upgrade contracts > replays xAI PNG native tool attachments but omits GIFs without losing tool text",
+    "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-messages\\\"]\"][\"1\"][3].messages[0].message.toolId",
+    "reason": "The second Read pair is the other concurrent completion."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-provider-upgrade.test.ts",
+    "test": "scripted OpenCode provider upgrade contracts > replays xAI PNG native tool attachments but omits GIFs without losing tool text",
+    "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-messages\\\"]\"][\"1\"][3].messages[0].message.filePath",
+    "reason": "The second Read path follows its tool ID and the fixture verifies the pairing."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-provider-upgrade.test.ts",
+    "test": "scripted OpenCode provider upgrade contracts > replays xAI PNG native tool attachments but omits GIFs without losing tool text",
+    "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-messages\\\"]\"][\"1\"][3].messages[1].message.toolId",
+    "reason": "The second result follows second completion; the fixture verifies its ID matches the adjacent use."
+  },
+  {
     "lane": "local",
     "suite": "integration-tests/tests/server/shell-authoring.test.ts",
     "test": "agent commands can start and resume Shell tasks",

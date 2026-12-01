@@ -425,6 +425,23 @@ MRU on the dial lanes. Each sequence starts with the same empty list.
 | Controller-dials | `[a]`, `[b,a]` | `[a]`, `[b,a]` | `[b]`, `[a,b]` | `[a]`, `[b,a]` | `[a]`, `[b,a]` |
 | Worker-dials | `[b]`, `[a,b]` | `[a]`, `[b,a]` | `[a]`, `[b,a]` | `[a]`, `[b,a]` | `[b]`, `[a,b]` |
 
+### OpenCode parallel attachment reads
+
+In `opencode-scripted-provider-upgrade` ("replays xAI PNG native tool
+attachments but omits GIFs without losing tool text"), the PNG and GIF Reads
+are issued in one model turn. Either can finish first. Only the six identity
+and path values that switch positions in the two `chat-messages` frames on
+worker-dials socket 1 are excluded. The fixture requires each correctly
+identified use and result once, adjacent at ordinals 3-4 or 5-6. Ordinal 7
+must still be the final reply, and the model must still replay only the PNG.
+
+Fresh samples at `f43a31e46` (Bun 1.4.3 and release Rust):
+
+| Lane | Original 1 | Original 2 | Original 3 | Native 1 | Native 2 |
+| --- | --- | --- | --- | --- | --- |
+| Controller-dials | PNG, GIF | PNG, GIF | PNG, GIF | PNG, GIF | PNG, GIF |
+| Worker-dials | PNG, GIF | PNG, GIF | PNG, GIF | PNG, GIF | GIF, PNG |
+
 [ADR-028]: ../DECISIONS.md#adr-028-the-manager-approves-known-differences-that-are-clear-bugs
 [ADR-029]: ../DECISIONS.md#adr-029-three-differences-from-the-original-are-accepted
 [RULES: Errors]: ../RULES.md#errors
