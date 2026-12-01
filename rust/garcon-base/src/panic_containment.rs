@@ -379,16 +379,16 @@ pub mod test_fault {
     /// Plants a panic at an armed site in test builds only.
     #[inline(always)]
     pub fn maybe_panic(site: &'static str) {
-        #[cfg(feature = "test-support")]
+        #[cfg(any(test, feature = "test-support"))]
         imp::maybe_panic(site);
-        #[cfg(not(feature = "test-support"))]
+        #[cfg(not(any(test, feature = "test-support")))]
         let _ = site;
     }
 
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     pub use imp::{FaultArmGuard, arm_once, arm_times};
 
-    #[cfg(feature = "test-support")]
+    #[cfg(any(test, feature = "test-support"))]
     mod imp {
         use std::{
             cell::Cell,
@@ -646,13 +646,9 @@ mod tests {
             "handler",
         );
         let _ = catch_unwind(|| panic!("unhandled-hook-test"));
-        #[cfg(feature = "test-support")]
-        {
-            let injected =
-                contain_sync("test.external", || test_fault::maybe_panic("test.external"));
-            assert_eq!(injected.unwrap_err().message, "test fault at test.external");
-            test_fault::maybe_panic("test.external");
-        }
+        let injected = contain_sync("test.external", || test_fault::maybe_panic("test.external"));
+        assert_eq!(injected.unwrap_err().message, "test fault at test.external");
+        test_fault::maybe_panic("test.external");
     }
 
     #[test]
@@ -794,7 +790,6 @@ mod tests {
             .await;
     }
 
-    #[cfg(feature = "test-support")]
     #[test]
     fn fault_count_is_scoped_to_the_arming_guard() {
         let arm = test_fault::arm_times("test.fault", 2);

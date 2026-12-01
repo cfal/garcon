@@ -263,7 +263,6 @@ mod tests {
 
     use super::*;
 
-    #[cfg(feature = "test-support")]
     #[tokio::test(start_paused = true)]
     async fn a_panicking_tick_does_not_disable_later_stall_reports() {
         tokio::task::LocalSet::new()

@@ -404,8 +404,12 @@ async fn run_heartbeat(
             Err(ReleaseWorkspaceLeaseError::AlreadyReleased)
         }
         Err(report) => {
-            on_exit.run_now();
+            // A handler may end the process, so the report is written first.
             report.log(&panic_logger("workspace-lease"), "heartbeat");
+            on_exit.run_now();
+            if exit_without_handler && ownership.get() == Ownership::Compromised {
+                std::process::exit(1);
+            }
             Err(ReleaseWorkspaceLeaseError::AlreadyReleased)
         }
     }
@@ -483,7 +487,6 @@ mod tests {
     use super::*;
     use garcon_js::ManualClock;
 
-    #[cfg(feature = "test-support")]
     #[tokio::test(start_paused = true)]
     async fn heartbeat_panic_reports_compromise_without_releasing_the_lock() {
         let root = tempfile::tempdir().unwrap();
@@ -527,6 +530,52 @@ mod tests {
             })
             .await;
         assert!(root.path().join(WORKSPACE_LOCK_NAME).is_dir());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn heartbeat_panic_without_a_handler_logs_the_report_then_exits_non_zero() {
+        const CHILD: &str = "GARCON_TEST_LEASE_HEARTBEAT_ROOT";
+        let Some(root) = std::env::var_os(CHILD) else {
+            let root = tempfile::tempdir().unwrap();
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args([
+                    "--exact",
+                    "workspace_lease::tests::heartbeat_panic_without_a_handler_logs_the_report_then_exits_non_zero",
+                    "--nocapture",
+                ])
+                .env(CHILD, root.path())
+                .env(crate::log::LOG_LEVEL_VARIABLE, "error")
+                .output()
+                .unwrap();
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            assert_eq!(output.status.code(), Some(1), "{stderr}");
+            let report = stderr
+                .find("[workspace-lease] heartbeat: workspace_lease.heartbeat panicked")
+                .expect(&stderr);
+            let cause = stderr
+                .find("Workspace lease heartbeat stopped unexpectedly")
+                .expect(&stderr);
+            assert!(report < cause, "{stderr}");
+            return;
+        };
+
+        task::LocalSet::new()
+            .run_until(async {
+                let _fault = test_fault::arm_once("workspace_lease.heartbeat");
+                let _lease = acquire_workspace_lease(
+                    Path::new(&root),
+                    WorkspaceLeaseOptions {
+                        update_ms: Some(1_000),
+                        retries: Some(0),
+                        ..Default::default()
+                    },
+                )
+                .await
+                .unwrap();
+                time::sleep(Duration::from_secs(30)).await;
+            })
+            .await;
+        unreachable!("a heartbeat panic without a handler exits the process");
     }
 
     #[tokio::test]
