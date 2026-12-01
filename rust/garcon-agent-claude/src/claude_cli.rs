@@ -46,9 +46,9 @@ use crate::{
     cli_environment::build_claude_cli_environment,
     cli_invocation::{ClaudeCliArgOptions, build_claude_cli_args},
     cli_process_transport::{
-        ClaudeProcessExit, ClaudeProcessOptions, ClaudeProcessSignal, ClaudeProcessTransport,
-        ClaudeProcessTransportOptions, ClaudeTransportFailure, ClaudeTransportFailureKind,
-        Retirement, spawn_claude_subprocess,
+        ClaudeExitUnconfirmed, ClaudeProcessExit, ClaudeProcessOptions, ClaudeProcessSignal,
+        ClaudeProcessTransport, ClaudeProcessTransportOptions, ClaudeTransportFailure,
+        ClaudeTransportFailureKind, Retirement, spawn_claude_subprocess,
     },
     cli_protocol::{
         ClaudeProviderSessionState, ClaudeResultCorrelation, ClaudeTurnInputEvent,
@@ -567,15 +567,14 @@ impl ClaudeCli {
             initialization.cancelled().await;
             session = self.session(&agent_session_id);
         }
+        if self.shutting_down.get() {
+            return Err("Claude runtime is shutting down".into());
+        }
         let session = session.unwrap_or_else(|| {
             let session = Rc::new(ClaudeRunningSession::new(options.clone()));
             self.register_session(session.clone());
             session
         });
-        if self.shutting_down.get() {
-            return Err("Claude runtime is shutting down".into());
-        }
-
         let aborting = session
             .active_turn
             .borrow()
@@ -919,16 +918,16 @@ impl ClaudeCli {
             });
     }
 
-    pub async fn shutdown(&self) -> ExecutorResult<()> {
+    pub async fn shutdown(&self) -> Result<(), ClaudeExitUnconfirmed> {
         self.shutting_down.set(true);
         self.idle_purger.stop();
         self.control.shutdown("Claude runtime shut down");
         let (version, processes) =
             tokio::join!(self.version_probe.shutdown(), self.drain_processes());
-        version.and(processes)
+        ClaudeExitUnconfirmed::combine(version, processes)
     }
 
-    async fn drain_processes(&self) -> ExecutorResult<()> {
+    async fn drain_processes(&self) -> Result<(), ClaudeExitUnconfirmed> {
         let sessions: Vec<_> = self.sessions.borrow().values().cloned().collect();
         let retirements =
             futures::future::join_all(sessions.iter().map(|session| self.retire_session(session)))

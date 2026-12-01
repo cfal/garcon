@@ -9,8 +9,8 @@ use serde_json::{Value, json};
 use tokio::sync::oneshot;
 
 use crate::cli_process_transport::{
-    ClaudeProbeTasks, ClaudeProcessOptions, ClaudeProcessTransport, ClaudeProcessTransportOptions,
-    spawn_claude_subprocess,
+    ClaudeExitUnconfirmed, ClaudeProbeTasks, ClaudeProcessOptions, ClaudeProcessTransport,
+    ClaudeProcessTransportOptions, spawn_claude_subprocess,
 };
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(12);
@@ -174,7 +174,7 @@ impl ClaudeSlashCommandDiscovery {
         Ok(probe.await)
     }
 
-    pub async fn shutdown(&self) -> ExecutorResult<()> {
+    pub async fn shutdown(&self) -> Result<(), ClaudeExitUnconfirmed> {
         let result = self.0.tasks.shutdown().await;
         self.0.cache.borrow_mut().clear();
         self.0.in_flight.borrow_mut().clear();

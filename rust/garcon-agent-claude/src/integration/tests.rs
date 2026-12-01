@@ -277,6 +277,92 @@ async fn environment_errors_surface_at_the_facet_that_reads_them() {
 
 #[cfg(unix)]
 #[tokio::test]
+async fn integration_shutdown_preserves_exit_errors_from_version_and_discovery() {
+    use garcon_contract::chat_modes::ThinkingMode;
+    use garcon_interface::services::AgentSingleQueryRequest;
+
+    use crate::cli_process_transport::{
+        ClaudeExitUnconfirmed, ClaudeSubprocess, override_subprocess_spawn,
+    };
+
+    LocalSet::new()
+        .run_until(async {
+            let _spawn = override_subprocess_spawn(Rc::new(|options| {
+                let detail = if options
+                    .arguments
+                    .first()
+                    .is_some_and(|arg| arg == "--version")
+                {
+                    "synthetic version wait failure".to_owned()
+                } else {
+                    format!(
+                        "synthetic discovery wait failure in {}",
+                        options.cwd.display()
+                    )
+                };
+                Ok(ClaudeSubprocess {
+                    stdin: None,
+                    stdout: None,
+                    stderr: None,
+                    exited: Box::pin(async move { Err(detail) }),
+                    pid: None,
+                    kill: Rc::new(|_| Ok(())),
+                })
+            }));
+            let root = tempfile::tempdir().unwrap();
+            let environment = Rc::new(Environment {
+                values: IndexMap::from([("CLAUDE_BINARY".into(), "fake-claude".into())]),
+                ..Default::default()
+            });
+            let integration = ClaudeAgentIntegration.create(host(root.path(), environment));
+            integration.lifecycle.start().await.unwrap();
+            assert!(
+                integration
+                    .single_query
+                    .as_ref()
+                    .unwrap()
+                    .run(AgentSingleQueryRequest {
+                        prompt: "synthetic prompt".into(),
+                        model: "haiku".into(),
+                        thinking_mode: ThinkingMode::None,
+                        timeout_ms: None,
+                        settings: integration.settings.defaults().unwrap(),
+                        endpoint: None,
+                        signal: Default::default(),
+                    })
+                    .await
+                    .unwrap_err()
+                    .to_string()
+                    .contains("synthetic version wait failure")
+            );
+            for project in ["synthetic-a", "synthetic-b"] {
+                integration
+                    .commands
+                    .as_ref()
+                    .unwrap()
+                    .discover(project, CancellationToken::new())
+                    .await
+                    .unwrap();
+            }
+
+            let error = integration.lifecycle.stop().await.unwrap_err();
+            let error = error
+                .downcast_ref::<ClaudeExitUnconfirmed>()
+                .unwrap()
+                .to_string();
+            for observation in [
+                "version probe: synthetic version wait failure",
+                "slash-command probe: synthetic discovery wait failure in synthetic-a",
+                "slash-command probe: synthetic discovery wait failure in synthetic-b",
+            ] {
+                assert!(error.contains(observation), "{error}");
+            }
+        })
+        .await;
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn integration_shutdown_waits_for_a_login_child_to_finish_writing() {
     use std::time::Duration;
 

@@ -1,7 +1,7 @@
 use std::{
     cell::{Cell, RefCell},
     ffi::OsString,
-    io,
+    fmt, io,
     path::PathBuf,
     pin::Pin,
     process::Stdio,
@@ -80,18 +80,48 @@ pub type ProcessInput = Pin<Box<dyn AsyncWrite>>;
 pub type ProcessOutput = Pin<Box<dyn AsyncRead>>;
 pub type KillProcess = dyn Fn(ClaudeProcessSignal) -> io::Result<()>;
 
-#[derive(Clone, Debug, thiserror::Error)]
-#[error("Claude CLI exit unconfirmed ({context}): {detail}")]
-pub(crate) struct ClaudeExitUnconfirmed {
-    pub context: &'static str,
-    pub detail: String,
+type ExitObservation = (&'static str, String);
+
+#[derive(Debug)]
+pub struct ClaudeExitUnconfirmed(Vec<ExitObservation>);
+
+impl ClaudeExitUnconfirmed {
+    pub(crate) fn from_observations(observations: Vec<ExitObservation>) -> Result<(), Self> {
+        if observations.is_empty() {
+            Ok(())
+        } else {
+            Err(Self(observations))
+        }
+    }
+
+    pub(crate) fn combine(first: Result<(), Self>, second: Result<(), Self>) -> Result<(), Self> {
+        match (first, second) {
+            (Err(mut first), Err(second)) => {
+                first.0.extend(second.0);
+                Err(first)
+            }
+            (first, second) => first.and(second),
+        }
+    }
 }
+
+impl fmt::Display for ClaudeExitUnconfirmed {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Claude CLI exit unconfirmed")?;
+        for (context, detail) in &self.0 {
+            write!(f, "; {context}: {detail}")?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for ClaudeExitUnconfirmed {}
 
 #[derive(Clone, Default)]
 pub(crate) struct ClaudeProbeTasks {
     tasks: TaskTracker,
     shutdown: CancellationToken,
-    exit_error: Rc<RefCell<Option<ClaudeExitUnconfirmed>>>,
+    exit_errors: Rc<RefCell<Vec<ExitObservation>>>,
 }
 
 impl ClaudeProbeTasks {
@@ -111,25 +141,20 @@ impl ClaudeProbeTasks {
     }
 
     pub fn observe_exit(&self, context: &'static str, exit: ClaudeExitStatus) {
-        let error = self.exit_error.clone();
+        let errors = self.exit_errors.clone();
         self.spawn(async move {
             // The probe can time out without having observed the actual child exit.
             if let Err(detail) = exit.await {
-                error
-                    .borrow_mut()
-                    .get_or_insert(ClaudeExitUnconfirmed { context, detail });
+                errors.borrow_mut().push((context, detail));
             }
         });
     }
 
-    pub async fn shutdown(&self) -> ExecutorResult<()> {
+    pub async fn shutdown(&self) -> Result<(), ClaudeExitUnconfirmed> {
         self.tasks.close();
         self.shutdown.cancel();
         self.tasks.wait().await;
-        if let Some(error) = self.exit_error.borrow().clone() {
-            return Err(error.into());
-        }
-        Ok(())
+        ClaudeExitUnconfirmed::from_observations(self.exit_errors.borrow().clone())
     }
 }
 
