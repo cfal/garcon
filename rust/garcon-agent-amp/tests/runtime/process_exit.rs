@@ -280,21 +280,25 @@ async fn shutdown_joins_thread_creation_without_activating_or_launching_a_turn()
         assert!(runtime.amp.running_sessions().is_empty());
 
         let mut stop = pin!(runtime.amp.shutdown());
-        let waited = futures::poll!(&mut stop).is_pending();
+        assert!(futures::poll!(&mut stop).is_pending());
+        timeout(
+            Duration::from_secs(3),
+            runtime.seen("thread-creation-term-seen"),
+        )
+        .await
+        .expect("shutdown did not signal the thread-creation child");
         runtime.assert_not_seen("thread-journal");
+        assert!(
+            futures::poll!(&mut stop).is_pending(),
+            "shutdown returned while thread creation could still write"
+        );
         runtime.mark("allow-thread-creation").await;
-        if waited {
-            stop.await;
-            assert!(runtime.root.path().join("thread-journal").exists());
-        }
+        stop.await;
+        assert!(runtime.root.path().join("thread-journal").exists());
         let Err(error) = start.await.unwrap() else {
             panic!("a stopped Amp runtime accepted the old start");
         };
         assert_eq!(error.to_string(), "Amp runtime has shut down");
-        assert!(
-            waited,
-            "shutdown returned while thread creation could still write"
-        );
         assert!(!activated.get());
         runtime.assert_not_seen("turn-launched");
         assert!(runtime.events.borrow().is_empty());
