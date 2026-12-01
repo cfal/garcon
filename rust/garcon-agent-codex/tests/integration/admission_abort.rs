@@ -17,9 +17,7 @@ use garcon_interface::{
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
-#[path = "support/admission.rs"]
-mod admission;
-use admission::{Admission, assert_matches_receipt, cancellation_cases};
+use crate::admission::{Admission, assert_matches_receipt, cancellation_cases};
 
 struct Credential {
     entered: Cell<bool>,

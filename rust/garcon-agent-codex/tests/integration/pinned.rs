@@ -11,8 +11,7 @@ use garcon_agent_codex::app_server::{
 use serde_json::{Value, json};
 use tokio::task::LocalSet;
 
-#[path = "../support/pinned_codex.rs"]
-mod pinned_codex;
+use crate::pinned_codex;
 
 fn options(home: &str) -> CodexAppServerClientOptions {
     let mut options = CodexAppServerClientOptions::new(Rc::new(|env| {

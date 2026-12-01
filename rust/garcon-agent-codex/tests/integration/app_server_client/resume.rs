@@ -8,9 +8,7 @@ use tokio::{
     sync::mpsc::{UnboundedReceiver, unbounded_channel},
 };
 
-#[path = "../support/admission.rs"]
-mod admission;
-use admission::{Admission, assert_matches_receipt, cancellation_cases};
+use crate::admission::{Admission, assert_matches_receipt, cancellation_cases};
 
 fn request(
     path: &std::path::Path,
