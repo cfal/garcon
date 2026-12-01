@@ -1,6 +1,6 @@
 {
   "OpenAI Responses chat lifecycle > generates titles from reasoning-first Responses SSE and rejects truncation": {
-    "projection": 2,
+    "projection": 4,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -436,85 +436,39 @@
       }
     },
     "chatOrder": {
-      "chat-activity-updated": {
-        "1": {
-          "{{chatId1}}": [
-            {
-              "chat": "{{chatId1}}",
-              "detail": "working",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "working",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "working",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "complete",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "complete",
-              "type": "chat-activity-updated"
-            }
-          ]
-        }
-      },
-      "chat-title-updated": {
-        "1": {
-          "{{chatId1}}": [
-            {
-              "chat": "{{chatId1}}",
-              "detail": "Responses Stream Title",
-              "type": "chat-title-updated"
-            }
-          ]
-        }
-      },
-      "lifetime": {
-        "1": {
-          "{{chatId1}}": [
-            {
-              "chat": "{{chatId1}}",
-              "type": "chat-session-created"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "{{turn1}}",
-              "type": "agent-run-finished"
-            }
-          ]
-        }
-      },
       "processing": {
         "1": {
           "{{chatId1}}": [
             {
+              "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "running",
-              "type": "chat-processing-updated"
+              "detail": "running"
             },
             {
+              "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "running",
-              "type": "chat-processing-updated"
+              "detail": null
             },
             {
+              "type": "agent-run-finished",
               "chat": "{{chatId1}}",
-              "detail": null,
-              "type": "chat-processing-updated"
+              "detail": "{{turn1}}"
+            }
+          ]
+        }
+      },
+      "chat-activity-updated": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId1}}",
+              "detail": "working"
             },
             {
+              "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": "{{turn1}}",
-              "type": "agent-run-finished"
+              "detail": "complete"
             }
           ]
         }
@@ -523,6 +477,7 @@
         "1": {
           "{{chatId1}}": [
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
@@ -531,20 +486,20 @@
                 [
                   1
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
                 2,
                 2,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
@@ -553,18 +508,17 @@
                 [
                   3
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
                 4,
                 4,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             }
           ]
         }
@@ -573,6 +527,7 @@
         "1": {
           "{{chatId1}}": [
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
@@ -581,20 +536,20 @@
                 [
                   1
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
                 2,
                 2,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
@@ -603,23 +558,22 @@
                 [
                   3
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
                 4,
                 4,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "agent-run-finished",
               "chat": "{{chatId1}}",
-              "detail": "{{turn1}}",
-              "type": "agent-run-finished"
+              "detail": "{{turn1}}"
             }
           ]
         }
@@ -628,24 +582,50 @@
         "1": {
           "{{chatId1}}": [
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
+            }
+          ]
+        }
+      },
+      "lifetime": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-session-created",
+              "chat": "{{chatId1}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn1}}"
+            }
+          ]
+        }
+      },
+      "chat-title-updated": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-title-updated",
+              "chat": "{{chatId1}}",
+              "detail": "Responses Stream Title"
             }
           ]
         }
@@ -777,12 +757,12 @@
       "1": {
         "{{requestOnSocket1-1}}": [
           {
+            "serverTime": "{{timestamp}}",
             "processing": {
-              "chats": [],
-              "outcome": "snapshot"
+              "outcome": "snapshot",
+              "chats": []
             },
             "serverInstanceId": "{{uuid}}",
-            "serverTime": "{{timestamp}}",
             "type": "ws-pong"
           }
         ]
@@ -790,7 +770,7 @@
     }
   },
   "OpenAI Responses chat lifecycle > propagates session abort and leaves no partial assistant turn": {
-    "projection": 2,
+    "projection": 4,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1240,104 +1220,39 @@
       }
     },
     "chatOrder": {
-      "chat-activity-updated": {
-        "1": {
-          "{{chatId1}}": [
-            {
-              "chat": "{{chatId1}}",
-              "detail": "working",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "working",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "working",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": null,
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": null,
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": null,
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": null,
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": null,
-              "type": "chat-activity-updated"
-            }
-          ]
-        }
-      },
-      "lifetime": {
-        "1": {
-          "{{chatId1}}": [
-            {
-              "chat": "{{chatId1}}",
-              "type": "chat-session-created"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "{{turn1}}",
-              "type": "agent-run-finished"
-            }
-          ]
-        }
-      },
       "processing": {
         "1": {
           "{{chatId1}}": [
             {
+              "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "running",
-              "type": "chat-processing-updated"
+              "detail": "running"
             },
             {
+              "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "running",
-              "type": "chat-processing-updated"
+              "detail": null
             },
             {
+              "type": "agent-run-finished",
               "chat": "{{chatId1}}",
-              "detail": null,
-              "type": "chat-processing-updated"
+              "detail": "{{turn1}}"
+            }
+          ]
+        }
+      },
+      "chat-activity-updated": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId1}}",
+              "detail": "working"
             },
             {
+              "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": null,
-              "type": "chat-processing-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "{{turn1}}",
-              "type": "agent-run-finished"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": null,
-              "type": "chat-processing-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": null,
-              "type": "chat-processing-updated"
+              "detail": null
             }
           ]
         }
@@ -1346,6 +1261,7 @@
         "1": {
           "{{chatId1}}": [
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
@@ -1354,28 +1270,27 @@
                 [
                   1
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
                 2,
                 2,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
                 3,
                 3,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             }
           ]
         }
@@ -1384,6 +1299,7 @@
         "1": {
           "{{chatId1}}": [
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
@@ -1392,33 +1308,32 @@
                 [
                   1
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
                 2,
                 2,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
                 3,
                 3,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "agent-run-finished",
               "chat": "{{chatId1}}",
-              "detail": "{{turn1}}",
-              "type": "agent-run-finished"
+              "detail": "{{turn1}}"
             }
           ]
         }
@@ -1427,19 +1342,34 @@
         "1": {
           "{{chatId1}}": [
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
+            }
+          ]
+        }
+      },
+      "lifetime": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-session-created",
+              "chat": "{{chatId1}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn1}}"
             }
           ]
         }
@@ -1597,12 +1527,12 @@
       "1": {
         "{{requestOnSocket1-1}}": [
           {
+            "serverTime": "{{timestamp}}",
             "processing": {
-              "chats": [],
-              "outcome": "snapshot"
+              "outcome": "snapshot",
+              "chats": []
             },
             "serverInstanceId": "{{uuid}}",
-            "serverTime": "{{timestamp}}",
             "type": "ws-pong"
           }
         ]
@@ -1610,7 +1540,7 @@
     }
   },
   "OpenAI Responses chat lifecycle > recovers an expired checkpoint once from complete local history": {
-    "projection": 2,
+    "projection": 4,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2259,174 +2189,89 @@
       }
     },
     "chatOrder": {
-      "chat-activity-updated": {
-        "1": {
-          "{{chatId1}}": [
-            {
-              "chat": "{{chatId1}}",
-              "detail": "working",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "working",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "working",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "complete",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "complete",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "working",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "working",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "working",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "complete",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "complete",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "working",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "working",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "working",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "complete",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "complete",
-              "type": "chat-activity-updated"
-            }
-          ]
-        }
-      },
-      "lifetime": {
-        "1": {
-          "{{chatId1}}": [
-            {
-              "chat": "{{chatId1}}",
-              "type": "chat-session-created"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "{{turn1}}",
-              "type": "agent-run-finished"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "{{turn2}}",
-              "type": "agent-run-finished"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "{{turn3}}",
-              "type": "agent-run-finished"
-            }
-          ]
-        }
-      },
       "processing": {
         "1": {
           "{{chatId1}}": [
             {
+              "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "running",
-              "type": "chat-processing-updated"
+              "detail": "running"
             },
             {
+              "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "running",
-              "type": "chat-processing-updated"
+              "detail": null
             },
             {
+              "type": "agent-run-finished",
               "chat": "{{chatId1}}",
-              "detail": null,
-              "type": "chat-processing-updated"
+              "detail": "{{turn1}}"
             },
             {
+              "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "{{turn1}}",
-              "type": "agent-run-finished"
+              "detail": "running"
             },
             {
+              "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "running",
-              "type": "chat-processing-updated"
+              "detail": null
             },
             {
+              "type": "agent-run-finished",
               "chat": "{{chatId1}}",
-              "detail": "running",
-              "type": "chat-processing-updated"
+              "detail": "{{turn2}}"
             },
             {
+              "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": null,
-              "type": "chat-processing-updated"
+              "detail": "running"
             },
             {
+              "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "{{turn2}}",
-              "type": "agent-run-finished"
+              "detail": null
             },
             {
+              "type": "agent-run-finished",
               "chat": "{{chatId1}}",
-              "detail": "running",
-              "type": "chat-processing-updated"
+              "detail": "{{turn3}}"
+            }
+          ]
+        }
+      },
+      "chat-activity-updated": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId1}}",
+              "detail": "working"
             },
             {
+              "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": "running",
-              "type": "chat-processing-updated"
+              "detail": "complete"
             },
             {
+              "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": null,
-              "type": "chat-processing-updated"
+              "detail": "working"
             },
             {
+              "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": "{{turn3}}",
-              "type": "agent-run-finished"
+              "detail": "complete"
+            },
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId1}}",
+              "detail": "working"
+            },
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId1}}",
+              "detail": "complete"
             }
           ]
         }
@@ -2435,6 +2280,7 @@
         "1": {
           "{{chatId1}}": [
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
@@ -2443,20 +2289,20 @@
                 [
                   1
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
                 2,
                 2,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
@@ -2465,20 +2311,20 @@
                 [
                   3
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
                 4,
                 4,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
@@ -2487,10 +2333,10 @@
                 [
                   5
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
@@ -2499,20 +2345,20 @@
                 [
                   6
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
                 7,
                 7,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
@@ -2521,10 +2367,10 @@
                 [
                   8
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
@@ -2533,18 +2379,17 @@
                 [
                   9
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
                 10,
                 10,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             }
           ]
         }
@@ -2553,6 +2398,7 @@
         "1": {
           "{{chatId1}}": [
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
@@ -2561,20 +2407,20 @@
                 [
                   1
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
                 2,
                 2,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
@@ -2583,25 +2429,25 @@
                 [
                   3
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
                 4,
                 4,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "agent-run-finished",
               "chat": "{{chatId1}}",
-              "detail": "{{turn1}}",
-              "type": "agent-run-finished"
+              "detail": "{{turn1}}"
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
@@ -2610,10 +2456,10 @@
                 [
                   5
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
@@ -2622,25 +2468,25 @@
                 [
                   6
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
                 7,
                 7,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "agent-run-finished",
               "chat": "{{chatId1}}",
-              "detail": "{{turn2}}",
-              "type": "agent-run-finished"
+              "detail": "{{turn2}}"
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
@@ -2649,10 +2495,10 @@
                 [
                   8
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
@@ -2661,23 +2507,22 @@
                 [
                   9
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
                 10,
                 10,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "agent-run-finished",
               "chat": "{{chatId1}}",
-              "detail": "{{turn3}}",
-              "type": "agent-run-finished"
+              "detail": "{{turn3}}"
             }
           ]
         }
@@ -2686,54 +2531,79 @@
         "1": {
           "{{chatId1}}": [
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
+            }
+          ]
+        }
+      },
+      "lifetime": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-session-created",
+              "chat": "{{chatId1}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn1}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn2}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn3}}"
             }
           ]
         }
@@ -2987,12 +2857,12 @@
       "1": {
         "{{requestOnSocket1-1}}": [
           {
+            "serverTime": "{{timestamp}}",
             "processing": {
-              "chats": [],
-              "outcome": "snapshot"
+              "outcome": "snapshot",
+              "chats": []
             },
             "serverInstanceId": "{{uuid}}",
-            "serverTime": "{{timestamp}}",
             "type": "ws-pong"
           }
         ]
@@ -3000,7 +2870,7 @@
     }
   },
   "OpenAI Responses chat lifecycle > rejects Responses failures without persisting partial assistant output": {
-    "projection": 2,
+    "projection": 4,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -4696,374 +4566,184 @@
       }
     },
     "chatOrder": {
-      "chat-activity-updated": {
-        "1": {
-          "{{chatId1}}": [
-            {
-              "chat": "{{chatId1}}",
-              "detail": "working",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "working",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "working",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "error",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "error",
-              "type": "chat-activity-updated"
-            }
-          ],
-          "{{chatId2}}": [
-            {
-              "chat": "{{chatId2}}",
-              "detail": "working",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId2}}",
-              "detail": "working",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId2}}",
-              "detail": "working",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId2}}",
-              "detail": "error",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId2}}",
-              "detail": "error",
-              "type": "chat-activity-updated"
-            }
-          ],
-          "{{chatId3}}": [
-            {
-              "chat": "{{chatId3}}",
-              "detail": "working",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId3}}",
-              "detail": "working",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId3}}",
-              "detail": "working",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId3}}",
-              "detail": "error",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId3}}",
-              "detail": "error",
-              "type": "chat-activity-updated"
-            }
-          ],
-          "{{chatId4}}": [
-            {
-              "chat": "{{chatId4}}",
-              "detail": "working",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId4}}",
-              "detail": "working",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId4}}",
-              "detail": "working",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId4}}",
-              "detail": "error",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId4}}",
-              "detail": "error",
-              "type": "chat-activity-updated"
-            }
-          ],
-          "{{chatId5}}": [
-            {
-              "chat": "{{chatId5}}",
-              "detail": "working",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId5}}",
-              "detail": "working",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId5}}",
-              "detail": "working",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId5}}",
-              "detail": "error",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId5}}",
-              "detail": "error",
-              "type": "chat-activity-updated"
-            }
-          ],
-          "{{chatId6}}": [
-            {
-              "chat": "{{chatId6}}",
-              "detail": "working",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId6}}",
-              "detail": "working",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId6}}",
-              "detail": "working",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId6}}",
-              "detail": "error",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId6}}",
-              "detail": "error",
-              "type": "chat-activity-updated"
-            }
-          ]
-        }
-      },
-      "lifetime": {
-        "1": {
-          "{{chatId1}}": [
-            {
-              "chat": "{{chatId1}}",
-              "type": "chat-session-created"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "{{turn1}}",
-              "type": "agent-run-failed"
-            }
-          ],
-          "{{chatId2}}": [
-            {
-              "chat": "{{chatId2}}",
-              "type": "chat-session-created"
-            },
-            {
-              "chat": "{{chatId2}}",
-              "detail": "{{turn1}}",
-              "type": "agent-run-failed"
-            }
-          ],
-          "{{chatId3}}": [
-            {
-              "chat": "{{chatId3}}",
-              "type": "chat-session-created"
-            },
-            {
-              "chat": "{{chatId3}}",
-              "detail": "{{turn1}}",
-              "type": "agent-run-failed"
-            }
-          ],
-          "{{chatId4}}": [
-            {
-              "chat": "{{chatId4}}",
-              "type": "chat-session-created"
-            },
-            {
-              "chat": "{{chatId4}}",
-              "detail": "{{turn1}}",
-              "type": "agent-run-failed"
-            }
-          ],
-          "{{chatId5}}": [
-            {
-              "chat": "{{chatId5}}",
-              "type": "chat-session-created"
-            },
-            {
-              "chat": "{{chatId5}}",
-              "detail": "{{turn1}}",
-              "type": "agent-run-failed"
-            }
-          ],
-          "{{chatId6}}": [
-            {
-              "chat": "{{chatId6}}",
-              "type": "chat-session-created"
-            },
-            {
-              "chat": "{{chatId6}}",
-              "detail": "{{turn1}}",
-              "type": "agent-run-failed"
-            }
-          ]
-        }
-      },
       "processing": {
         "1": {
           "{{chatId1}}": [
             {
+              "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "running",
-              "type": "chat-processing-updated"
+              "detail": "running"
             },
             {
+              "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "running",
-              "type": "chat-processing-updated"
+              "detail": null
             },
             {
+              "type": "agent-run-failed",
               "chat": "{{chatId1}}",
-              "detail": null,
-              "type": "chat-processing-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "{{turn1}}",
-              "type": "agent-run-failed"
+              "detail": "{{turn1}}"
             }
           ],
           "{{chatId2}}": [
             {
+              "type": "chat-processing-updated",
               "chat": "{{chatId2}}",
-              "detail": "running",
-              "type": "chat-processing-updated"
+              "detail": "running"
             },
             {
+              "type": "chat-processing-updated",
               "chat": "{{chatId2}}",
-              "detail": "running",
-              "type": "chat-processing-updated"
+              "detail": null
             },
             {
+              "type": "agent-run-failed",
               "chat": "{{chatId2}}",
-              "detail": null,
-              "type": "chat-processing-updated"
-            },
-            {
-              "chat": "{{chatId2}}",
-              "detail": "{{turn1}}",
-              "type": "agent-run-failed"
+              "detail": "{{turn1}}"
             }
           ],
           "{{chatId3}}": [
             {
+              "type": "chat-processing-updated",
               "chat": "{{chatId3}}",
-              "detail": "running",
-              "type": "chat-processing-updated"
+              "detail": "running"
             },
             {
+              "type": "chat-processing-updated",
               "chat": "{{chatId3}}",
-              "detail": "running",
-              "type": "chat-processing-updated"
+              "detail": null
             },
             {
+              "type": "agent-run-failed",
               "chat": "{{chatId3}}",
-              "detail": null,
-              "type": "chat-processing-updated"
-            },
-            {
-              "chat": "{{chatId3}}",
-              "detail": "{{turn1}}",
-              "type": "agent-run-failed"
+              "detail": "{{turn1}}"
             }
           ],
           "{{chatId4}}": [
             {
+              "type": "chat-processing-updated",
               "chat": "{{chatId4}}",
-              "detail": "running",
-              "type": "chat-processing-updated"
+              "detail": "running"
             },
             {
+              "type": "chat-processing-updated",
               "chat": "{{chatId4}}",
-              "detail": "running",
-              "type": "chat-processing-updated"
+              "detail": null
             },
             {
+              "type": "agent-run-failed",
               "chat": "{{chatId4}}",
-              "detail": null,
-              "type": "chat-processing-updated"
-            },
-            {
-              "chat": "{{chatId4}}",
-              "detail": "{{turn1}}",
-              "type": "agent-run-failed"
+              "detail": "{{turn1}}"
             }
           ],
           "{{chatId5}}": [
             {
+              "type": "chat-processing-updated",
               "chat": "{{chatId5}}",
-              "detail": "running",
-              "type": "chat-processing-updated"
+              "detail": "running"
             },
             {
+              "type": "chat-processing-updated",
               "chat": "{{chatId5}}",
-              "detail": "running",
-              "type": "chat-processing-updated"
+              "detail": null
             },
             {
+              "type": "agent-run-failed",
               "chat": "{{chatId5}}",
-              "detail": null,
-              "type": "chat-processing-updated"
-            },
-            {
-              "chat": "{{chatId5}}",
-              "detail": "{{turn1}}",
-              "type": "agent-run-failed"
+              "detail": "{{turn1}}"
             }
           ],
           "{{chatId6}}": [
             {
+              "type": "chat-processing-updated",
               "chat": "{{chatId6}}",
-              "detail": "running",
-              "type": "chat-processing-updated"
+              "detail": "running"
             },
             {
+              "type": "chat-processing-updated",
               "chat": "{{chatId6}}",
-              "detail": "running",
-              "type": "chat-processing-updated"
+              "detail": null
             },
             {
+              "type": "agent-run-failed",
               "chat": "{{chatId6}}",
-              "detail": null,
-              "type": "chat-processing-updated"
+              "detail": "{{turn1}}"
+            }
+          ]
+        }
+      },
+      "chat-activity-updated": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId1}}",
+              "detail": "working"
             },
             {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId1}}",
+              "detail": "error"
+            }
+          ],
+          "{{chatId2}}": [
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId2}}",
+              "detail": "working"
+            },
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId2}}",
+              "detail": "error"
+            }
+          ],
+          "{{chatId3}}": [
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId3}}",
+              "detail": "working"
+            },
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId3}}",
+              "detail": "error"
+            }
+          ],
+          "{{chatId4}}": [
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId4}}",
+              "detail": "working"
+            },
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId4}}",
+              "detail": "error"
+            }
+          ],
+          "{{chatId5}}": [
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId5}}",
+              "detail": "working"
+            },
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId5}}",
+              "detail": "error"
+            }
+          ],
+          "{{chatId6}}": [
+            {
+              "type": "chat-activity-updated",
               "chat": "{{chatId6}}",
-              "detail": "{{turn1}}",
-              "type": "agent-run-failed"
+              "detail": "working"
+            },
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId6}}",
+              "detail": "error"
             }
           ]
         }
@@ -5072,6 +4752,7 @@
         "1": {
           "{{chatId1}}": [
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
@@ -5080,32 +4761,32 @@
                 [
                   1
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
                 2,
                 2,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
                 3,
                 3,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             }
           ],
           "{{chatId2}}": [
             {
+              "type": "chat-messages",
               "chat": "{{chatId2}}",
               "detail": [
                 "{{view1}}",
@@ -5114,32 +4795,32 @@
                 [
                   1
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId2}}",
               "detail": [
                 "{{view1}}",
                 2,
                 2,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId2}}",
               "detail": [
                 "{{view1}}",
                 3,
                 3,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             }
           ],
           "{{chatId3}}": [
             {
+              "type": "chat-messages",
               "chat": "{{chatId3}}",
               "detail": [
                 "{{view1}}",
@@ -5148,32 +4829,32 @@
                 [
                   1
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId3}}",
               "detail": [
                 "{{view1}}",
                 2,
                 2,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId3}}",
               "detail": [
                 "{{view1}}",
                 3,
                 3,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             }
           ],
           "{{chatId4}}": [
             {
+              "type": "chat-messages",
               "chat": "{{chatId4}}",
               "detail": [
                 "{{view1}}",
@@ -5182,32 +4863,32 @@
                 [
                   1
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId4}}",
               "detail": [
                 "{{view1}}",
                 2,
                 2,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId4}}",
               "detail": [
                 "{{view1}}",
                 3,
                 3,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             }
           ],
           "{{chatId5}}": [
             {
+              "type": "chat-messages",
               "chat": "{{chatId5}}",
               "detail": [
                 "{{view1}}",
@@ -5216,32 +4897,32 @@
                 [
                   1
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId5}}",
               "detail": [
                 "{{view1}}",
                 2,
                 2,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId5}}",
               "detail": [
                 "{{view1}}",
                 3,
                 3,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             }
           ],
           "{{chatId6}}": [
             {
+              "type": "chat-messages",
               "chat": "{{chatId6}}",
               "detail": [
                 "{{view1}}",
@@ -5250,28 +4931,27 @@
                 [
                   1
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId6}}",
               "detail": [
                 "{{view1}}",
                 2,
                 2,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId6}}",
               "detail": [
                 "{{view1}}",
                 3,
                 3,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             }
           ]
         }
@@ -5280,6 +4960,7 @@
         "1": {
           "{{chatId1}}": [
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
@@ -5288,37 +4969,37 @@
                 [
                   1
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
                 2,
                 2,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
                 3,
                 3,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "agent-run-failed",
               "chat": "{{chatId1}}",
-              "detail": "{{turn1}}",
-              "type": "agent-run-failed"
+              "detail": "{{turn1}}"
             }
           ],
           "{{chatId2}}": [
             {
+              "type": "chat-messages",
               "chat": "{{chatId2}}",
               "detail": [
                 "{{view1}}",
@@ -5327,37 +5008,37 @@
                 [
                   1
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId2}}",
               "detail": [
                 "{{view1}}",
                 2,
                 2,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId2}}",
               "detail": [
                 "{{view1}}",
                 3,
                 3,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "agent-run-failed",
               "chat": "{{chatId2}}",
-              "detail": "{{turn1}}",
-              "type": "agent-run-failed"
+              "detail": "{{turn1}}"
             }
           ],
           "{{chatId3}}": [
             {
+              "type": "chat-messages",
               "chat": "{{chatId3}}",
               "detail": [
                 "{{view1}}",
@@ -5366,37 +5047,37 @@
                 [
                   1
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId3}}",
               "detail": [
                 "{{view1}}",
                 2,
                 2,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId3}}",
               "detail": [
                 "{{view1}}",
                 3,
                 3,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "agent-run-failed",
               "chat": "{{chatId3}}",
-              "detail": "{{turn1}}",
-              "type": "agent-run-failed"
+              "detail": "{{turn1}}"
             }
           ],
           "{{chatId4}}": [
             {
+              "type": "chat-messages",
               "chat": "{{chatId4}}",
               "detail": [
                 "{{view1}}",
@@ -5405,37 +5086,37 @@
                 [
                   1
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId4}}",
               "detail": [
                 "{{view1}}",
                 2,
                 2,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId4}}",
               "detail": [
                 "{{view1}}",
                 3,
                 3,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "agent-run-failed",
               "chat": "{{chatId4}}",
-              "detail": "{{turn1}}",
-              "type": "agent-run-failed"
+              "detail": "{{turn1}}"
             }
           ],
           "{{chatId5}}": [
             {
+              "type": "chat-messages",
               "chat": "{{chatId5}}",
               "detail": [
                 "{{view1}}",
@@ -5444,37 +5125,37 @@
                 [
                   1
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId5}}",
               "detail": [
                 "{{view1}}",
                 2,
                 2,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId5}}",
               "detail": [
                 "{{view1}}",
                 3,
                 3,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "agent-run-failed",
               "chat": "{{chatId5}}",
-              "detail": "{{turn1}}",
-              "type": "agent-run-failed"
+              "detail": "{{turn1}}"
             }
           ],
           "{{chatId6}}": [
             {
+              "type": "chat-messages",
               "chat": "{{chatId6}}",
               "detail": [
                 "{{view1}}",
@@ -5483,33 +5164,32 @@
                 [
                   1
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId6}}",
               "detail": [
                 "{{view1}}",
                 2,
                 2,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId6}}",
               "detail": [
                 "{{view1}}",
                 3,
                 3,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "agent-run-failed",
               "chat": "{{chatId6}}",
-              "detail": "{{turn1}}",
-              "type": "agent-run-failed"
+              "detail": "{{turn1}}"
             }
           ]
         }
@@ -5518,104 +5198,174 @@
         "1": {
           "{{chatId1}}": [
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             }
           ],
           "{{chatId2}}": [
             {
+              "type": "chat-messages",
               "chat": "{{chatId2}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId2}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId2}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             }
           ],
           "{{chatId3}}": [
             {
+              "type": "chat-messages",
               "chat": "{{chatId3}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId3}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId3}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             }
           ],
           "{{chatId4}}": [
             {
+              "type": "chat-messages",
               "chat": "{{chatId4}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId4}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId4}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             }
           ],
           "{{chatId5}}": [
             {
+              "type": "chat-messages",
               "chat": "{{chatId5}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId5}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId5}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             }
           ],
           "{{chatId6}}": [
             {
+              "type": "chat-messages",
               "chat": "{{chatId6}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId6}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId6}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
+            }
+          ]
+        }
+      },
+      "lifetime": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-session-created",
+              "chat": "{{chatId1}}"
+            },
+            {
+              "type": "agent-run-failed",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn1}}"
+            }
+          ],
+          "{{chatId2}}": [
+            {
+              "type": "chat-session-created",
+              "chat": "{{chatId2}}"
+            },
+            {
+              "type": "agent-run-failed",
+              "chat": "{{chatId2}}",
+              "detail": "{{turn1}}"
+            }
+          ],
+          "{{chatId3}}": [
+            {
+              "type": "chat-session-created",
+              "chat": "{{chatId3}}"
+            },
+            {
+              "type": "agent-run-failed",
+              "chat": "{{chatId3}}",
+              "detail": "{{turn1}}"
+            }
+          ],
+          "{{chatId4}}": [
+            {
+              "type": "chat-session-created",
+              "chat": "{{chatId4}}"
+            },
+            {
+              "type": "agent-run-failed",
+              "chat": "{{chatId4}}",
+              "detail": "{{turn1}}"
+            }
+          ],
+          "{{chatId5}}": [
+            {
+              "type": "chat-session-created",
+              "chat": "{{chatId5}}"
+            },
+            {
+              "type": "agent-run-failed",
+              "chat": "{{chatId5}}",
+              "detail": "{{turn1}}"
+            }
+          ],
+          "{{chatId6}}": [
+            {
+              "type": "chat-session-created",
+              "chat": "{{chatId6}}"
+            },
+            {
+              "type": "agent-run-failed",
+              "chat": "{{chatId6}}",
+              "detail": "{{turn1}}"
             }
           ]
         }
@@ -6111,12 +5861,12 @@
       "1": {
         "{{requestOnSocket1-1}}": [
           {
+            "serverTime": "{{timestamp}}",
             "processing": {
-              "chats": [],
-              "outcome": "snapshot"
+              "outcome": "snapshot",
+              "chats": []
             },
             "serverInstanceId": "{{uuid}}",
-            "serverTime": "{{timestamp}}",
             "type": "ws-pong"
           }
         ]
@@ -6124,7 +5874,7 @@
     }
   },
   "OpenAI Responses chat lifecycle > skips malformed Responses events before a valid completion": {
-    "projection": 2,
+    "projection": 4,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -6537,74 +6287,39 @@
       }
     },
     "chatOrder": {
-      "chat-activity-updated": {
-        "1": {
-          "{{chatId1}}": [
-            {
-              "chat": "{{chatId1}}",
-              "detail": "working",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "working",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "working",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "complete",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "complete",
-              "type": "chat-activity-updated"
-            }
-          ]
-        }
-      },
-      "lifetime": {
-        "1": {
-          "{{chatId1}}": [
-            {
-              "chat": "{{chatId1}}",
-              "type": "chat-session-created"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "{{turn1}}",
-              "type": "agent-run-finished"
-            }
-          ]
-        }
-      },
       "processing": {
         "1": {
           "{{chatId1}}": [
             {
+              "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "running",
-              "type": "chat-processing-updated"
+              "detail": "running"
             },
             {
+              "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "running",
-              "type": "chat-processing-updated"
+              "detail": null
             },
             {
+              "type": "agent-run-finished",
               "chat": "{{chatId1}}",
-              "detail": null,
-              "type": "chat-processing-updated"
+              "detail": "{{turn1}}"
+            }
+          ]
+        }
+      },
+      "chat-activity-updated": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId1}}",
+              "detail": "working"
             },
             {
+              "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": "{{turn1}}",
-              "type": "agent-run-finished"
+              "detail": "complete"
             }
           ]
         }
@@ -6613,6 +6328,7 @@
         "1": {
           "{{chatId1}}": [
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
@@ -6621,20 +6337,20 @@
                 [
                   1
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
                 2,
                 2,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
@@ -6643,18 +6359,17 @@
                 [
                   3
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
                 4,
                 4,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             }
           ]
         }
@@ -6663,6 +6378,7 @@
         "1": {
           "{{chatId1}}": [
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
@@ -6671,20 +6387,20 @@
                 [
                   1
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
                 2,
                 2,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
@@ -6693,23 +6409,22 @@
                 [
                   3
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
                 4,
                 4,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "agent-run-finished",
               "chat": "{{chatId1}}",
-              "detail": "{{turn1}}",
-              "type": "agent-run-finished"
+              "detail": "{{turn1}}"
             }
           ]
         }
@@ -6718,24 +6433,39 @@
         "1": {
           "{{chatId1}}": [
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
+            }
+          ]
+        }
+      },
+      "lifetime": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-session-created",
+              "chat": "{{chatId1}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn1}}"
             }
           ]
         }
@@ -6863,12 +6593,12 @@
       "1": {
         "{{requestOnSocket1-1}}": [
           {
+            "serverTime": "{{timestamp}}",
             "processing": {
-              "chats": [],
-              "outcome": "snapshot"
+              "outcome": "snapshot",
+              "chats": []
             },
             "serverInstanceId": "{{uuid}}",
-            "serverTime": "{{timestamp}}",
             "type": "ws-pong"
           }
         ]
@@ -6876,7 +6606,7 @@
     }
   },
   "OpenAI Responses chat lifecycle > starts a full-context chain after a Responses endpoint change": {
-    "projection": 2,
+    "projection": 4,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -7413,124 +7143,64 @@
       }
     },
     "chatOrder": {
-      "chat-activity-updated": {
-        "1": {
-          "{{chatId1}}": [
-            {
-              "chat": "{{chatId1}}",
-              "detail": "working",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "working",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "working",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "complete",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "complete",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "working",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "working",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "working",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "complete",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "complete",
-              "type": "chat-activity-updated"
-            }
-          ]
-        }
-      },
-      "lifetime": {
-        "1": {
-          "{{chatId1}}": [
-            {
-              "chat": "{{chatId1}}",
-              "type": "chat-session-created"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "{{turn1}}",
-              "type": "agent-run-finished"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "{{turn2}}",
-              "type": "agent-run-finished"
-            }
-          ]
-        }
-      },
       "processing": {
         "1": {
           "{{chatId1}}": [
             {
+              "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "running",
-              "type": "chat-processing-updated"
+              "detail": "running"
             },
             {
+              "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "running",
-              "type": "chat-processing-updated"
+              "detail": null
             },
             {
+              "type": "agent-run-finished",
               "chat": "{{chatId1}}",
-              "detail": null,
-              "type": "chat-processing-updated"
+              "detail": "{{turn1}}"
             },
             {
+              "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "{{turn1}}",
-              "type": "agent-run-finished"
+              "detail": "running"
             },
             {
+              "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "running",
-              "type": "chat-processing-updated"
+              "detail": null
             },
             {
+              "type": "agent-run-finished",
               "chat": "{{chatId1}}",
-              "detail": "running",
-              "type": "chat-processing-updated"
+              "detail": "{{turn2}}"
+            }
+          ]
+        }
+      },
+      "chat-activity-updated": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId1}}",
+              "detail": "working"
             },
             {
+              "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": null,
-              "type": "chat-processing-updated"
+              "detail": "complete"
             },
             {
+              "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": "{{turn2}}",
-              "type": "agent-run-finished"
+              "detail": "working"
+            },
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId1}}",
+              "detail": "complete"
             }
           ]
         }
@@ -7539,6 +7209,7 @@
         "1": {
           "{{chatId1}}": [
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
@@ -7547,20 +7218,20 @@
                 [
                   1
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
                 2,
                 2,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
@@ -7569,20 +7240,20 @@
                 [
                   3
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
                 4,
                 4,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
@@ -7591,10 +7262,10 @@
                 [
                   5
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
@@ -7603,18 +7274,17 @@
                 [
                   6
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
                 7,
                 7,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             }
           ]
         }
@@ -7623,6 +7293,7 @@
         "1": {
           "{{chatId1}}": [
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
@@ -7631,20 +7302,20 @@
                 [
                   1
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
                 2,
                 2,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
@@ -7653,25 +7324,25 @@
                 [
                   3
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
                 4,
                 4,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "agent-run-finished",
               "chat": "{{chatId1}}",
-              "detail": "{{turn1}}",
-              "type": "agent-run-finished"
+              "detail": "{{turn1}}"
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
@@ -7680,10 +7351,10 @@
                 [
                   5
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
@@ -7692,23 +7363,22 @@
                 [
                   6
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
                 7,
                 7,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "agent-run-finished",
               "chat": "{{chatId1}}",
-              "detail": "{{turn2}}",
-              "type": "agent-run-finished"
+              "detail": "{{turn2}}"
             }
           ]
         }
@@ -7717,39 +7387,59 @@
         "1": {
           "{{chatId1}}": [
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
+            }
+          ]
+        }
+      },
+      "lifetime": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-session-created",
+              "chat": "{{chatId1}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn1}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn2}}"
             }
           ]
         }
@@ -7948,12 +7638,12 @@
       "1": {
         "{{requestOnSocket1-1}}": [
           {
+            "serverTime": "{{timestamp}}",
             "processing": {
-              "chats": [],
-              "outcome": "snapshot"
+              "outcome": "snapshot",
+              "chats": []
             },
             "serverInstanceId": "{{uuid}}",
-            "serverTime": "{{timestamp}}",
             "type": "ws-pong"
           }
         ]
@@ -7961,7 +7651,7 @@
     }
   },
   "OpenAI Responses chat lifecycle > starts, resumes, persists, and rehydrates direct Responses history": {
-    "projection": 2,
+    "projection": 4,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -8622,177 +8312,97 @@
       }
     },
     "chatOrder": {
-      "chat-activity-updated": {
-        "1": {
-          "{{chatId1}}": [
-            {
-              "chat": "{{chatId1}}",
-              "detail": "working",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "working",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "working",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "complete",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "complete",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "working",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "working",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "working",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "complete",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "complete",
-              "type": "chat-activity-updated"
-            }
-          ]
-        },
-        "2": {
-          "{{chatId1}}": [
-            {
-              "chat": "{{chatId1}}",
-              "detail": "working",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "working",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "working",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "complete",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "complete",
-              "type": "chat-activity-updated"
-            }
-          ]
-        }
-      },
-      "lifetime": {
-        "1": {
-          "{{chatId1}}": [
-            {
-              "chat": "{{chatId1}}",
-              "type": "chat-session-created"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "{{turn1}}",
-              "type": "agent-run-finished"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "{{turn2}}",
-              "type": "agent-run-finished"
-            }
-          ]
-        }
-      },
       "processing": {
         "1": {
           "{{chatId1}}": [
             {
+              "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "running",
-              "type": "chat-processing-updated"
+              "detail": "running"
             },
             {
+              "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "running",
-              "type": "chat-processing-updated"
+              "detail": null
             },
             {
+              "type": "agent-run-finished",
               "chat": "{{chatId1}}",
-              "detail": null,
-              "type": "chat-processing-updated"
+              "detail": "{{turn1}}"
             },
             {
+              "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "{{turn1}}",
-              "type": "agent-run-finished"
+              "detail": "running"
             },
             {
+              "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "running",
-              "type": "chat-processing-updated"
+              "detail": null
             },
             {
+              "type": "agent-run-finished",
               "chat": "{{chatId1}}",
-              "detail": "running",
-              "type": "chat-processing-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": null,
-              "type": "chat-processing-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "{{turn2}}",
-              "type": "agent-run-finished"
+              "detail": "{{turn2}}"
             }
           ]
         },
         "2": {
           "{{chatId1}}": [
             {
+              "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "running",
-              "type": "chat-processing-updated"
+              "detail": "running"
             },
             {
+              "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "running",
-              "type": "chat-processing-updated"
+              "detail": null
             },
             {
+              "type": "agent-run-finished",
               "chat": "{{chatId1}}",
-              "detail": null,
-              "type": "chat-processing-updated"
+              "detail": "{{turn1}}"
+            }
+          ]
+        }
+      },
+      "chat-activity-updated": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId1}}",
+              "detail": "working"
             },
             {
+              "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
-              "detail": "{{turn1}}",
-              "type": "agent-run-finished"
+              "detail": "complete"
+            },
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId1}}",
+              "detail": "working"
+            },
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId1}}",
+              "detail": "complete"
+            }
+          ]
+        },
+        "2": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId1}}",
+              "detail": "working"
+            },
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId1}}",
+              "detail": "complete"
             }
           ]
         }
@@ -8801,6 +8411,7 @@
         "1": {
           "{{chatId1}}": [
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
@@ -8809,20 +8420,20 @@
                 [
                   1
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
                 2,
                 2,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
@@ -8831,20 +8442,20 @@
                 [
                   3
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
                 4,
                 4,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
@@ -8853,10 +8464,10 @@
                 [
                   5
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
@@ -8865,24 +8476,24 @@
                 [
                   6
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
                 7,
                 7,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             }
           ]
         },
         "2": {
           "{{chatId1}}": [
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
@@ -8891,10 +8502,10 @@
                 [
                   8
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
@@ -8903,18 +8514,17 @@
                 [
                   9
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
                 10,
                 10,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             }
           ]
         }
@@ -8923,6 +8533,7 @@
         "1": {
           "{{chatId1}}": [
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
@@ -8931,20 +8542,20 @@
                 [
                   1
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
                 2,
                 2,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
@@ -8953,25 +8564,25 @@
                 [
                   3
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
                 4,
                 4,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "agent-run-finished",
               "chat": "{{chatId1}}",
-              "detail": "{{turn1}}",
-              "type": "agent-run-finished"
+              "detail": "{{turn1}}"
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
@@ -8980,10 +8591,10 @@
                 [
                   5
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
@@ -8992,29 +8603,29 @@
                 [
                   6
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
                 7,
                 7,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "agent-run-finished",
               "chat": "{{chatId1}}",
-              "detail": "{{turn2}}",
-              "type": "agent-run-finished"
+              "detail": "{{turn2}}"
             }
           ]
         },
         "2": {
           "{{chatId1}}": [
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
@@ -9023,10 +8634,10 @@
                 [
                   8
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
@@ -9035,23 +8646,22 @@
                 [
                   9
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
                 10,
                 10,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "agent-run-finished",
               "chat": "{{chatId1}}",
-              "detail": "{{turn1}}",
-              "type": "agent-run-finished"
+              "detail": "{{turn1}}"
             }
           ]
         }
@@ -9060,58 +8670,78 @@
         "1": {
           "{{chatId1}}": [
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             }
           ]
         },
         "2": {
           "{{chatId1}}": [
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
+            }
+          ]
+        }
+      },
+      "lifetime": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-session-created",
+              "chat": "{{chatId1}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn1}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn2}}"
             }
           ]
         }
@@ -9371,12 +9001,12 @@
       "1": {
         "{{requestOnSocket1-1}}": [
           {
+            "serverTime": "{{timestamp}}",
             "processing": {
-              "chats": [],
-              "outcome": "snapshot"
+              "outcome": "snapshot",
+              "chats": []
             },
             "serverInstanceId": "{{uuid}}",
-            "serverTime": "{{timestamp}}",
             "type": "ws-pong"
           }
         ]
@@ -9384,12 +9014,12 @@
       "2": {
         "{{requestOnSocket2-1}}": [
           {
+            "serverTime": "{{timestamp}}",
             "processing": {
-              "chats": [],
-              "outcome": "snapshot"
+              "outcome": "snapshot",
+              "chats": []
             },
             "serverInstanceId": "{{uuid}}",
-            "serverTime": "{{timestamp}}",
             "type": "ws-pong"
           }
         ]

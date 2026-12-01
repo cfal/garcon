@@ -1,5 +1,77 @@
 {
   "Shell refuses unpaired source on start and resume without executing it (remote-controller-dials)": {
+    "projection": 4,
+    "broadcastOrder": {
+      "1": {
+        "{{chatId1}}": [
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-failed"
+          }
+        ],
+        "{{chatId2}}": [
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-finished"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "agent-run-failed"
+          },
+          {
+            "type": "chat-processing-updated"
+          },
+          {
+            "type": "chat-processing-updated"
+          }
+        ]
+      }
+    },
     "broadcasts": {
       "[\"{{chatId1}}\",\"agent-run-failed\"]": {
         "1": [
@@ -643,11 +715,6 @@
             {
               "type": "chat-processing-updated",
               "chat": "{{chatId2}}",
-              "detail": "running"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId2}}",
               "detail": null
             },
             {
@@ -669,16 +736,6 @@
               "type": "agent-run-failed",
               "chat": "{{chatId2}}",
               "detail": "{{turn2}}"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId2}}",
-              "detail": null
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId2}}",
-              "detail": null
             }
           ]
         }
@@ -686,11 +743,6 @@
       "chat-activity-updated": {
         "1": {
           "{{chatId1}}": [
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
-            },
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
@@ -706,47 +758,12 @@
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId2}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId2}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId2}}",
-              "detail": "complete"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId2}}",
               "detail": "complete"
             },
             {
               "type": "chat-activity-updated",
               "chat": "{{chatId2}}",
               "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId2}}",
-              "detail": "working"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId2}}",
-              "detail": "error"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId2}}",
-              "detail": "error"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId2}}",
-              "detail": "error"
             },
             {
               "type": "chat-activity-updated",
@@ -1057,32 +1074,26 @@
             }
           ]
         }
-      }
-    },
-    "replyPayloads": {
-      "1": {
-        "{{requestOnSocket1-1}}": [
-          {
-            "serverTime": "{{timestamp}}",
-            "processing": {
-              "outcome": "snapshot",
-              "chats": []
+      },
+      "lifetime": {
+        "1": {
+          "{{chatId2}}": [
+            {
+              "type": "chat-session-created",
+              "chat": "{{chatId2}}"
             },
-            "serverInstanceId": "{{uuid}}",
-            "type": "ws-pong"
-          }
-        ],
-        "{{requestOnSocket1-2}}": [
-          {
-            "serverTime": "{{timestamp}}",
-            "processing": {
-              "outcome": "snapshot",
-              "chats": []
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId2}}",
+              "detail": "{{turn1}}"
             },
-            "serverInstanceId": "{{uuid}}",
-            "type": "ws-pong"
-          }
-        ]
+            {
+              "type": "agent-run-failed",
+              "chat": "{{chatId2}}",
+              "detail": "{{turn2}}"
+            }
+          ]
+        }
       }
     },
     "receiveOrder": {
@@ -1323,6 +1334,32 @@
           "ws-pong"
         ]
       ]
+    },
+    "replyPayloads": {
+      "1": {
+        "{{requestOnSocket1-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ],
+        "{{requestOnSocket1-2}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ]
+      }
     }
   }
 }

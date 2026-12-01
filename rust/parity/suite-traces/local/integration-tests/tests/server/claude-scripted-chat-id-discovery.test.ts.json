@@ -1,6 +1,6 @@
 {
   "scripted Claude chat ID discovery > [TLV5-CHAT-ID-DISCOVERY.05-CLAUDE-SCRIPTED-01] immediately steers the requested chat ID without a user or queue input": {
-    "projection": 2,
+    "projection": 4,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -651,18 +651,6 @@
                 "{{view1}}",
                 8,
                 8,
-                [
-                  8
-                ]
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                9,
-                9,
                 []
               ]
             }
@@ -711,6 +699,18 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
+                5,
+                5,
+                [
+                  5
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
                 6,
                 6,
                 [
@@ -737,18 +737,6 @@
                 "{{view1}}",
                 8,
                 8,
-                [
-                  8
-                ]
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                9,
-                9,
                 []
               ]
             },
@@ -763,11 +751,6 @@
       "viewMessages": {
         "1": {
           "{{chatId1}}": [
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
-            },
             {
               "type": "chat-messages",
               "chat": "{{chatId1}}",
@@ -829,6 +812,25 @@
           ]
         }
       },
+      "viewNotices": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": "{{view1}}"
+            },
+            {
+              "type": "chat-transcript-replaced",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                "{{view2}}"
+              ]
+            }
+          ]
+        }
+      },
       "reload": {
         "1": {
           "{{requestOnSocket1-2}}": [
@@ -864,20 +866,6 @@
         }
       },
       "viewTransient": {
-        "1": {
-          "{{chatId1}}": [
-            {
-              "type": "chat-transcript-replaced",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                "{{view2}}"
-              ]
-            }
-          ]
-        }
-      },
-      "viewNotices": {
         "1": {
           "{{chatId1}}": [
             {
@@ -1178,7 +1166,7 @@
     }
   },
   "scripted Claude chat ID discovery > [TLV5-CHAT-ID-DISCOVERY.06-CLAUDE-SCRIPTED-01] strips and rejects the request while auto-discovery is disabled": {
-    "projection": 2,
+    "projection": 4,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
