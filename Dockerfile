@@ -156,6 +156,7 @@ COPY --from=build /app/node_modules/ node_modules/
 COPY --from=build /app/server/ server/
 COPY --from=build /app/common/ common/
 COPY --from=build /app/server-agents/ server-agents/
+COPY rust/garcon-agent-codex/src/build/codex-model-catalog.json rust/garcon-agent-codex/src/build/
 COPY --from=build /app/web/build/ web/build/
 COPY --from=build /app/cli/ cli/
 COPY --chmod=755 docker/garcon-cli /usr/local/bin/garcon-cli
@@ -186,7 +187,6 @@ RUN apt-get update && apt-get install -y --no-install-recommends build-essential
 WORKDIR /app
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 COPY --from=build /app/web/build/ web/build/
-COPY --from=build /app/server-agents/codex/src/agents/codex/app-server/codex-model-catalog.json server-agents/codex/src/agents/codex/app-server/
 COPY package.json ./
 COPY rust/ rust/
 COPY scripts/rust-packaging.js scripts/web-build-cache.js scripts/
