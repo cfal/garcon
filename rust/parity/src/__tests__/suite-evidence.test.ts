@@ -5,6 +5,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { PIN } from '../bun-version.js';
 import { evidencePath, prepareEvidenceAttempt, writeSuiteReport } from '../suite-evidence.js';
+import { originalTraceCensus } from '../suite-evidence-census.js';
+import { groupTrace, writeTraces } from '../traces.js';
 
 const commit = '0123456789abcdef0123456789abcdef01234567';
 
@@ -38,6 +40,9 @@ test('keeps both stacks and the failing assertion for each affected lane', async
   const repo = await mkdtemp(join(tmpdir(), 'garcon-suite-diagnostics-'));
   const cli = fileURLToPath(new URL('../suites-cli.ts', import.meta.url));
   const testDir = join(repo, 'integration-tests/tests/e2e');
+  const quiet = 'integration-tests/tests/e2e/quiet.test.ts';
+  const records = [{ test: 'Both pass', order: 0, stream: 'broadcasts', socket: 1,
+    group: '[null,"snippets-invalidated"]', value: { type: 'snippets-invalidated' } }] as const;
   const fixture = `
 import { expect, test } from 'bun:test';
 const controller = process.env.GARCON_TEST_CONTROLLER;
@@ -49,9 +54,22 @@ await Bun.write(process.env.GARCON_TEST_SUITE_LAUNCH_LOG!, 'controller:' + contr
     await mkdir(join(repo, '.github/workflows'), { recursive: true });
     await writeFile(join(repo, PIN), `bun-version: ${Bun.version}\n`);
     await writeFile(join(repo, 'rust/parity/trace-unstable.json'), '[]');
+    await writeFile(join(repo, 'rust/parity/known-differences.json'), '[]');
     await writeFile(join(repo, 'rust/parity/suite-trace-regressions.json'), '{"lanes":{}}');
     await writeFile(join(testDir, 'stop.test.ts'), fixture + "test('Stop settles', () => expect(controller).toBe('original'));");
-    await writeFile(join(testDir, 'quiet.test.ts'), fixture + "test('Both pass', () => expect(true).toBe(true));");
+    await writeTraces(join(repo, 'rust/parity/suite-traces/local'), new Map([[quiet, groupTrace([...records], true)]]));
+    await writeFile(join(testDir, 'quiet.test.ts'), fixture + `
+import { dirname, join } from 'node:path';
+import { mkdir } from 'node:fs/promises';
+test('Both pass', async () => {
+  const dir = process.env.GARCON_TEST_TRACE_DIR;
+  if (dir) {
+    const trace = join(dir, ${JSON.stringify(quiet + '.jsonl')});
+    await mkdir(dirname(trace), { recursive: true });
+    await Bun.write(trace, ${JSON.stringify(JSON.stringify(records[0]) + '\n')});
+  }
+  expect(true).toBe(true);
+});`);
     const args = ['--left', 'original,original,original', '--right', 'rust,rust,rust',
       '--lanes', 'local,controller-dials', '--evidence', commit, '--report', 'recovery.md', 'tests/e2e'];
     const child = Bun.spawn([process.execPath, '-e',
@@ -65,6 +83,9 @@ await Bun.write(process.env.GARCON_TEST_SUITE_LAUNCH_LOG!, 'controller:' + contr
 
     const root = join(repo, 'rust/parity/evidence', commit);
     const report = await readFile(join(root, 'recovery.md'), 'utf8');
+    expect(await originalTraceCensus(repo, commit, ['local'], [join(root, 'recovery.md')])).toEqual({
+      complete: true, lines: ['TRACE CENSUS local: 1/1 strict goldens matched on original; 0 stale'],
+    });
     const [heading] = report.split('\n').filter(line => line.startsWith('| Lane |'));
     const partial = heading!.split('|').indexOf(' Partial stack files ');
     const equal = heading!.split('|').indexOf(' Equal files ');
@@ -84,7 +105,14 @@ await Bun.write(process.env.GARCON_TEST_SUITE_LAUNCH_LOG!, 'controller:' + contr
       expect(await readFile(join(root, raw, 'left.xml'), 'utf8')).not.toContain('<failure');
       expect(await readFile(join(root, raw, 'right.xml'), 'utf8')).toContain('<failure');
       expect(await readFile(join(root, raw, 'right.log'), 'utf8')).toMatch(/Expected:.*original/);
-      expect(report).not.toContain(`RAW ${lane} integration-tests/tests/e2e/quiet.test.ts:`);
+      const passing = rawPath(report, `${lane} integration-tests/tests/e2e/quiet.test.ts`);
+      for (const [side, implementation] of [['left', 'original'], ['right', 'rust']]) {
+        const passingJUnit = await readFile(join(root, passing, `${side}.xml`), 'utf8');
+        expect(passingJUnit).toContain('Both pass');
+        expect(passingJUnit).not.toContain('<failure');
+        expect(await readFile(join(root, passing, `${side}.xml.launches`), 'utf8')).toBe(`controller:${implementation}\n`);
+        expect(await readFile(join(root, raw, `${side}.xml.launches`), 'utf8')).toBe(`controller:${implementation}\n`);
+      }
     }
   } finally {
     await rm(repo, { recursive: true, force: true });
@@ -129,7 +157,7 @@ test(${JSON.stringify(title)}, () => expect(controller === 'original' || process
     const first = await readFile(firstPath, 'utf8');
     expect(first).toContain(`DIFFERS ${location} :: ${title}: left=pass, right=fail`);
     const firstRaw = join(root, rawPath(first, location));
-    const files = ['left.xml', 'right.xml', 'right.log'];
+    const files = ['left.xml', 'right.xml', 'left.xml.launches', 'right.xml.launches', 'right.log'];
     const bytes = await Promise.all(files.map(file => readFile(join(firstRaw, file))));
 
     expect(await run(true)).toMatchObject({ exit: 2, stderr: expect.stringContaining('Evidence already exists') });

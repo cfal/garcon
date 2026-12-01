@@ -1,33 +1,39 @@
+import { createHash } from 'node:crypto';
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { isRecord } from '../../../common/json.js';
 import { parseJunit, type JunitFailure } from '../compare-junit.js';
+import legacyLaunchCohorts from '../legacy-launch-cohorts.json';
 import { pinnedBunVersion } from './bun-version.js';
 import { readKnownDifferences } from './known-differences.js';
-import { parseLane, type Lane } from './suite-lanes.js';
+import { laneBackends, parseLane, type Lane } from './suite-lanes.js';
+import { originalTraceCensus } from './suite-evidence-census.js';
+import { originalLaunchRejection } from './suite-outcomes.js';
 import { compareNamedTrace, loadSuiteTraces, originalOnlyTraceStatus, originalOnlyTraceTitles, traceContext } from './suite-trace-check.js';
 import { originalOnlyByFile, parseStack, runSuite, selectSuites, suiteEnvironment } from './suites-cli.js';
 import { RESTART_METADATA_REFRESH, broadcastExclusions, isSuiteTracePath, isUnstableOriginal, readTraceExclusions, traceGroup } from './trace-unstable.js';
 import { PROJECTION_VERSION } from './chat-order.js';
-import { RAW_CAPTURE_PROOF, assertNoUnstableOriginalGoldens, compareTraces, formatReceiveOrderObservation, formatTraceDifferences, isStrictGolden, mergeTraces,
-  recordStrictTraces, retainRawCapture, readTraces, traceActionOrder, writeTraces, type ExcludedFrames, type Traces } from './traces.js';
+import { RAW_CAPTURE_PROOF, assertTraceGoldenExclusions, compareTraces, formatReceiveOrderObservation, formatTraceDifferences, isStrictGolden, mergeTraces,
+  readRawCaptureEvidence, recordStrictTraces, retainRawCapture, readTraces, traceActionOrder, writeTraces, type ExcludedFrames, type Traces } from './traces.js';
 
 export const TRACES_USAGE = `  bun rust/parity/cli.ts traces record --suite <test file>... --out <dir> [--runs <N>] [--broadcasts-only | --strict] [--lane <lane>]
-  bun rust/parity/cli.ts traces record --strict --from-raw <root> --suite <test file>... --out <dir> [--runs <N>] [--lane <lane>]
+  bun rust/parity/cli.ts traces record --strict --from-raw <root> --suite <test file>... --out <dir> [--runs <N>] [--lane <lane>] [--allow-legacy-launch-set]
   bun rust/parity/cli.ts traces compare <golden dir> <run dir> [--broadcasts-only] [--lane <lane>]
   bun rust/parity/cli.ts traces action-order <raw trace dir>
+  bun rust/parity/cli.ts traces evidence-census --commit <full SHA> [--lanes <lanes>] <evidence report>...
   bun rust/parity/cli.ts traces replay --suite <test file> --test <full test name> [--lane <lane>] [--stack <controller,worker,cli>]
   Lanes: local (default), controller-dials, worker-dials.`;
 
-function recordArgs(args: string[]): { suites: string[]; output: string; runs: number; lane: Lane; rawRoot?: string } {
+function recordArgs(args: string[]) {
   const suites: string[] = [];
   let collecting = false;
   let output: string | undefined;
   let runs = 2;
   let lane: Lane = 'local';
   let rawRoot: string | undefined;
+  let allowLegacyLaunchSet = false;
   for (let index = 0; index < args.length; index++) {
     const argument = args[index]!;
     if (argument === '--suite') {
@@ -53,6 +59,9 @@ function recordArgs(args: string[]): { suites: string[]; output: string; runs: n
       const value = args[++index];
       if (rawRoot || !value || value.startsWith('-')) throw new Error('--from-raw requires one raw capture root');
       rawRoot = resolve(value);
+    } else if (argument === '--allow-legacy-launch-set') {
+      collecting = false;
+      allowLegacyLaunchSet = true;
     } else if (collecting && !argument.startsWith('-')) {
       suites.push(argument);
     } else {
@@ -60,45 +69,97 @@ function recordArgs(args: string[]): { suites: string[]; output: string; runs: n
     }
   }
   if (!output || suites.length === 0) throw new Error('Recording traces requires --suite and --out');
-  return { suites, output: resolve(output), runs, lane, rawRoot };
+  if (allowLegacyLaunchSet && !rawRoot) throw new Error('--allow-legacy-launch-set requires --from-raw');
+  return { suites, output: resolve(output), runs, lane, rawRoot, allowLegacyLaunchSet };
 }
 
-export async function retainedOriginalSample(directory: string, lane: Lane): Promise<string> {
-  const optionalText = (path: string) => readFile(path, 'utf8').catch((error: NodeJS.ErrnoException) => {
+export { originalLaunchRejection } from './suite-outcomes.js';
+
+type LegacyLaunchDigest = {
+  launchLogSha256: string;
+  junitSha256: string;
+  traceSha256: string;
+  manifestSha256?: string;
+};
+
+export function matchLegacyLaunchCohorts(lane: Lane, suite: string, samples: readonly LegacyLaunchDigest[]): string[] {
+  return legacyLaunchCohorts.filter(cohort => cohort.lane === lane && cohort.suite === suite
+    && cohort.samples.length === samples.length
+    && cohort.samples.every((expected, index) => {
+      const actual = samples[index]!;
+      const manifestSha256 = 'manifestSha256' in expected ? expected.manifestSha256 : undefined;
+      return expected.launchLogSha256 === actual.launchLogSha256 && expected.junitSha256 === actual.junitSha256
+        && expected.traceSha256 === actual.traceSha256 && manifestSha256 === actual.manifestSha256;
+    })).map(cohort => cohort.id);
+}
+
+async function inspectRetainedSample(directory: string, lane: Lane, allowLegacy: boolean): Promise<{
+  trace: string; legacy?: LegacyLaunchDigest;
+}> {
+  const manifest = await readFile(join(directory, RAW_CAPTURE_PROOF)).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== 'ENOENT') throw error;
     return undefined;
   });
-  const manifest = await optionalText(join(directory, RAW_CAPTURE_PROOF));
-  let launches: string[] | undefined;
-  if (manifest !== undefined) {
-    const proof: unknown = JSON.parse(manifest);
-    if (!isRecord(proof) || !Array.isArray(proof.launches) || !proof.launches.every(role => typeof role === 'string')) {
-      throw new Error(`Invalid launch proof in ${directory}`);
-    }
-    if (proof.rejection !== undefined) throw new Error(`Rejected original capture in ${directory}: ${proof.rejection}`);
-    launches = proof.launches;
-  }
+  const proof: unknown = manifest === undefined ? {} : JSON.parse(manifest.toString('utf8'));
+  if (!isRecord(proof)) throw new Error(`Invalid capture proof in ${directory}`);
+  if (proof.rejection !== undefined) throw new Error(`Rejected original capture in ${directory}: ${proof.rejection}`);
+  const keys = ['launchLogSha256', 'junitSha256', 'traceSha256'] as const;
+  const hasDigests = keys.some(key => Object.hasOwn(proof, key));
+  if (!hasDigests && !allowLegacy) throw new Error(`Missing capture-time proof in ${directory}`);
   const reports = (await readdir(directory, { withFileTypes: true }))
     .filter(entry => entry.isFile() && entry.name.endsWith('.xml'));
   if (reports.length !== 1) throw new Error(`Expected one JUnit report in ${directory}`);
   const junit = join(directory, reports[0]!.name);
-  const xml = await readFile(junit, 'utf8');
+  const trace = join(directory, 'trace');
+  if (hasDigests) {
+    const hash = (value: unknown) => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+    if (!keys.every(key => hash(proof[key]))) throw new Error(`Invalid capture-time digests in ${directory}`);
+  }
+  const { xml, launchLog, traceFiles, digests } = await readRawCaptureEvidence(trace, junit);
+  if (!traceFiles) throw new Error(`No retained JSONL traces in ${trace}`);
+  if (hasDigests) {
+    for (const key of keys) {
+      if (proof[key] !== digests[key]) throw new Error(`Retained capture digest mismatch (${key}) in ${directory}`);
+    }
+  }
   const failures: JunitFailure[] = [];
   if (!/<\/testsuites>\s*$/.test(xml) || !parseJunit(xml, failures).size || failures.length) {
     throw new Error(`Incomplete or failing original capture in ${directory}`);
   }
-  launches ??= (await optionalText(`${junit}.launches`))?.split('\n') ?? [];
-  if (lane !== 'local' && !launches.includes('worker:original')) {
-    throw new Error(`No original worker launch in ${directory}`);
-  }
-  return join(directory, 'trace');
+  const rejection = originalLaunchRejection(new Set(launchLog.split('\n').filter(Boolean)), lane, directory);
+  if (rejection !== undefined) throw new Error(rejection);
+  if (hasDigests) return { trace };
+  return { trace, legacy: { ...digests, manifestSha256: manifest && createHash('sha256').update(manifest).digest('hex') } };
 }
+
+export async function retainedOriginalSample(directory: string, lane: Lane): Promise<string> {
+  return (await inspectRetainedSample(directory, lane, false)).trace;
+}
+
+export async function retainedOriginalCohort(directories: readonly string[], lane: Lane, suite: string, allowLegacy: boolean): Promise<{
+  traces: string[]; legacyIds?: string[];
+}> {
+  const traces: string[] = [];
+  const legacy: LegacyLaunchDigest[] = [];
+  for (const directory of directories) {
+    const sample = await inspectRetainedSample(directory, lane, allowLegacy);
+    traces.push(sample.trace);
+    if (sample.legacy) legacy.push(sample.legacy);
+  }
+  if (!legacy.length) return { traces };
+  if (legacy.length !== directories.length) throw new Error('Cannot mix legacy and capture-time launch proof in a cohort');
+  const legacyIds = matchLegacyLaunchCohorts(lane, suite, legacy);
+  if (!legacyIds.length) throw new Error(`No approved legacy launch cohort for ${lane} ${suite}`);
+  return { traces, legacyIds };
+}
+
+const LEGACY_LAUNCH_NOTE = 'legacy launch set, no capture-time digest';
 
 async function record(repoRoot: string, args: string[]): Promise<number> {
   const strict = args.includes('--strict');
   // A strict golden adds the client-dependent order to the broadcast projections.
   const broadcastsOnly = args.includes('--broadcasts-only') || strict;
-  const { suites, output, runs, lane, rawRoot } = recordArgs(args.filter(arg => arg !== '--broadcasts-only' && arg !== '--strict'));
+  const { suites, output, runs, lane, rawRoot, allowLegacyLaunchSet } = recordArgs(args.filter(arg => arg !== '--broadcasts-only' && arg !== '--strict'));
   if (rawRoot && !strict) throw new Error('--from-raw requires --strict');
   const pinned = await pinnedBunVersion(repoRoot);
   if (Bun.version !== pinned) throw new Error(`Recording suite traces requires Bun ${pinned}; this is ${Bun.version}`);
@@ -114,6 +175,7 @@ async function record(repoRoot: string, args: string[]): Promise<number> {
     try {
       const samples: Traces[] = [];
       const restartRefreshFrames: number[] = [];
+      let offline: Awaited<ReturnType<typeof retainedOriginalCohort>> | undefined;
       const retained = rawRoot && join(rawRoot, lane, name);
       if (retained) {
         const entries = await readdir(retained, { withFileTypes: true });
@@ -121,20 +183,24 @@ async function record(repoRoot: string, args: string[]): Promise<number> {
         if (candidates.length !== runs) {
           throw new Error(`Expected ${runs} original samples in ${retained}, found ${candidates.length}; specify the captured count with --runs`);
         }
+        offline = await retainedOriginalCohort(
+          Array.from({ length: runs }, (_, index) => join(retained, `original-record-${index + 1}`)),
+          lane, name, allowLegacyLaunchSet,
+        );
+        if (offline.legacyIds) console.log(`${retained}: ${LEGACY_LAUNCH_NOTE} (${offline.legacyIds.join(', ')})`);
       }
       for (let index = 0; index < runs; index++) {
         let sample: string;
-        if (retained) {
-          sample = await retainedOriginalSample(join(retained, `original-record-${index + 1}`), lane);
+        if (offline) {
+          sample = offline.traces[index]!;
         } else {
           sample = join(directory!, String(index));
           const junit = join(directory!, `${index}.xml`);
           const run = await runSuite(cwd, file, junit, { ...env, GARCON_TEST_TRACE_DIR: sample });
+          const launches = run.launches ?? new Set<string>();
           const rejection = run.error ?? (run.failures?.length ? run.stderr ?? 'Suite failed during trace recording'
-            : lane !== 'local' && !run.launches?.has('worker:original')
-              ? `No original worker launch in ${lane} recording run ${index + 1}` : undefined);
-          const kept = await retainRawCapture(lane, name, ['original'], `record-${index + 1}`, sample, junit,
-            { launches: run.launches ?? new Set(), rejection });
+            : originalLaunchRejection(launches, lane, `${lane} recording run ${index + 1}`));
+          const kept = await retainRawCapture(lane, name, ['original'], `record-${index + 1}`, sample, junit, rejection);
           if (kept) console.log(`Raw capture kept in ${kept}`);
           if (rejection !== undefined) throw new Error(rejection);
         }
@@ -172,15 +238,17 @@ async function record(repoRoot: string, args: string[]): Promise<number> {
         console.error(formatTraceDifferences(problems));
         failed = true;
       } else {
-        assertNoUnstableOriginalGoldens(golden, declared);
+        assertTraceGoldenExclusions(golden, declared);
         const recorded = Object.keys(golden.get(name) ?? {}).length;
-        if (recorded === 0 && declared.some(isUnstableOriginal)) await rm(join(output, `${name}.json`), { force: true });
-        else await writeTraces(output, golden);
+        if (recorded === 0 && declared.some(entry => isUnstableOriginal(entry) || 'test' in entry && entry.path === undefined)) {
+          await rm(join(output, `${name}.json`), { force: true });
+        } else await writeTraces(output, golden);
         const tests = declared.filter((entry) => 'test' in entry && !entry.path).length;
         const paths = declared.filter((entry) => 'test' in entry && entry.path && !isUnstableOriginal(entry)).length;
         const groups = declared.filter(entry => !('test' in entry)).length;
         console.log(`Recorded ${name}: ${recorded} tests, ${noise.length} wildcards, ${tests} tests, ${paths} paths, and ${groups + unstableBroadcasts.length} broadcast groups excluded` +
-          (strict ? `, ${Object.values(golden.get(name) ?? {}).filter(isStrictGolden).length} with contract order at projection ${PROJECTION_VERSION}` : ''));
+          (strict ? `, ${Object.values(golden.get(name) ?? {}).filter(isStrictGolden).length} with contract order at projection ${PROJECTION_VERSION}` : '') +
+          (offline?.legacyIds ? `; ${LEGACY_LAUNCH_NOTE} (${offline.legacyIds.join(', ')})` : ''));
       }
     } catch (error) {
       console.error(`${name}: ${error instanceof Error ? error.message : String(error)}`);
@@ -288,11 +356,11 @@ export async function tracesCli(args: string[], repoRoot: string): Promise<numbe
       if (paths.length !== 2) throw new Error('Trace comparison requires a golden directory and a run directory.');
       const broadcastsOnly = values['broadcasts-only'] ?? false;
       const lane = parseLane(values.lane ?? 'local');
-      const expected = await readTraces(paths[0]!, 'json');
+      const declared = await readTraceExclusions(repoRoot, lane);
+      const expected = await readTraces(paths[0]!, 'json', declared);
       const excluded = { restartMetadataRefresh: 0 };
       const actual = await readTraces(paths[1]!, 'jsonl', broadcastsOnly, excluded);
       const known = await readKnownDifferences(repoRoot);
-      const declared = await readTraceExclusions(repoRoot, lane);
       const exclusions = broadcastsOnly ? broadcastExclusions(declared) : declared;
       if (expected.size === 0 && !exclusions.some(entry => isUnstableOriginal(entry) && actual.has(entry.suite))) {
         throw new Error('No golden traces found');
@@ -317,6 +385,15 @@ export async function tracesCli(args: string[], repoRoot: string): Promise<numbe
       }
       if (problems.length) console.log(formatTraceDifferences(problems));
       return problems.length || stale.length ? 1 : 0;
+    }
+    if (command === 'evidence-census') {
+      const { values, positionals: reports } = parseArgs({ args: operands, allowPositionals: true, options: {
+        commit: { type: 'string' }, lanes: { type: 'string' },
+      } });
+      const lanes = [...new Set((values.lanes?.split(',') ?? Object.keys(laneBackends)).map(parseLane))];
+      const census = await originalTraceCensus(repoRoot, values.commit ?? '', lanes, reports);
+      console.log(census.lines.join('\n'));
+      return census.complete ? 0 : 1;
     }
     console.log(TRACES_USAGE);
     return command === '--help' || command === '-h' ? 0 : 2;

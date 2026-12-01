@@ -4,7 +4,7 @@ import { readKnownDifferences, type KnownDifference } from './known-differences.
 import type { Lane } from './suite-lanes.js';
 import { originalOnlyTitle, type OriginalOnlyTest } from './suite-outcomes.js';
 import { broadcastExclusions, isReceiveOrderPath, isSuiteTracePath, isUnstableOriginal, readTraceExclusions, type TraceExclusion } from './trace-unstable.js';
-import { assertNoUnstableOriginalGoldens, compareTraces, readTraces, type TraceDifference, type Traces } from './traces.js';
+import { compareTraces, readTraces, type TraceDifference, type Traces } from './traces.js';
 import { isObject, parseJsonPath, type Json } from './wildcard.js';
 
 type TraceRegression = Pick<TraceDifference, 'suite' | 'test'> & Pick<TraceDifference['difference'], 'path' | 'expected' | 'actual'> & {
@@ -23,7 +23,8 @@ export async function loadSuiteTraces(repoRoot: string, lane: Lane): Promise<Sui
     lanes: Readonly<Record<string, readonly TraceRegression[]>>;
   };
   const entries = inventory.lanes[lane] ?? [];
-  const goldens = await readTraces(join(repoRoot, 'rust/parity/suite-traces', lane), 'json');
+  const exclusions = broadcastExclusions(await readTraceExclusions(repoRoot, lane));
+  const goldens = await readTraces(join(repoRoot, 'rust/parity/suite-traces', lane), 'json', exclusions);
   const keys = new Set<string>();
   for (const entry of entries) {
     const key = JSON.stringify([entry.suite, entry.test]);
@@ -32,8 +33,6 @@ export async function loadSuiteTraces(repoRoot: string, lane: Lane): Promise<Sui
     }
     keys.add(key);
   }
-  const exclusions = broadcastExclusions(await readTraceExclusions(repoRoot, lane));
-  assertNoUnstableOriginalGoldens(goldens, exclusions);
   if (!goldens.size && !exclusions.some(isUnstableOriginal)) return;
   const known = await readKnownDifferences(repoRoot);
   return { goldens, known: known.filter(entry => isSuiteTracePath(entry.path)), exclusions,

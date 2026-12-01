@@ -1,4 +1,5 @@
 import { compareOutcomes, junitTestIdentity, junitTestKey, occurrenceLabel, type JunitFailure, type JunitReport, type Outcome } from '../compare-junit.js';
+import type { Lane } from './suite-lanes.js';
 
 export interface OriginalOnlyTest {
   file: string;
@@ -15,6 +16,14 @@ export interface SuiteRun {
   error?: string;
   failures?: readonly JunitFailure[];
   stderr?: string;
+}
+
+export function originalLaunchRejection(launches: ReadonlySet<string>, lane: Lane, context: string): string | undefined {
+  for (const launch of launches) {
+    if (!launch.endsWith(':original')) return `Non-original launch ${JSON.stringify(launch)} in ${context}`;
+  }
+  if (!launches.has('controller:original')) return `No original controller launch in ${context}`;
+  if (lane !== 'local' && !launches.has('worker:original')) return `No original worker launch in ${context}`;
 }
 
 const roles = ['controller', 'worker', 'cli'] as const;

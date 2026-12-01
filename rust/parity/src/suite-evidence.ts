@@ -82,11 +82,13 @@ export async function retainSuiteEvidence(
   const raw = join(evidence.raw, lane, file);
   await mkdir(raw, { recursive: true });
   for (const [side, { xml, stderr }] of Object.entries(sides)) {
-    const target = join(raw, `${side}.xml`);
-    await copyFile(xml, target).catch((error: NodeJS.ErrnoException) => {
-      if (error.code !== 'ENOENT') throw error;
-      return rm(target, { force: true }); // An incomplete run may not have produced JUnit.
-    });
+    for (const suffix of ['', '.launches']) {
+      const target = join(raw, `${side}.xml${suffix}`);
+      await copyFile(xml + suffix, target).catch((error: NodeJS.ErrnoException) => {
+        if (error.code !== 'ENOENT') throw error;
+        return rm(target, { force: true }); // An incomplete or in-process run can have no such artifact.
+      });
+    }
     const log = join(raw, `${side}.log`);
     if (stderr !== undefined) await writeFile(log, stderr);
     else await rm(log, { force: true });
