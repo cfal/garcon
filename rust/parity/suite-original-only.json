@@ -96,5 +96,12 @@
     "name": "an interrupted fresh workspace startup never receives legacy provider grants on restart (partial-assignment-file)",
     "reason": "The interrupted startup always spawns TypeScript directly. Rust tests its own seed repair and refusal of a quarantined unversioned workspace.",
     "nativeCounterpart": "rust/garcon-controller/src/workspace_version.rs"
+  },
+  {
+    "file": "tests/server/self-handoff.test.ts",
+    "classname": "self handoff",
+    "name": "shares collision-based names with forks, reuses gaps, and migrates legacy counters",
+    "reason": "ADR-014: Rust refuses the version 7 workspace used to exercise migration of legacy fork counters.",
+    "nativeCounterpart": "rust/garcon-controller/src/workspace_version.rs"
   }
 ]
