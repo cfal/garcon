@@ -13,6 +13,7 @@ use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
 use futures::future::poll_fn;
 use futures::{Sink, SinkExt, Stream, StreamExt};
 use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::sync::Notify;
 use tokio::task::spawn_local;
 use tokio::time::timeout;
 use tokio_tungstenite::WebSocketStream;
@@ -74,8 +75,14 @@ enum End {
 pub(super) struct WebSocketTransport {
     outgoing: UnboundedSender<Outbound>,
     aborted: CancellationToken,
+    buffered: Rc<WriteBuffer>,
+}
+
+#[derive(Default)]
+struct WriteBuffer {
     /// Wire bytes handed to `write` and not yet flushed to the socket.
-    buffered: Rc<Cell<usize>>,
+    bytes: Cell<usize>,
+    drain: Notify,
 }
 
 impl WebSocketTransport {
@@ -89,7 +96,7 @@ impl WebSocketTransport {
         S: AsyncRead + AsyncWrite + Unpin + 'static,
     {
         let (outgoing, signals) = unbounded();
-        let buffered = Rc::new(Cell::new(0));
+        let buffered = Rc::new(WriteBuffer::default());
         let aborted = CancellationToken::new();
         spawn_local(drive(
             socket,
@@ -109,7 +116,11 @@ impl WebSocketTransport {
 
 impl NoiseTransport for WebSocketTransport {
     fn buffered_amount(&self) -> usize {
-        self.buffered.get()
+        self.buffered.bytes.get()
+    }
+
+    fn write_drain(&self) -> Option<&Notify> {
+        Some(&self.buffered.drain)
     }
 
     fn write(&self, frame: Vec<u8>) -> Result<(), RejectedWrite> {
@@ -117,7 +128,7 @@ impl NoiseTransport for WebSocketTransport {
         self.outgoing
             .unbounded_send(Outbound::Frame(frame))
             .map_err(|_| RejectedWrite)?;
-        self.buffered.set(self.buffered.get() + length);
+        self.buffered.bytes.set(self.buffered.bytes.get() + length);
         Ok(())
     }
 
@@ -189,7 +200,7 @@ async fn drive<S>(
     socket: Rc<NoiseConnection>,
     stream: WebSocketStream<S>,
     mut signals: UnboundedReceiver<Outbound>,
-    buffered: Rc<Cell<usize>>,
+    buffered: Rc<WriteBuffer>,
     aborted: CancellationToken,
     side: Side,
 ) where
@@ -238,13 +249,17 @@ async fn drive<S>(
         );
         match activity {
             Activity::Flushed(result) => match result {
-                Ok(()) => buffered.set(buffered.get() - std::mem::take(&mut flushing_bytes)),
+                Ok(()) => {
+                    let bytes = std::mem::take(&mut flushing_bytes);
+                    buffered.bytes.set(buffered.bytes.get() - bytes);
+                    buffered.drain.notify_waiters();
+                }
                 Err(_) => break End::Failed(NoiseErrorCode::TransportClosed),
             },
             Activity::Outgoing(signal) => match signal {
                 Some(Outbound::Frame(frame)) => {
                     pending.push_back(frame);
-                    if side == Side::Server && buffered.get() > BACKPRESSURE_LIMIT {
+                    if side == Side::Server && buffered.bytes.get() > BACKPRESSURE_LIMIT {
                         break End::Failed(NoiseErrorCode::TransportClosed);
                     }
                 }
@@ -261,7 +276,7 @@ async fn drive<S>(
                 None => break End::Failed(NoiseErrorCode::TransportClosed),
             },
         }
-        if closing && buffered.get() == 0 {
+        if closing && buffered.bytes.get() == 0 {
             break End::Closing;
         }
         // One hop lets what the message queued run. A continuation chain with several hops of its
@@ -304,9 +319,13 @@ async fn drive<S>(
 mod tests {
     use super::*;
     use crate::noise_ws::{NoiseMessage, NoiseOptions};
+    use crate::rpc_lane::RpcLane;
+    use crate::session_socket::{SESSION_SOCKET_BUFFER_BYTES, SessionSocketFrames};
+    use crate::session_transport::{SessionTransport, SessionTransportOptions};
     use std::cell::RefCell;
     use tokio::io::duplex;
     use tokio::task::LocalSet;
+    use tokio::time::Instant;
     use tokio_tungstenite::tungstenite::protocol::Role;
 
     #[tokio::test]
@@ -324,7 +343,10 @@ mod tests {
         for _ in 0..32 {
             outgoing.unbounded_send(Outbound::Frame(vec![1])).unwrap();
         }
-        let buffered = Rc::new(Cell::new(32));
+        let buffered = Rc::new(WriteBuffer {
+            bytes: Cell::new(32),
+            ..WriteBuffer::default()
+        });
         for _ in 0..8 {
             peer.send(Message::Pong(Bytes::new())).await.unwrap();
         }
@@ -354,9 +376,9 @@ mod tests {
         )
         .await;
         assert!(
-            (1..32).contains(&buffered.get()),
+            (1..32).contains(&buffered.bytes.get()),
             "queued bytes: {}",
-            buffered.get()
+            buffered.bytes.get()
         );
     }
 
@@ -382,7 +404,7 @@ mod tests {
                 )
                 .unwrap();
                 let (outgoing, signals) = unbounded();
-                let buffered = Rc::new(Cell::new(0));
+                let buffered = Rc::new(WriteBuffer::default());
                 let aborted = CancellationToken::new();
                 socket.attach(Rc::new(WebSocketTransport {
                     outgoing,
@@ -439,6 +461,103 @@ mod tests {
                 })
                 .await;
                 assert_eq!(order, ["first", "queued", "second"]);
+            })
+            .await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_blocked_bulk_sender_resumes_on_write_drain_without_a_timer() {
+        LocalSet::new()
+            .run_until(async {
+                let (local, remote) = duplex(64 * 1024);
+                let local = WebSocketStream::from_raw_socket(local, Role::Server, None).await;
+                let remote = WebSocketStream::from_raw_socket(remote, Role::Client, None).await;
+                let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+                let options = |on_message| NoiseOptions {
+                    psk: vec![7; 32],
+                    context: "bulk-write-drain".into(),
+                    limits: None,
+                    on_message,
+                    on_open: None,
+                    on_error: None,
+                    on_close: None,
+                };
+                let writer =
+                    NoiseConnection::new(false, options(Rc::new(|_, _| Ok(()))), None).unwrap();
+                let reader = NoiseConnection::new(
+                    true,
+                    options(Rc::new(move |_, frame| {
+                        let NoiseMessage::Binary(fragment) = frame else {
+                            panic!("expected a session fragment");
+                        };
+                        tx.send(fragment).unwrap();
+                        Ok(())
+                    })),
+                    None,
+                )
+                .unwrap();
+                writer.attach(WebSocketTransport::start(
+                    Rc::clone(&writer),
+                    local,
+                    Side::Server,
+                ));
+                reader.attach(WebSocketTransport::start(
+                    Rc::clone(&reader),
+                    remote,
+                    Side::Client,
+                ));
+                writer.ready().await.unwrap();
+                reader.ready().await.unwrap();
+
+                let bulk = SessionTransport::new(
+                    "bulk".into(),
+                    "worker".into(),
+                    Rc::new(|_| {}),
+                    SessionTransportOptions {
+                        lane: RpcLane::Bulk,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+                let frames = Rc::new(SessionSocketFrames::new(
+                    Rc::clone(&writer),
+                    Rc::new(|| {}),
+                    None,
+                ));
+                let _attached = bulk.attach(frames).unwrap();
+                let first = "x".repeat(2 * 1024 * 1024);
+                let start = Instant::now();
+                bulk.send(first.clone()).unwrap();
+                bulk.send("next".to_owned()).unwrap();
+                assert_eq!(bulk.channel.queued_frames(), 1);
+                let fragment_bytes = super::super::records::encoded_bytes(32 * 1024 + 1);
+                assert!(
+                    (SESSION_SOCKET_BUFFER_BYTES..SESSION_SOCKET_BUFFER_BYTES + fragment_bytes)
+                        .contains(&writer.buffered_amount())
+                );
+                let assembled = timeout(std::time::Duration::from_secs(1), async {
+                    let mut assembled = Vec::new();
+                    loop {
+                        let fragment = rx.recv().await.unwrap();
+                        assembled.extend_from_slice(&fragment[1..]);
+                        if fragment[0] == 1 {
+                            break;
+                        }
+                    }
+                    assert_eq!(rx.recv().await.unwrap(), b"\x01next");
+                    assembled
+                })
+                .await
+                .unwrap();
+                assert_eq!(assembled, first.as_bytes());
+                assert_eq!(
+                    Instant::now(),
+                    start,
+                    "both packets progress without polling time"
+                );
+                assert_eq!(bulk.channel.queued_frames(), 0);
+                bulk.close(None);
+                writer.close();
             })
             .await;
     }
