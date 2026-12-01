@@ -1,3 +1,5 @@
+use std::{fs::File, time::SystemTime};
+
 use garcon_base::domain_error::TRANSCRIPT_TEMPORARILY_UNAVAILABLE_MESSAGE;
 use garcon_chats::{
     native_activity::NATIVE_TRANSCRIPT_DRIFT_NOTICE, registry_contracts::CarryOverSegmentRef,
@@ -98,6 +100,8 @@ async fn tlv5_l09_04_a10_only_newer_valid_native_activity_publishes_an_operation
 #[tokio::test]
 async fn tlv5_obs_01_test_09_native_activity_logs_context_but_never_probe_contents() {
     const CAPTURE: &str = "GARCON_TEST_CAPTURE_NATIVE_ACTIVITY_DIAGNOSTICS";
+    // The process budget includes image loading, both probe waits, and fixture I/O.
+    const CHILD_WAIT: Duration = Duration::from_secs(60);
     const PRIVATE: [&str; 5] = [
         "SYNTHETIC_PRIVATE_PROMPT",
         "SYNTHETIC_PRIVATE_ASSISTANT_TEXT",
@@ -106,41 +110,80 @@ async fn tlv5_obs_01_test_09_native_activity_logs_context_but_never_probe_conten
         "SYNTHETIC_PRIVATE_NATIVE_ENTRY",
     ];
     if std::env::var_os(CAPTURE).is_some() {
+        let mark = |stage| eprintln!("native-activity child {:?}: {stage}", SystemTime::now());
+        mark("entered test");
         LocalSet::new()
             .run_until(async {
                 let f = Fixture::open(true).await;
-                for result in [
-                    Ok(AgentNativeActivityResult::Ready {
-                        value: AgentNativeActivity {
-                            last_entry_at: Some(PRIVATE.join(" ")),
-                        },
-                    }),
-                    Err(PRIVATE.join(" ").into()),
+                for (stage, result) in [
+                    (
+                        "activating with an invalid timestamp",
+                        Ok(AgentNativeActivityResult::Ready {
+                            value: AgentNativeActivity {
+                                last_entry_at: Some(PRIVATE.join(" ")),
+                            },
+                        }),
+                    ),
+                    (
+                        "activating with a probe error",
+                        Err(PRIVATE.join(" ").into()),
+                    ),
                 ] {
+                    mark(stage);
                     f.provider.native_probe_result.set(Some(result));
                     let (status, body) = read_history(&f, CHAT, true).await;
                     assert_eq!(status, 200, "{body}");
-                    timeout(WAIT, f.provider.probed.notified()).await.unwrap();
+                    mark("waiting for probe notification");
+                    timeout(WAIT, f.provider.probed.notified())
+                        .await
+                        .expect("native activity probe did not notify");
                 }
+                mark("closing fixture");
                 f.close().await;
+                mark("fixture closed");
             })
             .await;
         return;
     }
 
     let (_, module) = module_path!().split_once("::").unwrap();
-    let output = timeout(WAIT, tokio::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", &format!("{module}::tlv5_obs_01_test_09_native_activity_logs_context_but_never_probe_contents"), "--nocapture"])
+    let capture = tempfile::tempdir().unwrap();
+    let stdout = capture.path().join("stdout");
+    let stderr = capture.path().join("stderr");
+    let launched_at = SystemTime::now();
+    // Read the files even on timeout, without waiting for pipes to reach EOF.
+    let mut child = tokio::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            &format!("{module}::tlv5_obs_01_test_09_native_activity_logs_context_but_never_probe_contents"),
+            "--nocapture",
+        ])
         .env(CAPTURE, "1")
         .env("GARCON_LOG_LEVEL", "warn")
+        .stdout(File::create(&stdout).unwrap())
+        .stderr(File::create(&stderr).unwrap())
         .kill_on_drop(true)
-        .output()).await.unwrap().unwrap();
+        .spawn()
+        .unwrap();
+    let status = timeout(CHILD_WAIT, child.wait()).await;
+    let kill_error = if status.is_err() {
+        child.start_kill().err()
+    } else {
+        None
+    };
     let logs = format!(
-        "{}\n{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
+        "child stdout:\n{}\nchild stderr:\n{}",
+        String::from_utf8_lossy(&std::fs::read(stdout).unwrap()),
+        String::from_utf8_lossy(&std::fs::read(stderr).unwrap())
     );
-    assert!(output.status.success(), "{logs}");
+    let status = status
+        .unwrap_or_else(|_| {
+            panic!(
+                "native-activity child launched at {launched_at:?} timed out after {CHILD_WAIT:?} (kill error: {kill_error:?})\n{logs}"
+            )
+        })
+        .unwrap_or_else(|error| panic!("could not wait for native-activity child: {error}\n{logs}"));
+    assert!(status.success(), "{logs}");
     for secret in PRIVATE {
         assert!(
             !logs.contains(secret),
