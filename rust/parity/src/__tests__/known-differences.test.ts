@@ -39,8 +39,8 @@ test('flags an approval below a wildcard even when a sibling still differs', () 
 test('edge replay uses approvals only when the build comparison supplies them', () => {
   const golden = { scenario: 'fixture', cases: [{ name: 'sample', expected: { body: { status: 'original' } }, noise: [] }] };
   const known = parseKnownDifferences([example]);
-  const original = [{ name: 'sample', capture: golden.cases[0]!.expected, fallbacks: [] }];
-  const rust = [{ name: 'sample', capture: { body: { status: 'rust-[..]' } }, fallbacks: [] }];
+  const original = [{ name: 'sample', capture: golden.cases[0]!.expected }];
+  const rust = [{ name: 'sample', capture: { body: { status: 'rust-[..]' } } }];
   expect(compareScenario(golden, original, 'fixture').cases[0]?.difference).toBeNull();
   expect(compareScenario(golden, original, 'fixture', known).cases[0]?.difference?.actual).toBe('matches the original recording');
   expect(compareScenario(golden, rust, 'fixture').cases[0]?.difference?.path).toBe('$.body.status');
@@ -86,19 +86,19 @@ test('scopes exact results and stale approvals to matching build labels', () => 
   const known = parseKnownDifferences([{ ...listenerDifference, buildLabels: ['native', 'native-debug'] }]);
   const check = (label: string, length?: string) => {
     const headers = { connection: 'close', ...(length === undefined ? {} : { 'content-length': length }) };
-    const actual = [{ name, capture: { status: 431, headers }, fallbacks: [] }];
+    const actual = [{ name, capture: { status: 431, headers } }];
     return compareScenario(golden, actual, scenario, scenarioKnownDifferencesForBuild(known, label)).cases[0]?.difference;
   };
   expect(check('native', '0')).toBeNull();
   expect(check('native-debug', '0')).toBeNull();
   expect(check('native', '1')).toMatchObject({ path, expected: '"0"', actual: '"1"' });
   expect(check('native')).toMatchObject({ path, actual: 'matches the original recording' });
-  expect(check('front-door')).toBeNull();
-  expect(check('front-door', '0')).toMatchObject({ path, kind: 'extra' });
+  expect(check('other-build')).toBeNull();
+  expect(check('other-build', '0')).toMatchObject({ path, kind: 'extra' });
 
   const unscoped = parseKnownDifferences([listenerDifference]);
   expect(scenarioKnownDifferencesForBuild(unscoped, 'native')).toEqual(unscoped);
-  expect(scenarioKnownDifferencesForBuild(unscoped, 'front-door')).toEqual(unscoped);
+  expect(scenarioKnownDifferencesForBuild(unscoped, 'other-build')).toEqual(unscoped);
 });
 
 test('the trace comparer uses only the approvals for the requested suite and test', () => {

@@ -77,7 +77,7 @@ test('the JUnit command fails on shared failures, missing occurrences, and empty
     const missing = run(candidate);
     expect(missing.exitCode).toBe(1);
     expect(missing.stdout.toString()).toContain('named=%s: paired 1 by position (original=2, candidate=1)');
-    expect(missing.stdout.toString()).toContain('named=%s (occurrence 2): original=pass front-door=absent');
+    expect(missing.stdout.toString()).toContain('named=%s (occurrence 2): original=pass native=absent');
     const empty = join(directory, 'empty.xml');
     await writeFile(empty, report(''));
     const noTests = run(empty);

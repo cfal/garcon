@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // Records the TypeScript controller's observable HTTP and WebSocket behavior
-// and replays it against any build, following rust-anything's record/replay
+// and replays it against the original or native build, following rust-anything's record/replay
 // model. See rust/README.md.
 
 import { writeFile } from 'node:fs/promises';
@@ -21,17 +21,17 @@ const repoRoot = resolve(import.meta.dir, '../..');
 
 const usage = `Usage:
   bun rust/parity/cli.ts record [--scenario <name>] [--any-bun]
-  bun rust/parity/cli.ts replay [--build "<command>"] [--label <name>] [--scenario <name>] [--report <path>] [--allow-unported]
+  bun rust/parity/cli.ts replay [--build "<native command>"] [--scenario <name>] [--report <path>]
   bun rust/parity/cli.ts unit record <module.ts> --tests <test file>... [--inputs <file.jsonl>] [--guard <function>:<argument index>=<guard>]... [--json <function>:<argument index>]... [--instances] [--any-bun] --out <dir>
   bun rust/parity/cli.ts unit replay <dir>
 
 record   Runs the original twice per scenario and writes rust/parity/golden/.
          It runs only on the Bun the repository pins (ADR-026), unless
          --any-bun is given.
-replay   Runs a build (default: the original) against the recordings, writes
-         the report when --report is given, and exits non-zero on any
-         mismatch. Unported, blocked, and differing cases after unported writes
-         also fail unless --allow-unported is given. It warns on another Bun.
+replay   Runs the original, or the native controller with --build, against
+         the recordings. Native replay always applies native approvals.
+         Writes a report with --report and fails on any remaining mismatch.
+         It warns on another Bun.
 
 Suite traces (ADR-020):
 ${TRACES_USAGE}
@@ -55,9 +55,10 @@ async function record(scenarioName: string | undefined): Promise<void> {
   }
 }
 
-async function replay(build: ServerBuild, label: string, scenarioName: string | undefined, reportPath: string | undefined, compareKnown: boolean, allowUnported: boolean): Promise<boolean> {
+async function replay(build: ServerBuild, scenarioName: string | undefined, reportPath: string | undefined): Promise<boolean> {
   const results: ScenarioResult[] = [];
-  const known = compareKnown ? scenarioKnownDifferencesForBuild(await readKnownDifferences(repoRoot), label) : [];
+  const known = build.label === 'native'
+    ? scenarioKnownDifferencesForBuild(await readKnownDifferences(repoRoot), build.label) : [];
   const scenarios = await loadScenarios(repoRoot, scenarioName);
   if (!scenarioName) {
     const names = new Set(scenarios.map((scenario) => scenario.name));
@@ -69,11 +70,10 @@ async function replay(build: ServerBuild, label: string, scenarioName: string | 
     const runs = golden ? await runScenario(repoRoot, build, scenario) : [];
     results.push(compareScenario(golden, runs, scenario.name, known));
   }
-  const measuresFallback = build.label !== 'original';
-  const report = renderReport(label, results, measuresFallback);
+  const report = renderReport(build.label, results);
   if (reportPath) await writeFile(resolve(repoRoot, reportPath), report);
   console.log(replaySummary(results, report));
-  return replayPassed(results, allowUnported);
+  return replayPassed(results);
 }
 
 const args = Bun.argv.slice(2);
@@ -87,9 +87,7 @@ const { positionals, values } = parseArgs({
   options: {
     scenario: { type: 'string' },
     build: { type: 'string' },
-    label: { type: 'string' },
     report: { type: 'string' },
-    'allow-unported': { type: 'boolean' },
     // Records on another Bun than the pinned one.
     'any-bun': { type: 'boolean' },
     help: { type: 'boolean', short: 'h' },
@@ -111,8 +109,7 @@ if (bun.warning) console.error(`warning: ${bun.warning}`);
 if (command === 'record') {
   await record(values.scenario);
 } else {
-  const build = values.build ? commandBuild(values.build) : originalBuild();
-  const label = values.label ?? build.label;
-  const passed = await replay(build, label, values.scenario, values.report, Boolean(values.build), values['allow-unported'] === true);
+  const build = values.build === undefined ? originalBuild() : commandBuild(values.build);
+  const passed = await replay(build, values.scenario, values.report);
   process.exit(passed ? 0 : 1);
 }

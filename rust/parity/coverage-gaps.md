@@ -1,6 +1,6 @@
 # Edge recording coverage gaps
 
-The [replay report](replay-report.md) has per-scenario counts against the
+The [native replay report](replay-report-native.md) has per-scenario counts against the
 pinned Bun reference. Having a scenario for a route does not mean every
 branch is covered. This inventory records what needs a unit test, an
 integration fixture, or a separate scenario.
@@ -161,8 +161,8 @@ The cases are `request-target-over-listener-limit` and
 `~unauthenticated`, `~forged-token`, `~head`, `~trailing-slash`,
 `~dot-segment`, `~encoded-traversal`, `~non-ascii`, and
 `~double-slash` variants. These entries in
-[`known-differences.json`](known-differences.json) only apply to
-`--label native`. The front door still compares with the original's framing.
+[`known-differences.json`](known-differences.json) only apply to the
+native replay, which selects its approval label implicitly.
 
 ### Native HTTP/1.0 WebSocket upgrade
 
@@ -176,13 +176,9 @@ upgrade in both.
 
 ### Browser session scope
 
-The edge port handles session pings, empty reconnect snapshots, and request
-validation. A valid chat subscription or reload, or a reconnect that asks
-for chat control data, is marked unported until the chat state has moved;
-the native session does not read `chats.json` to reproduce
-`SESSION_NOT_FOUND`. A reload cancellation without an active reload is
-still a no-op. Terminal stream handling and chat event broadcasts are
-outside the edge unit.
+The WebSocket edge recordings cover framing, authentication, and basic request
+validation. Chat subscription, reload, reconnect state, and terminal stream
+lifecycle also have dedicated server suite coverage.
 
 ## Disk effects
 

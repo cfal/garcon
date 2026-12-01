@@ -24,9 +24,9 @@ export interface Golden {
 export function mergeRuns(scenario: Scenario, first: CaseRun[], second: CaseRun[]): Golden {
   if (first.length !== second.length) throw new Error(`${scenario.name}: the two recording runs produced different case counts`);
   for (const runs of [first, second]) {
-    const invalid = runs.find((run) => run.unavailable || run.unresolvedPlaceholder !== undefined);
+    const invalid = runs.find((run) => run.unresolvedPlaceholder !== undefined);
     if (invalid) {
-      throw new Error(`${scenario.name}: cannot record ${invalid.name}: ${invalid.unresolvedPlaceholder ?? invalid.unavailable?.kind}`);
+      throw new Error(`${scenario.name}: cannot record ${invalid.name}: ${invalid.unresolvedPlaceholder}`);
     }
   }
   return {

@@ -2,10 +2,10 @@ import { createHash } from 'node:crypto';
 import { describe, expect, test } from 'bun:test';
 import { resolve } from 'node:path';
 import { mergeRuns, type Golden } from '../golden.js';
-import { compareScenario, renderReport, replayPassed, replaySummary } from '../report.js';
+import { compareScenario, replayPassed } from '../report.js';
 import { runScenario, type CaseRun } from '../runner.js';
 import { DISK_SNAPSHOT, type Scenario } from '../scenario.js';
-import type { Json } from '../wildcard.js';
+import { isObject, type Json } from '../wildcard.js';
 
 const repoRoot = resolve(import.meta.dir, '../../../..');
 const probe = { label: 'probe', command: [process.execPath, resolve(import.meta.dir, 'fixtures/probe-server.ts')] };
@@ -118,7 +118,7 @@ describe('a scenario run against the stand-in controller', () => {
       // Every answer still matches; only the disk differs, and that fails the replay.
       expect(result.cases.flatMap((entry) => (entry.difference ? [[entry.name, entry.difference] as const] : [])))
         .toEqual([[DISK_SNAPSHOT, difference]]);
-      expect(replayPassed([result], true)).toBe(false);
+      expect(replayPassed([result])).toBe(false);
     }
   });
 
@@ -183,137 +183,42 @@ describe('a scenario run against the stand-in controller', () => {
     expect(() => mergeRuns(broken, runs, runs)).toThrow(message);
     const result = compareScenario({ scenario: broken.name, cases: [{ name: 'early', expected: '[..]', noise: ['$'] }] }, runs, broken.name);
     expect(result.cases[0]?.difference).toMatchObject({ path: '$.request', actual: message });
-    expect(replayPassed([result], true)).toBe(false);
+    expect(replayPassed([result])).toBe(false);
   });
 
-  test('attributes direct and transitive blocked steps without masking independent mismatches', async () => {
+  test('an ordinary 501 and its unresolved dependent request fail replay', async () => {
     const replay: Scenario = {
       name: 'with-dependencies',
-      description: 'Only marked 501s block dependent cases.',
+      description: 'A failed write does not excuse later differences.',
       steps: [
-        { name: 'unported', http: { method: 'GET', path: '/api/v1/app/settings' } },
-        { name: 'direct', http: { method: 'GET', path: '/api/v1/things?etag={{unported.headers.etag}}' } },
-        { name: 'transitive', http: { method: 'GET', path: '/api/v1/things?item={{direct.body.id}}' } },
-        { name: 'ordinary-response', http: { method: 'GET', path: '/api/v1/auth/status' } },
-        { name: 'missing-field', http: { method: 'GET', path: '/api/v1/things?item={{ordinary-response.body.missing}}' } },
-        { name: 'both', http: { method: 'GET', path: '/api/v1/things?one={{unported.body.id}}&two={{ordinary-response.body.missing}}' } },
+        { name: 'write', http: { method: 'PUT', path: '/api/v1/app/settings' } },
+        { name: 'dependent', http: { method: 'GET', path: '/api/v1/things/{{write.body.id}}' } },
+        { name: 'later', http: { method: 'GET', path: '/absent' } },
       ],
     };
-    const runs = await runScenario(repoRoot, { ...probe, command: [...probe.command, '--settings-unported'] }, replay);
-    expect(runs.map((run) => run.unavailable ?? null)).toEqual([
-      { kind: 'unported' },
-      { kind: 'blocked', supplier: 'unported' },
-      { kind: 'blocked', supplier: 'direct' },
-      null, null, null,
-      null,
-    ]);
-    expect(runs.slice(1, 3).map((run) => run.capture)).toEqual([null, null]);
-    const result = compareScenario({
-      scenario: replay.name,
-      cases: replay.steps.map(({ name }) => ({
-        name, expected: name === 'ordinary-response' ? runs[3]!.capture : { status: 200 }, noise: [],
-      })),
-    }, runs, replay.name);
-    const report = renderReport('native-probe', [result], true);
-    // The golden holds no snapshot case, so the run's snapshot is a case that was never recorded.
-    expect(report).toContain('| with-dependencies | 1/7 | 1/7 | 1 | 2 | 0 | 3 |');
-    expect(report).toContain('- with-dependencies/direct: blocked by unported');
-    expect(report).toContain('- with-dependencies/transitive: blocked by direct');
-    expect(replaySummary([result], report)).toContain('BLOCKED with-dependencies/transitive by direct');
-    expect(result.cases.slice(-3).map((entry) => [entry.name, entry.difference?.path, entry.difference?.kind])).toEqual([
-      ['missing-field', '$.request', 'missing'], ['both', '$.request', 'missing'], [DISK_SNAPSHOT, '$', 'extra'],
-    ]);
-    expect(replayPassed([result], true)).toBe(false);
-    const withoutMismatches = { ...result, cases: result.cases.slice(0, 4) };
-    expect(replayPassed([withoutMismatches])).toBe(false);
-    expect(replayPassed([withoutMismatches], true)).toBe(true);
-  });
-
-  test('only the first unavailable write changes how later differences are counted', async () => {
-    const replay: Scenario = {
-      name: 'blocked-write',
-      description: 'A blocked mutation can still make later state differ.',
-      steps: [
-        ...['GET', 'HEAD', 'OPTIONS'].map((method) => ({
-          name: method, http: { method, path: '/api/v1/app/settings' },
-        })),
-        { name: 'before', http: { method: 'GET', path: '/absent' } },
-        { name: 'blocked', http: { method: 'PATCH', path: '/api/v1/things/{{GET.body.id}}' } },
-        { name: 'later-write', http: { method: 'POST', path: '/api/v1/app/settings' } },
-        { name: 'after', http: { method: 'GET', path: '/absent' } },
-        { name: 'matches', http: { method: 'GET', path: '/api/v1/auth/status' } },
-        { name: 'missing', http: { method: 'GET', path: '/api/v1/things/{{matches.body.missing}}' } },
-      ],
-    };
-    const runs = await runScenario(repoRoot, { ...probe, command: [...probe.command, '--settings-unported'] }, replay);
+    const runs = await runScenario(repoRoot, { ...probe, command: [...probe.command, '--settings-error'] }, replay);
+    expect(runs[0]?.capture).toMatchObject({ status: 501 });
     const golden: Golden = { scenario: replay.name, cases: runs.map(({ name, capture }) => ({
-      name, expected: name === 'matches' ? capture : { status: 200 }, noise: [],
-    })).reverse() };
+      name, expected: name === DISK_SNAPSHOT ? capture : isObject(capture) ? { ...capture, status: 200 } : '[..]', noise: [],
+    })) };
     const result = compareScenario(golden, runs, replay.name);
-    const byName = new Map(result.cases.map((entry) => [entry.name, entry]));
-    expect(byName.get('before')?.difference).not.toBeNull();
-    expect(byName.get('blocked')?.unavailable).toEqual({ kind: 'blocked', supplier: 'GET' });
-    expect(byName.get('later-write')?.unavailable).toEqual({ kind: 'unported' });
-    expect(byName.get('after')?.unavailable).toMatchObject({ kind: 'after-unported-write', write: 'blocked' });
-    expect(byName.get('matches')).toMatchObject({ native: true, difference: null });
-    expect(byName.get('missing')?.unavailable).toMatchObject({
-      kind: 'after-unported-write', write: 'blocked', difference: { path: '$.request' },
-    });
-    // A snapshot that differs after an unported write is neither a match nor a mismatch.
-    expect(byName.get(DISK_SNAPSHOT)?.unavailable).toMatchObject({ kind: 'after-unported-write', write: 'blocked' });
-    expect(replayPassed([result], true)).toBe(false);
-    expect(renderReport('native-probe', [result], true)).toContain('| blocked-write | 1/10 | 1/10 | 4 | 1 | 3 | 1 |');
+    expect(result.cases.map((entry) => [entry.name, entry.difference?.path])).toEqual([
+      ['write', '$.status'], ['dependent', '$.request'], ['later', '$.status'], [DISK_SNAPSHOT, undefined],
+    ]);
+    expect(replayPassed([result])).toBe(false);
   });
 
-  for (const clientRequestId of ['probe-request', undefined]) {
-    const request: Json = clientRequestId === undefined ? { type: 'chat-subscribe' } : { type: 'chat-subscribe', clientRequestId };
-    const correlation = clientRequestId === undefined ? 'uncorrelated fault' : 'correlated reply';
-    test(`classifies a marked WebSocket ${correlation} and blocks its dependent steps`, async () => {
-      const replay: Scenario = {
-        name: 'socket-dependencies',
-        description: 'The native WebSocket reply marks an unported operation.',
-        steps: [
-          { name: 'socket', ws: { path: '/probe-ws', send: [request], frames: 1 } },
-          { name: 'direct', http: { method: 'GET', path: '/api/v1/things/{{socket.body.id}}' } },
-          { name: 'transitive', http: { method: 'GET', path: '/api/v1/things/{{direct.body.id}}' } },
-          { name: 'status', http: { method: 'GET', path: '/api/v1/auth/status' } },
-          { name: 'differs', http: { method: 'GET', path: '/absent' } },
-        ],
-      };
-      const runs = await runScenario(repoRoot, { ...probe, command: [...probe.command, '--ws-unported'] }, replay);
-      expect(runs[0]?.capture).toMatchObject({ opened: true, frames: [{
-        type: clientRequestId === undefined ? 'ws-fault' : 'client-request-error', garconRsUnported: true,
-      }] });
-      expect(runs.map((run) => run.unavailable ?? null)).toEqual([
-        { kind: 'unported' }, { kind: 'blocked', supplier: 'socket' }, { kind: 'blocked', supplier: 'direct' }, null, null,
-        null,
-      ]);
-      expect(runs.slice(1, 3).map((run) => run.capture)).toEqual([null, null]);
-      const result = compareScenario({ scenario: replay.name, cases: runs.map(({ name, capture }) => ({
-        name, expected: name === 'status' || name === DISK_SNAPSHOT ? capture : { status: 200 }, noise: [],
-      })) }, runs, replay.name);
-      const report = renderReport('socket-probe', [result], true);
-      expect(report).toContain('| socket-dependencies | 2/6 | 2/6 | 1 | 2 | 1 | 0 |');
-      expect(report).toContain('socket-dependencies/direct: blocked by socket');
-      expect(report).toContain('socket-dependencies/transitive: blocked by direct');
-      expect(report).toContain('socket-dependencies/differs: after unported write socket');
-      expect(replayPassed([result])).toBe(false);
-      expect(replayPassed([result], true)).toBe(true);
-    });
-  }
-
-  test('compares an unmarked WebSocket error even when unported cases are allowed', async () => {
+  test('compares a correlated WebSocket error', async () => {
     const replay: Scenario = {
-      name: 'unmarked-socket', description: 'An ordinary error stays a mismatch.',
+      name: 'socket-error', description: 'An ordinary error stays a mismatch.',
       steps: [{ name: 'socket', ws: { path: '/probe-ws', send: [{ type: 'chat-subscribe', clientRequestId: 'probe-request' }], frames: 1 } }],
     };
     const runs = await runScenario(repoRoot, probe, replay);
-    expect(runs[0]?.unavailable).toBeUndefined();
     const expected = structuredClone(runs[0]!.capture) as { frames: { message: string }[] };
     expected.frames[0]!.message = 'the expected error';
     const golden: Golden = { scenario: replay.name, cases: [{ name: 'socket', expected, noise: [] }] };
     const result = compareScenario(golden, runs, replay.name);
-    expect(result.cases[0]?.difference).toMatchObject({ path: '$.frames[0].message', actual: '"not ported"' });
-    expect(replayPassed([result], true)).toBe(false);
+    expect(result.cases[0]?.difference).toMatchObject({ path: '$.frames[0].message', actual: '"probe error"' });
+    expect(replayPassed([result])).toBe(false);
   });
 });

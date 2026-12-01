@@ -22,7 +22,7 @@ export async function replayCases(modulePath: string, cases: RecordedCase[], lab
     scenario: label,
     cases: cases.map((entry) => ({ name: entry.id, expected: entry.result, noise: wildcardPaths(entry.result) })),
   };
-  const runs: CaseRun[] = cases.map((entry, index) => ({ name: entry.id, capture: captureOf(evaluations[index]!), fallbacks: [] }));
+  const runs: CaseRun[] = cases.map((entry, index) => ({ name: entry.id, capture: captureOf(evaluations[index]!) }));
   return compareScenario(golden, runs, label);
 }
 
@@ -34,5 +34,5 @@ export async function replayUnit(repoRoot: string, outDirectory: string): Promis
 }
 
 export function renderUnitReport(result: ScenarioResult): string {
-  return renderReport('original', [result], false);
+  return renderReport('original', [result]);
 }

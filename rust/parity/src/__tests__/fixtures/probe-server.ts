@@ -11,7 +11,6 @@ const things = new Map<string, string>(
   existsSync(statePath) ? (JSON.parse(readFileSync(statePath, 'utf8')).things as Array<[string, string]>) : [],
 );
 const authDisabled = process.argv.includes('--disable-auth');
-const unportedSocket = process.argv.includes('--ws-unported');
 // What it does with its things when it stops: save them, save others, or
 // nothing, although it answered every request alike.
 const diskWrite = process.argv.includes('--lose-disk-write') ? 'lose' : process.argv.includes('--wrong-disk-write') ? 'wrong' : 'save';
@@ -37,10 +36,7 @@ const server = Bun.serve({
       return Response.json({ token: 'probe-session-token' });
     }
     if (path === '/api/v1/auth/status') return Response.json({ needsSetup: false, isAuthenticated: authDisabled, authDisabled });
-    if (path === '/api/v1/app/settings' && process.argv.includes('--settings-unported')) {
-      const marked = request.method !== 'GET' || !process.argv.includes('--unmarked-settings-get');
-      return new Response(null, { status: 501, headers: marked ? { 'X-Garcon-Rs-Unported': '1' } : {} });
-    }
+    if (path === '/api/v1/app/settings' && process.argv.includes('--settings-error')) return new Response(null, { status: 501 });
     if (path === '/api/v1/path') {
       return new Response(process.env.PATH ?? '', { headers: { 'Content-Type': 'text/plain' } });
     }
@@ -78,10 +74,10 @@ const server = Bun.serve({
         return;
       }
       const reply = request.clientRequestId === undefined
-        ? { type: 'ws-fault', error: 'not ported' }
+        ? { type: 'ws-fault', error: 'probe error' }
         : { type: 'client-request-error', clientRequestId: request.clientRequestId,
-          requestType: request.type, code: 'INTERNAL_ERROR', message: 'not ported', retryable: false };
-      socket.send(JSON.stringify(unportedSocket ? { ...reply, garconRsUnported: true } : reply));
+          requestType: request.type, code: 'INTERNAL_ERROR', message: 'probe error', retryable: false };
+      socket.send(JSON.stringify(reply));
     },
   },
 });

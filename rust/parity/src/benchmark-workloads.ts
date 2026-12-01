@@ -12,7 +12,7 @@ import { FakeChatCompletionsModel, chatCompletionsText } from '../../../integrat
 import { GarconTestClient } from '../../../integration-tests/support/garcon-client.js';
 import { startServer, type ServerBuild, type StartedServer } from './environment.js';
 
-interface Build { name: string; build: ServerBuild; mode: string }
+interface Build { name: string; build: ServerBuild; controller: 'original' | 'rust' }
 interface Stats { cpuMicros: number; rssMiB: number; pids: number[] }
 interface Context {
   repoRoot: string;
@@ -52,7 +52,6 @@ interface Sample extends Key {
   probeMs: number[];
   stalls: string[];
   processProof?: { roots: number[]; start: number[]; end: number[] };
-  nativeFallbackVerified?: true;
 }
 export interface WorkloadData {
   samples: Sample[];
@@ -63,20 +62,11 @@ const longRows = 10_000;
 const streamingChunks = 3_000;
 const shell = 'shell';
 const direct = 'direct-openai-compatible';
-export const fanoutName = 'Pre-append ledger timestamp to last subscriber';
+const fanoutName = 'Pre-append ledger timestamp to last subscriber';
 const textBlocks = [chatCompletionsText('Synthetic short model reply.')];
 const needle = 'garconbenchneedle';
 let chatSequence = 0n;
 const chatId = () => (2000000000000000n + ++chatSequence).toString();
-class FallbackProofError extends Error {}
-
-async function verifyNoFallback(path: string): Promise<void> {
-  const log = await Bun.file(path).text().catch((cause: unknown) => {
-    throw new FallbackProofError('Could not verify the native fallback log', { cause });
-  });
-  if (log.trim()) throw new FallbackProofError('Native server used the original fallback');
-}
-
 function requireProcessRoots(roots: number[], snapshot: Stats, boundary: 'start' | 'end'): void {
   const missing = roots.filter((pid) => !snapshot.pids.includes(pid));
   if (missing.length) throw new Error(`Missing benchmark process roots at ${boundary}: ${missing.join(', ')}`);
@@ -176,8 +166,7 @@ async function clientFor(server: StartedServer): Promise<GarconTestClient> {
 
 async function withLocal(context: Context, build: Build,
   work: (server: StartedServer, client: GarconTestClient) => Promise<void>): Promise<void> {
-  const server = await startServer(context.repoRoot, build.build, { webBuildDir: context.webBuildDir,
-    environment: { GARCON_RS_CONTROLLER: build.mode } });
+  const server = await startServer(context.repoRoot, build.build, { webBuildDir: context.webBuildDir });
   try {
     const client = await clientFor(server);
     try {
@@ -186,11 +175,7 @@ async function withLocal(context: Context, build: Build,
     } finally { await client.close(); }
   } finally {
     try {
-      try {
-        if (!await server.shutdown()) throw new Error('Workload server required forced shutdown');
-      } finally {
-        if (build.mode === 'native') await verifyNoFallback(server.fallbackLogPath);
-      }
+      if (!await server.shutdown()) throw new Error('Workload server required forced shutdown');
     } finally { await server.dispose(); }
   }
 }
@@ -406,40 +391,31 @@ function terminalEvent<K extends TerminalStreamServerMessage['type']>(type: K, a
 }
 
 async function remoteWorkloads(context: Context, build: Build, worker: Worker, round: number): Promise<void> {
-  const env = { GARCON_TEST_CONTROLLER: build.mode === 'native' ? 'rust' : build.build.label === 'original' ? 'original' : 'front-door',
+  const env = { GARCON_TEST_CONTROLLER: build.controller,
     GARCON_TEST_WORKER: worker, GARCON_TEST_RUST_CONTROLLER_BINARY: join(context.releaseDir, 'garcon-server'),
-    GARCON_TEST_FRONT_DOOR_BINARY: join(context.releaseDir, 'garcon-server'),
     GARCON_TEST_RUST_EXECUTOR_BINARY: join(context.releaseDir, 'garcon-executor'), GARCON_TEST_RUST_COMBINED_BINARY: '' };
   const previous = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
   const root = await mkdtemp(join(tmpdir(), 'garcon-bench-remote-'));
   const dirs = { root, project: join(root, 'project'), config: join(root, 'config'), workspace: join(root, 'workspace'), home: join(root, 'home') };
   const controllerDirs = { configDir: join(root, 'controller-config'), workspaceDir: join(root, 'controller-workspace'),
     homeDir: join(root, 'controller-home'), projectDir: join(root, 'controller-project') };
-  const logPath = join(root, 'fallback.log');
-  const environment = { GARCON_RS_FALLBACK_LOG: logPath, GARCON_RS_CONTROLLER: build.mode, GARCON_TERMINAL_SHELL: '/bin/sh',
+  const environment = { GARCON_TERMINAL_SHELL: '/bin/sh',
     GARCON_WEB_BUILD_DIR: context.webBuildDir };
   const backend = new ExecutionBackendFixture('remote-controller-dials', dirs, environment);
   const configuration = remoteConfiguration(build, worker);
   const key = (name: string): Key => ({ section: 'G', name, configuration, clients: 1, round });
   const file = 'benchmark.txt';
   const terminalFile = 'terminal-benchmark.txt';
-  let fallbackLogReady = false;
   Object.assign(process.env, env);
   try {
     await Promise.all([...Object.values(dirs), ...Object.values(controllerDirs)].map((path) => mkdir(path, { recursive: true })));
-    await Bun.write(logPath, '');
-    fallbackLogReady = true;
     await Bun.write(join(dirs.project, file), 'x'.repeat(remoteBytes));
     await Bun.write(join(dirs.project, terminalFile), 'x'.repeat(terminalBytes));
     const controller = await backend.start({ repoRoot: context.repoRoot, ...controllerDirs, environment }, 'primary-and-bulk');
     try {
       if (controller.pid === null || backend.executorId === 'local') throw new Error('Remote controller or worker not launched');
       const [workerPid, ...otherWorkers] = backend.executionProcessIds;
-      let controllerRoot = controller.pid;
-      if (build.build.label === 'front door') {
-        const stat = await Bun.file(`/proc/${controllerRoot}/stat`).text();
-        controllerRoot = Number(stat.slice(stat.lastIndexOf(')') + 2).split(' ')[1]);
-      }
+      const controllerRoot = controller.pid;
       if (workerPid === undefined || otherWorkers.length || !Number.isSafeInteger(controllerRoot)
         || controllerRoot <= 1 || controllerRoot === workerPid) throw new Error('Expected distinct controller and worker process roots');
       const roots = [controllerRoot, workerPid];
@@ -504,33 +480,25 @@ async function remoteWorkloads(context: Context, build: Build, worker: Worker, r
   } finally {
     try { await backend.stop(); }
     finally {
-      try {
-        if (build.mode === 'native' && fallbackLogReady) await verifyNoFallback(logPath);
-      } finally {
-        try { await rm(root, { recursive: true, force: true }); }
-        finally {
-          for (const [key, value] of Object.entries(previous)) {
-            if (value === undefined) delete process.env[key];
-            else process.env[key] = value;
-          }
+      try { await rm(root, { recursive: true, force: true }); }
+      finally {
+        for (const [key, value] of Object.entries(previous)) {
+          if (value === undefined) delete process.env[key];
+          else process.env[key] = value;
         }
       }
     }
   }
 }
 
-async function measureFixture(context: Context, build: Build, key: Key, run: (pending: Context) => Promise<void>): Promise<void> {
-  // The fixture owns its samples until teardown has verified its fallback log.
+async function measureFixture(context: Context, key: Key, run: (pending: Context) => Promise<void>): Promise<void> {
+  // A fixture that fails teardown does not publish timings.
   const pending: WorkloadData = { samples: [], omissions: [] };
   try {
     await run({ ...context, data: pending });
-    if (build.mode === 'native') {
-      for (const sample of pending.samples) sample.nativeFallbackVerified = true;
-    }
     context.data.samples.push(...pending.samples);
     context.data.omissions.push(...pending.omissions);
   } catch (error) {
-    if (error instanceof FallbackProofError) throw error;
     omit(context, key, error);
   }
   await context.record();
@@ -542,13 +510,13 @@ export async function measureWorkloads(context: Context, scope: 'all' | 'remote'
       const build = context.builds[(round - 1 + offset) % context.builds.length]!;
       if (scope === 'all') {
         for (const [section, name, run] of [['D', 'Turns', turnWorkloads], ['E', 'Long chat and fan-out', longWorkloads]] as const) {
-          await measureFixture(context, build, { section, name, configuration: build.name, clients: 1, round },
+          await measureFixture(context, { section, name, configuration: build.name, clients: 1, round },
             (pending) => run(pending, build, round));
         }
       }
       const workers = round % 2 ? ['original', 'rust'] as const : ['rust', 'original'] as const;
       for (const worker of workers) {
-        await measureFixture(context, build, { section: 'G', name: 'Remote fixture', configuration: remoteConfiguration(build, worker), clients: 1, round },
+        await measureFixture(context, { section: 'G', name: 'Remote fixture', configuration: remoteConfiguration(build, worker), clients: 1, round },
           (pending) => remoteWorkloads(pending, build, worker, round));
       }
     }

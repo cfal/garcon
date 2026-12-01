@@ -135,17 +135,17 @@ function tally(outcomes: JunitReport): string {
 if (import.meta.main) {
   const [leftPath, rightPath] = Bun.argv.slice(2);
   if (!leftPath || !rightPath) {
-    console.log('Usage: bun rust/parity/compare-junit.ts <original report or dir> <front-door report or dir>');
+    console.log('Usage: bun rust/parity/compare-junit.ts <original report or dir> <native report or dir>');
     process.exit(2);
   }
   const left = await readReports(leftPath);
   const right = await readReports(rightPath);
   console.log(`original:   ${tally(left)}`);
-  console.log(`front door: ${tally(right)}`);
+  console.log(`native: ${tally(right)}`);
   const { passedBoth, failedBoth, skippedBoth, differences, positionalPairings } = compareOutcomes(left, right);
   for (const pairing of positionalPairings) console.log(describePositionalPairing(pairing));
   for (const { test, expected, actual } of differences) {
-    console.log(`DIFFERS ${test}: original=${expected} front-door=${actual}`);
+    console.log(`DIFFERS ${test}: original=${expected} native=${actual}`);
   }
   for (const test of failedBoth) console.log(`FAILED BOTH ${test}`);
   for (const test of skippedBoth) console.log(`SKIPPED BOTH ${test}`);

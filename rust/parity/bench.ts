@@ -13,8 +13,8 @@ import { pumpLines } from '../../integration-tests/support/garcon-process.js';
 import { transcriptViewId } from '../../server/controller/ledger/contracts.js';
 import { TranscriptLedgerStore } from '../../server/controller/ledger/store.js';
 import { CURRENT_WORKSPACE_VERSION } from '../../server/controller/migrations/index.js';
-import { readPreviousBenchmark, type CoreFallback, type CoreProfile as Profile } from './src/benchmark-core.js';
-import { fanoutName, measureWorkloads, renderWorkloads, type WorkloadData } from './src/benchmark-workloads.js';
+import { BENCHMARK_RAW_VERSION, readPreviousBenchmark } from './src/benchmark-core.js';
+import { measureWorkloads, renderWorkloads, type WorkloadData } from './src/benchmark-workloads.js';
 import { originalBuild, startServer, type ParityDirectories, type ServerBuild, type StartedServer } from './src/environment.js';
 
 const repoRoot = resolve(import.meta.dir, '../..');
@@ -30,16 +30,15 @@ const longRows = 10_000;
 interface Configuration {
   name: string;
   build: ServerBuild;
-  mode: string;
+  controller: 'original' | 'rust';
 }
 
-const nativeName = 'Rust native';
-const configurations: Configuration[] = [
-  { name: 'Bun original', build: originalBuild(), mode: '' },
-  { name: nativeName, build: { label: 'native', command: [serverBinary] }, mode: 'native' },
-  { name: 'Default front door', build: { label: 'front door', command: [serverBinary] }, mode: '' },
+const builds: Configuration[] = [
+  { name: 'Bun original', build: originalBuild(), controller: 'original' },
+  { name: 'Rust native', build: { label: 'native', command: [serverBinary] }, controller: 'rust' },
 ];
 
+type Profile = 'empty' | 'small' | 'large';
 interface Scenario {
   name: string;
   profile: Profile;
@@ -274,7 +273,7 @@ const { values } = parseArgs({ args: Bun.argv.slice(2), options: {
   repetitions: { type: 'string', default: '3' }, seconds: { type: 'string', default: '5' },
   warmup: { type: 'string', default: '2' }, output: { type: 'string', default: 'rust/BENCHMARKS.md' },
   raw: { type: 'string', default: 'rust/target/bench/raw.json' }, base: { type: 'string' },
-  'idle-seconds': { type: 'string', default: '60' }, 'no-front-door': { type: 'boolean' },
+  'idle-seconds': { type: 'string', default: '60' },
   phase: { type: 'string', default: 'all' }, previous: { type: 'string' },
 } });
 const repetitions = Number(values.repetitions);
@@ -291,7 +290,6 @@ if (!Number.isSafeInteger(repetitions) || repetitions < 1 || !Number.isFinite(se
 for (const required of [benchBinary, serverBinary, join(webBuildDir, 'index.html')]) {
   if (!existsSync(required)) throw new Error(`Missing ${required}; run bun run build and bun run rust:build`);
 }
-const builds = values['no-front-door'] ? configurations.slice(0, 2) : configurations;
 const metadata = { machine: hostname(), cpu: cpus()[0]?.model ?? 'unknown', cores: availableParallelism(),
   kernel: release(), bun: Bun.version, rustc: commandOutput(['rustc', '--version'], join(repoRoot, 'rust')),
   commit: values.base ?? commandOutput(['git', 'rev-parse', 'HEAD']), repetitions, seconds, warmup, idleSeconds };
@@ -301,28 +299,21 @@ const load: Sample[] = [];
 const processes: ProcessSample[] = [];
 const shutdownRechecks: ShutdownSample[] = [];
 const omissions: { name: string; configuration: string; clients: number; round: number; error: string }[] = [];
-const fallback: CoreFallback[] = [];
 const sizes = Object.fromEntries([process.execPath, serverBinary, join(releaseDir, 'garcon-executor'), join(releaseDir, 'garcon-cli')]
   .filter(existsSync).map((path) => [path.split('/').at(-1)!, statSync(path).size]));
 const bunDependencies = Number(commandOutput(['du', '--apparent-size', '--block-size=1', '--summarize', 'node_modules']).split(/\s+/)[0]);
 const webBytes = Number(commandOutput(['du', '--apparent-size', '--block-size=1', '--summarize', webBuildDir]).split(/\s+/)[0]);
 const workloads: WorkloadData = { samples: [], omissions: [] };
-const data = { metadata, asset, sizes, bunDependencies, webBytes, processes, shutdownRechecks, load, omissions, fallback, workloads };
+const data = { version: BENCHMARK_RAW_VERSION, metadata, asset, sizes, bunDependencies, webBytes, processes, shutdownRechecks, load, omissions, workloads };
 if (values.previous) {
   if (phase !== 'workloads' && phase !== 'recheck') throw new Error('--previous requires --phase workloads or recheck');
-  type Previous = Omit<typeof data, 'processes'> & {
-    processes: (ProcessSample & { shutdownCpuMicros?: number | null })[];
-  };
-  const previous = await readPreviousBenchmark<Previous>(resolve(repoRoot, values.previous), metadata, plan, nativeName);
-  processes.push(...previous.processes.map(({ shutdownCpuMicros: _, ...sample }) => sample));
+  const previous = await readPreviousBenchmark<typeof data>(resolve(repoRoot, values.previous), metadata);
+  processes.push(...previous.processes);
   load.push(...previous.load);
   omissions.push(...previous.omissions);
-  fallback.push(...previous.fallback);
   if (phase === 'recheck') {
-    const retained = <T extends { section: string; name: string }>(rows: T[]) => rows.filter(({ section }) => section !== 'G')
-      .map((row) => ({ ...row, name: row.name === 'Row accepted to last subscriber' ? fanoutName : row.name }));
-    workloads.samples.push(...retained(previous.workloads.samples));
-    workloads.omissions.push(...retained(previous.workloads.omissions));
+    workloads.samples.push(...previous.workloads.samples.filter(({ section }) => section !== 'G'));
+    workloads.omissions.push(...previous.workloads.omissions.filter(({ section }) => section !== 'G'));
   }
 }
 const rawPath = resolve(repoRoot, values.raw!);
@@ -336,7 +327,6 @@ for (let round = 0; (phase === 'all' || phase === 'core') && round < repetitions
     for (const profile of ['empty', 'small', 'large'] as const) {
       let startupCpuMicros = 0;
       const server = await startServer(repoRoot, configuration.build, { webBuildDir,
-        environment: { GARCON_RS_CONTROLLER: configuration.mode },
         prepare: (dirs) => prepareWorkspace(dirs, profile),
         onReady: (pid) => { startupCpuMicros = processTree(pid).cpuMicros; },
       });
@@ -366,9 +356,6 @@ for (let round = 0; (phase === 'all' || phase === 'core') && round < repetitions
         const stoppedAt = performance.now();
         if (!await server.shutdown()) throw new Error(`${configuration.name} did not shut down gracefully`);
         const shutdownMs = performance.now() - stoppedAt;
-        const entries = (await Bun.file(server.fallbackLogPath).text()).split('\n').filter(Boolean).length;
-        if (configuration.mode === 'native' && entries) throw new Error('Native server used the original fallback');
-        fallback.push({ configuration: configuration.name, round: round + 1, profile, requests: entries });
         load.push(...pendingLoad);
         omissions.push(...pendingOmissions);
         if (profile === 'empty') processes.push({ configuration: configuration.name, round: round + 1,
@@ -386,8 +373,7 @@ if (phase === 'recheck') {
   for (let round = 0; round < repetitions; round++) {
     for (let offset = 0; offset < builds.length; offset++) {
       const configuration = builds[(round + offset) % builds.length]!;
-      const server = await startServer(repoRoot, configuration.build, { webBuildDir,
-        environment: { GARCON_RS_CONTROLLER: configuration.mode } });
+      const server = await startServer(repoRoot, configuration.build, { webBuildDir });
       let shutdownMs: number;
       try {
         await Bun.sleep(5_000);
@@ -395,11 +381,7 @@ if (phase === 'recheck') {
         if (!await server.shutdown()) throw new Error(`${configuration.name} did not shut down gracefully`);
         shutdownMs = performance.now() - stoppedAt;
       } finally {
-        try {
-          if (configuration.mode === 'native' && (await Bun.file(server.fallbackLogPath).text()).trim()) {
-            throw new Error('Native server used the original fallback');
-          }
-        } finally { await server.dispose(); }
+        await server.dispose();
       }
       shutdownRechecks.push({ configuration: configuration.name, round: round + 1, shutdownMs });
       await save();
@@ -417,14 +399,13 @@ function quantile(values: number[], q: number): number {
 const median = (values: number[]) => quantile(values, 0.5);
 const fmt = (value: number, digits = 0) => value.toLocaleString('en-US', { maximumFractionDigits: digits, minimumFractionDigits: digits });
 const ms = (us: number) => fmt(us / 1000, us < 1000 ? 3 : 2);
-const lines = ['# Benchmarks', '', 'Bun original, release Rust native, and the default front door at the same source revision.', '',
+const lines = ['# Benchmarks', '', 'Bun original and release Rust native at the same source revision.', '',
   '## Method', '',
   `- \`${metadata.commit}\`: ${metadata.machine}, ${metadata.cpu}, ${metadata.cores} available cores, Linux ${metadata.kernel}, Bun ${metadata.bun}, ${metadata.rustc}.`,
   `- One server configuration runs at a time, in rotating order, with isolated directories, authentication enabled, and the production web build. HTTP and ping windows are ${seconds} s after ${warmup} s warm-up, with ${repetitions} repetitions.`,
   '- Clients share the host CPUs with the server. HTTP uses one persistent connection per client and drains the body. WebSocket clients send the next ping only after its matching application pong.',
   '- CPU is user plus system time of the server process tree (including children reaped by their parents); sampled at the measurement boundaries in kernel ticks. RSS sums resident bytes across the tree and can count shared pages more than once.',
   `- Assets: ${fmt(asset.largeBytes / 1024, 1)} KiB largest JS and ${fmt(asset.smallBytes / 1024, 1)} KiB CSS. Paging selects 100 rows at the tail and at ordinals 901 through 1,000 of an identical 10,000-row ledger.`,
-  '- Native is launched with `GARCON_RS_CONTROLLER=native` and its fallback log must be empty. The default front door still launches the original; its fallback logging is enabled in this comparison.', '',
   '## A. Process', '',
   '| Configuration | Ready p50 / p99 (ms) | Ready/s | Ready CPU (ms) | Post-load shutdown p50 / p99 (ms) | Shutdown/s | Idle CPU (ms / window) | Idle RSS (MiB) | RSS after HTTP (MiB) |',
   '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |'];
@@ -481,11 +462,7 @@ for (const mode of ['http', 'ws'] as const) {
   }
 }
 if (phase !== 'core') lines.push(...renderWorkloads(workloads, repetitions));
-lines.push('', '## Scope Checks', '');
-for (const configuration of builds) {
-  const requests = fallback.filter((entry) => entry.configuration === configuration.name).reduce((sum, entry) => sum + entry.requests, 0);
-  lines.push(`- ${configuration.name}: ${fmt(requests)} fallback log entries.`);
-}
+if (omissions.length) lines.push('', '## Incomplete Core Workloads', '');
 for (const omission of new Map(omissions.map((entry) => [`${entry.name}/${entry.clients}/${entry.configuration}`, entry])).values()) {
   lines.push(`- Omitted ${omission.name} (${omission.clients} clients): ${omission.configuration}: ${omission.error.replace(/\s+/g, ' ').slice(0, 240)}`);
 }

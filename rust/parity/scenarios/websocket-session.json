@@ -1,6 +1,6 @@
 {
   "name": "websocket-session",
-  "description": "The browser WebSocket through the front door: subprotocol negotiation, initial frames, malformed messages, and authentication failures.",
+  "description": "The browser WebSocket: subprotocol negotiation, initial frames, malformed messages, and authentication failures.",
   "steps": [
     {
       "name": "connect",
