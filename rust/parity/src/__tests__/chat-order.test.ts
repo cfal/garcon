@@ -143,6 +143,37 @@ test('allows reordered free frames but compares payload, same-type order, and de
   });
 });
 
+test('deletion allows only a repeat of the last whole processing frame on the same chat and socket', () => {
+  const chat = 'provisional-chat';
+  const socket = 3;
+  const onChat = (type: string, payload: Record<string, Json> = {}) => frame(chat, type, payload, socket);
+  const idle = onChat('chat-processing-updated', { phase: null });
+  const running = onChat('chat-processing-updated', { phase: 'running' });
+  const activity = onChat('chat-activity-updated', { activityStatus: 'error' });
+  const failure = onChat('agent-run-failed', { error: 'Rejected start' });
+  const deleted = onChat('chat-session-deleted');
+  const tail = [running, idle, activity, failure, deleted];
+  const withoutRepeat = capture(...tail);
+  const withRepeat = capture(...tail, idle);
+  const path = '$.chatOrder.deletion["3"]["provisional-chat"]';
+  for (const controller of ['original', 'rust'] as const) {
+    const compare = (goldens: Traces, actual: Traces) => compareSuiteTrace(suite, { goldens, known: [], exclusions: [] }, actual, controller);
+    expect(compare(withRepeat, withoutRepeat)).toMatchObject({ problems: [],
+      republications: expect.arrayContaining([{ suite, test: title, path, expected: 1, actual: 0 }]) });
+    expect(compare(withoutRepeat, withRepeat)).toMatchObject({ problems: [],
+      republications: expect.arrayContaining([{ suite, test: title, path, expected: 0, actual: 1 }]) });
+    for (const extra of [running, onChat('chat-processing-updated'), activity,
+      onChat('chat-messages', { firstOrdinal: 1, lastOrdinal: 1, messages: [{ ordinal: 1 }] }),
+      failure, onChat('agent-run-finished'), onChat('terminal-terminated', { terminalId: 'terminal', attachmentId: 'attachment' }),
+      onChat('chat-session-created'), deleted]) {
+      expect(compare(withRepeat, capture(...tail, idle, extra)).problems[0]?.difference.path).toBe(path);
+    }
+    for (const prior of [frame(chat, idle.value.type, { phase: null }, 2), frame('other-chat', idle.value.type, { phase: null }, socket)]) {
+      expect(compare(capture(prior, deleted), capture(prior, deleted, idle)).problems[0]?.difference.path).toBe(path);
+    }
+  }
+});
+
 test('does not impose the original exceptions as ordering invariants', () => {
   const phase = (value: string | null) => frame('chat-a', 'chat-processing-updated', { phase: value });
   const failedBeforeCommit = frame('chat-a', 'agent-run-failed', { turnId: 'literal' });

@@ -805,6 +805,13 @@ by turn ID instead of marking a terminal turn running again.
 values per socket and chat, including a repeated processing value across a
 run end. Moving an equal repeat is indistinguishable from one chat omitting
 it and the other independently publishing it.
+The deletion track also omits and reports a processing frame after deletion
+when its full payload equals the last pre-deletion processing payload for
+that chat on that socket. Codex's rejected cold start repeats idle after
+deletion on Bun; both tails leave the web client in the same state. Changed
+processing payloads, second deletions, and all other post-deletion frames
+stay strict.
+
 Reload progress collapses identical heartbeats only before the
 correlated reply. Payload comparison requires the whole frame to match, not
 just phase or row count. Order-free repeats collapse anywhere in the scope
