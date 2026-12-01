@@ -78,6 +78,7 @@ enum Request {
     Echo,
     Fail,
     Panic,
+    ArmJobFault,
 }
 
 fn worker() -> Worker {
@@ -92,6 +93,11 @@ fn worker() -> Worker {
                 code: Some("SYNTHETIC".into()),
             }),
             Request::Panic => panic!("synthetic worker failure"),
+            Request::ArmJobFault => {
+                // Stays armed on this worker thread for the next job it takes.
+                std::mem::forget(test_fault::arm_once("task_worker.job"));
+                Ok((thread::current().id(), items))
+            }
         },
     )
 }
@@ -176,6 +182,30 @@ async fn a_worker_panic_only_fails_its_active_job_and_queued_work_continues() {
     );
     let (successor, echo) = echo.unwrap();
     assert_ne!(id, successor);
+    assert_eq!(echo, ["next"]);
+}
+
+#[tokio::test]
+async fn a_job_fault_fails_that_job_and_a_fresh_thread_serves_the_next() {
+    let worker = worker();
+    let (armed, _) = worker
+        .run(Request::ArmJobFault, vec![], None)
+        .await
+        .unwrap();
+    assert_eq!(
+        worker
+            .run(Request::Echo, vec!["planted".into()], None)
+            .await
+            .unwrap_err()
+            .to_string(),
+        "Synthetic task worker failed: test fault at task_worker.job"
+    );
+    assert!(worker.thread.borrow().is_none());
+    let (successor, echo) = worker
+        .run(Request::Echo, vec!["next".into()], None)
+        .await
+        .unwrap();
+    assert_ne!(successor, armed);
     assert_eq!(echo, ["next"]);
 }
 
