@@ -1148,3 +1148,82 @@ async fn publishes_output_before_the_process_exit_failure_on_its_own_operation()
         })
         .await;
 }
+
+/// Live processes whose command line names `marker`; a zombie has exited.
+#[cfg(target_os = "linux")]
+fn live_processes_naming(marker: &str) -> usize {
+    std::fs::read_dir("/proc")
+        .unwrap()
+        .filter_map(|entry| {
+            let path = entry.ok()?.path();
+            let command = std::fs::read(path.join("cmdline")).ok()?;
+            let stat = std::fs::read_to_string(path.join("stat")).ok()?;
+            let exited = stat
+                .rsplit_once(") ")
+                .is_some_and(|(_, fields)| fields.starts_with('Z'));
+            (!exited && String::from_utf8_lossy(&command).contains(marker)).then_some(())
+        })
+        .count()
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_panicking_event_route_kills_the_child_fails_the_start_and_admits_the_next() {
+    use garcon_agents_common::lifecycle::process_exit_fence::PreviousProcessNotExited;
+    use garcon_base::panic_containment::test_fault;
+
+    LocalSet::new()
+        .run_until(async {
+            timeout(Duration::from_secs(10), async {
+                let root = tempfile::tempdir().unwrap();
+                let marker = root.path().to_str().unwrap().to_owned();
+                let logger = Rc::new(RecordingLogger::default());
+                let runtime = setup_with_logger(root.path(), logger.clone());
+                let fault = test_fault::arm_once("factory_cli.route_event");
+                let error = runtime
+                    .start_session(request(
+                        root.path(),
+                        "hold",
+                        "synthetic-chat",
+                        Rc::default(),
+                    ))
+                    .await
+                    .err()
+                    .expect("the start must fail");
+                drop(fault);
+                assert_eq!(
+                    error.to_string(),
+                    "factory_cli.read_stdout panicked: test fault at factory_cli.route_event"
+                );
+                assert!(runtime.running_sessions().is_empty());
+                while live_processes_naming(&marker) > 0 {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                assert!(logger.has(|message, _| message == "Factory stdout reader failed."));
+
+                // The fence admits the chat's next start once it observes the killed child's exit.
+                let started = loop {
+                    match runtime
+                        .start_session(request(
+                            root.path(),
+                            "hold",
+                            "synthetic-chat",
+                            Rc::default(),
+                        ))
+                        .await
+                    {
+                        Ok(started) => break started,
+                        Err(error) if error.is::<PreviousProcessNotExited>() => {
+                            tokio::time::sleep(Duration::from_millis(5)).await;
+                        }
+                        Err(error) => panic!("the next start failed: {error}"),
+                    }
+                };
+                assert!(runtime.abort(&started.agent_session_id).await.unwrap());
+                runtime.shutdown().await.unwrap();
+            })
+            .await
+            .unwrap();
+        })
+        .await;
+}

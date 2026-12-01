@@ -26,10 +26,11 @@ use futures::{
 };
 use garcon_agents_common::{
     execution::runtime_events::{
-        AgentRuntimeEvent, AgentRuntimeOperation, ProviderRunOutcome, publish_contained,
-        runtime_event_type, runtime_rows,
+        AgentRuntimeEvent, AgentRuntimeOperation, ProviderRunOutcome, log_contained_panic,
+        panic_error, publish_contained, runtime_event_type, runtime_rows,
     },
     lifecycle::{
+        child_kill_guard::{ChildKillDisarm, ChildKillGuard},
         cli_session_table::{remove_current, session_for_chat, take_session_sources},
         process_control::{TerminationSignal, spawn_with_child_path},
         process_exit_fence::{
@@ -50,6 +51,7 @@ use garcon_agents_common::{
     spawn_failure::spawn_failure,
 };
 use garcon_base::event_loop::spawn_started;
+use garcon_base::panic_containment::{PanicReport, contain_future, contain_sync, test_fault};
 use garcon_contract::{
     agent_execution::AgentAttachment,
     chat_modes::{
@@ -741,13 +743,18 @@ impl FactoryCliRuntime {
                 .kill_on_drop(true);
         })
         .map_err(|error| spawn_failure(&binary, error))?;
+        // Kills the child if its stdout reader unwinds; the reaper disarms it at exit.
+        let kill_on_unwind = child.id().map(ChildKillGuard::new_process);
         let mut stdin = child.stdin.take();
         let stdout = child
             .stdout
             .take()
             .ok_or("Factory process stdout is unavailable")?;
         let stderr = child.stderr.take();
-        let child = Rc::new(FactoryChild::supervise(child));
+        let child = Rc::new(FactoryChild::supervise(
+            child,
+            kill_on_unwind.as_ref().map(ChildKillGuard::disarm_handle),
+        ));
         turn.process.replace(Some(child.clone()));
         session.sources.borrow_mut().push(turn.clone());
         if !resume {
@@ -758,7 +765,16 @@ impl FactoryCliRuntime {
             let (runtime, session, turn, child) =
                 (self.clone(), session.clone(), turn.clone(), child.clone());
             async move {
-                runtime.read_stdout(session, turn, child, stdout).await;
+                let read =
+                    runtime.read_stdout(session.clone(), turn.clone(), child.clone(), stdout);
+                match contain_future("factory_cli.read_stdout", read).await {
+                    // A settled reader has observed the exit or started a graceful termination.
+                    Ok(()) => kill_on_unwind.iter().for_each(ChildKillGuard::disarm),
+                    Err(report) => {
+                        drop(kill_on_unwind);
+                        runtime.fail_after_reader_panic(&session, &turn, child, &report);
+                    }
+                }
             }
         });
         if let Some(mut stderr) = stderr {
@@ -921,6 +937,44 @@ impl FactoryCliRuntime {
         retire_source(&session, &turn);
     }
 
+    /// Settles a turn whose reader panicked as one whose process exited early.
+    fn fail_after_reader_panic(
+        &self,
+        session: &Session,
+        turn: &Turn,
+        child: Rc<FactoryChild>,
+        report: &PanicReport,
+    ) {
+        log_contained_panic(&*self.0.logger, "Factory stdout reader failed.", report);
+        if turn.termination.borrow().is_none() {
+            // Fences the next launch until the killed child's exit is observed.
+            drop(self.0.exits.terminate(&session.exit_key(), child, || {}));
+        }
+        if !turn.completed.is_cancelled() && turn.termination.borrow().is_none() {
+            if let Some(tracker) = &turn.started
+                && tracker.result.borrow().is_some()
+            {
+                tracker.settle(Err(panic_error(report)));
+                self.complete_turn(session, turn);
+            } else {
+                self.complete_turn(session, turn);
+                if !turn.aborted.get() {
+                    self.publish_end(
+                        session,
+                        turn,
+                        ProviderRunOutcome::Failed {
+                            error: Some(AgentRunFailureDetail {
+                                code: "PROVIDER_FAILURE".to_owned(),
+                                message: Some(report.summary()),
+                            }),
+                        },
+                    );
+                }
+            }
+        }
+        retire_source(session, turn);
+    }
+
     async fn discover_native_path(&self, id: &str) -> ExecutorResult<String> {
         let home = self.0.config.home_override()?;
         let signal = CancellationToken::new();
@@ -955,6 +1009,7 @@ impl FactoryCliRuntime {
         turn: &Turn,
         event: &Value,
     ) -> ExecutorResult<()> {
+        test_fault::maybe_panic("factory_cli.route_event");
         if turn.source_retired.get() {
             return Ok(());
         }
@@ -988,7 +1043,19 @@ impl FactoryCliRuntime {
                             native_path: Some(native_path?),
                         };
                         if let Some(activate) = &tracker.on_activated {
-                            activate(&next)?;
+                            // A panicking activation fails startup as a thrown one does.
+                            match contain_sync("factory_cli.session_activated", || activate(&next))
+                            {
+                                Ok(activated) => activated?,
+                                Err(report) => {
+                                    log_contained_panic(
+                                        &*self.0.logger,
+                                        "Factory session activation failed.",
+                                        &report,
+                                    );
+                                    return Err(panic_error(&report));
+                                }
+                            }
                         }
                         Ok::<_, Box<dyn std::error::Error>>(next)
                     })();
@@ -1103,7 +1170,7 @@ impl FactoryCliRuntime {
     // A publisher failure must not leave a turn waiting for settlement.
     fn publish(&self, session: &Session, turn: &Turn, event: AgentRuntimeEvent) {
         let event_type = runtime_event_type(&event);
-        if let Some(error) = publish_contained(&turn.operation.publish, event) {
+        if let Err(report) = publish_contained(&turn.operation.publish, event) {
             let session_id = session.id.borrow().clone();
             self.0.logger.warn(
                 "Factory publisher rejected an event.",
@@ -1117,7 +1184,9 @@ impl FactoryCliRuntime {
                         }),
                     ),
                     ("eventType", json!(event_type)),
-                    ("error", json!(error)),
+                    ("error", json!(report.message)),
+                    ("location", json!(report.location)),
+                    ("backtrace", json!(report.backtrace)),
                 ])),
             );
         }
@@ -1313,7 +1382,7 @@ struct FactoryChild {
 }
 
 impl FactoryChild {
-    fn supervise(mut child: Child) -> Self {
+    fn supervise(mut child: Child, disarm: Option<ChildKillDisarm>) -> Self {
         #[cfg(unix)]
         let pid = child.id();
         #[cfg(windows)]
@@ -1333,6 +1402,7 @@ impl FactoryChild {
                 }
             };
             if let Ok(status) = status {
+                disarm.iter().for_each(ChildKillDisarm::disarm);
                 sender.send_replace(Some(exit_code(status)));
             }
         });

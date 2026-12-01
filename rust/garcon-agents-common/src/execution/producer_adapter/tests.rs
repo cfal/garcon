@@ -1,6 +1,7 @@
 use std::{io, pin::pin, time::Duration};
 
 use futures::future::LocalBoxFuture;
+use garcon_base::panic_containment::test_fault;
 use garcon_contract::chat_types::{AssistantMessage, ChatMessage, parse_tool_use_message};
 use garcon_interface::{
     native_message_source::NativeSourced,
@@ -586,6 +587,62 @@ async fn unavailable_sink_drops_events_but_still_retires_run_ended() {
     assert_code(
         fixture.adapter.abort(handle, None).await,
         AgentIntegrationErrorCode::STALE_RESOURCE,
+    );
+}
+
+#[tokio::test]
+async fn a_panicking_listener_drops_run_ended_but_still_retires_the_operation() {
+    const PLANTED: &str = "producer_adapter.test_listener";
+    let fixture = Fixture::new().await;
+    let panicking: Rc<Listener> = Rc::new(|notification| {
+        if wire(&notification.event)["type"] == "run-ended" {
+            test_fault::maybe_panic(PLANTED);
+        }
+        Ok(())
+    });
+    let _panicking = fixture.adapter.subscribe(panicking);
+    fixture.runtime.start.replace(Rc::new(|request, publish| {
+        Box::pin(async move {
+            let native = session("session-1");
+            publish(AgentRuntimeEvent::Session {
+                session: native.clone(),
+            });
+            publish(ended(&request.context.run_id));
+            Ok(native)
+        })
+    }));
+    let fault = test_fault::arm_once(PLANTED);
+    let handle = fixture.start().await.unwrap();
+    drop(fault);
+    {
+        let warnings = fixture.logger.0.borrow();
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(
+            warnings[0].0,
+            "Dropped a provider event for an unavailable transcript sink"
+        );
+        assert_eq!(warnings[0].1["eventType"].as_str(), Some("run-ended"));
+        assert_eq!(
+            warnings[0].1["reason"].as_str(),
+            Some(format!("test fault at {PLANTED}").as_str())
+        );
+        assert!(
+            warnings[0].1["backtrace"]
+                .as_str()
+                .is_some_and(|backtrace| !backtrace.is_empty())
+        );
+    }
+    assert_code(
+        fixture.adapter.abort(handle, None).await,
+        AgentIntegrationErrorCode::STALE_RESOURCE,
+    );
+
+    let mut next = fixture.source.clone();
+    next.context.run_id = "run-2".into();
+    fixture.adapter.start(next, None).await.unwrap();
+    assert_eq!(
+        fixture.wire_events().last(),
+        Some(&json!({"type":"run-ended","runId":"run-2","outcome":"finished"}))
     );
 }
 

@@ -33,6 +33,7 @@ use garcon_base::{
     errors::{ErrorInput, abort_error_with_message, js_string},
     event_loop::{microtask_hop, spawn_started},
     executor_disconnect::as_agent_integration_error,
+    panic_containment::{contain_sync, test_fault},
 };
 use garcon_contract::{
     agents::AgentModelOption,
@@ -574,23 +575,40 @@ impl PiRpcRuntime {
                     let runtime = Rc::downgrade(&self.0);
                     let session = Rc::downgrade(&session);
                     move |event| {
-                        if let (Some(runtime), Some(session)) =
+                        let (Some(runtime), Some(session)) =
                             (runtime.upgrade().map(Self), session.upgrade())
-                            && let Err(error) =
-                                runtime.route_event(&session, generation, event.as_value())
-                        {
-                            runtime.0.logger.warn(
-                                "Pi RPC event handling failed",
-                                Some(&fields([
-                                    ("sessionId", json!(session.borrow().id)),
-                                    (
-                                        "eventType",
-                                        json!(event["type"].as_str().unwrap_or("unknown")),
-                                    ),
-                                    ("error", json!(error.to_string())),
-                                ])),
-                            );
-                        }
+                        else {
+                            return;
+                        };
+                        // A panicking handler is contained like a throwing one; the reader continues.
+                        let failure = match contain_sync("pi_rpc_runtime.route_event", || {
+                            test_fault::maybe_panic("pi_rpc_runtime.route_event");
+                            runtime.route_event(&session, generation, event.as_value())
+                        }) {
+                            Ok(Ok(())) => return,
+                            Ok(Err(error)) => vec![("error", json!(error.to_string()))],
+                            Err(report) => vec![
+                                ("error", json!(report.message)),
+                                ("location", json!(report.location)),
+                                ("backtrace", json!(report.backtrace)),
+                            ],
+                        };
+                        let mut details = fields([
+                            ("sessionId", json!(session.borrow().id)),
+                            (
+                                "eventType",
+                                json!(event["type"].as_str().unwrap_or("unknown")),
+                            ),
+                        ]);
+                        details.extend(
+                            failure
+                                .into_iter()
+                                .map(|(key, value)| (key.to_owned(), Opaque::from_value(value))),
+                        );
+                        runtime
+                            .0
+                            .logger
+                            .warn("Pi RPC event handling failed", Some(&details));
                     }
                 }),
                 on_malformed: Rc::new({
@@ -1210,13 +1228,15 @@ impl PiRpcRuntime {
         // A publisher failure must not leave a turn waiting for settlement.
         let event_type = runtime_event_type(&event);
         let publish = turn.borrow().operation.publish.clone();
-        if let Some(error) = publish_contained(&publish, event) {
+        if let Err(report) = publish_contained(&publish, event) {
             self.0.logger.warn(
                 "Pi publisher rejected an event",
                 Some(&fields([
                     ("sessionId", json!(session.borrow().id)),
                     ("eventType", json!(event_type)),
-                    ("error", json!(error)),
+                    ("error", json!(report.message)),
+                    ("location", json!(report.location)),
+                    ("backtrace", json!(report.backtrace)),
                 ])),
             );
         }

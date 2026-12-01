@@ -15,12 +15,15 @@ use futures::{
 use garcon_base::errors::{SharedDiagnosticError, error_metadata};
 use garcon_base::event_loop::{microtask_hop, spawn_started};
 use garcon_base::executor_disconnect::ExecutorSessionLostError;
+use garcon_base::log::create_logger;
+use garcon_base::panic_containment::contain_future;
 use garcon_interface::errors::{AgentCallError, AgentIntegrationError};
 use garcon_interface::resources::ExecutorResult;
 use tokio::sync::oneshot;
 use tokio_util::sync::CancellationToken;
 
 use crate::execution::admission::check_signal;
+use crate::execution::runtime_events::panic_error;
 
 type SharedResult<T> = Result<T, Rc<dyn Error>>;
 
@@ -68,7 +71,14 @@ where
     let key = key.to_owned();
     in_flight.borrow_mut().insert(key.clone(), probe.clone());
     spawn_started(async move {
-        let result = operation.await.map_err(Rc::from);
+        // A panicking operation settles its waiters and frees the key for a retry.
+        let result = match contain_future("shared_probe.operation", operation).await {
+            Ok(result) => result.map_err(Rc::from),
+            Err(report) => {
+                report.log(&create_logger("shared-probe"), "Shared probe failed");
+                Err(Rc::from(panic_error(&report)))
+            }
+        };
         // The original's finally callback never clears a completed probe inline.
         microtask_hop().await;
         in_flight.borrow_mut().remove(&key);
@@ -120,6 +130,7 @@ mod tests {
     use std::cell::Cell;
 
     use garcon_base::errors::NamedError;
+    use garcon_base::panic_containment::test_fault;
     use garcon_interface::errors::AgentIntegrationErrorCode;
     use tokio::sync::watch;
     use tokio::task::LocalSet;
@@ -222,6 +233,43 @@ mod tests {
                 assert_eq!(second.await.unwrap_err().to_string(), "probe failed");
                 assert_eq!(error_metadata(failure.as_ref()).name, "Error");
                 assert!(in_flight.borrow().is_empty());
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn a_panicking_probe_fails_every_waiter_and_frees_the_key_for_a_retry() {
+        const PLANTED: &str = "shared_probe.test_operation";
+        LocalSet::new()
+            .run_until(async {
+                // The panic lands in the inline prefix, then after a suspension.
+                for suspended in [false, true] {
+                    let in_flight: InFlightProbes<i32> = Rc::default();
+                    let (gate, opened) = watch::channel(!suspended);
+                    let _fault = test_fault::arm_once(PLANTED);
+                    let first = shared_probe(&in_flight, KEY, move || {
+                        Box::pin(async move {
+                            let mut opened = opened;
+                            let _ = opened.wait_for(|opened| *opened).await;
+                            test_fault::maybe_panic(PLANTED);
+                            Ok(1)
+                        })
+                    });
+                    let second = shared_probe(&in_flight, KEY, || panic!("probe already shared"));
+                    gate.send_replace(true);
+
+                    for waiter in [first, second] {
+                        let error = waiter.await.unwrap_err();
+                        assert_eq!(
+                            error.to_string(),
+                            format!("shared_probe.operation panicked: test fault at {PLANTED}")
+                        );
+                        assert_eq!(error_metadata(error.as_ref()).name, "Error");
+                    }
+                    assert!(in_flight.borrow().is_empty());
+                    let retried = shared_probe(&in_flight, KEY, || Box::pin(async { Ok(2) }));
+                    assert_eq!(retried.await.unwrap(), 2);
+                }
             })
             .await;
     }

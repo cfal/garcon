@@ -32,4 +32,5 @@ libc = "0.2"
 [dev-dependencies]
 garcon-interface = { workspace = true, features = ["test-support"] }
 garcon-agents-common = { workspace = true, features = ["test-support"] }
+garcon-base = { workspace = true, features = ["test-support"] }
 garcon-cases.workspace = true

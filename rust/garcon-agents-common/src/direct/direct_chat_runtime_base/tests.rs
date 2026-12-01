@@ -6,9 +6,12 @@ use garcon_interface::{execution::AgentExecutionAdmission, producer::AgentRunFai
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::LocalSet;
 
+use garcon_base::panic_containment::test_fault;
+
 use super::*;
 use crate::direct::runtime_types::DirectEndpointRuntime;
 use crate::direct::session_store::tests::Fixture;
+use crate::execution::runtime_events::runtime_event_type;
 
 enum Completion {
     Ready(&'static str),
@@ -621,6 +624,42 @@ async fn publishes_no_assistant_row_when_durable_assistant_storage_fails() {
         fixture.store.delete(&started.agent_session_id).await.unwrap();
         reply.send("orphan answer").unwrap();
         assert!(matches!(next_events(&mut events).await, (0, ProviderRunOutcome::Failed { error: Some(AgentRunFailureDetail { code, message }) }) if code == "TRANSCRIPT_UNAVAILABLE" && message.as_deref() == Some("This conversation cannot be loaded because its Direct history is unavailable.")));
+    }).await;
+}
+
+#[tokio::test]
+async fn a_panicking_publisher_fails_or_settles_its_run_and_leaves_the_session_reusable() {
+    LocalSet::new().run_until(async {
+        let fixture = Fixture::new();
+        let (_, runtime) = runtime(fixture.store.clone(), [Completion::Ready("first"), Completion::Ready("second"), Completion::Ready("third")], 8);
+        let (sink, mut events) = mpsc::unbounded_channel();
+        // Each planted site is the runtime event type whose publication panics.
+        let faulting = |run_id: &str| {
+            let mut execution = request(run_id, run_id, sink.clone());
+            let publish = execution.operation.publish.clone();
+            execution.operation.publish = Rc::new(move |event| {
+                test_fault::maybe_panic(runtime_event_type(&event));
+                publish(event);
+            });
+            execution
+        };
+
+        let fault = test_fault::arm_once("rows");
+        let started = runtime.start_session(DirectStartRequest { execution: faulting("run-1"), on_session_activated: None }).await.unwrap();
+        let id = started.agent_session_id.clone();
+        assert!(matches!(next_events(&mut events).await, (0, ProviderRunOutcome::Failed { error: Some(AgentRunFailureDetail { code, message }) }) if code == "PROVIDER_FAILURE" && message.as_deref() == Some("direct_chat_runtime.turn panicked: test fault at rows")));
+        drop(fault);
+        assert!(!runtime.is_running(&id));
+
+        let fault = test_fault::arm_once("run-ended");
+        runtime.run_turn(DirectResumeRequest { execution: faulting("run-2"), agent_session_id: id.clone(), native_session: Some(started.native_session.clone()) }).await.unwrap();
+        drop(fault);
+        assert!(matches!(events.try_recv(), Ok(AgentRuntimeEvent::Rows { .. })));
+        assert!(events.try_recv().is_err());
+        assert!(!runtime.is_running(&id));
+
+        runtime.run_turn(DirectResumeRequest { execution: faulting("run-3"), agent_session_id: id, native_session: Some(started.native_session) }).await.unwrap();
+        assert!(matches!(published_response(&mut events, "run-3", "third").await, ProviderRunOutcome::Finished { final_response: Some(AgentFinalResponse::Text { text }) } if text == "third"));
     }).await;
 }
 

@@ -9,7 +9,10 @@ use std::io::ErrorKind;
 use std::rc::Rc;
 use std::time::Duration;
 
+use garcon_agents_common::execution::runtime_events::panic_error;
 use garcon_base::errors::{DiagnosticError, ErrorMetadata};
+use garcon_base::log::create_logger;
+use garcon_base::panic_containment::{contain_sync, test_fault};
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{
     json::{self, Opaque},
@@ -298,7 +301,20 @@ impl State {
                 // Observes acceptance before delivering later events in the same stdout read.
                 request
                     .observe
-                    .map_or(Ok(()), |observe| observe(&response))
+                    .map_or(Ok(()), |observe| {
+                        // A panicking observer rejects its request as a throwing one does.
+                        contain_sync("pi_rpc_client.observe", || {
+                            test_fault::maybe_panic("pi_rpc_client.observe");
+                            observe(&response)
+                        })
+                        .unwrap_or_else(|report| {
+                            report.log(
+                                &create_logger("pi-rpc-client"),
+                                "Pi RPC response observer failed",
+                            );
+                            Err(panic_error(&report))
+                        })
+                    })
                     .map(|()| response)
             } else {
                 Err(PiRpcCommandError::new(response).into())

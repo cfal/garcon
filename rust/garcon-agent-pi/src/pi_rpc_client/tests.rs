@@ -55,3 +55,42 @@ async fn arms_the_response_timeout_as_the_write_settles() {
         })
         .await;
 }
+
+#[tokio::test]
+async fn a_panicking_observer_rejects_its_request_and_the_reader_continues() {
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let state = State {
+        options: PiRpcClientOptions {
+            on_event: Rc::new({
+                let events = events.clone();
+                move |event| events.borrow_mut().push(event["type"].clone())
+            }),
+            on_malformed: Rc::new(|_| {}),
+        },
+        pending: RefCell::default(),
+        next_id: Cell::new(0),
+        disposed: Cell::new(false),
+        killed: Rc::default(),
+    };
+    let (response, receiver) = oneshot::channel();
+    state.pending.borrow_mut().insert(
+        "garcon-1".to_owned(),
+        PendingRequest {
+            command: "prompt".to_owned(),
+            observe: Some(Box::new(|_| Ok(()))),
+            response,
+            timer: None,
+            write_attempted: true,
+        },
+    );
+    let fault = test_fault::arm_once("pi_rpc_client.observe");
+    state.handle_line(r#"{"type":"response","id":"garcon-1","success":true}"#);
+    drop(fault);
+    state.handle_line(r#"{"type":"agent_settled"}"#);
+
+    assert_eq!(
+        receiver.await.unwrap().unwrap_err().to_string(),
+        "pi_rpc_client.observe panicked: test fault at pi_rpc_client.observe"
+    );
+    assert_eq!(*events.borrow(), ["agent_settled"]);
+}

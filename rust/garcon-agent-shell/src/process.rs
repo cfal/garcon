@@ -53,8 +53,11 @@ mod unix {
     };
 
     use garcon_agents_common::{
-        lifecycle::process_control::{
-            TerminationSignal, exit_signal_name, signal_group, spawn_in_own_session,
+        lifecycle::{
+            child_kill_guard::ChildKillGuard,
+            process_control::{
+                TerminationSignal, exit_signal_name, signal_group, spawn_in_own_session,
+            },
         },
         spawn_failure::spawn_failure,
     };
@@ -116,6 +119,8 @@ mod unix {
         }
         let mut child = spawn_in_own_session(&mut command)
             .map_err(|error| spawn_failure(options.executable, error))?;
+        // Every settled return disarms this; only an unwind kills the session.
+        let kill_on_unwind = child.id().map(ChildKillGuard::new_process_group);
         let pid = child.id().and_then(|pid| i32::try_from(pid).ok());
         let output = RefCell::new(options.output);
         let mut escalation = Escalation::default();
@@ -141,6 +146,9 @@ mod unix {
         if let Some(deadline) = escalation.deadline.filter(|_| !escalation.sent) {
             sleep_until(deadline).await;
             signal_session(pid, TerminationSignal::Sigkill);
+        }
+        if let Some(guard) = &kill_on_unwind {
+            guard.disarm();
         }
         result
     }

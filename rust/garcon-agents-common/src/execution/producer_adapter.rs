@@ -9,7 +9,7 @@ use std::{
 
 use async_trait::async_trait;
 use futures::FutureExt;
-use garcon_base::{errors::NamedError, listener_set::ListenerSet};
+use garcon_base::{errors::NamedError, listener_set::ListenerSet, panic_containment::contain_sync};
 use garcon_contract::chat_command_contracts::PermissionDecisionPayload;
 use garcon_interface::{
     errors::{
@@ -739,8 +739,12 @@ impl State {
             return;
         }
         let ends_operation = matches!(&event, AgentRuntimeEvent::RunEnded { run_id, .. } if &operation.run_id == run_id);
-        if let Err(error) = self.publish_event(operation, event) {
-            warn(
+        // A panicking sink is dropped like a failing one, and the operation still retires.
+        match contain_sync("producer_adapter.publish", || {
+            self.publish_event(operation, event)
+        }) {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => warn(
                 &*self.logger,
                 "Dropped a provider event for an unavailable transcript sink",
                 [
@@ -748,7 +752,18 @@ impl State {
                     ("eventType", event_type.to_owned()),
                     ("reason", error.to_string()),
                 ],
-            );
+            ),
+            Err(report) => warn(
+                &*self.logger,
+                "Dropped a provider event for an unavailable transcript sink",
+                [
+                    ("chatId", chat_id.clone()),
+                    ("eventType", event_type.to_owned()),
+                    ("reason", report.message),
+                    ("location", report.location.unwrap_or_default()),
+                    ("backtrace", report.backtrace),
+                ],
+            ),
         }
         if ends_operation {
             self.retire(operation);

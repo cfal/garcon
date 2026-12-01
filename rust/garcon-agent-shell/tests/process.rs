@@ -826,3 +826,75 @@ async fn a_shell_that_cannot_be_started_is_reported_as_bun_reports_it() {
         )
     );
 }
+
+/// Whether the process exists and has not exited; a zombie has exited.
+#[cfg(target_os = "linux")]
+fn process_running(pid: i32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+        stat.rsplit_once(") ")
+            .is_some_and(|(_, fields)| !fields.starts_with('Z'))
+    })
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn kills_the_command_session_only_when_its_run_unwinds() {
+    use garcon_base::panic_containment::contain_future;
+
+    each_family!(&[ShellFamily::Sh], |family, executable, root| async {
+        let source = "(sleep 60 >/dev/null 2>&1 & echo $! > descendant); echo ready";
+        let descendant = || async {
+            fs::read_to_string(root.join("descendant"))
+                .await
+                .unwrap()
+                .trim()
+                .parse::<i32>()
+                .unwrap()
+        };
+
+        // A settled run leaves a detached descendant alone.
+        run(
+            family,
+            &executable,
+            &root,
+            source,
+            &CancellationToken::new(),
+        )
+        .await
+        .unwrap();
+        let survivor = descendant().await;
+        assert!(process_running(survivor));
+        garcon_agents_common::lifecycle::process_control::signal_process(
+            survivor,
+            garcon_agents_common::lifecycle::process_control::TerminationSignal::Sigkill,
+        )
+        .unwrap();
+
+        let signal = CancellationToken::new();
+        let unwound = contain_future(
+            "shell_test.output",
+            capture(
+                family,
+                &executable,
+                &root,
+                source,
+                &signal,
+                &mut |_, text| {
+                    assert!(!text.contains("ready"), "planted output panic");
+                    Ok(())
+                },
+            ),
+        )
+        .await;
+        assert!(unwound.is_err());
+        let orphan = descendant().await;
+        assert_ne!(orphan, survivor);
+        timeout(Duration::from_secs(5), async {
+            while process_running(orphan) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("the unwound run left its descendant running");
+    });
+}

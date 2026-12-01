@@ -1,13 +1,11 @@
 //! Ports `server-agents/common/src/execution/runtime-events.ts`.
 
-use std::{
-    any::Any,
-    panic::{AssertUnwindSafe, catch_unwind},
-    rc::Rc,
-};
+use std::{any::Any, error::Error, rc::Rc};
 
 use async_trait::async_trait;
 use futures::future::LocalBoxFuture;
+use garcon_base::errors::NamedError;
+use garcon_base::panic_containment::{PanicReport, contain_sync};
 use garcon_contract::{
     agent_execution::{AgentAttachment, AgentEndpointSelection},
     agent_integration::AgentSettingsEnvelope,
@@ -21,6 +19,7 @@ use garcon_contract::{
 use garcon_interface::{
     execution::{AgentExecutionAdmission, AgentRunningSession},
     execution_v5::{AgentExecutionContextV5, AgentExecutionSubmission},
+    host::AgentLogger,
     native_message_source::NativeSourced,
     producer::{
         AgentEstablishedSession, AgentFinalResponse, AgentProducedRow,
@@ -29,6 +28,9 @@ use garcon_interface::{
     resources::ExecutorResult,
     transcript::AgentNativeSessionRef,
 };
+use garcon_js::json::Opaque;
+use indexmap::IndexMap;
+use serde_json::Value;
 
 use crate::native_session::provider_metadata::provider_metadata;
 
@@ -172,21 +174,38 @@ pub fn runtime_event_type(event: &AgentRuntimeEvent) -> &'static str {
 }
 
 /// Publishes `event` through `publish`. A publisher that panics is contained,
-/// as the original contains a thrown exception, and its message is returned.
+/// as the original contains a thrown exception, and the caller logs the report.
 pub fn publish_contained(
     publish: &AgentRuntimePublisher,
     event: AgentRuntimeEvent,
-) -> Option<String> {
-    catch_unwind(AssertUnwindSafe(|| publish(event)))
-        .err()
-        .map(|payload| {
-            payload
-                .downcast_ref::<&str>()
-                .copied()
-                .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-                .unwrap_or("Unknown error")
-                .to_owned()
-        })
+) -> Result<(), PanicReport> {
+    contain_sync("runtime_events.publish", || publish(event))
+}
+
+/// The failure a contained panic settles its unit of work with, as the
+/// original settles a thrown `Error`.
+pub fn panic_error(report: &PanicReport) -> Box<dyn Error> {
+    Box::new(NamedError {
+        name: "Error".to_owned(),
+        message: report.summary(),
+        code: None,
+    })
+}
+
+/// Logs a contained panic once, with its backtrace, through a provider logger.
+pub fn log_contained_panic(logger: &dyn AgentLogger, message: &str, report: &PanicReport) {
+    let fields = [
+        ("error", Value::String(report.summary())),
+        (
+            "location",
+            report.location.clone().map_or(Value::Null, Value::String),
+        ),
+        ("backtrace", Value::String(report.backtrace.clone())),
+    ]
+    .into_iter()
+    .map(|(key, value)| (key.to_owned(), Opaque::from_value(value)))
+    .collect::<IndexMap<_, _>>();
+    logger.error(message, Some(&fields));
 }
 
 #[async_trait(?Send)]

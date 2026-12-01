@@ -1472,3 +1472,97 @@ async fn overlapping_turns(close_publisher: bool) {
     .await
     .unwrap();
 }
+
+/// Live processes whose command line names `marker`; a zombie has exited.
+#[cfg(target_os = "linux")]
+fn live_processes_naming(marker: &str) -> usize {
+    std::fs::read_dir("/proc")
+        .unwrap()
+        .filter_map(|entry| {
+            let path = entry.ok()?.path();
+            let command = std::fs::read(path.join("cmdline")).ok()?;
+            let stat = std::fs::read_to_string(path.join("stat")).ok()?;
+            let exited = stat
+                .rsplit_once(") ")
+                .is_some_and(|(_, fields)| fields.starts_with('Z'));
+            (!exited && String::from_utf8_lossy(&command).contains(marker)).then_some(())
+        })
+        .count()
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_panicking_stdout_handler_kills_the_child_fails_the_turn_and_admits_a_resume() {
+    use garcon_agents_common::lifecycle::process_exit_fence::PreviousProcessNotExited;
+    use garcon_base::panic_containment::test_fault;
+
+    LocalSet::new()
+        .run_until(async {
+            timeout(Duration::from_secs(10), async {
+                let root = tempfile::tempdir().unwrap();
+                let marker = root.path().to_str().unwrap().to_owned();
+                let logger = Rc::new(RecordingLogger::default());
+                let runtime = AmpCliRuntime::new(
+                    config(root.path()),
+                    logger.clone(),
+                    Rc::new(ManualClock::new(0)),
+                    DEFAULT_TIMINGS,
+                );
+                let events = Rc::new(RefCell::new(Vec::new()));
+                let terminal = Rc::new(Notify::new());
+                let fault = test_fault::arm_once("amp_cli.route_message");
+                let started = runtime
+                    .start_session(request(
+                        root.path(),
+                        "hold",
+                        events.clone(),
+                        terminal.clone(),
+                    ))
+                    .await
+                    .unwrap();
+                terminal.notified().await;
+                drop(fault);
+                assert!(matches!(
+                    events.borrow().last(),
+                    Some(AgentRuntimeEvent::RunEnded {
+                        outcome: ProviderRunOutcome::Failed { error: Some(error) },
+                        ..
+                    }) if error.message.as_deref()
+                        == Some("amp_cli.read_stdout panicked: test fault at amp_cli.route_message")
+                ));
+                while live_processes_naming(&marker) > 0 {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                assert!(runtime.running_sessions().is_empty());
+
+                // The fence admits the next turn once it observes the killed child's exit.
+                let resumed = loop {
+                    let resumed = Rc::new(RefCell::new(Vec::new()));
+                    match runtime
+                        .run_turn(AmpResumeRequest {
+                            start: request(
+                                root.path(),
+                                "second",
+                                resumed.clone(),
+                                Rc::new(Notify::new()),
+                            ),
+                            agent_session_id: started.agent_session_id.clone(),
+                        })
+                        .await
+                    {
+                        Ok(()) => break resumed,
+                        Err(error) if error.is::<PreviousProcessNotExited>() => {
+                            tokio::time::sleep(Duration::from_millis(5)).await;
+                        }
+                        Err(error) => panic!("the resume failed: {error}"),
+                    }
+                };
+                assert_amp_reply(&resumed.borrow());
+                assert!(logger.has(|message, _| message == "Amp stdout reader failed."));
+                runtime.shutdown().await.unwrap();
+            })
+            .await
+            .unwrap();
+        })
+        .await;
+}

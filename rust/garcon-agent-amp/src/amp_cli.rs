@@ -20,9 +20,11 @@ use garcon_agents_common::{
     execution::admission::check_signal,
     execution::runtime_events::{
         AgentRuntimeEvent, AgentRuntimeOperation, ProviderRunOutcome, RuntimeSteerRequest,
-        RuntimeSteerTarget, publish_contained, runtime_event_type, runtime_rows,
+        RuntimeSteerTarget, log_contained_panic, publish_contained, runtime_event_type,
+        runtime_rows,
     },
     lifecycle::{
+        child_kill_guard::{ChildKillDisarm, ChildKillGuard},
         cli_session_table::{remove_current, session_for_chat, take_session_sources},
         process_control::TerminationSignal,
         process_exit_fence::{
@@ -43,6 +45,7 @@ use garcon_agents_common::{
 use garcon_base::{
     errors::abort_error,
     event_loop::{microtask_hop, spawn_started},
+    panic_containment::{PanicReport, contain_future, test_fault},
 };
 use garcon_contract::chat_types::{ChatMessage, UserMessage};
 use garcon_interface::{
@@ -459,25 +462,36 @@ impl AmpCliRuntime {
         let key = format!("thread creation for chat {chat_id}");
         self.0.exits.assert_clear(&key)?;
         let mut child = spawn_amp_command(&create_thread_args(), Some(cwd), false, &self.0.config)?;
+        // Every settled return disarms this; only an unwind kills the creation process.
+        let kill_on_unwind = child.id().map(ChildKillGuard::new_process);
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
-        let process = Rc::new(AmpChild::supervise(child));
-        let output =
-            async { tokio::join!(process.wait(), read_amp_pipe(stdout), read_amp_pipe(stderr)) };
-        let (code, stdout, stderr) = tokio::select! {
-            biased;
-            () = self.0.stop_thread_creation.cancelled() => {
-                // Register the native writer before releasing its tracked creation task.
+        let process = Rc::new(AmpChild::supervise(
+            child,
+            kill_on_unwind.as_ref().map(ChildKillGuard::disarm_handle),
+        ));
+        let created = async {
+            let output = async {
+                tokio::join!(process.wait(), read_amp_pipe(stdout), read_amp_pipe(stderr))
+            };
+            let (code, stdout, stderr) = tokio::select! {
+                biased;
+                () = self.0.stop_thread_creation.cancelled() => {
+                    // Register the native writer before releasing its tracked creation task.
+                    drop(self.0.exits.terminate(&key, process.clone(), || {}));
+                    return Err("Amp runtime has shut down".into());
+                }
+                output = output => output,
+            };
+            let code = code.map_err(|()| {
                 drop(self.0.exits.terminate(&key, process.clone(), || {}));
-                return Err("Amp runtime has shut down".into());
-            }
-            output = output => output,
-        };
-        let code = code.map_err(|()| {
-            drop(self.0.exits.terminate(&key, process, || {}));
-            io::Error::other("Amp command exit was not observed")
-        })?;
-        thread_id_from_output(&read_command_output(code, &stdout?, &stderr?)?)
+                io::Error::other("Amp command exit was not observed")
+            })?;
+            thread_id_from_output(&read_command_output(code, &stdout?, &stderr?)?)
+        }
+        .await;
+        kill_on_unwind.iter().for_each(ChildKillGuard::disarm);
+        created
     }
 
     pub async fn start_session(
@@ -643,20 +657,34 @@ impl AmpCliRuntime {
         let mut child = command
             .spawn()
             .map_err(|error| spawn_failure(&binary, error))?;
+        // Kills the child if its stdout reader unwinds; the reaper disarms it at exit.
+        let kill_on_unwind = child.id().map(ChildKillGuard::new_process);
         *turn.stdin.lock().await = child.stdin.take();
         let stdout = child
             .stdout
             .take()
             .ok_or("Amp process stdout is unavailable")?;
         let stderr = child.stderr.take();
-        let child = Rc::new(AmpChild::supervise(child));
+        let child = Rc::new(AmpChild::supervise(
+            child,
+            kill_on_unwind.as_ref().map(ChildKillGuard::disarm_handle),
+        ));
         turn.process.replace(Some(child.clone()));
         session.sources.borrow_mut().push(turn.clone());
         spawn_local({
             let (runtime, session, turn, child) =
                 (self.clone(), session.clone(), turn.clone(), child.clone());
             async move {
-                runtime.read_stdout(session, turn, child, stdout).await;
+                let read =
+                    runtime.read_stdout(session.clone(), turn.clone(), child.clone(), stdout);
+                match contain_future("amp_cli.read_stdout", read).await {
+                    // A settled reader has observed the exit or started a graceful termination.
+                    Ok(()) => kill_on_unwind.iter().for_each(ChildKillGuard::disarm),
+                    Err(report) => {
+                        drop(kill_on_unwind);
+                        runtime.fail_after_reader_panic(&session, &turn, child, &report);
+                    }
+                }
             }
         });
         if let Some(mut stderr) = stderr {
@@ -803,7 +831,32 @@ impl AmpCliRuntime {
         self.retire_source(&session, &turn);
     }
 
+    /// Settles a turn whose reader panicked as one whose process exited early.
+    fn fail_after_reader_panic(
+        &self,
+        session: &Session,
+        turn: &Turn,
+        child: Rc<AmpChild>,
+        report: &PanicReport,
+    ) {
+        log_contained_panic(&*self.0.logger, "Amp stdout reader failed.", report);
+        if turn.termination.borrow().is_none() {
+            // Fences the next launch until the killed child's exit is observed.
+            drop(self.0.exits.terminate(&session.id, child, || {}));
+        }
+        if !turn.completed.is_cancelled() && turn.termination.borrow().is_none() {
+            if turn.aborted.get() {
+                self.complete_turn(session, turn);
+            } else {
+                self.fail_turn(session, turn, report.summary());
+            }
+        }
+        settle_echoes(turn, unknown_steer(report.summary()));
+        self.retire_source(session, turn);
+    }
+
     fn route_message(&self, session: &Session, turn: &Turn, message: &Value) {
+        test_fault::maybe_panic("amp_cli.route_message");
         if turn.source_retired.get() {
             return;
         }
@@ -1293,13 +1346,15 @@ fn unknown_steer(message: String) -> AgentSteerResult {
 fn publish(turn: &Turn, event: AgentRuntimeEvent) {
     // A publisher failure must not leave a turn waiting for settlement.
     let event_type = runtime_event_type(&event);
-    if let Some(error) = publish_contained(&turn.operation.publish, event) {
+    if let Err(report) = publish_contained(&turn.operation.publish, event) {
         turn.logger.warn(
             "Amp publisher rejected an event.",
             Some(&fields([
                 ("sessionId", json!(turn.session_id)),
                 ("eventType", json!(event_type)),
-                ("error", json!(error)),
+                ("error", json!(report.message)),
+                ("location", json!(report.location)),
+                ("backtrace", json!(report.backtrace)),
             ])),
         );
     }
@@ -1350,7 +1405,7 @@ struct AmpChild {
 }
 
 impl AmpChild {
-    fn supervise(mut child: Child) -> Self {
+    fn supervise(mut child: Child, disarm: Option<ChildKillDisarm>) -> Self {
         #[cfg(unix)]
         let pid = child.id();
         #[cfg(windows)]
@@ -1370,6 +1425,7 @@ impl AmpChild {
                 }
             };
             if let Ok(status) = status {
+                disarm.iter().for_each(ChildKillDisarm::disarm);
                 sender.send_replace(Some(exit_code(status)));
             }
         });

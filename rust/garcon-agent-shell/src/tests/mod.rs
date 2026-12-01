@@ -18,6 +18,7 @@ use crate::{
 };
 use futures::{FutureExt, TryStreamExt};
 use garcon_base::errors::abort_error;
+use garcon_base::panic_containment::test_fault;
 use garcon_contract::{
     agent_execution::{AgentAttachment, AgentAttachmentKind},
     chat_message_coercion::{ChatContentMode, ChatMessageMetadata},
@@ -1553,6 +1554,62 @@ async fn fails_settlement_without_retrying_output_when_native_storage_rejects_st
                 .await;
             }
         })
+        .await;
+}
+
+#[tokio::test]
+async fn a_panicking_run_fails_the_run_and_settles_the_chat() {
+    LocalSet::new()
+        .run_until(with_fixture(|f| async move {
+            f.integration.lifecycle.start().await.unwrap();
+            let rows_seen = Rc::new(Cell::new(0));
+            let _panicking_listener = f.integration.producers.subscribe({
+                let rows_seen = rows_seen.clone();
+                Rc::new(move |notification: AgentProducerNotification| {
+                    if matches!(
+                        notification.event,
+                        AgentProducerNotificationEvent::Provider(AgentProducerEvent::Rows { .. })
+                    ) {
+                        rows_seen.set(rows_seen.get() + 1);
+                        test_fault::maybe_panic("shell_test.listener");
+                    }
+                    Ok(())
+                })
+            });
+            let fault = test_fault::arm_once("shell_execution.output");
+            f.integration
+                .execution
+                .start(
+                    AgentStartRequestV5 {
+                        prompt: "printf first".to_owned(),
+                        ..f.request.clone()
+                    },
+                    None,
+                )
+                .await
+                .unwrap();
+            let (outcome, _) = f.terminal("run-1").await;
+            drop(fault);
+            assert_eq!(
+                failure_message(&outcome),
+                "shell_execution.run panicked: test fault at shell_execution.output"
+            );
+
+            // Every row publication now panics in the second listener only.
+            let _listener_fault = test_fault::arm_times("shell_test.listener", usize::MAX);
+            f.integration
+                .execution
+                .resume(f.resume("run-2", "printf second"), None)
+                .await
+                .unwrap();
+            assert!(is_finished(&f.terminal("run-2").await.0));
+            assert!(rows_seen.get() > 0);
+            assert!(f.live().iter().any(|row| matches!(
+                row,
+                ChatMessage::CommandOutput(output) if output.content == "second"
+            )));
+            f
+        }))
         .await;
 }
 
