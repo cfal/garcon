@@ -1613,6 +1613,35 @@ async fn a_panicking_run_fails_the_run_and_settles_the_chat() {
         .await;
 }
 
+#[tokio::test]
+async fn a_panic_before_terminal_delivery_still_settles_the_invocation() {
+    LocalSet::new()
+        .run_until(with_fixture(|f| async move {
+            f.integration.lifecycle.start().await.unwrap();
+            let fault = test_fault::arm_once("shell_execution.settle");
+            f.integration
+                .execution
+                .start(
+                    AgentStartRequestV5 {
+                        prompt: "printf first".to_owned(),
+                        ..f.request.clone()
+                    },
+                    None,
+                )
+                .await
+                .unwrap();
+            // Stop waits for every active invocation to settle.
+            tokio::time::timeout(Duration::from_secs(10), f.integration.lifecycle.stop())
+                .await
+                .expect("the unwound task left its invocation unsettled")
+                .unwrap();
+            drop(fault);
+            assert!(f.ended("run-1").is_none());
+            f
+        }))
+        .await;
+}
+
 /// Waits five milliseconds at a time until the condition holds.
 async fn wait_for(mut condition: impl FnMut() -> bool) {
     for _ in 0..2_000 {

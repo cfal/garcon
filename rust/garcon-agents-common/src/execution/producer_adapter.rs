@@ -9,7 +9,11 @@ use std::{
 
 use async_trait::async_trait;
 use futures::FutureExt;
-use garcon_base::{errors::NamedError, listener_set::ListenerSet, panic_containment::contain_sync};
+use garcon_base::{
+    errors::NamedError,
+    listener_set::ListenerSet,
+    panic_containment::{contain_sync, defer, test_fault},
+};
 use garcon_contract::chat_command_contracts::PermissionDecisionPayload;
 use garcon_interface::{
     errors::{
@@ -739,7 +743,9 @@ impl State {
             return;
         }
         let ends_operation = matches!(&event, AgentRuntimeEvent::RunEnded { run_id, .. } if &operation.run_id == run_id);
-        // A panicking sink is dropped like a failing one, and the operation still retires.
+        // Retires as the original's finally does, even if what follows panics.
+        let _retire = ends_operation.then(|| defer(|| self.retire(operation)));
+        // A panicking sink is dropped like a failing one.
         match contain_sync("producer_adapter.publish", || {
             self.publish_event(operation, event)
         }) {
@@ -765,9 +771,7 @@ impl State {
                 ],
             ),
         }
-        if ends_operation {
-            self.retire(operation);
-        }
+        test_fault::maybe_panic("producer_adapter.after_publish");
     }
 
     fn publish_event(

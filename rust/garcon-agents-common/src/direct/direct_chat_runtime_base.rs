@@ -8,7 +8,7 @@ use std::task::Poll;
 use async_trait::async_trait;
 use garcon_base::errors::{NamedError, error_metadata};
 use garcon_base::log::create_logger;
-use garcon_base::panic_containment::contain_future;
+use garcon_base::panic_containment::{contain_future, defer, test_fault};
 use garcon_contract::agent_execution::AgentAttachment;
 use garcon_contract::chat_modes::ThinkingMode;
 use garcon_contract::chat_types::{AssistantMessage, ChatMessage};
@@ -501,7 +501,14 @@ impl<P: DirectChatProtocol + 'static> DirectChatRuntimeBase<P> {
             finish_aborted_turn(session, &operation);
             return Ok(());
         }
-        // A panicking turn fails its run like a thrown error, then settles as usual.
+        // Settles the session as the original's finally does, however the turn ends.
+        let _settled = defer(|| {
+            if let Ok(mut session) = session.try_borrow_mut() {
+                session.is_finalizing = false;
+                session.mark_idle();
+            }
+        });
+        // A panicking turn fails its run like a thrown error.
         let result = match contain_future(
             "direct_chat_runtime.turn",
             self.complete_turn(&id, session, request, &operation),
@@ -514,8 +521,9 @@ impl<P: DirectChatProtocol + 'static> DirectChatRuntimeBase<P> {
                 Err(panic_error(&report))
             }
         };
+        test_fault::maybe_panic("direct_chat_runtime.settle");
         let aborted = session.borrow().aborted;
-        let result = match result {
+        match result {
             Ok(()) => Ok(()),
             Err(_) if aborted => {
                 finish_aborted_turn(session, &operation);
@@ -535,11 +543,7 @@ impl<P: DirectChatProtocol + 'static> DirectChatRuntimeBase<P> {
                 );
                 Err(error)
             }
-        };
-        let mut session = session.borrow_mut();
-        session.is_finalizing = false;
-        session.mark_idle();
-        result
+        }
     }
 
     async fn complete_turn(

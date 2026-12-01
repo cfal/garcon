@@ -1178,7 +1178,14 @@ async fn a_panicking_event_route_kills_the_child_fails_the_start_and_admits_the_
                 let root = tempfile::tempdir().unwrap();
                 let marker = root.path().to_str().unwrap().to_owned();
                 let logger = Rc::new(RecordingLogger::default());
-                let runtime = setup_with_logger(root.path(), logger.clone());
+                // The reader's failure log panics too, before the turn is settled.
+                let runtime = setup_with_logger(
+                    root.path(),
+                    Rc::new(PanicsOnError {
+                        message: "Factory stdout reader failed.",
+                        recorded: logger.clone(),
+                    }),
+                );
                 let fault = test_fault::arm_once("factory_cli.route_event");
                 let error = runtime
                     .start_session(request(
@@ -1226,4 +1233,47 @@ async fn a_panicking_event_route_kills_the_child_fails_the_start_and_admits_the_
             .unwrap();
         })
         .await;
+}
+
+/// Records every call, then panics on one error message.
+#[cfg(target_os = "linux")]
+struct PanicsOnError {
+    message: &'static str,
+    recorded: Rc<RecordingLogger>,
+}
+
+#[cfg(target_os = "linux")]
+impl garcon_interface::host::AgentLogger for PanicsOnError {
+    fn debug(
+        &self,
+        message: &str,
+        fields: Option<&indexmap::IndexMap<String, garcon_js::json::Opaque>>,
+    ) {
+        self.recorded.debug(message, fields);
+    }
+
+    fn info(
+        &self,
+        message: &str,
+        fields: Option<&indexmap::IndexMap<String, garcon_js::json::Opaque>>,
+    ) {
+        self.recorded.info(message, fields);
+    }
+
+    fn warn(
+        &self,
+        message: &str,
+        fields: Option<&indexmap::IndexMap<String, garcon_js::json::Opaque>>,
+    ) {
+        self.recorded.warn(message, fields);
+    }
+
+    fn error(
+        &self,
+        message: &str,
+        fields: Option<&indexmap::IndexMap<String, garcon_js::json::Opaque>>,
+    ) {
+        self.recorded.error(message, fields);
+        assert_ne!(message, self.message, "planted logger panic");
+    }
 }

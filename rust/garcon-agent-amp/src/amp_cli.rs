@@ -45,7 +45,7 @@ use garcon_agents_common::{
 use garcon_base::{
     errors::abort_error,
     event_loop::{microtask_hop, spawn_started},
-    panic_containment::{PanicReport, contain_future, test_fault},
+    panic_containment::{PanicReport, contain_future, contain_sync, defer, test_fault},
 };
 use garcon_contract::chat_types::{ChatMessage, UserMessage};
 use garcon_interface::{
@@ -675,14 +675,38 @@ impl AmpCliRuntime {
             let (runtime, session, turn, child) =
                 (self.clone(), session.clone(), turn.clone(), child.clone());
             async move {
-                let read =
-                    runtime.read_stdout(session.clone(), turn.clone(), child.clone(), stdout);
+                // Settles the turn as an early exit unless the reader settles it.
+                let failure = Rc::new(RefCell::new(None::<PanicReport>));
+                let mut abandoned = defer({
+                    let (runtime, session, turn) = (runtime.clone(), session.clone(), turn.clone());
+                    let (child, failure) = (child.clone(), failure.clone());
+                    move || {
+                        let report = failure.borrow_mut().take();
+                        let _ = contain_sync("amp_cli.abandoned_reader", || {
+                            runtime.fail_abandoned_reader(&session, &turn, child, report.as_ref());
+                        });
+                    }
+                });
+                // Drops before the settlement above, so the turn fences a dying child.
+                let kill_on_unwind = kill_on_unwind;
+                let read = runtime.read_stdout(session.clone(), turn.clone(), child, stdout);
                 match contain_future("amp_cli.read_stdout", read).await {
                     // A settled reader has observed the exit or started a graceful termination.
-                    Ok(()) => kill_on_unwind.iter().for_each(ChildKillGuard::disarm),
+                    Ok(()) => {
+                        kill_on_unwind.iter().for_each(ChildKillGuard::disarm);
+                        abandoned.disarm();
+                    }
                     Err(report) => {
                         drop(kill_on_unwind);
-                        runtime.fail_after_reader_panic(&session, &turn, child, &report);
+                        failure.replace(Some(report));
+                        if let Some(report) = &*failure.borrow() {
+                            log_contained_panic_with_context(
+                                &*runtime.0.logger,
+                                "Amp stdout reader failed.",
+                                report,
+                                [("sessionId", json!(session.id))],
+                            );
+                        }
                     }
                 }
             }
@@ -831,19 +855,17 @@ impl AmpCliRuntime {
         self.retire_source(&session, &turn);
     }
 
-    /// Settles a turn whose reader panicked as one whose process exited early.
-    fn fail_after_reader_panic(
+    /// Settles a turn whose reader ended unsettled as one whose process exited early.
+    fn fail_abandoned_reader(
         &self,
         session: &Session,
         turn: &Turn,
         child: Rc<AmpChild>,
-        report: &PanicReport,
+        report: Option<&PanicReport>,
     ) {
-        log_contained_panic_with_context(
-            &*self.0.logger,
-            "Amp stdout reader failed.",
-            report,
-            [("sessionId", json!(session.id))],
+        let message = report.map_or_else(
+            || "Amp stdout reader stopped".to_owned(),
+            PanicReport::summary,
         );
         if turn.termination.borrow().is_none() {
             // Fences the next launch until the killed child's exit is observed.
@@ -853,10 +875,10 @@ impl AmpCliRuntime {
             if turn.aborted.get() {
                 self.complete_turn(session, turn);
             } else {
-                self.fail_turn(session, turn, report.summary());
+                self.fail_turn(session, turn, message.clone());
             }
         }
-        settle_echoes(turn, unknown_steer(report.summary()));
+        settle_echoes(turn, unknown_steer(message));
         self.retire_source(session, turn);
     }
 

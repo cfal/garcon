@@ -17,7 +17,7 @@ use garcon_agents_common::execution::{
 use garcon_base::{
     event_loop::microtask_hop,
     listener_set::ListenerSet,
-    panic_containment::{contain_future, contain_sync, test_fault},
+    panic_containment::{contain_future, contain_sync, defer, test_fault},
 };
 use garcon_contract::{
     chat_message_coercion::{ChatContentMode, ChatMessageMetadata},
@@ -230,7 +230,32 @@ impl ShellExecution {
             .insert(chat.clone(), invocation.clone());
         let state = self.0.clone();
         tokio::task::spawn_local(async move {
-            // A panicking run fails like a thrown error, so the invocation still settles.
+            // Settle and release run however the task ends; a settled task releases the chat,
+            // delivers the terminal and only then settles, as the original orders them.
+            let settle = defer({
+                let (state, invocation) = (state.clone(), invocation.clone());
+                move || {
+                    if invocation.binding.detached.get() {
+                        let _ = state.bindings.delete(&invocation.binding.reference);
+                    }
+                    invocation.settled.cancel();
+                }
+            });
+            let release = defer({
+                let (state, invocation) = (state.clone(), invocation.clone());
+                let chat = request.context.chat_id.clone();
+                move || {
+                    if let Ok(mut active) = state.active.try_borrow_mut()
+                        && active
+                            .get(&chat)
+                            .is_some_and(|current| Rc::ptr_eq(current, &invocation))
+                    {
+                        active.shift_remove(&chat);
+                    }
+                    let _ = state.handles.delete(&invocation.handle);
+                }
+            });
+            // A panicking run fails like a thrown error.
             let terminal = match contain_future(
                 "shell_execution.run",
                 state.run(&invocation, &request, command),
@@ -256,21 +281,10 @@ impl ShellExecution {
             // catch and then continuations, after queued session observers.
             microtask_hop().await;
             microtask_hop().await;
-            if state
-                .active(&request.context.chat_id)
-                .is_some_and(|active| Rc::ptr_eq(&active, &invocation))
-            {
-                state
-                    .active
-                    .borrow_mut()
-                    .shift_remove(&request.context.chat_id);
-            }
-            let _ = state.handles.delete(&invocation.handle);
+            test_fault::maybe_panic("shell_execution.settle");
+            release.run_now();
             state.emit(&invocation.binding, provider(terminal));
-            if invocation.binding.detached.get() {
-                let _ = state.bindings.delete(&invocation.binding.reference);
-            }
-            invocation.settled.cancel();
+            settle.run_now();
         });
         Ok(handle)
     }

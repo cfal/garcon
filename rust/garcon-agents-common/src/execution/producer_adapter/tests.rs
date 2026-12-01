@@ -647,6 +647,39 @@ async fn a_panicking_listener_drops_run_ended_but_still_retires_the_operation() 
 }
 
 #[tokio::test]
+async fn a_panic_after_run_ended_publication_still_retires_the_operation() {
+    let fixture = Fixture::new().await;
+    fixture.runtime.start.replace(Rc::new(|request, publish| {
+        Box::pin(async move {
+            let native = session("session-1");
+            publish(AgentRuntimeEvent::Session {
+                session: native.clone(),
+            });
+            let fault = test_fault::arm_once("producer_adapter.after_publish");
+            let unwound =
+                garcon_base::panic_containment::contain_sync("adapter_test.publish", || {
+                    publish(ended(&request.context.run_id))
+                });
+            drop(fault);
+            assert!(unwound.is_err());
+            Ok(native)
+        })
+    }));
+    let handle = fixture.start().await.unwrap();
+    assert_eq!(
+        fixture
+            .wire_events()
+            .last()
+            .map(|event| event["type"].clone()),
+        Some(json!("run-ended"))
+    );
+    assert_code(
+        fixture.adapter.abort(handle, None).await,
+        AgentIntegrationErrorCode::STALE_RESOURCE,
+    );
+}
+
+#[tokio::test]
 async fn synchronous_delivery_observes_added_and_removed_subscriptions() {
     let fixture = Fixture::new().await;
     let calls = Rc::new(RefCell::new(Vec::new()));

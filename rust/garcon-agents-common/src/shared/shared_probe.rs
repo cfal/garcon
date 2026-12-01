@@ -16,7 +16,7 @@ use garcon_base::errors::{SharedDiagnosticError, error_metadata};
 use garcon_base::event_loop::{microtask_hop, spawn_started};
 use garcon_base::executor_disconnect::ExecutorSessionLostError;
 use garcon_base::log::create_logger;
-use garcon_base::panic_containment::contain_future;
+use garcon_base::panic_containment::{contain_future, defer, test_fault};
 use garcon_interface::errors::{AgentCallError, AgentIntegrationError};
 use garcon_interface::resources::ExecutorResult;
 use tokio::sync::oneshot;
@@ -71,7 +71,13 @@ where
     let key = key.to_owned();
     in_flight.borrow_mut().insert(key.clone(), probe.clone());
     spawn_started(async move {
-        // A panicking operation settles its waiters and frees the key for a retry.
+        // Frees the key for a retry however the task ends; dropped waiters fail closed.
+        let release = defer(move || {
+            if let Ok(mut in_flight) = in_flight.try_borrow_mut() {
+                in_flight.remove(&key);
+            }
+        });
+        // A panicking operation settles its waiters as a failing one does.
         let result = match contain_future("shared_probe.operation", operation).await {
             Ok(result) => result.map_err(Rc::from),
             Err(report) => {
@@ -81,7 +87,8 @@ where
         };
         // The original's finally callback never clears a completed probe inline.
         microtask_hop().await;
-        in_flight.borrow_mut().remove(&key);
+        test_fault::maybe_panic("shared_probe.settle");
+        release.run_now();
         let _ = sender.send(result);
     });
     probe
@@ -270,6 +277,22 @@ mod tests {
                     let retried = shared_probe(&in_flight, KEY, || Box::pin(async { Ok(2) }));
                     assert_eq!(retried.await.unwrap(), 2);
                 }
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn a_panic_before_settling_still_frees_the_key_and_fails_its_waiters() {
+        LocalSet::new()
+            .run_until(async {
+                let in_flight: InFlightProbes<i32> = Rc::default();
+                let fault = test_fault::arm_once("shared_probe.settle");
+                let probe = shared_probe(&in_flight, KEY, || Box::pin(async { Ok(1) }));
+                assert!(probe.await.is_err());
+                drop(fault);
+                assert!(in_flight.borrow().is_empty());
+                let retried = shared_probe(&in_flight, KEY, || Box::pin(async { Ok(2) }));
+                assert_eq!(retried.await.unwrap(), 2);
             })
             .await;
     }

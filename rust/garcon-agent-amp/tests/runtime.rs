@@ -1502,9 +1502,13 @@ async fn a_panicking_stdout_handler_kills_the_child_fails_the_turn_and_admits_a_
                 let root = tempfile::tempdir().unwrap();
                 let marker = root.path().to_str().unwrap().to_owned();
                 let logger = Rc::new(RecordingLogger::default());
+                // The reader's failure log panics too, before the turn is settled.
                 let runtime = AmpCliRuntime::new(
                     config(root.path()),
-                    logger.clone(),
+                    Rc::new(PanicsOnError {
+                        message: "Amp stdout reader failed.",
+                        recorded: logger.clone(),
+                    }),
                     Rc::new(ManualClock::new(0)),
                     DEFAULT_TIMINGS,
                 );
@@ -1565,4 +1569,47 @@ async fn a_panicking_stdout_handler_kills_the_child_fails_the_turn_and_admits_a_
             .unwrap();
         })
         .await;
+}
+
+/// Records every call, then panics on one error message.
+#[cfg(target_os = "linux")]
+struct PanicsOnError {
+    message: &'static str,
+    recorded: Rc<RecordingLogger>,
+}
+
+#[cfg(target_os = "linux")]
+impl garcon_interface::host::AgentLogger for PanicsOnError {
+    fn debug(
+        &self,
+        message: &str,
+        fields: Option<&indexmap::IndexMap<String, garcon_js::json::Opaque>>,
+    ) {
+        self.recorded.debug(message, fields);
+    }
+
+    fn info(
+        &self,
+        message: &str,
+        fields: Option<&indexmap::IndexMap<String, garcon_js::json::Opaque>>,
+    ) {
+        self.recorded.info(message, fields);
+    }
+
+    fn warn(
+        &self,
+        message: &str,
+        fields: Option<&indexmap::IndexMap<String, garcon_js::json::Opaque>>,
+    ) {
+        self.recorded.warn(message, fields);
+    }
+
+    fn error(
+        &self,
+        message: &str,
+        fields: Option<&indexmap::IndexMap<String, garcon_js::json::Opaque>>,
+    ) {
+        self.recorded.error(message, fields);
+        assert_ne!(message, self.message, "planted logger panic");
+    }
 }

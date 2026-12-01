@@ -52,7 +52,9 @@ use garcon_agents_common::{
     spawn_failure::spawn_failure,
 };
 use garcon_base::event_loop::spawn_started;
-use garcon_base::panic_containment::{PanicReport, contain_future, contain_sync, test_fault};
+use garcon_base::panic_containment::{
+    PanicReport, contain_future, contain_sync, defer, test_fault,
+};
 use garcon_contract::{
     agent_execution::AgentAttachment,
     chat_modes::{
@@ -766,14 +768,38 @@ impl FactoryCliRuntime {
             let (runtime, session, turn, child) =
                 (self.clone(), session.clone(), turn.clone(), child.clone());
             async move {
-                let read =
-                    runtime.read_stdout(session.clone(), turn.clone(), child.clone(), stdout);
+                // Settles the turn as an early exit unless the reader settles it.
+                let failure = Rc::new(RefCell::new(None::<PanicReport>));
+                let mut abandoned = defer({
+                    let (runtime, session, turn) = (runtime.clone(), session.clone(), turn.clone());
+                    let (child, failure) = (child.clone(), failure.clone());
+                    move || {
+                        let report = failure.borrow_mut().take();
+                        let _ = contain_sync("factory_cli.abandoned_reader", || {
+                            runtime.fail_abandoned_reader(&session, &turn, child, report.as_ref());
+                        });
+                    }
+                });
+                // Drops before the settlement above, so the turn fences a dying child.
+                let kill_on_unwind = kill_on_unwind;
+                let read = runtime.read_stdout(session.clone(), turn.clone(), child, stdout);
                 match contain_future("factory_cli.read_stdout", read).await {
                     // A settled reader has observed the exit or started a graceful termination.
-                    Ok(()) => kill_on_unwind.iter().for_each(ChildKillGuard::disarm),
+                    Ok(()) => {
+                        kill_on_unwind.iter().for_each(ChildKillGuard::disarm);
+                        abandoned.disarm();
+                    }
                     Err(report) => {
                         drop(kill_on_unwind);
-                        runtime.fail_after_reader_panic(&session, &turn, child, &report);
+                        failure.replace(Some(report));
+                        if let Some(report) = &*failure.borrow() {
+                            log_contained_panic_with_context(
+                                &*runtime.0.logger,
+                                "Factory stdout reader failed.",
+                                report,
+                                [("sessionId", session_log_id(&session))],
+                            );
+                        }
                     }
                 }
             }
@@ -938,27 +964,17 @@ impl FactoryCliRuntime {
         retire_source(&session, &turn);
     }
 
-    /// Settles a turn whose reader panicked as one whose process exited early.
-    fn fail_after_reader_panic(
+    /// Settles a turn whose reader ended unsettled as one whose process exited early.
+    fn fail_abandoned_reader(
         &self,
         session: &Session,
         turn: &Turn,
         child: Rc<FactoryChild>,
-        report: &PanicReport,
+        report: Option<&PanicReport>,
     ) {
-        let session_id = session.id.borrow().clone();
-        log_contained_panic_with_context(
-            &*self.0.logger,
-            "Factory stdout reader failed.",
-            report,
-            [(
-                "sessionId",
-                json!(if session_id.is_empty() {
-                    "pending"
-                } else {
-                    session_id.as_str()
-                }),
-            )],
+        let message = report.map_or_else(
+            || "Factory stdout reader stopped".to_owned(),
+            PanicReport::summary,
         );
         if turn.termination.borrow().is_none() {
             // Fences the next launch until the killed child's exit is observed.
@@ -968,7 +984,9 @@ impl FactoryCliRuntime {
             if let Some(tracker) = &turn.started
                 && tracker.result.borrow().is_some()
             {
-                tracker.settle(Err(panic_error(report)));
+                tracker.settle(Err(
+                    report.map_or_else(|| message.clone().into(), panic_error)
+                ));
                 self.complete_turn(session, turn);
             } else {
                 self.complete_turn(session, turn);
@@ -979,7 +997,7 @@ impl FactoryCliRuntime {
                         ProviderRunOutcome::Failed {
                             error: Some(AgentRunFailureDetail {
                                 code: "PROVIDER_FAILURE".to_owned(),
-                                message: Some(report.summary()),
+                                message: Some(message),
                             }),
                         },
                     );
@@ -1479,4 +1497,14 @@ fn exit_code(status: ExitStatus) -> i32 {
         }
     }
     status.code().unwrap_or(1)
+}
+
+/// The session ID a Factory log names, before Droid reports one.
+fn session_log_id(session: &Session) -> Value {
+    let id = session.id.borrow();
+    json!(if id.is_empty() {
+        "pending"
+    } else {
+        id.as_str()
+    })
 }

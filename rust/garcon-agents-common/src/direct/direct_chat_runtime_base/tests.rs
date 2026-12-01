@@ -663,6 +663,32 @@ async fn a_panicking_publisher_fails_or_settles_its_run_and_leaves_the_session_r
     }).await;
 }
 
+#[tokio::test]
+async fn a_panic_after_the_contained_turn_still_settles_the_session() {
+    LocalSet::new().run_until(async {
+        let fixture = Fixture::new();
+        // A turn that fails after suspending is still running when the planted panic lands.
+        let (abandoned, failing) = oneshot::channel();
+        let (_, runtime) = runtime(fixture.store.clone(), [Completion::Deferred(failing), Completion::Ready("second")], 8);
+        let (sink, mut events) = mpsc::unbounded_channel();
+        let fault = test_fault::arm_once("direct_chat_runtime.settle");
+        let started = runtime.start_session(DirectStartRequest { execution: request("run-1", "first", sink.clone()), on_session_activated: None }).await.unwrap();
+        let id = started.agent_session_id.clone();
+        assert!(runtime.is_running(&id));
+        drop(abandoned);
+        tokio::time::timeout(Duration::from_secs(5), async {
+            while runtime.is_running(&id) {
+                tokio::task::yield_now().await;
+            }
+        }).await.expect("the unwound turn left its session running");
+        drop(fault);
+        while events.try_recv().is_ok() {}
+
+        runtime.run_turn(DirectResumeRequest { execution: request("run-2", "second", sink), agent_session_id: id, native_session: Some(started.native_session) }).await.unwrap();
+        assert!(matches!(published_response(&mut events, "run-2", "second").await, ProviderRunOutcome::Finished { final_response: Some(AgentFinalResponse::Text { text }) } if text == "second"));
+    }).await;
+}
+
 async fn published_response(
     events: &mut mpsc::UnboundedReceiver<AgentRuntimeEvent>,
     id: &str,
