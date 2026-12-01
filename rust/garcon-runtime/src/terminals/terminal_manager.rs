@@ -6,7 +6,7 @@ use std::ffi::OsString;
 use std::rc::Rc;
 use std::time::Duration;
 
-use garcon_base::event_loop::{microtask_hop, spawn_started};
+use garcon_base::event_loop::{microtask_hop, spawn_started, yield_to_event_loop};
 use garcon_base::executor_path::{to_executor_path, to_native_path};
 use garcon_base::keyed_lock::KeyedLock;
 use garcon_base::log::{Logger, ScopedLogger, create_logger};
@@ -38,6 +38,7 @@ use super::terminal_replay_buffer::TerminalReplayBuffer;
 const CREATE_RESULT_TTL: Duration = Duration::from_secs(10 * 60);
 const MAX_PENDING_OPERATIONS: usize = 1024;
 const MAX_PENDING_BYTES: usize = 1024 * 1024;
+const OUTPUT_TURN_BYTES: usize = 64 * 1024;
 pub const MAX_TERMINAL_REQUEST_RESULTS_PER_PRINCIPAL: usize = 256;
 pub const MAX_TERMINAL_REQUEST_RESULTS: usize = 4096;
 
@@ -934,6 +935,7 @@ impl TerminalManager {
         let session = Rc::downgrade(session);
         let logger = self.0.logger.clone();
         tokio::task::spawn_local(async move {
+            let mut output_bytes = 0;
             while let Some(event) = events.recv().await {
                 let Some(session) = session.upgrade() else {
                     break;
@@ -943,6 +945,7 @@ impl TerminalManager {
                 }
                 match event {
                     PtyEvent::Output(data) => {
+                        output_bytes += data.len();
                         let (peer, terminal_id, sequence) = {
                             let mut state = session.borrow_mut();
                             let sequence = Number(state.metadata.latest_output_sequence.0 + 1.0);
@@ -966,6 +969,11 @@ impl TerminalManager {
                                     data,
                                 },
                             );
+                        }
+                        // A ready PTY channel must not fill the socket writer's inbox in one poll.
+                        if output_bytes >= OUTPUT_TURN_BYTES {
+                            output_bytes = 0;
+                            yield_to_event_loop().await;
                         }
                     }
                     PtyEvent::Exited(code) => {
