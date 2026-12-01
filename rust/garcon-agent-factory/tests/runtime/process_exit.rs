@@ -1,7 +1,12 @@
 use std::{future::Future, pin::pin};
 
 use garcon_agent_factory::factory_cli::FactoryRuntimeOptions;
-use garcon_agents_common::lifecycle::process_exit_fence::TerminationTimings;
+use garcon_agents_common::{
+    lifecycle::process_exit_fence::TerminationTimings,
+    shared::idle_session_purger::{
+        DEFAULT_IDLE_SESSION_MAX_AGE_MS, DEFAULT_IDLE_SESSION_PURGE_INTERVAL_MS,
+    },
+};
 use tokio::fs;
 
 use super::*;
@@ -9,6 +14,7 @@ use super::*;
 struct Runtime {
     root: tempfile::TempDir,
     factory: FactoryCliRuntime,
+    clock: Rc<ManualClock>,
     events: Rc<RefCell<Vec<AgentRuntimeEvent>>>,
 }
 
@@ -17,7 +23,7 @@ impl Runtime {
         let root = tempfile::tempdir().unwrap();
         let host = conformance_host("factory", root.path()).unwrap();
         let config = Rc::new(create_factory_config(Rc::new(install_fixture(root.path()))));
-        let clock: Rc<dyn Clock> = Rc::new(ManualClock::new(0));
+        let clock = Rc::new(ManualClock::new(0));
         let models = Rc::new(FactoryModelCatalogService::new(
             config.clone(),
             clock.clone(),
@@ -26,7 +32,7 @@ impl Runtime {
             config,
             host.logger,
             models,
-            clock,
+            clock.clone(),
             FactoryRuntimeOptions {
                 termination_timings: TerminationTimings {
                     term_ms: 5_000,
@@ -38,6 +44,7 @@ impl Runtime {
         Self {
             root,
             factory,
+            clock,
             events: Rc::default(),
         }
     }
@@ -85,6 +92,125 @@ async fn scenario(test: impl Future<Output = ()>) {
         .run_until(timeout(Duration::from_secs(12), test))
         .await
         .unwrap();
+}
+
+#[tokio::test]
+async fn public_lifecycle_purges_idle_sources_and_shuts_down_the_live_peer() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Runtime::new();
+            let Runtime {
+                root,
+                factory: runtime,
+                clock,
+                ..
+            } = &fixture;
+            let ended = Rc::new(Notify::new());
+            let activation = Rc::new(RefCell::new(Vec::new()));
+            let mut start = request(root.path(), "release-idle", "owner-chat", Rc::default());
+            start.on_session_activated = Some(Rc::new({
+                let activation = activation.clone();
+                move |session| {
+                    activation
+                        .borrow_mut()
+                        .push(session.agent_session_id.clone());
+                    Ok(())
+                }
+            }));
+            start.execution.operation.publish = Rc::new({
+                let ended = ended.clone();
+                move |event| {
+                    if matches!(event, AgentRuntimeEvent::RunEnded { .. }) {
+                        ended.notify_one();
+                    }
+                }
+            });
+            let published = Rc::new(Notify::new());
+            let mut peer = request(root.path(), "release-peer", "peer-chat", Rc::default());
+            peer.execution.operation.publish = Rc::new({
+                let published = published.clone();
+                move |event| {
+                    if let AgentRuntimeEvent::Rows { rows } = event
+                        && rows.iter().any(|row| {
+                            matches!(&row.message, ChatMessage::Assistant(message)
+                            if message.content == "live peer output")
+                        })
+                    {
+                        published.notify_one();
+                    }
+                }
+            });
+            let (id, peer) = timeout(Duration::from_secs(10), async {
+                let started = runtime.start_session(start).await.unwrap();
+                ended.notified().await;
+                assert_eq!(
+                    activation.borrow().as_slice(),
+                    std::slice::from_ref(&started.agent_session_id)
+                );
+                let runtime = runtime.clone();
+                let peer = tokio::task::spawn_local(async move {
+                    runtime
+                        .run_turn(FactoryResumeRequest {
+                            agent_session_id: "peer".into(),
+                            start: peer,
+                        })
+                        .await
+                        .unwrap();
+                });
+                wait_for_marker(root.path(), "ready-peer").await;
+                (started.agent_session_id, peer)
+            })
+            .await
+            .unwrap();
+            let reuse = |chat| FactoryResumeRequest {
+                agent_session_id: id.clone(),
+                start: request(root.path(), "fence-next", chat, Rc::default()),
+            };
+            tokio::time::pause();
+            let tick = Duration::from_millis(DEFAULT_IDLE_SESSION_PURGE_INTERVAL_MS + 1);
+            runtime.start_purge_timer();
+            clock.set(DEFAULT_IDLE_SESSION_MAX_AGE_MS - 1);
+            tokio::time::advance(tick).await;
+            tokio::task::yield_now().await;
+            assert_eq!(
+                runtime
+                    .run_turn(reuse("replacement-chat"))
+                    .await
+                    .unwrap_err()
+                    .to_string(),
+                "Chat ID mismatch"
+            );
+            clock.advance(1);
+            tokio::time::advance(tick).await;
+            tokio::task::yield_now().await;
+            tokio::time::resume();
+
+            timeout(Duration::from_secs(10), async {
+                wait_for_marker(root.path(), &format!("retired-{id}")).await;
+                runtime.run_turn(reuse("replacement-chat")).await.unwrap();
+                assert!(root.path().join("next-ready").exists());
+                runtime.release_session("owner-chat", Some(&id));
+                assert_eq!(
+                    runtime
+                        .run_turn(reuse("owner-chat"))
+                        .await
+                        .unwrap_err()
+                        .to_string(),
+                    "Chat ID mismatch"
+                );
+                assert_eq!(runtime.running_sessions()[0].agent_session_id, "peer");
+                assert!(!root.path().join("retired-peer").exists());
+                fixture.mark("peer-output-peer").await;
+                published.notified().await;
+                runtime.shutdown();
+                wait_for_marker(root.path(), "retired-peer").await;
+                peer.await.unwrap();
+                assert!(runtime.running_sessions().is_empty());
+            })
+            .await
+            .unwrap();
+        })
+        .await;
 }
 
 #[tokio::test]

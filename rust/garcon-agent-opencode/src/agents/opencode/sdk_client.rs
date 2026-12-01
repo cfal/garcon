@@ -5,7 +5,7 @@
 use std::error::Error;
 
 use async_trait::async_trait;
-use futures::stream::LocalBoxStream;
+use futures::{TryStreamExt, stream::LocalBoxStream};
 use garcon_base::errors::{ErrorInput, NamedError, error_message};
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{encode_uri_component, json::is_truthy};
@@ -274,7 +274,12 @@ impl OpenCodeClient for OpenCodeSdkClient {
         if matches!(status, StatusCode::NO_CONTENT | StatusCode::RESET_CONTENT) {
             return Err(error("Error", "No body in SSE response"));
         }
-        Ok(read_sdk_events(response.bytes_stream(), signal.clone()))
+        Ok(read_sdk_events(
+            response
+                .bytes_stream()
+                .map_err(provider_http::interrupted_body_error),
+            signal.clone(),
+        ))
     }
 
     fn supports_config_providers(&self) -> bool {

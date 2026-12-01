@@ -20,6 +20,10 @@ The single-query adapter uses the common CLI option assembly in
 [`single_query_control.rs`](../../garcon-agents-common/src/shared/single_query_control.rs)
 with its provider-specific `projectPath` directory field.
 
+Diagnostic tests use the common
+[`RecordingLogger`](../../garcon-agents-common/src/test_support/recording_logger.rs)
+through the existing `test-support` feature.
+
 | Original file | Tests | Status | Coverage |
 | --- | ---: | --- | --- |
 | server-agents/pi/src/__tests__/integration.test.ts | 5 | tests | `tests/conformance.rs`: `keeps_relative_executable_overrides_anchored_to_the_executor_across_child_working_directories`, `composes_the_provider_facets_without_reading_environment_during_construction`, `preserves_version_1_settings_and_stable_real_native_session_envelopes`, `distinguishes_an_unbound_chat_from_an_unresolved_native_id_on_binding_and_import`. `src/lib.rs`: `waits_for_catalog_cleanup_even_when_a_session_fails_to_shut_down`. `tests/conformance.rs` (5 tests) stand for the file. `src/lib.rs`: `waits_for_catalog_cleanup_even_when_a_session_fails_to_shut_down`. |

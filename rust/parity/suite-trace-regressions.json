@@ -17,6 +17,22 @@
         "expected": "7 items",
         "actual": "5 items: [{\"type\":\"transcript-search-status\",\"chat\":null,\"detail\":\"opening\"},{\"type\":\"transcript-search-status\",\"chat\":null,\"d...",
         "classification": "contract: missing degraded and rebuilding startup phases"
+      },
+      {
+        "suite": "integration-tests/tests/server/pull-request-reviews.test.ts",
+        "test": "reviews a pull request in a chat and posts it once through the executor's gh (remote-controller-dials)",
+        "path": "$.broadcasts[\"[null,\\\"pull-request-reviews-invalidated\\\"]\"][\"1\"]",
+        "expected": "17 items",
+        "actual": "15 items: [{\"revision\":1,\"type\":\"pull-request-reviews-invalidated\"},{\"revision\":3,\"type\":\"pull-request-reviews-invalidated\"},{\"...",
+        "note": "Two fewer intermediate PR-review invalidations with the final revision and per-chat tracks delivered. Accepted coalescing class; open until the projection checks monotonic revisions and the final revision."
+      },
+      {
+        "suite": "integration-tests/tests/server/pull-request-reviews.test.ts",
+        "test": "reviews a pull request in a chat and posts it once through the executor's gh (remote-executor-dials)",
+        "path": "$.broadcasts[\"[null,\\\"pull-request-reviews-invalidated\\\"]\"][\"1\"]",
+        "expected": "17 items",
+        "actual": "15 items: [{\"revision\":1,\"type\":\"pull-request-reviews-invalidated\"},{\"revision\":3,\"type\":\"pull-request-reviews-invalidated\"},{\"...",
+        "note": "Two fewer intermediate PR-review invalidations with the final revision and per-chat tracks delivered. Accepted coalescing class; open until the projection checks monotonic revisions and the final revision."
       }
     ],
     "controller-dials": [
@@ -27,48 +43,6 @@
         "expected": "7 items",
         "actual": "5 items: [{\"type\":\"transcript-search-status\",\"chat\":null,\"detail\":\"opening\"},{\"type\":\"transcript-search-status\",\"chat\":null,\"d...",
         "note": "Rust skips the distinct degraded and rebuilding (empty 0/0 resync) phases between opening and ready."
-      },
-      {
-        "suite": "integration-tests/tests/server/garcon-tickets.test.ts",
-        "test": "Garcon ticket commands > pages comments with exact revision fences and disables commands without disabling human management",
-        "path": "$.chatOrder[\"chat-activity-updated\"][\"1\"][\"{{chatId1}}\"][3].detail",
-        "expected": "\"working\"",
-        "actual": "null"
-      },
-      {
-        "suite": "integration-tests/tests/server/garcon-tickets.test.ts",
-        "test": "Garcon ticket commands > pages markup replies by escaped envelope size instead of HTTP JSON size",
-        "path": "$.chatOrder[\"chat-activity-updated\"][\"1\"][\"{{chatId1}}\"][3].detail",
-        "expected": "\"working\"",
-        "actual": "null"
-      },
-      {
-        "suite": "integration-tests/tests/server/garcon-tickets.test.ts",
-        "test": "Garcon ticket commands > retains descriptive relationship and filter notices through native reload",
-        "path": "$.chatOrder[\"chat-activity-updated\"][\"1\"][\"{{chatId1}}\"][3].detail",
-        "expected": "\"working\"",
-        "actual": "null"
-      },
-      {
-        "suite": "integration-tests/tests/server/garcon-tickets.test.ts",
-        "test": "Garcon ticket commands > returns actionable parse feedback, accepts an explicit repair, and never replays it on reload or restart",
-        "path": "$.chatOrder[\"chat-activity-updated\"][\"1\"][\"{{chatId1}}\"][3].detail",
-        "expected": "\"working\"",
-        "actual": "null"
-      },
-      {
-        "suite": "integration-tests/tests/server/garcon-tickets.test.ts",
-        "test": "Garcon ticket commands > shares attributed state with HTTP and preserves exact retries through native reload and restart",
-        "path": "$.chatOrder[\"chat-activity-updated\"][\"1\"][\"{{chatId1}}\"][12].detail",
-        "expected": "\"working\"",
-        "actual": "null"
-      },
-      {
-        "suite": "integration-tests/tests/server/ticket-source-navigation.test.ts",
-        "test": "resolves the exact visible outcome across restart and refuses replaced, missing, or deleted sources",
-        "path": "$.chatOrder[\"chat-activity-updated\"][\"1\"][\"{{chatId1}}\"][3].detail",
-        "expected": "\"working\"",
-        "actual": "null"
       },
       {
         "suite": "integration-tests/tests/server/garcon-stop-agent.test.ts",
@@ -88,48 +62,6 @@
       }
     ],
     "worker-dials": [
-      {
-        "suite": "integration-tests/tests/server/garcon-tickets.test.ts",
-        "test": "Garcon ticket commands > pages comments with exact revision fences and disables commands without disabling human management",
-        "path": "$.chatOrder[\"chat-activity-updated\"][\"1\"][\"{{chatId1}}\"][3].detail",
-        "expected": "\"working\"",
-        "actual": "null"
-      },
-      {
-        "suite": "integration-tests/tests/server/garcon-tickets.test.ts",
-        "test": "Garcon ticket commands > pages markup replies by escaped envelope size instead of HTTP JSON size",
-        "path": "$.chatOrder[\"chat-activity-updated\"][\"1\"][\"{{chatId1}}\"][3].detail",
-        "expected": "\"working\"",
-        "actual": "null"
-      },
-      {
-        "suite": "integration-tests/tests/server/garcon-tickets.test.ts",
-        "test": "Garcon ticket commands > retains descriptive relationship and filter notices through native reload",
-        "path": "$.chatOrder[\"chat-activity-updated\"][\"1\"][\"{{chatId1}}\"][3].detail",
-        "expected": "\"working\"",
-        "actual": "null"
-      },
-      {
-        "suite": "integration-tests/tests/server/garcon-tickets.test.ts",
-        "test": "Garcon ticket commands > returns actionable parse feedback, accepts an explicit repair, and never replays it on reload or restart",
-        "path": "$.chatOrder[\"chat-activity-updated\"][\"1\"][\"{{chatId1}}\"][3].detail",
-        "expected": "\"working\"",
-        "actual": "null"
-      },
-      {
-        "suite": "integration-tests/tests/server/garcon-tickets.test.ts",
-        "test": "Garcon ticket commands > shares attributed state with HTTP and preserves exact retries through native reload and restart",
-        "path": "$.chatOrder[\"chat-activity-updated\"][\"1\"][\"{{chatId1}}\"][12].detail",
-        "expected": "\"working\"",
-        "actual": "null"
-      },
-      {
-        "suite": "integration-tests/tests/server/ticket-source-navigation.test.ts",
-        "test": "resolves the exact visible outcome across restart and refuses replaced, missing, or deleted sources",
-        "path": "$.chatOrder[\"chat-activity-updated\"][\"1\"][\"{{chatId1}}\"][3].detail",
-        "expected": "\"working\"",
-        "actual": "null"
-      },
       {
         "suite": "integration-tests/tests/server/garcon-stop-agent.test.ts",
         "test": "stop with remove=false releases parent locks before a synchronous child result",

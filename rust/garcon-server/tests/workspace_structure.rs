@@ -705,9 +705,10 @@ fn forwards_canonical_controls_through_every_single_query_integration() {
         }
         adapters += 1;
         assert!(
-            sources
-                .iter()
-                .any(|source| source.contains("single_query_runtime_options(")),
+            sources.iter().any(|source| {
+                source.contains("single_query_runtime_options(")
+                    || source.contains("single_query_cli_options(")
+            }),
             "{root:?}"
         );
     }
@@ -838,4 +839,37 @@ fn a_test_support_feature_is_requested_only_by_a_dev_dependency() {
         }
     }
     assert!(violations.is_empty(), "{}", violations.join("\n"));
+}
+
+#[test]
+fn codex_groups_integration_tests_except_process_isolated_fixtures() {
+    let metadata = metadata();
+    let codex = metadata["packages"]
+        .as_array()
+        .expect("Cargo packages")
+        .iter()
+        .find(|package| package["name"] == "garcon-agent-codex")
+        .expect("Codex package");
+    let crate_root = workspace_root().join("garcon-agent-codex");
+    let mut paths: Vec<_> = codex["targets"]
+        .as_array()
+        .expect("Cargo targets")
+        .iter()
+        .filter(|target| strings(&target["kind"]).contains(&"test"))
+        .map(|target| {
+            Path::new(target["src_path"].as_str().expect("target source"))
+                .strip_prefix(&crate_root)
+                .expect("Codex test source is in the crate")
+        })
+        .collect();
+    paths.sort_unstable();
+    assert_eq!(
+        paths,
+        [
+            Path::new("tests/app_server_protocol.rs"),
+            Path::new("tests/cases/main.rs"),
+            Path::new("tests/conformance.rs"),
+            Path::new("tests/integration/main.rs"),
+        ]
+    );
 }

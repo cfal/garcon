@@ -1,6 +1,5 @@
 //! Ports `agents/cursor/cursor-transcript-source.ts`.
 
-use async_trait::async_trait;
 use garcon_contract::chat_types::ChatMessage;
 use garcon_interface::resources::ExecutorResult;
 use serde_json::Value;
@@ -30,24 +29,13 @@ impl CursorTranscriptReference {
     }
 }
 
-#[async_trait(?Send)]
-pub trait CursorTranscriptReader {
-    async fn load_messages(
-        &self,
-        session: CursorTranscriptReference,
-        signal: CancellationToken,
-    ) -> ExecutorResult<Vec<ChatMessage>>;
-    fn source_path(&self, session: &CursorTranscriptReference) -> ExecutorResult<Option<String>>;
-}
-
 #[derive(Default)]
 pub struct CursorTranscriptSource {
     pub cursor_home: Option<String>,
 }
 
-#[async_trait(?Send)]
-impl CursorTranscriptReader for CursorTranscriptSource {
-    async fn load_messages(
+impl CursorTranscriptSource {
+    pub(crate) async fn load_messages(
         &self,
         session: CursorTranscriptReference,
         signal: CancellationToken,
@@ -62,7 +50,10 @@ impl CursorTranscriptReader for CursorTranscriptSource {
         .await
     }
 
-    fn source_path(&self, session: &CursorTranscriptReference) -> ExecutorResult<Option<String>> {
+    pub(crate) fn source_path(
+        &self,
+        session: &CursorTranscriptReference,
+    ) -> ExecutorResult<Option<String>> {
         session
             .session_id()
             .map(|id| cursor_store_db_path(&id, &session.project_path, self.cursor_home.as_deref()))

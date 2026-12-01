@@ -132,8 +132,6 @@ impl CodexAppServerRuntime {
             if let Some(events) = events {
                 events.release()?;
             }
-            // The delivery is chained after activeInputChain even when the lane is idle.
-            microtask_hop().await;
             if !self.is_current(source)
                 || has_terminal_pending_finish(
                     source
@@ -277,7 +275,6 @@ impl CodexAppServerRuntime {
                 }
                 if source.settings.has_pending_configuration() {
                     source.settings.wait_for_configuration().await;
-                    microtask_hop().await;
                     request.execution.assert_open()?;
                     if !self.is_retained(source) {
                         return Err(busy("Codex session changed while updating settings").into());
@@ -377,7 +374,6 @@ impl CodexAppServerRuntime {
         execution: &CodexExecutionRequest,
     ) -> ExecutorResult<()> {
         if !self.is_retained(source) || is_terminal_session_status(source.status.get()) {
-            microtask_hop().await;
             return execution.assert_open();
         }
         wait_for_admission(execution, source.terminal.notified()).await
@@ -389,7 +385,6 @@ impl CodexAppServerRuntime {
             .as_deref()
             .filter(|path| !path.is_empty())
         else {
-            microtask_hop().await;
             return Ok(());
         };
         let signal = request
@@ -407,7 +402,6 @@ impl CodexAppServerRuntime {
             &signal,
         )
         .await;
-        microtask_hop().await;
         let resolved = resolved.map_err(|error| {
             restore_admission_abort(request.execution.admission.as_deref(), error)
         })?;
@@ -458,20 +452,17 @@ async fn wait_for_admission<T>(
     wait: impl Future<Output = T>,
 ) -> ExecutorResult<T> {
     let admission = execution.admission.as_deref();
-    let result = wait_unless_aborted(
+    wait_unless_aborted(
         async { Ok::<_, Box<dyn std::error::Error>>(wait.await) },
         admission.map(|admission| admission.signal()),
     )
-    .await;
-    microtask_hop().await;
-    result.map_err(|error| restore_admission_abort(admission, error))
+    .await
+    .map_err(|error| restore_admission_abort(admission, error))
 }
 
 async fn mark_resume_started(execution: &CodexExecutionRequest) -> ExecutorResult<()> {
     if execution.admission.is_none() {
         return Ok(());
     }
-    let started = execution.mark_started().await;
-    microtask_hop().await;
-    started
+    execution.mark_started().await
 }
