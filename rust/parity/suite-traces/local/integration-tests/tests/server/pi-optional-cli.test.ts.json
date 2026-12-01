@@ -1,6 +1,6 @@
 {
   "a missing Pi on PATH reports discovery unavailable and a new install is picked up without restart": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {

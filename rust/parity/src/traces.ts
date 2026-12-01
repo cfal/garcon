@@ -5,7 +5,7 @@ import { compareWithKnown, missingKnownCase, type KnownDifference } from './know
 import { NoticeRows } from './notice-order.js';
 import { receiveEvent, replyTypes, type ReceiveEvent } from './receive-order.js';
 import type { Lane } from './suite-lanes.js';
-import { terminalStreamProjections } from './terminal-trace.js';
+import { comparableTerminalOrder, terminalStreamProjections } from './terminal-trace.js';
 import { RESTART_METADATA_REFRESH, isReceiveOrderPath, isUnstableOriginal, traceGroup, type TraceExclusion } from './trace-unstable.js';
 import { childPath, firstDifference, isObject, mergeRecordings, wildcardPaths, type Difference, type Json } from './wildcard.js';
 import type { TraceRecord } from './trace-sink.js';
@@ -372,8 +372,16 @@ export function strictGolden(samples: readonly Traces[], legacyTraces: Traces): 
       const traces = captured as Record<string, Json>[];
       const sample = traces[0]!;
       const collapsed = (field: string): Json[] => traces.map(trace => collapseRepublications(trace[field], [field]) ?? null);
-      const orders = collapsed('chatOrder');
-      const difference = differing(orders);
+      let orders = collapsed('chatOrder');
+      let difference = differing(orders);
+      if (difference) {
+        difference = differing(orders.map(order => comparableTerminalOrder(order, legacy.broadcasts)));
+        if (!difference) {
+          // A strict golden still stores representative raw chunk coordinates.
+          const representative = orders[0]!;
+          orders = orders.map(order => comparableTerminalOrder(order, legacy.broadcasts, representative));
+        }
+      }
       if (difference) {
         unstable.push({ suite, test, difference });
         recorded[test] = legacy;
@@ -827,9 +835,11 @@ export function compareTraces(expected: Traces, actual: Traces, known: readonly 
           count => freeFrameCounts.push({ suite, test, ...count }));
       }
       const contractApprovals = testApprovals.filter(entry => entry.parts[0] === 'chatOrder');
-      const contractActual: Json = isObject(projectedActual) && Object.hasOwn(projectedActual, 'chatOrder') ? { chatOrder: projectedActual.chatOrder! } : {};
+      const contractActual: Json = isObject(projectedActual) && Object.hasOwn(projectedActual, 'chatOrder')
+        ? { chatOrder: comparableTerminalOrder(projectedActual.chatOrder!, projectedActual.broadcasts) } : {};
       let difference = contract && isObject(projectedExpected) && isObject(projectedActual)
-        ? compareWithKnown({ chatOrder: projectedExpected.chatOrder! }, contractActual, contractApprovals)
+        ? compareWithKnown({ chatOrder: comparableTerminalOrder(projectedExpected.chatOrder!, projectedExpected.broadcasts) },
+          contractActual, contractApprovals)
         : null;
       const omitted = ['receiveOrder', 'chatOrder', 'projection', ...(contract ? ['broadcastOrder'] : [])];
       difference ??= compareWithKnown(withoutFields(projectedExpected, omitted),

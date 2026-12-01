@@ -1,6 +1,6 @@
 {
   "keeps explicit read-only tool declarations restricted when Pi retains MCP registrations": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -739,7 +739,7 @@
     }
   },
   "keeps malformed Pi built-in calls canonical without executing their valid argument prefix": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2188,7 +2188,7 @@
     }
   },
   "keeps streamed write arguments authoritative across delta boundaries and native reload": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3254,7 +3254,7 @@
     }
   },
   "normalizes plain-schema MCP calls while Pi coerces arguments and reports validation errors": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

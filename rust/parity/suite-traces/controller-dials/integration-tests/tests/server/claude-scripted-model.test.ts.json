@@ -1,6 +1,6 @@
 {
   "Claude against a scripted model > [TLV5-L11.03-CLAUDE-SCRIPTED-01] isolates a failed provider stream from another active chat": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1288,7 +1288,7 @@
     }
   },
   "Claude against a scripted model > completes a scripted tool turn end to end": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2151,7 +2151,7 @@
     }
   },
   "Claude against a scripted model > fails the turn after a stream-error despite a successful retry response": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2888,7 +2888,7 @@
     }
   },
   "Claude against a scripted model > fails the turn after a truncated-stream despite a successful retry response": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3625,7 +3625,7 @@
     }
   },
   "Claude against a scripted model > holds a model request while the chat remains processing": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -4384,7 +4384,7 @@
     }
   },
   "Claude against a scripted model > pins Explore subagents to the selected custom endpoint model with suffix \"\"": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -5303,7 +5303,7 @@
     }
   },
   "Claude against a scripted model > pins Explore subagents to the selected custom endpoint model with suffix \"[922k]\"": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -6222,7 +6222,7 @@
     }
   },
   "Claude against a scripted model > pins fork subagents to the selected custom endpoint model with suffix \"\"": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -7166,7 +7166,7 @@
     }
   },
   "Claude against a scripted model > pins fork subagents to the selected custom endpoint model with suffix \"[922k]\"": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -8110,7 +8110,7 @@
     }
   },
   "Claude against a scripted model > preserves escaped control and format characters through live output and native reload": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -9019,7 +9019,7 @@
     }
   },
   "Claude against a scripted model > resumes the same native session through the publisher issued after transcript reload": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -10202,7 +10202,7 @@
     }
   },
   "Claude against a scripted model > retries a transient HTTP error": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

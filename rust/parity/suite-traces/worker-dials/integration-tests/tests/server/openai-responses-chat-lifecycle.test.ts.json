@@ -1,6 +1,6 @@
 {
   "OpenAI Responses chat lifecycle > generates titles from reasoning-first Responses SSE and rejects truncation": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -777,7 +777,7 @@
     }
   },
   "OpenAI Responses chat lifecycle > propagates session abort and leaves no partial assistant turn": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1554,7 +1554,7 @@
     }
   },
   "OpenAI Responses chat lifecycle > recovers an expired checkpoint once from complete local history": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2891,7 +2891,7 @@
     }
   },
   "OpenAI Responses chat lifecycle > rejects Responses failures without persisting partial assistant output": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -5937,7 +5937,7 @@
     }
   },
   "OpenAI Responses chat lifecycle > skips malformed Responses events before a valid completion": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -6676,7 +6676,7 @@
     }
   },
   "OpenAI Responses chat lifecycle > starts a full-context chain after a Responses endpoint change": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -7728,7 +7728,7 @@
     }
   },
   "OpenAI Responses chat lifecycle > starts, resumes, persists, and rehydrates direct Responses history": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

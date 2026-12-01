@@ -1,10 +1,11 @@
 import { expect, test } from 'bun:test';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { PIN } from '../bun-version.js';
 import { PROJECTION_VERSION } from '../chat-order.js';
 import { compareSuiteTrace, loadSuiteTraces, trackTraceRegressions } from '../suite-trace-check.js';
+import { laneBackends, parseLane } from '../suite-lanes.js';
 import { suitesCli } from '../suites-cli.js';
 import { tracesCli } from '../traces-cli.js';
 import { RAW_TRACES_VARIABLE, compareTraces, groupTrace, mergeTraces, readTraces, retainRawCapture, strictGolden, writeTraces,
@@ -26,6 +27,13 @@ const traceOf = (traces: Traces): Record<string, Json> => {
   if (!isObject(trace)) throw new Error('missing capture');
   return trace;
 };
+
+for (const lane of Object.keys(laneBackends).map(parseLane)) {
+  test(`the committed ${lane} golden inventory respects the trace exclusions`, async () => {
+    const root = resolve(import.meta.dir, '../../../..');
+    expect((await loadSuiteTraces(root, lane))?.goldens.size).toBeGreaterThan(0);
+  });
+}
 
 test('the projection stamps its traces, and only a strict golden carries the stamp', async () => {
   const sample = capture(rows, end);
@@ -243,9 +251,17 @@ test(${JSON.stringify(title)}, async () => {
     expect(await tracesCli(rebuild, root)).toBe(1);
     expect(await tracesCli([...rebuild, '--runs', '3'], root)).toBe(0);
     expect(await readFile(join(offline, `${suite}.json`), 'utf8')).toBe(recorded);
+    const declaration = { suite, test: title, path: '$.broadcasts', reason: 'The original varies.' };
+    await writeFile(join(root, 'rust/parity/trace-unstable.json'), JSON.stringify([{ ...declaration, lane: 'worker-dials' }]));
+    expect(await tracesCli([...rebuild, '--runs', '3'], root)).toBe(0);
+    expect(await readFile(join(offline, `${suite}.json`), 'utf8')).toBe(recorded);
     await writeFile(join(suiteDir, 'original-record-3', '2.xml'), '<testsuites>');
     expect(await tracesCli([...rebuild, '--runs', '3'], root)).toBe(1);
     expect(await readFile(join(offline, `${suite}.json`), 'utf8')).toBe(recorded);
+    await writeFile(join(suiteDir, 'original-record-3', '2.xml'), await readFile(join(suiteDir, 'original-record-2', '1.xml')));
+    await writeFile(join(root, 'rust/parity/trace-unstable.json'), JSON.stringify([{ ...declaration, lane: 'local' }]));
+    expect(await tracesCli([...rebuild, '--runs', '3'], root)).toBe(0);
+    expect(await Bun.file(join(offline, `${suite}.json`)).exists()).toBe(false);
   } finally {
     if (previous === undefined) delete process.env[RAW_TRACES_VARIABLE];
     else process.env[RAW_TRACES_VARIABLE] = previous;

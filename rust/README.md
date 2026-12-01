@@ -628,20 +628,10 @@ Set `GARCON_TEST_RUST_COMBINED_BINARY` with `GARCON_TEST_WORKER=rust` to
 test the combined `garcon-server executor` for serving and credential reveal
 instead of the standalone worker.
 
-```bash
-bun rust/parity/quadrants.ts --original original.xml --rust-worker rust-worker.xml \
-  --rust-controller rust-controller.xml --rust-both rust-both.xml --rust-local rust-local.xml
-```
-
-Use JUnit reports from corresponding runs of the same tests and lanes. The
-quadrant report lists outcome mismatches, including missing tests, and keeps
-shared failures and skips out of the passing totals. It exits 1 on any
-mismatch or shared failure.
-
-Both JUnit comparers keep file, classname, and test name as the identity. If
-Bun emits the same title for several parameterized cases, the comparers pair
-the occurrences in report order and print how many they paired. Different
-occurrence counts still fail, and the report names each unpaired occurrence.
+To compare existing JUnit reports, pass corresponding runs of the same
+tests and lane to `compare-junit.ts`. It pairs by file, classname, and test
+name, using report order for repeated parameterized titles. Missing
+occurrences and shared failures fail the comparison.
 
 To produce quadrant evidence directly, run `cli.ts suites` from the repository
 root on the build machine. Each stack is `controller,worker,cli`, independently
@@ -974,9 +964,9 @@ again, so obsolete entries must be removed.
 
 ## Benchmarks
 
-`bun run rust:bench` compares the original with the front door, with its native
-units on and with every request sent to the original, and writes
-[`BENCHMARKS.md`](BENCHMARKS.md). It needs a production web build
+`bun run rust:bench` compares the original with the default front door and
+writes [`BENCHMARKS.md`](BENCHMARKS.md). That checked-in run also records
+the historical all-fallback configuration. The script needs a production web build
 (`bun run build`) and `bun run rust:build`, which also builds the
 `garcon-bench` load generator. Run it on an otherwise idle machine; the load
 generator shares the CPU with the servers.

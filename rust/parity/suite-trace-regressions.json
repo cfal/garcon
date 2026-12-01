@@ -11,14 +11,6 @@
         "note": "Rust skips the distinct degraded and rebuilding (empty 0/0 resync) phases between opening and ready."
       },
       {
-        "suite": "integration-tests/tests/server/delegated-start-progress.test.ts",
-        "test": "delegated startup progress > retains the accepted child and returns its failed turn when compaction exhausts retries",
-        "path": "$.broadcasts[\"[\\\"{{chatId2}}\\\",\\\"chat-messages\\\"]\"][\"1\"][4].messages[0].message.content",
-        "expected": "\"Agent startup failed. The chat and task have been retained.\"",
-        "actual": "\"Agent startup failed. The chat and task have been retained. Agent-switch compaction failed after two attempts (Agent... (first difference at offset 59: \" have been retained. Agent-switch compaction failed after tw\"; length 315, expected 59)",
-        "intermittent": true
-      },
-      {
         "suite": "integration-tests/tests/server/codex-scripted-ledger.test.ts",
         "test": "[TLV5-L10.02-CODEX-SCRIPTED-01] reloads only the bound Codex thread without duplicating the frozen prefix",
         "path": "$.broadcastOrder[\"1\"][\"{{chatId1}}\"]",

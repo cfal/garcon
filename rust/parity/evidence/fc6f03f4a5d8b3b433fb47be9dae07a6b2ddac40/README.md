@@ -49,6 +49,6 @@ stack runs per lane, with the paired roles for all 156 file comparisons still
 in each report. Follow-up observations belong to the revision actually
 tested and do not replace any first outcome above.
 
-[Targeted follow-ups at `9a06b8020`](../9a06b80203f2ea925b6426689d45c8fa9dd8c8ab/discovery-followups.md)
+[Targeted follow-ups at `9a06b8020`](https://github.com/cfal/garcon/blob/b9ea70abaa8c01681516c82483f000c102835d38/rust/parity/evidence/9a06b80203f2ea925b6426689d45c8fa9dd8c8ab/discovery-followups.md)
 recheck the nested JSON fix, deterministic reconnect test, runner PATH fix,
 and Chromium environment on both stacks.

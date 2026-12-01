@@ -1,6 +1,6 @@
 {
   "[TLV5-PERM.01-CLAUDE-SCRIPTED-01] [TLV5-PERM.02-CLAUDE-SCRIPTED-01] [TLV5-PERM.04-CLAUDE-SCRIPTED-01] [TLV5-PERM.05-CLAUDE-SCRIPTED-01] [TLV5-PERM.06-CLAUDE-SCRIPTED-01] routes a delayed cancellation to only the first reused permission occurrence": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1340,7 +1340,7 @@
     }
   },
   "[TLV5-PERM.02-CLAUDE-SCRIPTED-02] preserves the requested Claude permission occurrence through allow": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2456,7 +2456,7 @@
     }
   },
   "[TLV5-PERM.02-CLAUDE-SCRIPTED-02] preserves the requested Claude permission occurrence through deny": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

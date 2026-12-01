@@ -1,6 +1,6 @@
 {
   "scripted Claude Monitor > owns command events and completion before admitting queued input": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1700,7 +1700,7 @@
     }
   },
   "scripted Claude Monitor > owns socket events and completion before admitting queued input": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3686,7 +3686,7 @@
     }
   },
   "scripted Claude Monitor > retires a Monitor on expiry without contaminating the next input": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -5034,7 +5034,7 @@
     }
   },
   "scripted Claude Monitor > retires a Monitor on failure without contaminating the next input": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -6382,7 +6382,7 @@
     }
   },
   "scripted Claude Monitor > retires a Monitor on stop without contaminating the next input": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

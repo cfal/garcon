@@ -1,6 +1,6 @@
 {
   "refuses an ill-formed Shell steer queued before executor discovery (remote-controller-dials)": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

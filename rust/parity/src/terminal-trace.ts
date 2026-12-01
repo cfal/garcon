@@ -1,7 +1,8 @@
 import { parseTerminalStreamServerMessage, terminalIdForMessage, type TerminalOutputChunk } from '../../../common/terminal.js';
 import type { TraceRecord } from './trace-sink.js';
 import { fixtureAliasReplacer } from './trace-literals.js';
-import { isObject } from './wildcard.js';
+import { traceGroup } from './trace-unstable.js';
+import { isObject, type Json } from './wildcard.js';
 
 interface Attachment {
   index: number;
@@ -104,4 +105,46 @@ export function terminalStreamProjections(records: TraceRecord[]): ReadonlyMap<n
     }
   }
   return projected;
+}
+
+// The stored order is diagnostic for coalesced output. Gate its attachment
+// boundary here, and let the broadcast payload gate the bytes and sequence breaks.
+export function comparableTerminalOrder(order: Json, broadcasts: Json | undefined, representative?: Json): Json {
+  if (!isObject(order) || !isObject(order.terminal) || !isObject(broadcasts)) return order;
+  const attaches = broadcasts[traceGroup(null, 'terminal-attached')];
+  if (!isObject(attaches)) return order;
+  const reference = isObject(representative) && isObject(representative.terminal) ? representative.terminal : {};
+  const terminal = { ...order.terminal };
+  for (const [socket, scopes] of Object.entries(order.terminal)) {
+    const frames = attaches[socket];
+    if (!isObject(scopes) || !Array.isArray(frames)) continue;
+    const streams = new Map<string, boolean>();
+    for (const frame of frames) {
+      if (!isObject(frame) || !isObject(frame.terminal) || typeof frame.terminal.terminalId !== 'string') continue;
+      const scope = JSON.stringify([frame.terminal.terminalId, frame.attachmentId ?? null]);
+      const output = frame.output;
+      streams.set(scope, !streams.has(scope) && isObject(output) && typeof output.data === 'string'
+        && Array.isArray(output.sequenceBreaks) && output.sequenceBreaks.length === 0);
+    }
+    const projected = { ...scopes };
+    for (const [scope, events] of Object.entries(scopes)) {
+      if (!streams.get(scope) || !Array.isArray(events) ||
+        events.filter(event => isObject(event) && event.type === 'terminal-attached').length !== 1) continue;
+      const original = reference[socket];
+      if (isObject(original) && Array.isArray(original[scope])) {
+        projected[scope] = original[scope];
+        continue;
+      }
+      let attached = false;
+      projected[scope] = events.flatMap(event => {
+        if (isObject(event) && event.type === 'terminal-attached') {
+          attached = true;
+          return [{ ...event, detail: [] }];
+        }
+        return attached && isObject(event) && event.type === 'terminal-output' ? [] : [event];
+      });
+    }
+    terminal[socket] = projected;
+  }
+  return { ...order, terminal };
 }

@@ -10,7 +10,7 @@ import { compareNamedTrace, loadSuiteTraces, originalOnlyTraceStatus, originalOn
 import { originalOnlyByFile, parseStack, runSuite, selectSuites, suiteEnvironment } from './suites-cli.js';
 import { RESTART_METADATA_REFRESH, broadcastExclusions, isSuiteTracePath, isUnstableOriginal, readTraceExclusions, traceGroup } from './trace-unstable.js';
 import { PROJECTION_VERSION } from './chat-order.js';
-import { compareTraces, formatReceiveOrderObservation, formatTraceDifferences, isStrictGolden, mergeTraces,
+import { assertNoUnstableOriginalGoldens, compareTraces, formatReceiveOrderObservation, formatTraceDifferences, isStrictGolden, mergeTraces,
   retainRawCapture, readTraces, strictGolden, writeTraces, type ExcludedFrames, type Traces } from './traces.js';
 
 export const TRACES_USAGE = `  bun rust/parity/cli.ts traces record --suite <test file>... --out <dir> [--runs <N>] [--broadcasts-only | --strict] [--lane <lane>]
@@ -155,6 +155,7 @@ async function record(repoRoot: string, args: string[]): Promise<number> {
         console.error(formatTraceDifferences(problems));
         failed = true;
       } else {
+        assertNoUnstableOriginalGoldens(golden, declared);
         const recorded = Object.keys(golden.get(name) ?? {}).length;
         if (recorded === 0 && declared.some(isUnstableOriginal)) await rm(join(output, `${name}.json`), { force: true });
         else await writeTraces(output, golden);

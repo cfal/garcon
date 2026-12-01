@@ -1,6 +1,6 @@
 {
   "provider failures > commits a failed turn before dispatching its queued successor": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1022,7 +1022,7 @@
     }
   },
   "provider failures > does not let a failure in one chat disturb a concurrent chat": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2273,7 +2273,7 @@
     }
   },
   "provider failures > records HTTP, SSE, empty-stream, and truncated-stream failures honestly": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -4152,7 +4152,7 @@
     }
   },
   "provider failures > removes a failed queue entry and pauses its undispatched successor": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -5617,7 +5617,7 @@
     }
   },
   "provider failures > skips malformed SSE data and retains a later valid completion": {
-    "projection": 4,
+    "projection": 5,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
