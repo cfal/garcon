@@ -26,13 +26,10 @@ impl TrackedTasks {
             .spawn_local(until_cancelled(self.cancel.clone(), task))
     }
 
-    /// Tracks the task before running its synchronous prefix, unless already cancelled.
-    /// The prefix's one inline poll spends none of the caller's cooperative budget. A `yield_now`
-    /// in the prefix degrades to a local hop without polling the I/O driver, and a panic in the
-    /// prefix unwinds into the caller instead of resolving the handle to an error.
-    /// Like [`spawn_started`], this must not be called while holding a RefCell borrow.
-    /// The inline poll can pass a synchronous Rust await; use
-    /// [`crate::event_loop::microtask_hop`] at the original's first await boundary in that case.
+    /// Registers before the inline poll; cancellation can skip the task's prefix.
+    /// See [`crate::event_loop::microtask_hop`] for the reasons to retain a site,
+    /// and [`spawn_started`] for inline-poll caveats. Prefer explicit synchronous
+    /// admission and [`Self::spawn_local`], which also tracks before the first poll.
     pub fn spawn_started<F: Future + 'static>(&self, task: F) -> JoinHandle<Option<F::Output>>
     where
         F::Output: 'static,
