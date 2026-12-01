@@ -8,6 +8,8 @@ const roles = new Map([
   ['cli', 'garcon-cli'],
 ]);
 const server = 'garcon-server';
+const staticExecutorTarget = 'x86_64-unknown-linux-musl';
+const staticExecutorName = 'garcon-executor-linux-x86_64-musl';
 
 export function rustLaunch(args, environment = process.env) {
   const standalone = roles.get(args[0]);
@@ -27,9 +29,10 @@ export function selectRustBinaries(packages, required, optional = []) {
   return [...required, ...optional.filter(hasBinary)];
 }
 
-async function runCargo(args) {
+async function runCargo(args, env = process.env) {
   const child = Bun.spawn(['cargo', ...args], {
     cwd: path.join(repoRoot, 'rust'),
+    env,
     stdout: 'pipe',
     stderr: 'inherit',
   });
@@ -37,14 +40,15 @@ async function runCargo(args) {
   return { output, exitCode: await child.exited };
 }
 
-async function buildRustBinaries(required, optional) {
+async function buildRustBinaries(required, optional, { cargoArgs = [], env } = {}) {
   const metadata = await runCargo(['metadata', '--locked', '--no-deps', '--format-version=1']);
   if (metadata.exitCode !== 0) throw new Error('Could not read Rust workspace targets.');
   const names = selectRustBinaries(JSON.parse(metadata.output).packages, required, optional);
   const { output, exitCode } = await runCargo([
     'build', '--locked', '--release', '--message-format=json-render-diagnostics',
+    ...cargoArgs,
     ...names.flatMap((name) => ['--bin', name]),
-  ]);
+  ], env);
   if (exitCode !== 0) throw new Error('Rust executable build failed.');
 
   const executables = new Map();
@@ -87,6 +91,38 @@ export async function packageRust() {
     await fs.rm(staging, { recursive: true, force: true });
   }
   console.log(`Packaged ${[...executables.keys()].join(', ')} in ${bundle}.`);
+}
+
+export async function packageRustStaticExecutor() {
+  if (process.platform !== 'linux' || process.arch !== 'x64') {
+    throw new Error('The static executor build requires an x86-64 Linux build host.');
+  }
+  const executor = roles.get('executor');
+  const executables = await buildRustBinaries([executor], [], {
+    cargoArgs: ['--package', executor, '--target', staticExecutorTarget],
+    env: {
+      ...process.env,
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER: process.env.CARGO_TARGET_X86_64_UNKNOWN_LINUX_MUSL_LINKER ?? 'musl-gcc',
+      CC_x86_64_unknown_linux_musl: process.env.CC_x86_64_unknown_linux_musl ?? 'musl-gcc',
+    },
+  });
+  const dist = path.join(repoRoot, 'dist');
+  await fs.mkdir(dist, { recursive: true });
+  const staging = await fs.mkdtemp(path.join(dist, '.rust-static-executor-'));
+  const bundle = path.join(dist, 'rust-static-executor');
+  try {
+    const binary = path.join(staging, staticExecutorName);
+    await fs.copyFile(executables.get(executor), binary);
+    await fs.chmod(binary, 0o755);
+    const hash = new Bun.CryptoHasher('sha256');
+    for await (const chunk of Bun.file(binary).stream()) hash.update(chunk);
+    await fs.writeFile(`${binary}.sha256`, `${hash.digest('hex')}  ${staticExecutorName}\n`);
+    await fs.rm(bundle, { recursive: true, force: true });
+    await fs.rename(staging, bundle);
+  } finally {
+    await fs.rm(staging, { recursive: true, force: true });
+  }
+  console.log(`Packaged ${staticExecutorName} and its SHA-256 in ${bundle}.`);
 }
 
 export async function startRust({ binary, args, env }) {

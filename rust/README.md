@@ -5,14 +5,6 @@ runs either in the same process through the Local executor or on a remote
 executor. The TypeScript server remains a reference for compatibility tests,
 not a service that the native deployment needs to run.
 
-> **Merge checks:** The native-only `garcon-server` and removal of
-> `GARCON_RS_CONTROLLER` are in flight. Until that lands, set
-> `GARCON_RS_CONTROLLER=native` for the combined server; the examples below
-> assume the switch has been removed. The optional
-> [static Linux executor](../docs/executor/static-linux.md) is also in flight.
-> It is a standalone x86-64 Linux musl artifact, not a replacement for the
-> normal host bundle. Verify both items before publishing this guide.
-
 ## Binaries
 
 | Binary | Role |
@@ -68,9 +60,13 @@ port from the runtime descriptor. To use a remote-only controller, substitute
 controllers at the same workspace or two workers at the same executor state.
 
 `bun run build-exe:rust` builds the host bundle when a distributable tree is
-needed. Keep its `bin/` and `web/build/` together. The static worker, once
-available, still needs host programs such as Git, a shell and any enabled
-provider CLIs.
+needed. Keep its `bin/` and `web/build/` together.
+
+On x86-64 Linux, `bun scripts/build-exe.js --rust --static-executor` packages
+only the musl-linked `garcon-executor` and its checksum, without a web build.
+It still uses host programs such as Git, a shell and enabled provider CLIs.
+See [Static Linux Executor](../docs/executor/static-linux.md) for toolchain
+setup and deployment in both dial directions.
 
 ## Crate Ownership
 
@@ -118,7 +114,7 @@ that exercises the behavior, then run the relevant boundary checks:
   errors, not end-to-end routing.
 - **Scenario replay:** From the repository root, `bun run parity:replay`
   checks the TypeScript reference against its recordings. With a release
-  build in the default target directory, `bun run parity:replay:rust` checks
+  build in the default target directory, `bun run parity:replay:native` checks
   the native server. The scenarios cover recorded HTTP, WebSocket and on-disk
   behavior. A feature without a scenario is not proven by a green replay.
   See [the parity CLI](parity/cli.ts) for custom binaries and reports.

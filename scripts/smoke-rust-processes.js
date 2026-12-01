@@ -1,24 +1,25 @@
 #!/usr/bin/env bun
 
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, realpath, rm } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { delimiter, join, resolve } from 'node:path';
 import { BoundedLog } from '../integration-tests/support/bounded-log.js';
 import { pumpLines } from '../integration-tests/support/garcon-process.js';
 
-const [directory] = Bun.argv.slice(2);
-if (!directory || Bun.argv.length !== 3) {
-  throw new Error('Usage: bun scripts/smoke-rust-processes.js <binary directory>');
+const args = Bun.argv.slice(2);
+const [directory, mode, staticExecutor] = args;
+if (!directory || (args.length !== 1 && !(args.length === 3 && mode === '--static-executor' && staticExecutor))) {
+  throw new Error('Usage: bun scripts/smoke-rust-processes.js <binary directory> [--static-executor <path>]');
 }
 const extension = process.platform === 'win32' ? '.exe' : '';
-const executor = resolve(directory, `garcon-executor${extension}`);
+const executor = staticExecutor ? resolve(staticExecutor) : resolve(directory, `garcon-executor${extension}`);
 const controller = resolve(directory, `garcon-controller${extension}`);
 const root = await mkdtemp(join(tmpdir(), 'garcon-rust-smoke-'));
 const processes = [];
 
-async function start(executable, args, readiness) {
-  const child = Bun.spawn([executable, ...args], { stdout: 'pipe', stderr: 'pipe' });
+async function start(executable, args, readiness, env = process.env) {
+  const child = Bun.spawn([executable, ...args], { env, stdout: 'pipe', stderr: 'pipe' });
   const ready = Promise.withResolvers();
   const log = new BoundedLog(100);
   const output = [['stdout', child.stdout], ['stderr', child.stderr]].map(([name, stream]) =>
@@ -54,6 +55,20 @@ try {
   const project = await realpath(projectDirectory);
   const executorPath = process.platform === 'win32' ? project.replaceAll('\\', '/') : project;
   const workerConfig = join(root, 'worker');
+  const shellName = 'garcon-smoke-shell';
+  const shell = join(root, shellName);
+  const shellBody = 'exec /bin/sh\n';
+  let workerEnv;
+  if (staticExecutor) {
+    await writeFile(shell, `#!/bin/sh\n${shellBody}`);
+    await chmod(shell, 0o755);
+    workerEnv = {
+      ...process.env,
+      GARCON_CONTROLLER_URL: '',
+      GARCON_TERMINAL_SHELL: shellName,
+      PATH: [root, process.env.PATH].filter(Boolean).join(delimiter),
+    };
+  }
   const workerUrl = await start(executor, [
     '--listen', '0', '--bind-address', '0.0.0.0', '--no-tls',
     '--config-dir', workerConfig, '--project-base-dir', root,
@@ -61,7 +76,7 @@ try {
     if (!line.startsWith('{')) return undefined;
     const frame = JSON.parse(line);
     return frame.type === 'executor-listening' ? frame.url : undefined;
-  });
+  }, workerEnv);
   const connection = Bun.spawnSync([executor, 'connection-url', '--no-tls',
     '--config-dir', workerConfig, '--advertise-url', workerUrl.href]);
   assert.equal(connection.exitCode, 0, connection.stderr.toString());
@@ -72,13 +87,15 @@ try {
     '--project-base-dir', root,
   ], line => /Started at (http:\/\/\S+)/.exec(line)?.[1]);
 
-  async function api(path, method = 'GET', body) {
+  async function api(path, method = 'GET', body, expectedStatus) {
     const reply = await fetch(new URL(`/api/v1/${path}`, origin), {
       method, signal: AbortSignal.timeout(5_000),
       ...(body && { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }),
     });
     const text = await reply.text();
-    assert.ok(reply.ok, `${method} ${path}: HTTP ${reply.status}: ${text}`);
+    const message = `${method} ${path}: HTTP ${reply.status}: ${text}`;
+    if (expectedStatus === undefined) assert.ok(reply.ok, message);
+    else assert.equal(reply.status, expectedStatus, message);
     return text ? JSON.parse(text) : null;
   }
 
@@ -106,6 +123,18 @@ try {
   assert.ok((await api(terminalList)).terminals.some(item => item.terminalId === terminal.terminalId));
   await api('terminals', 'DELETE', { terminalId: terminal.terminalId, requestId: 'smoke-close' });
   assert.deepEqual((await api(terminalList)).terminals, []);
+  if (staticExecutor) {
+    // The same executable path worked with a shebang; musl does not retry naked text through sh.
+    await writeFile(shell, shellBody);
+    const refusal = await api('terminals', 'POST', {
+      executorId: id, expectedTerminalRuntimeId: terminalRuntimeId, requestId: 'smoke-no-shebang',
+      requestedInitialWorkingDirectory: executorPath,
+    }, 500);
+    assert.equal(refusal.errorCode, 'terminal-internal');
+    assert.equal(refusal.error, 'Unable to start terminal.');
+    assert.deepEqual((await api(terminalList)).terminals, []);
+    console.log('The static executor rejected the same executable after its shebang was removed.');
+  }
   console.log('Controller and executor started, connected, and created and closed an executor PTY.');
 } catch (error) {
   failed = true;
