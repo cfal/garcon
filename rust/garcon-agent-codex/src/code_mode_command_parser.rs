@@ -3,10 +3,12 @@ use std::collections::HashMap;
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
     ArrowFunctionBody, BindingPattern, CallExpression, Expression, ForStatementLeft,
-    FormalParameters, FunctionBody, Program, Statement, VariableDeclaration,
+    FormalParameters, FunctionBody, Program, RegExpLiteral, Statement, VariableDeclaration,
     VariableDeclarationKind, VariableDeclarator,
 };
+use oxc_ast_visit::Visit;
 use oxc_parser::{ParseOptions, Parser};
+use oxc_regular_expression::{LiteralParser, Options};
 use oxc_semantic::SemanticBuilder;
 use oxc_span::SourceType;
 use serde::Serialize;
@@ -18,6 +20,30 @@ use crate::code_mode_command_expressions::{
 
 const MAX_SOURCE_BYTES: usize = 64 * 1024;
 const MAX_COMMANDS: usize = 64;
+
+// Oxc parses and SemanticBuilder walks with unbounded recursion, and every
+// nesting level consumes at least one source byte, so the stack a program can
+// need grows with its length. The measured worst cases on x86-64 Linux are
+// 4,992 bytes per source byte in debug (unclosed `(`) and 1,216 in release
+// (unclosed array destructuring); rust/parity/known-differences.md has the
+// table. A grown segment is committed only as deep as the parse reaches. The
+// projection's own walks run on the same segment, and Oxc's arena AST drops
+// without recursion.
+const STACK_BASE_BYTES: usize = 256 * 1024;
+const STACK_BYTES_PER_SOURCE_BYTE: usize = if cfg!(debug_assertions) {
+    6 * 1024
+} else {
+    2 * 1024
+};
+// Regex patterns are parsed after the program because their parser costs up
+// to 18.7 KiB of debug stack per nesting level; they are bounded by their `(`
+// and `[` count, which bounds that nesting, instead of by source length.
+const MAX_REGEX_BRACKETS: usize = 4 * 1024;
+const STACK_BYTES_PER_REGEX_BRACKET: usize = if cfg!(debug_assertions) {
+    24 * 1024
+} else {
+    2 * 1024
+};
 
 struct RecognizedProgram<'a> {
     commands: Vec<String>,
@@ -35,10 +61,21 @@ pub fn project_codex_code_mode_commands(source: &str) -> Option<CodexCodeModeCom
     if source.len() > MAX_SOURCE_BYTES {
         return None;
     }
+    with_stack(source.len() * STACK_BYTES_PER_SOURCE_BYTE, || {
+        project(source)
+    })
+}
+
+fn with_stack<R>(bytes: usize, callback: impl FnOnce() -> R) -> R {
+    let bytes = STACK_BASE_BYTES + bytes;
+    stacker::maybe_grow(bytes, bytes, callback)
+}
+
+fn project(source: &str) -> Option<CodexCodeModeCommandProjection> {
     let allocator = Allocator::default();
     let parsed = Parser::new(&allocator, source, SourceType::mjs())
         .with_options(ParseOptions {
-            parse_regular_expression: true,
+            parse_regular_expression: false,
             preserve_parens: false,
             ..ParseOptions::default()
         })
@@ -47,15 +84,7 @@ pub fn project_codex_code_mode_commands(source: &str) -> Option<CodexCodeModeCom
         return None;
     }
     let program = &parsed.program;
-    if !SemanticBuilder::new()
-        .with_check_syntax_error(true)
-        .build(program)
-        .diagnostics
-        .is_empty()
-    {
-        return None;
-    }
-    if has_reserved_top_level_binding(program) {
+    if !is_valid_program(&allocator, program) || has_reserved_top_level_binding(program) {
         return None;
     }
     let recognized = recognize_direct_command(program)
@@ -71,6 +100,56 @@ pub fn project_codex_code_mode_commands(source: &str) -> Option<CodexCodeModeCom
     Some(CodexCodeModeCommandProjection {
         commands: recognized.commands,
     })
+}
+
+fn is_valid_program(allocator: &Allocator, program: &Program<'_>) -> bool {
+    if !SemanticBuilder::new()
+        .with_check_syntax_error(true)
+        .build(program)
+        .diagnostics
+        .is_empty()
+    {
+        return false;
+    }
+    let mut regular_expressions = RegularExpressionCheck {
+        allocator,
+        valid: true,
+    };
+    regular_expressions.visit_program(program);
+    regular_expressions.valid
+}
+
+struct RegularExpressionCheck<'c> {
+    allocator: &'c Allocator,
+    valid: bool,
+}
+
+impl<'a> Visit<'a> for RegularExpressionCheck<'_> {
+    fn visit_reg_exp_literal(&mut self, literal: &RegExpLiteral<'a>) {
+        self.valid = self.valid && is_valid_regular_expression(self.allocator, literal);
+    }
+}
+
+fn is_valid_regular_expression(allocator: &Allocator, literal: &RegExpLiteral<'_>) -> bool {
+    let pattern = literal.regex.pattern.text.as_str();
+    let Some(flags) = literal
+        .raw
+        .as_ref()
+        .and_then(|raw| raw.rsplit_once('/'))
+        .map(|(_, flags)| flags)
+    else {
+        return false;
+    };
+    let brackets = pattern
+        .bytes()
+        .filter(|byte| matches!(byte, b'(' | b'['))
+        .count();
+    brackets <= MAX_REGEX_BRACKETS
+        && with_stack(brackets * STACK_BYTES_PER_REGEX_BRACKET, || {
+            LiteralParser::new(allocator, pattern, Some(flags), Options::default())
+                .parse()
+                .is_ok()
+        })
 }
 
 fn recognize_direct_command<'p>(program: &'p Program<'_>) -> Option<RecognizedProgram<'p>> {
@@ -520,3 +599,7 @@ fn pattern_binds_reserved(pattern: &BindingPattern<'_>) -> bool {
 fn is_reserved_binding(name: &str) -> bool {
     matches!(name, "tools" | "Promise" | "text")
 }
+
+#[cfg(test)]
+#[path = "code_mode_command_parser_deep_input_tests.rs"]
+mod deep_input_tests;

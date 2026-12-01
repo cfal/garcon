@@ -58,6 +58,44 @@ The case remains visible in the suite evidence because it also tests current-for
 | Typed messages serialize in shared-parser key order. | A raw frame or stored-byte comparison can see a different order, e.g. `header` versus `allowMultiple` in ask-user-question prompts from Claude or OpenCode. Readers parse the same fields. | One canonical field order per message type; the order audit allows only named subtrees. | Standing serialization rule, [RULES, JSON](../RULES.md#json). |
 | Provider arrays are coerced before publication, not at the first read. | Raw Local frames, link frames or stored payloads can omit invalid members of `changes` and `allowedPrompts` that the original carried as far as its shared parser. Typed readers see the normalized fields. | The port uses the same coercion as the readers before constructing typed messages. | Provisional, [RULES, JSON](../RULES.md#json); see MAP question 1 below. |
 
+## Code Mode program depth
+
+The original parses Code Mode programs with Acorn and returns no projection
+when JavaScriptCore runs out of stack; its cutoff depends on JIT state. Rust
+parses every program up to the shared 64 KiB limit on a stack grown in
+proportion to the source length, so no nesting cutoff applies to the program
+itself. Brackets inside strings, templates, comments and regex literals are
+therefore not counted. Regex patterns are parsed separately and are bounded by
+their count of `(` and `[` characters, escaped or not.
+
+| Difference | Who can observe it, and how | Why | Acceptance |
+| --- | --- | --- | --- |
+| Rust projects commands from programs nested beyond the original's stack. | A Codex user whose model emits such a program sees Bash rows on Rust and one plain Exec row on Bun, live, on rollout import and when cutting a fork. The depths are in the table below. | Oxc recurses without a depth limit and its aborts cannot be caught. Each nesting level consumes at least one source byte, so Rust grows the stack by 2 KiB per source byte in release and 6 KiB in debug, over a 256 KiB base. Measured worst cases on x86-64 Linux: 1,216 and 4,992 bytes per source byte (unclosed array destructuring and unclosed `(`). | Pending manager acceptance. |
+| A regex literal with more than 4,096 `(` and `[` characters yields no projection. | Bun still projects patterns nested up to about 4,987 groups or 12,264 `v`-mode classes, and any number of unnested groups. | Pattern parsing costs up to 18,689 bytes of debug stack per nesting level and 1,312 in release. The pattern stack grows by 24 KiB and 2 KiB per bracket. | Pending manager acceptance. |
+| Rust projects deeply nested reporter blocks where the original throws. | From 19,443 nested `{}` reporter blocks the original's own validation throws an uncaught `RangeError` out of the projection; above Acorn's limit of about 24,576 it returns no projection. Rust projects the commands at every depth to the limit. | The original catches stack exhaustion only around `acorn.parse`. | Pending manager acceptance. |
+
+Measured at `fce0b96f3` with Bun 1.4.3 and Acorn 8.19.0. Bun columns give the last depth at which
+`projectCodexCodeModeCommands` returned commands in two cold processes, after
+an `exec_command` statement. "Limit" means the deepest program that fits in
+64 KiB projected. Rust projects every row at the limit on 8, 2 and 1 MiB caller
+stacks.
+
+| Nesting inside `text(...)` | Bun, run 1 | Bun, run 2 | Rust |
+| --- | --- | --- | --- |
+| `(` | 2,844 | 2,813 | 32,742 |
+| `[` | 2,899 | 2,899 | 32,742 |
+| `{a:` | 2,592 | 2,556 | 16,371 |
+| `String(` | 3,212 | 3,212 | 8,185 |
+| `` `${ `` | 2,659 | 2,510 | 13,096 |
+| `!` | 16,783 | 16,783 | 65,484 |
+| `1?` (nested consequent) | 8,856 | 8,856 | 16,371 |
+| `2**` | 18,758 | 18,759 | 21,828 |
+| Regex groups | 4,987 | 4,987 | 4,096; deeper yields none |
+| Regex `v`-mode classes | 12,264 | 12,264 | 4,096; deeper yields none |
+| `const a=[[...]]` | 2,873 | 2,873 | 32,741 |
+| `{}` reporter blocks | 19,442, then throws | 19,442, then throws | 32,746 |
+| Members, computed members, optional chains, `+`, `&&`, `typeof`, `if`, `else if`, `for of` | Limit | Limit | Limit |
+
 ## Open questions from MAP
 
 | Question | Difference and who observes it | Why / recommendation | Acceptance |
