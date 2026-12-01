@@ -315,6 +315,73 @@ async fn deletion_panics_roll_back_a_surviving_chat_but_not_a_removed_one() {
         .await;
 }
 
+#[tokio::test]
+async fn a_retried_deletion_keeps_its_fence_after_a_rolled_back_one() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let (queue, _ports) = fixture("delete-fence-race");
+            let commands = commands(root.path(), queue).await;
+            let settings = SettingsStore::open(root.path().to_str().unwrap(), Default::default())
+                .await
+                .unwrap();
+            let cleanups = Rc::new(OwnershipFixture {
+                mode: "delete-fence-race".into(),
+                ledger: commands.ledger.clone(),
+            });
+            let ownership = AgentOwnershipJournal::open(
+                root.path(),
+                commands.support.chats.clone(),
+                cleanups.clone(),
+                cleanups,
+                Rc::new(|_| true),
+                Default::default(),
+            )
+            .await
+            .unwrap();
+            let ledger = &commands.ledger;
+            ledger
+                .accept(&LedgerAcceptInput {
+                    command_type: "agent-run".into(),
+                    chat_id: CHAT.into(),
+                    client_request_id: "request".into(),
+                    payload: Opaque::from_value(json!({"command":"synthetic"})),
+                    turn_id: Some("turn".into()),
+                    entry_id: None,
+                })
+                .await
+                .unwrap();
+            let chat_id = parse_delete_chat_command_request(&json!({"chatId":CHAT}))
+                .unwrap()
+                .chat_id;
+            {
+                let _fault = test_fault::arm_once("execution.deletion.retired");
+                let deleted = contain_future(
+                    "test.route",
+                    commands.delete_chat_locked(chat_id, &ownership, &settings),
+                )
+                .await;
+                assert!(deleted.is_err());
+            }
+            // A retried deletion sets its fence before the rolled-back one's tail runs.
+            ledger.begin_chat_deletion(CHAT);
+            for _ in 0..3 {
+                tokio::task::yield_now().await;
+            }
+            ledger
+                .mark_public_terminal(CHAT, "turn", None)
+                .await
+                .unwrap();
+            let record = ledger.get_turn_record(CHAT, "turn").await.unwrap();
+            assert!(
+                record.public_terminal_at().is_none(),
+                "the stale rollback must not lift the retried deletion's fence"
+            );
+            ledger.cancel_chat_deletion(CHAT).await.unwrap();
+        })
+        .await;
+}
+
 async fn step<T>(name: &str, future: impl std::future::Future<Output = T>) -> T {
     tokio::time::timeout(Duration::from_secs(5), future)
         .await

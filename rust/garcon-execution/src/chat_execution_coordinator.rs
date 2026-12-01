@@ -23,7 +23,9 @@ use garcon_base::{
     keyed_lock::KeyedLock,
     listener_set::ListenerSet,
     log::{Logger, ScopedLogger, create_logger},
-    panic_containment::{PanicReport, contain_future, contain_sync, defer, test_fault},
+    panic_containment::{
+        PanicReport, contain_future, contain_sync, defer, spawn_contained, test_fault,
+    },
     subscription::Subscription,
     unhandled_rejection_policy::UnhandledRejectionPolicy,
 };
@@ -1131,7 +1133,8 @@ impl ChatExecutionCoordinator {
             ))
         });
         test_fault::maybe_panic("execution.direct.reserve.settle");
-        if notified.is_ok() {
+        // An ordinary notification error also leaves the caller without a reservation.
+        if matches!(notified, Ok(Ok(()))) {
             abandon.disarm();
         }
         self.execution_result(notified)?;
@@ -1255,11 +1258,15 @@ impl ChatExecutionCoordinator {
         if let Some(task) = self.prepare_drain(chat_id)? {
             let context = context.to_owned();
             let logger = self.logger.clone();
-            tokio::task::spawn_local(async move {
-                if let Err(error) = task.await {
-                    logger.error(&format!("queue: {context} drain error: {error}"));
-                }
-            });
+            spawn_contained(
+                "execution.drain.task",
+                Rc::new(self.logger.clone()),
+                async move {
+                    if let Err(error) = task.await {
+                        logger.error(&format!("queue: {context} drain error: {error}"));
+                    }
+                },
+            );
         }
         Ok(())
     }
@@ -1295,11 +1302,13 @@ impl ChatExecutionCoordinator {
         let owner = self.owned();
         let chat_id = chat_id.to_owned();
         let completed = Rc::new(Cell::new(false));
+        let exited = Rc::new(Cell::new(false));
         // Armed before the task exists: a task dropped before its first poll still ends the drain.
         let exit = defer({
             let owner = owner.clone();
             let chat_id = chat_id.clone();
             let completed = completed.clone();
+            let exited = exited.clone();
             move || {
                 if !completed.get() {
                     owner.retire_abandoned_attempt(&chat_id);
@@ -1307,12 +1316,17 @@ impl ChatExecutionCoordinator {
                 owner.ownership.end_drain(&chat_id);
                 owner.ownership.exit_manual_stop(&chat_id, false);
                 owner.ownership.notify_owners_changed();
+                // The task's own exit invalidates processing once; a dropped task cannot.
+                if !exited.get() {
+                    owner.refresh_processing_after_panic(&chat_id);
+                }
             }
         });
         Ok(Some(Box::pin(async move {
             let result = contain_future("execution.drain", owner.queue_drainer.run(&chat_id)).await;
             test_fault::maybe_panic("execution.drain.settle");
             completed.set(result.is_ok());
+            exited.set(true);
             exit.run_now();
             owner.invalidate_processing(&chat_id)?;
             owner.execution_result(result)?;
@@ -1347,7 +1361,7 @@ impl ChatExecutionCoordinator {
             self.finish_direct_unguarded(reservation, outcome),
         )
         .await;
-        if finished.is_ok() {
+        if matches!(finished, Ok(Ok(()))) {
             abandon.disarm();
         }
         self.execution_result(finished)
@@ -1409,13 +1423,18 @@ impl ChatExecutionCoordinator {
         before_failure_release: Option<BeforeFailureRelease>,
     ) -> ExecutionOperationResult<()> {
         let client_message_id = options.client_message_id.clone();
+        let returned = Cell::new(false);
+        // An ordinary error that returns before settlement also releases the reservation; the
+        // run's own path already discarded its input once it settled.
         let mut abandon = defer(|| {
-            let chat = &reservation.chat_id;
-            let discarded = contain_sync("execution.direct.discard", || {
-                self.input_transcript
-                    .discard(chat, client_message_id.as_deref())
-            });
-            self.settle_detached("queue: direct input cleanup failed", discarded);
+            if !returned.get() || self.ownership.is_direct_current(reservation) {
+                let chat = &reservation.chat_id;
+                let discarded = contain_sync("execution.direct.discard", || {
+                    self.input_transcript
+                        .discard(chat, client_message_id.as_deref())
+                });
+                self.settle_detached("queue: direct input cleanup failed", discarded);
+            }
             self.abandon_direct(reservation);
         });
         let ran = contain_future(
@@ -1430,7 +1449,8 @@ impl ChatExecutionCoordinator {
         )
         .await;
         test_fault::maybe_panic("execution.direct.run.settle");
-        if ran.is_ok() {
+        returned.set(ran.is_ok());
+        if matches!(ran, Ok(Ok(()))) {
             abandon.disarm();
         }
         self.execution_result(ran)
@@ -1706,11 +1726,13 @@ impl ChatExecutionCoordinator {
         let drain_was_active = self.ownership.is_draining(chat_id);
         self.ownership.enter_abort_suppression(chat_id);
         self.ownership.enter_manual_stop(chat_id);
-        let drain_still_active = Cell::new(false);
+        let pause_completed = Cell::new(false);
         let release = || {
             self.ownership.clear_abort_suppression(chat_id);
-            self.ownership
-                .exit_manual_stop(chat_id, drain_still_active.get());
+            // A pause that never completed keeps no manual-stop hold, as a rejected pause does.
+            let drain_still_active =
+                pause_completed.get() && drain_was_active && self.ownership.is_draining(chat_id);
+            self.ownership.exit_manual_stop(chat_id, drain_still_active);
         };
         let mut abandoned = defer(|| {
             release();
@@ -1724,12 +1746,10 @@ impl ChatExecutionCoordinator {
         // A panicking pause releases its suppression like a rejected pause.
         let outcome = match self.execution_result(paused) {
             Ok(_) => {
-                let outcome = self
-                    .request_stop(chat_id, ChatStopIntent::Stop)
+                pause_completed.set(true);
+                self.request_stop(chat_id, ChatStopIntent::Stop)
                     .wait()
-                    .await;
-                drain_still_active.set(drain_was_active && self.ownership.is_draining(chat_id));
-                outcome
+                    .await
             }
             Err(error) => Err(error),
         };
@@ -1748,6 +1768,13 @@ impl ChatExecutionCoordinator {
     fn rollback_deletion(&self, chat_id: &str) -> ExecutionOperationResult<()> {
         self.ownership.clear_deletion_suppression(chat_id);
         self.request_drain(chat_id, "deletion rollback")
+    }
+
+    fn rollback_deletion_after_panic(&self, chat: &str) {
+        let rolled_back = contain_sync("execution.deletion.suppression", || {
+            self.rollback_deletion(chat)
+        });
+        self.settle_detached("queue: deletion suppression rollback failed", rolled_back);
     }
 
     fn refresh_processing_after_panic(&self, chat: &str) {
@@ -1840,11 +1867,15 @@ impl ChatExecutionCoordinator {
         {
             let chat = chat.to_owned();
             let owner = self.owned();
-            tokio::task::spawn_local(async move {
-                if let Err(error) = task.await {
-                    owner.logger.warn(&format!("Deferred queue drain failed after exclusive operation release ({chat}): {error}"));
-                }
-            });
+            spawn_contained(
+                "execution.drain.task",
+                Rc::new(self.logger.clone()),
+                async move {
+                    if let Err(error) = task.await {
+                        owner.logger.warn(&format!("Deferred queue drain failed after exclusive operation release ({chat}): {error}"));
+                    }
+                },
+            );
         }
         Ok(())
     }
@@ -1891,7 +1922,8 @@ impl Drop for PendingControlReservation {
                 let reservation = reservation.clone();
                 move || owner.abandon_direct(&reservation)
             });
-            tokio::task::spawn_local(async move {
+            let logger = Rc::new(owner.logger.clone());
+            spawn_contained("execution.direct.pending_release", logger, async move {
                 let _abandon = abandon;
                 if let Err(error) = owner
                     .finish_direct(&reservation, DirectOutcome::Released)
@@ -2490,11 +2522,23 @@ impl ChatExecutionCommands for ChatExecutionCoordinator {
     async fn interrupt_active_turn(&self, chat: &str) -> ExecutionOperationResult<ChatStopOutcome> {
         let owner = self.owned();
         let chat = chat.to_owned();
+        // Interrupt-and-send requests the drain on every exit, as the original's finally does.
+        let mut rearm = defer({
+            let owner = owner.clone();
+            let chat = chat.clone();
+            move || {
+                let requested = contain_sync("execution.interrupt.rearm", || {
+                    owner.request_drain(&chat, "interrupt")
+                });
+                owner.settle_detached("queue: interrupt drain request failed", requested);
+            }
+        });
         self.owned_operation(Box::pin(async move {
             let result = owner
                 .request_stop(&chat, ChatStopIntent::InterruptAndSend)
                 .wait()
                 .await;
+            rearm.disarm();
             owner.request_drain(&chat, "interrupt")?;
             result
         }))
@@ -2505,17 +2549,29 @@ impl ChatExecutionCommands for ChatExecutionCoordinator {
         self.ownership.enter_deletion_suppression(chat);
         let owner = self.owned();
         let chat = chat.to_owned();
+        // Until retirement decides who holds the suppression, a panic or a dropped task rolls it
+        // back; a satisfied Stop hands it to the deletion.
+        let mut rollback = defer({
+            let owner = owner.clone();
+            let chat = chat.clone();
+            move || owner.rollback_deletion_after_panic(&chat)
+        });
         self.owned_operation(Box::pin(async move {
             let outcome = owner
                 .request_stop(&chat, ChatStopIntent::ChatDeletion)
                 .wait()
                 .await;
-            if !outcome
+            test_fault::maybe_panic("execution.deletion.abort.settle");
+            let rolled_back = if outcome
                 .as_ref()
                 .is_ok_and(|outcome| is_stop_satisfied(*outcome))
             {
-                owner.rollback_deletion(&chat)?;
-            }
+                Ok(())
+            } else {
+                owner.rollback_deletion(&chat)
+            };
+            rollback.disarm();
+            rolled_back?;
             Ok(is_stop_satisfied(outcome?))
         }))
         .await

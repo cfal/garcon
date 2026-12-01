@@ -10,7 +10,7 @@ use garcon_base::{
     errors::{DiagnosticError, ErrorMetadata},
     event_loop::microtask_hop,
     log::{Logger, ScopedLogger, create_logger},
-    panic_containment::{contain_future, contain_sync, defer, test_fault},
+    panic_containment::{contain_future, contain_sync, defer, spawn_started_contained, test_fault},
 };
 use garcon_contract::{
     chat_command_contracts::{CommandErrorCode, SteerDeliveryOutcome},
@@ -494,7 +494,14 @@ impl AcceptedInputHandler {
             }
         };
         let chat = &input.command.chat_id;
-        let prepared: ExecutionOperationResult<()> = async {
+        // Until the failure path releases the reservation or run_direct takes it, a panic or a
+        // dropped task releases it.
+        let mut abandon = defer({
+            let coordinator = self.coordinator.clone();
+            let reservation = reservation.clone();
+            move || abandon_direct_reservation(coordinator, reservation)
+        });
+        let prepared = contain_future("execution.direct.operation", async {
             self.coordinator.checkpoint(&reservation)?;
             let control = self
                 .checkpoint_after(&reservation, self.controls.read(chat))
@@ -513,10 +520,15 @@ impl AcceptedInputHandler {
                     .mark_scheduled(&input.command, options.turn_id.as_deref()),
             )
             .await
-        }
+        })
         .await;
-        if let Err(mut failure) = prepared {
-            if let Err(error) = self.coordinator.release_direct(&reservation).await {
+        test_fault::maybe_panic("execution.direct.operation.settle");
+        if let Err(mut failure) =
+            contained_result(&self.logger, "direct operation failed", prepared)
+        {
+            let released = self.coordinator.release_direct(&reservation).await;
+            abandon.disarm();
+            if let Err(error) = released {
                 failure = aggregate_failure(
                     Rc::new(failure),
                     error,
@@ -541,6 +553,7 @@ impl AcceptedInputHandler {
             Some(input.dispatch),
             None,
         );
+        abandon.disarm();
         self.coordinator.track_dispatch(Box::pin(async move {
             if let Err(error) = task.await {
                 let logger = create_logger("accepted-input");
@@ -1150,18 +1163,34 @@ fn abandon_prepared_direct(
     message: Option<String>,
 ) {
     let _ = contain_sync("execution.direct.prepare.abandon", || {
-        let chat = reservation.chat_id.clone();
-        let logger = create_logger("accepted-input");
-        if let Err(error) = coordinator.discard_prepared_input(&chat, message.as_deref()) {
-            logger.warn(&format!("direct input cleanup failed for {chat}: {error}"));
+        let chat = &reservation.chat_id;
+        if let Err(error) = coordinator.discard_prepared_input(chat, message.as_deref()) {
+            create_logger("accepted-input")
+                .warn(&format!("direct input cleanup failed for {chat}: {error}"));
         }
-        // The LocalSet owns the asynchronous release. If the LocalSet is dropped first, the
-        // process is exiting and the reservation, which is in-memory ownership, ends with it.
-        tokio::task::spawn_local(async move {
-            if let Err(error) = coordinator.release_direct(&reservation).await {
-                logger.warn(&format!("direct input release failed for {chat}: {error}"));
-            }
-        });
+    });
+    abandon_direct_reservation(coordinator, reservation);
+}
+
+fn abandon_direct_reservation(
+    coordinator: Rc<dyn AcceptedInputCoordinator>,
+    reservation: DirectTurnReservation,
+) {
+    let _ = contain_sync("execution.direct.abandon", || {
+        let logger = create_logger("accepted-input");
+        // The release starts inline; the LocalSet owns whatever it awaits. If the LocalSet is
+        // dropped first, the process is exiting and the reservation, which is in-memory
+        // ownership, ends with it.
+        spawn_started_contained(
+            "execution.direct.release",
+            Rc::new(logger.clone()),
+            async move {
+                if let Err(error) = coordinator.release_direct(&reservation).await {
+                    let chat = &reservation.chat_id;
+                    logger.warn(&format!("direct input release failed for {chat}: {error}"));
+                }
+            },
+        );
     });
 }
 

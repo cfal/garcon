@@ -3163,10 +3163,23 @@ async fn a_drain_dropped_before_its_first_poll_still_ends_its_owner() {
             "the drain claims its owner before the spawn"
         );
     }
+    let invalidations = Rc::new(Cell::new(0));
+    let _invalidations = execution.on_processing_invalidated({
+        let invalidations = invalidations.clone();
+        move |_, _| {
+            invalidations.set(invalidations.get() + 1);
+            Ok(())
+        }
+    });
     drop(unpolled);
     assert!(
         !execution.owns_execution(CHAT),
         "dropping the unpolled task ends the drain"
+    );
+    assert_eq!(
+        invalidations.get(),
+        1,
+        "clients see the dropped drain end through one processing invalidation"
     );
     assert!(runs(&ports).is_empty());
     setup
@@ -3220,6 +3233,35 @@ async fn an_explicitly_released_snapshot_resumes_a_pending_drain_once() {
                 [json!("after failed mutation")],
                 "dropping a released token does not resume the drain again"
             );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_deletion_abort_panic_rolls_back_its_suppression() {
+    LocalSet::new()
+        .run_until(async {
+            let (execution, ports) = fixture("deletion-abort-panic");
+            let commands: &dyn ChatExecutionCommands = execution.as_ref();
+            {
+                let _fault = test_fault::arm_once("execution.deletion.abort.settle");
+                let error = commands.abort_for_chat_deletion(CHAT).await.unwrap_err();
+                assert_eq!(error.to_string(), "Internal server error");
+            }
+            execution
+                .create_chat_queue_entry(CHAT, "after aborted deletion".into(), None)
+                .await
+                .unwrap();
+            let (drained, settled) = within(async {
+                tokio::join!(
+                    execution.trigger_drain(CHAT),
+                    settle_launched(&execution, &ports)
+                )
+            })
+            .await;
+            drained.unwrap();
+            settled.unwrap();
+            assert_eq!(runs(&ports), [json!("after aborted deletion")]);
         })
         .await;
 }

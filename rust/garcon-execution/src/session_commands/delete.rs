@@ -2,7 +2,7 @@ use std::rc::Rc;
 
 use garcon_base::{
     log::{Logger, create_logger},
-    panic_containment::{contain_future, contain_sync, defer, test_fault},
+    panic_containment::{contain_future, contain_sync, defer, spawn_started_contained, test_fault},
 };
 use garcon_chats::agent_ownership_journal::AgentOwnershipJournal;
 use garcon_contract::{
@@ -123,23 +123,30 @@ impl SessionCommands {
                 return;
             }
             let logger = create_logger("commands:sessions");
+            // cancel_chat_deletion drops the fence before its first await, so starting it
+            // inline lifts the fence before the queue resumes and before a retried deletion can
+            // set its own. The LocalSet owns the terminal publication it then awaits; if the
+            // LocalSet is dropped first, the process is exiting, the fence is in-memory
+            // command-ledger state, and the durable ownership journal is never touched here.
+            let ledger = self.ledger.clone();
+            let chat = chat_id.to_owned();
+            let fence_logger = logger.clone();
+            spawn_started_contained(
+                "execution.deletion.fence",
+                Rc::new(logger.clone()),
+                async move {
+                    if let Err(error) = ledger.cancel_chat_deletion(&chat).await {
+                        fence_logger.warn(&format!(
+                            "deletion fence release failed for {chat}: {error}"
+                        ));
+                    }
+                },
+            );
             if let Err(error) = self.queue.rollback_chat_deletion(chat_id) {
                 logger.warn(&format!(
                     "queue: deletion rollback drain failed for {chat_id}: {error}"
                 ));
             }
-            // The LocalSet owns the asynchronous fence release. If the LocalSet is dropped
-            // first, the process is exiting; the fence is in-memory command-ledger state and
-            // the durable ownership journal is never touched here.
-            let ledger = self.ledger.clone();
-            let chat_id = chat_id.to_owned();
-            tokio::task::spawn_local(async move {
-                if let Err(error) = ledger.cancel_chat_deletion(&chat_id).await {
-                    logger.warn(&format!(
-                        "deletion fence release failed for {chat_id}: {error}"
-                    ));
-                }
-            });
         });
     }
 }

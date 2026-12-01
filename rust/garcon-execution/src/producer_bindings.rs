@@ -17,7 +17,7 @@ use garcon_base::{
     executor_disconnect::{ExecutorSessionLostError, reconnect_timed_out},
     keyed_lock::LockAborted,
     log::create_logger,
-    panic_containment::{PanicReport, contain_future, contain_sync},
+    panic_containment::{PanicReport, contain_future, contain_sync, spawn_contained},
 };
 use garcon_interface::{
     errors::{AgentCallError, AgentIntegrationError},
@@ -474,7 +474,8 @@ impl ProducerBindings {
             let mut work = Box::pin(contain_future("execution.producer.started", work));
             let first = work.as_mut().poll(&mut Context::from_waker(Waker::noop()));
             let events = self.events.clone();
-            tokio::task::spawn_local(async move {
+            let logger = Rc::new(create_logger("producer-bindings"));
+            spawn_contained("execution.producer.started.settle", logger, async move {
                 let result = match first {
                     Poll::Ready(result) => result,
                     Poll::Pending => work.await,

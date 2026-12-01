@@ -659,10 +659,21 @@ async fn a_panicking_mutation_clears_changing_and_admits_the_next_mutation() {
                 }),
                 ..ExecutorConfigGuards::default()
             });
+            let changes = Rc::new(Cell::new(0));
+            let _changes = manager.on_changed(Rc::new({
+                let changes = changes.clone();
+                move || changes.set(changes.get() + 1)
+            }));
             {
                 let _fault = test_fault::arm_once("execution.executor_mutation.cleanup");
-                assert!(manager.remove(ID.into(), None).await.is_err());
+                let failed = manager.remove(ID.into(), None).await;
+                assert_eq!(domain_result(failed)["code"], "INTERNAL_ERROR");
             }
+            assert_eq!(
+                changes.get(),
+                1,
+                "an abnormal exit still announces the mutation"
+            );
             assert!(
                 manager.inbound_link(ID).is_some(),
                 "the guard clears the flag when the step before cleanup panics"
