@@ -367,7 +367,7 @@ impl OpenCodeRuntime {
             .insert(session.clone(), pending.clone());
         let runtime = self.clone();
         let id = id.to_owned();
-        spawn_started(async move {
+        spawn_local(async move {
             let result = runtime.abort_running_session(&id, &session, &turn).await;
             runtime
                 .pending_session_aborts

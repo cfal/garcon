@@ -392,8 +392,8 @@ impl OpenCodeRuntime {
         .shared();
         self.shutdown.replace(Some(shutdown.clone()));
         let runtime = self.clone();
-        // Start the grace period before returning without closing an idle instance inline.
-        spawn_started(async move {
+        // Teardown continues even if the caller stops waiting.
+        spawn_local(async move {
             await_promise(runtime.endpoint.wait_for_protected_native_work(
                 runtime.options.shutdown_native_fork_grace_ms,
                 || runtime.pending_session_deletions.borrow().len(),
@@ -675,7 +675,7 @@ impl OpenCodeRuntime {
         .shared();
         self.startup.replace(Some(startup.clone()));
         let runtime = self.clone();
-        spawn_started(async move {
+        spawn_local(async move {
             let result = runtime.start_instance(&signal).await;
             if let Err(failure) = &result {
                 let reason = failure.to_string();

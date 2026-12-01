@@ -60,7 +60,7 @@ impl OpenCodeRuntime {
                     };
                     // The shared control can stop waiting before the provider
                     // unwinds. Keep native session deletion alive in that case.
-                    let work = spawn_started(async move { runtime.run_single_query(query).await });
+                    let work = spawn_local(async move { runtime.run_single_query(query).await });
                     async move { work.await? }
                 },
             )

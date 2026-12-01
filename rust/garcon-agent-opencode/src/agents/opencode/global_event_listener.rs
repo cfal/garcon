@@ -9,7 +9,7 @@ use futures::{
     FutureExt, StreamExt,
     future::{LocalBoxFuture, Shared, pending},
 };
-use garcon_base::event_loop::{microtask_hop, spawn_started};
+use garcon_base::event_loop::microtask_hop;
 use garcon_interface::{host::AgentLogger, resources::ExecutorResult};
 use garcon_js::timer_delay;
 use indexmap::IndexMap;
@@ -283,7 +283,7 @@ impl OpenCodeGlobalEventListener {
                 attempt.settle(Err(failure));
             }
         })));
-        spawn_started({
+        spawn_local({
             let listener = self.clone();
             async move {
                 listener.run(attempt, directory).await;

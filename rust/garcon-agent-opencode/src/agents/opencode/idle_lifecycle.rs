@@ -9,7 +9,6 @@ use garcon_agents_common::shared::idle_session_purger::{
     DEFAULT_IDLE_SESSION_MAX_AGE_MS, DEFAULT_IDLE_SESSION_PURGE_INTERVAL_MS, IdleSessionPurger,
     purge_idle_sessions,
 };
-use garcon_base::event_loop::spawn_started;
 use garcon_interface::{host::AgentLogger, resources::ExecutorResult};
 use garcon_js::{Clock, timer_delay};
 use serde_json::json;
@@ -110,7 +109,7 @@ impl OpenCodeIdleLifecycle {
                 if lifecycle.retirement_check.replace(true) {
                     continue;
                 }
-                spawn_started(async move {
+                spawn_local(async move {
                     if let Err(error) = lifecycle.retire_instance().await {
                         lifecycle.options.logger.error(
                             "OpenCode idle retirement check failed",
