@@ -9,7 +9,6 @@ use std::{
 
 use garcon_base::{
     chat_board_error::ChatBoardDomainError,
-    event_loop::spawn_started,
     json_file_store::{JsonFileStore, WriteFileError},
     persistence::{Persistence, WriteGuard},
     stored_json::parse_stored_json,
@@ -263,7 +262,7 @@ impl ChatBoardStore {
         change: impl FnOnce(&mut ChatBoardCatalog) -> Result<T> + 'static,
     ) -> Result<ChatBoardMutationCommit<T>> {
         let store = self.clone();
-        spawn_started(self.tasks.track_future(async move {
+        tokio::task::spawn_local(self.tasks.track_future(async move {
             let _guard = store.persistence.lock(&store.lock).await?;
             store.assert_readable(expected_revision)?;
             let mut catalog = store.snapshot();

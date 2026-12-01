@@ -8,9 +8,9 @@ use std::rc::Rc;
 
 use garcon_base::persistence::Persistence;
 use garcon_base::{
-    domain_error::DomainError, errors::NamedError, event_loop::spawn_started,
-    json_file_store::JsonFileStore, keyed_lock::KeyedLock, listener_set::ListenerSet,
-    reference_retention::ReferenceLease, subscription::Subscription,
+    domain_error::DomainError, errors::NamedError, json_file_store::JsonFileStore,
+    keyed_lock::KeyedLock, listener_set::ListenerSet, reference_retention::ReferenceLease,
+    subscription::Subscription,
 };
 use garcon_contract::{
     agents::AgentModelOption,
@@ -435,7 +435,7 @@ impl ApiProviderStore {
         &self,
         operation: impl Future<Output = Result<T>> + 'static,
     ) -> Result<T> {
-        spawn_started(self.tasks.track_future(operation)).await?
+        tokio::task::spawn_local(self.tasks.track_future(operation)).await?
     }
 
     async fn write(&self, snapshot: Snapshot) -> Result<()> {

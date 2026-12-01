@@ -5,7 +5,6 @@ use std::{error::Error, rc::Rc};
 use garcon_base::persistence::Persistence;
 use garcon_base::{
     errors::{DiagnosticError, ErrorInput, ErrorMetadata, has_node_error_code},
-    event_loop::spawn_started,
     json_file_store::{JsonFileStore, JsonWriteOptions, sync_directory},
     keyed_lock::KeyedLock,
 };
@@ -177,8 +176,8 @@ impl CanvasStore {
     pub async fn create(self: &Rc<Self>, id: String, content: CanvasContent) -> Result<ChatCanvas> {
         let path = self.path(&id)?;
         let store = self.clone();
-        spawn_started(self.tasks.track_future(async move {
-            let key = format!("canvas:{id}");
+        let key = format!("canvas:{id}");
+        tokio::task::spawn_local(self.tasks.track_future(async move {
             store
                 .persistence
                 .run_exclusive(&store.lock, "catalog", || async {
@@ -236,8 +235,8 @@ impl CanvasStore {
         content: CanvasContent,
     ) -> Result<ChatCanvas> {
         let store = self.clone();
-        spawn_started(self.tasks.track_future(async move {
-            let key = format!("canvas:{id}");
+        let key = format!("canvas:{id}");
+        tokio::task::spawn_local(self.tasks.track_future(async move {
             store
                 .persistence
                 .run_exclusive(&store.lock, &key, || async {
@@ -273,8 +272,8 @@ impl CanvasStore {
 
     pub async fn remove(self: &Rc<Self>, id: String, expected_revision: u64) -> Result<()> {
         let store = self.clone();
-        spawn_started(self.tasks.track_future(async move {
-            let key = format!("canvas:{id}");
+        let key = format!("canvas:{id}");
+        tokio::task::spawn_local(self.tasks.track_future(async move {
             store
                 .persistence
                 .run_exclusive(&store.lock, &key, || async {

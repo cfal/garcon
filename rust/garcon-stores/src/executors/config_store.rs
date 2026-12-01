@@ -14,7 +14,6 @@ use garcon_base::executor_connection_url::{
 use garcon_base::persistence::Persistence;
 use garcon_base::{
     domain_error::DomainError,
-    event_loop::spawn_started,
     json_file_store::{JsonFileStore, JsonWriteOptions, ReadJsonStateError, WriteFileError},
     keyed_lock::KeyedLock,
     private_file::assert_private_file,
@@ -391,7 +390,7 @@ impl ExecutorConfigStore {
     {
         let store = self.clone();
         // A disconnected caller must not release the write lock before a rename settles.
-        spawn_started(self.writes.track_future(async move {
+        tokio::task::spawn_local(self.writes.track_future(async move {
             store
                 .persistence
                 .run_exclusive(&store.lock, WRITE_LOCK, || async {

@@ -2,7 +2,7 @@
 
 use std::{collections::HashSet, future::Future, rc::Rc};
 
-use garcon_base::{event_loop::spawn_started, keyed_lock::KeyedLock, persistence::Persistence};
+use garcon_base::{keyed_lock::KeyedLock, persistence::Persistence};
 use tokio_util::task::TaskTracker;
 
 use crate::preambles::store::PreambleStore;
@@ -54,7 +54,7 @@ impl SnippetShortNameCoordinator {
         &self,
         work: impl Future<Output = Result<T>> + 'static,
     ) -> Result<T> {
-        spawn_started(self.tasks.track_future(work)).await?
+        tokio::task::spawn_local(self.tasks.track_future(work)).await?
     }
 
     pub async fn drain(&self) {

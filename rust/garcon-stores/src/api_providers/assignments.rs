@@ -9,7 +9,6 @@ use std::rc::Rc;
 use garcon_base::persistence::Persistence;
 use garcon_base::{
     domain_error::DomainError,
-    event_loop::spawn_started,
     json_file_store::{JsonFileStore, sync_directory},
     keyed_lock::KeyedLock,
     listener_set::ListenerSet,
@@ -313,7 +312,7 @@ impl ApiProviderAssignmentStore {
         mutate: impl FnOnce(&mut ApiProviderAssignments) + 'static,
     ) -> Result<()> {
         let store = self.clone();
-        spawn_started(self.tasks.track_future(async move {
+        tokio::task::spawn_local(self.tasks.track_future(async move {
             store
                 .persistence
                 .run_exclusive(&store.lock, WRITE_LOCK, || async {
