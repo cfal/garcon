@@ -945,6 +945,16 @@ scheduled chats share `runAtUtc` and their first broadcasts can arrive in
 either order. This swaps their chat aliases and changes the subsequent HTTP
 trace even when each chat's preamble order is correct.
 
+`rust/parity/native-smoke-stage.sh` is the gate's native smoke stage: nine
+provider-free suites on Local, the original against the release Rust
+controller and executor, with strict traces required. It fails on an
+assertion failure, a trace difference, a stale golden or a partial stack, and
+takes about four minutes after a release build:
+
+```bash
+GARCON_SMOKE_RELEASE_DIR="$CARGO_TARGET_DIR/release" bash rust/parity/native-smoke-stage.sh
+```
+
 ## Known differences
 
 The [lift inventory](parity/known-differences.md) lists the recorded
