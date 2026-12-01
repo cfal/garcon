@@ -468,6 +468,15 @@ the executor's main grows beyond a call into its library. The composition
 root moves out of the binary into `garcon-controller`, so the `garcon-server`
 main is a dispatch between the two at the lift.
 
+### Shutdown ownership
+
+After an owner's close returns, its tasks may no longer write, publish, or
+start a process. Shutdown seals admission and settles admitted writes and
+child exits before releasing the workspace lease. The accepted residual is
+a child whose exit the OS cannot confirm: the drain still waits for every
+other child, and the executor logs the provider and the failed exit
+observation at error level. An unconfirmed exit is not a successful reap.
+
 ## ADR-023: Three binaries
 
 Status: accepted (2026-11-27)

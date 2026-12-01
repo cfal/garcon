@@ -921,6 +921,60 @@ async fn shutdown_joins_an_evicted_process_even_after_retirement_expires() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn shutdown_refuses_new_and_waiting_replacement_activations() {
+    const HELD_SESSION: &str = "22222222-2222-4222-8222-222222222222";
+    let spawner = Spawner::shared();
+    let previous = FakeClaude::new().holding_exit();
+    let held = FakeClaude::new().holding_exit();
+    spawner.then(previous.clone()).then(held.clone());
+    let runtime = runtime(Rc::new(Recorder::default()));
+    run(spawner.clone(), async {
+        for (id, child) in [(SESSION, &previous), (HELD_SESSION, &held)] {
+            let turn = start(&runtime, start_request(id, quiet()));
+            enqueue_result(child).await;
+            turn.await.unwrap().unwrap();
+        }
+        let activations = Rc::new(Cell::new(0));
+        let request = |id| {
+            let mut request = start_request(id, quiet());
+            let activations = activations.clone();
+            request.on_session_activated = Some(Rc::new(move || {
+                activations.set(activations.get() + 1);
+            }));
+            request
+        };
+        let mut replacement = std::pin::pin!(runtime.start_claude_cli_session(request(SESSION)));
+        assert!(futures::poll!(&mut replacement).is_pending());
+        until(|| previous.end_count() == 1).await;
+
+        let mut shutdown = std::pin::pin!(runtime.shutdown());
+        assert!(futures::poll!(&mut shutdown).is_pending());
+        let current = runtime.session(HELD_SESSION).unwrap();
+        let mut late = std::pin::pin!(runtime.start_claude_cli_session(request(HELD_SESSION)));
+        let std::task::Poll::Ready(Err(error)) = futures::poll!(&mut late) else {
+            panic!("late start reached session registration");
+        };
+        assert_eq!(activations.get(), 0);
+        assert_eq!(error.to_string(), "Claude runtime is shutting down");
+        assert!(Rc::ptr_eq(
+            &runtime.session(HELD_SESSION).unwrap(),
+            &current
+        ));
+
+        // Keep another session in the runtime so a stale-session check alone cannot pass.
+        previous.exit(0);
+        let error = replacement.await.unwrap_err();
+        assert_eq!(activations.get(), 0);
+        assert_eq!(error.to_string(), "Claude runtime is shutting down");
+        assert!(runtime.session(HELD_SESSION).is_some());
+        held.exit(0);
+        shutdown.await.unwrap();
+        assert_eq!(spawner.count(), 2);
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn waits_for_an_evicted_writer_before_recreating_the_native_session() {
     let spawner = Spawner::shared();
     let first = FakeClaude::new().holding_exit();
