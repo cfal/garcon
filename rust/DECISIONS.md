@@ -877,6 +877,10 @@ For Claude fixture task output paths, comparison aliases the SDK's UID
 and dash-encoded temp root on both sides. The fixture nonce, session and
 task identities, and surrounding tool result text remain compared.
 
+In `opencode-scripted-model`, comparison treats the temp-root component
+left before a fixture alias in a slashless `apply_patch` result path as part
+of the alias. The fixture identity, relative file path, and result text stay exact.
+
 In the Pi provider-failures and scripted-model suites, `chat-messages`
 compaction rows require non-negative integer `preTokens` and `postTokens`.
 Both estimates may include cwd text in Pi 1.6.0; 256 characters of path
