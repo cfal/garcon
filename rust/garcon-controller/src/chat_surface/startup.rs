@@ -98,6 +98,14 @@ type BindBrowser =
 thread_local! {
     static STARTUP_REPAIR_GATE: std::cell::Cell<Option<tokio::sync::oneshot::Receiver<()>>> =
         const { std::cell::Cell::new(None) };
+    pub(crate) static STARTUP_METADATA_CLOSE_GATE: std::cell::Cell<Option<StartupMetadataCloseGate>> =
+        const { std::cell::Cell::new(None) };
+}
+
+#[cfg(test)]
+pub(crate) struct StartupMetadataCloseGate {
+    pub resume: tokio::sync::oneshot::Receiver<()>,
+    pub closed: tokio::sync::oneshot::Sender<()>,
 }
 
 pub(crate) struct ChatSurfaceOptions<'a> {
@@ -318,7 +326,7 @@ pub(crate) async fn start_chat_surface(
             opened.carryover.close();
             opened.carryover.drain().await;
             close_startup_ledger(&opened.storage.transcript.service, logger.as_ref()).await;
-            opened.metadata.close().await;
+            close_startup_metadata(&opened.metadata).await;
             return Err(error);
         }
     };
@@ -457,7 +465,7 @@ pub(crate) async fn start_chat_surface(
                 logger.as_ref(),
             );
             close_startup_ledger(&ledger, logger.as_ref()).await;
-            opened.metadata.close().await;
+            close_startup_metadata(&opened.metadata).await;
             return Err(error);
         }
     };
@@ -760,6 +768,24 @@ async fn open_chat_stores(
 async fn close_startup_ledger(ledger: &TranscriptLedgerService, logger: &dyn Logger) {
     record_error(&mut None, ledger.close_for_shutdown(), logger);
     ledger.wait_for_trash_removals().await;
+}
+
+async fn close_startup_metadata(metadata: &MetadataIndex) {
+    #[cfg(test)]
+    let closed = match STARTUP_METADATA_CLOSE_GATE.take() {
+        Some(gate) => {
+            gate.resume.await.unwrap();
+            Some(gate.closed)
+        }
+        None => None,
+    };
+    metadata.cancel_save_waits();
+    metadata.close().await;
+    #[cfg(test)]
+    if let Some(closed) = closed {
+        closed.send(()).unwrap();
+    }
+    metadata.drain_saves().await;
 }
 
 async fn drain_startup_ownership(ownership: &AgentOwnershipJournal, logger: &dyn Logger) {
