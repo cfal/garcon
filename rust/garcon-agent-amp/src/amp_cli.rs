@@ -20,8 +20,8 @@ use garcon_agents_common::{
     execution::admission::check_signal,
     execution::runtime_events::{
         AgentRuntimeEvent, AgentRuntimeOperation, ProviderRunOutcome, RuntimeSteerRequest,
-        RuntimeSteerTarget, log_contained_panic, publish_contained, runtime_event_type,
-        runtime_rows,
+        RuntimeSteerTarget, log_contained_panic_with_context, publish_contained,
+        runtime_event_type, runtime_rows,
     },
     lifecycle::{
         child_kill_guard::{ChildKillDisarm, ChildKillGuard},
@@ -839,7 +839,12 @@ impl AmpCliRuntime {
         child: Rc<AmpChild>,
         report: &PanicReport,
     ) {
-        log_contained_panic(&*self.0.logger, "Amp stdout reader failed.", report);
+        log_contained_panic_with_context(
+            &*self.0.logger,
+            "Amp stdout reader failed.",
+            report,
+            [("sessionId", json!(session.id))],
+        );
         if turn.termination.borrow().is_none() {
             // Fences the next launch until the killed child's exit is observed.
             drop(self.0.exits.terminate(&session.id, child, || {}));

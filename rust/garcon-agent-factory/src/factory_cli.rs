@@ -26,8 +26,9 @@ use futures::{
 };
 use garcon_agents_common::{
     execution::runtime_events::{
-        AgentRuntimeEvent, AgentRuntimeOperation, ProviderRunOutcome, log_contained_panic,
-        panic_error, publish_contained, runtime_event_type, runtime_rows,
+        AgentRuntimeEvent, AgentRuntimeOperation, ProviderRunOutcome,
+        log_contained_panic_with_context, panic_error, publish_contained, runtime_event_type,
+        runtime_rows,
     },
     lifecycle::{
         child_kill_guard::{ChildKillDisarm, ChildKillGuard},
@@ -945,7 +946,20 @@ impl FactoryCliRuntime {
         child: Rc<FactoryChild>,
         report: &PanicReport,
     ) {
-        log_contained_panic(&*self.0.logger, "Factory stdout reader failed.", report);
+        let session_id = session.id.borrow().clone();
+        log_contained_panic_with_context(
+            &*self.0.logger,
+            "Factory stdout reader failed.",
+            report,
+            [(
+                "sessionId",
+                json!(if session_id.is_empty() {
+                    "pending"
+                } else {
+                    session_id.as_str()
+                }),
+            )],
+        );
         if turn.termination.borrow().is_none() {
             // Fences the next launch until the killed child's exit is observed.
             drop(self.0.exits.terminate(&session.exit_key(), child, || {}));
@@ -1048,10 +1062,11 @@ impl FactoryCliRuntime {
                             {
                                 Ok(activated) => activated?,
                                 Err(report) => {
-                                    log_contained_panic(
+                                    log_contained_panic_with_context(
                                         &*self.0.logger,
                                         "Factory session activation failed.",
                                         &report,
+                                        [("sessionId", json!(id))],
                                     );
                                     return Err(panic_error(&report));
                                 }

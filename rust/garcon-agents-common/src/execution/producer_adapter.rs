@@ -759,7 +759,7 @@ impl State {
                 [
                     ("chatId", chat_id.clone()),
                     ("eventType", event_type.to_owned()),
-                    ("reason", report.message),
+                    ("error", report.message),
                     ("location", report.location.unwrap_or_default()),
                     ("backtrace", report.backtrace),
                 ],

@@ -623,7 +623,7 @@ async fn a_panicking_listener_drops_run_ended_but_still_retires_the_operation() 
         );
         assert_eq!(warnings[0].1["eventType"].as_str(), Some("run-ended"));
         assert_eq!(
-            warnings[0].1["reason"].as_str(),
+            warnings[0].1["error"].as_str(),
             Some(format!("test fault at {PLANTED}").as_str())
         );
         assert!(

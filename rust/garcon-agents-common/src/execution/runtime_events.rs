@@ -194,17 +194,32 @@ pub fn panic_error(report: &PanicReport) -> Box<dyn Error> {
 
 /// Logs a contained panic once, with its backtrace, through a provider logger.
 pub fn log_contained_panic(logger: &dyn AgentLogger, message: &str, report: &PanicReport) {
-    let fields = [
+    log_contained_panic_with_context(logger, message, report, []);
+}
+
+/// Logs a contained panic with the site's context fields, followed by its
+/// `error`, `location` and `backtrace`, which a context field cannot replace.
+pub fn log_contained_panic_with_context<'a>(
+    logger: &dyn AgentLogger,
+    message: &str,
+    report: &PanicReport,
+    context: impl IntoIterator<Item = (&'a str, Value)>,
+) {
+    let mut fields = context
+        .into_iter()
+        .map(|(key, value)| (key.to_owned(), Opaque::from_value(value)))
+        .collect::<IndexMap<_, _>>();
+    for (key, value) in [
         ("error", Value::String(report.summary())),
         (
             "location",
             report.location.clone().map_or(Value::Null, Value::String),
         ),
         ("backtrace", Value::String(report.backtrace.clone())),
-    ]
-    .into_iter()
-    .map(|(key, value)| (key.to_owned(), Opaque::from_value(value)))
-    .collect::<IndexMap<_, _>>();
+    ] {
+        fields.shift_remove(key);
+        fields.insert(key.to_owned(), Opaque::from_value(value));
+    }
     logger.error(message, Some(&fields));
 }
 
@@ -237,4 +252,50 @@ pub fn runtime_rows(
             }
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use garcon_base::panic_containment::contain_sync;
+    use serde_json::json;
+
+    use super::*;
+    use crate::test_support::RecordingLogger;
+
+    #[test]
+    fn logs_a_contained_panic_with_context_then_its_report() {
+        let report = contain_sync("runtime_events.test", || panic!("planted")).unwrap_err();
+        let logger = RecordingLogger::default();
+        log_contained_panic_with_context(
+            &logger,
+            "Context failed",
+            &report,
+            [
+                ("sessionId", json!("session-1")),
+                ("error", json!("replaced")),
+            ],
+        );
+        log_contained_panic(&logger, "Bare failed", &report);
+
+        let calls = logger.calls();
+        let keys = |fields: &Value| {
+            fields
+                .as_object()
+                .unwrap()
+                .keys()
+                .cloned()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(calls[0].1, "Context failed");
+        assert_eq!(
+            keys(&calls[0].2),
+            ["sessionId", "error", "location", "backtrace"]
+        );
+        assert_eq!(calls[0].2["sessionId"], "session-1");
+        assert_eq!(calls[0].2["error"], "runtime_events.test panicked: planted");
+        // The location is null unless the process panic hook is installed.
+        assert!(calls[0].2.get("location").is_some());
+        assert!(calls[0].2["backtrace"].as_str().is_some());
+        assert_eq!(keys(&calls[1].2), ["error", "location", "backtrace"]);
+    }
 }
