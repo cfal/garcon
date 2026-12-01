@@ -52,10 +52,15 @@ impl PanicReport {
     pub fn log_with(&self, logger: &dyn Logger, message: &str, context: &[(&str, Value)]) {
         let line = line_with_fields(message, &self.log_fields(context));
         if let Err(failed) = contain_sync("panic_report.log", || logger.error(&line)) {
-            let stderr = uncontained_logger();
-            stderr.error(&line);
-            failed.log(&stderr, "Logger panicked while logging a panic report");
+            uncontained_logger().error(&line);
+            failed.log_uncontained("Logger panicked while logging a panic report");
         }
+    }
+
+    /// Writes the report to stderr without entering a boundary, whose
+    /// thread-locals the hook may run after they are destroyed.
+    fn log_uncontained(&self, message: &str) {
+        uncontained_logger().error(&line_with_fields(message, &self.log_fields(&[])));
     }
 
     /// The fields of the report's log line, for a logger that takes fields.
@@ -123,7 +128,7 @@ pub fn install_panic_hook() {
             {
                 captured
                     .into_report("uncontained")
-                    .log(&uncontained_logger(), "Uncontained panic");
+                    .log_uncontained("Uncontained panic");
                 return;
             }
             // Nested boundaries set aside the capture of the panic they interrupt,
@@ -134,13 +139,12 @@ pub fn install_panic_hook() {
             // logs here as well.
             let _ = CAPTURED_PANIC.try_with(|slot| match slot.take() {
                 Some(unwinding) => {
-                    let logger = uncontained_logger();
                     unwinding
                         .into_report("unwinding")
-                        .log(&logger, "Unwinding panic");
+                        .log_uncontained("Unwinding panic");
                     captured
                         .into_report("uncontained")
-                        .log(&logger, "Uncontained panic");
+                        .log_uncontained("Uncontained panic");
                 }
                 None => slot.set(Some(captured)),
             });
@@ -808,6 +812,35 @@ mod tests {
             let _escapes = PanicsOnDrop("drop-during-unwind-test");
             panic!("first-unwind-test");
         });
+    }
+
+    #[test]
+    fn a_panic_from_a_destroyed_thread_local_prints_before_the_abort() {
+        thread_local! {
+            static ESCAPES: PanicsOnDrop = const { PanicsOnDrop("thread-local-drop-test") };
+        }
+
+        if !in_child() {
+            let (success, stderr) = run_child(
+                "a_panic_from_a_destroyed_thread_local_prints_before_the_abort",
+                &[(LOG_LEVEL_VARIABLE, "silent")],
+            );
+            assert!(!success, "{stderr}");
+            assert_eq!(
+                logged_error(&stderr, "[panic] Uncontained panic "),
+                "uncontained panicked: thread-local-drop-test"
+            );
+            return;
+        }
+
+        install_panic_hook();
+        let _ = std::thread::spawn(|| {
+            // Destructors run in reverse order of registration, so this one runs
+            // after the boundary's capture slot has been destroyed.
+            ESCAPES.with(|_| ());
+            let _ = contain_sync("test.thread_local", || ());
+        })
+        .join();
     }
 
     #[test]
