@@ -1,6 +1,6 @@
 {
   "Codex fork while a turn is running > forks ledger snapshots while native history trails and recovers after the turn": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "2": {
         "{{chatId1}}": [
@@ -792,7 +792,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           null,
