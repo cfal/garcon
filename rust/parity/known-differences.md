@@ -431,14 +431,16 @@ In `opencode-scripted-provider-upgrade` ("replays xAI PNG native tool
 attachments but omits GIFs without losing tool text"), the PNG and GIF Reads
 are issued in one model turn. Either can finish first. Only the six identity
 and path values that switch positions in the two `chat-messages` frames on
-worker-dials socket 1 are excluded. The fixture requires each correctly
+socket 1 are excluded on all three lanes. The fixture requires each correctly
 identified use and result once, adjacent at ordinals 3-4 or 5-6. Ordinal 7
 must still be the final reply, and the model must still replay only the PNG.
 
-Fresh samples at `f43a31e46` (Bun 1.4.3 and release Rust):
+Fresh samples at `12a8eb31d` on Local and `f43a31e46` on the dial lanes
+(Bun 1.4.3 and release Rust):
 
 | Lane | Original 1 | Original 2 | Original 3 | Native 1 | Native 2 |
 | --- | --- | --- | --- | --- | --- |
+| Local | PNG, GIF | PNG, GIF | PNG, GIF | PNG, GIF | GIF, PNG |
 | Controller-dials | PNG, GIF | PNG, GIF | PNG, GIF | PNG, GIF | PNG, GIF |
 | Worker-dials | PNG, GIF | PNG, GIF | PNG, GIF | PNG, GIF | GIF, PNG |
 
