@@ -16,7 +16,7 @@ interface Build { name: string; build: ServerBuild; controller: 'original' | 'ru
 interface Stats { cpuMicros: number; rssMiB: number; pids: number[] }
 interface Context {
   repoRoot: string;
-  releaseDir: string;
+  binaryDir: string;
   webBuildDir: string;
   builds: Build[];
   repetitions: number;
@@ -392,8 +392,8 @@ function terminalEvent<K extends TerminalStreamServerMessage['type']>(type: K, a
 
 async function remoteWorkloads(context: Context, build: Build, worker: Worker, round: number): Promise<void> {
   const env = { GARCON_TEST_CONTROLLER: build.controller,
-    GARCON_TEST_WORKER: worker, GARCON_TEST_RUST_CONTROLLER_BINARY: join(context.releaseDir, 'garcon-server'),
-    GARCON_TEST_RUST_EXECUTOR_BINARY: join(context.releaseDir, 'garcon-executor'), GARCON_TEST_RUST_COMBINED_BINARY: '' };
+    GARCON_TEST_WORKER: worker, GARCON_TEST_RUST_CONTROLLER_BINARY: join(context.binaryDir, 'garcon-server'),
+    GARCON_TEST_RUST_EXECUTOR_BINARY: join(context.binaryDir, 'garcon-executor'), GARCON_TEST_RUST_COMBINED_BINARY: '' };
   const previous = Object.fromEntries(Object.keys(env).map((key) => [key, process.env[key]]));
   const root = await mkdtemp(join(tmpdir(), 'garcon-bench-remote-'));
   const dirs = { root, project: join(root, 'project'), config: join(root, 'config'), workspace: join(root, 'workspace'), home: join(root, 'home') };

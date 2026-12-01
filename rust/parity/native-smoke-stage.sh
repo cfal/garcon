@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # Native smoke stage: nine provider-free Local suites, original against Rust/Rust, strict traces required.
 #
-# Run from the repository root on the build machine, after the release build:
+# Run from the repository root on the build machine, after the release or dist build:
 #   bash rust/parity/native-smoke-stage.sh
-# Release binaries are read from $GARCON_SMOKE_RELEASE_DIR (default /work/target/manager/release).
+# Binaries are read from the profile directory $GARCON_SMOKE_RELEASE_DIR (default /work/target/manager/release).
 # The stage fails on any assertion failure, trace difference, stale golden, partial stack, missing golden
 # or incomplete run. The runner's full output is kept in a log whose path is printed.
 set -uo pipefail
@@ -24,7 +24,7 @@ smoke_suites=(
 smoke_fail() { echo "native smoke: $1"; exit 2; }
 [ -f rust/parity/cli.ts ] || smoke_fail "run from the repository root (rust/parity/cli.ts not found in $PWD)"
 for smoke_bin in garcon-server garcon-executor; do
-  [ -x "$smoke_release/$smoke_bin" ] || smoke_fail "missing release binary $smoke_release/$smoke_bin"
+  [ -x "$smoke_release/$smoke_bin" ] || smoke_fail "missing binary $smoke_release/$smoke_bin"
 done
 # Shell goldens hold dash's diagnostic under the /usr/bin/sh spelling; another sh would fail every Shell trace.
 smoke_sh=$(command -v sh || true)
@@ -32,9 +32,9 @@ smoke_sh_real=$(readlink -f "$smoke_sh" 2>/dev/null || true)
 [ "$smoke_sh" = /usr/bin/sh ] && [ "$(basename "$smoke_sh_real")" = dash ] \
   || smoke_fail "setup: sh must be /usr/bin/sh resolving to dash for the Shell goldens (found ${smoke_sh:-none} -> ${smoke_sh_real:-none})"
 
-# The measured environment: Rust controller and executor from the release directory, original CLI,
+# The measured environment: Rust controller and executor from the profile directory, original CLI,
 # no combined binary, no raw trace retention. The runner sets backend, controller and worker per side.
-export CARGO_TARGET_DIR=${smoke_release%/release}
+export CARGO_TARGET_DIR=${smoke_release%/*}
 export GARCON_TEST_RUST_CONTROLLER_BINARY=$smoke_release/garcon-server
 export GARCON_TEST_RUST_EXECUTOR_BINARY=$smoke_release/garcon-executor
 unset GARCON_TEST_RUST_COMBINED_BINARY GARCON_TEST_RUST_CLI_BINARY GARCON_PARITY_RAW_TRACES

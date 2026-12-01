@@ -36,7 +36,7 @@ describe('the Bun the repository pins', () => {
     }
   });
 
-  test('fails when there is no workflow or it pins no Bun', async () => {
+  test('fails when there is no workflow, it pins no Bun or its pins disagree', async () => {
     const root = await mkdtemp(join(tmpdir(), 'garcon-pin-'));
     try {
       await expect(pinnedBunVersion(root)).rejects.toMatchObject({ code: 'ENOENT' });
@@ -46,6 +46,11 @@ describe('the Bun the repository pins', () => {
       // Quoted or not, the pin is read.
       await writeFile(join(root, PIN), '        with:\n          bun-version: "1.5.0"\n');
       expect(await pinnedBunVersion(root)).toBe('1.5.0');
+      // Every job pins the same Bun, or no single pin describes the recordings.
+      await writeFile(join(root, PIN), '          bun-version: 1.5.0\n          bun-version: \'1.5.0\'\n');
+      expect(await pinnedBunVersion(root)).toBe('1.5.0');
+      await writeFile(join(root, PIN), '          bun-version: 1.5.0\n          bun-version: 1.5.1\n');
+      await expect(pinnedBunVersion(root)).rejects.toThrow(`${PIN} pins more than one Bun version: 1.5.0, 1.5.1.`);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

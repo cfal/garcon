@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// Compares release server builds with the original. See rust/BENCHMARKS.md.
+// Compares the shipped (dist profile) server build with the original. See rust/BENCHMARKS.md.
 
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -18,9 +18,9 @@ import { measureWorkloads, renderWorkloads, type WorkloadData } from './src/benc
 import { originalBuild, startServer, type ParityDirectories, type ServerBuild, type StartedServer } from './src/environment.js';
 
 const repoRoot = resolve(import.meta.dir, '../..');
-const releaseDir = join(resolve(repoRoot, process.env.CARGO_TARGET_DIR ?? 'rust/target'), 'release');
-const benchBinary = join(releaseDir, 'garcon-bench');
-const serverBinary = join(releaseDir, 'garcon-server');
+const binaryDir = join(resolve(repoRoot, process.env.CARGO_TARGET_DIR ?? 'rust/target'), 'dist');
+const benchBinary = join(binaryDir, 'garcon-bench');
+const serverBinary = join(binaryDir, 'garcon-server');
 const webBuildDir = join(repoRoot, 'web/build');
 const benchmarkChat = parseChatId('1000000000000001');
 const benchmarkView = transcriptViewId('55555555-5555-4555-8555-555555555555');
@@ -288,7 +288,7 @@ if (phase === 'recheck' && !values.previous) throw new Error('--phase recheck re
 if (!Number.isSafeInteger(repetitions) || repetitions < 1 || !Number.isFinite(seconds) || seconds <= 0
   || !Number.isFinite(warmup) || warmup < 0 || !Number.isFinite(idleSeconds) || idleSeconds <= 0) throw new Error('Invalid sample duration or count');
 for (const required of [benchBinary, serverBinary, join(webBuildDir, 'index.html')]) {
-  if (!existsSync(required)) throw new Error(`Missing ${required}; run bun run build and bun run rust:build`);
+  if (!existsSync(required)) throw new Error(`Missing ${required}; run bun run build and cargo build --locked --profile dist --manifest-path rust/Cargo.toml`);
 }
 const metadata = { machine: hostname(), cpu: cpus()[0]?.model ?? 'unknown', cores: availableParallelism(),
   kernel: release(), bun: Bun.version, rustc: commandOutput(['rustc', '--version'], join(repoRoot, 'rust')),
@@ -299,7 +299,7 @@ const load: Sample[] = [];
 const processes: ProcessSample[] = [];
 const shutdownRechecks: ShutdownSample[] = [];
 const omissions: { name: string; configuration: string; clients: number; round: number; error: string }[] = [];
-const sizes = Object.fromEntries([process.execPath, serverBinary, join(releaseDir, 'garcon-executor'), join(releaseDir, 'garcon-cli')]
+const sizes = Object.fromEntries([process.execPath, serverBinary, join(binaryDir, 'garcon-executor'), join(binaryDir, 'garcon-cli')]
   .filter(existsSync).map((path) => [path.split('/').at(-1)!, statSync(path).size]));
 const bunDependencies = Number(commandOutput(['du', '--apparent-size', '--block-size=1', '--summarize', 'node_modules']).split(/\s+/)[0]);
 const webBytes = Number(commandOutput(['du', '--apparent-size', '--block-size=1', '--summarize', webBuildDir]).split(/\s+/)[0]);
@@ -389,7 +389,7 @@ if (phase === 'recheck') {
   }
 }
 
-if (phase !== 'core') await measureWorkloads({ repoRoot, releaseDir, webBuildDir, builds, repetitions,
+if (phase !== 'core') await measureWorkloads({ repoRoot, binaryDir, webBuildDir, builds, repetitions,
   processTree, record: save, data: workloads }, phase === 'recheck' ? 'remote' : 'all');
 
 function quantile(values: number[], q: number): number {

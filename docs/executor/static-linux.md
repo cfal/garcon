@@ -111,12 +111,13 @@ musl artifacts from those same sources. Use fresh config roots for each run.
 Do not change the product or update goldens to make a check pass.
 
 1. Build and package the musl worker as above. Build the host controller and
-   comparison worker with `cargo build --locked --release --manifest-path rust/Cargo.toml -p garcon-controller -p garcon-server -p garcon-executor`.
+   comparison worker with the shipped profile:
+   `cargo build --locked --profile dist --manifest-path rust/Cargo.toml -p garcon-controller -p garcon-server -p garcon-executor`.
    Record the source, toolchain versions, `stat -c %s` size, and SHA-256 of
    both executors.
 2. From the checkout root, set
    `static="$PWD/dist/rust-static-executor/garcon-executor-linux-x86_64-musl"`
-   and `host="$CARGO_TARGET_DIR/release"`. Run `file "$static"`, `ldd "$static"`,
+   and `host="$CARGO_TARGET_DIR/dist"`. Run `file "$static"`, `ldd "$static"`,
    `readelf -hW "$static"`, `readelf -lW "$static"`, and `readelf -dW "$static"`.
    Require x86-64, no `INTERP` program header and no `NEEDED` tag. A static PIE
    may still have a dynamic section. Run the mixed-process smoke with

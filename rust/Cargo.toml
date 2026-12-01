@@ -74,3 +74,15 @@ url = "2"
 
 [workspace.lints.clippy]
 await_holding_refcell_ref = "deny"
+
+# Builds the shipped artifacts. Tests and the parity gate stay on the default
+# release profile, since LTO-linking every test binary would multiply their
+# build time.
+[profile.dist]
+inherits = "release"
+lto = "thin"
+codegen-units = 1
+# Task-level panic containment depends on unwinding; abort would end the process.
+panic = "unwind"
+# debug and strip stay at the release defaults: no debug info, but the symbol
+# table is kept, so contained-panic backtraces still name their functions.
