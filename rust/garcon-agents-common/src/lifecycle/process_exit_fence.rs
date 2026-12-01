@@ -10,7 +10,6 @@ use std::time::Duration;
 use futures::future::{LocalBoxFuture, join_all};
 use garcon_interface::{execution::AgentExecutionAdmission, resources::ExecutorResult};
 use tokio::sync::watch;
-use tokio_util::sync::CancellationToken;
 
 use crate::execution::admission::assert_execution_open;
 
@@ -34,6 +33,24 @@ pub trait TerminatingProcess {
 #[error("A previous process for this session has not exited")]
 pub struct PreviousProcessNotExited;
 
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+#[error("Unconfirmed child exit: {}", .keys.join(", "))]
+pub struct UnconfirmedProcessExit {
+    keys: Vec<String>,
+}
+
+impl UnconfirmedProcessExit {
+    pub fn new(mut keys: Vec<String>) -> Self {
+        keys.sort_unstable();
+        keys.dedup();
+        Self { keys }
+    }
+
+    pub fn keys(&self) -> &[String] {
+        &self.keys
+    }
+}
+
 pub const DEFAULT_TIMINGS: TerminationTimings = TerminationTimings {
     term_ms: 5_000,
     kill_ms: 5_000,
@@ -42,7 +59,7 @@ pub const DEFAULT_TIMINGS: TerminationTimings = TerminationTimings {
 // One termination attempt. Its outcome is `None` until the attempt settles.
 struct Attempt {
     outcome: watch::Sender<Option<bool>>,
-    exited: CancellationToken,
+    observed: watch::Sender<Option<bool>>,
 }
 
 type Pending = Rc<RefCell<HashMap<String, Vec<Rc<Attempt>>>>>;
@@ -94,10 +111,8 @@ impl ProcessExitFence {
         F: FnOnce() + 'static,
     {
         let (outcome, mut settled) = watch::channel(None);
-        let attempt = Rc::new(Attempt {
-            outcome,
-            exited: CancellationToken::new(),
-        });
+        let (observed, observed_by_attempt) = watch::channel(None);
+        let attempt = Rc::new(Attempt { outcome, observed });
         self.pending
             .borrow_mut()
             .entry(key.to_owned())
@@ -108,7 +123,6 @@ impl ProcessExitFence {
         // observed, it reports the exit, clears the fence, and only then
         // settles what the attempt waits for.
         let exit = process.exited();
-        let (observed, observed_by_attempt) = watch::channel(None);
         let map = Rc::clone(&self.pending);
         let key = key.to_owned();
         let finished_attempt = attempt.clone();
@@ -123,9 +137,8 @@ impl ProcessExitFence {
                         map.remove(&key);
                     }
                 }
-                finished_attempt.exited.cancel();
             }
-            observed.send_replace(Some(exited));
+            finished_attempt.observed.send_replace(Some(exited));
         });
 
         // Exit observation, not signal delivery, releases admission.
@@ -202,21 +215,43 @@ impl ProcessExitFence {
         }
     }
 
-    /// Drains retirements after admission has closed, including children
-    /// whose bounded termination attempt ended without confirming exit.
-    pub async fn drain(&self) {
+    /// Waits for every observable exit, even past the termination deadline.
+    /// A permanently lost observation stays fenced and is reported after the
+    /// other children settle.
+    pub async fn drain(&self) -> Result<(), UnconfirmedProcessExit> {
         loop {
-            let pending: Vec<_> = self
-                .pending
-                .borrow()
-                .values()
-                .flatten()
-                .map(|attempt| attempt.exited.clone().cancelled_owned())
-                .collect();
-            if pending.is_empty() {
-                return;
+            let mut failed = Vec::new();
+            let mut pending = Vec::new();
+            for (key, attempts) in self.pending.borrow().iter() {
+                for attempt in attempts {
+                    if *attempt.observed.borrow() == Some(false)
+                        && attempt.outcome.borrow().is_some()
+                    {
+                        failed.push(key.clone());
+                    } else {
+                        pending.push(attempt.clone());
+                    }
+                }
             }
-            join_all(pending).await;
+            if pending.is_empty() {
+                return if failed.is_empty() {
+                    Ok(())
+                } else {
+                    Err(UnconfirmedProcessExit::new(failed))
+                };
+            }
+            join_all(pending.into_iter().map(|attempt| async move {
+                let mut observed = attempt.observed.subscribe();
+                if observed
+                    .wait_for(Option::is_some)
+                    .await
+                    .is_ok_and(|exit| *exit == Some(false))
+                {
+                    // A failed observer must not leave a later signal behind shutdown.
+                    let _ = attempt.outcome.subscribe().wait_for(Option::is_some).await;
+                }
+            }))
+            .await;
         }
     }
 }
@@ -243,6 +278,7 @@ mod tests {
     use tokio::io::AsyncReadExt;
     use tokio::process::{Child, Command};
     use tokio::task::LocalSet;
+    use tokio_util::sync::CancellationToken;
 
     /// Whether `error` is the reason a signal aborted with when nothing gave it one.
     fn aborted(error: &(dyn std::error::Error + 'static)) -> bool {
@@ -539,8 +575,45 @@ mod tests {
                 assert!(futures::poll!(&mut drain).is_pending());
 
                 second.exit.send_replace(Some(Ok(())));
-                drain.await;
+                drain.await.unwrap();
                 fence.assert_clear("second").unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn drain_reports_a_lost_observation_after_joining_the_other_child() {
+        LocalSet::new()
+            .run_until(async {
+                let fence = ProcessExitFence::new(PATIENT);
+                let lost = Scripted::new();
+                let confirmed = Scripted::new();
+                let lost_attempt =
+                    fence.terminate("lost", lost.clone(), || panic!("unobserved exit"));
+                let reap_count = Rc::new(Cell::new(0));
+                let _confirmed = fence.terminate("confirmed", confirmed.clone(), {
+                    let reap_count = reap_count.clone();
+                    move || reap_count.set(reap_count.get() + 1)
+                });
+                lost.exit.send_replace(Some(Err(())));
+                assert!(!lost_attempt.await);
+
+                let mut drain = std::pin::pin!(fence.drain());
+                assert!(futures::poll!(&mut drain).is_pending());
+                confirmed.exit.send_replace(Some(Ok(())));
+                let error = tokio::time::timeout(Duration::from_secs(1), drain)
+                    .await
+                    .expect("drain hung after the last observable exit")
+                    .unwrap_err();
+
+                assert_eq!(error.keys(), ["lost"]);
+                assert_eq!(reap_count.get(), 1);
+                assert_eq!(
+                    lost.signals.borrow().as_slice(),
+                    [TerminationSignal::Sigterm, TerminationSignal::Sigkill]
+                );
+                assert!(fence.assert_clear("lost").is_err());
+                fence.assert_clear("confirmed").unwrap();
             })
             .await;
     }
