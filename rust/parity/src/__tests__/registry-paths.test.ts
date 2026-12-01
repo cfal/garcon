@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { stat } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import legacyLaunchCohorts from '../../legacy-launch-cohorts.json';
 import nativeCounterparts from '../../suite-native-counterparts.json';
 import originalOnly from '../../suite-original-only.json';
 import regressions from '../../suite-trace-regressions.json';
@@ -18,6 +19,7 @@ test('parity registries reference existing repository files', async () => {
     'trace-unstable.json': traceExclusions.map(({ suite }) => suite),
     'suite-trace-regressions.json': Object.values(regressions.lanes).flatMap(entries => entries.map(({ suite }) => suite)),
     'known-differences.json': known.filter(({ scope }) => scope === 'suite').map(({ name }) => name),
+    'legacy-launch-cohorts.json': legacyLaunchCohorts.map(({ suite }) => suite),
   };
   const missing: string[] = [];
   for (const [registry, files] of Object.entries(registries)) {

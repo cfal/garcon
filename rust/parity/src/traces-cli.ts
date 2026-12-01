@@ -1,9 +1,11 @@
+import { createHash } from 'node:crypto';
 import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { isRecord } from '../../../common/json.js';
 import { parseJunit, type JunitFailure } from '../compare-junit.js';
+import legacyLaunchCohorts from '../legacy-launch-cohorts.json';
 import { pinnedBunVersion } from './bun-version.js';
 import { readKnownDifferences } from './known-differences.js';
 import { parseLane, type Lane } from './suite-lanes.js';
@@ -76,67 +78,82 @@ export function originalLaunchRejection(launches: ReadonlySet<string>, lane: Lan
   if (lane !== 'local' && !launches.has('worker:original')) return `No original worker launch in ${context}`;
 }
 
-const optionalText = (file: string) => readFile(file, 'utf8').catch((error: NodeJS.ErrnoException) => {
-  if (error.code !== 'ENOENT') throw error;
-  return undefined;
-});
+type LegacyLaunchDigest = {
+  launchLogSha256: string;
+  junitSha256: string;
+  traceSha256: string;
+  manifestSha256?: string;
+};
 
-export async function retainedOriginalSample(directory: string, lane: Lane, options?: {
-  allowLegacyLaunchSet?: boolean; reportLegacy?: (line: string) => void;
-}): Promise<string> {
-  const manifest = await optionalText(join(directory, RAW_CAPTURE_PROOF));
-  const proof: unknown = manifest === undefined ? {} : JSON.parse(manifest);
+export function matchLegacyLaunchCohorts(lane: Lane, suite: string, samples: readonly LegacyLaunchDigest[]): string[] {
+  return legacyLaunchCohorts.filter(cohort => cohort.lane === lane && cohort.suite === suite
+    && cohort.samples.length === samples.length
+    && cohort.samples.every((expected, index) => {
+      const actual = samples[index]!;
+      const manifestSha256 = 'manifestSha256' in expected ? expected.manifestSha256 : undefined;
+      return expected.launchLogSha256 === actual.launchLogSha256 && expected.junitSha256 === actual.junitSha256
+        && expected.traceSha256 === actual.traceSha256 && manifestSha256 === actual.manifestSha256;
+    })).map(cohort => cohort.id);
+}
+
+async function inspectRetainedSample(directory: string, lane: Lane, allowLegacy: boolean): Promise<{
+  trace: string; legacy?: LegacyLaunchDigest;
+}> {
+  const manifest = await readFile(join(directory, RAW_CAPTURE_PROOF)).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error;
+    return undefined;
+  });
+  const proof: unknown = manifest === undefined ? {} : JSON.parse(manifest.toString('utf8'));
   if (!isRecord(proof)) throw new Error(`Invalid capture proof in ${directory}`);
   if (proof.rejection !== undefined) throw new Error(`Rejected original capture in ${directory}: ${proof.rejection}`);
   const keys = ['launchLogSha256', 'junitSha256', 'traceSha256'] as const;
   const hasDigests = keys.some(key => Object.hasOwn(proof, key));
-  if (!hasDigests && !options?.allowLegacyLaunchSet) throw new Error(`Missing capture-time proof in ${directory}`);
+  if (!hasDigests && !allowLegacy) throw new Error(`Missing capture-time proof in ${directory}`);
   const reports = (await readdir(directory, { withFileTypes: true }))
     .filter(entry => entry.isFile() && entry.name.endsWith('.xml'));
   if (reports.length !== 1) throw new Error(`Expected one JUnit report in ${directory}`);
   const junit = join(directory, reports[0]!.name);
   const trace = join(directory, 'trace');
-  let xml: string;
-  let launches: string[];
   if (hasDigests) {
     const hash = (value: unknown) => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
     if (!keys.every(key => hash(proof[key]))) throw new Error(`Invalid capture-time digests in ${directory}`);
-    const { xml: report, launchLog, traceFiles, digests } = await readRawCaptureEvidence(trace, junit);
-    if (!traceFiles) throw new Error(`No retained JSONL traces in ${trace}`);
+  }
+  const { xml, launchLog, traceFiles, digests } = await readRawCaptureEvidence(trace, junit);
+  if (!traceFiles) throw new Error(`No retained JSONL traces in ${trace}`);
+  if (hasDigests) {
     for (const key of keys) {
       if (proof[key] !== digests[key]) throw new Error(`Retained capture digest mismatch (${key}) in ${directory}`);
     }
-    xml = report;
-    launches = launchLog.split('\n').filter(Boolean);
-  } else {
-    const launchLog = await optionalText(`${junit}.launches`);
-    // The historical strict-capture diagnostic also wrote a summary beside the real log.
-    const captureSummary = launchLog !== undefined && Object.keys(proof).length === 5
-      && isRecord(proof.outcomes) && isRecord(proof.metadata) && isRecord(proof.tests)
-      && Array.isArray(proof.failures) && proof.failures.length === 0;
-    if (manifest !== undefined && ((!captureSummary && Object.keys(proof).length !== 1) || !Array.isArray(proof.launches)
-      || !proof.launches.every(role => typeof role === 'string'))) throw new Error(`Not a recorder launch set in ${directory}`);
-    xml = await readFile(junit, 'utf8');
-    if (launchLog === undefined && manifest === undefined) throw new Error(`Missing retained launch evidence in ${directory}`);
-    const captured = manifest === undefined ? undefined : proof.launches as string[];
-    const observed = launchLog?.split('\n').filter(Boolean);
-    if (captured && observed) {
-      const fromManifest = new Set(captured);
-      const fromLog = new Set(observed);
-      if (fromManifest.size !== fromLog.size || [...fromLog].some(role => !fromManifest.has(role))) {
-        throw new Error(`Conflicting legacy launch evidence in ${directory}`);
-      }
-    }
-    launches = observed ?? captured!;
   }
   const failures: JunitFailure[] = [];
   if (!/<\/testsuites>\s*$/.test(xml) || !parseJunit(xml, failures).size || failures.length) {
     throw new Error(`Incomplete or failing original capture in ${directory}`);
   }
-  const rejection = originalLaunchRejection(new Set(launches), lane, directory);
+  const rejection = originalLaunchRejection(new Set(launchLog.split('\n').filter(Boolean)), lane, directory);
   if (rejection !== undefined) throw new Error(rejection);
-  if (!hasDigests) (options?.reportLegacy ?? console.log)(`${directory}: ${LEGACY_LAUNCH_NOTE}`);
-  return trace;
+  if (hasDigests) return { trace };
+  return { trace, legacy: { ...digests, manifestSha256: manifest && createHash('sha256').update(manifest).digest('hex') } };
+}
+
+export async function retainedOriginalSample(directory: string, lane: Lane): Promise<string> {
+  return (await inspectRetainedSample(directory, lane, false)).trace;
+}
+
+export async function retainedOriginalCohort(directories: readonly string[], lane: Lane, suite: string, allowLegacy: boolean): Promise<{
+  traces: string[]; legacyIds?: string[];
+}> {
+  const traces: string[] = [];
+  const legacy: LegacyLaunchDigest[] = [];
+  for (const directory of directories) {
+    const sample = await inspectRetainedSample(directory, lane, allowLegacy);
+    traces.push(sample.trace);
+    if (sample.legacy) legacy.push(sample.legacy);
+  }
+  if (!legacy.length) return { traces };
+  if (legacy.length !== directories.length) throw new Error('Cannot mix legacy and capture-time launch proof in a cohort');
+  const legacyIds = matchLegacyLaunchCohorts(lane, suite, legacy);
+  if (!legacyIds.length) throw new Error(`No approved legacy launch cohort for ${lane} ${suite}`);
+  return { traces, legacyIds };
 }
 
 const LEGACY_LAUNCH_NOTE = 'legacy launch set, no capture-time digest';
@@ -161,7 +178,7 @@ async function record(repoRoot: string, args: string[]): Promise<number> {
     try {
       const samples: Traces[] = [];
       const restartRefreshFrames: number[] = [];
-      let usedLegacyLaunchSet = false;
+      let offline: Awaited<ReturnType<typeof retainedOriginalCohort>> | undefined;
       const retained = rawRoot && join(rawRoot, lane, name);
       if (retained) {
         const entries = await readdir(retained, { withFileTypes: true });
@@ -169,13 +186,16 @@ async function record(repoRoot: string, args: string[]): Promise<number> {
         if (candidates.length !== runs) {
           throw new Error(`Expected ${runs} original samples in ${retained}, found ${candidates.length}; specify the captured count with --runs`);
         }
+        offline = await retainedOriginalCohort(
+          Array.from({ length: runs }, (_, index) => join(retained, `original-record-${index + 1}`)),
+          lane, name, allowLegacyLaunchSet,
+        );
+        if (offline.legacyIds) console.log(`${retained}: ${LEGACY_LAUNCH_NOTE} (${offline.legacyIds.join(', ')})`);
       }
       for (let index = 0; index < runs; index++) {
         let sample: string;
-        if (retained) {
-          sample = await retainedOriginalSample(join(retained, `original-record-${index + 1}`), lane, {
-            allowLegacyLaunchSet, reportLegacy: line => { usedLegacyLaunchSet = true; console.log(line); },
-          });
+        if (offline) {
+          sample = offline.traces[index]!;
         } else {
           sample = join(directory!, String(index));
           const junit = join(directory!, `${index}.xml`);
@@ -230,7 +250,7 @@ async function record(repoRoot: string, args: string[]): Promise<number> {
         const groups = declared.filter(entry => !('test' in entry)).length;
         console.log(`Recorded ${name}: ${recorded} tests, ${noise.length} wildcards, ${tests} tests, ${paths} paths, and ${groups + unstableBroadcasts.length} broadcast groups excluded` +
           (strict ? `, ${Object.values(golden.get(name) ?? {}).filter(isStrictGolden).length} with contract order at projection ${PROJECTION_VERSION}` : '') +
-          (usedLegacyLaunchSet ? `; ${LEGACY_LAUNCH_NOTE}` : ''));
+          (offline?.legacyIds ? `; ${LEGACY_LAUNCH_NOTE} (${offline.legacyIds.join(', ')})` : ''));
       }
     } catch (error) {
       console.error(`${name}: ${error instanceof Error ? error.message : String(error)}`);

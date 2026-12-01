@@ -1,13 +1,14 @@
-import { expect, spyOn, test } from 'bun:test';
+import { expect, test } from 'bun:test';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+import legacyLaunchCohorts from '../../legacy-launch-cohorts.json';
 import { PIN } from '../bun-version.js';
 import { PROJECTION_VERSION } from '../chat-order.js';
 import { compareSuiteTrace, loadSuiteTraces, trackTraceRegressions } from '../suite-trace-check.js';
 import { laneBackends, parseLane } from '../suite-lanes.js';
 import { suitesCli } from '../suites-cli.js';
-import { retainedOriginalSample, tracesCli } from '../traces-cli.js';
+import { matchLegacyLaunchCohorts, retainedOriginalCohort, retainedOriginalSample, tracesCli } from '../traces-cli.js';
 import { RAW_TRACES_VARIABLE, compareTraces, groupTrace, mergeTraces, readTraces, recordStrictTraces, retainRawCapture, strictGolden, writeTraces,
   type Traces } from '../traces.js';
 import type { TraceRecord } from '../trace-sink.js';
@@ -554,7 +555,7 @@ test('a remote rebuild requires proof, and a rejected rerun replaces stale raw f
     const log = join(kept, 'junit.xml.launches');
     await rm(log);
     await expect(retainedOriginalSample(kept, 'controller-dials')).rejects.toThrow('Missing retained launch log');
-    await expect(retainedOriginalSample(kept, 'controller-dials', { allowLegacyLaunchSet: true })).rejects.toThrow('Missing retained launch log');
+    await expect(retainedOriginalCohort([kept], 'controller-dials', suite, true)).rejects.toThrow('Missing retained launch log');
     await writeFile(log, launchLog + '\n');
     await expect(retainedOriginalSample(kept, 'controller-dials')).rejects.toThrow('digest mismatch (launchLogSha256)');
     await writeFile(log, launchLog);
@@ -576,36 +577,47 @@ test('a remote rebuild requires proof, and a rejected rerun replaces stale raw f
   }
 });
 
-test('legacy launch evidence needs opt-in and is not inferred from a receipt', async () => {
+test('the legacy flag rejects a planted sidecar or launch-set manifest', async () => {
   const root = await mkdtemp(join(tmpdir(), 'garcon-legacy-launch-proof-'));
   try {
     const junit = join(root, 'junit.xml'), proof = join(root, 'capture.json');
     await writeFile(junit, '<testsuites><testsuite><testcase name="one" /></testsuite></testsuites>');
-    const report: string[] = [];
-    const options = { allowLegacyLaunchSet: true, reportLegacy: (line: string) => report.push(line) };
-    await expect(retainedOriginalSample(root, 'local', options)).rejects.toThrow('Missing retained launch evidence');
+    await mkdir(join(root, 'trace', dirname(suite)), { recursive: true });
+    await writeFile(join(root, 'trace', suite + '.jsonl'), '{}\n');
+    const rebuild = () => retainedOriginalCohort([root, root, root], 'controller-dials', suite, true);
+    await expect(rebuild()).rejects.toThrow('Missing retained launch log');
     const launches = ['controller:original', 'worker:original'];
-    await writeFile(proof, JSON.stringify({ launches, retrospectiveEvidence: 'wrapper receipt' }));
-    await expect(retainedOriginalSample(root, 'controller-dials', options)).rejects.toThrow('Not a recorder launch set');
     await writeFile(proof, JSON.stringify({ rejection: 'No launch file retained' }));
-    await expect(retainedOriginalSample(root, 'controller-dials', options)).rejects.toThrow('Rejected original capture');
+    await expect(rebuild()).rejects.toThrow('Rejected original capture');
     await writeFile(proof, JSON.stringify({ launches }));
     await expect(retainedOriginalSample(root, 'controller-dials')).rejects.toThrow('Missing capture-time proof');
-    expect(await retainedOriginalSample(root, 'controller-dials', options)).toBe(join(root, 'trace'));
-    await rm(proof);
+    await expect(rebuild()).rejects.toThrow('Missing retained launch log');
     await writeFile(`${junit}.launches`, launches.join('\n') + '\n');
+    await expect(rebuild()).rejects.toThrow('No approved legacy launch cohort');
+    await rm(proof);
     await expect(retainedOriginalSample(root, 'controller-dials')).rejects.toThrow('Missing capture-time proof');
-    expect(await retainedOriginalSample(root, 'controller-dials', options)).toBe(join(root, 'trace'));
-    const summary = { launches, outcomes: {}, metadata: {}, tests: {}, failures: [] };
-    await writeFile(proof, JSON.stringify({ ...summary, launches: ['controller:original'] }));
-    await expect(retainedOriginalSample(root, 'controller-dials', options)).rejects.toThrow('Conflicting legacy launch evidence');
-    await writeFile(proof, JSON.stringify(summary));
-    expect(await retainedOriginalSample(root, 'controller-dials', options)).toBe(join(root, 'trace'));
-    await rm(`${junit}.launches`);
-    await expect(retainedOriginalSample(root, 'controller-dials', options)).rejects.toThrow('Not a recorder launch set');
-    expect(report).toEqual(Array(3).fill(`${root}: legacy launch set, no capture-time digest`));
+    await expect(rebuild()).rejects.toThrow('No approved legacy launch cohort');
   } finally {
     await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('legacy approval binds the lane, suite and every ordered sample digest to its cohort ID', () => {
+  expect(legacyLaunchCohorts).toHaveLength(37);
+  expect(new Set(legacyLaunchCohorts.map(cohort => cohort.id)).size).toBe(37);
+  for (const cohort of legacyLaunchCohorts) {
+    expect(cohort.samples).toHaveLength(3);
+    const lane = parseLane(cohort.lane);
+    expect(matchLegacyLaunchCohorts(lane, cohort.suite, cohort.samples)).toContain(cohort.id);
+  }
+  const { lane, suite, samples } = legacyLaunchCohorts.find(cohort => cohort.samples.some(sample => 'manifestSha256' in sample))!;
+  const matches = (samplesToCheck: typeof samples) => matchLegacyLaunchCohorts(parseLane(lane), suite, samplesToCheck);
+  expect(matchLegacyLaunchCohorts(lane === 'local' ? 'controller-dials' : 'local', suite, samples)).toEqual([]);
+  expect(matchLegacyLaunchCohorts(parseLane(lane), suite + '.other', samples)).toEqual([]);
+  expect(matches(samples.slice(1))).toEqual([]);
+  expect(matches([...samples].reverse())).toEqual([]);
+  for (const key of ['launchLogSha256', 'junitSha256', 'traceSha256', 'manifestSha256'] as const) {
+    expect(matches([{ ...samples[0]!, [key]: '0'.repeat(64) }, ...samples.slice(1)])).toEqual([]);
   }
 });
 
@@ -717,19 +729,14 @@ test(${JSON.stringify(title)}, async () => {
     expect(await Bun.file(join(offline, `${suite}.json`)).exists()).toBe(false);
 
     await writeFile(join(root, 'rust/parity/trace-unstable.json'), '[]');
-    for (const n of [1, 2, 3]) await rm(join(suiteDir, `original-record-${n}`, 'capture.json'));
+    const cohort = [1, 2, 3].map(n => join(suiteDir, `original-record-${n}`));
+    await rm(join(cohort[0]!, 'capture.json'));
+    await expect(retainedOriginalCohort(cohort, 'local', suite, true)).rejects.toThrow('Cannot mix legacy and capture-time');
+    for (const sample of cohort.slice(1)) await rm(join(sample, 'capture.json'));
     expect(await tracesCli([...rebuild, '--runs', '3'], root)).toBe(1);
     expect(await Bun.file(join(offline, `${suite}.json`)).exists()).toBe(false);
-    const logs = spyOn(console, 'log');
-    try {
-      expect(await tracesCli([...rebuild, '--runs', '3', '--allow-legacy-launch-set'], root)).toBe(0);
-      const lines = logs.mock.calls.map(args => args.join(' '));
-      expect(lines.filter(line => line.endsWith('legacy launch set, no capture-time digest'))).toHaveLength(4);
-      expect(lines.some(line => line.startsWith(`Recorded ${suite}`) && line.endsWith('legacy launch set, no capture-time digest'))).toBe(true);
-    } finally {
-      logs.mockRestore();
-    }
-    expect(await readFile(join(offline, `${suite}.json`), 'utf8')).toBe(recorded);
+    expect(await tracesCli([...rebuild, '--runs', '3', '--allow-legacy-launch-set'], root)).toBe(1);
+    expect(await Bun.file(join(offline, `${suite}.json`)).exists()).toBe(false);
   } finally {
     if (previous === undefined) delete process.env[RAW_TRACES_VARIABLE];
     else process.env[RAW_TRACES_VARIABLE] = previous;
