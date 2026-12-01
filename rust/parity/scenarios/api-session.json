@@ -1,6 +1,6 @@
 {
   "name": "api-session",
-  "description": "Authenticated JSON APIs through the front door: auth status and login failures, the login rate limiter, workspace reads and writes, unknown routes, and the CLI controller fence.",
+  "description": "Authenticated JSON APIs: auth status and login failures, the login rate limiter, workspace reads and writes, unknown routes, and the CLI controller fence.",
   "steps": [
     {
       "name": "auth-status",

@@ -77,16 +77,6 @@ export interface CapturedSocket {
 
 export type Capture = CapturedExchange | CapturedSocket;
 
-function isUnportedFrame(frame: Json): boolean {
-  return isObject(frame) && frame.garconRsUnported === true;
-}
-
-export function isUnported(capture: Capture): boolean {
-  const status = 'status' in capture ? capture.status : capture.refusal?.status;
-  return (status === 501 && capture.rawHeaders?.get('x-garcon-rs-unported') === '1')
-    || ('frames' in capture && capture.frames.some(isUnportedFrame));
-}
-
 function base64Url(input: string | Buffer): string {
   return Buffer.from(input).toString('base64url');
 }
@@ -341,11 +331,9 @@ async function captureWebSocket(server: StartedServer, step: WebSocketStep, plac
       const matched = typeof requestId === 'string' && requestIds.has(requestId);
       const terminal = attachmentIds.size > 0 ? parseTerminalStreamServerMessage(frame) : null;
       const matchedTerminal = terminal?.attachmentId !== undefined && attachmentIds.has(terminal.attachmentId);
-      const uncorrelatedUnportedFault = requestId === undefined && isObject(frame)
-        && frame.type === 'ws-fault' && isUnportedFrame(frame);
       const driftNotice = activeChat !== undefined && isObject(frame)
         && frame.type === 'chat-operational-notice' && frame.chatId === activeChat;
-      if (!matched && !matchedTerminal && !uncorrelatedUnportedFault && !driftNotice) return;
+      if (!matched && !matchedTerminal && !driftNotice) return;
       frames.push(frame);
       if (step.frames !== undefined && frames.length >= step.frames) {
         finish();

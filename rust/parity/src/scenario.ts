@@ -32,8 +32,7 @@ export interface WebSocketStep {
   send?: Json[];
   // After opening the socket, activate this chat and collect its drift notice.
   activateChat?: string;
-  // Replies carry a `clientRequestId` or terminal `attachmentId` the step sent,
-  // except for unported faults.
+  // Replies carry a `clientRequestId` or terminal `attachmentId` the step sent.
   // They are collected until `frames` arrive, the socket closes, or the
   // socket stays quiet for `quietMs`. Unsolicited broadcasts are not
   // recorded, since their timing is not controlled by the step.

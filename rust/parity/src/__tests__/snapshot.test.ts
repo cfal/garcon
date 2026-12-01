@@ -156,7 +156,7 @@ describe('diskSnapshot', () => {
     expect(expected).toEqual({ directories: { config: '0700', workspace: '0700', 'workspace/empty': '0700' }, files: {} });
     const golden = { scenario: 'directories', cases: [{ name: DISK_SNAPSHOT, expected, noise: [] }] };
     const replay = async () => compareScenario(golden, [{
-      name: DISK_SNAPSHOT, capture: await diskSnapshot(dirs, identity), fallbacks: [],
+      name: DISK_SNAPSHOT, capture: await diskSnapshot(dirs, identity),
     }], golden.scenario).cases[0]?.difference;
     expect(await replay()).toBeNull();
 
@@ -219,7 +219,7 @@ describe('diskSnapshot', () => {
     });
     const golden = { scenario: 'uuid-files', cases: [{ name: DISK_SNAPSHOT, expected: first, noise: [] }] };
     const replay = compareScenario(golden, [{
-      name: DISK_SNAPSHOT, capture: await make(leftId, rightId, false), fallbacks: [],
+      name: DISK_SNAPSHOT, capture: await make(leftId, rightId, false),
     }], golden.scenario);
     expect(replay.cases[0]?.difference).not.toBeNull();
   });

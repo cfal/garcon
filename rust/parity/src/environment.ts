@@ -5,7 +5,7 @@ import { parseChatId } from '../../../common/chat-id.js';
 import { Deferred, withTimeout } from '../../../integration-tests/support/deferred.js';
 import { FakeChatCompletionsModel, chatCompletionsText, type HeldChatCompletionsTurn } from '../../../integration-tests/support/fake-chat-completions-model.js';
 import { fixtureAuthToken, prepareFixtureAuth } from '../../../integration-tests/support/fixture-auth.js';
-import { frontDoorEnvironment, isolatedEnvironment, pumpLines } from '../../../integration-tests/support/garcon-process.js';
+import { isolatedEnvironment, pumpLines } from '../../../integration-tests/support/garcon-process.js';
 import { runFixtureGit, runFixtureGitAt } from '../../../integration-tests/support/git-fixture.js';
 import { seedClaudeDrift, seedReplayPages } from './ledger-fixture.js';
 
@@ -56,8 +56,7 @@ export interface StartedServer {
   token: string;
   credentials: ParityCredentials;
   dirs: ParityDirectories;
-  fallbackLogPath: string;
-  // The spawned process; behind the front door the original is its child.
+  // The spawned controller process.
   pid: number;
   // From spawn until the server announced its URL.
   startupMs: number;
@@ -111,7 +110,9 @@ export function originalBuild(): ServerBuild {
 }
 
 export function commandBuild(command: string): ServerBuild {
-  return { label: command, command: command.split(/\s+/).filter(Boolean), settleMs: DEFERRED_WRITE_SETTLE_MS };
+  const args = command.trim().split(/\s+/).filter(Boolean);
+  if (args.length === 0) throw new Error('--build requires a native controller command');
+  return { label: 'native', command: args, settleMs: DEFERRED_WRITE_SETTLE_MS };
 }
 
 // The modes the original gives its own files and directories, so that a
@@ -329,7 +330,7 @@ export async function startServer(repoRoot: string, build: ServerBuild, options:
   const unprovisioned = options.account === 'none';
   let model: FakeChatCompletionsModel | undefined;
   let heldTurns: HeldChatCompletionsTurn[] = [];
-  const { path, credentials, fallbackLogPath, fixture } = await (async () => {
+  const { path, credentials, fixture } = await (async () => {
     const path = await createToolPath(dirs.root);
     if (options.agentCliFixture === 'fail-start') {
       const failure = join(path, 'fail-agent-start');
@@ -356,11 +357,9 @@ export async function startServer(repoRoot: string, build: ServerBuild, options:
       model = FakeChatCompletionsModel.start();
       heldTurns = await seedModelFixture(dirs, model, options.modelFixture);
     }
-    const fallbackLogPath = join(dirs.root, 'fallback.log');
-    await writeFile(fallbackLogPath, '');
     // The loopback model the provider points at listens on a port of its own.
     if (model) fixture.push([model.baseUrl, '{{modelOrigin}}']);
-    return { path, credentials, fallbackLogPath, fixture };
+    return { path, credentials, fixture };
   })().catch(async (error: unknown) => {
     model?.stop();
     await rm(dirs.root, { recursive: true, force: true });
@@ -396,8 +395,6 @@ export async function startServer(repoRoot: string, build: ServerBuild, options:
       env: isolatedEnvironment(dirs.homeDir, {
         TZ: 'UTC',
         LANG: 'C.UTF-8',
-        ...frontDoorEnvironment(),
-        GARCON_RS_FALLBACK_LOG: fallbackLogPath,
         GARCON_WEB_BUILD_DIR: options.webBuildDir ?? join(repoRoot, WEB_BUILD_FIXTURE),
         ...options.environment,
         PATH: path,
@@ -449,7 +446,6 @@ export async function startServer(repoRoot: string, build: ServerBuild, options:
           : session,
         credentials,
         dirs,
-        fallbackLogPath,
         fixture,
         pid: child.pid,
         startupMs,

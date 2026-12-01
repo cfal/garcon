@@ -1,4 +1,28 @@
-# Trace Recording Provenance
+# Parity Harness
+
+## Scenario Replay
+
+Run the original against its own recordings, then replay the release Rust
+controller:
+
+```bash
+bun run parity:replay
+bun run parity:replay:native
+```
+
+For a release binary outside the default target directory, use
+`bun rust/parity/cli.ts replay --build "$CARGO_TARGET_DIR/release/garcon-server" --report rust/parity/replay-report-native.md`.
+`--build` always selects the native approvals; without it, the original
+must match its recording without approvals. Rust is launched directly with
+no controller selector. The TypeScript original remains the reference,
+launched directly from its current location and from `legacy/` after the
+final restructuring.
+
+The benchmark driver now compares the original and native Rust directly.
+Its `--previous` input must come from the new two-stack format; the older
+three-stack report remains a historical measurement.
+
+## Trace Recording Provenance
 
 The recorder writes the launch proof and its digests. They are not
 forgery-proof: someone who replaces the retained files and recomputes the

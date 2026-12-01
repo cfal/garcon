@@ -22,7 +22,6 @@ const server = {
     projectDir: '/tmp/garcon-parity-1/project',
     homeDir: '/tmp/garcon-parity-1/home',
   },
-  fallbackLogPath: '/tmp/garcon-parity-1/fallback.log',
   fixture: [],
   pid: 4100,
   startupMs: 1,
