@@ -7,7 +7,7 @@ import { isRecord } from '../../../common/json.js';
 import { parseJunit, type JunitFailure } from '../compare-junit.js';
 import legacyLaunchCohorts from '../legacy-launch-cohorts.json';
 import { pinnedBunVersion } from './bun-version.js';
-import { readKnownDifferences } from './known-differences.js';
+import { readKnownDifferences, suiteKnownDifferencesForLane } from './known-differences.js';
 import { laneBackends, parseLane, type Lane } from './suite-lanes.js';
 import { originalTraceCensus } from './suite-evidence-census.js';
 import { originalLaunchRejection } from './suite-outcomes.js';
@@ -360,7 +360,7 @@ export async function tracesCli(args: string[], repoRoot: string): Promise<numbe
       const expected = await readTraces(paths[0]!, 'json', declared);
       const excluded = { restartMetadataRefresh: 0 };
       const actual = await readTraces(paths[1]!, 'jsonl', broadcastsOnly, excluded);
-      const known = await readKnownDifferences(repoRoot);
+      const known = suiteKnownDifferencesForLane(await readKnownDifferences(repoRoot), lane);
       const exclusions = broadcastsOnly ? broadcastExclusions(declared) : declared;
       if (expected.size === 0 && !exclusions.some(entry => isUnstableOriginal(entry) && actual.has(entry.suite))) {
         throw new Error('No golden traces found');

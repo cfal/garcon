@@ -45,6 +45,42 @@ test('loads lane goldens and detects omitted or reordered browser broadcasts', a
   }
 });
 
+test('a suite approval is neither required nor applied outside its declared lanes', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'garcon-suite-known-lanes-'));
+  const suite = 'integration-tests/tests/server/known-lanes.test.ts';
+  const local = 'keeps notes (local)';
+  const remote = 'keeps notes (remote)';
+  const trace = (label: string, status: string) => ({ broadcasts: { notes: [label, status] } });
+  const original: Traces = new Map([[suite, { [local]: trace('notes', 'original') }]]);
+  const native: Traces = new Map([[suite, { [local]: trace('notes', 'native') }]]);
+  const path = '$.broadcasts.notes[1]';
+  const approval = { suite, path, result: 'native', reason: 'Fixture difference', lanes: ['controller-dials'] };
+  try {
+    await writeTraces(join(root, 'rust/parity/suite-traces/local'), original);
+    const dialGolden: Traces = new Map([[suite, { ...original.get(suite), [remote]: trace('notes', 'original') }]]);
+    const dialNative: Traces = new Map([[suite, { ...native.get(suite), [remote]: trace('notes', 'native') }]]);
+    await writeTraces(join(root, 'rust/parity/suite-traces/controller-dials'), dialGolden);
+    await writeFile(join(root, 'rust/parity/known-differences.json'), JSON.stringify([
+      { ...approval, case: local }, { ...approval, case: remote },
+    ]));
+    await writeFile(join(root, 'rust/parity/trace-unstable.json'), '[]');
+    await writeFile(join(root, 'rust/parity/suite-trace-regressions.json'), '{"lanes":{}}');
+    const localFixtures = (await loadSuiteTraces(root, 'local'))!;
+    expect(compareSuiteTrace(suite, localFixtures, original, 'rust').problems).toEqual([]);
+    expect(compareSuiteTrace(suite, localFixtures, native, 'rust').problems).toMatchObject([
+      { test: local, difference: { path, actual: '"native"' } },
+    ]);
+    const dialFixtures = (await loadSuiteTraces(root, 'controller-dials'))!;
+    expect(compareSuiteTrace(suite, dialFixtures, dialNative, 'rust').problems).toEqual([]);
+    expect(compareSuiteTrace(suite, dialFixtures, dialNative, 'original').problems).toHaveLength(2);
+    expect(compareSuiteTrace(suite, { ...dialFixtures, goldens: original }, native, 'rust').problems).toMatchObject([
+      { test: remote, difference: { path, actual: '(case no longer recorded)' } },
+    ]);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test('a pathless exclusion cannot hide a strict golden on any lane it covers', async () => {
   const root = await mkdtemp(join(tmpdir(), 'garcon-excluded-strict-golden-'));
   const suite = 'integration-tests/tests/server/test-level-exclusion.test.ts';

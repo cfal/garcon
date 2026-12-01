@@ -64,6 +64,21 @@ test('retains build labels only on scenario approvals and rejects ambiguous list
   expect(() => parseKnownDifferences([{ ...entry, suite: 'fixture.test.ts', buildLabels: ['native'] }])).toThrow('buildLabels');
 });
 
+test('accepts distinct suite lanes and rejects overlapping approvals', () => {
+  const { scenario: _scenario, ...entry } = example;
+  const suite = { ...entry, suite: 'fixture.test.ts' };
+  const dial = { ...suite, lanes: ['controller-dials', 'worker-dials'] };
+  const local = { ...suite, lanes: ['local'] };
+  expect(parseKnownDifferences([dial, local]).map(approval => approval.lanes)).toEqual([dial.lanes, local.lanes]);
+  for (const lanes of [[], ['invalid'], ['local', 'local'], ['local', null], 'local', null]) {
+    expect(() => parseKnownDifferences([{ ...suite, lanes }])).toThrow('lanes');
+  }
+  expect(() => parseKnownDifferences([{ ...example, lanes: ['local'] }])).toThrow('lanes');
+  for (const pair of [[dial, { ...dial, lanes: ['worker-dials'] }], [suite, local], [local, suite]]) {
+    expect(() => parseKnownDifferences(pair)).toThrow('Duplicate known difference');
+  }
+});
+
 test('scopes exact results and stale approvals to matching build labels', () => {
   const { scenario, case: name, path } = listenerDifference;
   const golden = { scenario, cases: [{ name, expected: { status: 431, headers: { connection: 'close' } }, noise: [] }] };
