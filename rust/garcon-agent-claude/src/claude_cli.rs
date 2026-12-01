@@ -15,7 +15,7 @@ use garcon_agents_common::{
         DEFAULT_IDLE_SESSION_MAX_AGE_MS, DEFAULT_IDLE_SESSION_PURGE_INTERVAL_MS, IdleSessionPurger,
     },
 };
-use garcon_base::event_loop::microtask_hop;
+use garcon_base::{event_loop::microtask_hop, panic_containment::contain_sync};
 use garcon_contract::{
     chat_modes::{ClaudeThinkingMode, PermissionMode, ThinkingMode},
     chat_types::{AssistantMessage, ChatMessage, CompactionMessage, ErrorMessage},
@@ -85,7 +85,7 @@ use crate::{
         CLAUDE_STEER_IDLE_FENCE_TIMEOUT, CLAUDE_STEER_WRITE_TIMEOUT, ClaudeSteeringController,
         ClaudeSteeringControllerOptions,
     },
-    turn_publisher::ClaudeTurnPublisher,
+    turn_publisher::{ClaudeTurnPublisher, log_panic},
     user_input::{
         ClaudeUserInputFrameOptions, build_claude_initial_user_content,
         build_claude_user_input_frame,
@@ -832,7 +832,7 @@ impl ClaudeCli {
             self.fail_session(&session, message);
             self.retire_process_in_background(&session);
         } else {
-            (operation.publish)(AgentRuntimeEvent::RunEnded {
+            let ended = AgentRuntimeEvent::RunEnded {
                 run_id: operation.run_id,
                 outcome: ProviderRunOutcome::Failed {
                     error: Some(AgentRunFailureDetail {
@@ -841,7 +841,20 @@ impl ClaudeCli {
                     }),
                 },
                 working_directory: None,
-            });
+            };
+            if let Err(report) =
+                contain_sync("claude.turn.publish", || (operation.publish)(ended))
+            {
+                log_panic(
+                    self.logger.as_ref(),
+                    "Claude publisher rejected a failed start event",
+                    &report,
+                    [
+                        ("agentSessionId", json!(agent_session_id)),
+                        ("eventType", json!("run-ended")),
+                    ],
+                );
+            }
         }
     }
 

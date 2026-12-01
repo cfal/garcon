@@ -262,6 +262,38 @@ async fn steerable_listener_panic_does_not_strand_the_turn() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_rejected_failed_start_event_is_logged_without_unwinding() {
+    use garcon_agents_common::execution::runtime_events::AgentRuntimeEvent;
+    use garcon_base::panic_containment::test_fault;
+
+    const FAULT: &str = "claude.test.failed_start_listener";
+    let fixture = fixture();
+    let events = Events::default();
+    run(fixture.spawner.clone(), async {
+        let _fault = test_fault::arm_once(FAULT);
+        let mut operation = events.operation("run-a");
+        let publish = operation.publish;
+        operation.publish = Rc::new(move |event| {
+            if matches!(&event, AgentRuntimeEvent::RunEnded { .. }) {
+                test_fault::maybe_panic(FAULT);
+            }
+            publish(event);
+        });
+        fixture.runtime.fail_claude_internal_session(
+            "unknown-session",
+            "Synthetic start failure".into(),
+            operation,
+        );
+        assert!(events.types().is_empty());
+        let rejected = fixture.logger.at("error");
+        assert_eq!(rejected.len(), 1);
+        assert_eq!(rejected[0].0, "Claude publisher rejected a failed start event");
+        fixture.runtime.shutdown().await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn logs_terminal_result_diagnostics_without_logging_result_content() {
     let fixture = fixture();
     run(fixture.spawner.clone(), async {

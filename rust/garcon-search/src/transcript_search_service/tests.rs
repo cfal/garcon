@@ -1647,7 +1647,11 @@ async fn a_panicked_ingest_job_fails_alone_and_the_queue_drains() {
             let states = service.chat_states().await.unwrap();
             let state = states.iter().find(|state| state.chat_id == CHAT).unwrap();
             assert_eq!(state.indexed_through, 1);
-            assert_ne!(state.status, SearchChatStatus::Indexed);
+            assert_eq!(state.status, SearchChatStatus::Failed);
+            assert_eq!(
+                state.last_error_code.as_deref(),
+                Some("SEARCH_INDEX_UNAVAILABLE")
+            );
 
             let resumed_after = Rc::new(Cell::new(None));
             let mut retry = sync_request(CHAT, 2, Vec::new());
@@ -1668,6 +1672,76 @@ async fn a_panicked_ingest_job_fails_alone_and_the_queue_drains() {
                 .await
                 .unwrap();
             assert_eq!(found.page.total, 1);
+            service.close().await;
+        })
+        .await;
+}
+
+/// Signals when the job reaches its source, then holds it there.
+struct HeldSource {
+    entered: Option<oneshot::Sender<()>>,
+    release: Option<oneshot::Receiver<()>>,
+}
+
+#[async_trait(?Send)]
+impl SearchFrameSource for HeldSource {
+    async fn next(&mut self) -> Result<Option<TranscriptSearchSyncFrame>, Box<dyn Error>> {
+        if let Some(entered) = self.entered.take() {
+            let _ = entered.send(());
+        }
+        if let Some(release) = self.release.take() {
+            let _ = release.await;
+        }
+        Ok(None)
+    }
+}
+
+#[tokio::test]
+async fn a_dropped_ingest_drain_releases_its_claims() {
+    let dir = directory();
+    let service = service(dir.path(), Rc::new(Logs::default()));
+    let signal = CancellationToken::new();
+    let first = LocalSet::new();
+    let _release = first
+        .run_until(async {
+            service.enable(&signal).await.unwrap();
+            let (entered, at_source) = oneshot::channel();
+            let (release, held) = oneshot::channel();
+            let held = RefCell::new(Some((entered, held)));
+            let mut request = sync_request(CHAT, 1, Vec::new());
+            request.source = Rc::new(move |_| {
+                let (entered, release) = held.borrow_mut().take().unwrap();
+                Box::new(HeldSource {
+                    entered: Some(entered),
+                    release: Some(release),
+                })
+            });
+            tokio::task::spawn_local({
+                let service = service.clone();
+                async move { service.sync_chat(request).await }
+            });
+            at_source.await.unwrap();
+            assert_eq!(service.ingest.borrow().queued(), 1);
+            release
+        })
+        .await;
+    drop(first);
+    assert_eq!(service.ingest.borrow().queued(), 0);
+    assert!(service.ingest.borrow().progress.is_none());
+
+    LocalSet::new()
+        .run_until(async {
+            service
+                .sync_chat(sync_request(
+                    CHAT,
+                    1,
+                    vec![TranscriptSearchSyncFrame {
+                        rows: vec![row(1, "Synthetic #731.")],
+                        advance_to: 1,
+                    }],
+                ))
+                .await
+                .unwrap();
             service.close().await;
         })
         .await;

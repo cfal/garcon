@@ -125,5 +125,6 @@ pub(crate) fn log_panic(
         .chain(context_fields)
         .map(|(key, value)| (key.to_owned(), Opaque::from_value(value))),
     );
-    logger.error(context, Some(&fields));
+    // A failing logger must not undo the boundary that is reporting the panic.
+    let _ = contain_sync("claude.panic_log", || logger.error(context, Some(&fields)));
 }

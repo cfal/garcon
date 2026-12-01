@@ -592,6 +592,102 @@ async fn a_panicked_scan_releases_its_slot_and_scans_again_only_on_request() {
     .await;
 }
 
+fn scanner_with_clock(
+    fixture: &Fixture,
+    read: Answer<ListPullRequestsRequest, PullRequestListResult>,
+    clock: Rc<dyn Clock>,
+) -> Rc<PullRequestReviewScanner> {
+    Rc::new(PullRequestReviewScanner::new(
+        PullRequestReviewScannerDeps {
+            store: fixture.store.clone(),
+            executors: Rc::new(Executors(Rc::new(Gh::new(
+                read,
+                unused(),
+                unused(),
+                unused(),
+            )))),
+            runner: fixture.runner.clone(),
+            archive: fixture.archive.clone(),
+            clock,
+            changed: Rc::new(|| {}),
+            tasks: TrackedTasks::default(),
+        },
+    ))
+}
+
+#[tokio::test]
+async fn a_clock_panic_while_dispatching_does_not_claim_a_scan_slot() {
+    /// Panics on the given call, counting from one.
+    struct CountdownClock(Rc<ManualClock>, Cell<u32>);
+    impl Clock for CountdownClock {
+        fn now_ms(&self) -> i64 {
+            match self.1.get() {
+                0 => {}
+                1 => {
+                    self.1.set(0);
+                    panic!("Synthetic clock panic");
+                }
+                remaining => self.1.set(remaining - 1),
+            }
+            self.0.now_ms()
+        }
+    }
+
+    on_local_set(async {
+        let fixture = Fixture::new();
+        let reads = Rc::new(Cell::new(0));
+        let read: Answer<ListPullRequestsRequest, PullRequestListResult> = {
+            let reads = reads.clone();
+            Box::new(move |_| {
+                reads.set(reads.get() + 1);
+                Box::pin(async { scoped(list(vec![scan_pull(HEAD)])) })
+            })
+        };
+        // The first read is the pass's time and the second the repository's attempt time.
+        let clock = Rc::new(CountdownClock(fixture.clock.clone(), Cell::new(2)));
+        let scanning = scanner_with_clock(&fixture, read, clock);
+        scanning.start();
+        assert!(scanning.state.borrow().scanning.is_empty());
+        assert_eq!(reads.get(), 0);
+        scanning.request_scan(Some(REPOSITORY)).unwrap();
+        until(|| reads.get() == 1 && scanning.state.borrow().scanning.is_empty()).await;
+        scanning.stop();
+        scanning.deps.tasks.close();
+        scanning.deps.tasks.wait().await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn dropped_scan_and_maintenance_tasks_release_their_claims() {
+    let fixture = Fixture::new();
+    fixture.second_run();
+    fixture
+        .store
+        .record_scan(REPOSITORY, &scan(Some(&fixture.at())), Some(&[]))
+        .unwrap();
+    let held = fixture.archive.gated(None);
+    let (read, _pending) = deferred();
+    let scanning = fixture.scanner(read);
+    let tasks = tokio::task::LocalSet::new();
+    tasks
+        .run_until(async {
+            scanning.start();
+            scanning.request_maintenance(REPOSITORY, fixture.at());
+            archival_started(&held).await;
+        })
+        .await;
+    {
+        let state = scanning.state.borrow();
+        assert!(state.scanning.contains(REPOSITORY));
+        assert!(state.maintaining.contains(REPOSITORY));
+    }
+    drop(tasks);
+    let state = scanning.state.borrow();
+    assert!(state.scanning.is_empty());
+    assert!(state.maintaining.is_empty());
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_panicked_tick_keeps_the_timer_dispatching_due_scans() {
     const FAULT: &str = "pull_request_reviews.test.clock";
@@ -613,22 +709,8 @@ async fn a_panicked_tick_keeps_the_timer_dispatching_due_scans() {
                 Box::pin(async { scoped(list(vec![scan_pull(HEAD)])) })
             })
         };
-        let scanning = Rc::new(PullRequestReviewScanner::new(
-            PullRequestReviewScannerDeps {
-                store: fixture.store.clone(),
-                executors: Rc::new(Executors(Rc::new(Gh::new(
-                    read,
-                    unused(),
-                    unused(),
-                    unused(),
-                )))),
-                runner: fixture.runner.clone(),
-                archive: fixture.archive.clone(),
-                clock: Rc::new(FaultClock(fixture.clock.clone())),
-                changed: Rc::new(|| {}),
-                tasks: TrackedTasks::default(),
-            },
-        ));
+        let scanning =
+            scanner_with_clock(&fixture, read, Rc::new(FaultClock(fixture.clock.clone())));
         scanning.start();
         until(|| scanning.state.borrow().scanning.is_empty()).await;
         assert_eq!(reads.get(), 1);

@@ -969,6 +969,30 @@ async fn a_panicked_repair_releases_coalesced_waiters_and_close() {
 }
 
 #[tokio::test]
+async fn a_dropped_repair_task_releases_close() {
+    let root = workspace();
+    let tasks = LocalSet::new();
+    let (index, _release) = tasks
+        .run_until(async {
+            let (index, at_read, release) = panicking_repair_index(root.path()).await;
+            tokio::task::spawn_local({
+                let index = index.clone();
+                async move { index.repair().await }
+            });
+            at_read.await.unwrap();
+            (index, release)
+        })
+        .await;
+    let closing = index.close();
+    futures::pin_mut!(closing);
+    assert!(futures::poll!(&mut closing).is_pending());
+    drop(tasks);
+    tokio::time::timeout(std::time::Duration::from_secs(5), closing)
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
 async fn a_repair_after_a_panicked_repair_restores_outcomes() {
     LocalSet::new()
         .run_until(async {

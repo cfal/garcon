@@ -143,42 +143,61 @@ impl ClaudeSlashCommandDiscovery {
         let state = Rc::downgrade(&self.0);
         let tasks = self.0.tasks.clone();
         let probe = async move {
-            let probe = probe_claude_slash_commands(
-                &probe_path,
-                binary,
-                env_overrides,
-                logger.clone(),
-                id,
-                &tasks,
-            );
-            let commands = match contain_future("claude.commands.probe", probe).await {
-                Ok(commands) => commands,
-                Err(report) => {
-                    log_panic(
-                        logger.as_ref(),
-                        "Claude slash-command probe rejected",
-                        &report,
-                        [("projectPath", json!(probe_path))],
-                    );
-                    Vec::new()
+            // Releases the in-flight claim on completion, unwind or drop.
+            let _release = defer(|| {
+                if let Some(state) = state.upgrade()
+                    && let Ok(mut in_flight) = state.in_flight.try_borrow_mut()
+                {
+                    in_flight.shift_remove(&probe_path);
                 }
-            };
-            if let Some(state) = state.upgrade() {
-                let ttl = if commands.is_empty() {
-                    EMPTY_CACHE_TTL_MS
-                } else {
-                    CACHE_TTL_MS
-                };
-                state.cache.borrow_mut().insert(
-                    probe_path.clone(),
-                    CacheEntry {
-                        commands: commands.clone(),
-                        expires_at: state.clock.now_ms() + ttl,
-                    },
+            });
+            let settled = contain_future("claude.commands.settle", async {
+                let probe = probe_claude_slash_commands(
+                    &probe_path,
+                    binary,
+                    env_overrides,
+                    logger.clone(),
+                    id,
+                    &tasks,
                 );
-                state.in_flight.borrow_mut().shift_remove(&probe_path);
-            }
-            commands
+                let commands = match contain_future("claude.commands.probe", probe).await {
+                    Ok(commands) => commands,
+                    Err(report) => {
+                        log_panic(
+                            logger.as_ref(),
+                            "Claude slash-command probe rejected",
+                            &report,
+                            [("projectPath", json!(probe_path))],
+                        );
+                        Vec::new()
+                    }
+                };
+                if let Some(state) = state.upgrade() {
+                    let ttl = if commands.is_empty() {
+                        EMPTY_CACHE_TTL_MS
+                    } else {
+                        CACHE_TTL_MS
+                    };
+                    state.cache.borrow_mut().insert(
+                        probe_path.clone(),
+                        CacheEntry {
+                            commands: commands.clone(),
+                            expires_at: state.clock.now_ms() + ttl,
+                        },
+                    );
+                }
+                commands
+            })
+            .await;
+            settled.unwrap_or_else(|report| {
+                log_panic(
+                    logger.as_ref(),
+                    "Claude slash-command probe failed",
+                    &report,
+                    [("projectPath", json!(probe_path))],
+                );
+                Vec::new()
+            })
         }
         .boxed_local()
         .shared();
@@ -446,6 +465,61 @@ mod tests {
                 let commands = discovery.discover(path).await.unwrap();
                 assert_eq!(commands.iter().map(|command| command.name.as_str()).collect::<Vec<_>>(), ["compact"]);
                 assert_eq!(fs::read_to_string(&spawns).await.unwrap(), "xx");
+                tokio::time::timeout(Duration::from_secs(5), discovery.shutdown())
+                    .await
+                    .unwrap()
+                    .unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn a_panic_while_caching_a_discovery_releases_the_probe_and_retries() {
+        const FAULT: &str = "claude.test.discovery_clock";
+        struct FaultClock(ManualClock);
+        impl Clock for FaultClock {
+            fn now_ms(&self) -> i64 {
+                test_fault::maybe_panic(FAULT);
+                self.0.now_ms()
+            }
+        }
+
+        LocalSet::new()
+            .run_until(async {
+                let root = tempfile::tempdir().unwrap();
+                let cli = root.path().join("fake-claude");
+                write_executable(&cli, r#"#!/usr/bin/env bun
+                    const { appendFileSync } = require('node:fs');
+                    const { createInterface } = require('node:readline');
+                    appendFileSync('spawns', 'x');
+                    createInterface({ input: process.stdin }).on('line', line => {
+                        const request_id = JSON.parse(line).request_id;
+                        console.log(JSON.stringify({
+                            type: 'control_response',
+                            response: { request_id, subtype: 'success', response: { commands: ['compact'] } },
+                        }));
+                    });
+                "#, 0o700).unwrap();
+                let discovery = ClaudeSlashCommandDiscovery::with_clock_and_ids(
+                    Rc::new(move || Ok(cli.clone().into_os_string())),
+                    Rc::new(|| Ok(IndexMap::new())),
+                    Rc::new(Logger),
+                    Rc::new(FaultClock(ManualClock::new(10))),
+                    Rc::new(|| "synthetic-request".to_owned()),
+                );
+                let path = root.path().to_str().unwrap();
+                {
+                    let _fault = test_fault::arm_once(FAULT);
+                    let (first, second) =
+                        tokio::join!(discovery.discover(path), discovery.discover(path));
+                    assert!(first.unwrap().is_empty());
+                    assert!(second.unwrap().is_empty());
+                }
+                assert!(discovery.0.in_flight.borrow().is_empty());
+                assert!(!discovery.0.cache.borrow().contains_key(path));
+                let commands = discovery.discover(path).await.unwrap();
+                assert_eq!(commands.iter().map(|command| command.name.as_str()).collect::<Vec<_>>(), ["compact"]);
+                assert_eq!(fs::read_to_string(root.path().join("spawns")).await.unwrap(), "xx");
                 tokio::time::timeout(Duration::from_secs(5), discovery.shutdown())
                     .await
                     .unwrap()

@@ -234,6 +234,7 @@ async fn a_panicked_status_refresh_lets_the_next_note_publish_counts() {
                 eventually(|| !service.status.borrow().active).await;
             }
             assert!(service.status.borrow().counts_dirty);
+            assert!(service.status.borrow().retry_armed);
             service.set_catalog_chat_total(3).unwrap();
             eventually(|| totals.borrow().last() == Some(&3)).await;
             assert!(!service.status.borrow().counts_dirty);
@@ -263,4 +264,21 @@ async fn a_panicking_status_listener_does_not_starve_later_listeners() {
             service.close().await;
         })
         .await;
+}
+
+#[tokio::test]
+async fn a_dropped_status_refresh_releases_active() {
+    let dir = directory();
+    let service = service(dir.path(), Rc::new(Logs::default()));
+    let first = LocalSet::new();
+    first
+        .run_until(async {
+            service.enable(&CancellationToken::new()).await.unwrap();
+            service.note_durable();
+            assert!(service.status.borrow().active);
+        })
+        .await;
+    drop(first);
+    assert!(!service.status.borrow().active);
+    LocalSet::new().run_until(service.close()).await;
 }

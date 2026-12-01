@@ -14,7 +14,7 @@ use garcon_base::{
     event_loop::{EventLoopSteps, microtask_hop},
     executor_disconnect::as_agent_call_error,
     log::{Logger, create_logger},
-    panic_containment::{PanicReport, contain_future, contain_sync},
+    panic_containment::{PanicReport, ScopeGuard, contain_future, contain_sync, defer},
     tracked_tasks::TrackedTasks,
 };
 use garcon_contract::{
@@ -204,11 +204,13 @@ impl PullRequestReviewScanner {
             {
                 continue;
             }
+            let attempted_at = self.deps.clock.now_ms();
             state.forced.remove(&repository.id);
-            state.scanning.insert(repository.id.clone());
             state
                 .last_attempt
-                .insert(repository.id.clone(), self.deps.clock.now_ms());
+                .insert(repository.id.clone(), attempted_at);
+            state.scanning.insert(repository.id.clone());
+            let release_scan = self.release_claim(|state| &mut state.scanning, &repository.id);
             drop(state);
             let scanner = self.clone();
             self.deps.tasks.spawn_started(async move {
@@ -219,7 +221,7 @@ impl PullRequestReviewScanner {
                 }
                 // A ready scan must not recursively dispatch more scans in the eager poll.
                 microtask_hop().await;
-                scanner.state.borrow_mut().scanning.remove(&repository.id);
+                release_scan.run_now();
                 scanner.scan_due();
             });
         }
@@ -456,6 +458,7 @@ impl PullRequestReviewScanner {
         if !state.maintaining.insert(id.to_owned()) {
             return;
         }
+        let release_maintenance = self.release_claim(|state| &mut state.maintaining, id);
         drop(state);
         let (scanner, id) = (self.clone(), id.to_owned());
         self.deps.tasks.spawn_started(async move {
@@ -477,8 +480,24 @@ impl PullRequestReviewScanner {
                     }
                 }
             }
-            scanner.state.borrow_mut().maintaining.remove(&id);
+            release_maintenance.run_now();
         });
+    }
+
+    /// Releases a repository claim when its task finishes, unwinds or is dropped.
+    fn release_claim(
+        self: &Rc<Self>,
+        claims: fn(&mut State) -> &mut HashSet<String>,
+        id: &str,
+    ) -> ScopeGuard<impl FnOnce() + use<>> {
+        let (scanner, id) = (Rc::downgrade(self), id.to_owned());
+        defer(move || {
+            if let Some(scanner) = scanner.upgrade()
+                && let Ok(mut state) = scanner.state.try_borrow_mut()
+            {
+                claims(&mut state).remove(&id);
+            }
+        })
     }
 
     async fn maintain_closed(&self, id: &str, before: &str) -> ExecutorResult<()> {

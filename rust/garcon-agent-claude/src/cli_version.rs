@@ -215,31 +215,34 @@ impl ClaudeCliVersionProbe {
         let cache = Rc::downgrade(&self.versions);
         let tasks = self.tasks.clone();
         let version = async move {
-            let probe = probe_claude_cli_version(probe_binary.clone(), &tasks);
-            let result = match contain_future("claude.version.probe", probe).await {
-                Ok(result) => result,
-                Err(report) => {
-                    log_panic(
-                        create_agent_logger("claude").as_ref(),
-                        "Claude CLI version probe failed",
-                        &report,
-                        [],
-                    );
-                    Err("Claude CLI version probe failed".to_owned())
+            let settled = contain_future("claude.version.probe", async {
+                // Clears this attempt's entry unless it succeeds, including on unwind or drop.
+                let mut remove_failed = defer(|| {
+                    if let Some(cache) = cache.upgrade()
+                        && let Ok(mut cache) = cache.try_borrow_mut()
+                        && cache
+                            .get(&probe_binary)
+                            .is_some_and(|current| Rc::ptr_eq(&current.token, &probe_token))
+                    {
+                        cache.shift_remove(&probe_binary);
+                    }
+                });
+                let result = probe_claude_cli_version(probe_binary.clone(), &tasks).await;
+                if result.is_ok() {
+                    remove_failed.disarm();
                 }
-            };
-            if result.is_err()
-                && let Some(cache) = cache.upgrade()
-            {
-                let mut cache = cache.borrow_mut();
-                if cache
-                    .get(&probe_binary)
-                    .is_some_and(|current| Rc::ptr_eq(&current.token, &probe_token))
-                {
-                    cache.shift_remove(&probe_binary);
-                }
-            }
-            result
+                result
+            })
+            .await;
+            settled.unwrap_or_else(|report| {
+                log_panic(
+                    create_agent_logger("claude").as_ref(),
+                    "Claude CLI version probe failed",
+                    &report,
+                    [],
+                );
+                Err("Claude CLI version probe failed".to_owned())
+            })
         }
         .boxed_local()
         .shared();

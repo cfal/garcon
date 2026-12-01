@@ -545,9 +545,17 @@ impl ClaudeProcessTransport {
         self.0.retiring.set(true);
         let _ = self.0.writer.send(WriteCommand::End);
         let process = self.0.clone();
-        let retirement = async move { process.retire(shutdown).await }
-            .boxed_local()
-            .shared();
+        let retirement = async move {
+            match contain_future("claude.transport.retire", process.retire(shutdown)).await {
+                Ok(result) => result,
+                Err(report) => {
+                    log_panic(process.logger.as_ref(), "Claude CLI retirement failed", &report, []);
+                    Err("Claude CLI retirement panicked".to_owned())
+                }
+            }
+        }
+        .boxed_local()
+        .shared();
         self.0.retirement.replace(Some(retirement.clone()));
         let retirement_task = retirement.clone();
         tokio::task::spawn_local(async move {

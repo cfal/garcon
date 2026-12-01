@@ -303,7 +303,10 @@ impl TranscriptSearchService {
         .into_iter()
         .map(|(key, value)| (key.to_owned(), Opaque::from_value(value)))
         .collect();
-        self.logger.error(message, Some(&fields));
+        // A failing logger must not undo the boundary that is reporting the panic.
+        let _ = contain_sync("search.panic_log", || {
+            self.logger.error(message, Some(&fields));
+        });
     }
 
     async fn stop_workers(&self) {
