@@ -48,7 +48,7 @@ use tokio::{sync::oneshot, task::LocalSet};
 
 const REMOTE: &str = "123e4567-e89b-42d3-a456-426614174000";
 
-#[path = "support/generation_model_tests.rs"]
+#[path = "../support/generation_model_tests.rs"]
 mod generation_model_tests;
 
 struct Gate {
@@ -158,7 +158,7 @@ impl GenerationDiscoveryAgents for Fixture {
         self.discovered(2);
         if self.discovery_ready.get() {
             Ok(garcon_js::json::from_str(include_str!(
-                "fixtures/generation-discovery-catalog.json"
+                "../fixtures/generation-discovery-catalog.json"
             ))?)
         } else {
             Ok(Vec::new())

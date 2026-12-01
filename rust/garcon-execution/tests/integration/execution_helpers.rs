@@ -57,7 +57,7 @@ use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
-#[path = "support/accepted_input_handler_trace.rs"]
+#[path = "../support/accepted_input_handler_trace.rs"]
 mod accepted_input_handler_trace;
 
 const CHAT: &str = "chat";

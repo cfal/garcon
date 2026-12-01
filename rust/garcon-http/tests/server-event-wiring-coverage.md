@@ -11,10 +11,10 @@ References in the table:
   [original titles](../src/server_event_wiring/lifecycle/tests/original_titles.rs),
   [wiring contract](../src/server_event_wiring/lifecycle/tests/wiring_contract.rs), and
   [activity recovery](../src/server_event_wiring/lifecycle/tests/activity_recovery.rs) modules.
-- [Availability](../../garcon-execution/tests/executor_manager/availability.rs),
+- [Availability](../../garcon-execution/tests/integration/executor_manager/availability.rs),
   [executor routes](../../garcon-controller/tests/executor_routes.rs),
   [search controller](../../garcon-controller/src/search/controller/tests.rs),
-  and [execution coordinator](../../garcon-execution/tests/execution_coordinator.rs).
+  and [execution coordinator](../../garcon-execution/tests/integration/execution_coordinator.rs).
 - [Metadata](../../garcon-chats/tests/metadata.rs),
   [attention](../../garcon-controller/src/attention_tracker/tests.rs), and
   [share shutdown](../../garcon-controller/src/server/tests/share_shutdown.rs).
