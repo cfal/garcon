@@ -9,6 +9,7 @@ import { garconCommandResultContent } from '../../../common/garcon-command-resul
 import { parseGarconCommandRejection, type GarconCommandRejection } from '../../../common/garcon-command-rejection.js';
 import { CODEX_MODELS } from '../../../common/models.js';
 import { messagesOfType, userContents } from '../../support/chat-assertions.js';
+import { executionBackend } from '../../support/execution-backend.js';
 import { codexAssistantMessage, codexExecCommandCall } from '../../support/fake-codex-model.js';
 import { claudeText } from '../../support/fake-claude-model.js';
 import { chatCompletionsText, chatCompletionsToolUse } from '../../support/fake-chat-completions-model.js';
@@ -322,7 +323,7 @@ describe('scripted provider agent commands', () => {
             if (createsChild) environment.script(reply);
             const cursor = fixture.client.markEvents();
             await fixture.client.startChat(start);
-            await fixture.client.waitForEvent(
+            const acknowledgment = await fixture.client.waitForEvent(
               (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === source
                 && event.messages.some(({ message }) => message.type === 'assistant-message' && message.content === 'Synthetic result acknowledged.'),
               'private action result acknowledged', { afterIndex: cursor, timeoutMs: 90_000 },
@@ -361,6 +362,13 @@ describe('scripted provider agent commands', () => {
                 target: { type: 'existing-chat', chatId: source, busyBehavior: 'skip' },
                 schedule: { intervalMinutes: 5 }, prompt: '<garcon-schedule-action />',
               }]);
+            }
+            if (agent === 'claude' && !createsChild && executionBackend() === 'in-process') {
+              const afterIndex = fixture.client.events().lastIndexOf(acknowledgment) + 1;
+              expect((await fixture.client.waitForTurnTerminal(source, undefined, { afterIndex })).type)
+                .toBe('agent-run-finished');
+              await fixture.client.waitForProcessing(source, false, { afterIndex });
+              await fixture.client.ping();
             }
             environment.settled();
           }, environment.fixtureOptions);
