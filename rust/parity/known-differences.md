@@ -407,6 +407,24 @@ hold.
 | Duplicate processing/activity publication. | A `chat-processing-updated` or `chat-activity-updated` frame that repeats the value the socket last received for that chat, and a repeated `chat-reload-progress` heartbeat with the same phase and counts, are dropped before the comparison and only counted. In the [OpenCode chat ID disclosure and Reload case](../../integration-tests/tests/server/opencode-scripted-steer.test.ts#L124), both stacks report the same activity transitions; the number of repeats varies. An order-free frame whose whole payload, revision included, repeats the previous frame of its type is dropped the same way; one that differs in any field is never collapsed. So is a repeated `transcript-search-status` pulse (A3) whose payloads equal the pulse before it. A changed value, a missing or extra transition, and progress after the reply still fail. See [re-publication of an unchanged value](../DECISIONS.md#adr-033-match-contract-order-not-scheduler-order). |
 | A turn terminal and its HTTP acceptance can arrive in either order. | Neither server guarantees reply-before-terminal for start, and native does not guarantee it for run. The client matches terminal frames to pending acknowledgments by chat and turn ID, so a late reply cannot mark an ended turn running. Trace reply position is informational. |
 
+### OpenCode recent-path admission
+
+In `opencode-scripted-model` ("completes concurrent chats in two project
+directories without cross-attribution"), the first admitted start sets the
+first recent project; the second prepends its path. Either start can win
+concurrent admission. Both chats retain their own input and output. On Local,
+only the three path values in the two nonempty MRU snapshots on socket 1 are
+excluded. Their list lengths and the rest of the title are still compared.
+
+Fresh samples at `a424b991d` (Bun 1.4.3 and release Rust), using the executor's
+MRU on the dial lanes. Each sequence starts with the same empty list.
+
+| Lane | Original 1 | Original 2 | Original 3 | Native 1 | Native 2 |
+| --- | --- | --- | --- | --- | --- |
+| Local | `[a]`, `[b,a]` | `[a]`, `[b,a]` | `[a]`, `[b,a]` | `[b]`, `[a,b]` | `[a]`, `[b,a]` |
+| Controller-dials | `[a]`, `[b,a]` | `[a]`, `[b,a]` | `[b]`, `[a,b]` | `[a]`, `[b,a]` | `[a]`, `[b,a]` |
+| Worker-dials | `[b]`, `[a,b]` | `[a]`, `[b,a]` | `[a]`, `[b,a]` | `[a]`, `[b,a]` | `[b]`, `[a,b]` |
+
 [ADR-028]: ../DECISIONS.md#adr-028-the-manager-approves-known-differences-that-are-clear-bugs
 [ADR-029]: ../DECISIONS.md#adr-029-three-differences-from-the-original-are-accepted
 [RULES: Errors]: ../RULES.md#errors
