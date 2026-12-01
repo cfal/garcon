@@ -1391,5 +1391,12 @@
     "test": "scripted Claude persistence > preserves parallel tool branches through reload, fork, and resume",
     "path": "$.broadcasts",
     "reason": "The original reload can store the parallel tool results in either completion order: SCRIPTED_PARALLEL_ALPHA then SCRIPTED_PARALLEL_BETA, or BETA then ALPHA. Both literal results are present; no single strict golden represents both orders."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/shell-continuity.test.ts",
+    "test": "Shell output and side effects survive reconnect without replay (remote-executor-dials)",
+    "path": "$.broadcasts",
+    "reason": "Two orders in three held Bun captures: runs 1/2 have 50 socket-1 frames and run 3 has 47. Reconnect sometimes publishes a brief running/working pair plus another executor-state frame before replay; optimized native matches the 47-frame original's contract tracks."
   }
 ]

@@ -3,6 +3,7 @@ import { escapeGarconXmlText } from '../../../common/garcon-command-envelope.js'
 import { parseGarconCommandRejection } from '../../../common/garcon-command-rejection.js';
 import { parseGarconTicketResult } from '../../../common/garcon-ticket-result.js';
 import { parseTicketDetail, parseTicketPage } from '../../../common/ticket-responses.js';
+import type { SettingsChangedMessage } from '../../../common/ws-events.js';
 import { messagesOfType, userContents } from '../../support/chat-assertions.js';
 import { withTimeout } from '../../support/deferred.js';
 import { codexAssistantMessage } from '../../support/fake-codex-model.js';
@@ -12,6 +13,7 @@ import { liveCodexStartRequest } from '../../support/live-codex.js';
 import { liveClaudeStartRequest } from '../../support/live-claude.js';
 import { startScriptedCodexTestEnvironment } from '../../support/scripted-codex.js';
 import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
+import { startAndObserveStartupPreferences } from '../../support/startup-preferences-barrier.js';
 
 async function environmentFor(agent: 'claude' | 'codex') {
   if (agent === 'codex') {
@@ -38,6 +40,7 @@ describe('scripted ticket parse feedback', () => {
     test(`${agent} samples rejection feedback and explicitly repairs a create through its real binary`, async () => {
       const environment = await environmentFor(agent);
       const acknowledged = Promise.withResolvers<string>();
+      const releaseFirst = Promise.withResolvers<void>();
       const release = Promise.withResolvers<void>();
       try {
         await withIntegrationFixture(`${agent}-ticket-parse-feedback`, async (fixture) => {
@@ -45,7 +48,10 @@ describe('scripted ticket parse feedback', () => {
           const description = 'Synthetic <T> && Record<string, unknown>.';
           const body = JSON.stringify({ title: 'Synthetic repaired ticket', description, project: 'Synthetic project' });
           const markup = (value: string) => `<garcon-ticket-create ref="repair">${value}</garcon-ticket-create>`;
-          environment.script(async () => markup(body));
+          environment.script(async () => {
+            await releaseFirst.promise;
+            return markup(body);
+          });
           environment.script(async (input) => {
             const rejection = parseGarconCommandRejection(controlEnvelope(input, '<garcon-command-rejected>'));
             if (!rejection) throw new Error('Real provider did not receive parse feedback');
@@ -60,7 +66,16 @@ describe('scripted ticket parse feedback', () => {
             return 'Synthetic repair acknowledged.';
           });
           const start = environment.startRequest({ chatId, projectPath: fixture.dirs.project, command: 'Create a synthetic ticket.' });
-          await fixture.client.startChat(start);
+          if (process.env.GARCON_TEST_TRACE_DIR) {
+            await fixture.client.waitForEvent(
+              (event): event is SettingsChangedMessage => event.type === 'settings-changed' && event.settings.version === 1,
+              'fixture settings broadcast',
+            );
+            await startAndObserveStartupPreferences(fixture.client, start).finally(() => releaseFirst.resolve());
+          } else {
+            releaseFirst.resolve();
+            await fixture.client.startChat(start);
+          }
           const resultInput = await withTimeout(acknowledged.promise, 60_000, () => 'No repaired ticket result reached the real provider');
           const result = parseGarconTicketResult(controlEnvelope(resultInput, '<garcon-ticket-create-result '));
           expect(result).toMatchObject({ command: 'create', status: 'ok', ref: 'repair' });
@@ -77,6 +92,7 @@ describe('scripted ticket parse feedback', () => {
           environment.settled();
         }, environment.fixtureOptions);
       } finally {
+        releaseFirst.resolve();
         release.resolve();
         await environment.dispose();
       }
