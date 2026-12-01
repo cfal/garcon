@@ -18,6 +18,7 @@ use garcon_interface::{
         AgentAttachments, AgentAuth, AgentAuthLoginCapabilities, AgentEndpoints,
         AgentGenerationModel, AgentSingleQuery, AgentSingleQueryRequest,
     },
+    versioned_settings::VersionedSettings,
 };
 use garcon_js::Number;
 use serde_json::json;
@@ -33,7 +34,6 @@ use crate::{
     },
     lifecycle::integration_lifecycle::{IntegrationLifecycle, IntegrationLifecycleOptions},
     migration::version_1_record_migration::Version1RecordMigration,
-    settings::versioned_settings::VersionedSettings,
 };
 
 use super::{

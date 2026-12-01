@@ -33,7 +33,6 @@ use garcon_agents_common::{
     logging::scoped_agent_logger::create_scoped_agent_logger,
     migration::version_1_record_migration::Version1RecordMigration,
     native_session::path_native_session::{PathNativeSessionCodec, PathNativeSessionValue},
-    settings::versioned_settings::VersionedSettings,
 };
 use garcon_contract::{
     agent_integration::{
@@ -51,6 +50,7 @@ use garcon_interface::{
     resources::ExecutorResult,
     services::AgentSteerResult,
     transcript::{AgentChatReference, AgentNativeSessionRef, AgentTranscriptSourceLocation},
+    versioned_settings::VersionedSettings,
 };
 use serde_json::{Value, json};
 

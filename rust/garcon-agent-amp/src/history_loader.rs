@@ -2,14 +2,12 @@
 
 use std::collections::HashSet;
 
-use garcon_agents_common::shared::{
-    file_mention_context::strip_resolved_file_mention_context,
-    normalize_util::normalize_tool_result_content,
-};
+use garcon_agents_common::shared::normalize_util::normalize_tool_result_content;
 use garcon_base::event_loop::EventLoopSteps;
 use garcon_contract::chat_types::{
     AssistantMessage, ChatMessage, ErrorMessage, ThinkingMessage, ToolResultMessage, UserMessage,
 };
+use garcon_contract::file_mention_context::strip_resolved_file_mention_context;
 use garcon_interface::{
     native_message_source::{
         NativeMessageSourceInput, NativeSourced, attach_native_message_source,

@@ -31,7 +31,6 @@ use garcon_agents_common::{
         native_history_import::{create_history_import, create_native_history_import},
         path_native_session::{PathNativeSessionCodec, PathNativeSessionValue},
     },
-    settings::versioned_settings::VersionedSettings,
     shared::single_query_control::{
         CliSingleQueryDirectory, run_isolated_single_query, single_query_cli_options,
     },
@@ -58,6 +57,7 @@ use garcon_interface::{
         AgentSingleQueryRequest,
     },
     transcript::{AgentChatReference, AgentNativeSessionRef, AgentTranscriptSourceLocation},
+    versioned_settings::VersionedSettings,
 };
 use garcon_js::{Clock, Number, SystemClock};
 use serde_json::json;

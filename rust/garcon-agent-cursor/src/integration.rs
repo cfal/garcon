@@ -24,7 +24,6 @@ use garcon_agents_common::{
         native_history_import::{create_history_import, create_native_history_import},
         path_native_session::{PathNativeSessionCodec, PathNativeSessionValue},
     },
-    settings::versioned_settings::VersionedSettings,
     shared::single_query_control::{run_isolated_single_query, single_query_runtime_options},
 };
 use garcon_base::event_loop::EventLoopSteps;
@@ -46,6 +45,7 @@ use garcon_interface::{
     resources::ExecutorResult,
     services::{AgentAuth, AgentAuthLoginCapabilities, AgentSingleQuery, AgentSingleQueryRequest},
     transcript::{AgentChatReference, AgentNativeSessionRef, AgentTranscriptSourceLocation},
+    versioned_settings::VersionedSettings,
 };
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;

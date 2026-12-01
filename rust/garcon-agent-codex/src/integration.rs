@@ -20,7 +20,6 @@ use garcon_agents_common::{
         native_history_import::{create_history_import, create_native_history_import},
         path_native_session::{PathNativeSessionCodec, PathNativeSessionValue},
     },
-    settings::versioned_settings::VersionedSettings,
     shared::single_query_control::{
         SingleQueryControlOptions, single_query_runtime_options, with_single_query_control,
         with_single_query_directory,
@@ -59,6 +58,7 @@ use garcon_interface::{
         AgentAuthLoginStatusReader, AgentCommands, AgentCompaction, AgentEndpoints,
         AgentGenerationModel, AgentSingleQuery, AgentSingleQueryRequest,
     },
+    versioned_settings::VersionedSettings,
 };
 use garcon_js::{Number, path::native as path};
 use indexmap::IndexMap;

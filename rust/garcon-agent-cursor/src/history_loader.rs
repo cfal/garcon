@@ -10,10 +10,7 @@ use std::{
 
 use garcon_agents_common::{
     acp::event_converter::as_object,
-    shared::{
-        file_mention_context::strip_resolved_file_mention_context,
-        transcript_timestamp::deterministic_transcript_timestamp,
-    },
+    shared::transcript_timestamp::deterministic_transcript_timestamp,
 };
 use garcon_base::errors::{
     DiagnosticError, ErrorMetadata, SharedDiagnosticError, abort_error_with_message,
@@ -21,6 +18,7 @@ use garcon_base::errors::{
 use garcon_contract::{
     chat_message_coercion::ChatMessageMetadata,
     chat_types::{AssistantMessage, ChatMessage, ThinkingMessage, ToolResultMessage, UserMessage},
+    file_mention_context::strip_resolved_file_mention_context,
 };
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{

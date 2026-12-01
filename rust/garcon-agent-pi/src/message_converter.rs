@@ -1,12 +1,10 @@
 //! Ports `server-agents/pi/src/agents/pi/message-converter.ts`.
 
-use garcon_agents_common::shared::{
-    file_mention_context::strip_resolved_file_mention_context,
-    normalize_util::normalize_tool_result_content,
-};
+use garcon_agents_common::shared::normalize_util::normalize_tool_result_content;
 use garcon_contract::{
     chat_message_coercion::ChatImage,
     chat_types::{AssistantMessage, ChatMessage, ThinkingMessage, ToolResultMessage, UserMessage},
+    file_mention_context::strip_resolved_file_mention_context,
 };
 use garcon_interface::producer::AgentFinalResponse;
 use garcon_js::{

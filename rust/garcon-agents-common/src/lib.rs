@@ -13,7 +13,6 @@ pub mod lifecycle;
 pub mod logging;
 pub mod migration;
 pub mod native_session;
-pub mod settings;
 pub mod shared;
 pub mod spawn_failure;
 #[cfg(any(test, feature = "test-support"))]
