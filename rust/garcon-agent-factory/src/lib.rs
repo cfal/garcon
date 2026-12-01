@@ -167,7 +167,7 @@ impl AgentIntegrationClass for FactoryAgentIntegration {
             stop: Some(Box::new(move || {
                 let shutdown = runtime.shutdown();
                 async move {
-                    shutdown.await;
+                    shutdown.await?;
                     Ok(())
                 }
                 .boxed_local()

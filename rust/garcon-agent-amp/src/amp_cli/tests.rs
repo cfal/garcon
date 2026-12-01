@@ -123,6 +123,25 @@ fn active_turn(runtime: &AmpCliRuntime, id: &str, publish: Rc<dyn Fn(AgentRuntim
 }
 
 #[tokio::test]
+async fn shutdown_reports_lost_current_and_retired_exit_observations() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let runtime = make_runtime(root.path());
+            let _retired = active_turn(&runtime, "retired", Rc::new(|_| {}));
+            runtime.release_session("synthetic-chat", Some("retired"));
+            let _current = active_turn(&runtime, "current", Rc::new(|_| {}));
+
+            let error = timeout(Duration::from_secs(2), runtime.shutdown())
+                .await
+                .expect("a lost Amp observation blocked shutdown")
+                .unwrap_err();
+            assert_eq!(error.keys(), ["current", "retired"]);
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn keeps_a_ready_steering_preparation_from_continuing_in_the_callers_stack() {
     LocalSet::new()
         .run_until(timeout(Duration::from_secs(10), async {

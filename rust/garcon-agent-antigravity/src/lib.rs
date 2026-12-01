@@ -146,7 +146,8 @@ impl AgentIntegrationClass for AntigravityAgentIntegration {
                     let account = account.clone();
                     Box::pin(async move {
                         let login = account.stop();
-                        tokio::join!(runtime.shutdown(), async { login.await });
+                        let ((), login) = tokio::join!(runtime.shutdown(), async { login.await });
+                        login?;
                         Ok(())
                     })
                 }

@@ -202,7 +202,7 @@ async fn public_lifecycle_purges_idle_sources_and_shuts_down_the_live_peer() {
                 assert!(!root.path().join("retired-peer").exists());
                 fixture.mark("peer-output-peer").await;
                 published.notified().await;
-                runtime.shutdown().await;
+                runtime.shutdown().await.unwrap();
                 wait_for_marker(root.path(), "retired-peer").await;
                 peer.await.unwrap();
                 assert!(runtime.running_sessions().is_empty());
@@ -269,7 +269,7 @@ async fn shutdown_joins_current_and_previously_retired_native_writers() {
             runtime.assert_not_seen("exit-journal");
             runtime.mark("allow-exit").await;
             if waited {
-                stop.await;
+                stop.await.unwrap();
                 assert!(runtime.root.path().join("exit-journal").exists());
             }
             running.await.unwrap().unwrap();
@@ -309,7 +309,7 @@ async fn shutdown_retires_the_provisional_source_before_it_can_activate() {
         runtime.assert_not_seen("provisional-journal");
         runtime.mark("allow-exit").await;
         if waited {
-            stop.await;
+            stop.await.unwrap();
             assert!(runtime.root.path().join("provisional-journal").exists());
         }
         let result = start.await.unwrap();

@@ -34,6 +34,7 @@ use garcon_agents_common::{
         process_control::TerminationSignal,
         process_exit_fence::{
             DEFAULT_TIMINGS, ProcessExitFence, TerminatingProcess, TerminationTimings,
+            UnconfirmedProcessExit,
         },
         process_input_failure::{PromptInputExitFailure, exit_code_after_input_failure},
     },
@@ -418,6 +419,17 @@ struct SessionState {
     last_activity_at: Cell<i64>,
 }
 
+impl SessionState {
+    fn exit_key(&self) -> String {
+        let id = self.id.borrow();
+        if id.is_empty() {
+            format!("provisional start for chat {}", self.chat_id)
+        } else {
+            id.clone()
+        }
+    }
+}
+
 pub struct FactoryRuntimeOptions {
     pub native_path_discovery_timeout: Duration,
     pub termination_timings: TerminationTimings,
@@ -708,6 +720,7 @@ impl FactoryCliRuntime {
             return Err("Factory session was retired before launch".into());
         }
         let binary = self.0.config.binary()?;
+        self.0.exits.assert_clear(&session.exit_key())?;
         let mut child = Command::new(&binary)
             .args(args)
             .current_dir(&execution.project_path)
@@ -867,6 +880,9 @@ impl FactoryCliRuntime {
             }
         };
         let ((), (), exit) = tokio::join!(read, route, child.wait());
+        if exit.is_err() && turn.termination.borrow().is_none() {
+            drop(self.0.exits.terminate(&session.exit_key(), child, || {}));
+        }
         if !turn.completed.is_cancelled() && turn.termination.borrow().is_none() {
             if let Some(tracker) = &turn.started
                 && tracker.result.borrow().is_some()
@@ -1132,7 +1148,7 @@ impl FactoryCliRuntime {
             return async { true }.boxed_local().shared();
         };
         let id = session.id.borrow().clone();
-        let settled = self.0.exits.terminate(&id, process, {
+        let settled = self.0.exits.terminate(&session.exit_key(), process, {
             let (runtime, session, turn) = (self.clone(), session.clone(), turn.clone());
             move || {
                 retire_source(&session, &turn);
@@ -1244,7 +1260,9 @@ impl FactoryCliRuntime {
             });
     }
 
-    pub fn shutdown(&self) -> impl std::future::Future<Output = ()> + use<> {
+    pub fn shutdown(
+        &self,
+    ) -> impl std::future::Future<Output = Result<(), UnconfirmedProcessExit>> + use<> {
         self.0.starts.close();
         self.0.idle_purger.stop();
         let sessions = self.0.sessions.take();
@@ -1255,7 +1273,7 @@ impl FactoryCliRuntime {
         let runtime = self.clone();
         async move {
             runtime.0.starts.wait().await;
-            runtime.0.exits.drain().await;
+            runtime.0.exits.drain().await
         }
     }
 }
@@ -1333,7 +1351,7 @@ impl TerminatingProcess for FactoryChild {
     }
 
     fn kill(&self, signal: TerminationSignal) -> io::Result<()> {
-        if self.exited.borrow().is_some() {
+        if self.exited.borrow().is_some() || self.exited.has_changed().is_err() {
             return Ok(());
         }
         #[cfg(unix)]

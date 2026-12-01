@@ -14,7 +14,10 @@ use garcon_agents_common::{
         runtime_events::{RuntimeSteerRequest, RuntimeSteerTarget},
     },
     forking::jsonl_forking::{JsonlNativeForkingOptions, create_jsonl_native_forking},
-    lifecycle::integration_lifecycle::{IntegrationLifecycle, IntegrationLifecycleOptions},
+    lifecycle::{
+        integration_lifecycle::{IntegrationLifecycle, IntegrationLifecycleOptions},
+        process_exit_fence::UnconfirmedProcessExit,
+    },
     logging::scoped_agent_logger::create_scoped_agent_logger,
     migration::version_1_record_migration::Version1RecordMigration,
     native_session::{
@@ -235,10 +238,9 @@ impl AgentIntegrationClass for ClaudeAgentIntegration {
                     let commands = commands.clone();
                     async move {
                         let login = async { login.stop().await };
-                        let (runtime, commands, ()) =
+                        let (runtime, commands, login) =
                             tokio::join!(runtime.shutdown(), commands.shutdown(), login);
-                        ClaudeExitUnconfirmed::combine(runtime, commands)?;
-                        Ok(())
+                        combine_login_exit(ClaudeExitUnconfirmed::combine(runtime, commands), login)
                     }
                     .boxed_local()
                 }
@@ -650,6 +652,21 @@ fn classify_claude_error(error: Box<dyn std::error::Error>) -> Box<dyn std::erro
         None,
     )
     .into()
+}
+
+fn combine_login_exit(
+    native: Result<(), ClaudeExitUnconfirmed>,
+    login: Result<(), UnconfirmedProcessExit>,
+) -> ExecutorResult<()> {
+    match (native, login) {
+        (Err(native), Err(login)) => {
+            let login =
+                ClaudeExitUnconfirmed::from_observations(vec![("login child", login.to_string())]);
+            ClaudeExitUnconfirmed::combine(Err(native), login).map_err(Into::into)
+        }
+        (Err(native), Ok(())) => Err(native.into()),
+        (Ok(()), login) => login.map_err(Into::into),
+    }
 }
 
 fn os_environment(

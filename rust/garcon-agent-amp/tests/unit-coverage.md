@@ -4,6 +4,8 @@
 holds real fixture children through native shutdown, including after session release.
 `shutdown_joins_thread_creation_without_activating_or_launching_a_turn` holds the pre-session
 writer until shutdown signals it and then confirms exit before releasing the runtime.
+`src/amp_cli/tests.rs`: `shutdown_reports_lost_current_and_retired_exit_observations`
+requires a typed error for both a current and a previously retired child.
 
 One row per original unit test file owned by `garcon-agent-amp`, relative to the
 repository root. `Tests` counts the declarations in the file. A status is

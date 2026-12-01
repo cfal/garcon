@@ -5,6 +5,9 @@ Native shutdown barriers are held by `shutdown_drain_waits_for_every_exit_after_
 `stop_drains_a_pty_spawn_already_in_progress`,
 `stop_kills_and_reaps_a_browser_login_that_ignores_term`, and
 `starts_the_lookup_before_a_caller_can_clear_the_cache`.
+`drain_reports_a_lost_observation_after_joining_the_other_child` and
+`stop_reports_lost_browser_login_exit_after_draining_the_other_process`
+hold the unconfirmed-exit error until a still-observable peer settles.
 
 ACP shutdown holds native work across process exit and caller cancellation
 in `src/acp/shutdown.rs`. The runtime tests in `src/acp/agent_runtime/tests.rs`
