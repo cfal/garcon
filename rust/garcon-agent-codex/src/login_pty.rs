@@ -10,7 +10,7 @@ use garcon_agents_common::auth::cli_login_controller::{
 };
 use garcon_interface::resources::ExecutorResult;
 use portable_pty::{CommandBuilder, PtySize, native_pty_system};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 use tokio_util::sync::CancellationToken;
 
 struct StopLogin(CancellationToken);
@@ -76,12 +76,14 @@ pub(crate) async fn spawn_codex_login_pty(
             status
         }
     });
+    let (report_exit, exited) = oneshot::channel();
     tokio::task::spawn_local(async move {
-        let code = exit
+        let status = exit
             .await
-            .ok()
-            .and_then(Result::ok)
-            .map_or(1, |status| status.exit_code() as i32);
+            .unwrap_or_else(|error| Err(io::Error::other(error)))
+            .map(|status| status.exit_code() as i32);
+        let code = status.as_ref().copied().unwrap_or(1);
+        let _ = report_exit.send(status);
         let _ = read.await;
         let _ = events.send(CliLoginPtyEvent::Exit {
             exit_code: code,
@@ -90,6 +92,7 @@ pub(crate) async fn spawn_codex_login_pty(
     });
     Ok(CliLoginPty {
         events: receive,
+        exited: Box::pin(async move { exited.await.map_err(io::Error::other)? }),
         kill: Rc::new(move || {
             stop.cancel();
             Ok(())
@@ -128,6 +131,7 @@ mod tests {
             }).await.unwrap();
             assert_eq!(output, "24 80\r\n\r\nsynthetic\r\n");
             assert_eq!(status, 7);
+            assert_eq!(login.exited.await.unwrap(), status);
         }).await;
     }
 
@@ -151,8 +155,9 @@ mod tests {
                         std::env::var_os("PATH").unwrap(),
                     )]),
                 };
-                let CliLoginPty { mut events, kill } =
-                    spawn_codex_login_pty(command, config).await.unwrap();
+                let CliLoginPty {
+                    mut events, kill, ..
+                } = spawn_codex_login_pty(command, config).await.unwrap();
                 let printed = async {
                     let mut output = String::new();
                     while !output.contains("TEST-CODE") {
