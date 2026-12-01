@@ -3020,7 +3020,7 @@
     }
   },
   "claude start and resume receipts contain only final text, including CLI wait": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3767,7 +3767,19 @@
           "global": [
             {
               "type": "executors-changed",
-              "chat": null
+              "chat": null,
+              "detail": [
+                [
+                  "local",
+                  "ready",
+                  null
+                ],
+                [
+                  "{{uuid}}",
+                  "ready",
+                  "ready"
+                ]
+              ]
             }
           ]
         }
@@ -7329,7 +7341,7 @@
     }
   },
   "codex start and resume receipts contain only final text, including CLI wait": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -7968,7 +7980,19 @@
           "global": [
             {
               "type": "executors-changed",
-              "chat": null
+              "chat": null,
+              "detail": [
+                [
+                  "local",
+                  "ready",
+                  null
+                ],
+                [
+                  "{{uuid}}",
+                  "ready",
+                  "ready"
+                ]
+              ]
             }
           ]
         }
@@ -11461,7 +11485,7 @@
     }
   },
   "opencode start and resume receipts contain only final text, including CLI wait": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -12168,7 +12192,19 @@
           "global": [
             {
               "type": "executors-changed",
-              "chat": null
+              "chat": null,
+              "detail": [
+                [
+                  "local",
+                  "ready",
+                  null
+                ],
+                [
+                  "{{uuid}}",
+                  "ready",
+                  "ready"
+                ]
+              ]
             }
           ]
         }
@@ -15745,7 +15781,7 @@
     }
   },
   "pi start and resume receipts contain only final text, including CLI wait": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -16462,7 +16498,19 @@
           "global": [
             {
               "type": "executors-changed",
-              "chat": null
+              "chat": null,
+              "detail": [
+                [
+                  "local",
+                  "ready",
+                  null
+                ],
+                [
+                  "{{uuid}}",
+                  "ready",
+                  "ready"
+                ]
+              ]
             }
           ]
         }

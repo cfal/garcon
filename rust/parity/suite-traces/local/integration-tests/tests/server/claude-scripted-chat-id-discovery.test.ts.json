@@ -1,6 +1,6 @@
 {
   "scripted Claude chat ID discovery > [TLV5-CHAT-ID-DISCOVERY.05-CLAUDE-SCRIPTED-01] immediately steers the requested chat ID without a user or queue input": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -818,7 +818,15 @@
             {
               "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "turn",
+                    4
+                  ]
+                ]
+              ]
             },
             {
               "type": "chat-transcript-replaced",
@@ -912,7 +920,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -962,7 +971,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -1166,7 +1176,7 @@
     }
   },
   "scripted Claude chat ID discovery > [TLV5-CHAT-ID-DISCOVERY.06-CLAUDE-SCRIPTED-01] strips and rejects the request while auto-discovery is disabled": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

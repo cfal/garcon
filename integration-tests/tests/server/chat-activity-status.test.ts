@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { ChatActivityUpdatedMessage } from '../../../common/ws-events.js';
+import { ChatActivityUpdatedMessage, ChatReadUpdatedV1Message } from '../../../common/ws-events.js';
 import type { ChatActivityStatus } from '../../../common/chat-activity.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 
@@ -47,6 +47,18 @@ test('chat list activity follows working, completion, and failure', async () => 
     expect((await fixture.client.waitForTurnTerminal(chatId, next.turnId, { afterIndex: failedAt })).type).toBe('agent-run-failed');
     await waitForStatus('error', failedAt);
     await expectListedStatus('error');
+
+    const beforeRead = fixture.client.markEvents();
+    const response = await fixture.client.markChatsRead([{ chatId, lastReadAt: new Date().toISOString() }]);
+    const receipt = await fixture.client.waitForEvent(
+      (event): event is ChatReadUpdatedV1Message => event instanceof ChatReadUpdatedV1Message
+        && event.chatId === chatId,
+      'chat read receipt',
+      { afterIndex: beforeRead },
+    );
+    expect(response).toEqual({ success: true, results: [{ chatId, lastReadAt: receipt.lastReadAt }] });
+    const listed = (await fixture.client.listChats()).sessions.find(chat => chat.id === chatId);
+    expect(listed?.activity.lastReadAt).toBe(receipt.lastReadAt);
     console.log('Chat activity assertions completed');
   });
 }, 120_000);

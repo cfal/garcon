@@ -1,6 +1,6 @@
 {
   "scripted Claude fork lifecycle matrix > does not inherit task notification state from an outstanding fork task": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1310,7 +1310,7 @@
     ]
   },
   "scripted Claude fork lifecycle matrix > does not inherit task notification state from an outstanding monitor task": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2740,7 +2740,7 @@
     ]
   },
   "scripted Claude fork lifecycle matrix > does not inherit task notification state from an outstanding shell task": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -4031,7 +4031,7 @@
     ]
   },
   "scripted Claude fork lifecycle matrix > forks a never-run chat as an unmaterialized child that starts fresh": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "2": {
         "{{chatId2}}": [
@@ -4684,7 +4684,7 @@
     }
   },
   "scripted Claude fork lifecycle matrix > forks a transcript containing microcompaction re-appends": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -5641,7 +5641,7 @@
     }
   },
   "scripted Claude fork lifecycle matrix > forks and reforks a transcript whose hook parent appears later in the file": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -6954,7 +6954,7 @@
     }
   },
   "scripted Claude fork lifecycle matrix > forks immediately after start while the first model request is held": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -8053,7 +8053,7 @@
     }
   },
   "scripted Claude fork lifecycle matrix > forks immediately after the first turn settles": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -9010,7 +9010,7 @@
     }
   },
   "scripted Claude fork lifecycle matrix > forks while the first turn is running a tool": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -9911,7 +9911,7 @@
     }
   },
   "scripted Claude fork lifecycle matrix > forks while the second turn is running a tool": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -11111,7 +11111,7 @@
     }
   },
   "scripted Claude fork lifecycle matrix > requires consent before substituting an unmaterialized whole-chat fork": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {},
     "broadcasts": {
       "[\"{{chatId2}}\",\"chat-list-refresh-requested\"]": {

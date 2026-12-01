@@ -1,6 +1,6 @@
 {
   "multi-agent routing > isolates concurrent providers and preserves their histories across restart": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

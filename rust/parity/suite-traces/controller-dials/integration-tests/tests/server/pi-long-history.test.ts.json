@@ -1,6 +1,6 @@
 {
   "reloads a long Pi active path and retains compaction edits while serving other requests": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

@@ -16,7 +16,7 @@ use garcon_js::Number;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
-#[path = "support/control_operations.rs"]
+#[path = "../support/control_operations.rs"]
 mod control_operations;
 
 fn directory(name: &str) -> std::path::PathBuf {

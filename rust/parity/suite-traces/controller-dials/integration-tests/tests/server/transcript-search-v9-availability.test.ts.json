@@ -1,6 +1,6 @@
 {
   "transcript search v9 availability > [TLV5-SEARCH.03-SERVER-01] builds, searches, restarts idempotently, and prunes": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId10}}": [
@@ -7029,7 +7029,7 @@
     }
   },
   "transcript search v9 availability > [TLV5-SEARCH.05-SERVER-01] a current view with no searchable rows is pending, failed, and indexed only at its own acknowledgement": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -8326,7 +8326,7 @@
     }
   },
   "transcript search v9 availability > [TLV5-SEARCH.06-SERVER-01] startup prunes only absent registry chats without rewriting live frontiers": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -10408,7 +10408,7 @@
     }
   },
   "transcript search v9 availability > [TLV5-SEARCH.09-SERVER-01] reports the disabled HTTP contract": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {

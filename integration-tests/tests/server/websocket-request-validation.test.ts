@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { webSocketProtocolsForAuth } from '../../../common/ws-auth.js';
 import { withTimeout } from '../../support/deferred.js';
+import { GarconTestClient } from '../../support/garcon-client.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 
 test('missing chat IDs receive correlated validation errors on the public socket', async () => {
@@ -35,6 +36,26 @@ test('missing chat IDs receive correlated validation errors on the public socket
       }
     } finally {
       socket.close();
+    }
+
+    let tracedSocket: WebSocket | undefined;
+    const client = await GarconTestClient.connect(fixture.garcon.baseUrl, {
+      authToken: fixture.garcon.authToken,
+      createWebSocket: (url, protocols) => (tracedSocket = new WebSocket(url, protocols)),
+    });
+    try {
+      if (!tracedSocket) throw new Error('No socket was created for the traced client');
+      const afterIndex = client.markEvents();
+      tracedSocket.send('{');
+      const fault = await client.waitForEvent(
+        (event) => event.type === 'ws-fault',
+        'malformed JSON fault',
+        { afterIndex },
+      );
+      expect(fault).toMatchObject({ type: 'ws-fault', error: 'Malformed JSON' });
+      await client.ping();
+    } finally {
+      await client.close();
     }
   });
 }, 30_000);

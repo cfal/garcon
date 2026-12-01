@@ -782,9 +782,21 @@ Every retained broadcast still pairs with one frame of the same payload.
 Which concurrent request wins a lock may vary; its reply must describe the
 state that actually won.
 
+**HTTP turn acceptance (diagnostic only).** The fixture records when it
+parses the HTTP reply to start, run, fork-run, handoff-run, or plan approval
+relative to the same socket's finished, failed, and processing-idle frames.
+Turn or request IDs tie outcomes to the reply; an untagged idle counts only
+in an unambiguous processing span. This is not wire order or production
+browser scheduling. In particular, HTTP response compression can finish
+after the socket delivers a terminal, so late replies are not a parity
+difference or a golden field. The browser must fence a late acknowledgment
+by turn ID instead of marking a terminal turn running again.
+
 **Re-publication.** Processing and activity collapse consecutive equal
 values per socket and chat, including a repeated processing value across a
-run end. Reload progress collapses identical heartbeats only before the
+run end. Moving an equal repeat is indistinguishable from one chat omitting
+it and the other independently publishing it.
+Reload progress collapses identical heartbeats only before the
 correlated reply. Payload comparison requires the whole frame to match, not
 just phase or row count. Order-free repeats collapse anywhere in the scope
 only for identical execution-control or settings snapshots and revisioned
@@ -802,6 +814,11 @@ count alone does not establish an index wake.
 may cross an independent row. Both sides must deliver the same notices in the
 same relative order, with no ordinal gaps, duplicates, or reversals. Turn
 rows keep their relative order; unlisted notices keep their stored position.
+The notice cannot cross its triggering transcript row or the next turn's
+rows. A child outcome names its request ordinal; for the untagged classes the
+preceding assistant row or, for inter-agent delivery, the private command row
+anchors the window. Without an anchor the ordinal
+stays strict. Replay of the same view keeps already observed notice offsets.
 The list is explicit:
 
 - `inter-agent-message-outcome`: [immediate self-send](https://github.com/cfal/garcon/blob/f0f3cd561fc89d47e676088734ee740f7de0b800/rust/parity/suite-trace-regressions.json#L67) puts the notice on opposite sides of the terminal row in the dial captures.

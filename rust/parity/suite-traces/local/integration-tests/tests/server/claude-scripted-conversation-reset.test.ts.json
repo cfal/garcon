@@ -1,6 +1,6 @@
 {
   "scripted Claude conversation reset > [TLV5-CONVERSATION-RESET.01-CLAUDE-SCRIPTED-01] fails a clearing turn and resumes the unchanged native binding": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

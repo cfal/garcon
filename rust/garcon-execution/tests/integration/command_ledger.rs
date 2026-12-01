@@ -20,7 +20,7 @@ use tokio_util::sync::CancellationToken;
 
 #[path = "command_ledger/child_replies.rs"]
 mod child_replies;
-#[path = "support/command_ledger_titles.rs"]
+#[path = "../support/command_ledger_titles.rs"]
 mod command_ledger_titles;
 
 fn typed<T: DeserializeOwned>(value: &Value) -> Result<T, CaseError> {

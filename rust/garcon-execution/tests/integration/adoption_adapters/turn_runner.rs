@@ -772,7 +772,7 @@ fn append_seed_input(
 
 fn seed_profile_store(root: &std::path::Path, sibling: bool) {
     let mut profiles: Value = garcon_js::json::from_slice(include_bytes!(
-        "../../../garcon-stores/tests/fixtures/api-provider-endpoint-resolver.json"
+        "../../../../garcon-stores/tests/fixtures/api-provider-endpoint-resolver.json"
     ))
     .unwrap();
     let mut assigned = vec!["acme"];

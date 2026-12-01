@@ -18,7 +18,6 @@ use futures::future::{FutureExt, LocalBoxFuture, Shared};
 use garcon_base::{
     domain_error::DomainError,
     errors::{ErrorInput, abort_error_with_message, diagnostic_error_code},
-    event_loop::{microtask_hop, spawn_started},
     json_file_store::{JsonFileStore, JsonWriteOptions, WriteFileError},
     log::{Logger, create_logger},
     persistence::Persistence,
@@ -349,7 +348,7 @@ impl AgentOwnershipJournal {
             created_at: self.now()?,
         })?);
         let journal = self.clone();
-        spawn_started(self.tasks.track_future(async move {
+        tokio::task::spawn_local(self.tasks.track_future(async move {
             let id = stored.value.operation_id();
             journal
                 .mutate(inherited.as_deref(), |current| {
@@ -391,7 +390,7 @@ impl AgentOwnershipJournal {
     ) -> Result<ResolvedChat, BoxError> {
         let journal = self.clone();
         let operation_id = operation_id.to_owned();
-        spawn_started(
+        tokio::task::spawn_local(
             self.tasks
                 .track_future(async move { journal.apply_handoff(&operation_id).await }),
         )
@@ -467,7 +466,7 @@ impl AgentOwnershipJournal {
     pub async fn complete_handoff(self: &Rc<Self>, operation_id: &str) -> Result<(), BoxError> {
         let journal = self.clone();
         let operation_id = operation_id.to_owned();
-        spawn_started(self.tasks.track_future(async move {
+        tokio::task::spawn_local(self.tasks.track_future(async move {
             let (_, intent) = journal.require_handoff(&operation_id)?;
             if !matches_handoff_target(journal.registry.get_chat(&intent.chat_id).as_ref(), &intent)
             {
@@ -707,7 +706,7 @@ impl AgentOwnershipJournal {
             reason: AgentNativeSessionReleaseReason::Deleted,
         };
         let deadline = tokio::time::sleep(Duration::from_millis(self.options.release_timeout_ms));
-        let mut release = spawn_started(
+        let mut release = tokio::task::spawn_local(
             self.tasks
                 .track_future(async move { native.release(request).await }),
         );
@@ -826,8 +825,6 @@ impl AgentOwnershipJournal {
         ) -> Result<(Option<AgentOwnershipJournalFileV5>, T), BoxError>,
     ) -> Result<T, BoxError> {
         let _lock = self.persistence.lock(&self.mutation_lock).await?;
-        // Reserves the journal's position inline, like the original promise chain.
-        microtask_hop().await;
         let current = self.current.borrow().clone();
         let (candidate, result) = edit(&current)?;
         let Some(candidate) = candidate else {

@@ -3,7 +3,6 @@
 use std::rc::Rc;
 
 use async_trait::async_trait;
-use garcon_base::event_loop::microtask_hop;
 use garcon_execution::executor_manager::ExecutorManager;
 use garcon_interface::{git::ExecutionGhService, resources::ExecutorResult};
 
@@ -29,11 +28,8 @@ pub trait GhServiceSource {
 #[async_trait(?Send)]
 impl GhServiceSource for ExecutorManager {
     async fn gh(&self, executor_id: &str) -> ExecutorResult<Rc<dyn ExecutionGhService>> {
-        let service = self
-            .require_executor(executor_id)?
+        self.require_executor(executor_id)?
             .get_gh_service(None)
-            .await;
-        microtask_hop().await;
-        service
+            .await
     }
 }

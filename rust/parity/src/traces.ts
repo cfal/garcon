@@ -1,5 +1,6 @@
-import { cp, mkdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { cp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
+import { observedActionOrder, type ActionObservation } from './action-order.js';
 import { ChatOrderProjection, PROJECTION_VERSION, legacyChatOrderTypes, orderFreeFrame, type ChatOrder } from './chat-order.js';
 import { compareWithKnown, missingKnownCase, type KnownDifference } from './known-differences.js';
 import { NoticeRows } from './notice-order.js';
@@ -32,6 +33,13 @@ export interface ExcludedFrames {
   restartMetadataRefresh: number;
 }
 
+// Reply positions are diagnostic, not a golden or a merge input.
+const actionOrder = new WeakMap<object, ActionObservation[]>();
+
+export function traceActionOrder(trace: Json | undefined): readonly ActionObservation[] {
+  return isObject(trace) ? actionOrder.get(trace) ?? [] : [];
+}
+
 export function groupTrace(records: TraceRecord[], broadcastsOnly = false, excluded?: ExcludedFrames): Tests {
   const tests = new Map<string, Streams | BroadcastStreams>();
   const restartRefreshSockets = new Map<string, Set<string>>();
@@ -39,6 +47,7 @@ export function groupTrace(records: TraceRecord[], broadcastsOnly = false, exclu
   records.sort((a, b) => a.order - b.order);
   const terminalProjections = broadcastsOnly ? terminalStreamProjections(records) : undefined;
   for (const [index, { test, stream, group, socket, request, contractIds, afterControllerRestart, value }] of records.entries()) {
+    if (stream === 'action-reply') continue;
     const streams = tests.get(test) ?? (broadcastsOnly
       ? { projection: PROJECTION_VERSION, broadcasts: {}, broadcastOrder: {}, chatOrder: {}, replyPayloads: {}, receiveOrder: {} }
       : { http: [], replies: [], broadcasts: {} });
@@ -88,6 +97,10 @@ export function groupTrace(records: TraceRecord[], broadcastsOnly = false, exclu
     }
   }
   for (const projection of projections.values()) projection.finish();
+  for (const [test, observations] of observedActionOrder(records)) {
+    const trace = tests.get(test);
+    if (trace) actionOrder.set(trace, observations);
+  }
   return Object.fromEntries(tests);
 }
 
@@ -104,7 +117,14 @@ export async function readTraces(
     const text = await readFile(join(directory, file), 'utf8');
     const suite = file.slice(0, -ext.length - 1);
     if (ext === 'json') {
-      traces.set(suite, JSON.parse(text) as Tests);
+      const tests = JSON.parse(text) as Tests;
+      for (const [title, trace] of Object.entries(tests)) {
+        if (isObject(trace) && typeof trace.projection === 'number'
+          && Array.isArray(trace.unstableBroadcasts) && trace.unstableBroadcasts.length) {
+          throw new Error(`Strict golden omits unstable broadcast groups: ${suite} > ${title}`);
+        }
+      }
+      traces.set(suite, tests);
       continue;
     }
     const records = text.trimEnd().split('\n').map(line => JSON.parse(line) as TraceRecord);
@@ -202,8 +222,11 @@ function differing(samples: (Json | undefined)[], path = '$', strict = false): D
 
 function withoutGroups(sample: Json | undefined, groups: ReadonlySet<string>): Json | undefined {
   if (!isObject(sample) || !isObject(sample.broadcasts) || !groups.size) return sample;
+  const excluded = (group: string) => groups.has(group)
+    || group.endsWith(',"independent-transcript-notices"]')
+      && groups.has(group.replace(/,"independent-transcript-notices"\]$/, ',"chat-messages"]'));
   const projected: Record<string, Json> = {
-    ...sample, broadcasts: Object.fromEntries(Object.entries(sample.broadcasts).filter(([key]) => !groups.has(key))),
+    ...sample, broadcasts: Object.fromEntries(Object.entries(sample.broadcasts).filter(([key]) => !excluded(key))),
   };
   if (isObject(sample.receiveOrder)) {
     projected.receiveOrder = Object.fromEntries(Object.entries(sample.receiveOrder).flatMap<[string, Json]>(([socket, events]) => {
@@ -429,6 +452,8 @@ export function strictGolden(samples: readonly Traces[], legacyTraces: Traces): 
       const groups = (Array.isArray(legacy.unstableBroadcasts) ? legacy.unstableBroadcasts : []).flatMap(entry =>
         isObject(entry) && typeof entry.group === 'string' ? [entry.group] : []);
       const stable = new Map<string, Json[]>();
+      const rescued = new Set<string>();
+      let scoped: (Json | undefined)[] | undefined;
       const groupValues = (group: string) => traces.map(trace => collapseRepublications(
         isObject(trace.broadcasts) ? trace.broadcasts[group] : undefined, ['broadcasts', group]));
       const preserved = isObject(legacy.broadcasts) ? legacy.broadcasts : {};
@@ -447,12 +472,30 @@ export function strictGolden(samples: readonly Traces[], legacyTraces: Traces): 
       }
       for (const group of groups) {
         const type = broadcastType(['broadcasts', group, 'socket']);
+        if (type === 'chat-messages') {
+          scoped ??= traces.map(trace => scopedPayloads(trace).projected);
+          const [chat] = JSON.parse(group) as [string];
+          const replacements = new Map<string, Json[]>();
+          let difference: Difference | null = null;
+          for (const projectedGroup of [group, traceGroup(chat, 'independent-transcript-notices')]) {
+            const frames = scoped.map(trace => isObject(trace) && isObject(trace.broadcasts)
+              ? trace.broadcasts[projectedGroup] ?? null : null);
+            difference ??= differing(frames, childPath('$.broadcasts', projectedGroup), true);
+            if (frames.some(frame => frame !== null)) replacements.set(projectedGroup, frames);
+          }
+          if (difference) unstableNotification ??= difference;
+          else {
+            rescued.add(group);
+            for (const [key, frames] of replacements) stable.set(key, frames);
+          }
+          continue;
+        }
         const payloads = groupValues(group).map(payload => payload ?? null);
         const path = childPath('$.broadcasts', group);
         if (type === coalescedReviewInvalidation) {
           const difference = differingReviewInvalidations(payloads, path);
           if (difference) unstableNotification ??= difference;
-          else stable.set(group, [payloads[0]!]);
+          else { rescued.add(group); stable.set(group, [payloads[0]!]); }
           continue;
         }
         const unordered = type !== undefined && orderFreeFrame(type);
@@ -461,22 +504,25 @@ export function strictGolden(samples: readonly Traces[], legacyTraces: Traces): 
             Array.isArray(frames) ? [...frames].sort((left, right) => stableJson(left).localeCompare(stableJson(right))) : frames,
           ])) as Json : payload) : payloads;
         const difference = differing(ordered, path, true);
-        if (!difference) stable.set(group, ordered);
-        else if ((unordered && !revisionedFrame(type!)) || !differing(ordered, path)) unstableNotification ??= difference;
+        if (!difference) { rescued.add(group); stable.set(group, ordered); }
+        else unstableNotification ??= difference;
+      }
+      if (Array.isArray(legacy.unstableBroadcasts) && legacy.unstableBroadcasts.length !== rescued.size) {
+        unstableNotification ??= {
+          path: '$.unstableBroadcasts', kind: 'value', expected: 'every broadcast group is compared',
+          actual: 'unresolved broadcast group',
+        };
       }
       if (unstableNotification) {
         unstable.push({ suite, test, difference: unstableNotification });
         recorded[test] = legacy;
         continue;
       }
-      if (stable.size) {
+      if (stable.size || rescued.size) {
         const broadcasts = isObject(legacy.broadcasts) ? { ...legacy.broadcasts } : {};
         for (const [group, payloads] of stable) broadcasts[group] = mergedAcross(payloads);
         streams.broadcasts = broadcasts;
-        const remaining = (Array.isArray(legacy.unstableBroadcasts) ? legacy.unstableBroadcasts : [])
-          .filter(entry => !isObject(entry) || !stable.has(entry.group as string));
-        if (remaining.length) streams.unstableBroadcasts = remaining;
-        else delete streams.unstableBroadcasts;
+        delete streams.unstableBroadcasts;
       }
       recorded[test] = { projection: PROJECTION_VERSION, ...streams, chatOrder: mergedAcross(orders),
         receiveOrder: sample.receiveOrder, replyPayloads: mergedAcross(replies) };
@@ -496,7 +542,6 @@ export function recordStrictTraces(runs: [Traces, Traces, ...Traces[]], exclusio
   const merged = mergeTraces(runs, exclusions);
   const strict = strictGolden(runs, merged.golden);
   const unstable: TraceDifference[] = [];
-  const recovered = new Map<string, Set<string>>();
   for (const issue of strict.unstable) {
     const { suite, test } = issue;
     const raw = runs.map(run => run.get(suite)?.[test]);
@@ -524,15 +569,12 @@ export function recordStrictTraces(runs: [Traces, Traces, ...Traces[]], exclusio
     const missing = (Array.isArray(golden.unstableBroadcasts) ? golden.unstableBroadcasts : []).some(entry =>
       isObject(entry) && !excluded.some(group => isObject(group) && group.group === entry.group));
     if (missing) { unstable.push(issue); continue; }
-    const titles = recovered.get(suite) ?? new Set<string>();
-    titles.add(test);
-    recovered.set(suite, titles);
     strict.golden.get(suite)![test] = { ...golden, tokenAnchors };
   }
   const noise = [...strict.golden].flatMap(([suite, tests]) => Object.entries(tests).flatMap(([test, trace]) =>
     wildcardPaths(trace).map(path => `${suite} > ${test} at ${path}`)));
   return { ...merged, ...strict, unstable, noise,
-    unstableBroadcasts: merged.unstableBroadcasts.filter(({ suite, test }) => !recovered.get(suite)?.has(test)) };
+    unstableBroadcasts: merged.unstableBroadcasts.filter(({ suite, test }) => !isStrictGolden(strict.golden.get(suite)?.[test])) };
 }
 
 export async function writeTraces(directory: string, traces: Traces): Promise<void> {
@@ -544,20 +586,33 @@ export async function writeTraces(directory: string, traces: Traces): Promise<vo
 }
 
 export const RAW_TRACES_VARIABLE = 'GARCON_PARITY_RAW_TRACES';
+export const RAW_CAPTURE_PROOF = 'capture.json';
 
 // Keeps a sample's raw capture when GARCON_PARITY_RAW_TRACES names a directory. Each capture lands in
 // <directory>/<lane>/<suite>/<stack>-<sample>/ as the trace tree beside its JUnit report, so a golden can
 // be projected again with a later projection without running the suite again.
 export async function retainRawCapture(
   lane: Lane, suite: string, stack: readonly string[], sample: string, trace: string, junit: string,
+  proof: { launches: ReadonlySet<string>; rejection?: string },
 ): Promise<string | undefined> {
   const root = process.env[RAW_TRACES_VARIABLE];
   if (!root) return undefined;
   const name = stack.length > 0 && stack.every(part => part === stack[0]) ? stack[0]! : stack.join('-');
   const directory = join(root, lane, suite, `${name}-${sample}`);
+  await rm(directory, { recursive: true, force: true });
   await mkdir(directory, { recursive: true, mode: 0o700 });
-  await cp(trace, join(directory, 'trace'), { recursive: true });
-  await cp(junit, join(directory, basename(junit)));
+  const copy = (source: string, target: string, recursive = false) => cp(source, target, { recursive }).catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT' || proof.rejection === undefined) throw error;
+  });
+  if (proof.rejection !== undefined) {
+    // A failed attempt may not have written either file, but still supersedes the prior sample.
+    await writeFile(join(directory, RAW_CAPTURE_PROOF), JSON.stringify({ launches: [...proof.launches], rejection: proof.rejection }), { mode: 0o600 });
+  }
+  await copy(trace, join(directory, 'trace'), true);
+  await copy(junit, join(directory, basename(junit)));
+  if (proof.rejection === undefined) {
+    await writeFile(join(directory, RAW_CAPTURE_PROOF), JSON.stringify({ launches: [...proof.launches] }), { mode: 0o600 });
+  }
   return directory;
 }
 
@@ -840,7 +895,8 @@ function latestValueKey(value: Json, path: readonly string[]): string | undefine
   if (path[0] === 'chatOrder') {
     if (path[1] === 'transcript-search-status') return isObject(value) ? stableJson([value.detail ?? null]) : undefined;
     const type = path[1] === 'processing' ? 'chat-processing-updated' : path[1] === 'reload' ? 'chat-reload-progress' : path[1];
-    return isObject(value) && value.type === type ? stableJson([value.detail ?? null]) : undefined;
+    return type && latestValueFrames.has(type) && isObject(value) && value.type === type
+      ? stableJson([value.detail ?? null]) : undefined;
   }
   if (!isObject(value)) return;
   const type = broadcastType(path);
@@ -946,15 +1002,49 @@ const receiveKey = (event: Json): string | undefined => Array.isArray(event) && 
   && (event[1] === 'transcript-search-status' || latestValueFrames.has(event[1])
     || revisionedFrame(event[1]) && typeof event[2] === 'number') ? JSON.stringify(event) : undefined;
 
+function legacyRevisionEvent(event: Json): event is ReceiveEvent {
+  return Array.isArray(event) && (event[0] === null || typeof event[0] === 'string')
+    && (event[1] === 'settings-changed' && event.length === 2 || event[1] === 'chat-boards-invalidated' && event.length === 3);
+}
+
+// A lifted golden has the payload inventory, but cannot tell which revision
+// occupied each old receive slot. Compare those slots at the recorded granularity.
+function comparableReceiveOrder(original: Json | undefined, actual: Json | undefined): Json | undefined {
+  if (!isObject(original) || !isObject(actual)) return actual;
+  return Object.fromEntries(Object.entries(actual).map(([socket, events]) => {
+    const previous = original[socket];
+    if (!Array.isArray(events) || !Array.isArray(previous)) return [socket, events];
+    const kinds = new Set(previous.filter(legacyRevisionEvent).map(event => event[1]));
+    return [socket, events.map(event => !Array.isArray(event) || typeof event[1] !== 'string' || !kinds.has(event[1])
+      ? event : event[1] === 'chat-boards-invalidated' && event.length === 4
+        ? [event[0], event[1], event[3]] : event[1] === 'settings-changed' ? event.slice(0, 2) : event)];
+  }));
+}
+
 // Re-published frames change the inventory without changing the contract, so the inventory check leaves them
 // out. A socket receives other frames between them, so each chat and type is collapsed on its own.
-function withoutLatestValues(order: Json | undefined): Json | undefined {
+function withoutLatestValues(order: Json | undefined, broadcasts: Json | undefined): Json | undefined {
   if (!isObject(order)) return order;
   return Object.fromEntries(Object.entries(order).map(([socket, events]) => {
     if (!Array.isArray(events)) return [socket, events];
     const groups = new Map<string, Json[]>();
+    const recovered = new Set<string>();
+    const unkeyed: Json[] = [];
     for (const event of events) {
-      if (!Array.isArray(event) || receiveKey(event) === undefined) continue;
+      if (legacyRevisionEvent(event) && isObject(broadcasts)) {
+        const group = traceGroup(event[0], event[1]);
+        const scoped = broadcasts[group];
+        const frames = isObject(scoped) ? scoped[socket] : undefined;
+        if (Array.isArray(frames)) {
+          if (!recovered.has(group)) groups.set(group, frames.map(frame => receiveEvent(event[0], event[1], frame)));
+          recovered.add(group);
+          continue;
+        }
+      }
+      if (!Array.isArray(event) || receiveKey(event) === undefined) {
+        unkeyed.push(event);
+        continue;
+      }
       const group = JSON.stringify(event.slice(0, 2));
       groups.set(group, [...(groups.get(group) ?? []), event]);
     }
@@ -964,7 +1054,7 @@ function withoutLatestValues(order: Json | undefined): Json | undefined {
       return withoutRepublications(series, receiveKey, type === 'transcript-search-status' ? pulse
         : revisionedFrame(type) ? identity : single).retained;
     });
-    return [socket, [...events.filter(event => receiveKey(event) === undefined), ...collapsed]];
+    return [socket, [...unkeyed, ...collapsed]];
   }));
 }
 
@@ -1069,17 +1159,19 @@ export function compareTraces(expected: Traces, actual: Traces, known: readonly 
       }
       if (difference) problems.push({ suite, test, difference });
       if (original === undefined || !isObject(projectedActual)) continue;
-      const rawOrderDifference = firstDifference(original, candidate, '$.receiveOrder');
+      const comparable = comparableReceiveOrder(original, candidate);
+      const rawOrderDifference = firstDifference(original, comparable, '$.receiveOrder');
       if (!rawOrderDifference) {
         if (noticeDifference && !difference) receiveOrder.push({ suite, test, difference: noticeDifference, kind: 'accepted interleaving' });
         continue;
       }
-      const orderDifference = compareWithKnown({ receiveOrder: original! }, candidate === undefined ? {} : { receiveOrder: candidate },
+      const orderDifference = compareWithKnown({ receiveOrder: original! }, comparable === undefined ? {} : { receiveOrder: comparable },
         testApprovals.filter(entry => isReceiveOrderPath(entry.path)));
       if (!orderDifference) continue;
       const kind = difference ? 'contract also differs'
         : !contract ? 'chatOrder not recorded'
-        : firstDifference(receiveInventory(withoutLatestValues(original)), receiveInventory(withoutLatestValues(candidate)))
+        : firstDifference(receiveInventory(withoutLatestValues(original, isObject(projectedExpected) ? projectedExpected.broadcasts : undefined)),
+          receiveInventory(withoutLatestValues(candidate, projectedActual.broadcasts)))
           ? 'frame inventory differs'
         : 'accepted interleaving';
       receiveOrder.push({ suite, test, difference: orderDifference, kind });

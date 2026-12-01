@@ -12,6 +12,7 @@ import {
 } from './steer-submission-policy.js';
 import type { ChatSessionRecord, SessionAgentId } from '$lib/chat/sessions/chat-session-types';
 import type { LocalNoticeType } from '$lib/chat/transcript/local-notice.js';
+import type { PendingTurnReply } from './conversation-turn-replies.js';
 import { parseForkCommand } from '$lib/chat/composer/fork-command.js';
 import { parseHandoffCommand } from '$lib/chat/composer/handoff-command.js';
 import {
@@ -87,10 +88,6 @@ interface SlashCommandAgentState {
 	model: string;
 }
 
-interface SlashCommandLifecycle {
-	beginTurn(chatId: string): void;
-}
-
 interface SlashCommandModelCatalog {
 	selectionFor(
 		agentId: SessionAgentId,
@@ -114,7 +111,7 @@ export interface ConversationSlashCommandDeps {
 	chatState: SlashCommandChatState;
 	composerState: SlashCommandComposerState;
 	agentState: SlashCommandAgentState;
-	lifecycle: SlashCommandLifecycle;
+	trackTurnReply(chatId: string): PendingTurnReply;
 	modelCatalogForExecutor(executorId: string): SlashCommandModelCatalog;
 	navigation: {
 		navigateToChat?(chatId: string): void;

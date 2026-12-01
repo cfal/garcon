@@ -1,78 +1,44 @@
 use std::time::Duration;
 
-use tokio::{
-    io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
-    net::TcpListener,
-    task::JoinHandle,
-    time::timeout,
-};
+use tokio::{task::JoinHandle, time::timeout};
 
 use super::*;
+use crate::agents::opencode::sdk_client::tests::{
+    BodyFault, CONNECTION_CLOSED, serve_held_chunked_body,
+};
 
 mod retirement;
 
 const SESSION: &str = "new-session";
 const INTERRUPTED: &str = "OpenCode interrupted the turn";
 const ABORTED: Option<(&str, &str)> = Some(("MessageAbortedError", "Aborted"));
-const CONNECTION_CLOSED: &str = "ECONNRESET: The socket connection was closed unexpectedly. For more information, pass `verbose: true` in the second argument to fetch()";
-
-#[derive(Clone, Copy, Debug)]
-enum StreamBodyFault {
-    Reset,
-    Truncated,
-    InvalidChunk,
-}
-
 #[tokio::test]
 async fn publishes_the_original_failure_when_the_active_event_stream_connection_closes() {
-    for fault in [StreamBodyFault::Reset, StreamBodyFault::Truncated] {
+    for fault in [BodyFault::Reset, BodyFault::Truncated] {
         check_stream_body_failure(fault, CONNECTION_CLOSED).await;
     }
 }
 
 #[tokio::test]
 async fn leaves_an_unrelated_event_stream_decoder_failure_unchanged() {
-    check_stream_body_failure(
-        StreamBodyFault::InvalidChunk,
-        "error decoding response body",
-    )
-    .await;
+    check_stream_body_failure(BodyFault::InvalidChunk, "error decoding response body").await;
 }
 
-async fn check_stream_body_failure(fault: StreamBodyFault, expected: &str) {
+async fn check_stream_body_failure(fault: BodyFault, expected: &str) {
     LocalSet::new()
         .run_until(async {
-            let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
-            let address = listener.local_addr().unwrap();
-            let (release, hold) = oneshot::channel();
-            let server = tokio::spawn(async move {
-                let (mut socket, _) = listener.accept().await.unwrap();
-                let mut reader = BufReader::new(&mut socket);
-                loop {
-                    let mut line = String::new();
-                    assert_ne!(reader.read_line(&mut line).await.unwrap(), 0);
-                    if line == "\r\n" {
-                        break;
-                    }
-                }
-                let frame = "data: {\"payload\":{\"type\":\"server.connected\"}}\n\n";
-                let response = format!(
-                    "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n{:x}\r\n{frame}\r\n",
-                    frame.len()
-                );
-                socket.write_all(response.as_bytes()).await.unwrap();
-                hold.await.unwrap();
-                match fault {
-                    StreamBodyFault::Reset => socket.set_zero_linger().unwrap(),
-                    StreamBodyFault::Truncated => socket.shutdown().await.unwrap(),
-                    StreamBodyFault::InvalidChunk => {
-                        socket.write_all(b"Z\r\n").await.unwrap();
-                        socket.shutdown().await.unwrap();
-                    }
-                }
-            });
+            let (url, release, server) = serve_held_chunked_body(
+                "200 OK",
+                "text/event-stream",
+                "data: {\"payload\":{\"type\":\"server.connected\"}}\n\n",
+                fault,
+            )
+            .await;
             let mut instance = InstanceFixture::new(true);
-            instance.client.event_sdk.set(Some(OpenCodeSdkClient::new(&format!("http://{address}"))));
+            instance
+                .client
+                .event_sdk
+                .set(Some(OpenCodeSdkClient::new(&url)));
             let runtime = runtime(&[&instance]);
             let published = Published::default();
             let outcome = published.resume(&runtime, "run-a");

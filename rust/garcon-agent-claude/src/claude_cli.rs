@@ -458,9 +458,7 @@ impl ClaudeCli {
         let previous = self.register_session(session.clone());
         let version = async {
             if let Some(previous) = previous {
-                let retired = self.retire_session(&previous).await;
-                microtask_hop().await;
-                retired?;
+                self.retire_session(&previous).await?;
             }
             if !self.is_current_session(&session) {
                 return Ok(None);

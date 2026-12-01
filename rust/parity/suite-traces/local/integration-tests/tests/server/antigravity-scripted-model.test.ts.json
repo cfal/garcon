@@ -1,6 +1,6 @@
 {
   "a failed agy listing offers Default for selection but does not confirm login discovery": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
@@ -180,7 +180,7 @@
     }
   },
   "keeps healthy models available if agy disappears after credentials are confirmed": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
@@ -360,7 +360,7 @@
     }
   },
   "retries post-login discovery after temporary spawn pressure on the executor": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
@@ -1311,7 +1311,7 @@
     }
   },
   "scripted Antigravity > denies a command with the agent-defined deny option": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -4202,7 +4202,7 @@
     }
   },
   "scripted Antigravity > lists the account models from agy and reports API-key authentication": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
@@ -4382,7 +4382,7 @@
     }
   },
   "scripted Antigravity > offers no selectable models when the executor lacks agy": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
@@ -4562,7 +4562,7 @@
     }
   },
   "scripted Antigravity > publishes task and message outcomes without inventing completion for a pending timer": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -5775,7 +5775,7 @@
     }
   },
   "scripted Antigravity > refuses a permission change until the first handoff fork prompt binds its session": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -7777,7 +7777,7 @@
     }
   },
   "scripted Antigravity > reports a nonzero command as a tool error, not a failed turn": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

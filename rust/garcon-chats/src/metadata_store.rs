@@ -18,7 +18,7 @@ use std::{
 use async_trait::async_trait;
 use futures::{Stream, StreamExt};
 use garcon_base::{
-    event_loop::{EventLoopSteps, microtask_hop, spawn_started, yield_to_event_loop},
+    event_loop::{EventLoopSteps, yield_to_event_loop},
     json_file_store::{JsonFileStore, JsonWriteOptions},
     log::{Logger, create_logger},
     persistence::Persistence,
@@ -675,7 +675,7 @@ impl MetadataIndex {
     pub async fn flush(self: &Rc<Self>) -> Result<(), BoxError> {
         self.cancel_save_timer();
         let index = self.clone();
-        spawn_started(self.saves.track_future(async move { index.save().await })).await?
+        tokio::task::spawn_local(self.saves.track_future(async move { index.save().await })).await?
     }
 
     pub fn cancel_save_waits(&self) {
@@ -693,7 +693,6 @@ impl MetadataIndex {
             return Ok(());
         }
         let _lock = self.persistence.lock(&self.write_lock).await?;
-        microtask_hop().await;
         self.write_snapshot().await
     }
 

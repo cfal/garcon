@@ -1,6 +1,6 @@
 {
   "scripted Antigravity steering > attributes a delayed steer: original error": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -885,7 +885,7 @@
     ]
   },
   "scripted Antigravity steering > attributes a delayed steer: original success": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1772,7 +1772,7 @@
     ]
   },
   "scripted Antigravity steering > attributes a delayed steer: steer error": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2521,7 +2521,7 @@
     ]
   },
   "scripted Antigravity steering > attributes a delayed steer: success without usage": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3230,7 +3230,7 @@
     ]
   },
   "scripted Antigravity steering > delivers concurrent steers in committed ledger order within the running turn": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3978,7 +3978,7 @@
     }
   },
   "scripted Antigravity steering > holds a steer while a command awaits approval and delivers it into the same turn": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
