@@ -24,6 +24,11 @@ in [`src/shared/single_query_control.rs`](../src/shared/single_query_control.rs)
 [`src/test_support/recording_logger.rs`](../src/test_support/recording_logger.rs)
 is a fixture for the Amp and Factory runtime and Pi RPC diagnostic assertions.
 
+[`cli_session_table`](../src/lifecycle/cli_session_table.rs) shares synchronous
+session identity, lookup, and source collection. The Amp and Factory lifecycle
+fixtures exercise its consumers; the Factory collision fixture holds the live
+binding while a rejected start rolls back with the same native ID.
+
 | Original file | Tests | Status | Coverage |
 | --- | ---: | --- | --- |
 | server-agents/common/src/acp/__tests__/client.test.ts | 4 | tests | All five expanded original cases are in `src/acp/client/tests.rs`: explicit empty list, `uses_the_configured_method_when_the_method_list_is_advertised`, `uses_the_configured_method_when_the_method_list_is_omitted`, refusal to substitute another method, and propagation of the selected method's failure. The tests check the actual initialize, authenticate and initialized frames. |

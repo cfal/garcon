@@ -1,3 +1,4 @@
+pub mod cli_session_table;
 pub mod integration_lifecycle;
 pub mod process_control;
 pub mod process_exit_fence;
