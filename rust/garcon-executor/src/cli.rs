@@ -9,6 +9,7 @@ use garcon_base::executor_connection_url::{
     ExecutorSocketUrlOptions, executor_connection_url, parse_connection_url,
     validate_executor_socket_url,
 };
+use garcon_base::panic_containment::install_panic_hook;
 use garcon_base::runtime_thread::{build_server_runtime, run_on_server_thread};
 use garcon_contract::cli_runtime_paths::executor_data_directory;
 use garcon_contract::config_dir::{
@@ -377,11 +378,13 @@ fn prepare(arguments: Vec<String>, mut environment: Environment) -> ExecutorResu
 /// Parsed worker startup, with CLI discovery installed for inherited children.
 pub struct WorkerStartup(Result<WorkerCommand, String>);
 
-/// Prepares the worker command and sets the discovery context inherited directly by providers.
+/// Installs the process panic hook, prepares the worker command and sets the
+/// discovery context inherited directly by providers.
 ///
 /// # Safety
 /// Call once from main, before starting a runtime or any other threads.
 pub unsafe fn install_runtime_environment(arguments: Vec<String>) -> WorkerStartup {
+    install_panic_hook();
     let environment = Environment(std::env::vars_os().collect());
     // SAFETY: the caller guarantees no other thread can access the process environment.
     unsafe { std::env::remove_var("GARCON_CONTROLLER_URL") };

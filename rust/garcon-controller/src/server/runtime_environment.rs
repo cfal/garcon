@@ -5,11 +5,13 @@ use crate::config::{ServerConfig, initialize_server_config, is_help_requested};
 /// The parsed native startup, with the child discovery environment installed.
 pub struct NativeStartup(pub(super) Result<Option<ServerConfig>, String>);
 
-/// Prepares the native startup and sets the CLI discovery context inherited by children.
+/// Installs the process panic hook, prepares the native startup and sets the
+/// CLI discovery context inherited by children.
 ///
 /// # Safety
 /// Call once from main, before starting a runtime or any other threads.
 pub unsafe fn install() -> NativeStartup {
+    garcon_base::panic_containment::install_panic_hook();
     let args: Vec<_> = std::env::args().skip(1).collect();
     let config = prepare(&args);
     if let Ok(Some(config)) = &config {
