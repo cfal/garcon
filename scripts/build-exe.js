@@ -208,6 +208,14 @@ async function buildCliExecutable(targetId) {
 
 async function run() {
   const args = Bun.argv.slice(2);
+  if (args.includes('--static-executor')) {
+    if (args.length !== 2 || !args.includes('--rust')) {
+      throw new Error('Use --rust --static-executor without other build options.');
+    }
+    const { packageRustStaticExecutor } = await import('./rust-packaging.js');
+    await packageRustStaticExecutor();
+    return;
+  }
   if (args.includes('--rust')) {
     if (args.length !== 1) throw new Error('--rust builds for the Cargo host; do not combine it with --target.');
     const { packageRust } = await import('./rust-packaging.js');
