@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import type { AgentRunCommandRequest, StartChatCommandResponse } from '../../../common/chat-command-contracts.js';
-import type { ChatSessionStoppedMessage } from '../../../common/ws-events.js';
+import type { ChatMessagesMessage, ChatSessionStoppedMessage } from '../../../common/ws-events.js';
 import { assistantContents, userContents } from '../../support/chat-assertions.js';
 import { claudeText } from '../../support/fake-claude-model.js';
 import { chatCompletionsText } from '../../support/fake-chat-completions-model.js';
@@ -25,6 +25,7 @@ import {
   liveCodexRunRequest,
   liveCodexStartRequest,
 } from '../../support/live-codex.js';
+import { OpenCodeTransportController } from '../../support/opencode-transport-controller.js';
 import {
   ANTIGRAVITY_BINARY,
   scriptedAntigravityRunRequest,
@@ -76,6 +77,17 @@ interface SteeringContractDriver {
 interface SteeringContractEnvironment {
   readonly driver: SteeringContractDriver;
   dispose(): void | Promise<void>;
+}
+
+async function waitForCommittedAssistant(
+  client: GarconTestClient, chatId: string, reply: string, afterIndex: number,
+): Promise<void> {
+  await client.waitForEvent(
+    (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === chatId
+      && event.messages.some(({ message }) => message.type === 'assistant-message' && message.content === reply),
+    'committed OpenCode assistant row',
+    { afterIndex, timeoutMs: LIVE_TURN_TIMEOUT_MS },
+  );
 }
 
 function defineSteeringConformance(
@@ -232,10 +244,22 @@ function defineSteeringConformance(
             chatId,
             content: steerPrompt,
           })).toMatchObject({ status: 'accepted', turnId: active.turnId });
+          let deliverLateSteer: (() => Promise<void>) | undefined;
           if (lateSteerHeld) {
+            const cancelledCursor = fixture.client.markEvents();
             held.release();
             const lateSteerRequest = await lateSteerHeld.requested;
             expect(lateSteerRequest.userTexts).toEqual([firstPrompt, steerPrompt]);
+            if (driver.id === 'opencode') {
+              await waitForCommittedAssistant(fixture.client, chatId, cancelledReply, cancelledCursor);
+              const transport = OpenCodeTransportController.forFixture(fixture);
+              const connection = await transport.activeGlobalConnectionId();
+              // The provider completes, but Garcon cannot see the late row until after Stop.
+              await transport.holdGlobalStreamThroughMarkers(connection, lateSteerReply, lateSteerReply);
+              lateSteerHeld.release();
+              await transport.waitForEndMarkerBuffered(connection);
+              deliverLateSteer = () => transport.releaseGlobalConnection(connection);
+            }
           }
 
           const stopCursor = fixture.client.markEvents();
@@ -268,6 +292,10 @@ function defineSteeringConformance(
             );
           }
 
+          if (deliverLateSteer) {
+            await deliverLateSteer();
+            await waitForCommittedAssistant(fixture.client, chatId, lateSteerReply, stopCursor);
+          }
           held.release();
           lateSteerHeld?.release();
           driver.scriptReply(recoveryReply);
@@ -287,8 +315,9 @@ function defineSteeringConformance(
           const sampledUserText = driver.userTextsSince(requestCursor).join('\n');
           expect(sampledUserText).toContain(steerPrompt);
           expect(sampledUserText).toContain(recoveryPrompt);
-          expect(assistantContents((await fixture.client.getMessages(chatId)).messages).join('\n'))
-            .toContain(recoveryReply);
+          const assistants = assistantContents((await fixture.client.getMessages(chatId)).messages);
+          if (deliverLateSteer) expect(assistants).toEqual([cancelledReply, lateSteerReply, recoveryReply]);
+          else expect(assistants.join('\n')).toContain(recoveryReply);
           driver.assertSettled();
         }, {
           serverEnvironment: driver.serverEnvironment,
@@ -349,7 +378,7 @@ defineSteeringConformance('Codex', async () => {
 
 if (process.platform === 'linux') {
   defineSteeringConformance('OpenCode', async () => {
-    const environment = startScriptedOpenCodeTestEnvironment();
+    const environment = startScriptedOpenCodeTestEnvironment({ proxy: true, captureTransport: true });
     return {
       driver: {
         id: 'opencode',

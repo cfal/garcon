@@ -1650,7 +1650,7 @@
     }
   },
   "scripted OpenCode provider upgrade contracts > replays xAI PNG native tool attachments but omits GIFs without losing tool text": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1717,67 +1717,6 @@
           }
         ]
       },
-      "[\"{{chatId1}}\",\"chat-activity-updated\"]": {
-        "1": [
-          {
-            "activityStatus": "working",
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
-          },
-          {
-            "activityStatus": "working",
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
-          },
-          {
-            "activityStatus": "working",
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
-          },
-          {
-            "activityStatus": "complete",
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
-          },
-          {
-            "activityStatus": "complete",
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
-          }
-        ],
-        "2": [
-          {
-            "activityStatus": "working",
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
-          },
-          {
-            "activityStatus": "working",
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
-          },
-          {
-            "activityStatus": "working",
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
-          },
-          {
-            "activityStatus": null,
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
-          },
-          {
-            "activityStatus": null,
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
-          },
-          {
-            "activityStatus": null,
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
-          }
-        ]
-      },
       "[\"{{chatId1}}\",\"chat-list-refresh-requested\"]": {
         "1": [
           {
@@ -1826,9 +1765,7 @@
             "messages": [
               {
                 "message": {
-                  "filePath": "{{fixture1}}/project/pixel.[..base64url:3]",
                   "timestamp": "{{timestamp}}",
-                  "toolId": "[..base64url:17]",
                   "type": "read-tool-use"
                 },
                 "ordinal": 3
@@ -1840,7 +1777,6 @@
                   },
                   "isError": false,
                   "timestamp": "{{timestamp}}",
-                  "toolId": "[..base64url:17]",
                   "type": "tool-result"
                 },
                 "ordinal": 4
@@ -1857,9 +1793,7 @@
             "messages": [
               {
                 "message": {
-                  "filePath": "{{fixture1}}/project/pixel.[..base64url:3]",
                   "timestamp": "{{timestamp}}",
-                  "toolId": "[..base64url:17]",
                   "type": "read-tool-use"
                 },
                 "ordinal": 5
@@ -1871,7 +1805,6 @@
                   },
                   "isError": false,
                   "timestamp": "{{timestamp}}",
-                  "toolId": "[..base64url:17]",
                   "type": "tool-result"
                 },
                 "ordinal": 6
@@ -2212,6 +2145,32 @@
               "version": 2
             },
             "type": "settings-changed"
+          }
+        ]
+      },
+      "[\"{{chatId1}}\",\"chat-activity-updated\"]": {
+        "1": [
+          {
+            "chatId": "{{chatId1}}",
+            "activityStatus": "working",
+            "type": "chat-activity-updated"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "activityStatus": "complete",
+            "type": "chat-activity-updated"
+          }
+        ],
+        "2": [
+          {
+            "chatId": "{{chatId1}}",
+            "activityStatus": "working",
+            "type": "chat-activity-updated"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "activityStatus": null,
+            "type": "chat-activity-updated"
           }
         ]
       },
@@ -2625,7 +2584,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -2675,7 +2635,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -2799,6 +2760,11 @@
           "{{chatId1}}",
           "agent-run-finished",
           "interrupted"
+        ],
+        [
+          "{{chatId1}}",
+          "chat-processing-updated",
+          null
         ]
       ]
     },

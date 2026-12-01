@@ -11,7 +11,7 @@ import { Database } from 'bun:sqlite';
 import { readdirSync, readFileSync } from 'node:fs';
 import { chmod, copyFile, mkdir, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { dirname, join, sep } from 'node:path';
+import { basename, dirname, join, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import type { AgentSettingsEnvelope } from '../../common/agent-integration.js';
 import type {
@@ -26,6 +26,7 @@ import type { IntegrationDirectories, IntegrationFixture } from './integration-f
 import { waitForPersistedNativeSession } from './persisted-chat.js';
 import {
   buildOpenCodeProviderEnvironment,
+  OPENCODE_GLOBAL_EVENT_CAPTURE,
   PINNED_OPENCODE_VERSION,
   processIdentityAlive,
   readJsonFile,
@@ -286,6 +287,7 @@ export interface ScriptedOpenCodeTestEnvironment {
 
 export function startScriptedOpenCodeTestEnvironment(options: {
   autoCompact?: boolean;
+  captureTransport?: boolean;
   experimentalPlanMode?: boolean;
   modelId?: string;
   nestedTaskAgent?: boolean;
@@ -348,6 +350,7 @@ export function startScriptedOpenCodeTestEnvironment(options: {
     }
     if (options.proxy) {
       environment.GARCON_TEST_OPENCODE_PROXY_DIR = paths.proxy;
+      if (options.captureTransport) environment.GARCON_TEST_OPENCODE_CAPTURE_GLOBAL_EVENTS = '1';
     }
     if (options.sessionIdentityProbe) {
       environment.OPENCODE_CONFIG_CONTENT = JSON.stringify({
@@ -360,6 +363,28 @@ export function startScriptedOpenCodeTestEnvironment(options: {
       environment.OPENCODE_SESSION_ID = options.sessionIdentityProbe.ambientSessionId;
     }
     return environment;
+  };
+
+  const extraDiagnostics = (directories: IntegrationDirectories) => {
+    const paths = openCodePaths(directories);
+    return {
+      opencode: {
+        version: OPENCODE_VERSION,
+        model: agentModel,
+        configPath: paths.config,
+        databasePath: paths.database,
+        mode: options.proxy ? 'proxy' : 'direct',
+        supervisors: readSupervisorStatesSync(paths.processState),
+        modelRequests: options.captureTransport ? model.requests() : model.requests().map((request) => ({
+          id: request.id,
+          userTexts: request.userTexts,
+          toolResults: request.toolResults,
+        })),
+        ...(options.captureTransport ? { globalEvents: readGlobalEventCaptures(paths.proxy) } : {}),
+        protocolViolations: model.protocolViolations(),
+        otherRequests: model.otherRequests(),
+      },
+    };
   };
 
   return {
@@ -417,27 +442,15 @@ export function startScriptedOpenCodeTestEnvironment(options: {
     async afterGarconStop(directories) {
       await terminateOrphanedOpenCodeSupervisors(directories);
       cleanedRoots.add(directories.root);
+      const traceDir = process.env.GARCON_TEST_TRACE_DIR;
+      if (options.captureTransport && traceDir) {
+        // Trace comparisons can expose anomalies even when the suite passed.
+        const path = join(traceDir, 'diagnostics', `${basename(directories.root)}-opencode-transport.log`);
+        await mkdir(dirname(path), { recursive: true });
+        await writeFile(path, JSON.stringify(extraDiagnostics(directories), null, 2));
+      }
     },
-    extraDiagnostics(directories) {
-      const paths = openCodePaths(directories);
-      return {
-        opencode: {
-          version: OPENCODE_VERSION,
-          model: agentModel,
-          configPath: paths.config,
-          databasePath: paths.database,
-          mode: options.proxy ? 'proxy' : 'direct',
-          supervisors: readSupervisorStatesSync(paths.processState),
-          modelRequests: model.requests().map((request) => ({
-            id: request.id,
-            userTexts: request.userTexts,
-            toolResults: request.toolResults,
-          })),
-          protocolViolations: model.protocolViolations(),
-          otherRequests: model.otherRequests(),
-        },
-      };
-    },
+    extraDiagnostics,
     dispose() {
       const problems: string[] = [];
       try {
@@ -625,6 +638,25 @@ function readSupervisorStatesSync(processStateDir: string): OpenCodeProcessState
     }
   }
   return states;
+}
+
+function readGlobalEventCaptures(proxyDir: string): Record<string, string> {
+  let entries: string[];
+  try {
+    entries = readdirSync(proxyDir);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {};
+    throw error;
+  }
+  const captures: Record<string, string> = {};
+  for (const pid of entries.filter((entry) => /^\d+$/.test(entry))) {
+    try {
+      captures[pid] = readFileSync(join(proxyDir, pid, OPENCODE_GLOBAL_EVENT_CAPTURE), 'utf8');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    }
+  }
+  return captures;
 }
 
 // Waits until every exact test-recorded provider-owned identity is gone so a crash replacement

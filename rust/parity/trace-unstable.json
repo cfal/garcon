@@ -1,6 +1,90 @@
 [
   {
     "lane": "local",
+    "suite": "integration-tests/tests/server/opencode-scripted-provider-upgrade.test.ts",
+    "test": "scripted OpenCode provider upgrade contracts > replays xAI PNG native tool attachments but omits GIFs without losing tool text",
+    "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-messages\\\"]\"][\"1\"][2].messages[0].message.toolId",
+    "reason": "Either parallel Read pair can complete first."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/opencode-scripted-provider-upgrade.test.ts",
+    "test": "scripted OpenCode provider upgrade contracts > replays xAI PNG native tool attachments but omits GIFs without losing tool text",
+    "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-messages\\\"]\"][\"1\"][2].messages[0].message.filePath",
+    "reason": "The Read path follows its tool ID and the fixture verifies the pairing."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/opencode-scripted-provider-upgrade.test.ts",
+    "test": "scripted OpenCode provider upgrade contracts > replays xAI PNG native tool attachments but omits GIFs without losing tool text",
+    "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-messages\\\"]\"][\"1\"][2].messages[1].message.toolId",
+    "reason": "The fixture verifies that each result ID matches its adjacent use."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/opencode-scripted-provider-upgrade.test.ts",
+    "test": "scripted OpenCode provider upgrade contracts > replays xAI PNG native tool attachments but omits GIFs without losing tool text",
+    "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-messages\\\"]\"][\"1\"][3].messages[0].message.toolId",
+    "reason": "Either parallel Read pair can complete first."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/opencode-scripted-provider-upgrade.test.ts",
+    "test": "scripted OpenCode provider upgrade contracts > replays xAI PNG native tool attachments but omits GIFs without losing tool text",
+    "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-messages\\\"]\"][\"1\"][3].messages[0].message.filePath",
+    "reason": "The Read path follows its tool ID and the fixture verifies the pairing."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/opencode-scripted-provider-upgrade.test.ts",
+    "test": "scripted OpenCode provider upgrade contracts > replays xAI PNG native tool attachments but omits GIFs without losing tool text",
+    "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-messages\\\"]\"][\"1\"][3].messages[1].message.toolId",
+    "reason": "The fixture verifies that each result ID matches its adjacent use."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-provider-upgrade.test.ts",
+    "test": "scripted OpenCode provider upgrade contracts > replays xAI PNG native tool attachments but omits GIFs without losing tool text",
+    "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-messages\\\"]\"][\"1\"][2].messages[0].message.toolId",
+    "reason": "Either parallel Read pair can complete first."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-provider-upgrade.test.ts",
+    "test": "scripted OpenCode provider upgrade contracts > replays xAI PNG native tool attachments but omits GIFs without losing tool text",
+    "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-messages\\\"]\"][\"1\"][2].messages[0].message.filePath",
+    "reason": "The Read path follows its tool ID and the fixture verifies the pairing."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-provider-upgrade.test.ts",
+    "test": "scripted OpenCode provider upgrade contracts > replays xAI PNG native tool attachments but omits GIFs without losing tool text",
+    "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-messages\\\"]\"][\"1\"][2].messages[1].message.toolId",
+    "reason": "The fixture verifies that each result ID matches its adjacent use."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-provider-upgrade.test.ts",
+    "test": "scripted OpenCode provider upgrade contracts > replays xAI PNG native tool attachments but omits GIFs without losing tool text",
+    "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-messages\\\"]\"][\"1\"][3].messages[0].message.toolId",
+    "reason": "Either parallel Read pair can complete first."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-provider-upgrade.test.ts",
+    "test": "scripted OpenCode provider upgrade contracts > replays xAI PNG native tool attachments but omits GIFs without losing tool text",
+    "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-messages\\\"]\"][\"1\"][3].messages[0].message.filePath",
+    "reason": "The Read path follows its tool ID and the fixture verifies the pairing."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-provider-upgrade.test.ts",
+    "test": "scripted OpenCode provider upgrade contracts > replays xAI PNG native tool attachments but omits GIFs without losing tool text",
+    "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-messages\\\"]\"][\"1\"][3].messages[1].message.toolId",
+    "reason": "The fixture verifies that each result ID matches its adjacent use."
+  },
+  {
+    "lane": "local",
     "suite": "integration-tests/tests/server/shell-notes.test.ts",
     "test": "Notes persist without execution and preserve mixed formats across Reload (remote-controller-dials)",
     "path": "$.broadcasts",
@@ -40,6 +124,48 @@
     "test": "OpenCode against a scripted model > completes concurrent chats in two project directories without cross-attribution",
     "path": "$.broadcasts",
     "reason": "Concurrent starts admit either path first. Socket 1's recent-path snapshots in original runs 1 and 2 list [project/a] then [project/b, project/a]; run 3 lists [project/b] then [project/a, project/b]. Both snapshots are delivered and contain the right paths for the winning admission order."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-provider-upgrade.test.ts",
+    "test": "scripted OpenCode provider upgrade contracts > replays xAI PNG native tool attachments but omits GIFs without losing tool text",
+    "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-messages\\\"]\"][\"1\"][2].messages[0].message.toolId",
+    "reason": "Either parallel Read pair can complete first. The fixture requires both pairs once, adjacent matching results, and the final reply at ordinal 7."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-provider-upgrade.test.ts",
+    "test": "scripted OpenCode provider upgrade contracts > replays xAI PNG native tool attachments but omits GIFs without losing tool text",
+    "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-messages\\\"]\"][\"1\"][2].messages[0].message.filePath",
+    "reason": "The first Read path follows its tool ID and the fixture verifies the pairing."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-provider-upgrade.test.ts",
+    "test": "scripted OpenCode provider upgrade contracts > replays xAI PNG native tool attachments but omits GIFs without losing tool text",
+    "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-messages\\\"]\"][\"1\"][2].messages[1].message.toolId",
+    "reason": "The first result follows first completion; the fixture verifies its ID matches the adjacent use."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-provider-upgrade.test.ts",
+    "test": "scripted OpenCode provider upgrade contracts > replays xAI PNG native tool attachments but omits GIFs without losing tool text",
+    "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-messages\\\"]\"][\"1\"][3].messages[0].message.toolId",
+    "reason": "The second Read pair is the other concurrent completion."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-provider-upgrade.test.ts",
+    "test": "scripted OpenCode provider upgrade contracts > replays xAI PNG native tool attachments but omits GIFs without losing tool text",
+    "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-messages\\\"]\"][\"1\"][3].messages[0].message.filePath",
+    "reason": "The second Read path follows its tool ID and the fixture verifies the pairing."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-provider-upgrade.test.ts",
+    "test": "scripted OpenCode provider upgrade contracts > replays xAI PNG native tool attachments but omits GIFs without losing tool text",
+    "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-messages\\\"]\"][\"1\"][3].messages[1].message.toolId",
+    "reason": "The second result follows second completion; the fixture verifies its ID matches the adjacent use."
   },
   {
     "lane": "local",
@@ -627,13 +753,6 @@
     "test": "Antigravity scripted steering conformance > uses queue position 1 as same-turn steering input exactly once",
     "path": "$.broadcasts",
     "reason": "2 orders in three original samples (runs 1/3 vs 2). Run 1 vs 2, socket 1 index 43: (end) vs settings-changed (changed span [43,43) vs [43,44); 43/44 total)."
-  },
-  {
-    "lane": "worker-dials",
-    "suite": "integration-tests/tests/server/scripted-steering-conformance.test.ts",
-    "test": "OpenCode scripted steering conformance > keeps accepted guidance durable across best-effort stop",
-    "path": "$.broadcasts",
-    "reason": "2 orders in three original samples (runs 1 vs 2/3). Run 1 vs 2/3, socket 1 index 21: chat-activity-updated for chat 1 (null) vs chat-messages for chat 1 (5,5) (changed span [21,42) vs [21,41); 46/45 total)."
   },
   {
     "lane": "controller-dials",
