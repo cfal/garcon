@@ -6,11 +6,13 @@ import { observedActionOrder, type ActionObservation } from './action-order.js';
 import { ChatOrderProjection, PROJECTION_VERSION, legacyChatOrderTypes, orderFreeFrame, type ChatOrder } from './chat-order.js';
 import { compareWithKnown, missingKnownCase, type KnownDifference } from './known-differences.js';
 import { NoticeRows } from './notice-order.js';
+import { alignPiCompactionEstimates } from './pi-compaction-estimates.js';
 import { receiveEvent, replyTypes, type ReceiveEvent } from './receive-order.js';
 import type { Lane } from './suite-lanes.js';
 import { comparableTerminalOrder, terminalStreamProjections } from './terminal-trace.js';
 import { aliasRetainedOpenCodeTurnMarkers, CLAUDE_BACKGROUND_SETTLE_SUITE, CLAUDE_SCRIPTED_MODEL_SUITE,
-  normalizeClaudeCronTime, normalizeClaudeMalformedLatency, normalizePiCodemodeWallTime, PI_SCRIPTED_TOOLS_SUITE } from './trace-literals.js';
+  normalizeClaudeCronTime, normalizeClaudeMalformedLatency, normalizeClaudeTaskOutputPaths, normalizePiCodemodeWallTime,
+  PI_SCRIPTED_TOOLS_SUITE } from './trace-literals.js';
 import { variableTraceLeaf } from './trace-variation.js';
 import { alignTokenView, applyTraceTokens, collapseNeutralAliases, learnTraceTokens, readTokenAnchors, storedTokenAnchors } from './trace-tokens.js';
 import { RESTART_METADATA_REFRESH, isReceiveOrderPath, isUnstableOriginal, traceGroup, type TraceExclusion } from './trace-unstable.js';
@@ -370,7 +372,9 @@ export function mergeTraces(runs: [Traces, Traces, ...Traces[]], exclusions: rea
       const samples = sampleTests.map((sample) =>
         withoutPaths(withoutFields(Object.hasOwn(sample, test) ? sample[test] : undefined,
           ['receiveOrder', 'chatOrder', 'replyPayloads', 'projection']), paths));
-      const streams = stableStreams(samples, declarations.groups, (difference) => unstableBroadcasts.push({ suite, test, difference }));
+      const aligned = alignPiCompactionEstimates(suite, samples);
+      if (aligned.difference) { problems.push({ suite, test, difference: aligned.difference }); continue; }
+      const streams = stableStreams(aligned.values, declarations.groups, (difference) => unstableBroadcasts.push({ suite, test, difference }));
       const difference = differing(streams.values);
       if (difference) {
         problems.push({ suite, test, difference });
@@ -426,7 +430,12 @@ export function strictGolden(samples: readonly Traces[], legacyTraces: Traces): 
   for (const [suite, tests] of legacyTraces) {
     const recorded: Tests = {};
     for (const [test, legacy] of Object.entries(tests)) {
-      const captured = samples.map(run => run.get(suite)?.[test]);
+      const { values: captured, difference: estimates } = alignPiCompactionEstimates(suite, samples.map(run => run.get(suite)?.[test]));
+      if (estimates) {
+        unstable.push({ suite, test, difference: estimates });
+        recorded[test] = legacy;
+        continue;
+      }
       const complete = isObject(legacy) && captured.every(trace => isObject(trace) && isObject(trace.chatOrder) && isObject(trace.receiveOrder));
       if (!complete) {
         recorded[test] = legacy;
@@ -1165,8 +1174,8 @@ export function compareTraces(expected: Traces, actual: Traces, known: readonly 
       const tokenAnchors = isObject(expectedTest) ? readTokenAnchors(expectedTest.tokenAnchors) : [];
       expectedTest = withoutFields(expectedTest, ['tokenAnchors']);
       const paths = declarations.paths.get(test);
-      let projectedExpected = withoutPaths(withoutGroups(expectedTest, groups), paths);
-      let projectedActual = withoutPaths(withoutGroups(received, groups), paths);
+      let projectedExpected = normalizeClaudeTaskOutputPaths(withoutPaths(withoutGroups(expectedTest, groups), paths));
+      let projectedActual = normalizeClaudeTaskOutputPaths(withoutPaths(withoutGroups(received, groups), paths));
       const contract = isObject(projectedExpected) && Object.hasOwn(projectedExpected, 'chatOrder');
       const replies = isObject(projectedExpected) && Object.hasOwn(projectedExpected, 'replyPayloads');
       let testApprovals: readonly KnownDifference[] = approvals.filter(entry => entry.case === test);
@@ -1194,6 +1203,8 @@ export function compareTraces(expected: Traces, actual: Traces, known: readonly 
       } else {
         [projectedExpected, projectedActual, coalescedDifference] = alignFullReviewInvalidations(projectedExpected, projectedActual, freeCount);
       }
+      const estimates = alignPiCompactionEstimates(suite, [projectedExpected, projectedActual]);
+      [projectedExpected, projectedActual] = estimates.values;
       const contractApprovals = testApprovals.filter(entry => entry.parts[0] === 'chatOrder');
       const contractActual: Json = isObject(projectedActual) && Object.hasOwn(projectedActual, 'chatOrder')
         ? { chatOrder: comparableTerminalOrder(projectedActual.chatOrder!, projectedActual.broadcasts) } : {};
@@ -1202,7 +1213,7 @@ export function compareTraces(expected: Traces, actual: Traces, known: readonly 
           contractActual, contractApprovals)
         : null;
       const omitted = ['receiveOrder', 'chatOrder', 'projection', ...(contract ? ['broadcastOrder'] : [])];
-      difference ??= coalescedDifference;
+      difference ??= coalescedDifference ?? estimates.difference;
       difference ??= compareWithKnown(withoutFields(projectedExpected, omitted),
         withoutFields(projectedActual, replies ? omitted : [...omitted, 'replyPayloads']),
         testApprovals.filter(entry => !omitted.includes(String(entry.parts[0]))));

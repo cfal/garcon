@@ -7,8 +7,9 @@ import { isRecord } from '../../../common/json.js';
 import { parseJunit, type JunitFailure } from '../compare-junit.js';
 import legacyLaunchCohorts from '../legacy-launch-cohorts.json';
 import { pinnedBunVersion } from './bun-version.js';
-import { readKnownDifferences } from './known-differences.js';
+import { readKnownDifferences, suiteKnownDifferencesForLane } from './known-differences.js';
 import { laneBackends, parseLane, type Lane } from './suite-lanes.js';
+import { assertSuiteShell } from './suite-shell.js';
 import { originalTraceCensus } from './suite-evidence-census.js';
 import { originalLaunchRejection } from './suite-outcomes.js';
 import { compareNamedTrace, loadSuiteTraces, originalOnlyTraceStatus, originalOnlyTraceTitles, traceContext } from './suite-trace-check.js';
@@ -161,11 +162,12 @@ async function record(repoRoot: string, args: string[]): Promise<number> {
   const broadcastsOnly = args.includes('--broadcasts-only') || strict;
   const { suites, output, runs, lane, rawRoot, allowLegacyLaunchSet } = recordArgs(args.filter(arg => arg !== '--broadcasts-only' && arg !== '--strict'));
   if (rawRoot && !strict) throw new Error('--from-raw requires --strict');
+  const cwd = join(repoRoot, 'integration-tests');
+  await assertSuiteShell(cwd);
   const pinned = await pinnedBunVersion(repoRoot);
   if (Bun.version !== pinned) throw new Error(`Recording suite traces requires Bun ${pinned}; this is ${Bun.version}`);
   const allExclusions = await readTraceExclusions(repoRoot, lane);
   const exclusions = broadcastsOnly ? broadcastExclusions(allExclusions) : allExclusions;
-  const cwd = join(repoRoot, 'integration-tests');
   const files = await selectSuites(cwd, suites);
   const env = rawRoot ? undefined : suiteEnvironment(repoRoot, lane, ['original', 'original', 'original']);
   let failed = false;
@@ -360,7 +362,7 @@ export async function tracesCli(args: string[], repoRoot: string): Promise<numbe
       const expected = await readTraces(paths[0]!, 'json', declared);
       const excluded = { restartMetadataRefresh: 0 };
       const actual = await readTraces(paths[1]!, 'jsonl', broadcastsOnly, excluded);
-      const known = await readKnownDifferences(repoRoot);
+      const known = suiteKnownDifferencesForLane(await readKnownDifferences(repoRoot), lane);
       const exclusions = broadcastsOnly ? broadcastExclusions(declared) : declared;
       if (expected.size === 0 && !exclusions.some(entry => isUnstableOriginal(entry) && actual.has(entry.suite))) {
         throw new Error('No golden traces found');

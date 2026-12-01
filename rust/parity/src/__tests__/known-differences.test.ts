@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { compareWithKnown, parseKnownDifferences, scenarioKnownDifferencesForBuild } from '../known-differences.js';
 import { compareScenario } from '../report.js';
+import type { Lane } from '../suite-lanes.js';
 import { compareTraces, type Traces } from '../traces.js';
 
 const example = { scenario: 'fixture', case: 'sample', path: '$.body.status', result: 'rust-[..]', reason: 'synthetic approval' };
@@ -62,6 +63,21 @@ test('retains build labels only on scenario approvals and rejects ambiguous list
   }
   const { scenario: _scenario, ...entry } = listenerDifference;
   expect(() => parseKnownDifferences([{ ...entry, suite: 'fixture.test.ts', buildLabels: ['native'] }])).toThrow('buildLabels');
+});
+
+test('accepts distinct suite lanes and rejects overlapping approvals', () => {
+  const { scenario: _scenario, ...entry } = example;
+  const suite = { ...entry, suite: 'fixture.test.ts' };
+  const dial = { ...suite, lanes: ['controller-dials', 'worker-dials'] satisfies Lane[] };
+  const local = { ...suite, lanes: ['local'] satisfies Lane[] };
+  expect(parseKnownDifferences([dial, local]).map(approval => approval.lanes)).toEqual([dial.lanes, local.lanes]);
+  for (const lanes of [[], ['invalid'], ['local', 'local'], ['local', null], 'local', null]) {
+    expect(() => parseKnownDifferences([{ ...suite, lanes }])).toThrow('lanes');
+  }
+  expect(() => parseKnownDifferences([{ ...example, lanes: ['local'] }])).toThrow('lanes');
+  for (const pair of [[dial, { ...dial, lanes: ['worker-dials'] }], [suite, local], [local, suite]]) {
+    expect(() => parseKnownDifferences(pair)).toThrow('Duplicate known difference');
+  }
 });
 
 test('scopes exact results and stale approvals to matching build labels', () => {

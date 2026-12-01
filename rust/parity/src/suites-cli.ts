@@ -1,7 +1,7 @@
 import { constants } from 'node:fs';
 import { access, mkdir, mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { delimiter, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { parseArgs } from 'node:util';
 import { SERVER_SUITE_TIMEOUT_MS, withServerSuiteLane } from '../../../integration-tests/support/server-suite-lane.js';
 import { SUITE_LAUNCH_LOG } from '../../../integration-tests/support/suite-launch-evidence.js';
@@ -12,6 +12,7 @@ import { bunCheck, pinnedBunVersion } from './bun-version.js';
 import { prepareEvidenceAttempt, retainSuiteEvidence, writeSuiteReport } from './suite-evidence.js';
 import { originalTraceEvidence } from './suite-evidence-census.js';
 import { laneBackends, parseLane, type Lane } from './suite-lanes.js';
+import { assertSuiteShell, suitePath } from './suite-shell.js';
 import { compareSuite, originalLaunchRejection, originalOnlyKey, stackEvidence, suiteFailures, type OriginalOnlyTest, type SuiteRun } from './suite-outcomes.js';
 import { compareSuiteTrace, hasSuiteTrace, loadSuiteTraces, originalOnlyTraceStatus, trackTraceRegressions } from './suite-trace-check.js';
 import { PROJECTION_VERSION } from './chat-order.js';
@@ -113,8 +114,7 @@ export async function runSuite(
   const isServer = file.startsWith('tests/server/');
   const timeout = isServer ? SERVER_SUITE_TIMEOUT_MS : file.startsWith('tests/e2e/') ? 60_000 : 120_000;
   const run = async (prepared: NodeJS.ProcessEnv) => {
-    // Bun package scripts in CI put workspace executables ahead of the inherited PATH.
-    const path = [join(cwd, 'node_modules', '.bin'), prepared.PATH].filter(Boolean).join(delimiter);
+    const path = suitePath(cwd, prepared.PATH);
     const child = Bun.spawn([process.execPath, 'test', '--max-concurrency=1', `--timeout=${timeout}`,
       '--reporter=junit', `--reporter-outfile=${xml}`, ...(testNamePattern ? ['--test-name-pattern', testNamePattern] : []), resolve(cwd, file)],
     { cwd, env: { ...prepared, PATH: path, [SUITE_LAUNCH_LOG]: launchLog }, stdin: 'ignore', stdout: 'ignore', stderr: 'pipe' });
@@ -183,6 +183,7 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
     const right = parseStack(values.right);
     const selectedLanes = parseLanes(values.lanes);
     const cwd = join(repoRoot, 'integration-tests');
+    if (values.evidence !== undefined) await assertSuiteShell(cwd);
     const selectors = [...positionals];
     for (const list of values['files-from'] ?? []) {
       selectors.push(...(await readFile(resolve(repoRoot, list), 'utf8')).split(/\r?\n/)
