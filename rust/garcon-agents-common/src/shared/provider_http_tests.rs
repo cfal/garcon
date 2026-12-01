@@ -340,7 +340,14 @@ async fn matches_original_requests_and_all_compressed_sse_replies() {
         ("messages", "br"),
     ] {
         let mut provider = Running::start(mode, encoding, root.path(), None).await;
-        child_case("shared::provider_http_tests::matches_original_requests_and_all_compressed_sse_replies", &provider, mode, None, false).await;
+        child_case(
+            "shared::provider_http_tests::matches_original_requests_and_all_compressed_sse_replies",
+            &provider,
+            mode,
+            None,
+            false,
+        )
+        .await;
         let actual = next::<Capture>(&mut provider.stdout).await;
         actual.assert_matches_original(&provider.first.capture, mode);
         assert_eq!(actual.field("accept"), Some("*/*"));
@@ -749,7 +756,8 @@ async fn cancels_or_times_out_after_receiving_sse_headers_and_data() {
 async fn retries_an_unresolved_checkpoint_once_and_only_before_output() {
     use crate::direct::openai_compatible_responses_protocol::ResponsesRequestError;
 
-    const TEST: &str = "shared::provider_http_tests::retries_an_unresolved_checkpoint_once_and_only_before_output";
+    const TEST: &str =
+        "shared::provider_http_tests::retries_an_unresolved_checkpoint_once_and_only_before_output";
     if env::var_os(MODE).is_none() {
         run_child(child_command(TEST, "isolated", "")).await;
         return;

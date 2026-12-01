@@ -163,7 +163,11 @@ mod tests {
             dispatched.set(dispatched.get() + 1);
             Ok(bytes.clone())
         });
-        assert!(!routes[CHAT_HANDOFF_ARTIFACT_PATH][&Method::GET].metadata.no_auth);
+        assert!(
+            !routes[CHAT_HANDOFF_ARTIFACT_PATH][&Method::GET]
+                .metadata
+                .no_auth
+        );
         assert_eq!(routes[CHAT_HANDOFF_ARTIFACT_PATH].len(), 1);
         assert_eq!(
             get(

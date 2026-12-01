@@ -18,7 +18,9 @@ pub fn client_config_builder() -> Result<ConfigBuilder<ClientConfig, WantsVerifi
 pub fn verified_client_config(warn: impl FnOnce(&str)) -> Result<ClientConfig, Error> {
     static DEFAULT: OnceLock<Arc<RootCertStore>> = OnceLock::new();
     let builder = client_config_builder()?;
-    let roots = DEFAULT.get_or_init(|| Arc::new(default_roots(warn))).clone();
+    let roots = DEFAULT
+        .get_or_init(|| Arc::new(default_roots(warn)))
+        .clone();
     Ok(builder.with_root_certificates(roots).with_no_client_auth())
 }
 

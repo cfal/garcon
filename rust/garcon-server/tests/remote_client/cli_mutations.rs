@@ -165,20 +165,18 @@ async fn both_cli_transports(mutation: Mutation) {
     LocalSet::new()
         .run_until(async {
             let stores = Stores::new().await;
-            let route = Rc::new(
-                HttpRouter::new(
-                    stores.routes(),
-                    HttpRouteOptions {
-                        base_path: String::new(),
-                        auth_disabled: false,
-                        compression_enabled: false,
-                        server_instance_id: Some(CONTROLLER.into()),
-                        shutting_down: Rc::default(),
-                        unported_log: None,
-                    },
-                    Rc::new(TestAuth),
-                ),
-            );
+            let route = Rc::new(HttpRouter::new(
+                stores.routes(),
+                HttpRouteOptions {
+                    base_path: String::new(),
+                    auth_disabled: false,
+                    compression_enabled: false,
+                    server_instance_id: Some(CONTROLLER.into()),
+                    shutting_down: Rc::default(),
+                    unported_log: None,
+                },
+                Rc::new(TestAuth),
+            ));
             let listener = Listener::bind("0.0.0.0", 0, 32 * 1024, 10).await.unwrap();
             let client = client(listener.local_addr().unwrap());
             let stop = CancellationToken::new();
