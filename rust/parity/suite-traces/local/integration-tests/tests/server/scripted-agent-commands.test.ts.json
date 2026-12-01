@@ -1,6 +1,6 @@
 {
   "scripted provider agent commands > claude accepts a child start with explicit selection and receives its private result through its real binary": {
-    "projection": 2,
+    "projection": 4,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -758,18 +758,6 @@
                 "{{view1}}",
                 5,
                 5,
-                [
-                  5
-                ]
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                6,
-                6,
                 []
               ]
             }
@@ -888,10 +876,10 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                5,
-                5,
+                4,
+                4,
                 [
-                  5
+                  4
                 ]
               ]
             },
@@ -900,8 +888,8 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                6,
-                6,
+                5,
+                5,
                 []
               ]
             },
@@ -976,11 +964,6 @@
               "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": "{{view1}}"
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
             }
           ],
           "{{chatId2}}": [
@@ -1028,6 +1011,17 @@
               "type": "agent-run-finished",
               "chat": "{{chatId1}}",
               "detail": "{{turn1}}"
+            }
+          ]
+        }
+      },
+      "viewNotices": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": "{{view1}}"
             }
           ]
         }
@@ -1250,7 +1244,7 @@
     }
   },
   "scripted provider agent commands > claude accepts a child start with inherited selection and receives its private result through its real binary": {
-    "projection": 2,
+    "projection": 4,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2008,18 +2002,6 @@
                 "{{view1}}",
                 5,
                 5,
-                [
-                  5
-                ]
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                6,
-                6,
                 []
               ]
             }
@@ -2138,10 +2120,10 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                5,
-                5,
+                4,
+                4,
                 [
-                  5
+                  4
                 ]
               ]
             },
@@ -2150,8 +2132,8 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                6,
-                6,
+                5,
+                5,
                 []
               ]
             },
@@ -2226,11 +2208,6 @@
               "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": "{{view1}}"
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
             }
           ],
           "{{chatId2}}": [
@@ -2278,6 +2255,17 @@
               "type": "agent-run-finished",
               "chat": "{{chatId1}}",
               "detail": "{{turn1}}"
+            }
+          ]
+        }
+      },
+      "viewNotices": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": "{{view1}}"
             }
           ]
         }
@@ -2500,7 +2488,7 @@
     }
   },
   "scripted provider agent commands > claude accepts a child start with model-only selection and receives its private result through its real binary": {
-    "projection": 2,
+    "projection": 4,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3258,18 +3246,6 @@
                 "{{view1}}",
                 5,
                 5,
-                [
-                  5
-                ]
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                6,
-                6,
                 []
               ]
             }
@@ -3388,10 +3364,10 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                5,
-                5,
+                4,
+                4,
                 [
-                  5
+                  4
                 ]
               ]
             },
@@ -3400,8 +3376,8 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                6,
-                6,
+                5,
+                5,
                 []
               ]
             },
@@ -3476,11 +3452,6 @@
               "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": "{{view1}}"
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
             }
           ],
           "{{chatId2}}": [
@@ -3528,6 +3499,17 @@
               "type": "agent-run-finished",
               "chat": "{{chatId1}}",
               "detail": "{{turn1}}"
+            }
+          ]
+        }
+      },
+      "viewNotices": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": "{{view1}}"
             }
           ]
         }
@@ -3750,7 +3732,7 @@
     }
   },
   "scripted provider agent commands > claude accepts a schedule with explicit selection and receives its private result through its real binary": {
-    "projection": 2,
+    "projection": 4,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -5237,7 +5219,7 @@
     ]
   },
   "scripted provider agent commands > codex accepts a child start with explicit selection and receives its private result through its real binary": {
-    "projection": 2,
+    "projection": 4,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -6095,18 +6077,6 @@
                 "{{view1}}",
                 6,
                 6,
-                [
-                  6
-                ]
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                7,
-                7,
                 []
               ]
             }
@@ -6240,10 +6210,10 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                6,
-                6,
+                5,
+                5,
                 [
-                  6
+                  5
                 ]
               ]
             },
@@ -6252,8 +6222,8 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                7,
-                7,
+                6,
+                6,
                 []
               ]
             },
@@ -6304,11 +6274,6 @@
       "viewMessages": {
         "1": {
           "{{chatId1}}": [
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
-            },
             {
               "type": "chat-messages",
               "chat": "{{chatId1}}",
@@ -6390,6 +6355,17 @@
               "type": "agent-run-finished",
               "chat": "{{chatId1}}",
               "detail": "{{turn2}}"
+            }
+          ]
+        }
+      },
+      "viewNotices": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": "{{view1}}"
             }
           ]
         }
@@ -6653,7 +6629,7 @@
     }
   },
   "scripted provider agent commands > codex accepts a child start with inherited selection and receives its private result through its real binary": {
-    "projection": 2,
+    "projection": 4,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -7511,18 +7487,6 @@
                 "{{view1}}",
                 6,
                 6,
-                [
-                  6
-                ]
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                7,
-                7,
                 []
               ]
             }
@@ -7656,10 +7620,10 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                6,
-                6,
+                5,
+                5,
                 [
-                  6
+                  5
                 ]
               ]
             },
@@ -7668,8 +7632,8 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                7,
-                7,
+                6,
+                6,
                 []
               ]
             },
@@ -7720,11 +7684,6 @@
       "viewMessages": {
         "1": {
           "{{chatId1}}": [
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
-            },
             {
               "type": "chat-messages",
               "chat": "{{chatId1}}",
@@ -7806,6 +7765,17 @@
               "type": "agent-run-finished",
               "chat": "{{chatId1}}",
               "detail": "{{turn2}}"
+            }
+          ]
+        }
+      },
+      "viewNotices": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": "{{view1}}"
             }
           ]
         }
@@ -8069,7 +8039,7 @@
     }
   },
   "scripted provider agent commands > codex accepts a child start with model-only selection and receives its private result through its real binary": {
-    "projection": 2,
+    "projection": 4,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -8927,18 +8897,6 @@
                 "{{view1}}",
                 6,
                 6,
-                [
-                  6
-                ]
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                7,
-                7,
                 []
               ]
             }
@@ -9072,10 +9030,10 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                6,
-                6,
+                5,
+                5,
                 [
-                  6
+                  5
                 ]
               ]
             },
@@ -9084,8 +9042,8 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                7,
-                7,
+                6,
+                6,
                 []
               ]
             },
@@ -9136,11 +9094,6 @@
       "viewMessages": {
         "1": {
           "{{chatId1}}": [
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
-            },
             {
               "type": "chat-messages",
               "chat": "{{chatId1}}",
@@ -9222,6 +9175,17 @@
               "type": "agent-run-finished",
               "chat": "{{chatId1}}",
               "detail": "{{turn2}}"
+            }
+          ]
+        }
+      },
+      "viewNotices": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": "{{view1}}"
             }
           ]
         }
@@ -9857,7 +9821,7 @@
     ]
   },
   "scripted provider agent commands > codex reports exact snapshot-child results and repairs a malformed resume with literal prompts through its real binary": {
-    "projection": 2,
+    "projection": 4,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -11238,22 +11202,10 @@
               "detail": [
                 "{{view1}}",
                 5,
-                5,
-                [
-                  5
-                ]
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
                 6,
-                7,
                 [
-                  6,
-                  7
+                  5,
+                  6
                 ]
               ]
             },
@@ -11262,9 +11214,10 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                8,
+                7,
                 8,
                 [
+                  7,
                   8
                 ]
               ]
@@ -11275,10 +11228,29 @@
               "detail": [
                 "{{view1}}",
                 9,
+                9,
+                []
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
                 10,
+                10,
+                []
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                11,
+                11,
                 [
-                  9,
-                  10
+                  11
                 ]
               ]
             },
@@ -11287,29 +11259,10 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                11,
-                11,
-                []
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
                 12,
-                12,
-                []
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                13,
                 13,
                 [
+                  12,
                   13
                 ]
               ]
@@ -11320,9 +11273,20 @@
               "detail": [
                 "{{view1}}",
                 14,
+                14,
+                [
+                  14
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                15,
                 15,
                 [
-                  14,
                   15
                 ]
               ]
@@ -11334,30 +11298,6 @@
                 "{{view1}}",
                 16,
                 16,
-                [
-                  16
-                ]
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                17,
-                17,
-                [
-                  17
-                ]
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                18,
-                18,
                 []
               ]
             }
@@ -11534,11 +11474,24 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
+                5,
                 6,
-                7,
                 [
-                  6,
-                  7
+                  5,
+                  6
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                7,
+                8,
+                [
+                  7,
+                  8
                 ]
               ]
             },
@@ -11548,20 +11501,7 @@
               "detail": [
                 "{{view1}}",
                 9,
-                10,
-                [
-                  9,
-                  10
-                ]
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                11,
-                11,
+                9,
                 []
               ]
             },
@@ -11575,8 +11515,8 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                12,
-                12,
+                10,
+                10,
                 []
               ]
             },
@@ -11585,10 +11525,22 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                14,
+                12,
+                13,
+                [
+                  12,
+                  13
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                15,
                 15,
                 [
-                  14,
                   15
                 ]
               ]
@@ -11598,20 +11550,8 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                17,
-                17,
-                [
-                  17
-                ]
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                18,
-                18,
+                16,
+                16,
                 []
               ]
             },
@@ -11775,16 +11715,6 @@
               "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": "{{view1}}"
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
             }
           ],
           "{{chatId2}}": [
@@ -11889,6 +11819,22 @@
               "type": "chat-title-updated",
               "chat": "{{chatId2}}",
               "detail": "Synthetic delegated review"
+            }
+          ]
+        }
+      },
+      "viewNotices": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": "{{view1}}"
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": "{{view1}}"
             }
           ]
         }
@@ -12312,7 +12258,7 @@
     }
   },
   "scripted provider agent commands > opencode accepts a schedule and consumes its result at an active tool boundary": {
-    "projection": 2,
+    "projection": 4,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -13227,7 +13173,7 @@
     }
   },
   "scripted provider agent commands > opencode receives child acknowledgment and completion at active Bash boundaries": {
-    "projection": 2,
+    "projection": 4,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -14158,9 +14104,10 @@
               "detail": [
                 "{{view1}}",
                 4,
-                4,
+                5,
                 [
-                  4
+                  4,
+                  5
                 ]
               ]
             },
@@ -14169,10 +14116,9 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                5,
+                6,
                 6,
                 [
-                  5,
                   6
                 ]
               ]
@@ -14183,20 +14129,9 @@
               "detail": [
                 "{{view1}}",
                 7,
-                7,
-                [
-                  7
-                ]
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                8,
                 8,
                 [
+                  7,
                   8
                 ]
               ]
@@ -14207,32 +14142,19 @@
               "detail": [
                 "{{view1}}",
                 9,
+                9,
+                [
+                  9
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
                 10,
-                [
-                  9,
-                  10
-                ]
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                11,
-                11,
-                [
-                  11
-                ]
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                12,
-                12,
+                10,
                 []
               ]
             }
@@ -14361,10 +14283,22 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
+                4,
                 5,
+                [
+                  4,
+                  5
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                6,
                 6,
                 [
-                  5,
                   6
                 ]
               ]
@@ -14375,9 +14309,10 @@
               "detail": [
                 "{{view1}}",
                 7,
-                7,
+                8,
                 [
-                  7
+                  7,
+                  8
                 ]
               ]
             },
@@ -14387,32 +14322,19 @@
               "detail": [
                 "{{view1}}",
                 9,
+                9,
+                [
+                  9
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
                 10,
-                [
-                  9,
-                  10
-                ]
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                11,
-                11,
-                [
-                  11
-                ]
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                12,
-                12,
+                10,
                 []
               ]
             },
@@ -14517,16 +14439,6 @@
               "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": "{{view1}}"
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
             }
           ],
           "{{chatId2}}": [
@@ -14590,6 +14502,22 @@
               "type": "agent-run-finished",
               "chat": "{{chatId2}}",
               "detail": "{{turn1}}"
+            }
+          ]
+        }
+      },
+      "viewNotices": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": "{{view1}}"
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": "{{view1}}"
             }
           ]
         }
@@ -14862,7 +14790,7 @@
     }
   },
   "scripted provider agent commands > pi accepts a schedule with explicit selection and receives its private result through its real binary": {
-    "projection": 2,
+    "projection": 4,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -15872,7 +15800,7 @@
     }
   },
   "scripted provider agent commands > pi receives child acknowledgment and completion at active Bash boundaries": {
-    "projection": 2,
+    "projection": 4,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -16828,9 +16756,10 @@
               "detail": [
                 "{{view1}}",
                 6,
-                6,
+                7,
                 [
-                  6
+                  6,
+                  7
                 ]
               ]
             },
@@ -16839,10 +16768,9 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                7,
+                8,
                 8,
                 [
-                  7,
                   8
                 ]
               ]
@@ -16866,30 +16794,6 @@
                 "{{view1}}",
                 10,
                 10,
-                [
-                  10
-                ]
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                11,
-                11,
-                [
-                  11
-                ]
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                12,
-                12,
                 []
               ]
             }
@@ -17020,10 +16924,10 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                6,
-                6,
+                5,
+                5,
                 [
-                  6
+                  5
                 ]
               ]
             },
@@ -17032,10 +16936,22 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
+                6,
                 7,
+                [
+                  6,
+                  7
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                8,
                 8,
                 [
-                  7,
                   8
                 ]
               ]
@@ -17045,10 +16961,10 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                10,
-                10,
+                9,
+                9,
                 [
-                  10
+                  9
                 ]
               ]
             },
@@ -17057,20 +16973,8 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                11,
-                11,
-                [
-                  11
-                ]
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                12,
-                12,
+                10,
+                10,
                 []
               ]
             },
@@ -17175,16 +17079,6 @@
               "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": "{{view1}}"
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
             }
           ],
           "{{chatId2}}": [
@@ -17248,6 +17142,22 @@
               "type": "agent-run-finished",
               "chat": "{{chatId2}}",
               "detail": "{{turn1}}"
+            }
+          ]
+        }
+      },
+      "viewNotices": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": "{{view1}}"
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": "{{view1}}"
             }
           ]
         }

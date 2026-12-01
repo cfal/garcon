@@ -1,6 +1,6 @@
 {
   "Claude applies the [1000k] to [922k] compaction policy through a real tool turn": {
-    "projection": 2,
+    "projection": 4,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1347,7 +1347,7 @@
     }
   },
   "Claude applies the [1m] to [1m] compaction policy through a real tool turn": {
-    "projection": 2,
+    "projection": 4,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2808,7 +2808,7 @@
     }
   },
   "Claude applies the [922k] to [922k] compaction policy through a real tool turn": {
-    "projection": 2,
+    "projection": 4,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -4145,7 +4145,7 @@
     }
   },
   "Claude rejects invalid initial models consistently before creating a chat": {
-    "projection": 2,
+    "projection": 4,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -4884,7 +4884,7 @@
     }
   },
   "Claude retires a mutated process when runtime cap verification fails and delivers the prompt once": {
-    "projection": 2,
+    "projection": 4,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -5932,7 +5932,7 @@
     }
   },
   "Claude updates custom and known model caps in place and restarts for automatic policy": {
-    "projection": 2,
+    "projection": 4,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -9143,7 +9143,7 @@
     }
   },
   "Claude validates unstarted chat settings before persistence and can start after correction": {
-    "projection": 2,
+    "projection": 4,
     "broadcastOrder": {
       "2": {
         "1786120000000003": [
