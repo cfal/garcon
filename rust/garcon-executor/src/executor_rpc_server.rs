@@ -361,7 +361,7 @@ impl ExecutorRpcServer {
                 .await?;
                 handle_integration(integration.as_ref(), method, request, signal).await
             }
-            method => Err(not_ported(method)),
+            method => Err(unknown_method(method)),
         }
     }
 
@@ -452,7 +452,7 @@ impl ExecutorRpcServer {
                     .create_directory(decode(request).map_err(invalid)?, options)
                     .await,
             ),
-            method => Err(not_ported(method)),
+            method => Err(unknown_method(method)),
         }
     }
     async fn handle_producer(
@@ -606,7 +606,7 @@ impl ExecutorRpcServer {
                     .map_err(SessionError::from)?;
                 Ok(None)
             }
-            _ => Err(not_ported(method)),
+            _ => Err(unknown_method(method)),
         }
     }
 }
@@ -826,7 +826,7 @@ async fn handle_integration(
         }
         method::CREDENTIALS_RESOLVE => Err(rejected("Credential resolution is controller-owned")),
         method::CALLS_RECONCILE => Err(rejected("Call reconciliation belongs to the RPC layer")),
-        _ => Err(not_ported(method)),
+        _ => Err(unknown_method(method)),
     }
 }
 
@@ -932,10 +932,10 @@ fn rejected(message: &str) -> SessionError {
     shared_error(AgentCallError::new(AgentDeliveryOutcome::Rejected, message))
 }
 
-fn not_ported(method: &str) -> SessionError {
+fn unknown_method(method: &str) -> SessionError {
     shared_error(AgentCallError::with_code(
         AgentDeliveryOutcome::NotDispatched,
-        format!("Executor method {method} is not ported yet"),
+        format!("Unknown executor RPC method: {method}"),
         AgentIntegrationErrorCode::OPERATION_UNSUPPORTED,
     ))
 }
