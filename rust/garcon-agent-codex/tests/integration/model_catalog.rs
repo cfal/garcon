@@ -6,23 +6,23 @@ use garcon_agent_codex::{
 use garcon_js::json::from_slice;
 use serde_json::{Map, Value, json};
 
-const ORIGINAL_CATALOG: &str = concat!(
+const SOURCE_CATALOG: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../server-agents/codex/src/agents/codex/app-server/codex-model-catalog.json",
+    "/src/build/codex-model-catalog.json",
 );
 
 #[tokio::test]
-async fn materializes_the_original_catalog_privately_for_the_cli_and_cleans_up() {
+async fn materializes_the_bundled_catalog_privately_for_the_cli_and_cleans_up() {
     let catalog = CompiledCodexModelCatalog::prepare().await.unwrap();
     let path = catalog.path().to_path_buf();
     let config = with_codex_model_catalog(&catalog, None).await.unwrap();
     assert_eq!(config.model_catalog_path.as_deref(), path.to_str());
     assert!(config.config.is_empty());
     let written = tokio::fs::read(&path).await.unwrap();
-    let original = tokio::fs::read(ORIGINAL_CATALOG).await.unwrap();
+    let source = tokio::fs::read(SOURCE_CATALOG).await.unwrap();
     assert!(
-        written == original,
-        "bundled catalog bytes differ from the original"
+        written == source,
+        "bundled catalog bytes differ from the source"
     );
     let contents: Value = from_slice(&written).unwrap();
     let models = contents["models"].as_array().unwrap();

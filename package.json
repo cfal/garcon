@@ -17,6 +17,7 @@
     "cli/",
     "server/",
     "server-agents/",
+    "rust/garcon-agent-codex/src/build/codex-model-catalog.json",
     "common/",
     "scripts/",
     "patches/",

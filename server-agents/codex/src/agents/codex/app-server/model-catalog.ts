@@ -18,7 +18,10 @@ export function resolveCodexModelCatalogPath(): string {
   const compiledPath = Reflect.get(globalThis, COMPILED_CODEX_MODEL_CATALOG_PATH);
   const catalogPath = typeof compiledPath === 'string'
     ? compiledPath
-    : fileURLToPath(new URL('./codex-model-catalog.json', import.meta.url));
+    : fileURLToPath(new URL(
+      '../../../../../../rust/garcon-agent-codex/src/build/codex-model-catalog.json',
+      import.meta.url,
+    ));
   if (!existsSync(catalogPath)) {
     throw new Error(`Garcon's bundled Codex model catalog is missing: ${catalogPath}`);
   }

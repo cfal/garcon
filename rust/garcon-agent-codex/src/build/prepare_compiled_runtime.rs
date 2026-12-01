@@ -7,10 +7,7 @@ use std::{
 use garcon_interface::resources::ExecutorResult;
 
 const CATALOG_NAME: &str = "codex-model-catalog.json";
-const CATALOG: &[u8] = include_bytes!(concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/../../server-agents/codex/src/agents/codex/app-server/codex-model-catalog.json",
-));
+const CATALOG: &[u8] = include_bytes!("codex-model-catalog.json");
 
 pub struct CompiledCodexModelCatalog {
     path: PathBuf,
