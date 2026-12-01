@@ -190,7 +190,6 @@ fn has_no_transform(cache_control: Option<&str>) -> bool {
     })
 }
 
-/// A single field for the front door's shadow diagnostic, not a Fetch header read.
 fn declared_length(headers: &HeaderMap) -> Option<f64> {
     let value = fetch_header_value(headers, &CONTENT_LENGTH)?;
     let value = trim(&value);

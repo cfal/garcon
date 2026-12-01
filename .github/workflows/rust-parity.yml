@@ -73,7 +73,7 @@ jobs:
         run: bun run parity:replay
 
       - name: Replay recordings against the native controller
-        run: bun run parity:replay:rust
+        run: bun run parity:replay:native
 
       - name: Check the committed native replay report
         run: git diff --exit-code rust/parity/replay-report-native.md

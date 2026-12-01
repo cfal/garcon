@@ -215,9 +215,6 @@ export class GarconProcess {
 
   get credentials(): { username: string; password: string } | null { return this.#credentials; }
 
-  // The controller process, which spawns providers and executes work. Behind
-  // the front door it is the front door's child; lifecycle signals still go to
-  // the spawned process, whose exit ends the controller.
   get pid(): number | null {
     return this.#exitCode === null ? this.#child.pid : null;
   }

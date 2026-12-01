@@ -267,7 +267,6 @@ impl HttpRouter {
         url.set_path(&pathname);
         let method = request.method().clone();
         let headers = request.headers().clone();
-        let uri = request.uri().clone();
         let context = HttpRouteContext::new(principal, peer)
             .with_workspace_writes(self.workspace_writes.clone());
         let reply = invoke_raw_route(route, request, url, context).await?;
