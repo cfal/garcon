@@ -830,6 +830,16 @@ may vary. The recorder verifies the merged expectation against every original
 sample and reports each wildcard. Fixture markers are correlated aliases, not
 wildcards.
 
+When strict recording finds a differing string, it can retry with a token
+binding learned from corresponding original paths. Only recognized fixture
+tokens that vary between originals are replaced: the surrounding text and
+any fixed token still compare literally. Aliases are assigned in the
+projection's traversal order, shared across broadcasts and replies, and
+distinct aliases cannot bind the same native token. Image data binds by the
+hash of the decoded bytes, preserving its media type. The binding addresses
+and shapes, not the raw tokens, accompany the golden; titles without bindings
+keep their existing projection.
+
 The JavaScript-ordered executor will not be built. The architecture report
 *Scoping Report: JavaScript-Ordered Current-Thread Executor in `garcon-base`*
 (`js-ordered-executor-scope.md`, at `1920bb3ec`, 2026-11-30) estimated about

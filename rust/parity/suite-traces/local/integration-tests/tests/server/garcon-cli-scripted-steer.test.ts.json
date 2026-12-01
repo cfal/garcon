@@ -1,6 +1,6 @@
 {
   "scripted Codex CLI steering > resume-async --allow-steer steers the active Codex turn exactly once": {
-    "projection": 5,
+    "projection": 6,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -99,7 +99,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:68]",
+                  "content": "SCRIPTED_CLI_CODEX_CLI_FIRST_PROMPT_{{token1}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -129,7 +129,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:68]",
+                  "content": "SCRIPTED_CLI_CODEX_CLI_STEER_PROMPT_{{token2}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -160,7 +160,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:69]",
+                  "content": "SCRIPTED_CLI_CODEX_CLI_STEERED_REPLY_{{token3}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -808,6 +808,50 @@
           }
         ]
       }
-    }
+    },
+    "tokenAnchors": [
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          0,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          2,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          3,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32"
+      }
+    ]
   }
 }

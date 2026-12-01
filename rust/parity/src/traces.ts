@@ -8,6 +8,7 @@ import type { Lane } from './suite-lanes.js';
 import { comparableTerminalOrder, terminalStreamProjections } from './terminal-trace.js';
 import { aliasRetainedOpenCodeTurnMarkers, normalizePiCodemodeWallTime, PI_SCRIPTED_TOOLS_SUITE } from './trace-literals.js';
 import { variableTraceLeaf } from './trace-variation.js';
+import { applyTraceTokens, learnTraceTokens } from './trace-tokens.js';
 import { RESTART_METADATA_REFRESH, isReceiveOrderPath, isUnstableOriginal, traceGroup, type TraceExclusion } from './trace-unstable.js';
 import { childPath, firstDifference, isObject, mergeRecordings, wildcardPaths, type Difference, type Json } from './wildcard.js';
 import type { TraceRecord } from './trace-sink.js';
@@ -479,6 +480,54 @@ export function strictGolden(samples: readonly Traces[], legacyTraces: Traces): 
     golden.set(suite, recorded);
   }
   return { golden, unstable, noise };
+}
+
+function tokenView(trace: Record<string, Json>): Record<string, Json> {
+  return Object.fromEntries(['broadcasts', 'replyPayloads', 'chatOrder'].map(field =>
+    [field, collapseRepublications(trace[field], [field]) ?? null]));
+}
+
+export function recordStrictTraces(runs: [Traces, Traces, ...Traces[]], exclusions: readonly TraceExclusion[] = []) {
+  const merged = mergeTraces(runs, exclusions);
+  const strict = strictGolden(runs, merged.golden);
+  const unstable: TraceDifference[] = [];
+  const recovered = new Map<string, Set<string>>();
+  for (const issue of strict.unstable) {
+    const { suite, test } = issue;
+    const raw = runs.map(run => run.get(suite)?.[test]);
+    if (!raw.every(isObject)) { unstable.push(issue); continue; }
+    const views = raw.map(tokenView);
+    const { anchors, traces } = learnTraceTokens(raw, views);
+    if (!anchors.length) { unstable.push(issue); continue; }
+    const tokenAnchors = anchors.map(anchor => ({ path: anchor.path, slot: anchor.slot, kind: anchor.kind }));
+    if (raw.some((trace, run) => stableJson(applyTraceTokens(trace, views[run]!, tokenAnchors)) !== stableJson(traces[run]!))) {
+      unstable.push(issue);
+      continue;
+    }
+    const [first, second, ...rest] = traces.map(trace => new Map([[suite, { [test]: trace }]]));
+    const samples: [Traces, Traces, ...Traces[]] = [first!, second!, ...rest];
+    const retry = mergeTraces(samples, exclusions);
+    const recorded = strictGolden(samples, retry.golden);
+    const golden = recorded.golden.get(suite)?.[test];
+    const problem = retry.problems[0] ?? recorded.unstable[0];
+    if (problem || !isObject(golden) || golden.projection !== PROJECTION_VERSION) {
+      unstable.push(problem ?? issue);
+      continue;
+    }
+    const previous = merged.golden.get(suite)?.[test];
+    const excluded = isObject(previous) && Array.isArray(previous.unstableBroadcasts) ? previous.unstableBroadcasts : [];
+    const missing = (Array.isArray(golden.unstableBroadcasts) ? golden.unstableBroadcasts : []).some(entry =>
+      isObject(entry) && !excluded.some(group => isObject(group) && group.group === entry.group));
+    if (missing) { unstable.push(issue); continue; }
+    const titles = recovered.get(suite) ?? new Set<string>();
+    titles.add(test);
+    recovered.set(suite, titles);
+    strict.golden.get(suite)![test] = { ...golden, tokenAnchors };
+  }
+  const noise = [...strict.golden].flatMap(([suite, tests]) => Object.entries(tests).flatMap(([test, trace]) =>
+    wildcardPaths(trace).map(path => `${suite} > ${test} at ${path}`)));
+  return { ...merged, ...strict, unstable, noise,
+    unstableBroadcasts: merged.unstableBroadcasts.filter(({ suite, test }) => !recovered.get(suite)?.has(test)) };
 }
 
 export async function writeTraces(directory: string, traces: Traces): Promise<void> {
@@ -967,7 +1016,11 @@ export function compareTraces(expected: Traces, actual: Traces, known: readonly 
           groups.add(entry.group);
         }
       }
-      const received = Object.hasOwn(after, test) ? after[test] : undefined;
+      let received = Object.hasOwn(after, test) ? after[test] : undefined;
+      if (isObject(expectedTest) && expectedTest.tokenAnchors !== undefined) {
+        if (isObject(received)) received = applyTraceTokens(received, tokenView(received), expectedTest.tokenAnchors);
+        expectedTest = withoutFields(expectedTest, ['tokenAnchors']);
+      }
       const paths = declarations.paths.get(test);
       let projectedExpected = withoutPaths(withoutGroups(expectedTest, groups), paths);
       let projectedActual = withoutPaths(withoutGroups(received, groups), paths);

@@ -8,7 +8,7 @@ import { compareSuiteTrace, loadSuiteTraces, trackTraceRegressions } from '../su
 import { laneBackends, parseLane } from '../suite-lanes.js';
 import { suitesCli } from '../suites-cli.js';
 import { tracesCli } from '../traces-cli.js';
-import { RAW_TRACES_VARIABLE, compareTraces, groupTrace, mergeTraces, readTraces, retainRawCapture, strictGolden, writeTraces,
+import { RAW_TRACES_VARIABLE, compareTraces, groupTrace, mergeTraces, readTraces, recordStrictTraces, retainRawCapture, strictGolden, writeTraces,
   type Traces } from '../traces.js';
 import type { TraceRecord } from '../trace-sink.js';
 import { isObject, type Json } from '../wildcard.js';
@@ -250,6 +250,62 @@ test('a full review trace checks its own final GET and catches a dropped final p
   expect(compareTraces(original, sample([12, 13, 16, 19, 20, 21, 25], 25)).problems).toEqual([]);
   const stale = compareTraces(original, sample([12, 13, 16, 19, 20, 21], 25)).problems[0]?.difference;
   expect(stale).toMatchObject({ expected: 'final GET revision 25', actual: '21' });
+});
+
+test('learns a varying UUID inside literal text and checks its identity across frames and replies', () => {
+  const uuid = (n: number) => `70f94080-2c13-4eb9-922e-${String(n).padStart(12, '0')}`;
+  const fixed = uuid(99);
+  const sample = (first: string, second = first, word = 'steer', stable = fixed) => {
+    const captures = capture(
+      { ...rows, messages: [{ ordinal: 1, message: { type: 'user', content: `Please ${word} with ${first}; keep ${stable}` } }] },
+      { type: 'agent-run-failed', chatId: chat, error: `Failed to deliver ${second}.` },
+    );
+    traceOf(captures).replyPayloads = { 1: { request: [{ type: 'reconnect-state', content: `Queued ${second}` }] } };
+    return captures;
+  };
+  const merged = recordStrictTraces([sample(uuid(1)), sample(uuid(2)), sample(uuid(3))]);
+  expect(merged.unstable).toEqual([]);
+  expect(merged.noise).toEqual([]);
+  const golden = JSON.stringify(traceOf(merged.golden));
+  expect(golden).toContain(`Please steer with {{token1}}; keep ${fixed}`);
+  expect(golden).toContain('Failed to deliver {{token1}}.');
+  expect(golden).toContain('Queued {{token1}}');
+  expect(golden).not.toContain(uuid(1));
+  expect(compareTraces(merged.golden, sample(uuid(4))).problems).toEqual([]);
+  for (const invalid of [sample(uuid(4), uuid(5)), sample(uuid(4), uuid(4), 'stop'),
+    sample(uuid(4), uuid(4), 'steer', uuid(100)), sample('{{token1}}')]) {
+    expect(compareTraces(merged.golden, invalid).problems).toHaveLength(1);
+  }
+  const unstable = recordStrictTraces([sample(uuid(1)), sample(uuid(2), uuid(2), 'stop')]);
+  expect(unstable.unstable).toHaveLength(1);
+});
+
+test('correlates image data by bytes without making its media type variable', () => {
+  const data = (text: string, media = 'image/png') => `data:${media};base64,${Buffer.from(text).toString('base64')}`;
+  const sample = (first: string, second = first) => capture(
+    { ...rows, messages: [{ ordinal: 1, message: { type: 'user', images: [{ data: first }] } }] },
+    { ...rows, firstOrdinal: 2, lastOrdinal: 2, messages: [{ ordinal: 2, message: { type: 'user', images: [{ data: second }] } }] },
+  );
+  const merged = recordStrictTraces([sample(data('first')), sample(data('second')), sample(data('third'))]);
+  expect(merged.unstable).toEqual([]);
+  expect(JSON.stringify(traceOf(merged.golden))).toContain('data:image/png;base64,{{token1}}');
+  expect(compareTraces(merged.golden, sample(data('fresh'))).problems).toEqual([]);
+  expect(compareTraces(merged.golden, sample(data('fresh'), data('different'))).problems).toHaveLength(1);
+  expect(compareTraces(merged.golden, sample(data('fresh', 'image/jpeg'))).problems).toHaveLength(1);
+});
+
+test('does not learn contract discriminants even when they look like tokens', () => {
+  const sample = (code: string) => capture({ chatId: chat, type: 'example', code });
+  const result = recordStrictTraces([sample('a87ac4f57befde34'), sample('4a8bfa7d37680b51')]);
+  expect(result.unstable[0]?.difference.path).toEndWith('.code');
+  expect(traceOf(result.golden)).not.toHaveProperty('tokenAnchors');
+});
+
+test('recognizes the complete session ID even when its base64 suffix starts with hex', () => {
+  const sample = (id: string) => capture({ chatId: chat, type: 'agent-run-failed', error: `Session not found: ses_${id}` });
+  const result = recordStrictTraces([sample('0123456789abcdefG123456789'), sample('aaaaaa0000000zXABCDE000000')]);
+  expect(result.unstable).toEqual([]);
+  expect(JSON.stringify(traceOf(result.golden))).toContain('Session not found: ses_{{token1}}');
 });
 
 test('a golden recorded by an older projection is re-recorded instead of compared', async () => {
