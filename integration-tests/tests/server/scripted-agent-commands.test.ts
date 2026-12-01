@@ -104,6 +104,13 @@ async function waitForCommandDeliveryCount(fixture: IntegrationFixture, expected
   throw new Error(`Expected ${expected} delivered command results`);
 }
 
+async function waitForFinishedAfterAnswer(fixture: IntegrationFixture, answer: ChatMessagesMessage, turnId?: string): Promise<void> {
+  const options = { afterIndex: fixture.client.events().lastIndexOf(answer) + 1, timeoutMs: 15_000 };
+  expect(await fixture.client.waitForTurnTerminal(answer.chatId, turnId, options))
+    .toMatchObject({ type: 'agent-run-finished', outcome: 'finished' });
+  await fixture.client.waitForProcessing(answer.chatId, false, options);
+}
+
 describe('scripted provider agent commands', () => {
   for (const agent of ['pi', 'opencode'] as const) {
     (agent !== 'opencode' || process.platform === 'linux' ? test : test.skip)(`${agent} receives child acknowledgment and completion at active Bash boundaries`, async () => {
@@ -257,11 +264,14 @@ describe('scripted provider agent commands', () => {
               && event.messages.some(({ message }) => message.type === 'assistant-message' && message.content === 'Synthetic completion observed.'),
             'exact resumed result observed', { afterIndex: cursor, timeoutMs: 90_000 },
           );
-          if (agent === 'codex' && process.env.GARCON_TEST_TRACE_DIR) {
-            const afterIndex = fixture.client.events().lastIndexOf(completed) + 1;
-            await fixture.client.waitForTurnTerminal(source, undefined, { afterIndex, timeoutMs: 15_000 });
-            await fixture.client.ping();
-          }
+          const resumedAnswer = await fixture.client.waitForEvent(
+            (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId !== source
+              && event.messages.some(({ message }) => message.type === 'assistant-message' && message.content === 'Only the synthetic resumed answer.'),
+            'resumed child answer', { afterIndex: cursor, timeoutMs: 15_000 },
+          );
+          await waitForFinishedAfterAnswer(fixture, resumedAnswer);
+          await waitForFinishedAfterAnswer(fixture, completed);
+          await fixture.client.ping();
           const history = await fixture.client.getMessages(source);
           const rejection = rejected as GarconCommandRejection | null;
           expect(rejection?.sourceViewId).toBe(history.transcriptViewId);
@@ -310,14 +320,18 @@ describe('scripted provider agent commands', () => {
     for (const selection of createsChild ? ['explicit', 'inherited', 'model-only'] : ['explicit']) {
       test(`${agent} accepts ${createsChild ? 'a child start' : 'a schedule'} with ${selection} selection and receives its private result through its real binary`, async () => {
         const holdScheduleTurn = !createsChild && (agent === 'claude' || agent === 'codex');
-        let scheduleGate: string | undefined;
-        const environment = await environmentFor(agent, holdScheduleTurn
-          ? (output) => output.startsWith('<garcon-schedule ') ? scheduleGate : undefined
+        const holdCommandTurn = holdScheduleTurn || (agent === 'codex' && createsChild && selection === 'explicit');
+        const commandPrefix = createsChild ? '<garcon-start-agent ' : '<garcon-schedule ';
+        let commandGate: string | undefined;
+        const environment = await environmentFor(agent, holdCommandTurn
+          ? (output) => output.startsWith(commandPrefix) ? commandGate : undefined
           : undefined);
         try {
           await withIntegrationFixture(`${agent}-scripted-agent-commands`, async (fixture) => {
             const source = fixture.newChatId();
-            if (holdScheduleTurn) scheduleGate = join(fixture.executionDirs.project, 'release-schedule-command');
+            if (holdCommandTurn) {
+              commandGate = join(fixture.executionDirs.project, createsChild ? 'release-child-start-command' : 'release-schedule-command');
+            }
             const start = environment.startRequest({ chatId: source, projectPath: fixture.dirs.project, command: 'Issue the synthetic command.' });
             const childPrompt = 'Independent synthetic child task.';
             let selectionAttributes = '';
@@ -336,10 +350,10 @@ describe('scripted provider agent commands', () => {
             if (createsChild) environment.script(reply);
             const cursor = fixture.client.markEvents();
             const active = await fixture.client.startChat(start);
-            if (scheduleGate) {
+            if (commandGate) {
               // Keep the source turn steerable until the private result has been delivered.
               await waitForCommandDeliveryCount(fixture, 1);
-              await writeFile(scheduleGate, 'release', 'utf8');
+              await writeFile(commandGate, 'release', 'utf8');
             }
             const acknowledgment = await fixture.client.waitForEvent(
               (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === source
@@ -347,11 +361,13 @@ describe('scripted provider agent commands', () => {
               'private action result acknowledged', { afterIndex: cursor, timeoutMs: 90_000 },
             );
             if (createsChild) {
-              await fixture.client.waitForEvent(
+              const childAnswer = await fixture.client.waitForEvent(
                 (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId !== source
                   && event.messages.some(({ message }) => message.type === 'assistant-message' && message.content === 'Synthetic child complete.'),
                 'independent child completed', { afterIndex: cursor, timeoutMs: 90_000 },
               );
+              await waitForFinishedAfterAnswer(fixture, childAnswer);
+              await waitForFinishedAfterAnswer(fixture, acknowledgment, holdCommandTurn ? active.turnId : undefined);
             }
             const transcript = await fixture.client.getMessages(source);
             expect(userContents(transcript.messages)).toEqual([start.command]);
@@ -379,6 +395,7 @@ describe('scripted provider agent commands', () => {
               });
               expect(received.some((input) => input.endsWith(childPrompt))).toBe(true);
               expect(userContents((await fixture.client.getMessages(child!.id)).messages)).toEqual([childPrompt]);
+              await fixture.client.ping();
             } else {
               expect((await fixture.client.getScheduledPrompts()).prompts).toMatchObject([{
                 target: { type: 'existing-chat', chatId: source, busyBehavior: 'skip' },
@@ -393,12 +410,12 @@ describe('scripted provider agent commands', () => {
               await fixture.client.ping();
             }
             environment.settled();
-          }, holdScheduleTurn ? {
+          }, holdCommandTurn ? {
             ...environment.fixtureOptions,
             serverEnvironment: { ...environment.fixtureOptions.serverEnvironment, GARCON_LOG_LEVEL: 'debug' },
           } : environment.fixtureOptions);
         } finally {
-          if (scheduleGate) await writeFile(scheduleGate, 'release', 'utf8').catch(() => undefined);
+          if (commandGate) await writeFile(commandGate, 'release', 'utf8').catch(() => undefined);
           await environment.dispose();
         }
       }, 120_000);
