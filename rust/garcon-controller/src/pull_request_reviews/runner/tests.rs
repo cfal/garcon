@@ -148,6 +148,31 @@ async fn enters_scheduled_start_before_the_review_pump_returns() {
 }
 
 #[tokio::test]
+async fn retries_a_failed_claim_outside_the_eager_pump_poll() {
+    on_local_set(async {
+        let root = tempfile::tempdir().unwrap();
+        let queue = queue(root.path());
+        queue.commands.fail_next_allocation.set(true);
+        let queued = queue
+            .runner
+            .enqueue(REPOSITORY, &queue_pull(7.0, json!({})), Trigger::Manual)
+            .unwrap();
+        let state = || queue.store.get_run(&queued.id).unwrap().unwrap().run.state;
+        queue.runner.start().unwrap();
+        assert!(!queue.commands.fail_next_allocation.get());
+        assert_eq!(state(), State::Queued);
+
+        until(|| queue.commands.started("chat-1")).await;
+        assert_eq!(state(), State::Reviewing);
+        finish_first(&queue.commands).await;
+        queue.runner.stop();
+        queue.runner.deps.tasks.close();
+        queue.runner.deps.tasks.wait().await;
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn enters_review_chat_naming_before_waiting_for_the_turn() {
     on_local_set(async {
         let root = tempfile::tempdir().unwrap();

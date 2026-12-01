@@ -221,6 +221,7 @@ impl PullRequestReviewRunner {
                     Ok(None) => {}
                     Err(error) => warn("Pull request review execution stopped.", error.as_ref()),
                 }
+                // A failed claim can leave the run queued. Retry outside the eager poll.
                 microtask_hop().await;
                 if let Err(error) = runner.pump() {
                     warn("Pull request review queue stopped.", error.as_ref());
@@ -538,9 +539,7 @@ impl PullRequestReviewRunner {
         let name = format!("Review {}#{}", repository.name_with_owner, queued.number);
         let named_chat = chat.clone();
         self.deps.tasks.spawn_started(async move {
-            let result = commands.set_chat_name(&named_chat, &name).await;
-            microtask_hop().await;
-            if let Err(error) = result {
+            if let Err(error) = commands.set_chat_name(&named_chat, &name).await {
                 warn("Could not name a review chat.", error.as_ref());
             }
         });
