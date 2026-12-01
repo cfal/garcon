@@ -1,11 +1,6 @@
-use std::{
-    ffi::{OsStr, OsString},
-    future::Future,
-    io,
-    path::PathBuf,
-    process::ExitStatus,
-    time::Duration,
-};
+use std::{ffi::OsStr, future::Future, io, process::ExitStatus, time::Duration};
+#[cfg(unix)]
+use std::{ffi::OsString, path::PathBuf};
 
 #[cfg(unix)]
 use nix::{
@@ -87,31 +82,41 @@ pub fn probe_executable<T>(
     path: Option<&OsStr>,
     launch: impl FnOnce() -> T,
 ) -> io::Result<T> {
-    let binary = binary.as_ref();
-    let absent = cfg!(unix)
-        && is_bare(binary)
-        && path.is_some_and(|path| {
-            std::env::split_paths(path).all(|entry| {
-                std::fs::metadata(path_candidate(entry, binary)).is_err_and(|error| {
-                    matches!(
-                        error.kind(),
-                        io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
-                    )
+    #[cfg(unix)]
+    {
+        let binary = binary.as_ref();
+        let absent = is_bare(binary)
+            && path.is_some_and(|path| {
+                std::env::split_paths(path).all(|entry| {
+                    std::fs::metadata(path_candidate(entry, binary)).is_err_and(|error| {
+                        matches!(
+                            error.kind(),
+                            io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+                        )
+                    })
                 })
-            })
-        });
-    #[cfg(any(test, feature = "test-support"))]
-    crate::test_support::record_cli_probe(binary, !absent);
-    if absent {
-        return Err(io::Error::from_raw_os_error(libc::ENOENT));
+            });
+        #[cfg(any(test, feature = "test-support"))]
+        crate::test_support::record_cli_probe(binary, !absent);
+        if absent {
+            return Err(io::Error::from_raw_os_error(libc::ENOENT));
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        #[cfg(any(test, feature = "test-support"))]
+        crate::test_support::record_cli_probe(binary.as_ref(), true);
+        let _ = (binary, path);
     }
     Ok(launch())
 }
 
+#[cfg(unix)]
 fn is_bare(binary: &OsStr) -> bool {
     !binary.is_empty() && !binary.as_encoded_bytes().contains(&b'/')
 }
 
+#[cfg(unix)]
 fn path_candidate(directory: PathBuf, binary: &OsStr) -> OsString {
     let mut candidate = directory.into_os_string();
     if !candidate.is_empty() {
