@@ -367,7 +367,7 @@ impl OpenCodeRuntime {
             .insert(session.clone(), pending.clone());
         let runtime = self.clone();
         let id = id.to_owned();
-        spawn_started(async move {
+        spawn_local(async move {
             let result = runtime.abort_running_session(&id, &session, &turn).await;
             runtime
                 .pending_session_aborts
@@ -386,7 +386,7 @@ impl OpenCodeRuntime {
     ) -> bool {
         let runtime = self;
         let result: ExecutorResult<()> = async {
-            let client = await_promise(runtime.get_client()).await?;
+            let client = runtime.get_client().await?;
             let scope = OpenCodeRequestScope {
                 directory: session.borrow().directory.clone(),
             };

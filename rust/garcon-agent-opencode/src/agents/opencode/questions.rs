@@ -7,7 +7,6 @@ use futures::{FutureExt, future::LocalBoxFuture};
 use garcon_agents_common::execution::runtime_events::{
     AgentRuntimeEvent, AgentRuntimeOperation, RuntimePermissionResponse,
 };
-use garcon_base::event_loop::spawn_started;
 use garcon_contract::chat_command_contracts::{
     PermissionDecisionPayload, PermissionDecisionResponse,
 };
@@ -23,6 +22,7 @@ use garcon_interface::{
 use garcon_js::Clock;
 use indexmap::IndexMap;
 use serde_json::{Map, Value, json};
+use tokio::task::spawn_local;
 
 use super::{
     endpoint_coordinator::{OpenCodeEndpointRequest, OpenCodeRequestControl},
@@ -358,7 +358,7 @@ impl OpenCodeQuestionControllerOptions {
         );
         let options = self.clone();
         let route = route.clone();
-        spawn_started(async move {
+        spawn_local(async move {
             let result = pending.await.and_then(|result| {
                 if is_open_code_not_found_result(&result) {
                     options.logger.debug(

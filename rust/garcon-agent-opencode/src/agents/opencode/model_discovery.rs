@@ -9,12 +9,11 @@ use futures::{
     FutureExt,
     future::{LocalBoxFuture, Shared},
 };
-use garcon_base::event_loop::spawn_started;
 use garcon_contract::chat_modes::ThinkingMode;
 use garcon_interface::{host::AgentLogger, resources::ExecutorResult};
 use garcon_js::Clock;
 use serde_json::{Map, json};
-use tokio::sync::oneshot;
+use tokio::{sync::oneshot, task::spawn_local};
 
 use super::{
     endpoint_coordinator::OpenCodeEndpointCoordinator,
@@ -93,7 +92,7 @@ impl OpenCodeModelDiscovery {
                 .boxed_local()
                 .shared();
             self.pending.replace(Some(pending.clone()));
-            spawn_started({
+            spawn_local({
                 let discovery = self.clone();
                 async move {
                     let models = discovery.load().await;

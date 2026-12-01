@@ -9,7 +9,7 @@ use futures::{
     FutureExt, StreamExt,
     future::{LocalBoxFuture, Shared, pending},
 };
-use garcon_base::event_loop::{microtask_hop, spawn_started};
+use garcon_base::event_loop::microtask_hop;
 use garcon_interface::{host::AgentLogger, resources::ExecutorResult};
 use garcon_js::timer_delay;
 use indexmap::IndexMap;
@@ -21,7 +21,7 @@ use tokio::{
 };
 
 use super::{
-    request_control::{OpenCodeTimeoutError, await_promise},
+    request_control::OpenCodeTimeoutError,
     sdk_client::OpenCodeClient,
     sse_events::{SseEvent, stream_global_events},
 };
@@ -283,7 +283,7 @@ impl OpenCodeGlobalEventListener {
                 attempt.settle(Err(failure));
             }
         })));
-        spawn_started({
+        spawn_local({
             let listener = self.clone();
             async move {
                 listener.run(attempt, directory).await;
@@ -323,7 +323,7 @@ impl OpenCodeGlobalEventListener {
         directory: Option<String>,
         instance_generation: &mut Option<u64>,
     ) -> ExecutorResult<()> {
-        let client = await_promise((self.options.get_client)()).await?;
+        let client = (self.options.get_client)().await?;
         if !self.is_current(attempt.generation) {
             return Err(error(
                 "Error",
