@@ -1,6 +1,6 @@
 {
   "reviews a pull request in a chat and posts it once through the executor's gh (in-process)": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2055,7 +2055,7 @@
     }
   },
   "reviews a pull request in a chat and posts it once through the executor's gh (remote-controller-dials)": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -4110,7 +4110,7 @@
     }
   },
   "reviews a pull request in a chat and posts it once through the executor's gh (remote-executor-dials)": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

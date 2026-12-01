@@ -1,6 +1,6 @@
 {
   "retires post-settlement work before the next turn (independent settled=false)": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1100,7 +1100,7 @@
     }
   },
   "retires post-settlement work before the next turn (independent settled=true)": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2200,7 +2200,7 @@
     }
   },
   "settles a real handled steer acknowledgement after its target run ends": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3300,7 +3300,7 @@
     }
   },
   "settles a real queued steer acknowledgement after its target run ends": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -4400,7 +4400,7 @@
     }
   },
   "uses the real CLI handled steering disposition without replaying the input": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -5500,7 +5500,7 @@
     }
   },
   "uses the real CLI independent steering disposition without replaying the input": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -6656,7 +6656,7 @@
     }
   },
   "uses the real CLI transformed steering disposition without replaying the input": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

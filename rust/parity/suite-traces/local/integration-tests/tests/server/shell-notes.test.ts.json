@@ -1,6 +1,6 @@
 {
   "Notes persist without execution and preserve mixed formats across Reload (in-process)": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2135,7 +2135,7 @@
     }
   },
   "Notes persist without execution and preserve mixed formats across Reload (remote-executor-dials)": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -4883,7 +4883,7 @@
     }
   },
   "notes honors the configured automatic title generator": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -5599,7 +5599,7 @@
     }
   },
   "notes-markdown honors the configured automatic title generator": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

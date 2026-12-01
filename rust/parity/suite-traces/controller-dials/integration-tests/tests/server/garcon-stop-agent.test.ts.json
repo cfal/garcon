@@ -1,6 +1,6 @@
 {
   "cli delegated child can be removed while active without a stop reply": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1557,7 +1557,7 @@
     }
   },
   "cli delegated child can be stopped and resumed without a stop reply": {
-    "projection": 6,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2695,7 +2695,19 @@
           "global": [
             {
               "type": "executors-changed",
-              "chat": null
+              "chat": null,
+              "detail": [
+                [
+                  "local",
+                  "ready",
+                  null
+                ],
+                [
+                  "{{uuid}}",
+                  "ready",
+                  "ready"
+                ]
+              ]
             }
           ]
         }
@@ -3463,7 +3475,15 @@
             {
               "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "turn",
+                    10
+                  ]
+                ]
+              ]
             }
           ]
         }
@@ -3501,7 +3521,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           null,
@@ -3555,7 +3576,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -3958,7 +3980,7 @@
     }
   },
   "markup delegated child can be removed while active without a stop reply": {
-    "projection": 6,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -5051,7 +5073,19 @@
           "global": [
             {
               "type": "executors-changed",
-              "chat": null
+              "chat": null,
+              "detail": [
+                [
+                  "local",
+                  "ready",
+                  null
+                ],
+                [
+                  "{{uuid}}",
+                  "ready",
+                  "ready"
+                ]
+              ]
             }
           ]
         }
@@ -5752,7 +5786,15 @@
             {
               "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "turn",
+                    6
+                  ]
+                ]
+              ]
             }
           ]
         }
@@ -5800,7 +5842,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           null,
@@ -5854,7 +5897,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -6206,7 +6250,7 @@
     }
   },
   "markup delegated child can be stopped and resumed without a stop reply": {
-    "projection": 6,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -7643,7 +7687,19 @@
           "global": [
             {
               "type": "executors-changed",
-              "chat": null
+              "chat": null,
+              "detail": [
+                [
+                  "local",
+                  "ready",
+                  null
+                ],
+                [
+                  "{{uuid}}",
+                  "ready",
+                  "ready"
+                ]
+              ]
             }
           ]
         }
@@ -8670,12 +8726,28 @@
             {
               "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "turn",
+                    6
+                  ]
+                ]
+              ]
             },
             {
               "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "turn",
+                    15
+                  ]
+                ]
+              ]
             }
           ]
         }
@@ -8713,7 +8785,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           null,
@@ -8767,7 +8840,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -9304,7 +9378,7 @@
     }
   },
   "stop with remove=false releases parent locks before a synchronous child result": {
-    "projection": 6,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -10746,7 +10820,19 @@
           "global": [
             {
               "type": "executors-changed",
-              "chat": null
+              "chat": null,
+              "detail": [
+                [
+                  "local",
+                  "ready",
+                  null
+                ],
+                [
+                  "{{uuid}}",
+                  "ready",
+                  "ready"
+                ]
+              ]
             }
           ]
         }
@@ -11647,17 +11733,41 @@
             {
               "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "turn",
+                    3
+                  ]
+                ]
+              ]
             },
             {
               "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "fixed",
+                    7
+                  ]
+                ]
+              ]
             },
             {
               "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "turn",
+                    10
+                  ]
+                ]
+              ]
             }
           ]
         }
@@ -11695,7 +11805,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           null,
@@ -11749,7 +11860,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -12243,7 +12355,7 @@
     }
   },
   "stop with remove=true releases parent locks before a synchronous child result": {
-    "projection": 6,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -13243,7 +13355,19 @@
           "global": [
             {
               "type": "executors-changed",
-              "chat": null
+              "chat": null,
+              "detail": [
+                [
+                  "local",
+                  "ready",
+                  null
+                ],
+                [
+                  "{{uuid}}",
+                  "ready",
+                  "ready"
+                ]
+              ]
             }
           ]
         }
@@ -13798,12 +13922,28 @@
             {
               "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "turn",
+                    3
+                  ]
+                ]
+              ]
             },
             {
               "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "fixed",
+                    8
+                  ]
+                ]
+              ]
             }
           ]
         }
@@ -13851,7 +13991,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           null,
@@ -13905,7 +14046,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",

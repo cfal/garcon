@@ -1,6 +1,6 @@
 {
   "scripted Pi steering stop semantics > resends stopped steering whether or not Pi persisted it before interruption": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

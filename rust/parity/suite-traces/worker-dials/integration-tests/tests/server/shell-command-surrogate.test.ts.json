@@ -1,6 +1,6 @@
 {
   "Shell refuses unpaired source on start and resume without executing it (remote-executor-dials)": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

@@ -1,6 +1,6 @@
 {
   "preserves terminal model_not_found failures through native pagination and restart": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

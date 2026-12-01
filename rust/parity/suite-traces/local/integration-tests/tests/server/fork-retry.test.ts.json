@@ -1,6 +1,6 @@
 {
   "a repeated fork request ID returns the fork it created instead of a second chat": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

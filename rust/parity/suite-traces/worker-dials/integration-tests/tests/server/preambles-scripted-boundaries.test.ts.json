@@ -1,6 +1,6 @@
 {
   "OpenCode scripted provider preamble boundaries > [TLV5-PREAMBLE.03-OPENCODE-SCRIPTED-01] applies ordered OpenCode preambles once after a blocked boundary input": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1193,7 +1193,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           null,
@@ -1484,7 +1485,7 @@
     }
   },
   "OpenCode scripted provider preamble boundaries > [TLV5-PREAMBLE.04-OPENCODE-SCRIPTED-01] reconstructs preamble receipts from real OpenCode history on reload and fork": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2634,7 +2635,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           null,
@@ -2689,7 +2691,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -3043,7 +3046,7 @@
     }
   },
   "OpenCode scripted provider preamble boundaries > [TLV5-PREAMBLE.04-OPENCODE-SCRIPTED-02] [TLV5-ADOPT.08-OPENCODE-SCRIPTED-02] refuses a native OpenCode fork without the completed preamble occurrence, then reconstructs it on retry": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3735,7 +3738,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           null,
@@ -3790,7 +3794,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -3852,7 +3857,7 @@
     }
   },
   "OpenCode scripted provider preamble boundaries > [TLV5-PREAMBLE.09-OPENCODE-SCRIPTED-01] [TLV5-FORK.04-OPENCODE-SCRIPTED-01] delivers inherited preambles and only the selected frozen history to OpenCode": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -5982,7 +5987,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           null,
@@ -6042,7 +6048,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -6435,7 +6442,7 @@
     }
   },
   "scripted provider preamble boundaries > delivers and reconstructs preambles across native boundaries": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -8438,7 +8445,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           null,
@@ -8493,7 +8501,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",

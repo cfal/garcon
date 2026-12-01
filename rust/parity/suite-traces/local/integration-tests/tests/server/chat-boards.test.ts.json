@@ -1,6 +1,6 @@
 {
   "Chat Board server integration > persists ordered boards and transitions tags with typed invalidations": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

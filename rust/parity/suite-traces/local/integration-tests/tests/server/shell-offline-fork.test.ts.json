@@ -1,6 +1,6 @@
 {
   "retained Shell history forks without its executor (remote-controller-dials)": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -803,7 +803,7 @@
     }
   },
   "retained Shell history forks without its executor (remote-executor-dials)": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

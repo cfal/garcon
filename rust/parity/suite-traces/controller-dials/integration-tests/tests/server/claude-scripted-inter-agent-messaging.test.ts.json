@@ -1,6 +1,6 @@
 {
   "scripted Claude inter-agent messaging > steers an active target before its future-turn queue": {
-    "projection": 6,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1399,7 +1399,15 @@
             {
               "type": "chat-messages",
               "chat": "{{chatId2}}",
-              "detail": "{{view1}}"
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "turn",
+                    4
+                  ]
+                ]
+              ]
             },
             {
               "type": "chat-transcript-replaced",
@@ -1543,7 +1551,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -1593,7 +1602,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -1655,7 +1665,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          3
         ],
         [
           "{{chatId2}}",

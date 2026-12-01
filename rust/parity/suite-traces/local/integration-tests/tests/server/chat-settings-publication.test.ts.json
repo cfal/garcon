@@ -1,6 +1,6 @@
 {
   "publishes committed model and execution settings to another connected client": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

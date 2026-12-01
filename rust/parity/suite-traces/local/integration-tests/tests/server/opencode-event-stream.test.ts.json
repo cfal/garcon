@@ -1,6 +1,6 @@
 {
   "OpenCode global event stream through a real proxy > [TLV5-HANDOFF.02-OPENCODE-SCRIPTED-01] fences pending handoff admission and publication without blocking reads": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -157,7 +157,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:80]",
+                  "content": "SCRIPTED_OPENCODE_STREAM_PENDING_HANDOFF_SOURCE_{{token1}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -188,7 +188,7 @@
             "resendCandidates": [
               {
                 "attachmentNames": [],
-                "content": "[..base64url:80]",
+                "content": "SCRIPTED_OPENCODE_STREAM_PENDING_HANDOFF_SOURCE_{{token1}}",
                 "ordinal": 1
               }
             ],
@@ -319,7 +319,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:78]",
+                  "content": "SCRIPTED_OPENCODE_STREAM_PENDING_HANDOFF_PEER_{{token2}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -349,7 +349,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:84]",
+                  "content": "SCRIPTED_OPENCODE_STREAM_PENDING_HANDOFF_PEER_REPLY_{{token3}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -1125,7 +1125,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -1175,7 +1176,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -1307,7 +1309,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          3
         ],
         [
           "{{chatId2}}",
@@ -1357,10 +1360,54 @@
           }
         ]
       }
-    }
+    },
+    "tokenAnchors": [
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          0,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId2}}\",\"chat-messages\"]",
+          "1",
+          0,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId2}}\",\"chat-messages\"]",
+          "1",
+          2,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      }
+    ]
   },
   "OpenCode global event stream through a real proxy > [TLV5-L05.03-OPENCODE-SCRIPTED-01] [TLV5-L07.06-OPENCODE-SCRIPTED-01] [TLV5-TEST.03-OPENCODE-SCRIPTED-01] commits buffered native output after the Garcon interrupt terminal": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1504,7 +1551,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:79]",
+                  "content": "SCRIPTED_OPENCODE_STREAM_LATE_OPEN_SINK_PROMPT_{{token1}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -1535,7 +1582,7 @@
             "resendCandidates": [
               {
                 "attachmentNames": [],
-                "content": "[..base64url:79]",
+                "content": "SCRIPTED_OPENCODE_STREAM_LATE_OPEN_SINK_PROMPT_{{token1}}",
                 "ordinal": 1
               }
             ],
@@ -1550,7 +1597,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:78]",
+                  "content": "SCRIPTED_OPENCODE_STREAM_LATE_OPEN_SINK_REPLY_{{token2}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -1674,7 +1721,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:84]",
+                  "content": "SCRIPTED_OPENCODE_STREAM_LATE_OPEN_SINK_PEER_PROMPT_{{token3}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -1704,7 +1751,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:83]",
+                  "content": "SCRIPTED_OPENCODE_STREAM_LATE_OPEN_SINK_PEER_REPLY_{{token4}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -2489,7 +2536,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -2539,7 +2587,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -2651,7 +2700,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          3
         ],
         [
           "{{chatId1}}",
@@ -2707,10 +2757,68 @@
           }
         ]
       }
-    }
+    },
+    "tokenAnchors": [
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          0,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          3,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId2}}\",\"chat-messages\"]",
+          "1",
+          0,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId2}}\",\"chat-messages\"]",
+          "1",
+          2,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      }
+    ]
   },
   "OpenCode global event stream through a real proxy > [TLV5-L07.05-OPENCODE-SCRIPTED-01] [TLV5-TEST.09-OPENCODE-SCRIPTED-01] drops real native content with no Garcon operation identity": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2855,7 +2963,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:76]",
+                  "content": "SCRIPTED_OPENCODE_STREAM_UNOWNED_BASE_INPUT_{{token1}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -2885,7 +2993,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:76]",
+                  "content": "SCRIPTED_OPENCODE_STREAM_UNOWNED_BASE_REPLY_{{token2}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -2913,7 +3021,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:80]",
+                  "content": "SCRIPTED_OPENCODE_STREAM_UNOWNED_RECOVERY_INPUT_{{token3}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -2934,7 +3042,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:80]",
+                  "content": "SCRIPTED_OPENCODE_STREAM_UNOWNED_RECOVERY_REPLY_{{token4}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -3575,7 +3683,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -3625,7 +3734,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -3738,10 +3848,68 @@
           }
         ]
       }
-    }
+    },
+    "tokenAnchors": [
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          0,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          2,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          4,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          5,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      }
+    ]
   },
   "OpenCode global event stream through a real proxy > [TLV5-L07.08-OPENCODE-CROSS-CHAT-SCRIPTED-01] [TLV5-TEST.03-OPENCODE-SCRIPTED-02] absorbs a stale publish without failing another chat": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3950,7 +4118,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:81]",
+                  "content": "SCRIPTED_OPENCODE_STREAM_CROSS_CHAT_STALE_PROMPT_{{token1}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -3981,7 +4149,7 @@
             "resendCandidates": [
               {
                 "attachmentNames": [],
-                "content": "[..base64url:81]",
+                "content": "SCRIPTED_OPENCODE_STREAM_CROSS_CHAT_STALE_PROMPT_{{token1}}",
                 "ordinal": 1
               }
             ],
@@ -4019,7 +4187,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:83]",
+                  "content": "SCRIPTED_OPENCODE_STREAM_CROSS_CHAT_HANDOFF_PROMPT_{{token2}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -4068,7 +4236,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:82]",
+                  "content": "SCRIPTED_OPENCODE_STREAM_CROSS_CHAT_HANDOFF_REPLY_{{token3}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -4221,7 +4389,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:80]",
+                  "content": "SCRIPTED_OPENCODE_STREAM_CROSS_CHAT_LIVE_PROMPT_{{token4}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -4251,7 +4419,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:79]",
+                  "content": "SCRIPTED_OPENCODE_STREAM_CROSS_CHAT_LIVE_REPLY_{{token5}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -5180,7 +5348,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -5230,7 +5399,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -5432,7 +5602,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          3
         ],
         [
           "{{chatId2}}",
@@ -5482,10 +5653,82 @@
           }
         ]
       }
-    }
+    },
+    "tokenAnchors": [
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          0,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          4,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          7,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId2}}\",\"chat-messages\"]",
+          "1",
+          0,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId2}}\",\"chat-messages\"]",
+          "1",
+          2,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      }
+    ]
   },
   "OpenCode global event stream through a real proxy > [TLV5-L07.08-OPENCODE-SCRIPTED-01] fails an active turn before reconnect and ignores late events from the retired turn": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -5630,7 +5873,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:75]",
+                  "content": "SCRIPTED_OPENCODE_STREAM_RESET_HELD_PROMPT_{{token1}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -5670,7 +5913,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:80]",
+                  "content": "SCRIPTED_OPENCODE_STREAM_RESET_SUCCESSOR_PROMPT_{{token2}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -5691,7 +5934,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:79]",
+                  "content": "SCRIPTED_OPENCODE_STREAM_RESET_SUCCESSOR_REPLY_{{token3}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -6303,7 +6546,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -6353,7 +6597,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -6459,10 +6704,54 @@
           }
         ]
       }
-    }
+    },
+    "tokenAnchors": [
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          0,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          3,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          4,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      }
+    ]
   },
   "OpenCode global event stream through a real proxy > does not create a session or prompt before the global connected frame": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -6553,7 +6842,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:69]",
+                  "content": "SCRIPTED_OPENCODE_STREAM_HELD_PROMPT_{{token1}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -6583,7 +6872,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:68]",
+                  "content": "SCRIPTED_OPENCODE_STREAM_HELD_REPLY_{{token2}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -7091,7 +7380,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -7141,7 +7431,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -7191,6 +7482,36 @@
           }
         ]
       }
-    }
+    },
+    "tokenAnchors": [
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          0,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          2,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      }
+    ]
   }
 }

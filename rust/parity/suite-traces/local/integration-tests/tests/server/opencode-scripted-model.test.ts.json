@@ -1,6 +1,6 @@
 {
   "OpenCode against a scripted model > [TLV5-L07.03-OPENCODE-SCRIPTED-01] accumulates transcript and preview across a second turn": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -145,7 +145,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:70]",
+                  "content": "SCRIPTED_OPENCODE_RESUME_FIRST_PROMPT_{{token1}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -175,7 +175,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:69]",
+                  "content": "SCRIPTED_OPENCODE_RESUME_FIRST_REPLY_{{token2}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -203,7 +203,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:71]",
+                  "content": "SCRIPTED_OPENCODE_RESUME_SECOND_PROMPT_{{token3}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -224,7 +224,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:70]",
+                  "content": "SCRIPTED_OPENCODE_RESUME_SECOND_REPLY_{{token4}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -865,7 +865,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -915,7 +916,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -1028,10 +1030,68 @@
           }
         ]
       }
-    }
+    },
+    "tokenAnchors": [
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          0,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          2,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          4,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          5,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      }
+    ]
   },
   "OpenCode against a scripted model > completes concurrent chats in two project directories without cross-attribution": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1148,7 +1208,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:63]",
+                  "content": "SCRIPTED_OPENCODE_DIR_A_PROMPT_{{token1}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -1178,7 +1238,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "SCRIPTED_OPENCODE_REPLY::[..base64url:63]",
+                  "content": "SCRIPTED_OPENCODE_REPLY::SCRIPTED_OPENCODE_DIR_A_PROMPT_{{token1}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -1287,7 +1347,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:63]",
+                  "content": "SCRIPTED_OPENCODE_DIR_B_PROMPT_{{token2}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -1317,7 +1377,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "SCRIPTED_OPENCODE_REPLY::[..base64url:63]",
+                  "content": "SCRIPTED_OPENCODE_REPLY::SCRIPTED_OPENCODE_DIR_B_PROMPT_{{token2}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -2103,7 +2163,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -2179,7 +2240,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId2}}",
@@ -2203,7 +2265,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          3
         ],
         [
           "{{chatId1}}",
@@ -2285,10 +2348,40 @@
           }
         ]
       }
-    }
+    },
+    "tokenAnchors": [
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          0,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId2}}\",\"chat-messages\"]",
+          "1",
+          0,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      }
+    ]
   },
   "OpenCode against a scripted model > creates native session identity before the first turn terminal": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2379,7 +2472,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:63]",
+                  "content": "SCRIPTED_OPENCODE_FIRST_PROMPT_{{token1}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -2409,7 +2502,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:62]",
+                  "content": "SCRIPTED_OPENCODE_FIRST_REPLY_{{token2}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -2917,7 +3010,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -2967,7 +3061,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -3017,10 +3112,40 @@
           }
         ]
       }
-    }
+    },
+    "tokenAnchors": [
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          0,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          2,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      }
+    ]
   },
   "OpenCode against a scripted model > does not advertise experimental plan transitions without a route carrier": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3649,7 +3774,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -3699,7 +3825,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -3752,7 +3879,7 @@
     }
   },
   "OpenCode against a scripted model > executes the conditional apply_patch inventory through the real binary": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3846,7 +3973,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:81]",
+                  "content": "SCRIPTED_OPENCODE_CONDITIONAL_APPLY_PATCH_PROMPT_{{token1}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -3907,7 +4034,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:80]",
+                  "content": "SCRIPTED_OPENCODE_CONDITIONAL_APPLY_PATCH_REPLY_{{token2}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -4446,7 +4573,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -4496,7 +4624,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -4552,10 +4681,40 @@
           }
         ]
       }
-    }
+    },
+    "tokenAnchors": [
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          0,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          3,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      }
+    ]
   },
   "OpenCode against a scripted model > forwards file attachments and surfaces the provider modality gate": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -4646,7 +4805,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:61]",
+                  "content": "SCRIPTED_OPENCODE_PDF_PROMPT_{{token1}}",
                   "images": [
                     {
                       "data": "data:application/pdf;base64,JVBERi0xLjQgc2NyaXB0ZWQgYXR0YWNobWVudA==",
@@ -4683,7 +4842,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:60]",
+                  "content": "SCRIPTED_OPENCODE_PDF_REPLY_{{token2}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -5191,7 +5350,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -5241,7 +5401,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -5291,10 +5452,40 @@
           }
         ]
       }
-    }
+    },
+    "tokenAnchors": [
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          0,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          2,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      }
+    ]
   },
   "OpenCode against a scripted model > forwards image attachments through the real binary to the model request": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -5385,7 +5576,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:63]",
+                  "content": "SCRIPTED_OPENCODE_IMAGE_PROMPT_{{token1}}",
                   "images": [
                     {
                       "data": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
@@ -5422,7 +5613,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:62]",
+                  "content": "SCRIPTED_OPENCODE_IMAGE_REPLY_{{token2}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -5930,7 +6121,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -5980,7 +6172,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -6030,10 +6223,40 @@
           }
         ]
       }
-    }
+    },
+    "tokenAnchors": [
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          0,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          2,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      }
+    ]
   },
   "OpenCode against a scripted model > forwards root and child native session identity headers to model requests": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -6127,7 +6350,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:72]",
+                  "content": "SCRIPTED_OPENCODE_SESSION_HEADER_PROMPT_{{token1}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -6158,7 +6381,7 @@
               {
                 "message": {
                   "description": "Return fixture marker",
-                  "prompt": "Reply exactly [..base64url:77]",
+                  "prompt": "Reply exactly SCRIPTED_OPENCODE_SESSION_HEADER_CHILD_REPLY_{{token2}}",
                   "subagentType": "general",
                   "timestamp": "{{timestamp}}",
                   "toolId": "call_session_header_task",
@@ -6169,7 +6392,7 @@
               {
                 "message": {
                   "content": {
-                    "raw": "<task id=\"[..]\n</task_result>\n</task>"
+                    "raw": "<task id=\"ses_{{token3}}\" state=\"completed\">\n<task_result>\nSCRIPTED_OPENCODE_SESSION_HEADER_CHILD_REPLY_{{token2}}\n</task_result>\n</task>"
                   },
                   "isError": false,
                   "timestamp": "{{timestamp}}",
@@ -6190,7 +6413,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:77]",
+                  "content": "SCRIPTED_OPENCODE_SESSION_HEADER_FINAL_REPLY_{{token4}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -6729,7 +6952,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -6779,7 +7003,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -6835,10 +7060,69 @@
           }
         ]
       }
-    }
+    },
+    "tokenAnchors": [
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          0,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          2,
+          "messages",
+          0,
+          "message",
+          "prompt"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          2,
+          "messages",
+          1,
+          "message",
+          "content",
+          "raw"
+        ],
+        "slot": 0,
+        "kind": "session:26"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          3,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      }
+    ]
   },
   "OpenCode against a scripted model > generates a Garcon chat title through OpenCode singleQuery": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -6929,7 +7213,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:70]",
+                  "content": "SCRIPTED_OPENCODE_TITLE_SOURCE_PROMPT_{{token1}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -6959,7 +7243,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:67]",
+                  "content": "SCRIPTED_OPENCODE_TITLE_TURN_REPLY_{{token2}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -7013,7 +7297,7 @@
         "1": [
           {
             "chatId": "{{chatId1}}",
-            "title": "[..base64url:65]",
+            "title": "SCRIPTED_OPENCODE_SCRIPTED_TITLE_{{token3}}",
             "type": "chat-title-updated"
           }
         ]
@@ -7370,65 +7654,39 @@
       }
     },
     "chatOrder": {
-      "chat-activity-updated": {
-        "1": {
-          "{{chatId1}}": [
-            {
-              "chat": "{{chatId1}}",
-              "detail": "working",
-              "type": "chat-activity-updated"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "complete",
-              "type": "chat-activity-updated"
-            }
-          ]
-        }
-      },
-      "chat-title-updated": {
-        "1": {
-          "{{chatId1}}": [
-            {
-              "chat": "{{chatId1}}",
-              "detail": "[..base64url:65]",
-              "type": "chat-title-updated"
-            }
-          ]
-        }
-      },
-      "lifetime": {
-        "1": {
-          "{{chatId1}}": [
-            {
-              "chat": "{{chatId1}}",
-              "type": "chat-session-created"
-            },
-            {
-              "chat": "{{chatId1}}",
-              "detail": "{{turn1}}",
-              "type": "agent-run-finished"
-            }
-          ]
-        }
-      },
       "processing": {
         "1": {
           "{{chatId1}}": [
             {
+              "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": "running",
-              "type": "chat-processing-updated"
+              "detail": "running"
             },
             {
+              "type": "chat-processing-updated",
               "chat": "{{chatId1}}",
-              "detail": null,
-              "type": "chat-processing-updated"
+              "detail": null
             },
             {
+              "type": "agent-run-finished",
               "chat": "{{chatId1}}",
-              "detail": "{{turn1}}",
-              "type": "agent-run-finished"
+              "detail": "{{turn1}}"
+            }
+          ]
+        }
+      },
+      "chat-activity-updated": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId1}}",
+              "detail": "working"
+            },
+            {
+              "type": "chat-activity-updated",
+              "chat": "{{chatId1}}",
+              "detail": "complete"
             }
           ]
         }
@@ -7437,6 +7695,7 @@
         "1": {
           "{{chatId1}}": [
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
@@ -7445,20 +7704,20 @@
                 [
                   1
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
                 2,
                 2,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
@@ -7467,18 +7726,17 @@
                 [
                   3
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
                 4,
                 4,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             }
           ]
         }
@@ -7487,6 +7745,7 @@
         "1": {
           "{{chatId1}}": [
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
@@ -7495,20 +7754,20 @@
                 [
                   1
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
                 2,
                 2,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
@@ -7517,23 +7776,22 @@
                 [
                   3
                 ]
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
                 4,
                 4,
                 []
-              ],
-              "type": "chat-messages"
+              ]
             },
             {
+              "type": "agent-run-finished",
               "chat": "{{chatId1}}",
-              "detail": "{{turn1}}",
-              "type": "agent-run-finished"
+              "detail": "{{turn1}}"
             }
           ]
         }
@@ -7542,24 +7800,50 @@
         "1": {
           "{{chatId1}}": [
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
             },
             {
+              "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}",
-              "type": "chat-messages"
+              "detail": "{{view1}}"
+            }
+          ]
+        }
+      },
+      "lifetime": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-session-created",
+              "chat": "{{chatId1}}"
+            },
+            {
+              "type": "agent-run-finished",
+              "chat": "{{chatId1}}",
+              "detail": "{{turn1}}"
+            }
+          ]
+        }
+      },
+      "chat-title-updated": {
+        "1": {
+          "{{chatId1}}": [
+            {
+              "type": "chat-title-updated",
+              "chat": "{{chatId1}}",
+              "detail": "SCRIPTED_OPENCODE_SCRIPTED_TITLE_{{token3}}"
             }
           ]
         }
@@ -7597,11 +7881,13 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -7651,7 +7937,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          3
         ],
         [
           "{{chatId1}}",
@@ -7705,10 +7992,51 @@
           }
         ]
       }
-    }
+    },
+    "tokenAnchors": [
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          0,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          2,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-title-updated\"]",
+          "1",
+          0,
+          "title"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      }
+    ]
   },
   "OpenCode against a scripted model > lists only the fake model, rejects a non-catalog model, and keeps all provider paths inside the fixture": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -7821,7 +8149,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:69]",
+                  "content": "SCRIPTED_OPENCODE_NON_CATALOG_PROMPT_{{token1}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -7942,7 +8270,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:67]",
+                  "content": "SCRIPTED_OPENCODE_ISOLATION_PROMPT_{{token2}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -7972,7 +8300,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:66]",
+                  "content": "SCRIPTED_OPENCODE_ISOLATION_REPLY_{{token3}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -8735,7 +9063,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -8785,7 +9114,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -8860,7 +9190,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          3
         ],
         [
           "{{chatId2}}",
@@ -8910,10 +9241,54 @@
           }
         ]
       }
-    }
+    },
+    "tokenAnchors": [
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          0,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId2}}\",\"chat-messages\"]",
+          "1",
+          0,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId2}}\",\"chat-messages\"]",
+          "1",
+          2,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      }
+    ]
   },
   "OpenCode against a scripted model > pins the real binary default tool inventory exposed to the model": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -9004,7 +9379,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:72]",
+                  "content": "SCRIPTED_OPENCODE_TOOL_INVENTORY_PROMPT_{{token1}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -9034,7 +9409,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:71]",
+                  "content": "SCRIPTED_OPENCODE_TOOL_INVENTORY_REPLY_{{token2}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -9542,7 +9917,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -9592,7 +9968,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -9642,10 +10019,40 @@
           }
         ]
       }
-    }
+    },
+    "tokenAnchors": [
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          0,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          2,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      }
+    ]
   },
   "OpenCode against a scripted model > propagates native session identity to shell calls without replacing user plugins": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -9739,7 +10146,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:74]",
+                  "content": "SCRIPTED_OPENCODE_SESSION_IDENTITY_PROMPT_{{token1}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -9800,7 +10207,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:73]",
+                  "content": "SCRIPTED_OPENCODE_SESSION_IDENTITY_REPLY_{{token2}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -10339,7 +10746,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -10389,7 +10797,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -10445,10 +10854,40 @@
           }
         ]
       }
-    }
+    },
+    "tokenAnchors": [
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          0,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          3,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      }
+    ]
   },
   "OpenCode against a scripted model > renders every non-blocking default built-in through the real binary": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -10566,7 +11005,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:72]",
+                  "content": "SCRIPTED_OPENCODE_BUILTIN_MATRIX_PROMPT_{{token1}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -10850,7 +11289,7 @@
               {
                 "message": {
                   "content": {
-                    "raw": "[..base64url:64]"
+                    "raw": "SCRIPTED_OPENCODE_WEBFETCH_BODY_{{token2}}"
                   },
                   "isError": false,
                   "timestamp": "{{timestamp}}",
@@ -10872,7 +11311,7 @@
               {
                 "message": {
                   "description": "Return fixture marker",
-                  "prompt": "Reply exactly [..base64url:61]",
+                  "prompt": "Reply exactly SCRIPTED_OPENCODE_TASK_REPLY_{{token3}}",
                   "subagentType": "general",
                   "timestamp": "{{timestamp}}",
                   "toolId": "call_builtin_task",
@@ -10883,7 +11322,7 @@
               {
                 "message": {
                   "content": {
-                    "raw": "<task id=\"[..]\n</task_result>\n</task>"
+                    "raw": "<task id=\"ses_{{token4}}\" state=\"completed\">\n<task_result>\nSCRIPTED_OPENCODE_TASK_REPLY_{{token3}}\n</task_result>\n</task>"
                   },
                   "isError": false,
                   "timestamp": "{{timestamp}}",
@@ -10904,7 +11343,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:71]",
+                  "content": "SCRIPTED_OPENCODE_BUILTIN_MATRIX_REPLY_{{token5}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -11691,7 +12130,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -11741,7 +12181,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -11845,10 +12286,84 @@
           }
         ]
       }
-    }
+    },
+    "tokenAnchors": [
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          0,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          9,
+          "messages",
+          1,
+          "message",
+          "content",
+          "raw"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          10,
+          "messages",
+          0,
+          "message",
+          "prompt"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          10,
+          "messages",
+          1,
+          "message",
+          "content",
+          "raw"
+        ],
+        "slot": 0,
+        "kind": "session:26"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          11,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      }
+    ]
   },
   "OpenCode against a scripted model > resumes the same native session through the publisher issued after transcript reload": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -12003,7 +12518,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:70]",
+                  "content": "SCRIPTED_OPENCODE_RELOAD_FIRST_PROMPT_{{token1}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -12033,7 +12548,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:69]",
+                  "content": "SCRIPTED_OPENCODE_RELOAD_FIRST_REPLY_{{token2}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -12061,7 +12576,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:71]",
+                  "content": "SCRIPTED_OPENCODE_RELOAD_SECOND_PROMPT_{{token3}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -12082,7 +12597,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:70]",
+                  "content": "SCRIPTED_OPENCODE_RELOAD_SECOND_REPLY_{{token4}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -12809,7 +13324,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -12859,7 +13375,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -12995,12 +13512,12 @@
       "1": {
         "{{requestOnSocket1-1}}": [
           {
+            "serverTime": "{{timestamp}}",
             "processing": {
-              "chats": [],
-              "outcome": "snapshot"
+              "outcome": "snapshot",
+              "chats": []
             },
             "serverInstanceId": "{{uuid}}",
-            "serverTime": "{{timestamp}}",
             "type": "ws-pong"
           }
         ],
@@ -13025,38 +13542,96 @@
           },
           {
             "chatId": "{{chatId1}}",
-            "hasMore": false,
-            "lastOrdinal": 3,
+            "transcriptViewId": "{{uuid}}",
             "messages": [
               {
+                "ordinal": 2,
                 "message": {
-                  "content": "[..base64url:70]",
                   "timestamp": "{{timestamp}}",
+                  "content": "SCRIPTED_OPENCODE_RELOAD_FIRST_PROMPT_{{token1}}",
                   "type": "user-message"
-                },
-                "ordinal": 2
+                }
               },
               {
+                "ordinal": 3,
                 "message": {
-                  "content": "[..base64url:69]",
                   "timestamp": "{{timestamp}}",
+                  "content": "SCRIPTED_OPENCODE_RELOAD_FIRST_REPLY_{{token2}}",
                   "type": "assistant-message"
-                },
-                "ordinal": 3
+                }
               }
             ],
-            "nextBeforeOrdinal": null,
-            "pageNewestOrdinal": 3,
+            "lastOrdinal": 3,
             "pageOldestOrdinal": 2,
-            "transcriptViewId": "{{uuid}}",
+            "pageNewestOrdinal": 3,
+            "nextBeforeOrdinal": null,
+            "hasMore": false,
             "type": "chat-reloaded"
           }
         ]
       }
-    }
+    },
+    "tokenAnchors": [
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          0,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          2,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          4,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          5,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      }
+    ]
   },
   "OpenCode against a scripted model > streams shell tool use and result before terminal events": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -13150,7 +13725,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:67]",
+                  "content": "SCRIPTED_OPENCODE_TOOL_TURN_PROMPT_{{token1}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -13180,7 +13755,7 @@
             "messages": [
               {
                 "message": {
-                  "command": "printf %s [..base64url:62]",
+                  "command": "printf %s SCRIPTED_OPENCODE_TOOL_OUTPUT_{{token2}}",
                   "timestamp": "{{timestamp}}",
                   "toolId": "call_tool_turn",
                   "type": "bash-tool-use"
@@ -13190,7 +13765,7 @@
               {
                 "message": {
                   "content": {
-                    "raw": "[..base64url:62]"
+                    "raw": "SCRIPTED_OPENCODE_TOOL_OUTPUT_{{token2}}"
                   },
                   "isError": false,
                   "timestamp": "{{timestamp}}",
@@ -13211,7 +13786,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:66]",
+                  "content": "SCRIPTED_OPENCODE_TOOL_TURN_REPLY_{{token3}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -13750,7 +14325,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -13800,7 +14376,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -13856,10 +14433,54 @@
           }
         ]
       }
-    }
+    },
+    "tokenAnchors": [
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          0,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          2,
+          "messages",
+          0,
+          "message",
+          "command"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          3,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      }
+    ]
   },
   "OpenCode against a scripted model > uses a provider-owned ordered user ID and exact Garcon prompt part ID": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -13950,7 +14571,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:65]",
+                  "content": "SCRIPTED_OPENCODE_ORDERED_PROMPT_{{token1}}",
                   "metadata": {
                     "clientMessageId": "{{uuid}}"
                   },
@@ -13980,7 +14601,7 @@
             "messages": [
               {
                 "message": {
-                  "content": "[..base64url:64]",
+                  "content": "SCRIPTED_OPENCODE_ORDERED_REPLY_{{token2}}",
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
@@ -14488,7 +15109,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -14538,7 +15160,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -14588,6 +15211,36 @@
           }
         ]
       }
-    }
+    },
+    "tokenAnchors": [
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          0,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          2,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      }
+    ]
   }
 }

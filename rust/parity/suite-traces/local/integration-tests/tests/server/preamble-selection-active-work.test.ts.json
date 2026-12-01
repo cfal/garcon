@@ -1,6 +1,6 @@
 {
   "[TLV5-PREAMBLE.10-SERVER-01] Save preserves an active turn and applies to its queued successor": {
-    "projection": 4,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -993,7 +993,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           null,
@@ -1048,7 +1049,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",

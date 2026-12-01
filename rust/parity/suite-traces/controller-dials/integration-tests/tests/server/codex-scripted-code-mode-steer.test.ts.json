@@ -1,6 +1,6 @@
 {
   "Code Mode steering yields foreground observation without stopping the cell": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

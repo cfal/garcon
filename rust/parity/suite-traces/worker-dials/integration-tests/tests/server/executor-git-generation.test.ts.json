@@ -1,6 +1,6 @@
 {
   "commit generation keeps repository and model executors independent (remote-executor-dials)": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {

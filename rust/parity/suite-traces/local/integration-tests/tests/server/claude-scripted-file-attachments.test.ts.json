@@ -1,6 +1,6 @@
 {
   "Claude file attachments against a scripted model > delivers a spreadsheet as a readable file and a CSV as inline text": {
-    "projection": 7,
+    "projection": 8,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -753,7 +753,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -803,7 +804,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -881,7 +883,7 @@
           "data"
         ],
         "slot": 0,
-        "kind": "data:bytes"
+        "kind": "binary:52:1"
       },
       {
         "path": [
@@ -897,7 +899,7 @@
           "data"
         ],
         "slot": 0,
-        "kind": "data:bytes"
+        "kind": "binary:68:2"
       },
       {
         "path": [
@@ -926,7 +928,7 @@
           "raw"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       },
       {
         "path": [
@@ -940,7 +942,7 @@
           "content"
         ],
         "slot": 0,
-        "kind": "hex:32"
+        "kind": "hex:32/lower"
       }
     ]
   }
