@@ -2,6 +2,63 @@
 
 Compare Bun and Rust within each session only. The earlier run and the lift candidate used different machines.
 
+## Release Profiles (2026-12-01, 8 vCPUs)
+
+Native controller only. Three release builds of the lift candidate's source were measured on its host with its harness. No profile setting was committed: each build overrode the release profile through Cargo environment variables.
+
+### Method
+
+- `5310f858e592447ca0f838c8b410b0ebdef0b3d2`: crabbox-garcon-rs-build-h1-f854bb13, the lift candidate's host, rustc 1.99.1 (58cf8f9c3 2026-10-13).
+- A is Cargo's release default: opt-level 3, `lto = false` (LTO only within each crate), and 16 codegen units. A reused the lift candidate's binaries and was measured again in this session; a separate clean build of the same source and profile supplied its build cost. B sets `CARGO_PROFILE_RELEASE_LTO=thin` and C sets `CARGO_PROFILE_RELEASE_LTO=fat`, both with `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1`. All three use `panic = "unwind"`, the system allocator, and the default CPU target.
+- Profiles ran one after another (A, C, then B), each as three rounds of the selected workloads followed by three of the selected core rows. Before each round the runner held the other lanes' launch locks; round-start 1-minute load averages ranged from 0.68 to 2.02.
+- Rates use the median run, p50 rows use the median of per-run p50s, and peak RSS is the highest sample. Percentages compare against A from this session, not the lift-candidate tables below. With three runs per row, a difference is treated as consistent only when every run of one profile is outside the range of the other.
+- Builds are serial (`CARGO_BUILD_JOBS=1`) clean release builds of `garcon-server` and `garcon-executor` with warm download caches and an empty target directory. `/usr/bin/time -v` reports the peak RSS of the largest single process, not the sum of the build tree. The external link command is the `cc` driver and the linker it runs. The final rustc is the binary crate's compile-and-link process, which runs LTO in process; its row reports the larger of rustc and its linker, so A's final rustc rows equal its link rows.
+
+### Results
+
+| Metric | A: default release | B: thin LTO, 1 CGU | C: fat LTO, 1 CGU |
+| --- | ---: | ---: | ---: |
+| Direct short turn, 1 chat (turns/s) | 85.47 | 80.1 (-6.3%) | 80.62 (-5.7%) |
+| Direct short turn, 32 chats (turns/s) | 99.72 | 100.14 (+0.4%) | 97.16 (-2.6%) |
+| Direct streaming, 3,000 deltas (chunks/s) | 116,814.94 | 114,523.82 (-2.0%) | 106,227.53 (-9.1%) |
+| Reload 10,000 rows (p50 ms) | 240.93 | 240.34 (-0.2%) | 249.45 (+3.5%) |
+| Fork 10,000 rows (p50 ms) | 132.24 | 135.29 (+2.3%) | 130.43 (-1.4%) |
+| Fan-out to 64 sockets (rows/s) | 372.36 | 367.73 (-1.2%) | 357.18 (-4.1%) |
+| Settings read (ops/s) | 2,173.91 | 2,143.38 (-1.4%) | 2,296.95 (+5.7%) |
+| Settings write (ops/s) | 498.98 | 488.8 (-2.0%) | 499.95 (+0.2%) |
+| Large identity asset, 16 clients (req/s) | 2,639 | 2,881 (+9.2%) | 2,742 (+3.9%) |
+| Large gzip asset, 16 clients (req/s) | 8,027.67 | 9,024.67 (+12.4%) | 8,732 (+8.8%) |
+| Chat list, 1,000 chats, 16 clients (req/s) | 423.33 | 453.33 (+7.1%) | 421.67 (-0.4%) |
+| Indexed transcript search (ops/s) | 2,428.26 | 2,471.67 (+1.8%) | 2,432.33 (+0.2%) |
+| Cold start to ready (p50 ms) | 25.73 | 22.95 (-10.8%) | 23.43 (-9.0%) |
+| Idle RSS (MiB) | 42.51 | 36.69 (-13.7%) | 28.93 (-31.9%) |
+| Peak RSS, turns (MiB) | 88.62 | 77.16 (-12.9%) | 70.52 (-20.4%) |
+| Peak RSS, long chat (MiB) | 123.74 | 115.58 (-6.6%) | 110.01 (-11.1%) |
+| Server binary (MiB) | 132.22 | 87.57 (-33.8%) | 77.65 (-41.3%) |
+| Executor binary (MiB) | 70.59 | 47.32 (-33.0%) | 41.31 (-41.5%) |
+
+Consistent across all runs: both LTO builds were slower on the single-chat Direct turn (A 85.5 to 86.2, B 79.5 to 82.9, C 78.1 to 82.6 turns/s) and had lower idle RSS; C streamed slower (every run below A's slowest); B served the 1,000-chat list faster (every run above A's fastest). The other throughput and latency differences, including the static-asset gains and the startup change, are within the run-to-run range.
+
+### Build Cost
+
+| Build measure | A: default | B: thin | C: fat |
+| --- | ---: | ---: | ---: |
+| Clean build elapsed | 22:35.93 | 24:52.05 | 23:07.74 |
+| Peak build-process RSS (MiB) | 1,393.83 | 2,714.25 | 5,636.08 |
+| Server external link command peak RSS (MiB) | 809.55 | 434.52 | 389.83 |
+| Executor external link command peak RSS (MiB) | 473.92 | 256.06 | 223.17 |
+| Server final rustc peak RSS (MiB) | 809.55 | 1,732.14 | 5,636.08 |
+| Executor final rustc peak RSS (MiB) | 473.92 | 878.59 | 2,924.75 |
+
+### Recommendation
+
+Ship B, thin LTO with one codegen unit, for distributed binaries. This would be a new release setting; this session did not commit one.
+
+- Memory and size: B lowered idle RSS by 13.7% (42.5 to 36.7 MiB), peak RSS by 12.9% during turns and 6.6% during long-chat operations, and both binaries by a third (server 132.2 to 87.6 MiB, executor 70.6 to 47.3 MiB).
+- Throughput: only two of B's rows differed from A in every run. Single-chat Direct turns were 6.3% slower, and the 1,000-chat list was 7.1% faster. Every other throughput row stayed within the run-to-run range.
+- C cut more memory and size (idle RSS 31.9%, binaries 41%). Like B, it was slower on single-chat Direct turns (5.7%) in every run, and it also streamed 9.1% slower in every run. Its build peaked at 5.50 GiB, against B's 2.65 GiB.
+- Build cost: serial clean builds took 22:36 for A, 24:52 for B and 23:08 for C, and peak build memory was 1.36, 2.65 and 5.50 GiB. Because every build ran serially, these times do not show how each profile uses parallel code generation on a multi-core build; this session did not time parallel builds.
+
 ## Lift Candidate (2026-12-01, 8 vCPUs)
 
 ### Method
@@ -302,7 +359,6 @@ One separate browser socket probes at roughly 100 Hz while each measured workloa
 
 ## Earlier Run (2026-12-01, 4 vCPUs)
 
-Bun original, release Rust native, and the default front door at the same source revision.
 Historical comparison of the Bun original, release Rust native, and the former front door at the same source revision. `garcon-server` now starts native directly; the front-door rows describe the measured revision, not a launch mode available today.
 
 ### Method
@@ -558,8 +614,7 @@ One separate browser socket probes at roughly 100 Hz while each measured workloa
 - The remote recheck replaced all Section G samples: all 27 completed batches contain both the controller and worker root PIDs at both accounting endpoints, and all nine native-controller batches passed the empty fallback log check after teardown.
 - All three Rust-worker PTY attempts detached under backpressure with each controller (nine attempts total). Every failed attempt is recorded as an omission with its error. No partial PTY timings appear in any table.
 
-### Why Static Serving Differs
-## Why Static Serving Differed at the Measured Revision
+### Why Static Serving Differed at the Measured Revision
 
 The [default front door](https://github.com/cfal/garcon/blob/5a667d2ba/rust/garcon-server/src/main.rs#L79-L103) serves these assets before routing to Bun. It writes cached `Bytes` to a bare `TcpStream` and schedules connections across a multithreaded Tokio runtime. The [native controller](https://github.com/cfal/garcon/blob/5a667d2ba/rust/garcon-controller/src/server.rs#L145-L155) serves the same cacheable assets through its normal route dispatch and writes on the same current-thread runtime as controller work. Filesystem work can still use blocking threads; the native process is not limited to one thread overall. During 16-client large identity serving the native tree used 1.08 CPU cores, the front door 2.23, and Bun 1.18.
 
