@@ -137,7 +137,6 @@ impl Workspace {
             .env_clear()
             .env("PATH", std::env::var_os("PATH").unwrap())
             .env("HOME", self.path("home"))
-            .env("GARCON_RS_CONTROLLER", "native")
             .env(
                 "GARCON_WEB_BUILD_DIR",
                 concat!(env!("CARGO_MANIFEST_DIR"), "/../parity/fixtures/web-build"),

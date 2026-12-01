@@ -188,7 +188,7 @@ async fn http_cancellation(project: &str, fixture: Option<&Fixture>) {
                 async move {
                     response.await.unwrap().map(|body| match body {
                         RouteBody::Buffered(bytes) => buffered_body(bytes.unwrap_or_default()),
-                        RouteBody::File(_) => panic!("expected a buffered response"),
+                        _ => panic!("expected a buffered response"),
                     })
                 }
             }

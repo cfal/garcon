@@ -197,7 +197,6 @@ FROM runtime AS rust-runtime
 USER root
 RUN rm /usr/local/bin/garcon-cli
 COPY --from=rust-build /app/dist/rust/bin/ /usr/local/bin/
-ENV GARCON_RS_CONTROLLER=native
 USER garcon
 CMD ["garcon-server"]
 

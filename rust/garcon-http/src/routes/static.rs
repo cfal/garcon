@@ -1,6 +1,5 @@
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
 
 use http::header::{CONTENT_DISPOSITION, RANGE};
 use http::{Method, Response};
@@ -52,8 +51,8 @@ pub fn create_static_routes(options: StaticRoutes) -> RouteMap<Route> {
         }
     });
     let file_options = Rc::clone(&options);
-    let cache = Arc::new(AssetCache::new(ASSET_CACHE_BUDGET));
-    let file_cache = Arc::clone(&cache);
+    let cache = Rc::new(AssetCache::new(ASSET_CACHE_BUDGET));
+    let file_cache = Rc::clone(&cache);
     let file = Route::with_file_body(public.clone(), move |request, url, _| {
         let options = Rc::clone(&file_options);
         let cache = file_cache.clone();

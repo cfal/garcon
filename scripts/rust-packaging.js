@@ -14,7 +14,7 @@ export function rustLaunch(args, environment = process.env) {
   return {
     binary: standalone ?? server,
     args: standalone ? args.slice(1) : args,
-    env: standalone ? environment : { ...environment, GARCON_RS_CONTROLLER: 'native' },
+    env: environment,
   };
 }
 

@@ -72,18 +72,8 @@ jobs:
       - name: Replay recordings against the original
         run: bun run parity:replay
 
-      - name: Replay recordings against the front door
-        run: bun run parity:replay:rust
-
-      # The committed report pins which cases the front door serves without
-      # the original, so coverage changes in either direction are reviewed.
-      - name: Check the committed replay report
-        run: git diff --exit-code rust/parity/replay-report.md
-
       - name: Replay recordings against the native controller
-        env:
-          GARCON_RS_CONTROLLER: native
-        run: bun rust/parity/cli.ts replay --build rust/target/release/garcon-server --label native --report rust/parity/replay-report-native.md
+        run: bun run parity:replay:rust
 
       - name: Check the committed native replay report
         run: git diff --exit-code rust/parity/replay-report-native.md

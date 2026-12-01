@@ -22,7 +22,7 @@ use tokio_util::task::TaskTracker;
 use url::Url;
 
 use super::compose_routes::RouteMap;
-use super::compression::{finish_native, finish_native_file};
+use super::compression::{finish_native, finish_native_buffered, finish_native_file};
 use super::file_response::buffered_body;
 use super::http_request::request_url;
 use super::http_route_types::{
@@ -294,6 +294,16 @@ impl HttpRouter {
                     &headers,
                     Response::from_parts(parts, body),
                     enabled,
+                )
+                .await?,
+            )),
+            RouteBody::Cached(body, asset) => Ok(into_http(
+                finish_native_buffered(
+                    &method,
+                    &headers,
+                    Response::from_parts(parts, Some(body)),
+                    enabled,
+                    Some(asset),
                 )
                 .await?,
             )),

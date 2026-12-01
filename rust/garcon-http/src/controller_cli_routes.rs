@@ -112,7 +112,7 @@ impl HttpControllerCliRoutes {
                 let (parts, body) = reply.into_parts();
                 match body {
                     RouteBody::Buffered(body) => Ok(http::Response::from_parts(parts, body)),
-                    RouteBody::File(_) => {
+                    RouteBody::Cached(..) | RouteBody::File(_) => {
                         Err("Forwarded CLI routes must return buffered JSON".into())
                     }
                 }

@@ -1,6 +1,6 @@
 # Benchmarks
 
-Bun original, release Rust native, and the default front door at the same source revision.
+Historical comparison of the Bun original, release Rust native, and the former front door at the same source revision. `garcon-server` now starts native directly; the front-door rows describe the measured revision, not a launch mode available today.
 
 ## Method
 
@@ -9,7 +9,7 @@ Bun original, release Rust native, and the default front door at the same source
 - Clients share the host CPUs with the server. HTTP uses one persistent connection per client and drains the body. WebSocket clients send the next ping only after its matching application pong.
 - CPU is user plus system time of the server process tree (including children reaped by their parents); sampled at the measurement boundaries in kernel ticks. RSS sums resident bytes across the tree and can count shared pages more than once.
 - Assets: 1,831.1 KiB largest JS and 4.6 KiB CSS. Paging selects 100 rows at the tail and at ordinals 901 through 1,000 of an identical 10,000-row ledger.
-- Native is launched with `GARCON_RS_CONTROLLER=native` and its fallback log must be empty. The default front door still launches the original; its fallback logging is enabled in this comparison.
+- At the measured revision, the native mode served all requests itself. The former default front door launched the original and logged the requests it proxied to it.
 
 ## A. Process
 
@@ -255,13 +255,13 @@ One separate browser socket probes at roughly 100 Hz while each measured workloa
 - The remote recheck replaced all Section G samples: all 27 completed batches contain both the controller and worker root PIDs at both accounting endpoints, and all nine native-controller batches passed the empty fallback log check after teardown.
 - All three Rust-worker PTY attempts detached under backpressure with each controller (nine attempts total). Every failed attempt is recorded as an omission with its error. No partial PTY timings appear in any table.
 
-## Why Static Serving Differs
+## Why Static Serving Differed at the Measured Revision
 
 The [default front door](https://github.com/cfal/garcon/blob/5a667d2ba/rust/garcon-server/src/main.rs#L79-L103) serves these assets before routing to Bun. It writes cached `Bytes` to a bare `TcpStream` and schedules connections across a multithreaded Tokio runtime. The [native controller](https://github.com/cfal/garcon/blob/5a667d2ba/rust/garcon-controller/src/server.rs#L145-L155) serves the same cacheable assets through its normal route dispatch and writes on the same current-thread runtime as controller work. Filesystem work can still use blocking threads; the native process is not limited to one thread overall. During 16-client large identity serving the native tree used 1.08 CPU cores, the front door 2.23, and Bun 1.18.
 
 The [native socket wrapper](https://github.com/cfal/garcon/blob/5a667d2ba/rust/garcon-http/src/listener.rs#L287-L328) forwards scalar writes but not `is_write_vectored` or `poll_write_vectored`. Hyper 1.13 therefore flattens the response into a contiguous output buffer instead of queuing the cached body and headers separately. That copies the entire response on the native thread, including 1.79 MiB per identity response. Bun's [file-backed static path](https://github.com/cfal/garcon/blob/5a667d2ba/server/controller/routes/static.ts#L125-L137) avoids that particular copy. This explains a real extra cost, not all of the 730 versus 395 us/op gap: even the vectored front door spent 674 us/op, and no CPU profile isolated the remaining costs. For gzip, caching the compressed body avoids Bun's per-response compression, which is why the comparison reverses.
 
-Forwarding the two vectored-write methods and refreshing the idle deadline after a successful vectored write is a small candidate fix. It would remove the identified copy, but neither its speedup nor its impact on socket idle and backpressure behavior was tested here. Moving static serving off the controller thread would be a separate change.
+The native listener now forwards the two vectored-write methods and refreshes its idle deadline only after progress. The tables above predate that change.
 
 ## Takeaways
 

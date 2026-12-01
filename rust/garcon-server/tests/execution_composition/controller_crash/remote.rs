@@ -26,7 +26,6 @@ impl Worker {
         command
             .arg("executor")
             .env_clear()
-            .env("GARCON_RS_CONTROLLER", "native")
             .env("PATH", std::env::var_os("PATH").unwrap())
             .env("HOME", workspace.path("home"))
             .arg("--config-dir")
@@ -76,7 +75,6 @@ impl Worker {
         let mut address = Url::parse(frame["url"].as_str().unwrap()).unwrap();
         address.set_host(Some("127.0.0.1")).unwrap();
         let reveal = Command::new(env!("CARGO_BIN_EXE_garcon-server"))
-            .env("GARCON_RS_CONTROLLER", "native")
             .args([
                 "executor",
                 "connection-url",

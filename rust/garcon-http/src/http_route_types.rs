@@ -13,7 +13,7 @@ use http::{HeaderMap, Response};
 use tokio_util::task::TaskTracker;
 use url::Url;
 
-use crate::{file_response::FileResponseBody, listener::HttpRequest};
+use crate::{asset_cache::CachedAsset, file_response::FileResponseBody, listener::HttpRequest};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ServerPrincipal {
@@ -117,6 +117,7 @@ pub type RouteHandler =
 
 pub enum RouteBody {
     Buffered(Option<Bytes>),
+    Cached(Bytes, CachedAsset),
     File(FileResponseBody),
 }
 
