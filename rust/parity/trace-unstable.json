@@ -1405,5 +1405,12 @@
     "test": "reviews a pull request in a chat and posts it once through the executor's gh (in-process)",
     "path": "$.broadcasts",
     "reason": "Three original captures have 17, 16, and 17 pull-request-reviews-invalidated frames on socket 1. The second capture has one fewer invalidation before the second review chat starts, not a missing capture tail. The original publication count has no single golden."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/scripted-agent-commands.test.ts",
+    "test": "scripted provider agent commands > claude reports exact snapshot-child results and repairs a malformed resume with literal prompts through its real binary",
+    "path": "$.broadcasts",
+    "reason": "Control disposition race (known-differences.md#accepted-interleaving): three Bun runs queue the start and resume acknowledgments after their source terminals, ending parent turns at ordinals 6, 11, 13, 18. Activity is working, complete, null, working, complete, working, complete, null, working, complete. Two release native captures steer both acknowledgments into the running turns, ending at 10 and 16 with activity working, complete, working, complete. Both deliver each accepted and completed result exactly once; both capture the final terminal. No single golden represents both turn structures."
   }
 ]
