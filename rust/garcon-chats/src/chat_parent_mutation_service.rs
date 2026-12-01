@@ -4,7 +4,7 @@ use std::{error::Error, rc::Rc};
 
 use garcon_base::{
     domain_error::{DomainError, as_domain_error},
-    event_loop::{microtask_hop, spawn_started},
+    event_loop::spawn_started,
     keyed_lock::KeyedLock,
 };
 use garcon_contract::{
@@ -63,7 +63,6 @@ async fn set_locked(
     input: SetChatParentRequest,
 ) -> Result<SetChatParentResponse, Box<dyn Error>> {
     let durability = registry.reconcile_unknown_durability(&input.chat_id).await;
-    microtask_hop().await;
     match durability {
         ReconciledDurability::Unavailable => return Err(not_found().into()),
         ReconciledDurability::StillUnknown => return Err(save_unknown().into()),

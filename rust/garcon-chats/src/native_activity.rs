@@ -3,7 +3,7 @@
 use std::{cell::RefCell, collections::HashMap, rc::Rc, time::Duration};
 
 use garcon_base::{
-    event_loop::{microtask_hop, spawn_started},
+    event_loop::spawn_started,
     log::{Logger, ScopedLogger, create_logger},
 };
 use garcon_contract::{
@@ -209,7 +209,6 @@ impl Activity {
                 return Ok(());
             }
         };
-        microtask_hop().await;
         if cancel.is_cancelled() {
             return Ok(());
         }

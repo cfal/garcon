@@ -18,7 +18,7 @@ use std::{
 use async_trait::async_trait;
 use futures::{Stream, StreamExt};
 use garcon_base::{
-    event_loop::{EventLoopSteps, microtask_hop, spawn_started, yield_to_event_loop},
+    event_loop::{EventLoopSteps, spawn_started, yield_to_event_loop},
     json_file_store::{JsonFileStore, JsonWriteOptions},
     log::{Logger, create_logger},
     stored_json::parse_stored_json,
@@ -680,7 +680,6 @@ impl MetadataIndex {
             return Ok(());
         };
         let _lock = self.write_lock.lock().await;
-        microtask_hop().await;
         let snapshot = MetadataSnapshot {
             version: METADATA_VERSION,
             chats: self.entries.borrow().clone(),

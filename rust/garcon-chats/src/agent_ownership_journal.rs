@@ -18,7 +18,7 @@ use futures::future::{FutureExt, LocalBoxFuture, Shared};
 use garcon_base::{
     domain_error::DomainError,
     errors::{ErrorInput, abort_error_with_message, diagnostic_error_code},
-    event_loop::{microtask_hop, spawn_started},
+    event_loop::spawn_started,
     json_file_store::{JsonFileStore, JsonWriteOptions, WriteFileError},
     log::{Logger, create_logger},
     stored_json::parse_stored_json,
@@ -810,8 +810,6 @@ impl AgentOwnershipJournal {
         ) -> Result<(Option<AgentOwnershipJournalFileV5>, T), BoxError>,
     ) -> Result<T, BoxError> {
         let _lock = self.mutation_lock.lock().await;
-        // Reserves the journal's position inline, like the original promise chain.
-        microtask_hop().await;
         let current = self.current.borrow().clone();
         let (candidate, result) = edit(&current)?;
         let Some(candidate) = candidate else {
