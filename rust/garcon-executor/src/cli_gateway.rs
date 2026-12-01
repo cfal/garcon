@@ -15,6 +15,8 @@ use garcon_base::domain_error::{DomainError, as_domain_error};
 use garcon_base::executor_disconnect::ExecutorSessionLostError;
 use garcon_base::http_body::fetch_header_value;
 use garcon_base::http_error::{JsonErrorResponseError, json_error};
+use garcon_base::log::{Logger, create_logger};
+use garcon_base::panic_containment::{contain_future, contain_sync, test_fault};
 use garcon_base::runtime_proof::runtime_proof_response;
 use garcon_base::server_runtime::{
     ServerRuntimeState, create_server_runtime_state, publish_runtime_descriptor,
@@ -137,7 +139,19 @@ impl CliGateway {
             admission: CliAdmission::default(),
             responses: Rc::default(),
         });
-        let task = tokio::task::spawn_local(accept_connections(listener, state));
+        let task = tokio::task::spawn_local(async move {
+            if let Err(report) = contain_future(
+                "executor.cli_gateway.accept",
+                accept_connections(listener, state),
+            )
+            .await
+            {
+                report.log(
+                    &create_logger("executor-cli-gateway"),
+                    "CLI gateway stopped",
+                );
+            }
+        });
         Ok(Self {
             runtime_file,
             descriptor,
@@ -191,6 +205,7 @@ impl Gateway {
         let method = request.method();
         if method == Method::GET && url.path() == "/api/v1/runtime" {
             socket.reserve(&self.responses, RpcLane::Primary)?;
+            test_fault::maybe_panic("executor.cli_gateway.dispatch");
             return runtime_proof_response(&self.runtime, &url).map_err(shared_error);
         }
         let authorization =
@@ -697,7 +712,15 @@ async fn accept_connections(listener: TcpListener, gateway: Rc<Gateway>) {
         tokio::select! {
             biased;
             () = gateway.stop.cancelled() => break,
-            _ = sockets.join_next(), if !sockets.is_empty() => {},
+            joined = sockets.join_next(), if !sockets.is_empty() => {
+                if let Some(Err(error)) = joined && error.is_panic() {
+                    // A failing logger must not end the accept loop.
+                    let _ = contain_sync("executor.cli_gateway.log", || {
+                        create_logger("executor-cli-gateway")
+                            .error(&format!("CLI socket task failed: {error}"));
+                    });
+                }
+            },
             incoming = listener.accept() => match incoming {
                 Ok((stream, _)) if sockets.len() < SOCKET_LIMIT => {
                     sockets.spawn_local(serve_socket(stream, Rc::clone(&gateway)));
@@ -732,10 +755,18 @@ async fn serve_http(
         move |request| {
             let (abort, gateway, socket) = (abort.clone(), Rc::clone(&gateway), Rc::clone(&socket));
             async move {
-                let mut response = match gateway.dispatch(request, &socket, &abort).await {
-                    Ok(response) => response,
-                    Err(error) => gateway_error(error.as_ref())?,
+                let dispatch = gateway.dispatch(request, &socket, &abort);
+                let mut response = match contain_future("executor.cli_gateway.dispatch", dispatch)
+                    .await
+                {
+                    Ok(Ok(response)) => response,
+                    Ok(Err(error)) => gateway_error(error.as_ref())?,
+                    Err(report) => {
+                        report.log(&create_logger("executor-cli-gateway"), "CLI request failed");
+                        gateway_error(unconfirmed().as_ref())?
+                    }
                 };
+                test_fault::maybe_panic("executor.cli_gateway.respond");
                 response
                     .headers_mut()
                     .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));

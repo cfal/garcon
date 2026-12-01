@@ -49,6 +49,7 @@ uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
 garcon-agents-common.workspace = true
+garcon-base = { workspace = true, features = ["test-support"] }
 garcon-runtime = { path = "../garcon-runtime", features = ["test-support"] }
 garcon-link = { workspace = true, features = ["test-support"] }
 garcon-interface = { workspace = true, features = ["test-support"] }
