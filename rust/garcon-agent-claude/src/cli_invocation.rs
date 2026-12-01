@@ -4,7 +4,7 @@ use garcon_agents_common::execution::permission_modes::provider_startup_permissi
 use garcon_agents_common::shared::single_query_control::{
     SingleQueryControlOptions, with_single_query_control,
 };
-use garcon_base::event_loop::{microtask_hop, spawn_started};
+use garcon_base::event_loop::spawn_started;
 use garcon_interface::{abort_signal::AbortSignal, host::AgentLogger, resources::ExecutorResult};
 use indexmap::IndexMap;
 use serde_json::Value;
@@ -126,9 +126,7 @@ pub async fn run_single_query(
         },
         |signal| async move {
             let binary = executable()?;
-            let compatible = version_probe.assert_compatible(&binary).await;
-            microtask_hop().await;
-            compatible?;
+            version_probe.assert_compatible(&binary).await?;
             let args = build_claude_cli_args(ClaudeCliArgOptions {
                 model: options.model.as_deref(),
                 permission_mode: options.permission_mode,
