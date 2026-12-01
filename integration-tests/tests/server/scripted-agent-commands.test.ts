@@ -9,9 +9,8 @@ import { garconCommandResultContent } from '../../../common/garcon-command-resul
 import { parseGarconCommandRejection, type GarconCommandRejection } from '../../../common/garcon-command-rejection.js';
 import { CODEX_MODELS } from '../../../common/models.js';
 import { messagesOfType, userContents } from '../../support/chat-assertions.js';
-import { executionBackend } from '../../support/execution-backend.js';
 import { codexAssistantMessage, codexExecCommandCall } from '../../support/fake-codex-model.js';
-import { claudeText } from '../../support/fake-claude-model.js';
+import { claudeModelInputText, claudeText, claudeToolUse } from '../../support/fake-claude-model.js';
 import { chatCompletionsText, chatCompletionsToolUse } from '../../support/fake-chat-completions-model.js';
 import { withIntegrationFixture, type IntegrationFixture, type IntegrationFixtureOptions } from '../../support/integration-fixture.js';
 import { liveCodexStartRequest } from '../../support/live-codex.js';
@@ -22,6 +21,7 @@ import { startScriptedPiTestEnvironment, scriptedPiStartRequest } from '../../su
 import { startScriptedOpenCodeTestEnvironment, scriptedOpenCodeStartRequest, openCodeNativeSession, readOpenCodeSessionRows } from '../../support/scripted-opencode.js';
 
 type StartInput = { chatId: string; projectPath: string; command: string };
+const heldTool = (path: string) => `while [ ! -f "${path}" ]; do sleep 0.05; done`;
 interface ScriptedCommands {
   fixtureOptions: IntegrationFixtureOptions;
   startRequest(input: StartInput): StartChatCommandRequest;
@@ -32,12 +32,12 @@ interface ScriptedCommands {
 
 async function environmentFor(
   agent: string,
-  codexCommandGate?: (output: string) => string | undefined,
+  commandGate?: (output: string) => string | undefined,
 ): Promise<ScriptedCommands> {
   if (agent === 'codex') {
     const model = CODEX_MODELS.DEFAULT;
     const environment = await startScriptedCodexTestEnvironment({
-      model, toolMode: codexCommandGate ? 'direct' : undefined,
+      model, toolMode: commandGate ? 'direct' : undefined,
     });
     return {
       fixtureOptions: {
@@ -48,11 +48,11 @@ async function environmentFor(
       startRequest: (input) => ({ ...liveCodexStartRequest({ ...input, permissionMode: 'bypassPermissions' }), model }),
       script: (reply) => environment.model.scriptTurn(async (request) => {
         const output = await reply(request.lastUserText);
-        const gate = codexCommandGate?.(output);
+        const gate = commandGate?.(output);
         const items = [codexAssistantMessage(output)];
         if (gate) items.push(codexExecCommandCall(
           `call_command_gate_${request.id}`,
-          `while [ ! -f "${gate}" ]; do sleep 0.05; done`,
+          heldTool(gate),
         ));
         return items;
       }),
@@ -62,8 +62,16 @@ async function environmentFor(
   }
   if (agent === 'claude') {
     const environment = await startScriptedClaudeTestEnvironment();
-    return { fixtureOptions: environment, startRequest: (input) => ({ ...liveClaudeStartRequest(input), model: 'haiku' }),
-      script: (reply) => environment.model.scriptTurn(async (request) => [claudeText(await reply(request.lastUserText))]),
+    return { fixtureOptions: environment, startRequest: (input) => ({
+      ...liveClaudeStartRequest({ ...input, permissionMode: commandGate ? 'bypassPermissions' : undefined }), model: 'haiku',
+    }),
+      script: (reply) => environment.model.scriptTurn(async (request) => {
+        const output = await reply(commandGate ? claudeModelInputText(request) : request.lastUserText);
+        const gate = commandGate?.(output);
+        return gate
+          ? [claudeToolUse('toolu_schedule_release', 'Bash', { command: heldTool(gate) }), claudeText(output)]
+          : [claudeText(output)];
+      }),
       settled: () => environment.model.assertSettled(), dispose: () => environment.dispose() };
   }
   const environment = startScriptedPiTestEnvironment();
@@ -172,10 +180,10 @@ describe('scripted provider agent commands', () => {
     // Tracks https://github.com/openai/codex/issues/15842; candidate fix: https://github.com/openai/codex/pull/30341.
     test(`${agent} reports exact snapshot-child results and repairs a malformed resume with literal prompts through its real binary`, async () => {
       const gates: string[] = [];
-      const environment = await environmentFor(agent, (output) => {
+      const environment = await environmentFor(agent, agent === 'codex' ? (output) => {
         if (output.includes('<garcon-start-agent ')) return gates[0];
         if (output.includes('<garcon-resume-agent ref="followup"')) return gates[1];
-      });
+      } : undefined);
       const admitted = Promise.withResolvers<void>();
       const resumed = Promise.withResolvers<void>();
       try {
@@ -301,7 +309,7 @@ describe('scripted provider agent commands', () => {
   for (const [agent, createsChild] of [['claude', true], ['codex', true], ['claude', false], ['codex', false], ['pi', false]] as const) {
     for (const selection of createsChild ? ['explicit', 'inherited', 'model-only'] : ['explicit']) {
       test(`${agent} accepts ${createsChild ? 'a child start' : 'a schedule'} with ${selection} selection and receives its private result through its real binary`, async () => {
-        const holdScheduleTurn = agent === 'codex' && !createsChild;
+        const holdScheduleTurn = !createsChild && (agent === 'claude' || agent === 'codex');
         let scheduleGate: string | undefined;
         const environment = await environmentFor(agent, holdScheduleTurn
           ? (output) => output.startsWith('<garcon-schedule ') ? scheduleGate : undefined
@@ -353,7 +361,11 @@ describe('scripted provider agent commands', () => {
             expect(outcomes[0]!.detail).toMatchObject({ status: createsChild ? 'accepted' : 'created' });
             const outcome = outcomes[0]!.detail;
             if (outcome?.type !== 'agent-start-outcome' && outcome?.type !== 'agent-schedule-outcome') throw new Error('Missing typed outcome');
-            expect(received.some((input) => input.endsWith(garconCommandResultContent(outcome)))).toBe(true);
+            const result = garconCommandResultContent(outcome);
+            // Claude can attach an active steer to a tool result instead of a top-level user block.
+            expect(received.some((input) => agent === 'claude' && holdScheduleTurn
+              ? input.includes(result)
+              : input.endsWith(result))).toBe(true);
             expect(JSON.stringify(transcript.messages)).not.toContain('<garcon-start-agent');
             expect(JSON.stringify(transcript.messages)).not.toContain('<garcon-schedule');
             if (createsChild) {
@@ -373,9 +385,9 @@ describe('scripted provider agent commands', () => {
                 schedule: { intervalMinutes: 5 }, prompt: '<garcon-schedule-action />',
               }]);
             }
-            if (holdScheduleTurn || (agent === 'claude' && !createsChild && executionBackend() === 'in-process')) {
+            if (holdScheduleTurn) {
               const afterIndex = fixture.client.events().lastIndexOf(acknowledgment) + 1;
-              expect((await fixture.client.waitForTurnTerminal(source, holdScheduleTurn ? active.turnId : undefined, { afterIndex })).type)
+              expect((await fixture.client.waitForTurnTerminal(source, active.turnId, { afterIndex })).type)
                 .toBe('agent-run-finished');
               await fixture.client.waitForProcessing(source, false, { afterIndex });
               await fixture.client.ping();

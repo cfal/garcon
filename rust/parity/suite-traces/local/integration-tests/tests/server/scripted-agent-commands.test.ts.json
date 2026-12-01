@@ -3791,6 +3791,12 @@
             "type": "chat-messages"
           },
           {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
             "type": "chat-processing-updated"
           },
           {
@@ -3886,7 +3892,17 @@
             "chatId": "{{chatId1}}",
             "firstOrdinal": 3,
             "lastOrdinal": 3,
-            "messages": [],
+            "messages": [
+              {
+                "message": {
+                  "command": "while [ ! -f \"{{fixture1}}/project/release-schedule-command\" ]; do sleep 0.05; done",
+                  "timestamp": "{{timestamp}}",
+                  "toolId": "toolu_schedule_release",
+                  "type": "bash-tool-use"
+                },
+                "ordinal": 3
+              }
+            ],
             "resendCandidates": [],
             "transcriptViewId": "{{uuid}}",
             "type": "chat-messages"
@@ -3895,28 +3911,7 @@
             "chatId": "{{chatId1}}",
             "firstOrdinal": 4,
             "lastOrdinal": 4,
-            "messages": [
-              {
-                "message": {
-                  "content": "Scheduled prompt {{uuid}} for {{timestamp}}.",
-                  "detail": {
-                    "busyBehavior": "skip",
-                    "endAtUtc": null,
-                    "intervalMinutes": 5,
-                    "nextRunAt": "{{timestamp}}",
-                    "requestOrdinal": 3,
-                    "requestViewId": "{{uuid}}",
-                    "scheduleId": "{{uuid}}",
-                    "status": "created",
-                    "type": "agent-schedule-outcome"
-                  },
-                  "timestamp": "{{timestamp}}",
-                  "title": "Schedule prompt",
-                  "type": "transcript-notice"
-                },
-                "ordinal": 4
-              }
-            ],
+            "messages": [],
             "resendCandidates": [],
             "transcriptViewId": "{{uuid}}",
             "type": "chat-messages"
@@ -3928,9 +3923,21 @@
             "messages": [
               {
                 "message": {
-                  "content": "Synthetic result acknowledged.",
+                  "content": "Scheduled prompt {{uuid}} for {{timestamp}}.",
+                  "detail": {
+                    "busyBehavior": "skip",
+                    "endAtUtc": null,
+                    "intervalMinutes": 5,
+                    "nextRunAt": "{{timestamp}}",
+                    "requestOrdinal": 4,
+                    "requestViewId": "{{uuid}}",
+                    "scheduleId": "{{uuid}}",
+                    "status": "created",
+                    "type": "agent-schedule-outcome"
+                  },
                   "timestamp": "{{timestamp}}",
-                  "type": "assistant-message"
+                  "title": "Schedule prompt",
+                  "type": "transcript-notice"
                 },
                 "ordinal": 5
               }
@@ -3943,6 +3950,53 @@
             "chatId": "{{chatId1}}",
             "firstOrdinal": 6,
             "lastOrdinal": 6,
+            "messages": [
+              {
+                "message": {
+                  "content": {
+                    "raw": "(Bash completed with no output)",
+                    "toolUseResult": {
+                      "interrupted": false,
+                      "isImage": false,
+                      "noOutputExpected": false,
+                      "stderr": "",
+                      "stdout": ""
+                    }
+                  },
+                  "isError": false,
+                  "timestamp": "{{timestamp}}",
+                  "toolId": "toolu_schedule_release",
+                  "type": "tool-result"
+                },
+                "ordinal": 6
+              }
+            ],
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}",
+            "type": "chat-messages"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "firstOrdinal": 7,
+            "lastOrdinal": 7,
+            "messages": [
+              {
+                "message": {
+                  "content": "Synthetic result acknowledged.",
+                  "timestamp": "{{timestamp}}",
+                  "type": "assistant-message"
+                },
+                "ordinal": 7
+              }
+            ],
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}",
+            "type": "chat-messages"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "firstOrdinal": 8,
+            "lastOrdinal": 8,
             "messages": [],
             "resendCandidates": [],
             "transcriptViewId": "{{uuid}}",
@@ -4118,7 +4172,7 @@
                         "values": {}
                       }
                     },
-                    "permissionMode": "default",
+                    "permissionMode": "bypassPermissions",
                     "thinkingMode": "low"
                   }
                 },
@@ -4297,7 +4351,9 @@
                 "{{view1}}",
                 3,
                 3,
-                []
+                [
+                  3
+                ]
               ]
             },
             {
@@ -4307,9 +4363,7 @@
                 "{{view1}}",
                 4,
                 4,
-                [
-                  4
-                ]
+                []
               ]
             },
             {
@@ -4331,6 +4385,30 @@
                 "{{view1}}",
                 6,
                 6,
+                [
+                  6
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                7,
+                7,
+                [
+                  7
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                8,
+                8,
                 []
               ]
             }
@@ -4369,18 +4447,8 @@
                 "{{view1}}",
                 3,
                 3,
-                []
-              ]
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                5,
-                5,
                 [
-                  5
+                  3
                 ]
               ]
             },
@@ -4389,8 +4457,42 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
+                4,
+                4,
+                []
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
                 6,
                 6,
+                [
+                  6
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                7,
+                7,
+                [
+                  7
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                8,
+                8,
                 []
               ]
             },
@@ -4405,6 +4507,16 @@
       "viewMessages": {
         "1": {
           "{{chatId1}}": [
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": "{{view1}}"
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": "{{view1}}"
+            },
             {
               "type": "chat-messages",
               "chat": "{{chatId1}}",
@@ -4547,15 +4659,15 @@
           3
         ],
         [
-          null,
-          "scheduled-prompts-invalidated",
-          "created"
-        ],
-        [
           "{{chatId1}}",
           "chat-messages",
           4,
           4
+        ],
+        [
+          null,
+          "scheduled-prompts-invalidated",
+          "created"
         ],
         [
           "{{chatId1}}",
@@ -4568,6 +4680,18 @@
           "chat-messages",
           6,
           6
+        ],
+        [
+          "{{chatId1}}",
+          "chat-messages",
+          7,
+          7
+        ],
+        [
+          "{{chatId1}}",
+          "chat-messages",
+          8,
+          8
         ],
         [
           "{{chatId1}}",
