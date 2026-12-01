@@ -1162,7 +1162,7 @@ mod tests {
     use super::pty::PtyControl;
     use super::pty_environment;
     use super::{
-        SpawnedPty, TerminalAuthority, TerminalCreateRequest, TerminalManager,
+        Code, SpawnedPty, TerminalAuthority, TerminalCreateRequest, TerminalError, TerminalManager,
         TerminalManagerOptions,
     };
 
@@ -1209,34 +1209,44 @@ mod tests {
         }
     }
 
+    fn manager_with_an_idle_pty() -> (tempfile::TempDir, TerminalManager) {
+        let temp = tempfile::tempdir().unwrap();
+        let mut options = TerminalManagerOptions::new(temp.path().to_str().unwrap().to_owned());
+        options.spawn_pty = Some(Rc::new(|_| {
+            Box::pin(async {
+                Ok(SpawnedPty {
+                    control: Rc::new(IdlePty),
+                    events: mpsc::channel(1).1,
+                })
+            })
+        }));
+        (temp, TerminalManager::new(options))
+    }
+
+    fn alice() -> TerminalAuthority {
+        TerminalAuthority {
+            key: "alice".to_owned(),
+            expires_at_ms: None,
+        }
+    }
+
+    fn create_request(expected_runtime: Option<&str>) -> TerminalCreateRequest {
+        TerminalCreateRequest {
+            request_id: "shell".to_owned(),
+            executor_id: None,
+            expected_terminal_runtime_id: expected_runtime.map(str::to_owned),
+            requested_initial_working_directory: None,
+        }
+    }
+
     #[tokio::test]
     async fn a_create_started_right_after_a_terminate_queues_behind_the_released_lock() {
         tokio::task::LocalSet::new()
             .run_until(async {
-                let temp = tempfile::tempdir().unwrap();
-                let mut options =
-                    TerminalManagerOptions::new(temp.path().to_str().unwrap().to_owned());
-                options.spawn_pty = Some(Rc::new(|_| {
-                    Box::pin(async {
-                        Ok(SpawnedPty {
-                            control: Rc::new(IdlePty),
-                            events: mpsc::channel(1).1,
-                        })
-                    })
-                }));
-                let manager = TerminalManager::new(options);
-                let principal = TerminalAuthority {
-                    key: "alice".to_owned(),
-                    expires_at_ms: None,
-                };
-                let request = || TerminalCreateRequest {
-                    request_id: "shell".to_owned(),
-                    executor_id: None,
-                    expected_terminal_runtime_id: None,
-                    requested_initial_working_directory: None,
-                };
+                let (_temp, manager) = manager_with_an_idle_pty();
+                let principal = alice();
                 let created = manager
-                    .create(principal.clone(), request())
+                    .create(principal.clone(), create_request(None))
                     .await
                     .unwrap()
                     .terminal;
@@ -1248,27 +1258,73 @@ mod tests {
                 tokio::pin!(terminating);
                 assert!(futures::poll!(terminating.as_mut()).is_pending());
                 assert!(manager.list(&principal).is_empty());
-                let creating = manager.create(principal.clone(), request());
+                let creating = manager.create(principal.clone(), create_request(None));
                 tokio::pin!(creating);
                 assert!(futures::poll!(creating.as_mut()).is_pending());
-                let mut probe = pin!(manager.0.create_lock.run_exclusive(
-                    "alice",
-                    || async {},
-                    None
-                ));
-                assert!(
-                    futures::poll!(probe.as_mut()).is_pending(),
-                    "the lock passes on one microtask after a body that finished at once"
-                );
+                // The probe is dropped at once, so it never holds the lock up from the create.
+                {
+                    let mut probe = pin!(manager.0.create_lock.run_exclusive(
+                        "alice",
+                        || async {},
+                        None
+                    ));
+                    assert!(
+                        futures::poll!(probe.as_mut()).is_pending(),
+                        "the lock passes on one microtask after a body that finished at once"
+                    );
+                }
                 terminating.await.unwrap();
                 creating.await.unwrap();
-                // The probe takes the lock in its turn and hands it on.
-                probe.as_mut().await.unwrap();
                 let free = manager
                     .0
                     .create_lock
                     .run_exclusive("alice", || async {}, None);
                 assert!(futures::poll!(pin!(free)).is_ready());
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn an_accepted_create_holds_the_create_lock_ahead_of_a_later_create_or_terminate() {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (_temp, manager) = manager_with_an_idle_pty();
+                let principal = alice();
+
+                // One poll: the accepted create claims its place and suspends at the
+                // directory resolution, with the lock held.
+                let creating = manager.create(principal.clone(), create_request(None));
+                tokio::pin!(creating);
+                assert!(futures::poll!(creating.as_mut()).is_pending());
+
+                // A later create, which a stale runtime refuses at once, and a terminate,
+                // which a missing terminal answers at once, are each polled twice with a turn
+                // between: both still wait for the accepted create after that turn.
+                let refused =
+                    manager.create(principal.clone(), create_request(Some("stale-runtime")));
+                tokio::pin!(refused);
+                let terminating =
+                    manager.terminate(principal.clone(), "missing".to_owned(), "stop".to_owned());
+                tokio::pin!(terminating);
+                for _ in 0..2 {
+                    assert!(
+                        futures::poll!(refused.as_mut()).is_pending(),
+                        "a later create waits for the accepted one"
+                    );
+                    assert!(
+                        futures::poll!(terminating.as_mut()).is_pending(),
+                        "a terminate waits for the accepted create"
+                    );
+                    tokio::task::yield_now().await;
+                }
+
+                creating.await.unwrap();
+                let error = refused.await.unwrap_err();
+                assert_eq!(
+                    error.downcast_ref::<TerminalError>().unwrap().code,
+                    Code::TERMINAL_RUNTIME_CHANGED
+                );
+                terminating.await.unwrap();
             })
             .await;
     }

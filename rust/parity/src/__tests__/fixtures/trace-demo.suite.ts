@@ -73,6 +73,9 @@ test('normalizes only the random suffix of scripted model markers', () => {
       `SCRIPTED_PI_STEER_STOP_INPUT_${'b'.repeat(32)}`,
       `SCRIPTED_PI_INTERRUPT_PROMPT_${'c'.repeat(32)}`,
       `SCRIPTED_PI_INTERRUPT_PROMPT_${'a'.repeat(32)}`,
+      `SCRIPTED_PI_PERSIST_SEARCHABLE_${'d'.repeat(32)}`,
+      `SCRIPTED_PI_SEARCH_PROMPT_${'e'.repeat(31)}`,
+      `SCRIPTED_PI_FAILURES_HTTP500_PROMPT_${'f'.repeat(32)}`,
     ],
   });
 });

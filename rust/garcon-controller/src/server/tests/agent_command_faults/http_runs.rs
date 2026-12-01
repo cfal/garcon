@@ -240,6 +240,104 @@ async fn post_agent_handoff_returns_the_durable_chat_without_a_turn_receipt() {
 }
 
 #[tokio::test]
+async fn return_handoff_fences_a_closed_binding_reply_for_the_finished_turn() {
+    use super::transcript_publication::Browser;
+    use garcon_interface::errors::{
+        AgentCallError, AgentDeliveryOutcome, AgentIntegrationErrorCode,
+    };
+
+    LocalSet::new()
+        .run_until(async {
+            let target = Rc::new(Provider::default());
+            let (settle_reply, held_reply) = oneshot::channel();
+            target.start_reply_after_terminal.set(Some(held_reply));
+            let f =
+                Fixture::open_fixture(true, Rc::new(Provider::default()), Some((&target, "codex")))
+                    .await;
+            timeout(WAIT, async {
+                let mut browser = Browser::connect(&f.controller).await;
+                browser
+                    .send(json!({"type":"ws-ping","clientRequestId":"ready","sentAt":0}))
+                    .await;
+                browser.next_matching(&["ws-pong"]).await;
+                let mut input = f.direct_input(REQUEST, MESSAGE);
+                input["handoff"] = handoff_target();
+                let (status, _, reply) = f.http("POST", "run", input).await;
+                let turn = check_acknowledgement(status, &reply);
+                let finished = browser
+                    .next_matching(&["agent-run-finished", "agent-run-failed"])
+                    .await;
+                assert_eq!(finished["type"], "agent-run-finished", "{finished}");
+                assert_eq!(finished["turnId"], turn);
+
+                let registry = f.controller.chats().registry();
+                let epoch = registry.get_chat(CHAT).unwrap().agent_ownership_epoch;
+                let old_producer = f
+                    .controller
+                    .chats()
+                    .execution
+                    .runtime
+                    .registry
+                    .runtime_sessions()
+                    .producer(CHAT)
+                    .unwrap();
+                assert!(!old_producer.closed());
+                let (status, _, returned) = f
+                    .http(
+                        "POST",
+                        "agent-handoff",
+                        json!({
+                            "chatId":CHAT, "clientRequestId":"return-handoff",
+                            "handoff":{"expectedAgentOwnershipEpoch":epoch,
+                                "target":{"agentId":AGENT,"model":MODEL,"executorId":"local"}},
+                        }),
+                    )
+                    .await;
+                assert_eq!(status, 200, "{returned}");
+                assert_eq!(returned["chat"]["agentId"], AGENT);
+                assert!(old_producer.closed());
+
+                let failures = Rc::new(RefCell::new(Vec::new()));
+                let _observe = f.execution().on_turn_failed({
+                    let failures = failures.clone();
+                    move |_, message, _| {
+                        failures.borrow_mut().push(message.to_owned());
+                        Ok(())
+                    }
+                });
+                settle_reply
+                    .send(Err(AgentCallError::with_code(
+                        AgentDeliveryOutcome::Rejected,
+                        "Producer binding has closed",
+                        AgentIntegrationErrorCode::STALE_RESOURCE,
+                    )
+                    .into()))
+                    .unwrap();
+                f.execution().wait_for_dispatches().await.unwrap();
+                browser
+                    .send(json!({"type":"ws-ping","clientRequestId":"after-reply","sentAt":0}))
+                    .await;
+                let next = browser
+                    .next_matching(&["ws-pong", "agent-run-finished", "agent-run-failed"])
+                    .await;
+                assert_eq!(
+                    next["type"], "ws-pong",
+                    "late reply published another terminal: {next}"
+                );
+                assert!(
+                    failures.borrow().is_empty(),
+                    "late reply emitted a turn failure: {:?}",
+                    failures.borrow()
+                );
+            })
+            .await
+            .unwrap();
+            f.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn handoff_details_expose_ledger_metadata_only_after_startup_repair() {
     use crate::chat_surface::StartedChatSurface;
     use garcon_ledger::{input_submission::input_detail, service::AppendInput};
