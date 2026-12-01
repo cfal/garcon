@@ -398,6 +398,7 @@ pub(in crate::server::tests) struct Provider {
     pub(super) configuration_applies: RefCell<Vec<AgentSessionConfigurationUpdate>>,
     pub(super) before_start: Cell<Option<StartObserver>>,
     pub(super) start_reply_after_terminal: Cell<Option<oneshot::Receiver<ExecutorResult<()>>>>,
+    pub(super) start_terminal_outcome: Cell<Option<AgentRunOutcome>>,
     pub(super) resume_barrier: Cell<Option<Barrier>>,
     pub(super) held_terminal: Cell<Option<oneshot::Sender<HeldRun>>>,
     pub(super) resume_admission_barrier: Cell<Option<Barrier>>,
@@ -592,9 +593,11 @@ impl AgentExecutionV5 for Provider {
                 &context,
                 AgentProducerNotificationEvent::Provider(AgentProducerEvent::RunEnded {
                     run_id: context.run_id.clone(),
-                    outcome: AgentRunOutcome::Finished {
-                        final_response: None,
-                    },
+                    outcome: self.start_terminal_outcome.take().unwrap_or(
+                        AgentRunOutcome::Finished {
+                            final_response: None,
+                        },
+                    ),
                     working_directory: None,
                 }),
             )?;

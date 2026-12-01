@@ -581,9 +581,7 @@ impl ServerEventWiring {
         terminal: Terminal,
         clock: Rc<dyn Clock>,
     ) -> ListenerWork<'static> {
-        if !self.deps.registry.has_chat(chat)
-            && !(matches!(terminal, Terminal::Failed { .. }) && compensated_start(turn))
-        {
+        if !self.deps.registry.has_chat(chat) && !compensated_start(turn) {
             return ListenerWork::Synchronous(Ok(()));
         }
         let chat_id = match chat_id(chat) {
@@ -608,34 +606,16 @@ impl ServerEventWiring {
         } else {
             TerminalPhaseSource::Live
         };
-        let settlement_failure = Rc::new(RefCell::new(None));
-        let deferred = settlement_failure.clone();
+        let deferred_terminal = Rc::new(RefCell::new(None));
+        let deferred = deferred_terminal.clone();
         let task = self
             .queue
             .schedule(chat, "agent turn terminal", async move {
-                if !wiring.deps.registry.has_chat(&chat_id)
-                    && compensated_start(turn.as_ref())
-                    && let Terminal::Failed { message, code } = &terminal
-                {
-                    // Compensation removed the provisional chat after row fanout.
-                    // The committed failure replaces the direct fallback's frame.
-                    wiring.publish_processing(&chat_id, None)?;
-                    return wiring
-                        .handle_failure(
-                            &chat_id,
-                            message,
-                            Some(code),
-                            turn.as_ref(),
-                            failed_attempt.as_ref(),
-                            clock.as_ref(),
-                            false,
-                        )
-                        .await;
-                }
                 let mut released = false;
                 let was_finished = matches!(terminal, Terminal::Finished(..));
                 let result = async {
-                    if !wiring.deps.registry.has_chat(&chat_id)
+                    if compensated_start(turn.as_ref())
+                        || !wiring.deps.registry.has_chat(&chat_id)
                         || (match queued_finalization {
                             Some(finalization) => {
                                 finalization.wait().await
@@ -643,6 +623,7 @@ impl ServerEventWiring {
                             }
                             None => false,
                         })
+                        || compensated_start(turn.as_ref())
                     {
                         return Ok(());
                     }
@@ -658,9 +639,13 @@ impl ServerEventWiring {
                             outcome,
                             phase_source,
                         )
-                        .await?;
+                        .await;
+                    if compensated_start(turn.as_ref()) {
+                        return Ok(());
+                    }
+                    let settlement = settlement?;
                     released = true;
-                    match (terminal, settlement) {
+                    match (&terminal, settlement) {
                         (terminal, WorkingDirectorySettlement::Failed { message }) => {
                             let (message, code) = match terminal {
                                 Terminal::Finished(..) => (
@@ -670,7 +655,7 @@ impl ServerEventWiring {
                                 Terminal::Failed {
                                     message: original,
                                     code,
-                                } => (format!("{original}\n{message}"), code),
+                                } => (format!("{original}\n{message}"), code.clone()),
                             };
                             *deferred.borrow_mut() = Some(wiring.defer_settlement_failure(
                                 chat_id.clone(),
@@ -686,7 +671,7 @@ impl ServerEventWiring {
                             WorkingDirectorySettlement::Settled,
                         ) => {
                             wiring
-                                .handle_finish(&chat_id, exit_code, outcome, turn.as_ref())
+                                .handle_finish(&chat_id, *exit_code, *outcome, turn.as_ref())
                                 .await?;
                         }
                         (
@@ -696,8 +681,8 @@ impl ServerEventWiring {
                             wiring
                                 .handle_failure(
                                     &chat_id,
-                                    &message,
-                                    Some(&code),
+                                    message,
+                                    Some(code),
                                     turn.as_ref(),
                                     failed_attempt.as_ref(),
                                     clock.as_ref(),
@@ -709,8 +694,8 @@ impl ServerEventWiring {
                     Ok(())
                 }
                 .await;
-                if !released {
-                    let released = wiring
+                if !released && !compensated_start(turn.as_ref()) {
+                    let settlement = wiring
                         .release_ownership(
                             &coordinator,
                             &chat_id,
@@ -718,18 +703,42 @@ impl ServerEventWiring {
                             AgentTurnSettlementOutcome::Failed,
                             phase_source,
                         )
-                        .await?;
-                    if was_finished && let WorkingDirectorySettlement::Failed { message } = released
+                        .await;
+                    if !compensated_start(turn.as_ref())
+                        && let WorkingDirectorySettlement::Failed { message } = settlement?
+                        && was_finished
                     {
                         *deferred.borrow_mut() = Some(wiring.defer_settlement_failure(
                             chat_id.clone(),
                             message,
                             ErrorCode::PROJECT_PATH_DESTINATION_REJECTED.as_str().into(),
-                            turn,
+                            turn.clone(),
                             failed_attempt,
-                            clock,
+                            clock.clone(),
                         ));
                     }
+                }
+                if compensated_start(turn.as_ref()) {
+                    if !released {
+                        // Deletion may be queued behind this task. Publish after it
+                        // without waiting on our own tail.
+                        let terminal_wiring = wiring.clone();
+                        *deferred.borrow_mut() = Some(wiring.queue.schedule(
+                            &chat_id.clone(),
+                            "compensated start terminal",
+                            async move {
+                                terminal_wiring
+                                    .publish_compensated_terminal(
+                                        &chat_id,
+                                        terminal,
+                                        turn.as_ref(),
+                                        clock.as_ref(),
+                                    )
+                                    .await
+                            },
+                        ));
+                    }
+                    return result;
                 }
                 tokio::task::spawn_local(async move {
                     if let Err(error) = coordinator.check_chat_idle(&chat_id).await {
@@ -742,16 +751,38 @@ impl ServerEventWiring {
         ListenerWork::Pending(
             async move {
                 task.await;
-                // Settlement can itself enqueue a commit. Wait for the failure
-                // publication outside the task so that commit can fan out first.
-                let failure = settlement_failure.borrow_mut().take();
-                if let Some(failure) = failure {
-                    failure.await;
+                // A derived terminal can wait on commit fanout or deletion,
+                // both of which may be queued behind the initial terminal task.
+                let publication = deferred_terminal.borrow_mut().take();
+                if let Some(publication) = publication {
+                    publication.await;
                 }
                 Ok(())
             }
             .boxed_local(),
         )
+    }
+
+    async fn publish_compensated_terminal(
+        &self,
+        chat_id: &ChatId,
+        terminal: Terminal,
+        turn: Option<&TurnEventMetadata>,
+        clock: &dyn Clock,
+    ) -> ExecutorResult<()> {
+        // A replacement with the same ID owns its own processing and activity.
+        if !self.deps.registry.has_chat(chat_id) {
+            self.publish_processing(chat_id, None)?;
+        }
+        match terminal {
+            Terminal::Finished(exit_code, outcome) => {
+                self.handle_finish(chat_id, exit_code, outcome, turn).await
+            }
+            Terminal::Failed { message, code } => {
+                self.handle_failure(chat_id, &message, Some(&code), turn, None, clock, false)
+                    .await
+            }
+        }
     }
 
     async fn release_ownership(
@@ -777,7 +808,7 @@ impl ServerEventWiring {
             .borrow_mut()
             .remove(chat_id);
         let result = result?;
-        if self.deps.registry.has_chat(chat_id) {
+        if !compensated_start(turn) && self.deps.registry.has_chat(chat_id) {
             if matches!(result, WorkingDirectorySettlement::Failed { .. }) {
                 self.schedule_processing(chat_id);
             } else {
@@ -825,7 +856,7 @@ impl ServerEventWiring {
     ) -> ExecutorResult<()> {
         self.settle_command(chat_id, turn, CommandTerminalStatus::Finished, None)
             .await?;
-        if !self.deps.registry.has_chat(chat_id) {
+        if !self.deps.registry.has_chat(chat_id) && !compensated_start(turn) {
             return Ok(());
         }
         let (outcome, interruption) = match outcome {

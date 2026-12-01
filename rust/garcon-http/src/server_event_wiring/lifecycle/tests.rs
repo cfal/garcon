@@ -58,6 +58,7 @@ mod activity_recovery;
 mod delegated_ordering;
 mod ordering;
 mod original_titles;
+mod start_compensation;
 mod wiring_contract;
 
 const CHAT: &str = "1000000000000001";
