@@ -3,10 +3,11 @@ import { Database } from 'bun:sqlite';
 import { join } from 'node:path';
 import { parseExecutors } from '../../../common/executors.js';
 import { assistantContents } from '../../support/chat-assertions.js';
+import { remoteBackendsForTrace } from '../../support/execution-backend.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 
-for (const backend of ['remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const backend of remoteBackendsForTrace()) {
   test(`oversized provider output fails its chat without disconnecting another (${backend})`, async () => {
     await withIntegrationFixture(`oversized-output-${backend}`, async (fixture) => {
       const { client, directAgents, fakeProviders } = fixture;

@@ -450,6 +450,8 @@ export class IntegrationFixture {
     beforeStart?: () => Promise<void>;
     beforeConnect?: GarconTestClientOptions['beforeConnect'];
     preserveExecutorWorker?: boolean;
+    /** Observes startup events instead of waiting for the search startup barrier on this restart. */
+    observeStartupEvents?: boolean;
   } = {}): Promise<void> {
     await this.#closeClients();
     await this.garcon.stop();
@@ -457,7 +459,7 @@ export class IntegrationFixture {
     this.#archiveCurrentRun();
     this.#clients.clear();
     await options.beforeStart?.();
-    await this.#startReplacementGarcon(undefined, options.beforeConnect);
+    await this.#startReplacementGarcon(undefined, options.beforeConnect, options.observeStartupEvents);
   }
 
   async crashAndRestartGarcon(options: {
@@ -634,7 +636,11 @@ export class IntegrationFixture {
     }
   }
 
-  async #startReplacementGarcon(port?: number, beforeConnect?: GarconTestClientOptions['beforeConnect']): Promise<void> {
+  async #startReplacementGarcon(
+    port?: number,
+    beforeConnect?: GarconTestClientOptions['beforeConnect'],
+    observeStartupEvents = false,
+  ): Promise<void> {
     const started = await this.#backend.start({
       repoRoot: REPO_ROOT,
       configDir: this.dirs.config,
@@ -652,7 +658,7 @@ export class IntegrationFixture {
       executorId: this.#backend.executorId,
       redactSensitiveDiagnostics: this.#redactSensitiveDiagnostics,
       traceAfterControllerRestart: true,
-      beforeConnect: this.#settleSearchStartup ? async (client) => {
+      beforeConnect: this.#settleSearchStartup && !observeStartupEvents ? async (client) => {
         await beforeConnect?.(client);
         await settleSearchStartup(started, client);
       } : beforeConnect,
