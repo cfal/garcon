@@ -19,7 +19,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     event_loop::spawn_started,
-    log::{LOG_LEVEL_VARIABLE, LogMethod, Logger, ScopedLogger, Sink, configured_level},
+    log::{LOG_LEVEL_VARIABLE, LogLevel, LogMethod, Logger, ScopedLogger, Sink, configured_level},
 };
 
 #[derive(Debug)]
@@ -49,8 +49,20 @@ impl PanicReport {
 }
 
 struct CapturedPanic {
+    message: String,
     location: Option<String>,
     backtrace: Backtrace,
+}
+
+impl CapturedPanic {
+    fn into_report(self, site: &'static str) -> PanicReport {
+        PanicReport {
+            site,
+            message: self.message,
+            location: self.location,
+            backtrace: self.backtrace.to_string(),
+        }
+    }
 }
 
 thread_local! {
@@ -64,20 +76,40 @@ pub fn install_panic_hook() {
     INSTALL.call_once(|| {
         std::panic::set_hook(Box::new(|info| {
             let captured = CapturedPanic {
+                message: payload_message(info.payload()).to_owned(),
                 location: info.location().map(ToString::to_string),
                 backtrace: Backtrace::force_capture(),
             };
-            if CONTAINED_DEPTH
+            if !CONTAINED_DEPTH
                 .try_with(Cell::get)
                 .is_ok_and(|depth| depth > 0)
             {
-                let _ = CAPTURED_PANIC.try_with(|slot| slot.set(Some(captured)));
-            } else {
-                report("uncontained", info.payload(), captured)
-                    .log(&panic_logger("panic"), "process");
+                captured
+                    .into_report("uncontained")
+                    .log(&uncontained_logger(), "process");
+                return;
             }
+            // Nested boundaries set aside the capture of the panic they interrupt,
+            // so a capture still held here belongs to a panic unwinding outside
+            // any of them: this panic escapes a destructor during that unwind and
+            // the process aborts. A plain catch_unwind inside the boundary also
+            // leaves its capture behind, and a later panic in the same boundary
+            // logs here as well.
+            let _ = CAPTURED_PANIC.try_with(|slot| match slot.take() {
+                Some(unwinding) => {
+                    let logger = uncontained_logger();
+                    unwinding.into_report("unwinding").log(&logger, "process");
+                    captured.into_report("uncontained").log(&logger, "process");
+                }
+                None => slot.set(Some(captured)),
+            });
         }));
     });
+}
+
+/// Ignores the configured level: like the default hook, a crash always prints.
+fn uncontained_logger() -> impl Logger {
+    ScopedLogger::with_sink("panic", LogLevel::Error, PanicStderr)
 }
 
 pub(crate) fn panic_logger(scope: &str) -> impl Logger {
@@ -94,18 +126,12 @@ impl Sink for PanicStderr {
     }
 }
 
-fn report(site: &'static str, payload: &(dyn Any + Send), captured: CapturedPanic) -> PanicReport {
-    let message = payload
+fn payload_message(payload: &(dyn Any + Send)) -> &str {
+    payload
         .downcast_ref::<&str>()
         .copied()
         .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
-        .unwrap_or("non-string panic payload");
-    PanicReport {
-        site,
-        message: message.to_owned(),
-        location: captured.location,
-        backtrace: captured.backtrace.to_string(),
-    }
+        .unwrap_or("non-string panic payload")
 }
 
 /// Runs work whose guards and state mutations are safe to unwind. The caller
@@ -120,11 +146,19 @@ pub fn contain_sync<T>(site: &'static str, f: impl FnOnce() -> T) -> Result<T, P
             depth.set(previous_depth);
         });
         catch_unwind(AssertUnwindSafe(f)).map_err(|payload| {
-            let captured = CAPTURED_PANIC.take().unwrap_or_else(|| CapturedPanic {
-                location: None,
-                backtrace: Backtrace::force_capture(),
-            });
-            report(site, payload.as_ref(), captured)
+            let message = payload_message(payload.as_ref()).to_owned();
+            match CAPTURED_PANIC.take() {
+                Some(captured) => CapturedPanic {
+                    message,
+                    ..captured
+                },
+                None => CapturedPanic {
+                    message,
+                    location: None,
+                    backtrace: Backtrace::force_capture(),
+                },
+            }
+            .into_report(site)
         })
     })
 }
@@ -164,7 +198,9 @@ impl<F: Future> Future for ContainedFuture<F> {
             }
             Err(report) => {
                 // An unfinished future may still own guards captured before its first poll.
-                let _ = contain_sync(this.site, || drop(this.future.take()));
+                if let Err(dropped) = contain_sync(this.site, || drop(this.future.take())) {
+                    dropped.log(&panic_logger("panic"), "dropping a panicked future");
+                }
                 Poll::Ready(Err(report))
             }
         }
@@ -430,7 +466,8 @@ mod tests {
     use std::{cell::RefCell, future::poll_fn, pin::pin, process::Command};
 
     use super::*;
-    use crate::log::LogLevel;
+
+    const CHILD: &str = "GARCON_TEST_PANIC_HOOK_CHILD";
 
     #[derive(Clone, Default)]
     struct Written(Rc<RefCell<Vec<(LogMethod, String)>>>);
@@ -439,6 +476,36 @@ mod tests {
         fn write(&self, method: LogMethod, line: &str) {
             self.0.borrow_mut().push((method, line.to_owned()));
         }
+    }
+
+    struct PanicsOnDrop(&'static str);
+
+    impl Drop for PanicsOnDrop {
+        fn drop(&mut self) {
+            panic!("{}", self.0);
+        }
+    }
+
+    fn in_child() -> bool {
+        std::env::var_os(CHILD).is_some()
+    }
+
+    /// Reruns one test in a child process, where the hook is process-wide.
+    fn run_child(test: &str, envs: &[(&str, &str)]) -> (bool, String) {
+        let output = Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                &format!("panic_containment::tests::{test}"),
+                "--nocapture",
+            ])
+            .env(CHILD, "1")
+            .envs(envs.iter().copied())
+            .output()
+            .unwrap();
+        (
+            output.status.success(),
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        )
     }
 
     #[test]
@@ -534,21 +601,15 @@ mod tests {
 
     #[test]
     fn installed_hook_emits_one_log_per_panic() {
-        const CHILD: &str = "GARCON_TEST_PANIC_HOOK_CHILD";
-        if std::env::var_os(CHILD).is_none() {
-            let output = Command::new(std::env::current_exe().unwrap())
-                .args([
-                    "--exact",
-                    "panic_containment::tests::installed_hook_emits_one_log_per_panic",
-                    "--nocapture",
-                ])
-                .env(CHILD, "1")
-                .env(LOG_LEVEL_VARIABLE, "error")
-                .env("GARCON_RS_TEST_PANIC_SITE", "test.external:1")
-                .output()
-                .unwrap();
-            let stderr = String::from_utf8_lossy(&output.stderr);
-            assert!(output.status.success(), "{stderr}");
+        if !in_child() {
+            let (success, stderr) = run_child(
+                "installed_hook_emits_one_log_per_panic",
+                &[
+                    (LOG_LEVEL_VARIABLE, "error"),
+                    ("GARCON_RS_TEST_PANIC_SITE", "test.external:1"),
+                ],
+            );
+            assert!(success, "{stderr}");
             assert_eq!(stderr.matches("caught-hook-test").count(), 1, "{stderr}");
             assert_eq!(stderr.matches("unhandled-hook-test").count(), 1, "{stderr}");
             assert!(stderr.contains("[test] handler: test.hook panicked: caught-hook-test"));
@@ -592,6 +653,104 @@ mod tests {
             assert_eq!(injected.unwrap_err().message, "test fault at test.external");
             test_fault::maybe_panic("test.external");
         }
+    }
+
+    #[test]
+    fn uncontained_panic_prints_when_logging_is_silent() {
+        if !in_child() {
+            let (success, stderr) = run_child(
+                "uncontained_panic_prints_when_logging_is_silent",
+                &[(LOG_LEVEL_VARIABLE, "silent")],
+            );
+            assert!(success, "{stderr}");
+            assert!(
+                stderr.contains("[panic] process: uncontained panicked: silent-crash-test"),
+                "{stderr}"
+            );
+            return;
+        }
+
+        install_panic_hook();
+        let _ = catch_unwind(|| panic!("silent-crash-test"));
+    }
+
+    #[test]
+    fn panic_escaping_a_destructor_during_contained_unwind_prints_both_panics() {
+        if !in_child() {
+            let (success, stderr) = run_child(
+                "panic_escaping_a_destructor_during_contained_unwind_prints_both_panics",
+                &[(LOG_LEVEL_VARIABLE, "silent")],
+            );
+            assert!(!success, "{stderr}");
+            let unwinding = stderr
+                .find("[panic] process: unwinding panicked: first-unwind-test")
+                .expect(&stderr);
+            let escaping = stderr
+                .find("[panic] process: uncontained panicked: drop-during-unwind-test")
+                .expect(&stderr);
+            assert!(unwinding < escaping, "{stderr}");
+            assert_eq!(
+                stderr.lines().filter(|line| *line == "backtrace:").count(),
+                2,
+                "{stderr}"
+            );
+            return;
+        }
+
+        install_panic_hook();
+        let _ = contain_sync("test.double", || {
+            let _escapes = PanicsOnDrop("drop-during-unwind-test");
+            panic!("first-unwind-test");
+        });
+    }
+
+    #[test]
+    fn panic_dropping_a_panicked_future_is_logged() {
+        struct PanicsOnPoll {
+            _owned: PanicsOnDrop,
+        }
+
+        impl Future for PanicsOnPoll {
+            type Output = ();
+
+            fn poll(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<()> {
+                panic!("poll-panic-test");
+            }
+        }
+
+        if !in_child() {
+            let (success, stderr) = run_child(
+                "panic_dropping_a_panicked_future_is_logged",
+                &[(LOG_LEVEL_VARIABLE, "error")],
+            );
+            assert!(success, "{stderr}");
+            assert_eq!(
+                stderr.matches("drop-after-poll-test").count(),
+                1,
+                "{stderr}"
+            );
+            assert!(
+                stderr.contains(
+                    "[panic] dropping a panicked future: test.drop panicked: drop-after-poll-test"
+                ),
+                "{stderr}"
+            );
+            assert!(!stderr.contains("poll-panic-test"), "{stderr}");
+            return;
+        }
+
+        install_panic_hook();
+        let mut future = pin!(contain_future(
+            "test.drop",
+            PanicsOnPoll {
+                _owned: PanicsOnDrop("drop-after-poll-test"),
+            },
+        ));
+        let cx = &mut Context::from_waker(std::task::Waker::noop());
+        let Poll::Ready(Err(report)) = future.as_mut().poll(cx) else {
+            panic!("poll panic was not returned");
+        };
+        assert_eq!(report.message, "poll-panic-test");
     }
 
     #[tokio::test(start_paused = true)]
