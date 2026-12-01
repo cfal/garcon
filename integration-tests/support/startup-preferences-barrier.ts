@@ -5,6 +5,15 @@ import type { SettingsChangedMessage } from '../../common/ws-events.js';
 import type { DirectStartInput, GarconTestClient } from './garcon-client.js';
 import type { IntegrationFixture } from './integration-fixture.js';
 
+export async function captureFixtureSettingsBeforeRestart(client: GarconTestClient): Promise<void> {
+  if (!process.env.GARCON_TEST_TRACE_DIR) return;
+  await client.waitForEvent(
+    (event): event is SettingsChangedMessage => event.type === 'settings-changed',
+    'initial fixture settings before restart', { timeoutMs: 10_000 },
+  );
+  await client.ping();
+}
+
 export function startOpenAiAndObserveStartupPreferences(
   fixture: Pick<IntegrationFixture, 'client' | 'fakeProviders'>,
   input: DirectStartInput,
