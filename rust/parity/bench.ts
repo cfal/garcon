@@ -13,6 +13,7 @@ import { pumpLines } from '../../integration-tests/support/garcon-process.js';
 import { transcriptViewId } from '../../server/controller/ledger/contracts.js';
 import { TranscriptLedgerStore } from '../../server/controller/ledger/store.js';
 import { CURRENT_WORKSPACE_VERSION } from '../../server/controller/migrations/index.js';
+import { readPreviousBenchmark, type CoreFallback, type CoreProfile as Profile } from './src/benchmark-core.js';
 import { fanoutName, measureWorkloads, renderWorkloads, type WorkloadData } from './src/benchmark-workloads.js';
 import { originalBuild, startServer, type ParityDirectories, type ServerBuild, type StartedServer } from './src/environment.js';
 
@@ -32,13 +33,13 @@ interface Configuration {
   mode: string;
 }
 
+const nativeName = 'Rust native';
 const configurations: Configuration[] = [
   { name: 'Bun original', build: originalBuild(), mode: '' },
-  { name: 'Rust native', build: { label: 'native', command: [serverBinary] }, mode: 'native' },
+  { name: nativeName, build: { label: 'native', command: [serverBinary] }, mode: 'native' },
   { name: 'Default front door', build: { label: 'front door', command: [serverBinary] }, mode: '' },
 ];
 
-type Profile = 'empty' | 'small' | 'large';
 interface Scenario {
   name: string;
   profile: Profile;
@@ -300,7 +301,7 @@ const load: Sample[] = [];
 const processes: ProcessSample[] = [];
 const shutdownRechecks: ShutdownSample[] = [];
 const omissions: { name: string; configuration: string; clients: number; round: number; error: string }[] = [];
-const fallback: { configuration: string; round: number; profile: Profile; requests: number }[] = [];
+const fallback: CoreFallback[] = [];
 const sizes = Object.fromEntries([process.execPath, serverBinary, join(releaseDir, 'garcon-executor'), join(releaseDir, 'garcon-cli')]
   .filter(existsSync).map((path) => [path.split('/').at(-1)!, statSync(path).size]));
 const bunDependencies = Number(commandOutput(['du', '--apparent-size', '--block-size=1', '--summarize', 'node_modules']).split(/\s+/)[0]);
@@ -309,10 +310,10 @@ const workloads: WorkloadData = { samples: [], omissions: [] };
 const data = { metadata, asset, sizes, bunDependencies, webBytes, processes, shutdownRechecks, load, omissions, fallback, workloads };
 if (values.previous) {
   if (phase !== 'workloads' && phase !== 'recheck') throw new Error('--previous requires --phase workloads or recheck');
-  const previous = await Bun.file(resolve(repoRoot, values.previous)).json() as Omit<typeof data, 'processes'> & {
+  type Previous = Omit<typeof data, 'processes'> & {
     processes: (ProcessSample & { shutdownCpuMicros?: number | null })[];
   };
-  if (JSON.stringify(previous.metadata) !== JSON.stringify(metadata)) throw new Error('Previous samples use a different method or build');
+  const previous = await readPreviousBenchmark<Previous>(resolve(repoRoot, values.previous), metadata, plan, nativeName);
   processes.push(...previous.processes.map(({ shutdownCpuMicros: _, ...sample }) => sample));
   load.push(...previous.load);
   omissions.push(...previous.omissions);
@@ -347,26 +348,29 @@ for (let round = 0; (phase === 'all' || phase === 'core') && round < repetitions
         const idleAfter = processTree(server.pid);
         const idleWindowMs = performance.now() - idleAt;
         let afterHttpRssMiB = idleAfter.rssMiB;
+        const pendingLoad: Sample[] = [];
+        const pendingOmissions: typeof omissions = [];
         for (const scenario of plan.filter((entry) => entry.profile === profile)) {
           const key = { name: scenario.name, configuration: configuration.name, clients: scenario.clients, round: round + 1 };
           try {
             const result = await measure(server, scenario, seconds, warmup);
-            load.push({ ...key, ...result });
+            pendingLoad.push({ ...key, ...result });
             if (scenario.mode === 'http') afterHttpRssMiB = result.rssMiB;
             console.log(`${key.round} ${key.configuration} / ${key.name} (${key.clients}): ${Math.round(result.requestsPerSecond)} ops/s, p99 ${result.p99Micros} us`);
           } catch (error) {
             const detail = error instanceof Error ? error.message : String(error);
-            omissions.push({ ...key, error: detail });
+            pendingOmissions.push({ ...key, error: detail });
             console.error(`${key.round} ${key.configuration} / ${key.name} (${key.clients}): ${detail}`);
           }
-          await save();
         }
         const stoppedAt = performance.now();
         if (!await server.shutdown()) throw new Error(`${configuration.name} did not shut down gracefully`);
         const shutdownMs = performance.now() - stoppedAt;
         const entries = (await Bun.file(server.fallbackLogPath).text()).split('\n').filter(Boolean).length;
-        fallback.push({ configuration: configuration.name, round: round + 1, profile, requests: entries });
         if (configuration.mode === 'native' && entries) throw new Error('Native server used the original fallback');
+        fallback.push({ configuration: configuration.name, round: round + 1, profile, requests: entries });
+        load.push(...pendingLoad);
+        omissions.push(...pendingOmissions);
         if (profile === 'empty') processes.push({ configuration: configuration.name, round: round + 1,
           startupMs: server.startupMs, startupCpuMicros, shutdownMs,
           idleCpuMicros: idleAfter.cpuMicros - idleBefore.cpuMicros, idleWindowMs, idleRssMiB: idleAfter.rssMiB, afterHttpRssMiB });
