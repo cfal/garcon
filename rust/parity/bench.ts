@@ -1,49 +1,139 @@
 #!/usr/bin/env bun
-// Benchmarks the TypeScript original against the default Rust front door and writes
-// rust/BENCHMARKS.md. Requires `bun run build` and `bun run rust:build`.
-// See rust/README.md.
+// Compares release server builds with the original. See rust/BENCHMARKS.md.
 
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
-import { cpus, release } from 'node:os';
-import { join, relative, resolve } from 'node:path';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { availableParallelism, cpus, hostname, release } from 'node:os';
+import { dirname, join, relative, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
+import { AssistantMessage } from '../../common/chat-types.js';
+import { parseChatId } from '../../common/chat-id.js';
 import { webSocketProtocolsForAuth } from '../../common/ws-auth.js';
-import { commandBuild, originalBuild, startServer, type ServerBuild, type StartedServer } from './src/environment.js';
+import { pumpLines } from '../../integration-tests/support/garcon-process.js';
+import { transcriptViewId } from '../../server/controller/ledger/contracts.js';
+import { TranscriptLedgerStore } from '../../server/controller/ledger/store.js';
+import { CURRENT_WORKSPACE_VERSION } from '../../server/controller/migrations/index.js';
+import { measureWorkloads, renderWorkloads, type WorkloadData } from './src/benchmark-workloads.js';
+import { originalBuild, startServer, type ParityDirectories, type ServerBuild, type StartedServer } from './src/environment.js';
 
 const repoRoot = resolve(import.meta.dir, '../..');
-const benchBinary = join(repoRoot, 'rust/target/release/garcon-bench');
-const frontDoorBinary = 'rust/target/release/garcon-server';
+const releaseDir = join(resolve(repoRoot, process.env.CARGO_TARGET_DIR ?? 'rust/target'), 'release');
+const benchBinary = join(releaseDir, 'garcon-bench');
+const serverBinary = join(releaseDir, 'garcon-server');
 const webBuildDir = join(repoRoot, 'web/build');
-const CLOCK_TICKS_PER_SECOND = 100;
+const benchmarkChat = parseChatId('1000000000000001');
+const benchmarkView = transcriptViewId('55555555-5555-4555-8555-555555555555');
+const at = '2026-01-03T12:00:00.000Z';
+const longRows = 10_000;
 
 interface Configuration {
   name: string;
   build: ServerBuild;
+  mode: string;
 }
 
+const configurations: Configuration[] = [
+  { name: 'Bun original', build: originalBuild(), mode: '' },
+  { name: 'Rust native', build: { label: 'native', command: [serverBinary] }, mode: 'native' },
+  { name: 'Default front door', build: { label: 'front door', command: [serverBinary] }, mode: '' },
+];
+
+type Profile = 'empty' | 'small' | 'large';
 interface Scenario {
   name: string;
-  description: string;
+  profile: Profile;
   mode: 'http' | 'ws';
   path: string;
-  args: (server: StartedServer) => string[];
-  concurrency: number;
+  clients: number;
+  headers?: Record<string, string>;
+  verify?(response: Response): Promise<void>;
 }
 
-interface Measurement {
+interface LoadResult {
+  requests: number;
   requestsPerSecond: number;
   megabytesPerSecond: number;
   p50Micros: number;
   p99Micros: number;
+  maxMicros: number;
   errors: number;
+}
+interface Measurement extends LoadResult {
   cpuMicrosPerRequest: number;
-  frontDoorCpuShare: number | null;
+  rssMiB: number;
+  observedCpuWindowMs: number;
+}
+interface Sample extends Measurement {
+  name: string;
+  configuration: string;
+  clients: number;
+  round: number;
+}
+interface ProcessSample {
+  configuration: string;
+  round: number;
+  startupMs: number;
+  startupCpuMicros: number;
+  shutdownMs: number;
+  shutdownCpuMicros: number | null;
+  idleCpuMicros: number;
+  idleWindowMs: number;
+  idleRssMiB: number;
+  afterHttpRssMiB: number;
 }
 
-const configurations: Configuration[] = [
-  { name: 'original', build: originalBuild() },
-  { name: 'front door', build: commandBuild(frontDoorBinary) },
-];
+function commandOutput(command: string[], cwd = repoRoot): string {
+  const result = Bun.spawnSync(command, { cwd });
+  if (result.exitCode !== 0) throw new Error(`${command.join(' ')}: ${result.stderr.toString()}`);
+  return result.stdout.toString().trim();
+}
+
+const ticksPerSecond = Number(commandOutput(['getconf', 'CLK_TCK']));
+if (!Number.isFinite(ticksPerSecond) || ticksPerSecond <= 0) throw new Error('Invalid Linux CLK_TCK');
+
+interface ProcessStats {
+  cpuMicros: number;
+  rssMiB: number;
+  pids: number[];
+}
+
+// Reaped descendants contribute through cutime/cstime; live descendants through their own /proc records.
+function processTree(...roots: number[]): ProcessStats {
+  const byParent = new Map<number, number[]>();
+  const stats = new Map<number, number>();
+  for (const entry of readdirSync('/proc')) {
+    if (!/^\d+$/.test(entry)) continue;
+    try {
+      const stat = readFileSync(`/proc/${entry}/stat`, 'utf8');
+      const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
+      const pid = Number(entry);
+      const parent = Number(fields[1]);
+      const children = byParent.get(parent) ?? [];
+      children.push(pid);
+      byParent.set(parent, children);
+      const ticks = fields.slice(11, 15).reduce((sum, field) => sum + Number(field), 0);
+      stats.set(pid, ticks);
+    } catch { /* A process exited while /proc was being sampled. */ }
+  }
+  const pids = new Set<number>();
+  const pending = [...roots];
+  let cpuMicros = 0;
+  let rssMiB = 0;
+  while (pending.length > 0) {
+    const pid = pending.pop()!;
+    if (pids.has(pid)) continue;
+    const own = stats.get(pid);
+    if (own === undefined) continue;
+    pids.add(pid);
+    cpuMicros += own * (1_000_000 / ticksPerSecond);
+    try {
+      const status = readFileSync(`/proc/${pid}/status`, 'utf8');
+      rssMiB += Number(/VmRSS:\s+(\d+) kB/.exec(status)?.[1] ?? 0) / 1024;
+    } catch { /* The CPU snapshot can outlive a process. */ }
+    pending.push(...(byParent.get(pid) ?? []));
+  }
+  return { cpuMicros, rssMiB, pids: [...pids] };
+}
 
 function assets(): { large: string; largeBytes: number; small: string; smallBytes: number } {
   const files: Array<{ path: string; size: number }> = [];
@@ -55,223 +145,304 @@ function assets(): { large: string; largeBytes: number; small: string; smallByte
     }
   };
   walk(join(webBuildDir, '_app/immutable'));
-  const scripts = files.filter((file) => file.path.endsWith('.js')).sort((left, right) => right.size - left.size);
+  const scripts = files.filter((file) => file.path.endsWith('.js')).sort((a, b) => b.size - a.size);
   const styles = files.filter((file) => file.path.endsWith('.css') && file.size >= 4096 && file.size <= 32768)
-    .sort((left, right) => left.size - right.size);
-  if (!scripts[0] || !styles[0]) throw new Error('web/build has no immutable assets; run bun run build');
+    .sort((a, b) => a.size - b.size);
+  if (!scripts[0] || !styles[0]) throw new Error('web/build has no matching immutable assets; run bun run build');
   return {
-    large: `/${relative(webBuildDir, scripts[0].path)}`,
-    largeBytes: scripts[0].size,
-    small: `/${relative(webBuildDir, styles[0].path)}`,
-    smallBytes: styles[0].size,
+    large: `/${relative(webBuildDir, scripts[0].path)}`, largeBytes: scripts[0].size,
+    small: `/${relative(webBuildDir, styles[0].path)}`, smallBytes: styles[0].size,
   };
 }
 
 function scenarios(asset: ReturnType<typeof assets>): Scenario[] {
-  const http = (name: string, description: string, path: string, headers: string[], concurrency: number, auth = false): Scenario => ({
-    name, description, mode: 'http', concurrency, path,
-    args: (server) => [...headers, ...(auth ? [`Authorization: Bearer ${server.token}`] : [])].flatMap((header) => ['--header', header]),
-  });
-  const ws = (name: string, concurrency: number): Scenario => ({
-    name, description: 'ws-ping round trip on the browser socket (relayed)', mode: 'ws', concurrency, path: '/ws',
-    args: (server) => webSocketProtocolsForAuth(server.token).flatMap((protocol) => ['--protocol', protocol]),
-  });
-  const large = `${Math.round(asset.largeBytes / 1024)} KiB`;
-  const small = `${Math.round(asset.smallBytes / 1024)} KiB`;
-  return [
-    http('large asset, gzip, 1 client', `Largest JS chunk (${large}), Accept-Encoding: gzip`, asset.large, ['Accept-Encoding: gzip'], 1),
-    http('large asset, gzip, 16 clients', `Largest JS chunk (${large}), Accept-Encoding: gzip`, asset.large, ['Accept-Encoding: gzip'], 16),
-    http('large asset, identity, 16 clients', `Largest JS chunk (${large}), uncompressed`, asset.large, ['Accept-Encoding: identity'], 16),
-    http('small asset, gzip, 1 client', `CSS asset (${small}), Accept-Encoding: gzip`, asset.small, ['Accept-Encoding: gzip'], 1),
-    http('small asset, gzip, 16 clients', `CSS asset (${small}), Accept-Encoding: gzip`, asset.small, ['Accept-Encoding: gzip'], 16),
-    http('auth status, 1 client', 'GET /api/v1/auth/status (proxied to the original)', '/api/v1/auth/status', [], 1),
-    http('auth status, 16 clients', 'GET /api/v1/auth/status (proxied to the original)', '/api/v1/auth/status', [], 16),
-    http('chat list, 16 clients', 'Authenticated GET /api/v1/chats (proxied)', '/api/v1/chats', ['Accept-Encoding: gzip'], 16, true),
-    ws('WebSocket ping, 1 client', 1),
-    ws('WebSocket ping, 16 clients', 16),
-  ];
-}
-
-interface ProcessTable {
-  // User and system CPU time in microseconds, by pid.
-  cpu: Map<number, number>;
-  children: Map<number, number[]>;
-}
-
-function processTable(): ProcessTable {
-  const table: ProcessTable = { cpu: new Map(), children: new Map() };
-  for (const entry of readdirSync('/proc')) {
-    if (!/^\d+$/.test(entry)) continue;
-    try {
-      const stat = readFileSync(`/proc/${entry}/stat`, 'utf8');
-      const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
-      const pid = Number(entry);
-      table.cpu.set(pid, (Number(fields[11]) + Number(fields[12])) * (1_000_000 / CLOCK_TICKS_PER_SECOND));
-      const siblings = table.children.get(Number(fields[1])) ?? [];
-      siblings.push(pid);
-      table.children.set(Number(fields[1]), siblings);
-    } catch { /* The process exited while it was being read. */ }
+  const plan: Scenario[] = [];
+  for (const clients of [1, 16]) {
+    for (const size of ['large', 'small'] as const) {
+      for (const encoding of ['gzip', 'identity']) {
+        plan.push({ name: `${size} asset, ${encoding}`, profile: 'empty', mode: 'http', path: asset[size], clients,
+          headers: { 'Accept-Encoding': encoding },
+          async verify(response) {
+            const served = response.headers.get('content-encoding') ?? 'identity';
+            if (served !== encoding) throw new Error(`requested ${encoding}, served ${served}`);
+            if ((await response.arrayBuffer()).byteLength !== asset[`${size}Bytes`]) throw new Error('unexpected asset length');
+          } });
+      }
+    }
+    plan.push({ name: 'auth status', profile: 'empty', mode: 'http', path: '/api/v1/auth/status', clients });
+    for (const [profile, size] of [['empty', 0], ['small', 10], ['large', 1000]] as const) {
+      plan.push({ name: `chat list, ${size} chats`, profile, mode: 'http', path: '/api/v1/chats', clients,
+        headers: { 'Accept-Encoding': 'gzip' },
+        async verify(response) {
+          const page = await response.json() as { total: number; sessions: unknown[] };
+          if (page.total !== size || page.sessions.length !== size) throw new Error(`expected ${size} chats, got ${page.total}`);
+        } });
+    }
+    for (const [name, before] of [['newest', undefined], ['deep', 1001]] as const) {
+      const query = new URLSearchParams({ chatId: benchmarkChat, limit: '100' });
+      if (before) {
+        query.set('beforeOrdinal', String(before));
+        query.set('transcriptViewId', benchmarkView);
+      }
+      plan.push({ name: `transcript page, ${name}`, profile: 'small', mode: 'http', path: `/api/v1/chats/messages?${query}`, clients,
+        async verify(response) {
+          const page = await response.json() as { transcriptViewId: string; lastOrdinal: number; messages: { ordinal: number }[] };
+          const last = (before ?? longRows + 1) - 1;
+          if (page.transcriptViewId !== benchmarkView || page.lastOrdinal !== longRows || page.messages.length !== 100
+            || page.messages.some(({ ordinal }, i) => ordinal !== last - 99 + i)) throw new Error(`unexpected ${name} transcript page`);
+        } });
+    }
   }
-  return table;
+  for (const clients of [1, 16, 64]) plan.push({ name: 'WebSocket ping', profile: 'empty', mode: 'ws', path: '/ws', clients });
+  return plan;
 }
 
-// CPU time of a process and its descendants, and of the process alone.
-function treeCpu(rootPid: number): { total: number; root: number } {
-  const { cpu, children } = processTable();
-  let total = 0;
-  const pending = [rootPid];
-  while (pending.length > 0) {
-    const pid = pending.pop()!;
-    total += cpu.get(pid) ?? 0;
-    pending.push(...(children.get(pid) ?? []));
-  }
-  return { total, root: cpu.get(rootPid) ?? 0 };
-}
-
-function residentMegabytes(pid: number): number {
-  const status = readFileSync(`/proc/${pid}/status`, 'utf8');
-  return Number(/VmRSS:\s+(\d+) kB/.exec(status)?.[1] ?? 0) / 1024;
-}
-
-function originalChild(pid: number): number | null {
-  return processTable().children.get(pid)?.[0] ?? null;
-}
-
-async function measure(server: StartedServer, configuration: Configuration, scenario: Scenario, seconds: number, warmup: number): Promise<Measurement> {
-  const scheme = scenario.mode === 'ws' ? server.baseUrl.replace(/^http/, 'ws') : server.baseUrl;
-  const child = Bun.spawn([benchBinary, scenario.mode, `${scheme}${scenario.path}`, ...scenario.args(server),
-    '--concurrency', String(scenario.concurrency), '--seconds', String(seconds), '--warmup', String(warmup)], { stdout: 'pipe', stderr: 'pipe' });
-  await Bun.sleep(warmup * 1000);
-  const before = treeCpu(server.pid);
-  await Bun.sleep(seconds * 1000);
-  const after = treeCpu(server.pid);
-  const output = await new Response(child.stdout).text();
-  if ((await child.exited) !== 0) throw new Error(`garcon-bench failed: ${await new Response(child.stderr).text()}`);
-  const result = JSON.parse(output) as { requests: number; requestsPerSecond: number; megabytesPerSecond: number; p50Micros: number; p99Micros: number; errors: number };
-  const total = after.total - before.total;
-  const isFrontDoor = configuration.build.label !== 'original';
-  return {
-    requestsPerSecond: result.requestsPerSecond,
-    megabytesPerSecond: result.megabytesPerSecond,
-    p50Micros: result.p50Micros,
-    p99Micros: result.p99Micros,
-    errors: result.errors,
-    cpuMicrosPerRequest: result.requests > 0 ? total / result.requests : 0,
-    frontDoorCpuShare: isFrontDoor && total > 0 ? (after.root - before.root) / total : null,
-  };
-}
-
-function append<T>(map: Map<string, T[]>, key: string, value: T): void {
-  const values = map.get(key) ?? [];
-  values.push(value);
-  map.set(key, values);
-}
-
-const median = (values: number[]) => [...values].sort((left, right) => left - right)[Math.floor(values.length / 2)]!;
-
-function format(value: number, digits = 0): string {
-  return value.toLocaleString('en-US', { maximumFractionDigits: digits, minimumFractionDigits: digits });
-}
-
-function commandOutput(command: string[], cwd = repoRoot): string {
+async function prepareWorkspace(dirs: ParityDirectories, profile: Profile): Promise<void> {
+  if (profile === 'empty') return;
+  const sessions = Object.fromEntries(Array.from({ length: profile === 'small' ? 10 : 1000 }, (_, index) => [
+    (BigInt(benchmarkChat) + BigInt(index)).toString(),
+    { agentId: 'direct-openai-compatible', agentOwnershipEpoch: `benchmark-${index}`, agentSettingsById: {},
+      projectPath: dirs.projectDir, carryOverSegments: [], nativeSeedReceipt: null, carryOverMigrationQuarantine: null,
+      parentChatId: null, lineage: null },
+  ]));
+  await Promise.all([
+    writeFile(join(dirs.workspaceDir, 'chats.json'), JSON.stringify({ version: 6, sessions }), { mode: 0o600 }),
+    writeFile(join(dirs.workspaceDir, 'workspace-version.json'), JSON.stringify({ version: CURRENT_WORKSPACE_VERSION }), { mode: 0o600 }),
+    writeFile(join(dirs.workspaceDir, 'api-provider-assignments.json'), '{"version":1,"revision":0,"assignments":{}}', { mode: 0o600 }),
+  ]);
+  if (profile === 'large') return;
+  const store = new TranscriptLedgerStore(join(dirs.workspaceDir, 'transcript-ledgers'), { now: () => at });
   try {
-    const result = Bun.spawnSync(command, { cwd });
-    return result.exitCode === 0 ? result.stdout.toString().trim() : 'unknown';
-  } catch {
-    return 'unknown';
+    store.initializeCurrentView(benchmarkChat, { viewId: benchmarkView, contentStartOrdinal: 1 });
+    store.append(benchmarkChat, benchmarkView, Array.from({ length: longRows }, (_, index) => ({
+      kind: 'provider-row', at,
+      message: new AssistantMessage(at, `Synthetic reply ${index + 1}. ${'Fixed benchmark content. '.repeat(6)}`),
+    })));
+  } finally {
+    store.close();
   }
 }
 
-const { values } = parseArgs({
-  args: Bun.argv.slice(2),
-  options: {
-    repetitions: { type: 'string', default: '3' },
-    seconds: { type: 'string', default: '5' },
-    warmup: { type: 'string', default: '1' },
-    output: { type: 'string', default: 'rust/BENCHMARKS.md' },
-  },
-});
+async function measure(server: StartedServer, scenario: Scenario, seconds: number, warmup: number): Promise<Measurement> {
+  const headers = { Authorization: `Bearer ${server.token}`, ...scenario.headers };
+  const ws = scenario.mode === 'ws';
+  const target = `${ws ? server.baseUrl.replace(/^http/, 'ws') : server.baseUrl}${scenario.path}`;
+  if (!ws) {
+    const response = await fetch(target, { headers, signal: AbortSignal.timeout(10_000) });
+    if (!response.ok) throw new Error(`HTTP ${response.status}: ${await response.text()}`);
+    if (scenario.verify) await scenario.verify(response);
+    else await response.arrayBuffer();
+  }
+  const args = ws ? webSocketProtocolsForAuth(server.token).flatMap((protocol) => ['--protocol', protocol])
+    : Object.entries(headers).flatMap(([key, value]) => ['--header', `${key}: ${value}`]);
+  const child = Bun.spawn([benchBinary, scenario.mode, target, ...args, '--concurrency', String(scenario.clients),
+    '--seconds', String(seconds), '--warmup', String(warmup)], { stdout: 'pipe', stderr: 'pipe' });
+  let before: ProcessStats | undefined;
+  let after: ProcessStats | undefined;
+  let startedAt = 0;
+  let endedAt = 0;
+  let diagnostics = '';
+  const watching = pumpLines(child.stderr, 'stderr', (text) => { diagnostics += text; }, (line) => {
+    if (line === '[stderr] sample-start') {
+      startedAt = performance.now();
+      before = processTree(server.pid);
+    } else if (line === '[stderr] sample-end') {
+      endedAt = performance.now();
+      after = processTree(server.pid);
+    }
+  });
+  const watchdog = setTimeout(() => child.kill('SIGKILL'), (seconds + warmup + 15) * 1000);
+  try {
+    const [out, code] = await Promise.all([new Response(child.stdout).text(), child.exited, watching]);
+    if (code !== 0 || !before || !after || !before.pids.length || !after.pids.length) {
+      throw new Error(`load process failed (${code}): ${diagnostics}`);
+    }
+    const result = JSON.parse(out) as LoadResult;
+    if (!result.requests || result.errors) throw new Error(`incomplete load sample: ${out.trim()}`);
+    const observedCpuWindowMs = endedAt - startedAt;
+    if (Math.abs(observedCpuWindowMs / 1000 - seconds) > 0.1 * seconds) throw new Error('CPU sampling window drifted');
+    const cpuMicros = after.cpuMicros - before.cpuMicros;
+    if (cpuMicros < 0) throw new Error('CPU counters decreased');
+    return { ...result, cpuMicrosPerRequest: cpuMicros / result.requests, rssMiB: after.rssMiB, observedCpuWindowMs };
+  } finally {
+    clearTimeout(watchdog);
+  }
+}
+
+const { values } = parseArgs({ args: Bun.argv.slice(2), options: {
+  repetitions: { type: 'string', default: '3' }, seconds: { type: 'string', default: '5' },
+  warmup: { type: 'string', default: '2' }, output: { type: 'string', default: 'rust/BENCHMARKS.md' },
+  raw: { type: 'string', default: 'rust/target/bench/raw.json' }, base: { type: 'string' },
+  'idle-seconds': { type: 'string', default: '60' }, 'no-front-door': { type: 'boolean' },
+  phase: { type: 'string', default: 'all' }, previous: { type: 'string' },
+} });
 const repetitions = Number(values.repetitions);
 const seconds = Number(values.seconds);
 const warmup = Number(values.warmup);
-for (const required of [benchBinary, join(repoRoot, frontDoorBinary), join(webBuildDir, 'index.html')]) {
-  if (!existsSync(required)) throw new Error(`Missing ${relative(repoRoot, required)}; run bun run build and bun run rust:build`);
+const idleSeconds = Number(values['idle-seconds']);
+const phase = values.phase;
+if (phase !== 'core' && phase !== 'workloads' && phase !== 'all') throw new Error('Expected --phase core, workloads or all');
+if (!Number.isSafeInteger(repetitions) || repetitions < 1 || !Number.isFinite(seconds) || seconds <= 0
+  || !Number.isFinite(warmup) || warmup < 0 || !Number.isFinite(idleSeconds) || idleSeconds <= 0) throw new Error('Invalid sample duration or count');
+for (const required of [benchBinary, serverBinary, join(webBuildDir, 'index.html')]) {
+  if (!existsSync(required)) throw new Error(`Missing ${required}; run bun run build and bun run rust:build`);
 }
+const builds = values['no-front-door'] ? configurations.slice(0, 2) : configurations;
+const metadata = { machine: hostname(), cpu: cpus()[0]?.model ?? 'unknown', cores: availableParallelism(),
+  kernel: release(), bun: Bun.version, rustc: commandOutput(['rustc', '--version'], join(repoRoot, 'rust')),
+  commit: values.base ?? commandOutput(['git', 'rev-parse', 'HEAD']), repetitions, seconds, warmup, idleSeconds };
 const asset = assets();
 const plan = scenarios(asset);
-
-// Startup is measured on fresh servers, which are then discarded.
-const startup = new Map<string, number[]>();
-for (let round = 0; round < repetitions; round++) {
-  for (const configuration of configurations) {
-    const server = await startServer(repoRoot, configuration.build, { webBuildDir });
-    append(startup, configuration.name, server.startupMs);
-    await server.stop();
-  }
+const load: Sample[] = [];
+const processes: ProcessSample[] = [];
+const omissions: { name: string; configuration: string; clients: number; round: number; error: string }[] = [];
+const fallback: { configuration: string; round: number; profile: Profile; requests: number }[] = [];
+const sizes = Object.fromEntries([process.execPath, serverBinary, join(releaseDir, 'garcon-executor'), join(releaseDir, 'garcon-cli')]
+  .filter(existsSync).map((path) => [path.split('/').at(-1)!, statSync(path).size]));
+const bunDependencies = Number(commandOutput(['du', '--apparent-size', '--block-size=1', '--summarize', 'node_modules']).split(/\s+/)[0]);
+const webBytes = Number(commandOutput(['du', '--apparent-size', '--block-size=1', '--summarize', webBuildDir]).split(/\s+/)[0]);
+const workloads: WorkloadData = { samples: [], omissions: [] };
+const data = { metadata, asset, sizes, bunDependencies, webBytes, processes, load, omissions, fallback, workloads };
+if (values.previous) {
+  if (phase !== 'workloads') throw new Error('--previous requires --phase workloads');
+  const previous = await Bun.file(resolve(repoRoot, values.previous)).json() as typeof data;
+  if (JSON.stringify(previous.metadata) !== JSON.stringify(metadata)) throw new Error('Previous samples use a different method or build');
+  processes.push(...previous.processes);
+  load.push(...previous.load);
+  omissions.push(...previous.omissions);
+  fallback.push(...previous.fallback);
 }
+const rawPath = resolve(repoRoot, values.raw!);
+await mkdir(dirname(rawPath), { recursive: true });
+const save = () => Bun.write(rawPath, `${JSON.stringify(data, null, 2)}\n`);
+await save();
 
-const servers = new Map<string, StartedServer>();
-for (const configuration of configurations) {
-  servers.set(configuration.name, await startServer(repoRoot, configuration.build, { webBuildDir }));
-}
-// Lets startup work such as provider discovery finish before measuring.
-await Bun.sleep(5000);
-const results = new Map<string, Measurement[]>();
-for (const scenario of plan) {
-  for (let round = 0; round < repetitions; round++) {
-    // Rotating the order spreads drift on the shared machine across configurations.
-    for (let offset = 0; offset < configurations.length; offset++) {
-      const configuration = configurations[(round + offset) % configurations.length]!;
-      const key = `${scenario.name}|${configuration.name}`;
-      const measurement = await measure(servers.get(configuration.name)!, configuration, scenario, seconds, warmup);
-      append(results, key, measurement);
-      console.log(`${scenario.name} / ${configuration.name}: ${format(measurement.requestsPerSecond)} req/s, p50 ${measurement.p50Micros} us`);
+for (let round = 0; phase !== 'workloads' && round < repetitions; round++) {
+  for (let offset = 0; offset < builds.length; offset++) {
+    const configuration = builds[(round + offset) % builds.length]!;
+    for (const profile of ['empty', 'small', 'large'] as const) {
+      let startupCpuMicros = 0;
+      const server = await startServer(repoRoot, configuration.build, { webBuildDir,
+        environment: { GARCON_RS_CONTROLLER: configuration.mode },
+        prepare: (dirs) => prepareWorkspace(dirs, profile),
+        onReady: (pid) => { startupCpuMicros = processTree(pid).cpuMicros; },
+      });
+      try {
+        await Bun.sleep(5_000);
+        const idleAt = performance.now();
+        const idleBefore = processTree(server.pid);
+        if (profile === 'empty') await Bun.sleep(idleSeconds * 1000);
+        const idleAfter = processTree(server.pid);
+        const idleWindowMs = performance.now() - idleAt;
+        let afterHttpRssMiB = idleAfter.rssMiB;
+        for (const scenario of plan.filter((entry) => entry.profile === profile)) {
+          const key = { name: scenario.name, configuration: configuration.name, clients: scenario.clients, round: round + 1 };
+          try {
+            const result = await measure(server, scenario, seconds, warmup);
+            load.push({ ...key, ...result });
+            if (scenario.mode === 'http') afterHttpRssMiB = result.rssMiB;
+            console.log(`${key.round} ${key.configuration} / ${key.name} (${key.clients}): ${Math.round(result.requestsPerSecond)} ops/s, p99 ${result.p99Micros} us`);
+          } catch (error) {
+            const detail = error instanceof Error ? error.message : String(error);
+            omissions.push({ ...key, error: detail });
+            console.error(`${key.round} ${key.configuration} / ${key.name} (${key.clients}): ${detail}`);
+          }
+          await save();
+        }
+        const priorToStop = processTree(server.pid);
+        const stoppedAt = performance.now();
+        if (!await server.shutdown()) throw new Error(`${configuration.name} did not shut down gracefully`);
+        const shutdownMs = performance.now() - stoppedAt;
+        const usage = server.resourceUsage?.()?.cpuTime;
+        const shutdownCpuMicros = usage ? Number(usage.user + usage.system) - priorToStop.cpuMicros : null;
+        const entries = (await Bun.file(server.fallbackLogPath).text()).split('\n').filter(Boolean).length;
+        fallback.push({ configuration: configuration.name, round: round + 1, profile, requests: entries });
+        if (configuration.mode === 'native' && entries) throw new Error('Native server used the original fallback');
+        if (profile === 'empty') processes.push({ configuration: configuration.name, round: round + 1,
+          startupMs: server.startupMs, startupCpuMicros, shutdownMs, shutdownCpuMicros,
+          idleCpuMicros: idleAfter.cpuMicros - idleBefore.cpuMicros, idleWindowMs, idleRssMiB: idleAfter.rssMiB, afterHttpRssMiB });
+        await save();
+      } finally {
+        await server.stop();
+      }
     }
   }
 }
-const memory = new Map<string, string>();
-for (const configuration of configurations) {
-  const server = servers.get(configuration.name)!;
-  if (configuration.build.label === 'original') {
-    memory.set(configuration.name, `${format(residentMegabytes(server.pid))} MB`);
-  } else {
-    const child = originalChild(server.pid);
-    memory.set(configuration.name, `${format(residentMegabytes(server.pid), 1)} MB front door + ${child ? format(residentMegabytes(child)) : '?'} MB original`);
-  }
-}
-for (const server of servers.values()) await server.stop();
 
-const lines: string[] = [];
-const cpuModel = cpus()[0]?.model ?? 'unknown';
-lines.push('# Benchmarks', '');
-lines.push('The TypeScript original compared with the default Rust front door. Generated by `bun rust/parity/bench.ts`; see [README](README.md).', '');
-lines.push('## Method', '');
-lines.push(`- Machine: ${cpuModel}, ${cpus().length} cores, Linux ${release()}. Bun ${Bun.version}, ${commandOutput(['rustc', '--version'], join(repoRoot, 'rust'))}.`);
-lines.push(`- Each server runs in isolated directories with authentication enabled and serves the production web build. Both run at once and are measured in rotating order; each number is the median of ${repetitions} runs of ${seconds} s after ${warmup} s of warm-up.`);
-lines.push('- Load comes from `garcon-bench` (`rust/garcon-bench`) on the same machine, so the load generator competes with the servers for CPU. Each client holds one keep-alive connection and sends its next request when the previous response has been read completely.');
-lines.push('- CPU per request is the user and system time of the server process tree (front door, original, and their children) during the measured window, divided by the requests completed. "Front door share" is the part of that spent in the Rust process.');
-lines.push('');
-lines.push('## Results', '');
-lines.push('| Scenario | Configuration | Requests/s | MB/s | p50 latency | p99 latency | CPU per request | Front door share | Errors |');
-lines.push('| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |');
-for (const scenario of plan) {
-  const originalRate = median(results.get(`${scenario.name}|original`)!.map((entry) => entry.requestsPerSecond));
-  for (const configuration of configurations) {
-    const runs = results.get(`${scenario.name}|${configuration.name}`)!;
-    const rate = median(runs.map((entry) => entry.requestsPerSecond));
-    const change = configuration.name === 'original' ? '' : ` (${rate >= originalRate ? '+' : ''}${format(((rate - originalRate) / originalRate) * 100)}%)`;
-    const share = runs[0]!.frontDoorCpuShare === null ? '' : `${format(median(runs.map((entry) => entry.frontDoorCpuShare ?? 0)) * 100)}%`;
-    lines.push(`| ${scenario.name} | ${configuration.name} | ${format(rate)}${change} | ${format(median(runs.map((entry) => entry.megabytesPerSecond)), 1)} | ${format(median(runs.map((entry) => entry.p50Micros)) / 1000, 2)} ms | ${format(median(runs.map((entry) => entry.p99Micros)) / 1000, 2)} ms | ${format(median(runs.map((entry) => entry.cpuMicrosPerRequest)))} us | ${share} | ${runs.reduce((sum, entry) => sum + entry.errors, 0)} |`);
+if (phase !== 'core') await measureWorkloads({ repoRoot, releaseDir, webBuildDir, builds, repetitions,
+  processTree, record: save, data: workloads });
+
+function quantile(values: number[], q: number): number {
+  return values.toSorted((a, b) => a - b)[Math.max(0, Math.ceil(values.length * q) - 1)]!;
+}
+
+const median = (values: number[]) => quantile(values, 0.5);
+const fmt = (value: number, digits = 0) => value.toLocaleString('en-US', { maximumFractionDigits: digits, minimumFractionDigits: digits });
+const ms = (us: number) => fmt(us / 1000, us < 1000 ? 3 : 2);
+const lines = ['# Benchmarks', '', 'Bun original, release Rust native, and the default front door at the same source revision.', '',
+  '## Method', '',
+  `- \`${metadata.commit}\`: ${metadata.machine}, ${metadata.cpu}, ${metadata.cores} available cores, Linux ${metadata.kernel}, Bun ${metadata.bun}, ${metadata.rustc}.`,
+  `- One server configuration runs at a time, in rotating order, with isolated directories, authentication enabled, and the production web build. HTTP and ping windows are ${seconds} s after ${warmup} s warm-up, with ${repetitions} repetitions.`,
+  '- Clients share the host CPUs with the server. HTTP uses one persistent connection per client and drains the body. WebSocket clients send the next ping only after its matching application pong.',
+  '- CPU is user plus system time of the server process tree (including children reaped by their parents); sampled at the measurement boundaries in kernel ticks. RSS sums resident bytes across the tree and can count shared pages more than once.',
+  `- Assets: ${fmt(asset.largeBytes / 1024, 1)} KiB largest JS and ${fmt(asset.smallBytes / 1024, 1)} KiB CSS. Paging selects 100 rows at the tail and at ordinals 901 through 1,000 of an identical 10,000-row ledger.`,
+  '- Native is launched with `GARCON_RS_CONTROLLER=native` and its fallback log must be empty. The default front door still launches the original; its fallback logging is enabled in this comparison.', '',
+  '## A. Process', '',
+  '| Configuration | Ready p50 / p99 (ms) | Ready/s | Ready CPU (ms) | Shutdown p50 / p99 (ms) | Shutdown/s | Shutdown CPU (ms) | Idle CPU (ms / window) | Idle RSS (MiB) | RSS after HTTP (MiB) |',
+  '| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |'];
+for (const configuration of builds) {
+  const runs = processes.filter((sample) => sample.configuration === configuration.name);
+  if (!runs.length) continue;
+  const startup = runs.map((sample) => sample.startupMs);
+  const shutdown = runs.map((sample) => sample.shutdownMs);
+  const shutdownCpu = runs.flatMap((sample) => sample.shutdownCpuMicros !== null && sample.shutdownCpuMicros >= 0 ? [sample.shutdownCpuMicros] : []);
+  lines.push(`| ${configuration.name} | ${fmt(median(startup), 1)} / ${fmt(quantile(startup, 0.99), 1)} | ${fmt(1000 / median(startup), 1)} | ${ms(median(runs.map((s) => s.startupCpuMicros)))} | ${fmt(median(shutdown), 1)} / ${fmt(quantile(shutdown, 0.99), 1)} | ${fmt(1000 / median(shutdown), 1)} | ${shutdownCpu.length ? ms(median(shutdownCpu)) : 'n/a'} | ${ms(median(runs.map((s) => s.idleCpuMicros)))} / ${idleSeconds} s | ${fmt(median(runs.map((s) => s.idleRssMiB)), 1)} | ${fmt(median(runs.map((s) => s.afterHttpRssMiB)), 1)} |`);
+}
+if (phase !== 'core') {
+  lines.push('', '| Configuration | After turns (MiB) | Peak during turns (MiB) | After long-chat ops (MiB) | Peak during long-chat ops (MiB) |',
+    '| --- | ---: | ---: | ---: | ---: |');
+  for (const { name } of builds) {
+    const memory = (section: 'D' | 'E') => {
+      const samples = workloads.samples.filter((sample) => sample.configuration === name && sample.section === section);
+      const endpoints = Array.from({ length: repetitions }, (_, i) => samples.filter(({ round }) => round === i + 1).at(-1));
+      if (!endpoints.every((sample) => sample !== undefined)) return 'not measured | not measured';
+      return `${fmt(median(endpoints.map((s) => s.rssMiB)), 1)} | ${fmt(Math.max(...samples.map((s) => s.peakRssMiB ?? s.rssMiB)), 1)}`;
+    };
+    lines.push(`| ${name} | ${memory('D')} | ${memory('E')} |`);
+  }
+  lines.push('', 'After-load RSS is the median at the end of the last measured operation in each phase. Peak is the maximum sampled sum across the three runs (25 ms polls plus endpoints); shorter spikes may be missed. These probes ran during the workloads for all stacks.');
+}
+lines.push('', 'Startup runs start fresh processes without dropping the host page cache. Login is outside startup timing. Ready/s and shutdown/s are reciprocal latencies, not concurrent process launch rates. With three samples, process p99 is the largest observed value, not a tail estimate.',
+  '', '| Executable (unstripped unless the build profile strips it) | MiB |', '| --- | ---: |');
+for (const [name, bytes] of Object.entries(sizes)) lines.push(`| ${name} | ${fmt(bytes / 2 ** 20, 2)} |`);
+lines.push('', `The measured checkout's Bun dependency install is ${fmt(bunDependencies / 2 ** 20, 2)} MiB apparent size (root node_modules, including development and web dependencies). This is not a minimal server-only install. Both stacks used the same ${fmt(webBytes / 2 ** 20, 2)} MiB web build.`);
+
+for (const mode of ['http', 'ws'] as const) {
+  lines.push('', mode === 'http' ? '## B. HTTP' : '## C. WebSocket Ping', '',
+    '| Scenario | Clients | Configuration | Requests/s | MB/s | p50 (ms) | p99 (ms) | CPU/op (us) | RSS (MiB) |',
+    '| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: |');
+  for (const scenario of plan.filter((entry) => entry.mode === mode)) {
+    const matching = load.filter((sample) => sample.name === scenario.name && sample.clients === scenario.clients);
+    if (builds.slice(0, 2).some(({ name }) => matching.filter((sample) => sample.configuration === name).length !== repetitions)) continue;
+    const originalRate = median(matching.filter((sample) => sample.configuration === builds[0]!.name).map((s) => s.requestsPerSecond));
+    for (const configuration of builds) {
+      const runs = matching.filter((sample) => sample.configuration === configuration.name);
+      if (runs.length !== repetitions) continue;
+      const stat = (key: keyof Measurement) => median(runs.map((sample) => sample[key]));
+      const rate = stat('requestsPerSecond');
+      const change = configuration === builds[0] ? '' : ` (${rate >= originalRate ? '+' : ''}${fmt(100 * (rate / originalRate - 1))}%)`;
+      lines.push(`| ${scenario.name} | ${scenario.clients} | ${configuration.name} | ${fmt(rate)}${change} | ${fmt(stat('megabytesPerSecond'), 1)} | ${ms(stat('p50Micros'))} | ${ms(stat('p99Micros'))} | ${fmt(stat('cpuMicrosPerRequest'), 1)} | ${fmt(stat('rssMiB'), 1)} |`);
+    }
   }
 }
-lines.push('', 'Scenarios:', '');
-for (const scenario of plan.filter((entry, index, all) => all.findIndex((other) => other.description === entry.description) === index)) {
-  lines.push(`- ${scenario.description}.`);
+if (phase !== 'core') lines.push(...renderWorkloads(workloads, repetitions));
+lines.push('', '## Scope Checks', '');
+for (const configuration of builds) {
+  const requests = fallback.filter((entry) => entry.configuration === configuration.name).reduce((sum, entry) => sum + entry.requests, 0);
+  lines.push(`- ${configuration.name}: ${fmt(requests)} fallback log entries.`);
 }
-lines.push('', '## Startup and memory', '');
-lines.push('| Configuration | Startup to ready (median) | Resident memory after the run |', '| --- | ---: | ---: |');
-for (const configuration of configurations) {
-  lines.push(`| ${configuration.name} | ${format(median(startup.get(configuration.name)!))} ms | ${memory.get(configuration.name)} |`);
+for (const omission of new Map(omissions.map((entry) => [`${entry.name}/${entry.clients}/${entry.configuration}`, entry])).values()) {
+  lines.push(`- Omitted ${omission.name} (${omission.clients} clients): ${omission.configuration}: ${omission.error.replace(/\s+/g, ' ').slice(0, 240)}`);
 }
 await Bun.write(resolve(repoRoot, values.output!), `${lines.join('\n')}\n`);
-console.log(`wrote ${values.output}`);
+console.log(`wrote ${values.output} and ${values.raw}`);

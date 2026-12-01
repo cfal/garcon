@@ -1,4 +1,4 @@
-//! Load generator for comparing the Garcon front door with the TypeScript
+//! Load generator for comparing the native Garcon server with the TypeScript
 //! original. Each worker holds one keep-alive connection and issues requests
 //! back to back for the run's duration; latencies go into one histogram. The
 //! result is one JSON object on stdout. See rust/BENCHMARKS.md.
@@ -80,6 +80,14 @@ fn parse_options() -> Result<Options, String> {
             other => return Err(format!("unknown flag {other}")),
         }
     }
+    if options.concurrency == 0
+        || !options.seconds.is_finite()
+        || options.seconds <= 0.0
+        || !options.warmup.is_finite()
+        || options.warmup < 0.0
+    {
+        return Err("expected positive clients and sample seconds, and nonnegative warm-up".into());
+    }
     Ok(options)
 }
 
@@ -113,29 +121,40 @@ async fn http_worker(options: &Options, measure_from: Instant, end: Instant) -> 
         let mut request = Request::get(path.as_str())
             .header(hyper::header::HOST, authority.as_str())
             .body(Empty::<Bytes>::new())
-            .expect("a GET request is valid");
+            .expect("the parsed request is valid");
         for (name, value) in &options.headers {
             request.headers_mut().insert(name.clone(), value.clone());
         }
         let sent = Instant::now();
         let outcome = match sender.send_request(request).await {
-            Ok(response) => {
-                let ok = response.status().is_success();
-                match response.into_body().collect().await {
-                    Ok(body) if ok => Some(body.to_bytes().len() as u64),
-                    _ => None,
+            Ok(response) if response.status().is_success() => {
+                let mut body = response.into_body();
+                let mut bytes = 0;
+                let mut complete = true;
+                while let Some(frame) = body.frame().await {
+                    match frame {
+                        Ok(frame) => {
+                            if let Some(data) = frame.data_ref() {
+                                bytes += data.len() as u64;
+                            }
+                        }
+                        Err(_) => {
+                            complete = false;
+                            break;
+                        }
+                    }
                 }
+                complete.then_some(bytes)
             }
-            Err(_) => None,
+            _ => None,
         };
         let elapsed = sent.elapsed().as_micros() as u64;
         let measured = sent >= measure_from;
-        // A failed request ends the worker; only failures after warm-up count.
         let Some(bytes) = outcome else {
-            result.errors += u64::from(measured);
+            result.errors += 1;
             break;
         };
-        if measured {
+        if measured && Instant::now() <= end {
             result.latencies.push(elapsed);
             result.bytes += bytes;
         }
@@ -143,6 +162,10 @@ async fn http_worker(options: &Options, measure_from: Instant, end: Instant) -> 
     result
 }
 
+#[expect(
+    clippy::disallowed_methods,
+    reason = "The standalone load generator parses only pong correlation fields"
+)]
 async fn ws_worker(
     options: &Options,
     worker: usize,
@@ -161,7 +184,9 @@ async fn ws_worker(
             .headers_mut()
             .insert("Sec-WebSocket-Protocol", protocols);
     }
-    let Ok((mut socket, _)) = tokio_tungstenite::connect_async(request).await else {
+    let Ok((mut socket, _)) =
+        tokio_tungstenite::connect_async_with_config(request, None, true).await
+    else {
         result.errors += 1;
         return result;
     };
@@ -180,9 +205,14 @@ async fn ws_worker(
         let mut replied = false;
         while let Some(Ok(message)) = socket.next().await {
             if let Message::Text(text) = message
-                && text.contains(&id)
+                && let Ok(value) = serde_json::from_str::<serde_json::Value>(&text)
+                && value["type"] == "ws-pong"
+                && value["clientRequestId"] == id
             {
-                result.bytes += text.len() as u64;
+                if sent >= measure_from && Instant::now() <= end {
+                    result.bytes += text.len() as u64;
+                    result.latencies.push(sent.elapsed().as_micros() as u64);
+                }
                 replied = true;
                 break;
             }
@@ -190,9 +220,6 @@ async fn ws_worker(
         if !replied {
             result.errors += 1;
             break;
-        }
-        if sent >= measure_from {
-            result.latencies.push(sent.elapsed().as_micros() as u64);
         }
     }
     let _ = socket.close(None).await;
@@ -222,11 +249,18 @@ async fn main() {
             })
         })
         .collect();
+    tokio::time::sleep_until(measure_from.into()).await;
+    eprintln!("sample-start");
+    tokio::time::sleep_until(end.into()).await;
+    eprintln!("sample-end");
     // INFALLIBLE: three significant digits are within the supported range of zero to five.
     let mut histogram = Histogram::<u64>::new(3).expect("three significant figures are supported");
     let (mut errors, mut bytes) = (0, 0);
     for worker in workers {
-        let result = worker.await.unwrap_or_default();
+        let Ok(result) = worker.await else {
+            errors += 1;
+            continue;
+        };
         errors += result.errors;
         bytes += result.bytes;
         for latency in result.latencies {

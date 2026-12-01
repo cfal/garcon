@@ -61,6 +61,8 @@ export interface StartedServer {
   pid: number;
   // From spawn until the server announced its URL.
   startupMs: number;
+  // CPU and peak RSS of the reaped process, available after shutdown.
+  resourceUsage?(): ReturnType<Bun.Subprocess['resourceUsage']>;
   waitForModelRequest?(): Promise<void>;
   releaseModelResponse?(): void;
   // `[value, placeholder]`: values the harness made for this start, which a
@@ -90,6 +92,8 @@ export interface ServerOptions {
   modelFixture?: ModelFixture;
   // Defaults to the fixture build; benchmarks serve a real production build.
   webBuildDir?: string;
+  prepare?(dirs: ParityDirectories): Promise<void>;
+  onReady?(pid: number): void;
   // Extra environment for this server, such as a unit kill switch.
   environment?: Record<string, string>;
   // `none` starts without a provisioned account, for registration and the
@@ -349,6 +353,7 @@ export async function startServer(repoRoot: string, build: ServerBuild, options:
     if (options.transcriptViews) await seedTranscriptViews(dirs, options.transcriptViews);
     if (options.transcriptFixture === 'claude-drift') await seedClaudeDrift(dirs);
     if (options.transcriptFixture === 'replay-pages') await seedReplayPages(dirs);
+    await options.prepare?.(dirs);
     if (options.modelFixture) {
       model = FakeChatCompletionsModel.start();
       heldTurns = await seedModelFixture(dirs, model, options.modelFixture);
@@ -432,6 +437,8 @@ export async function startServer(repoRoot: string, build: ServerBuild, options:
     try {
       const baseUrl = await withTimeout(ready.promise, STARTUP_TIMEOUT_MS,
         () => `${build.label} did not start within ${STARTUP_TIMEOUT_MS} ms\n${output}`);
+      const startupMs = performance.now() - spawnedAt;
+      options.onReady?.(child.pid);
       const url = new URL(baseUrl);
       const started: StartedServer = {
         origin: url.origin,
@@ -447,7 +454,8 @@ export async function startServer(repoRoot: string, build: ServerBuild, options:
         fallbackLogPath,
         fixture,
         pid: child.pid,
-        startupMs: performance.now() - spawnedAt,
+        startupMs,
+        resourceUsage: () => child.resourceUsage(),
         logs: () => output,
         shutdown,
         dispose,
