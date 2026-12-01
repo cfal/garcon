@@ -1148,3 +1148,318 @@ async fn publishes_output_before_the_process_exit_failure_on_its_own_operation()
         })
         .await;
 }
+
+/// Live processes whose command line names every marker; a zombie has exited.
+#[cfg(target_os = "linux")]
+fn live_processes_naming(markers: &[&str]) -> usize {
+    std::fs::read_dir("/proc")
+        .unwrap()
+        .filter_map(|entry| {
+            let path = entry.ok()?.path();
+            let command = std::fs::read(path.join("cmdline")).ok()?;
+            let stat = std::fs::read_to_string(path.join("stat")).ok()?;
+            let exited = stat
+                .rsplit_once(") ")
+                .is_some_and(|(_, fields)| fields.starts_with('Z'));
+            let command = String::from_utf8_lossy(&command);
+            (!exited && markers.iter().all(|marker| command.contains(marker))).then_some(())
+        })
+        .count()
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_panicking_event_route_kills_the_child_fails_the_start_and_admits_the_next() {
+    use garcon_agents_common::lifecycle::process_exit_fence::PreviousProcessNotExited;
+    use garcon_base::panic_containment::test_fault;
+
+    LocalSet::new()
+        .run_until(async {
+            timeout(Duration::from_secs(10), async {
+                let root = tempfile::tempdir().unwrap();
+                let marker = root.path().to_str().unwrap().to_owned();
+                let logger = Rc::new(RecordingLogger::default());
+                // The reader's failure log panics too, before the turn is settled.
+                let runtime = setup_with_logger(
+                    root.path(),
+                    Rc::new(PanicsOnError {
+                        message: "Factory stdout reader failed.",
+                        recorded: logger.clone(),
+                    }),
+                );
+                let fault = test_fault::arm_once("factory_cli.route_event");
+                let error = runtime
+                    .start_session(request(
+                        root.path(),
+                        "hold",
+                        "synthetic-chat",
+                        Rc::default(),
+                    ))
+                    .await
+                    .err()
+                    .expect("the start must fail");
+                drop(fault);
+                assert_eq!(
+                    error.to_string(),
+                    "factory_cli.read_stdout panicked: test fault at factory_cli.route_event"
+                );
+                assert!(runtime.running_sessions().is_empty());
+                while live_processes_naming(&[&marker]) > 0 {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                assert!(logger.has(|message, _| message == "Factory stdout reader failed."));
+
+                // The fence admits the chat's next start once it observes the killed child's exit.
+                let started = loop {
+                    match runtime
+                        .start_session(request(
+                            root.path(),
+                            "hold",
+                            "synthetic-chat",
+                            Rc::default(),
+                        ))
+                        .await
+                    {
+                        Ok(started) => break started,
+                        Err(error) if error.is::<PreviousProcessNotExited>() => {
+                            tokio::time::sleep(Duration::from_millis(5)).await;
+                        }
+                        Err(error) => panic!("the next start failed: {error}"),
+                    }
+                };
+                assert!(runtime.abort(&started.agent_session_id).await.unwrap());
+                runtime.shutdown().await.unwrap();
+            })
+            .await
+            .unwrap();
+        })
+        .await;
+}
+
+/// Records every call, then panics on one error message.
+#[cfg(target_os = "linux")]
+struct PanicsOnError {
+    message: &'static str,
+    recorded: Rc<RecordingLogger>,
+}
+
+#[cfg(target_os = "linux")]
+impl garcon_interface::host::AgentLogger for PanicsOnError {
+    fn debug(
+        &self,
+        message: &str,
+        fields: Option<&indexmap::IndexMap<String, garcon_js::json::Opaque>>,
+    ) {
+        self.recorded.debug(message, fields);
+    }
+
+    fn info(
+        &self,
+        message: &str,
+        fields: Option<&indexmap::IndexMap<String, garcon_js::json::Opaque>>,
+    ) {
+        self.recorded.info(message, fields);
+    }
+
+    fn warn(
+        &self,
+        message: &str,
+        fields: Option<&indexmap::IndexMap<String, garcon_js::json::Opaque>>,
+    ) {
+        self.recorded.warn(message, fields);
+    }
+
+    fn error(
+        &self,
+        message: &str,
+        fields: Option<&indexmap::IndexMap<String, garcon_js::json::Opaque>>,
+    ) {
+        self.recorded.error(message, fields);
+        assert_ne!(message, self.message, "planted logger panic");
+    }
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_reader_dropped_before_its_first_poll_still_kills_the_child_and_ends_the_turn() {
+    let root = tempfile::tempdir().unwrap();
+    let marker = root.path().to_str().unwrap().to_owned();
+    let runtime = setup(root.path());
+    let established = LocalSet::new();
+    let id = established
+        .run_until(async {
+            timeout(Duration::from_secs(10), async {
+                let initial = request(root.path(), "hold", "synthetic-chat", Rc::default());
+                let id = runtime
+                    .start_session(initial)
+                    .await
+                    .unwrap()
+                    .agent_session_id;
+                assert!(runtime.abort(&id).await.unwrap());
+                runtime
+                    .run_turn(FactoryResumeRequest {
+                        start: request(root.path(), "continued", "synthetic-chat", Rc::default()),
+                        agent_session_id: id.clone(),
+                    })
+                    .await
+                    .unwrap();
+                // The turn's process outlives its completion event; dropping its reader
+                // before the exit is observed would fence the session.
+                while live_processes_naming(&[&marker]) > 0 {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                id
+            })
+            .await
+            .unwrap()
+        })
+        .await;
+    drop(established);
+
+    let events = Rc::new(RefCell::new(Vec::new()));
+    let launching = LocalSet::new();
+    launching
+        .run_until(async {
+            let resume = runtime.run_turn(FactoryResumeRequest {
+                start: request(root.path(), "hold", "synthetic-chat", events.clone()),
+                agent_session_id: id.clone(),
+            });
+            let mut resume = std::pin::pin!(resume);
+            // Stops at the poll that spawns the turn process and, with it, its reader.
+            timeout(Duration::from_secs(10), async {
+                loop {
+                    assert!(
+                        futures::poll!(&mut resume).is_pending(),
+                        "the resume settled before spawning its process"
+                    );
+                    if live_processes_naming(&[&marker]) > 0 {
+                        break;
+                    }
+                    tokio::task::yield_now().await;
+                }
+            })
+            .await
+            .unwrap();
+        })
+        .await;
+    drop(launching);
+
+    assert!(matches!(
+        events.borrow().last(),
+        Some(AgentRuntimeEvent::RunEnded {
+            outcome: ProviderRunOutcome::Failed { error: Some(error) },
+            ..
+        }) if error.message.as_deref() == Some("Factory stdout reader stopped")
+    ));
+    assert!(runtime.running_sessions().is_empty());
+    timeout(Duration::from_secs(5), async {
+        while live_processes_naming(&[&marker]) > 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the dropped reader left its child running");
+}
+
+/// Whether the process exists and has not exited; a zombie has exited.
+#[cfg(target_os = "linux")]
+fn process_running(pid: i32) -> bool {
+    std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|stat| {
+        stat.rsplit_once(") ")
+            .is_some_and(|(_, fields)| !fields.starts_with('Z'))
+    })
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn the_kill_guard_alone_ends_a_turn_child_when_its_reader_panics() {
+    use garcon_agent_factory::factory_cli::FactoryRuntimeOptions;
+    use garcon_agents_common::lifecycle::process_exit_fence::TerminationTimings;
+    use garcon_base::panic_containment::test_fault;
+
+    LocalSet::new()
+        .run_until(async {
+            timeout(Duration::from_secs(20), async {
+                let root = tempfile::tempdir().unwrap();
+                // A droid stand-in that ignores TERM, so a fence cannot end it
+                // before its minute-long grace, and reports init only after `go`.
+                let binary = root.path().join("droid");
+                let script = r#"#!/bin/sh
+if [ "$1" = exec ] && [ "$2" = --help ]; then
+  printf '%s\n' 'Available Models:' '  claude-opus-4-6              Claude Opus 4.6 (default)'
+  exit 0
+fi
+trap '' TERM
+echo $$ > turn-pid
+cat > /dev/null
+while [ ! -f go ]; do sleep 0.01; done
+printf '%s\n' '{"type":"system","subtype":"init","session_id":"synthetic"}'
+exec sleep 60
+"#;
+                garcon_cases::fixtures::write_executable(&binary, script.as_bytes(), 0o700)
+                    .unwrap();
+                let config = Rc::new(create_factory_config(Rc::new(Environment {
+                    binary: binary.to_str().unwrap().to_owned(),
+                    home: root.path().to_str().unwrap().to_owned(),
+                })));
+                let clock: Rc<dyn Clock> = Rc::new(ManualClock::new(946_684_800_000));
+                let models = Rc::new(FactoryModelCatalogService::new(
+                    config.clone(),
+                    clock.clone(),
+                ));
+                let runtime = FactoryCliRuntime::new(
+                    config,
+                    Rc::new(RecordingLogger::default()),
+                    models,
+                    clock,
+                    FactoryRuntimeOptions {
+                        termination_timings: TerminationTimings {
+                            term_ms: 60_000,
+                            kill_ms: 60_000,
+                        },
+                        ..Default::default()
+                    },
+                );
+                let fault = test_fault::arm_once("factory_cli.route_event");
+                let start = runtime.start_session(request(
+                    root.path(),
+                    "hold",
+                    "synthetic-chat",
+                    Rc::default(),
+                ));
+                let (started, pid) = tokio::join!(start, async {
+                    let path = root.path().join("turn-pid");
+                    let pid = loop {
+                        if let Ok(text) = tokio::fs::read_to_string(&path).await
+                            && let Ok(pid) = text.trim().parse::<i32>()
+                        {
+                            break pid;
+                        }
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    };
+                    assert!(process_running(pid));
+                    tokio::fs::write(root.path().join("go"), "").await.unwrap();
+                    pid
+                });
+                drop(fault);
+                assert_eq!(
+                    started.err().map(|error| error.to_string()),
+                    Some(
+                        "factory_cli.read_stdout panicked: test fault at factory_cli.route_event"
+                            .to_owned()
+                    )
+                );
+                timeout(Duration::from_secs(2), async {
+                    while process_running(pid) {
+                        tokio::time::sleep(Duration::from_millis(5)).await;
+                    }
+                })
+                .await
+                .expect("only the kill guard could have ended the child");
+            })
+            .await
+            .unwrap();
+        })
+        .await;
+}

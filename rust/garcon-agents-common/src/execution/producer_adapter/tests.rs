@@ -1,6 +1,7 @@
 use std::{io, pin::pin, time::Duration};
 
 use futures::future::LocalBoxFuture;
+use garcon_base::panic_containment::test_fault;
 use garcon_contract::chat_types::{AssistantMessage, ChatMessage, parse_tool_use_message};
 use garcon_interface::{
     native_message_source::NativeSourced,
@@ -587,6 +588,129 @@ async fn unavailable_sink_drops_events_but_still_retires_run_ended() {
         fixture.adapter.abort(handle, None).await,
         AgentIntegrationErrorCode::STALE_RESOURCE,
     );
+}
+
+#[tokio::test]
+async fn a_panicking_listener_drops_run_ended_but_still_retires_the_operation() {
+    const PLANTED: &str = "producer_adapter.test_listener";
+    let fixture = Fixture::new().await;
+    let panicking: Rc<Listener> = Rc::new(|notification| {
+        if wire(&notification.event)["type"] == "run-ended" {
+            test_fault::maybe_panic(PLANTED);
+        }
+        Ok(())
+    });
+    let _panicking = fixture.adapter.subscribe(panicking);
+    fixture.runtime.start.replace(Rc::new(|request, publish| {
+        Box::pin(async move {
+            let native = session("session-1");
+            publish(AgentRuntimeEvent::Session {
+                session: native.clone(),
+            });
+            publish(ended(&request.context.run_id));
+            Ok(native)
+        })
+    }));
+    let fault = test_fault::arm_once(PLANTED);
+    let handle = fixture.start().await.unwrap();
+    drop(fault);
+    {
+        let warnings = fixture.logger.0.borrow();
+        assert_eq!(warnings.len(), 1);
+        assert_eq!(
+            warnings[0].0,
+            "Dropped a provider event for an unavailable transcript sink"
+        );
+        assert_eq!(warnings[0].1["eventType"].as_str(), Some("run-ended"));
+        assert_eq!(
+            warnings[0].1["error"].as_str(),
+            Some(format!("test fault at {PLANTED}").as_str())
+        );
+        assert!(
+            warnings[0].1["backtrace"]
+                .as_str()
+                .is_some_and(|backtrace| !backtrace.is_empty())
+        );
+    }
+    assert_code(
+        fixture.adapter.abort(handle, None).await,
+        AgentIntegrationErrorCode::STALE_RESOURCE,
+    );
+
+    let mut next = fixture.source.clone();
+    next.context.run_id = "run-2".into();
+    fixture.adapter.start(next, None).await.unwrap();
+    assert_eq!(
+        fixture.wire_events().last(),
+        Some(&json!({"type":"run-ended","runId":"run-2","outcome":"finished"}))
+    );
+}
+
+#[tokio::test]
+async fn a_panic_after_run_ended_publication_still_retires_the_operation() {
+    let fixture = Fixture::new().await;
+    fixture.runtime.start.replace(Rc::new(|request, publish| {
+        Box::pin(async move {
+            let native = session("session-1");
+            publish(AgentRuntimeEvent::Session {
+                session: native.clone(),
+            });
+            let fault = test_fault::arm_once("producer_adapter.after_publish");
+            let unwound =
+                garcon_base::panic_containment::contain_sync("adapter_test.publish", || {
+                    publish(ended(&request.context.run_id))
+                });
+            drop(fault);
+            assert!(unwound.is_err());
+            Ok(native)
+        })
+    }));
+    let handle = fixture.start().await.unwrap();
+    assert_eq!(
+        fixture
+            .wire_events()
+            .last()
+            .map(|event| event["type"].clone()),
+        Some(json!("run-ended"))
+    );
+    assert_code(
+        fixture.adapter.abort(handle, None).await,
+        AgentIntegrationErrorCode::STALE_RESOURCE,
+    );
+}
+
+#[tokio::test]
+async fn a_panicking_listener_rejects_the_start_notification() {
+    use garcon_interface::producer::{AgentProducerControlEvent, AgentProducerNotificationEvent};
+
+    const PLANTED: &str = "producer_adapter.test_started";
+    let fixture = Fixture::new().await;
+    let panicking: Rc<Listener> = Rc::new(|notification| {
+        if matches!(
+            notification.event,
+            AgentProducerNotificationEvent::Control(AgentProducerControlEvent::Started { .. })
+        ) {
+            test_fault::maybe_panic(PLANTED);
+        }
+        Ok(())
+    });
+    let _panicking = fixture.adapter.subscribe(panicking);
+    fixture.runtime.start.replace(Rc::new(|request, _| {
+        Box::pin(async move {
+            mark_execution_started(request.context.admission.as_ref()).await?;
+            Ok(session("session-1"))
+        })
+    }));
+    let fault = test_fault::arm_once(PLANTED);
+    let error = fixture.start().await.expect_err("the start must fail");
+    drop(fault);
+    assert_eq!(
+        error.to_string(),
+        format!("producer_adapter.mark_started panicked: test fault at {PLANTED}")
+    );
+    let mut next = fixture.source.clone();
+    next.context.run_id = "run-2".into();
+    fixture.adapter.start(next, None).await.unwrap();
 }
 
 #[tokio::test]

@@ -9,7 +9,11 @@ use std::{
 
 use async_trait::async_trait;
 use futures::FutureExt;
-use garcon_base::{errors::NamedError, listener_set::ListenerSet};
+use garcon_base::{
+    errors::NamedError,
+    listener_set::ListenerSet,
+    panic_containment::{contain_sync, defer, test_fault},
+};
 use garcon_contract::chat_command_contracts::PermissionDecisionPayload;
 use garcon_interface::{
     errors::{
@@ -47,7 +51,8 @@ use super::{
     runtime_events::{
         AgentRuntimeEvent, AgentRuntimeExecution, AgentRuntimeExecutionContext,
         AgentRuntimePublisher, AgentRuntimeResumeRequest, AgentRuntimeStartRequest,
-        ProviderRunOutcome, RuntimePermissionResponse,
+        ProviderRunOutcome, RuntimePermissionResponse, log_contained_panic_with_context,
+        panic_error, warn_contained_panic,
     },
 };
 
@@ -176,12 +181,27 @@ impl AgentExecutionAdmission for Admission {
             .owner
             .upgrade()
             .ok_or_else(|| stale("Execution has retired"))?;
-        owner.emit(
-            &self.operation.binding,
-            control(AgentProducerControlEvent::Started {
-                run_id: self.operation.run_id.clone(),
-            }),
-        )
+        // A panicking listener rejects the start, as a throwing one rejects the original's promise.
+        contain_sync("producer_adapter.mark_started", || {
+            owner.emit(
+                &self.operation.binding,
+                control(AgentProducerControlEvent::Started {
+                    run_id: self.operation.run_id.clone(),
+                }),
+            )
+        })
+        .unwrap_or_else(|report| {
+            log_contained_panic_with_context(
+                &*owner.logger,
+                "Execution start notification failed",
+                &report,
+                [(
+                    "chatId",
+                    Value::String(self.operation.binding.chat_id.clone()),
+                )],
+            );
+            Err(panic_error(&report))
+        })
     }
 }
 
@@ -739,8 +759,14 @@ impl State {
             return;
         }
         let ends_operation = matches!(&event, AgentRuntimeEvent::RunEnded { run_id, .. } if &operation.run_id == run_id);
-        if let Err(error) = self.publish_event(operation, event) {
-            warn(
+        // Retires as the original's finally does, even if what follows panics.
+        let _retire = ends_operation.then(|| defer(|| self.retire(operation)));
+        // A panicking sink is dropped like a failing one.
+        match contain_sync("producer_adapter.publish", || {
+            self.publish_event(operation, event)
+        }) {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => warn(
                 &*self.logger,
                 "Dropped a provider event for an unavailable transcript sink",
                 [
@@ -748,11 +774,18 @@ impl State {
                     ("eventType", event_type.to_owned()),
                     ("reason", error.to_string()),
                 ],
-            );
+            ),
+            Err(report) => warn_contained_panic(
+                &*self.logger,
+                "Dropped a provider event for an unavailable transcript sink",
+                &report,
+                [
+                    ("chatId", Value::String(chat_id.clone())),
+                    ("eventType", Value::String(event_type.to_owned())),
+                ],
+            ),
         }
-        if ends_operation {
-            self.retire(operation);
-        }
+        test_fault::maybe_panic("producer_adapter.after_publish");
     }
 
     fn publish_event(

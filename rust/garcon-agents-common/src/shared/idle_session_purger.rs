@@ -3,6 +3,8 @@
 use std::cell::RefCell;
 use std::time::Duration;
 
+use garcon_base::log::create_logger;
+use garcon_base::panic_containment::{contain_sync, test_fault};
 use tokio::task::{JoinHandle, spawn_local};
 use tokio::time::{Instant, MissedTickBehavior, interval_at};
 
@@ -43,7 +45,16 @@ impl IdleSessionPurger {
         self.timer.replace(Some(spawn_local(async move {
             loop {
                 timer.tick().await;
-                purge();
+                // A failed sweep is retried on the next tick.
+                if let Err(report) = contain_sync("idle_session_purger.purge", || {
+                    test_fault::maybe_panic("idle_session_purger.purge");
+                    purge();
+                }) {
+                    report.log(
+                        &create_logger("idle-session-purger"),
+                        "Idle session purge failed",
+                    );
+                }
             }
         })));
     }
@@ -91,6 +102,27 @@ mod tests {
         );
         assert_eq!(count, 2);
         assert_eq!(removed, ["boundary", "old"]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_panicking_sweep_keeps_the_timer_running() {
+        LocalSet::new()
+            .run_until(async {
+                let purger = IdleSessionPurger::default();
+                let count = Rc::new(Cell::new(0u32));
+                purger.start(10, {
+                    let count = count.clone();
+                    move || count.set(count.get() + 1)
+                });
+                let _fault = test_fault::arm_once("idle_session_purger.purge");
+                advance(Duration::from_millis(10)).await;
+                yield_now().await;
+                assert_eq!(count.get(), 0);
+                advance(Duration::from_millis(10)).await;
+                yield_now().await;
+                assert_eq!(count.get(), 1);
+            })
+            .await;
     }
 
     #[tokio::test(start_paused = true)]

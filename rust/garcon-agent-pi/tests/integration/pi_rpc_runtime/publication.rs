@@ -453,3 +453,59 @@ async fn shuts_down_by_settling_active_turns_and_killing_every_process() {
         })
         .await;
 }
+
+#[tokio::test]
+async fn contains_a_panicking_event_handler_and_keeps_reading_the_turn() {
+    use garcon_base::panic_containment::test_fault;
+
+    LocalSet::new()
+        .run_until(async {
+            let harness = Harness::new(None).await;
+            let runtime = harness.runtime();
+            let (request, events) = harness.start(ExecutionOptions {
+                run_id: Some("run-a"),
+                ..Default::default()
+            });
+            runtime.start_session(request).await.unwrap();
+            harness.wait_for_active(SESSION_ID).await;
+            let fake = harness.fake(0).await;
+            harness.write_session_file(SESSION_ID, "").await;
+
+            let failed = || {
+                harness
+                    .logger()
+                    .warnings()
+                    .into_iter()
+                    .filter(|(message, _)| message == "Pi RPC event handling failed")
+                    .collect::<Vec<_>>()
+            };
+            let fault = test_fault::arm_once("pi_rpc_runtime.route_event");
+            fake.push_event(assistant("dropped by the panic")).await;
+            wait_until("contain the panicking handler", || !failed().is_empty()).await;
+            drop(fault);
+            fake.push_event(assistant("kept")).await;
+            fake.push_event(settled()).await;
+            events.wait_for_events(2).await;
+
+            let failed = failed();
+            assert_eq!(failed.len(), 1);
+            assert_eq!(failed[0].1["eventType"], assistant("")["type"]);
+            assert_eq!(
+                failed[0].1["error"],
+                "test fault at pi_rpc_runtime.route_event"
+            );
+            assert!(
+                failed[0].1["backtrace"]
+                    .as_str()
+                    .is_some_and(|trace| !trace.is_empty())
+            );
+            let published = serde_json::to_string(&events.events()).unwrap();
+            assert!(
+                published.contains("kept") && !published.contains("dropped by the panic"),
+                "{published}"
+            );
+            wait_until("end the turn", || !runtime.is_running(SESSION_ID)).await;
+            runtime.shutdown().await.unwrap();
+        })
+        .await;
+}

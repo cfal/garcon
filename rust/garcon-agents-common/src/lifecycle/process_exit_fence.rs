@@ -8,6 +8,8 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use futures::future::{LocalBoxFuture, join_all};
+use garcon_base::log::create_logger;
+use garcon_base::panic_containment::{ScopeGuard, contain_future, contain_sync, defer, test_fault};
 use garcon_interface::{execution::AgentExecutionAdmission, resources::ExecutorResult};
 use tokio::sync::watch;
 
@@ -122,14 +124,41 @@ impl ProcessExitFence {
         // The reaction on `exited` outlives the attempt: when the exit is
         // observed, it reports the exit, clears the fence, and only then
         // settles what the attempt waits for.
-        let exit = process.exited();
+        let lost_observation = settle_abandoned(&attempt.observed);
+        let exit = contain_sync("process_exit_fence.observe", || {
+            test_fault::maybe_panic("process_exit_fence.observe");
+            process.exited()
+        });
         let map = Rc::clone(&self.pending);
         let key = key.to_owned();
         let finished_attempt = attempt.clone();
         tokio::task::spawn_local(async move {
-            let exited = exit.await.is_ok();
-            if exited {
-                on_exit();
+            let _lost_observation = lost_observation;
+            let exit = match exit {
+                Ok(exit) => {
+                    contain_future("process_exit_fence.wait_exit", async move {
+                        let result = exit.await;
+                        test_fault::maybe_panic("process_exit_fence.wait_exit");
+                        result
+                    })
+                    .await
+                }
+                Err(report) => Err(report),
+            };
+            match exit {
+                Ok(Ok(())) => {}
+                Ok(Err(())) => return,
+                Err(report) => {
+                    report.log(
+                        &create_logger("process-exit-fence"),
+                        "Child exit observation failed",
+                    );
+                    return;
+                }
+            }
+
+            // Exit is confirmed even if the owner's notification fails.
+            let _confirmed = defer(|| {
                 let mut map = map.borrow_mut();
                 if let Some(pending) = map.get_mut(&key) {
                     pending.retain(|other| !Rc::ptr_eq(other, &finished_attempt));
@@ -137,21 +166,34 @@ impl ProcessExitFence {
                         map.remove(&key);
                     }
                 }
+                drop(map);
+                finished_attempt.observed.send_replace(Some(true));
+            });
+            if let Err(report) = contain_sync("process_exit_fence.on_exit", on_exit) {
+                report.log(
+                    &create_logger("process-exit-fence"),
+                    "Child exit callback failed",
+                );
             }
-            finished_attempt.observed.send_replace(Some(exited));
         });
 
         // Exit observation, not signal delivery, releases admission.
+        let abandoned_termination = settle_abandoned(&attempt.outcome);
         let termination = terminate_gracefully(
             Duration::from_millis(self.timings.term_ms),
             Duration::from_millis(self.timings.kill_ms),
             move |signal| {
-                let _ = process.kill(signal);
+                if let Err(report) =
+                    contain_sync("process_exit_fence.signal", || process.kill(signal))
+                {
+                    report.log(&create_logger("process-exit-fence"), "Child signal failed");
+                }
                 Ok::<_, std::convert::Infallible>(())
             },
             move |deadline| exited_by(observed_by_attempt.clone(), deadline),
         );
         tokio::task::spawn_local(async move {
+            let _abandoned_termination = abandoned_termination;
             attempt
                 .outcome
                 .send_replace(Some(termination.await.is_ok_and(|exit| exit.is_some())));
@@ -254,6 +296,20 @@ impl ProcessExitFence {
             .await;
         }
     }
+}
+
+fn settle_abandoned(sender: &watch::Sender<Option<bool>>) -> ScopeGuard<impl FnOnce() + use<>> {
+    let sender = sender.clone();
+    defer(move || {
+        sender.send_if_modified(|outcome| {
+            if outcome.is_none() {
+                *outcome = Some(false);
+                true
+            } else {
+                false
+            }
+        });
+    })
 }
 
 async fn exited_by(
@@ -614,6 +670,72 @@ mod tests {
                 );
                 assert!(fence.assert_clear("lost").is_err());
                 fence.assert_clear("confirmed").unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_observer_panic_reports_only_the_unconfirmed_child() {
+        LocalSet::new()
+            .run_until(async {
+                for site in ["process_exit_fence.observe", "process_exit_fence.wait_exit"] {
+                    let fence = ProcessExitFence::new(PATIENT);
+                    let lost = Scripted::new();
+                    let healthy = Scripted::new();
+                    let _fault = test_fault::arm_once(site);
+                    let lost_attempt = fence.terminate("lost", lost.clone(), || {});
+                    // Only the lost observer can reach the post-await site until this settles.
+                    lost.exit.send_replace(Some(Ok(())));
+                    assert!(!lost_attempt.await);
+                    let next = fence.terminate("healthy", healthy.clone(), || {});
+
+                    let mut drain = std::pin::pin!(fence.drain());
+                    assert!(futures::poll!(&mut drain).is_pending());
+                    healthy.exit.send_replace(Some(Ok(())));
+                    let error = tokio::time::timeout(Duration::from_secs(1), drain)
+                        .await
+                        .expect("an observer panic left drain pending")
+                        .unwrap_err();
+                    assert_eq!(error.keys(), ["lost"]);
+                    assert!(fence.assert_clear("lost").is_err());
+                    fence.assert_clear("healthy").unwrap();
+                    assert!(next.await);
+                }
+            })
+            .await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_panicking_exit_callback_still_releases_the_confirmed_attempt() {
+        LocalSet::new()
+            .run_until(async {
+                let fence = ProcessExitFence::new(PATIENT);
+                let first = Scripted::new();
+                let second = Scripted::new();
+                let _fault = test_fault::arm_once("process_exit_fence.on_exit");
+                let reached_tail = Rc::new(Cell::new(false));
+                let a = fence.terminate("session", first.clone(), {
+                    let reached_tail = reached_tail.clone();
+                    move || {
+                        test_fault::maybe_panic("process_exit_fence.on_exit");
+                        reached_tail.set(true);
+                    }
+                });
+                let b = fence.terminate("session", second.clone(), || {});
+                first.exit.send_replace(Some(Ok(())));
+                assert!(a.await);
+                assert!(!reached_tail.get());
+                assert!(fence.assert_clear("session").is_err());
+
+                let mut drain = std::pin::pin!(fence.drain());
+                assert!(futures::poll!(&mut drain).is_pending());
+                second.exit.send_replace(Some(Ok(())));
+                tokio::time::timeout(Duration::from_secs(1), drain)
+                    .await
+                    .expect("a callback panic left drain pending")
+                    .unwrap();
+                assert!(b.await);
+                fence.assert_clear("session").unwrap();
             })
             .await;
     }

@@ -12,8 +12,13 @@ use garcon_agents_common::execution::{
     admission::assert_execution_open,
     producer_adapter::failure_detail,
     resource_table::{AgentResourceTable, DEFAULT_AGENT_RESOURCE_LIMIT},
+    runtime_events::{log_contained_panic, panic_error},
 };
-use garcon_base::{event_loop::microtask_hop, listener_set::ListenerSet};
+use garcon_base::{
+    event_loop::microtask_hop,
+    listener_set::ListenerSet,
+    panic_containment::{contain_future, contain_sync, defer, test_fault},
+};
 use garcon_contract::{
     chat_message_coercion::{ChatContentMode, ChatMessageMetadata},
     chat_types::{
@@ -224,38 +229,62 @@ impl ShellExecution {
             .borrow_mut()
             .insert(chat.clone(), invocation.clone());
         let state = self.0.clone();
+        // Settle and release run however the task ends, even unpolled; a settled task
+        // releases the chat, delivers the terminal and only then settles, as the original does.
+        let settle = defer({
+            let (state, invocation) = (state.clone(), invocation.clone());
+            move || {
+                if invocation.binding.detached.get() {
+                    let _ = state.bindings.delete(&invocation.binding.reference);
+                }
+                invocation.settled.cancel();
+            }
+        });
+        let release = defer({
+            let (state, invocation) = (state.clone(), invocation.clone());
+            let chat = request.context.chat_id.clone();
+            move || {
+                if let Ok(mut active) = state.active.try_borrow_mut()
+                    && active
+                        .get(&chat)
+                        .is_some_and(|current| Rc::ptr_eq(current, &invocation))
+                {
+                    active.shift_remove(&chat);
+                }
+                let _ = state.handles.delete(&invocation.handle);
+            }
+        });
         tokio::task::spawn_local(async move {
-            let terminal = state
-                .run(&invocation, &request, command)
-                .await
-                .unwrap_or_else(|error| {
-                    run_ended(
-                        &request,
-                        AgentRunOutcome::Failed {
-                            error: Some(failure_detail(error.as_ref())),
-                        },
-                        None,
-                    )
-                });
+            // A panicking run fails like a thrown error.
+            let terminal = match contain_future(
+                "shell_execution.run",
+                state.run(&invocation, &request, command),
+            )
+            .await
+            {
+                Ok(result) => result,
+                Err(report) => {
+                    log_contained_panic(&*state.logger, "Shell run failed", &report);
+                    Err(panic_error(&report))
+                }
+            }
+            .unwrap_or_else(|error| {
+                run_ended(
+                    &request,
+                    AgentRunOutcome::Failed {
+                        error: Some(failure_detail(error.as_ref())),
+                    },
+                    None,
+                )
+            });
             // The original schedules terminal delivery through the run promise's
             // catch and then continuations, after queued session observers.
             microtask_hop().await;
             microtask_hop().await;
-            if state
-                .active(&request.context.chat_id)
-                .is_some_and(|active| Rc::ptr_eq(&active, &invocation))
-            {
-                state
-                    .active
-                    .borrow_mut()
-                    .shift_remove(&request.context.chat_id);
-            }
-            let _ = state.handles.delete(&invocation.handle);
+            test_fault::maybe_panic("shell_execution.settle");
+            release.run_now();
             state.emit(&invocation.binding, provider(terminal));
-            if invocation.binding.detached.get() {
-                let _ = state.bindings.delete(&invocation.binding.reference);
-            }
-            invocation.settled.cancel();
+            settle.run_now();
         });
         Ok(handle)
     }
@@ -361,11 +390,17 @@ impl State {
             event,
         };
         for listener in self.listeners.snapshot() {
-            if let Err(error) = listener(notice.clone()) {
-                self.logger.warn(
+            match contain_sync("shell_execution.publish", || listener(notice.clone())) {
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => self.logger.warn(
                     "Shell transcript publication failed; native history retained",
                     Some(&reason(error.as_ref())),
-                );
+                ),
+                Err(report) => log_contained_panic(
+                    &*self.logger,
+                    "Shell transcript publication failed; native history retained",
+                    &report,
+                ),
             }
         }
         true
@@ -524,6 +559,7 @@ impl State {
                 signal: &invocation.cancellation,
                 environment: None,
                 output: &mut |channel, content| {
+                    test_fault::maybe_panic("shell_execution.output");
                     let (index, format) = if channel == CommandOutputChannel::Stdout {
                         (0, command.format)
                     } else {

@@ -7,6 +7,8 @@ use std::task::Poll;
 
 use async_trait::async_trait;
 use garcon_base::errors::{NamedError, error_metadata};
+use garcon_base::log::create_logger;
+use garcon_base::panic_containment::{contain_future, defer, test_fault};
 use garcon_contract::agent_execution::AgentAttachment;
 use garcon_contract::chat_modes::ThinkingMode;
 use garcon_contract::chat_types::{AssistantMessage, ChatMessage};
@@ -21,7 +23,8 @@ use tokio::task::spawn_local;
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
 use crate::execution::runtime_events::{
-    AgentRuntimeEvent, AgentRuntimeOperation, ProviderRunOutcome, runtime_rows,
+    AgentRuntimeEvent, AgentRuntimeOperation, ProviderRunOutcome, panic_error, publish_contained,
+    runtime_rows,
 };
 use crate::shared::idle_session_purger::{
     DEFAULT_IDLE_SESSION_MAX_AGE_MS, DEFAULT_IDLE_SESSION_PURGE_INTERVAL_MS, IdleSessionPurger,
@@ -257,6 +260,12 @@ impl<P: DirectChatProtocol + 'static> DirectChatRuntimeBase<P> {
             session.mark_running();
             session.history_needs_refresh
         };
+        // Marks the session idle unless the turn succeeds, as the original's catch does.
+        let mut idle_unless_succeeded = defer(|| {
+            if let Ok(mut session) = session.try_borrow_mut() {
+                session.mark_idle();
+            }
+        });
         let result = async {
             if refresh {
                 let records = self.load_required(&request).await?;
@@ -278,11 +287,12 @@ impl<P: DirectChatProtocol + 'static> DirectChatRuntimeBase<P> {
             self.mark_replacement_history_stale(&request.agent_session_id, &session);
             self.assert_open()?;
             assert_direct_execution_open(&request.execution)?;
+            test_fault::maybe_panic("direct_chat_runtime.resume");
             self.run_turn_internal(&session, &request.execution).await
         }
         .await;
-        if result.is_err() {
-            session.borrow_mut().mark_idle();
+        if result.is_ok() {
+            idle_unless_succeeded.disarm();
         }
         result
     }
@@ -498,9 +508,29 @@ impl<P: DirectChatProtocol + 'static> DirectChatRuntimeBase<P> {
             finish_aborted_turn(session, &operation);
             return Ok(());
         }
-        let result = self.complete_turn(&id, session, request, &operation).await;
+        // Settles the session as the original's finally does, however the turn ends.
+        let _settled = defer(|| {
+            if let Ok(mut session) = session.try_borrow_mut() {
+                session.is_finalizing = false;
+                session.mark_idle();
+            }
+        });
+        // A panicking turn fails its run like a thrown error.
+        let result = match contain_future(
+            "direct_chat_runtime.turn",
+            self.complete_turn(&id, session, request, &operation),
+        )
+        .await
+        {
+            Ok(result) => result,
+            Err(report) => {
+                report.log(&create_logger("direct-chat-runtime"), "Direct turn failed");
+                Err(panic_error(&report))
+            }
+        };
+        test_fault::maybe_panic("direct_chat_runtime.settle");
         let aborted = session.borrow().aborted;
-        let result = match result {
+        match result {
             Ok(()) => Ok(()),
             Err(_) if aborted => {
                 finish_aborted_turn(session, &operation);
@@ -520,11 +550,7 @@ impl<P: DirectChatProtocol + 'static> DirectChatRuntimeBase<P> {
                 );
                 Err(error)
             }
-        };
-        let mut session = session.borrow_mut();
-        session.is_finalizing = false;
-        session.mark_idle();
-        result
+        }
     }
 
     async fn complete_turn(
@@ -621,11 +647,17 @@ fn user_input(id: &str, request: &mut DirectExecutionRequest) -> DirectUserInput
 }
 
 fn finish(operation: &AgentRuntimeOperation, outcome: ProviderRunOutcome) {
-    (operation.publish)(AgentRuntimeEvent::RunEnded {
+    let ended = AgentRuntimeEvent::RunEnded {
         run_id: operation.run_id.clone(),
         outcome,
         working_directory: None,
-    });
+    };
+    if let Err(report) = publish_contained(&operation.publish, ended) {
+        report.log(
+            &create_logger("direct-chat-runtime"),
+            "Direct publisher rejected an event",
+        );
+    }
 }
 
 fn finish_aborted_turn<T>(session: &Session<T>, operation: &AgentRuntimeOperation) {
