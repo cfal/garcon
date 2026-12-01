@@ -1,19 +1,15 @@
 //! Native serving of the SPA's static assets: the `/_app/*`, `/icons/*`, and
 //! `/service-worker.js` routes of `server/controller/routes/static.ts`.
-//!
-//! The front door offers this unit only canonical requests without a `Range`
-//! header (`native.rs`, ADR-004, ADR-005). Of those it claims the routes above
-//! for extensions in the table below; it proxies other extensions.
 
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::rc::Rc;
 
 use bytes::Bytes;
 use garcon_js::path::native;
 use hyper::header::{
     CACHE_CONTROL, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_TYPE, HeaderMap, HeaderValue,
 };
-use hyper::{Method, Response, StatusCode};
+use hyper::{Response, StatusCode};
 
 use crate::app_title::{PublicAppTitle, apply_manifest_title, inject_app_title_into_shell};
 use crate::asset_cache::{AssetCache, CachedAsset, FileVersion};
@@ -22,8 +18,7 @@ use crate::file_response::FileResponseBody;
 use crate::http_route_types::RouteBody;
 
 /// Content types Bun assigns to file responses, for the extensions a web build
-/// contains. Bun adds `Content-Disposition` to some other types, so unlisted
-/// extensions fall back rather than guessing.
+/// contains. Bun adds `Content-Disposition` to some unlisted types.
 const CONTENT_TYPES: [(&str, &str); 21] = [
     ("avif", "image/avif"),
     ("css", "text/css;charset=utf-8"),
@@ -48,16 +43,8 @@ const CONTENT_TYPES: [(&str, &str); 21] = [
     ("woff2", "font/woff2"),
 ];
 
-const STATIC_PREFIXES: [&str; 2] = ["/_app/", "/icons/"];
 const SERVICE_WORKER: &str = "/service-worker.js";
 const RUNTIME_BASE_PATH_TOKEN: &str = "__GARCON_RUNTIME_BASE_PATH__";
-
-/// A request path this unit serves, relative to the web build.
-#[derive(Debug, PartialEq, Eq)]
-pub struct AssetRequest<'a> {
-    pathname: &'a str,
-    content_type: &'static str,
-}
 
 fn content_type_for(pathname: &str) -> Option<&'static str> {
     let file_name = pathname.rsplit('/').next()?;
@@ -66,25 +53,6 @@ fn content_type_for(pathname: &str) -> Option<&'static str> {
         .iter()
         .find(|(candidate, _)| extension.eq_ignore_ascii_case(candidate))
         .map(|(_, content_type)| *content_type)
-}
-
-/// Returns the asset request when this unit serves `pathname`, a canonical
-/// request path with the base path already removed.
-pub fn claim<'a>(method: &Method, pathname: &'a str) -> Option<AssetRequest<'a>> {
-    if method != Method::GET && method != Method::HEAD {
-        return None;
-    }
-    let routed = pathname == SERVICE_WORKER
-        || STATIC_PREFIXES
-            .iter()
-            .any(|prefix| pathname.len() > prefix.len() && pathname.starts_with(prefix));
-    if !routed {
-        return None;
-    }
-    Some(AssetRequest {
-        pathname,
-        content_type: content_type_for(pathname)?,
-    })
 }
 
 /// Mirrors `cacheHeaders`, including its case-sensitive extension match.
@@ -168,33 +136,6 @@ async fn resolve(build_dir: &Path, pathname: &str) -> Option<(PathBuf, std::fs::
     .flatten()
 }
 
-/// Serves the asset, from `cache` when this version of the file is cached.
-/// Returns the file version alongside the response so its encodings can be
-/// cached too.
-pub async fn serve(
-    build_dir: &Path,
-    request: &AssetRequest<'_>,
-    cache: &AssetCache,
-) -> (NativeResponse, Option<FileVersion>) {
-    let Some((path, metadata)) = resolve(build_dir, request.pathname).await else {
-        return (not_found(), None);
-    };
-    let version = FileVersion::of(path, &metadata);
-    let contents = match cache.contents(&version) {
-        Some(contents) => contents,
-        None => {
-            let Ok(contents) = tokio::fs::read(&version.path).await else {
-                return (not_found(), None);
-            };
-            let contents = Bytes::from(contents);
-            cache.store_contents(&version, &contents);
-            contents
-        }
-    };
-    let response = file_response(request.pathname, request.content_type, contents);
-    (response, Some(version))
-}
-
 fn file_response(pathname: &str, content_type: &'static str, contents: Bytes) -> NativeResponse {
     NativeResponse {
         status: StatusCode::OK,
@@ -271,12 +212,11 @@ pub async fn serve_manifest(
     ))
 }
 
-/// Serves a path selected by the controller's static route table. Unlike the
-/// front door, the controller has to answer files with unlisted extensions.
+/// Serves a path selected by the controller's static route table.
 pub(crate) async fn serve_path(
     build_dir: &Path,
     pathname: &str,
-    cache: Option<&Arc<AssetCache>>,
+    cache: Option<&Rc<AssetCache>>,
 ) -> Response<RouteBody> {
     let missing = || {
         let missing = not_found();
@@ -307,9 +247,7 @@ pub(crate) async fn serve_path(
     }
     let (mut response, length) = if let Some((bytes, asset)) = cached {
         let length = bytes.len() as u64;
-        let mut response = Response::new(RouteBody::Buffered(Some(bytes)));
-        response.extensions_mut().insert(asset);
-        (response, length)
+        (Response::new(RouteBody::Cached(bytes, asset)), length)
     } else {
         let Ok(file) = FileResponseBody::open(&path).await else {
             return missing();
@@ -433,26 +371,6 @@ mod tests {
     }
 
     #[test]
-    fn claims_its_routes_for_known_extensions() {
-        let claimed = |path| claim(&Method::GET, path).is_some();
-        assert!(claimed("/_app/immutable/entry/start.js"));
-        assert!(claimed("/_app/version.json"));
-        assert!(claimed("/icons/icon.SVG"));
-        assert!(claimed("/service-worker.js"));
-        assert!(claim(&Method::HEAD, "/icons/icon.svg").is_some());
-        assert!(claim(&Method::POST, "/icons/icon.svg").is_none());
-        for fallback in [
-            "/_app/",
-            "/_app",
-            "/_app/immutable/assets/no-extension",
-            "/_app/immutable/assets/file.bin",
-            "/index.html",
-        ] {
-            assert!(!claimed(fallback), "{fallback} should fall back");
-        }
-    }
-
-    #[test]
     fn cache_headers_match_the_original() {
         assert_eq!(
             cache_control("/_app/immutable/x.js"),
@@ -486,12 +404,8 @@ mod tests {
             build.join("_app/leak.json"),
         )
         .unwrap();
-        let request = claim(&Method::GET, "/_app/leak.json").unwrap();
         assert_eq!(
-            serve(&build, &request, &AssetCache::new(1 << 20))
-                .await
-                .0
-                .status,
+            serve_path(&build, "/_app/leak.json", None).await.status(),
             StatusCode::NOT_FOUND
         );
     }
@@ -548,25 +462,27 @@ mod tests {
 
     #[tokio::test]
     async fn native_assets_reuse_encoded_bytes_until_the_file_changes() {
+        use http::Method;
         use http::header::ACCEPT_ENCODING;
         let root = tempfile::tempdir().unwrap();
         let name = "/service-worker.js";
         let path = root.path().join("service-worker.js");
         let input = vec![b'x'; 2048];
         tokio::fs::write(&path, &input).await.unwrap();
-        let cache = Arc::new(AssetCache::new(1 << 20));
+        let cache = Rc::new(AssetCache::new(1 << 20));
         let mut request = HeaderMap::new();
         request.insert(ACCEPT_ENCODING, HeaderValue::from_static("gzip"));
         let get = || async {
             let reply = serve_path(root.path(), name, Some(&cache)).await;
-            let (parts, RouteBody::Buffered(contents)) = reply.into_parts() else {
+            let (parts, RouteBody::Cached(contents, asset)) = reply.into_parts() else {
                 panic!("cacheable asset must be buffered");
             };
-            crate::compression::finish_native(
+            crate::compression::finish_native_buffered(
                 &Method::GET,
                 &request,
-                Response::from_parts(parts, contents),
+                Response::from_parts(parts, Some(contents)),
                 true,
+                Some(asset),
             )
             .await
             .unwrap()
@@ -595,7 +511,7 @@ mod tests {
             crate::compression::Encoding::Gzip.decode(&latest).unwrap(),
             replacement
         );
-        let small = Arc::new(AssetCache::new(input.len() - 1));
+        let small = Rc::new(AssetCache::new(input.len() - 1));
         assert!(matches!(
             serve_path(root.path(), name, Some(&small))
                 .await

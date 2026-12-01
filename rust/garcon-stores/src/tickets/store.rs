@@ -16,7 +16,7 @@ use crate::private_sqlite::{
     configure_durable_sqlite, open_private_sqlite_database, secure_private_sqlite_sidecars,
 };
 
-use super::errors::{MissingChatAuthority, Result, ticket_storage_unavailable};
+use super::errors::{Result, ticket_storage_unavailable};
 use super::schema::TICKET_SCHEMA_V1;
 
 #[derive(Default)]
@@ -67,9 +67,7 @@ impl TicketStore {
             operation(database)
         };
         match result {
-            Err(error)
-                if !is_domain_error(error.as_ref()) && !error.is::<MissingChatAuthority>() =>
-            {
+            Err(error) if !is_domain_error(error.as_ref()) => {
                 create_logger("ticket-store").warn(&format!(
                     "Ticket storage fenced. {{ errorCode: {} }}",
                     diagnostic_error_code(ErrorInput::Error(error.as_ref()))

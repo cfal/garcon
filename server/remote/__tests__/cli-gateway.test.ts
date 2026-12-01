@@ -49,6 +49,20 @@ async function fixture(routes: RouteMap = {}, workspaceName: string | null = 'wo
   return { root, dataDir, gateway, discover, call, replace, deny() { allowed = false; }, disconnect() { live?.close(); live = null; } };
 }
 
+test('an allowlisted operation with no mounted handler returns a retryable service error', async () => {
+  const f = await fixture();
+  const response = await f.call('/api/v1/chats');
+  expect(response.status).toBe(503);
+  expect(response.headers.get('Content-Type')).toBe('application/json;charset=utf-8');
+  expect(response.headers.get('Cache-Control')).toBe('no-store');
+  expect(response.headers.get('Connection')).toBe('close');
+  expect(response.headers.get('Retry-After')).toBeNull();
+  expect(await response.json()).toEqual({
+    success: false, error: 'Controller CLI services are not initialized',
+    errorCode: 'CLI_CONTROLLER_UNAVAILABLE', retryable: true,
+  });
+});
+
 test.each([
   ['INVALID_SETTINGS', 422, false],
   ['SESSION_BUSY', 409, true],

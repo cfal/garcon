@@ -26,7 +26,7 @@ use garcon_link::{
     rpc_lane::RpcLane,
 };
 use http_body_util::{BodyExt, Full};
-use hyper::{Method, Request, client::conn::http1};
+use hyper::{HeaderMap, Method, Request, client::conn::http1, header};
 use hyper_util::rt::TokioIo;
 use remote_faults::cli::{CONTROLLER, bind_dispatcher, gateway};
 use serde_json::{Value, json};
@@ -106,6 +106,16 @@ async fn request_with_body(
     path: &str,
     body: Bytes,
 ) -> (u16, Value) {
+    let (status, _, body) = request_json(endpoint, method, path, body).await;
+    (status, body)
+}
+
+async fn request_json(
+    endpoint: &RuntimeEndpoint,
+    method: Method,
+    path: &str,
+    body: Bytes,
+) -> (u16, HeaderMap, Value) {
     let addr = endpoint.base_url.strip_prefix("http://").unwrap();
     let socket = TcpStream::connect(addr).await.unwrap();
     let (mut sender, conn) = http1::handshake(TokioIo::new(socket)).await.unwrap();
@@ -127,11 +137,38 @@ async fn request_with_body(
         )
         .await
         .unwrap();
-    let status = response.status().as_u16();
-    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let (parts, body) = response.into_parts();
+    let bytes = body.collect().await.unwrap().to_bytes();
     drop(sender);
     driver.await.unwrap().unwrap();
-    (status, garcon_js::json::from_slice(&bytes).unwrap())
+    (
+        parts.status.as_u16(),
+        parts.headers,
+        garcon_js::json::from_slice(&bytes).unwrap(),
+    )
+}
+
+remote_fault_test! {
+async fn missing_cli_handler_returns_the_original_retryable_service_error() {
+    let adapter = HttpControllerCliRoutes::new(&RouteMap::new());
+    remote_faults::in_both_directions_with_reverse_requests(
+        bind_dispatcher(Rc::new(adapter)),
+        async |fixture| {
+            let endpoint = gateway(fixture).await;
+            let (status, headers, body) =
+                request_json(&endpoint, Method::GET, "/api/v1/chats", Bytes::new()).await;
+            assert_eq!(status, 503);
+            assert_eq!(headers[header::CONTENT_TYPE], "application/json;charset=utf-8");
+            assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+            assert_eq!(headers[header::CONNECTION], "close");
+            assert!(!headers.contains_key(header::RETRY_AFTER));
+            assert_eq!(body, json!({
+                "success": false, "error": "Controller CLI services are not initialized",
+                "errorCode": "CLI_CONTROLLER_UNAVAILABLE", "retryable": true,
+            }));
+        },
+    ).await;
+}
 }
 
 remote_fault_test! {
@@ -163,7 +200,7 @@ async fn forwarded_receipts_fit_escaped_output_without_losing_success() {
     }
     let routes = create_agent_turn_receipt_routes(ledger);
     let direct = &routes[PATH][&Method::GET].handler;
-    let adapter = HttpControllerCliRoutes::new(&routes, None);
+    let adapter = HttpControllerCliRoutes::new(&routes);
     remote_faults::in_both_directions_with_reverse_requests(
         bind_dispatcher(Rc::new(adapter)),
         async |fixture| {
@@ -239,7 +276,7 @@ async fn encoded_request_limits_precede_route_effects_and_raw_errors_stay_opaque
     });
     let adapter = HttpControllerCliRoutes::new(&RouteMap::from([
         ("/api/v1/chats/run".into(), [(Method::POST, route)].into()),
-    ]), None);
+    ]));
     remote_faults::in_both_directions_with_reverse_requests(
         bind_dispatcher(Rc::new(adapter)),
         async |fixture| {

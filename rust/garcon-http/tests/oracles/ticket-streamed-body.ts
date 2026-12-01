@@ -34,7 +34,6 @@ async function start(build: ServerBuild, root: string, httpBodyLimit: number) {
     env: {
       HOME: home, PATH: process.env.PATH ?? '', LANG: 'C.UTF-8', TZ: 'UTC',
       GARCON_WEB_BUILD_DIR: join(repo, 'rust/parity/fixtures/web-build'),
-      GARCON_RS_CONTROLLER: 'native',
       GARCON_HTTP_IDLE_TIMEOUT_SECONDS: '2',
       GARCON_MAX_REQUEST_BODY_SIZE: String(httpBodyLimit),
     },

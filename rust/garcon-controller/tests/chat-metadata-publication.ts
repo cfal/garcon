@@ -17,7 +17,6 @@ for (const build of [originalBuild(), commandBuild(binary)]) {
   const server = await startServer(root, build, {
     files: { ...tags.server.files, ...parents.server.files },
     auth: 'disabled',
-    environment: { GARCON_RS_CONTROLLER: 'native' },
   });
   const socket = new WebSocket(server.baseUrl.replace(/^http/, 'ws') + '/ws');
   const opened = Promise.withResolvers<void>();

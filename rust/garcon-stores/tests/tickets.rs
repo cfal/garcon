@@ -28,7 +28,6 @@ use garcon_stores::{
             TicketAuthority, TicketCaller, TicketPrincipal, derive_ticket_caller,
             ticket_authority_key, ticket_fingerprint,
         },
-        errors::MissingChatAuthority,
         service::{TicketService, TicketServiceOptions},
         store::{TicketStore, TicketStoreOptions},
     },
@@ -53,7 +52,7 @@ fn caller(from_chat: Option<&str>) -> TicketCaller {
 
 fn options() -> TicketServiceOptions {
     TicketServiceOptions {
-        chat_exists: None,
+        chat_exists: Rc::new(|_| false),
         commands_enabled: Rc::new(|| true),
         on_invalidated: None,
         clock: Rc::new(ManualClock::new(1_735_776_000_000)),
@@ -707,14 +706,14 @@ fn database_bytes(directory: &Path) -> (Vec<u8>, Vec<u8>) {
 }
 
 #[test]
-fn reaches_missing_authority_after_admission_and_operation_lookup_without_consuming_state() {
+fn checks_unknown_chats_after_admission_and_operation_lookup_without_consuming_state() {
     let root = tempfile::tempdir().unwrap();
     let chat = "1000000000000001";
     let payload = json!({"action":"create","input":{"project":"project","title":"Seeded","assignee":{"kind":"chat","chatId":chat}}});
     let first = TicketService::new(
         TicketStore::open(root.path(), TicketStoreOptions::default()).unwrap(),
         TicketServiceOptions {
-            chat_exists: Some(Rc::new(move |id| id == chat)),
+            chat_exists: Rc::new(move |id| id == chat),
             ..options()
         },
     );
@@ -787,11 +786,13 @@ fn reaches_missing_authority_after_admission_and_operation_lookup_without_consum
     let before = database_bytes(root.path());
     for from_chat in [None, Some(chat)] {
         let deferred = request(tickets.store_id(), 2, payload.clone(), from_chat);
-        assert!(
-            tickets
-                .execute_http(deferred, caller(from_chat), &signal)
-                .unwrap_err()
-                .is::<MissingChatAuthority>()
+        assert_eq!(
+            code(
+                tickets
+                    .execute_http(deferred, caller(from_chat), &signal)
+                    .unwrap_err()
+            ),
+            ErrorCode::TICKET_CHAT_NOT_FOUND,
         );
         assert_eq!(database_bytes(root.path()), before);
     }

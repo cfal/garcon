@@ -1,7 +1,6 @@
-//! Response compression for natively served routes. Ports the compression
+//! Response compression for controller routes. Ports the compression
 //! half of `server/controller/lib/http-compression.ts`; rules and their order
-//! match the original so recorded headers replay exactly. The front door
-//! proxies requests with a `Range` header (see ADR-005).
+//! match the original so recorded headers replay exactly.
 
 use std::io::{Read, Write};
 
@@ -9,13 +8,12 @@ use bytes::Bytes;
 use garcon_base::http_body::fetch_header_value;
 use garcon_js::js::{trim, trim_end, trim_start};
 use http::header::{
-    ACCEPT_ENCODING, ACCEPT_RANGES, AsHeaderName, CACHE_CONTROL, CONTENT_ENCODING, CONTENT_LENGTH,
-    CONTENT_RANGE, CONTENT_TYPE, ETAG, HeaderMap, HeaderValue, IF_RANGE, RANGE, TRANSFER_ENCODING,
-    VARY,
+    ACCEPT_ENCODING, ACCEPT_RANGES, CACHE_CONTROL, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_RANGE,
+    CONTENT_TYPE, ETAG, HeaderMap, HeaderValue, IF_RANGE, RANGE, TRANSFER_ENCODING, VARY,
 };
 use http::{Method, Response, StatusCode};
 
-use crate::asset_cache::{AssetCache, CachedAsset, FileVersion, compress_off_runtime};
+use crate::asset_cache::{CachedAsset, compress_off_runtime};
 use crate::file_response::{FileResponseBody, HttpResponseBody, buffered_body};
 
 const MIN_COMPRESSED_BYTES: usize = 1024;
@@ -99,20 +97,6 @@ pub struct NativeResponse {
     pub status: StatusCode,
     pub headers: HeaderMap,
     pub body: Bytes,
-}
-
-impl NativeResponse {
-    /// Sets the headers the response is sent with: an uncompressed body
-    /// declares its length for every method, so HEAD carries the length of
-    /// the GET representation, as Bun sends it.
-    pub fn framed(mut self) -> Self {
-        if !self.headers.contains_key(CONTENT_ENCODING)
-            && !self.headers.contains_key(CONTENT_LENGTH)
-        {
-            self.headers.insert(CONTENT_LENGTH, self.body.len().into());
-        }
-        self
-    }
 }
 
 /// JavaScript `Number()` over the characters the original's regex admits,
@@ -206,11 +190,6 @@ fn has_no_transform(cache_control: Option<&str>) -> bool {
     })
 }
 
-/// A single field for the front door's shadow diagnostic, not a Fetch header read.
-pub fn header<K: AsHeaderName>(headers: &HeaderMap, name: K) -> Option<&str> {
-    headers.get(name).and_then(|value| value.to_str().ok())
-}
-
 fn declared_length(headers: &HeaderMap) -> Option<f64> {
     let value = fetch_header_value(headers, &CONTENT_LENGTH)?;
     let value = trim(&value);
@@ -276,43 +255,6 @@ fn weaken_strong_etag(headers: &mut HeaderMap) {
         .filter(|etag| !etag.is_empty() && !etag.starts_with("W/"))
     {
         headers.insert(ETAG, header_value(format!("W/{etag}")));
-    }
-}
-
-/// Applies the original's compression rules to a front-door response.
-pub async fn finish(
-    method: &Method,
-    request: &HeaderMap,
-    response: NativeResponse,
-    enabled: bool,
-    cached: Option<(&AssetCache, &FileVersion)>,
-) -> NativeResponse {
-    if should_skip(method, response.status, &response.headers, enabled) {
-        return response;
-    }
-    let mut response = response;
-    let Some(encoding) =
-        negotiate_encoding(fetch_header_value(request, &ACCEPT_ENCODING).as_deref())
-    else {
-        append_vary_accept_encoding(&mut response.headers);
-        return response;
-    };
-    let compressed = match encode(encoding, response.body.clone(), cached).await {
-        Ok(compressed) => compressed,
-        Err(_) => return response,
-    };
-    apply_encoding(&mut response, encoding, compressed);
-    response
-}
-
-async fn encode(
-    encoding: Encoding,
-    body: Bytes,
-    cached: Option<(&AssetCache, &FileVersion)>,
-) -> std::io::Result<Bytes> {
-    match cached {
-        Some((cache, version)) => cache.encode(version, encoding, body).await,
-        None => compress_off_runtime(encoding, body).await,
     }
 }
 
@@ -459,6 +401,16 @@ pub async fn finish_native(
     response: Response<Option<Bytes>>,
     enabled: bool,
 ) -> std::io::Result<Response<Option<Bytes>>> {
+    finish_native_buffered(method, request, response, enabled, None).await
+}
+
+pub(crate) async fn finish_native_buffered(
+    method: &Method,
+    request: &HeaderMap,
+    response: Response<Option<Bytes>>,
+    enabled: bool,
+    cached: Option<CachedAsset>,
+) -> std::io::Result<Response<Option<Bytes>>> {
     let (mut parts, body) = response.into_parts();
     let Some(body) = body else {
         return Ok(Response::from_parts(parts, None));
@@ -486,15 +438,11 @@ pub async fn finish_native(
         if let Some(encoding) =
             negotiate_encoding(fetch_header_value(request, &ACCEPT_ENCODING).as_deref())
         {
-            let cached = parts.extensions.remove::<CachedAsset>();
-            let compressed = encode(
-                encoding,
-                response.body.clone(),
-                cached
-                    .as_ref()
-                    .map(|asset| (asset.cache.as_ref(), &asset.version)),
-            )
-            .await?;
+            let body = response.body.clone();
+            let compressed = match cached {
+                Some(asset) => asset.cache.encode(&asset.version, encoding, body).await?,
+                None => compress_off_runtime(encoding, body).await?,
+            };
             apply_encoding(&mut response, encoding, compressed);
             stream_framing(&mut response.headers);
         } else {
@@ -619,12 +567,21 @@ mod tests {
                 body: Bytes::from_static(b"{}"),
             }
         };
-        let declared = finish(&Method::GET, &request, small(true), true, None).await;
-        assert!(!declared.headers.contains_key(CONTENT_ENCODING));
-        assert!(!declared.headers.contains_key(VARY));
-        let undeclared = finish(&Method::GET, &request, small(false), true, None).await;
-        assert_eq!(undeclared.headers.get(CONTENT_ENCODING).unwrap(), "gzip");
-        assert_eq!(undeclared.headers.get(VARY).unwrap(), "Accept-Encoding");
+        let declared = finish_asset(&request, small(true)).await;
+        assert!(!declared.headers().contains_key(CONTENT_ENCODING));
+        assert!(!declared.headers().contains_key(VARY));
+        let undeclared = finish_asset(&request, small(false)).await;
+        assert_eq!(undeclared.headers()[CONTENT_ENCODING], "gzip");
+        assert_eq!(undeclared.headers()[VARY], "Accept-Encoding");
+    }
+
+    async fn finish_asset(request: &HeaderMap, asset: NativeResponse) -> Response<Option<Bytes>> {
+        let mut response = Response::new(Some(asset.body));
+        *response.status_mut() = asset.status;
+        *response.headers_mut() = asset.headers;
+        finish_native(&Method::GET, request, response, true)
+            .await
+            .unwrap()
     }
 
     fn asset() -> NativeResponse {
@@ -642,15 +599,15 @@ mod tests {
             let mut request = HeaderMap::new();
             request.append(ACCEPT_ENCODING, HeaderValue::from_static(first));
             request.append(ACCEPT_ENCODING, HeaderValue::from_static(second));
-            let response = finish(&Method::GET, &request, asset(), true, None).await;
+            let response = finish_asset(&request, asset()).await;
             assert_eq!(
                 response
-                    .headers
+                    .headers()
                     .get(CONTENT_ENCODING)
                     .and_then(|value| value.to_str().ok()),
                 expected
             );
-            assert_eq!(response.headers[VARY], "Accept-Encoding");
+            assert_eq!(response.headers()[VARY], "Accept-Encoding");
         }
     }
 
@@ -665,8 +622,8 @@ mod tests {
         untouched
             .headers
             .append(CACHE_CONTROL, HeaderValue::from_static("no-transform"));
-        let untouched = finish(&Method::GET, &request, untouched, true, None).await;
-        assert!(!untouched.headers.contains_key(VARY));
+        let untouched = finish_asset(&request, untouched).await;
+        assert!(!untouched.headers().contains_key(VARY));
 
         let mut response = asset();
         for (name, values) in [
@@ -681,11 +638,11 @@ mod tests {
                     .append(&name, HeaderValue::from_static(value));
             }
         }
-        let response = finish(&Method::GET, &request, response, true, None).await;
-        assert_eq!(response.headers[CONTENT_ENCODING], "gzip");
-        assert_eq!(response.headers[VARY], "Origin, Cookie, Accept-Encoding");
-        assert_eq!(response.headers[ETAG], "W/\"one\", \"two\"");
-        assert!(!response.headers.contains_key(CONTENT_LENGTH));
+        let response = finish_asset(&request, response).await;
+        assert_eq!(response.headers()[CONTENT_ENCODING], "gzip");
+        assert_eq!(response.headers()[VARY], "Origin, Cookie, Accept-Encoding");
+        assert_eq!(response.headers()[ETAG], "W/\"one\", \"two\"");
+        assert!(!response.headers().contains_key(CONTENT_LENGTH));
     }
 
     #[test]

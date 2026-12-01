@@ -48,7 +48,6 @@ fn options(shutting_down: Rc<Cell<bool>>) -> HttpRouteOptions {
         compression_enabled: true,
         server_instance_id: Some("fixture-instance".into()),
         shutting_down,
-        unported_log: None,
     }
 }
 

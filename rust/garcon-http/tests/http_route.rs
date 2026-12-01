@@ -177,7 +177,6 @@ fn options(shutting_down: Rc<Cell<bool>>, auth_disabled: bool) -> HttpRouteOptio
         compression_enabled: true,
         server_instance_id: Some("fixture-instance".into()),
         shutting_down,
-        unported_log: None,
     }
 }
 
@@ -434,7 +433,6 @@ async fn wraps_the_handler_after_auth_and_preserves_route_headers_on_failure() {
                 let result = exchange(addr, method, path, HOST).await;
                 assert!(result.starts_with("HTTP/1.1 404 "), "{result}");
                 assert!(result.ends_with("\r\n\r\nNot found"), "{result}");
-                assert!(!result.contains("x-garcon-rs-unported:"), "{result}");
             }
             let duplicate = format!("{AUTHORIZED}Authorization: Bearer surplus\r\n");
             let result = exchange(addr, "POST", "/tools/private-fixture", &duplicate).await;
@@ -1093,7 +1091,7 @@ async fn native_routes_cover_the_original_inventory() {
     let tickets = Rc::new(initialize_tickets(
         config.path(),
         TicketServiceOptions {
-            chat_exists: None,
+            chat_exists: Rc::new(|_| false),
             commands_enabled: Rc::new(|| false),
             on_invalidated: None,
             clock: Rc::new(garcon_js::SystemClock),

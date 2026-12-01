@@ -1,7 +1,6 @@
 //! Session requests from the controller's primary browser WebSocket.
 
 use std::panic::{AssertUnwindSafe, catch_unwind, resume_unwind};
-use std::path::PathBuf;
 use std::rc::Rc;
 
 use bytes::Bytes;
@@ -15,13 +14,10 @@ use garcon_contract::ws_events::{
 use garcon_contract::ws_protocol::is_terminal_stream_client_message_type;
 use garcon_contract::ws_requests::{
     ChatReloadCancelRequest, ChatReloadRequest, ChatSubscribeRequest, ClientWsMessage,
-    ReconnectStateQueryRequest, parse_client_ws_message,
+    parse_client_ws_message,
 };
 use garcon_js::{Clock, json, to_iso_string};
-use serde::Serialize;
 use serde_json::Value;
-
-use crate::http_route::log_unported;
 
 use super::server_sockets::{BrowserCloseDiagnostic, PrimaryRequests};
 use super::terminal_stream::TerminalStreams;
@@ -32,7 +28,6 @@ const CHAT_LOG_SCOPE: &str = "ws:chat";
 pub(super) struct PrimaryHandler {
     instance_id: String,
     clock: Rc<dyn Clock>,
-    unported_log: Option<PathBuf>,
     chat_services: Option<BrowserChatServices>,
     terminal_streams: Option<TerminalStreams>,
     activities: Option<Rc<ActivityTracker>>,
@@ -41,15 +36,10 @@ pub(super) struct PrimaryHandler {
 }
 
 impl PrimaryHandler {
-    pub(super) fn new(
-        instance_id: String,
-        clock: Rc<dyn Clock>,
-        unported_log: Option<PathBuf>,
-    ) -> Self {
+    pub(super) fn new(instance_id: String, clock: Rc<dyn Clock>) -> Self {
         Self {
             instance_id,
             clock,
-            unported_log,
             chat_services: None,
             terminal_streams: None,
             activities: None,
@@ -95,11 +85,6 @@ impl PrimaryHandler {
     }
 
     async fn reply_raw(&self, raw: &Value, peer: Option<&Rc<PrimaryPeer>>) -> Option<Reply> {
-        if is_terminal_stream_client_message_type(&raw["type"])
-            && let Some(request_type) = raw["type"].as_str()
-        {
-            return Some(Reply::unported(request_type, None, None));
-        }
         let request = match parse_client_ws_message(raw) {
             Ok(Some(request)) => request,
             Ok(None) => return malformed_request(raw),
@@ -140,11 +125,7 @@ impl PrimaryHandler {
                     );
                 }
                 if !request.control_chat_ids.is_empty() {
-                    return Some(Reply::unported(
-                        ReconnectStateQueryRequest::TYPE,
-                        request.client_request_id,
-                        None,
-                    ));
+                    return None;
                 }
                 Some(Reply::new(SessionWsMessage::ReconnectState(
                     ReconnectStateMessage::new(
@@ -164,15 +145,13 @@ impl PrimaryHandler {
                 let Some(id) = id else {
                     return Some(Reply::fault("chat-subscribe requires a clientRequestId"));
                 };
-                if let Some(chat) = &self.chat_services {
-                    return Some(
-                        match chat.subscriptions.subscribe(&request, &id, &chat_id).await {
-                            Ok(payload) => Reply::encoded(payload),
-                            Err(error) => Reply::new(SessionWsMessage::ClientRequestError(error)),
-                        },
-                    );
-                }
-                Some(Reply::unported(ty, Some(id), Some(chat_id)))
+                let chat = self.chat_services.as_ref()?;
+                Some(
+                    match chat.subscriptions.subscribe(&request, &id, &chat_id).await {
+                        Ok(payload) => Reply::encoded(payload),
+                        Err(error) => Reply::new(SessionWsMessage::ClientRequestError(error)),
+                    },
+                )
             }
             ClientWsMessage::ChatReload(request) => {
                 let ty = ChatReloadRequest::TYPE;
@@ -181,15 +160,13 @@ impl PrimaryHandler {
                     return Some(missing_chat(ty, id));
                 };
                 let id = id?;
-                if let Some((peer, reload)) = peer.zip(
+                let (peer, reload) = peer.zip(
                     self.chat_services
                         .as_ref()
                         .and_then(|chat| chat.reload.as_ref()),
-                ) {
-                    reload.reload(peer, id, chat_id).await;
-                    return None;
-                }
-                Some(Reply::unported(ty, Some(id), Some(chat_id)))
+                )?;
+                reload.reload(peer, id, chat_id).await;
+                None
             }
             ClientWsMessage::ChatReloadCancel(request) => {
                 let Some(chat_id) = nonempty(request.chat_id) else {
@@ -258,12 +235,6 @@ impl PrimaryRequests for PrimaryHandler {
             Err(error) => self.logger.error(&format!(
                 "Could not encode browser WebSocket reply: {error}"
             )),
-        }
-        if let (Some(path), Some(request_type)) = (&self.unported_log, reply.unported.as_deref())
-            && let Err(error) = log_unported(path, "WS", request_type).await
-        {
-            self.logger
-                .error(&format!("Could not write the unported route log: {error}"));
         }
     }
 
@@ -344,29 +315,18 @@ fn malformed_request(raw: &Value) -> Option<Reply> {
     ))
 }
 
-struct Reply {
-    message: ReplyMessage,
-    unported: Option<String>,
-}
-
-enum ReplyMessage {
+enum Reply {
     Session(SessionWsMessage),
     Encoded(Bytes),
 }
 
 impl Reply {
     fn new(message: SessionWsMessage) -> Self {
-        Self {
-            message: ReplyMessage::Session(message),
-            unported: None,
-        }
+        Self::Session(message)
     }
 
     fn encoded(payload: Bytes) -> Self {
-        Self {
-            message: ReplyMessage::Encoded(payload),
-            unported: None,
-        }
+        Self::Encoded(payload)
     }
 
     fn fault(message: impl Into<String>) -> Self {
@@ -394,43 +354,11 @@ impl Reply {
         ))
     }
 
-    fn unported(request_type: &str, id: Option<String>, chat_id: Option<String>) -> Self {
-        let mut reply = if let Some(id) = id {
-            Self::request_error(
-                id,
-                request_type,
-                ClientRequestErrorCode::InternalError,
-                "not ported",
-                chat_id,
-            )
-        } else {
-            Self::fault("not ported")
-        };
-        reply.unported = Some(request_type.into());
-        reply
-    }
-
     fn encode(&self) -> serde_json::Result<Bytes> {
-        #[derive(Serialize)]
-        struct Marked<'a> {
-            #[serde(flatten)]
-            message: &'a SessionWsMessage,
-            #[serde(rename = "garconRsUnported")]
-            unported: bool,
+        match self {
+            Self::Session(message) => json::to_vec(message).map(Bytes::from),
+            Self::Encoded(payload) => Ok(payload.clone()),
         }
-        let message = match &self.message {
-            ReplyMessage::Session(message) => message,
-            ReplyMessage::Encoded(payload) => return Ok(payload.clone()),
-        };
-        let bytes = if self.unported.is_some() {
-            json::to_vec(&Marked {
-                message,
-                unported: true,
-            })
-        } else {
-            json::to_vec(message)
-        }?;
-        Ok(Bytes::from(bytes))
     }
 }
 
@@ -438,6 +366,7 @@ impl Reply {
 mod tests {
     use super::*;
     use crate::ws::{ChatSessionState, ChatSubscriptions};
+    use garcon_contract::ws_requests::ReconnectStateQueryRequest;
     use garcon_js::ManualClock;
     use serde_json::json;
 
@@ -470,7 +399,6 @@ mod tests {
         let handler = PrimaryHandler::new(
             "controller-instance".into(),
             Rc::new(ManualClock::new(1000)),
-            None,
         );
         let bytes = handler.reply(request.as_bytes()).await?.encode().unwrap();
         Some(json::from_slice(&bytes).unwrap())
@@ -536,7 +464,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn separates_validation_errors_from_unsupported_chat_requests() {
+    async fn rejects_malformed_chat_requests() {
         for (request, expected) in [
             (
                 r#"{"type":"chat-subscribe","clientRequestId":"req","chatId":"chat","afterOrdinal":-1}"#,
@@ -565,27 +493,13 @@ mod tests {
                     "type":"ws-fault","error":"Missing chatId for \"chat-reload-cancel\"",
                 }),
             ),
-            (
-                r#"{"type":"chat-reload","clientRequestId":"req","chatId":"chat"}"#,
-                json!({
-                    "type":"client-request-error","clientRequestId":"req","requestType":"chat-reload",
-                    "code":"INTERNAL_ERROR","message":"not ported","retryable":false,"chatId":"chat",
-                    "garconRsUnported":true,
-                }),
-            ),
-            (
-                r#"{"type":"reconnect-state-query","controlChatIds":["chat"]}"#,
-                json!({
-                    "type":"ws-fault","error":"not ported","garconRsUnported":true,
-                }),
-            ),
         ] {
             assert_eq!(reply(request).await, Some(expected), "{request}");
         }
     }
 
     #[tokio::test]
-    async fn uses_chat_ports_when_composed_and_keeps_the_subscribe_marker_without_them() {
+    async fn uses_composed_chat_ports_for_subscribe_and_reconnect() {
         struct Chat;
 
         #[async_trait::async_trait(?Send)]
@@ -638,17 +552,13 @@ mod tests {
         let handler = PrimaryHandler::new(
             "controller-instance".into(),
             Rc::new(ManualClock::new(1000)),
-            None,
         );
-        let reply = handler.reply(request).await.unwrap();
-        assert_eq!(reply.unported.as_deref(), Some("chat-subscribe"));
         let handler = handler.with_chat_services(BrowserChatServices {
             subscriptions: Rc::new(Chat),
             session_state: Rc::new(Chat),
             reload: None,
         });
         let reply = handler.reply(request).await.unwrap();
-        assert_eq!(reply.unported, None);
         let value: Value = json::from_slice(&reply.encode().unwrap()).unwrap();
         assert_eq!(
             value,
@@ -669,7 +579,6 @@ mod tests {
             ),
         ] {
             let reply = handler.reply(request.as_bytes()).await.unwrap();
-            assert!(reply.unported.is_none());
             let value: Value = json::from_slice(&reply.encode().unwrap()).unwrap();
             assert_eq!(value["type"], expected_type);
             assert_eq!(value["processing"], json!({"outcome":"unavailable"}));
@@ -745,7 +654,6 @@ mod tests {
         let handler = PrimaryHandler::new(
             "controller-instance".into(),
             Rc::new(ManualClock::new(1000)),
-            None,
         )
         .with_chat_services(BrowserChatServices {
             subscriptions: replay.clone(),

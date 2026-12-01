@@ -46,7 +46,7 @@ impl Fixture {
         Rc::new(initialize_tickets(
             path,
             TicketServiceOptions {
-                chat_exists: Some(Rc::new(move |id| id == CHAT && chat_exists.get())),
+                chat_exists: Rc::new(move |id| id == CHAT && chat_exists.get()),
                 commands_enabled: Rc::new(move || enabled.get()),
                 on_invalidated: None,
                 clock: Rc::new(garcon_js::ManualClock::new(1_735_776_000_000)),

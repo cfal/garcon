@@ -41,7 +41,7 @@ export function executorLaunch(repoRoot: string): { command: string[]; environme
   if (worker === 'rust') {
     const combined = process.env.GARCON_TEST_RUST_COMBINED_BINARY;
     return combined
-      ? { command: [combined, 'executor'], environment: { GARCON_RS_CONTROLLER: 'native' } }
+      ? { command: [combined, 'executor'], environment: {} }
       : { command: [process.env.GARCON_TEST_RUST_EXECUTOR_BINARY ?? join(repoRoot, 'rust/target/release/garcon-executor')], environment: {} };
   }
   throw new Error(`Unknown worker: ${worker}`);

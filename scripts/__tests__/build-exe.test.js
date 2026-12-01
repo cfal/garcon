@@ -45,9 +45,9 @@ describe('Rust packaging', () => {
 
   test('the combined server starts in native mode and keeps its arguments and environment', () => {
     const args = ['--port', '0'];
-    const env = { GARCON_RS_CONTROLLER: 'original', GARCON_CONFIG_DIR: '/workspace' };
+    const env = { GARCON_CONFIG_DIR: '/workspace' };
     expect(rustLaunch(args, env)).toEqual({
-      binary: 'garcon-server', args, env: { ...env, GARCON_RS_CONTROLLER: 'native' },
+      binary: 'garcon-server', args, env,
     });
   });
 

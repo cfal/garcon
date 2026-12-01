@@ -41,10 +41,6 @@ pub(super) fn next_ticket_counter(value: f64) -> Result<u64> {
     Ok(value as u64 + 1)
 }
 
-#[derive(Debug, thiserror::Error)]
-#[error("not ported")]
-pub struct MissingChatAuthority;
-
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -13,7 +13,7 @@ use http::{HeaderMap, Response};
 use tokio_util::task::TaskTracker;
 use url::Url;
 
-use crate::{file_response::FileResponseBody, listener::HttpRequest};
+use crate::{asset_cache::CachedAsset, file_response::FileResponseBody, listener::HttpRequest};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ServerPrincipal {
@@ -117,12 +117,9 @@ pub type RouteHandler =
 
 pub enum RouteBody {
     Buffered(Option<Bytes>),
+    Cached(Bytes, CachedAsset),
     File(FileResponseBody),
 }
-
-#[derive(Debug, thiserror::Error)]
-#[error("not ported")]
-pub(crate) struct UnportedRequest;
 
 #[derive(Default, Clone)]
 pub struct RouteMetadata {

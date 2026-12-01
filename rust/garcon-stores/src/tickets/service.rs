@@ -28,7 +28,7 @@ use super::{
         TicketAuthority, TicketCaller, TicketMutationContext, ticket_authority_key,
         ticket_fingerprint, validate_ticket_caller,
     },
-    errors::{MissingChatAuthority, Result, next_ticket_counter, ticket_error},
+    errors::{Result, next_ticket_counter, ticket_error},
     mutations::mutate_ticket,
     queries::{
         Facet, TicketReadBudget, count_tickets, list_tickets, read_ticket_comments,
@@ -42,7 +42,7 @@ type ChatExists = Rc<dyn Fn(&str) -> bool>;
 type InvalidationListener = Rc<dyn Fn(u64) -> Result<()>>;
 
 pub struct TicketServiceOptions {
-    pub chat_exists: Option<ChatExists>,
+    pub chat_exists: ChatExists,
     pub commands_enabled: Rc<dyn Fn() -> bool>,
     pub on_invalidated: Option<InvalidationListener>,
     pub clock: Rc<dyn Clock>,
@@ -371,12 +371,7 @@ impl TicketService {
     }
 
     fn require_chat(&self, id: &str) -> Result<()> {
-        let exists = self
-            .options
-            .chat_exists
-            .as_ref()
-            .ok_or(MissingChatAuthority)?;
-        if !exists(id) {
+        if !(self.options.chat_exists)(id) {
             return Err(ticket_error(
                 ErrorCode::TICKET_CHAT_NOT_FOUND,
                 "The assigned or declared chat no longer exists.",

@@ -285,7 +285,6 @@ mod tests {
                 compression_enabled: false,
                 server_instance_id: None,
                 shutting_down: Rc::default(),
-                unported_log: None,
             },
             Rc::new(auth),
         );

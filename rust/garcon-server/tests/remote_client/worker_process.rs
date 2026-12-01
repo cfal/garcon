@@ -43,7 +43,6 @@ fn worker_command(root: &Path) -> Command {
     command
         .arg("executor")
         .env_clear()
-        .env("GARCON_RS_CONTROLLER", "native")
         .env("PATH", std::env::var_os("PATH").unwrap())
         .env("HOME", root)
         .stdin(Stdio::null())

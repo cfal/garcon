@@ -595,7 +595,6 @@ async fn bounds_chunked_json_before_authentication_work() {
                 compression_enabled: false,
                 server_instance_id: None,
                 shutting_down: Rc::new(Cell::new(false)),
-                unported_log: None,
             },
             Rc::new(fixture.auth),
         ));

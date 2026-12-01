@@ -1671,7 +1671,6 @@ version = "0.0.0"
 dependencies = [
  "async-trait",
  "bytes",
- "flate2",
  "futures",
  "garcon-agent-opencode",
  "garcon-agents-common",
@@ -1695,15 +1694,12 @@ dependencies = [
  "hyper-util",
  "indexmap",
  "libc",
- "ruzstd",
  "serde_json",
- "socket2",
  "syn 2.0.119",
  "tempfile",
  "tokio",
  "tokio-tungstenite",
  "tokio-util",
- "tower-service",
  "url",
  "uuid",
 ]
@@ -3296,15 +3292,6 @@ name = "rustversion"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "cf54715a573b99ac80df0bc206da022bcd442c974952c7b9720069370852e21f"
-
-[[package]]
-name = "ruzstd"
-version = "0.8.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a7c1c839d570d835527c9a5e4db7cb2198683a988cb9d7293fc8674e6bd58fc8"
-dependencies = [
- "twox-hash",
-]
 
 [[package]]
 name = "ryu"

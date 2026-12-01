@@ -1,30 +1,20 @@
 [package]
 name = "garcon-server"
 version = "0.0.0"
-description = "Rust front door for the Garcon controller; serves ported routes natively and proxies the rest to the TypeScript original."
+description = "Garcon's combined controller and executor binary."
 edition.workspace = true
 license.workspace = true
 publish.workspace = true
 
 [dependencies]
-bytes = "1"
 garcon-contract.workspace = true
 garcon-controller.workspace = true
 garcon-executor.workspace = true
-garcon-http.workspace = true
 garcon-interface.workspace = true
-http-body-util = "0.1"
-libc = "0.2"
-hyper = { version = "1", features = ["client", "http1", "server"] }
-hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }
-socket2 = "0.6"
-tokio = { version = "1", features = ["fs", "io-std", "io-util", "macros", "net", "process", "rt-multi-thread", "signal", "sync", "time"] }
-
-
 
 [dev-dependencies]
 async-trait.workspace = true
-flate2 = { version = "1", default-features = false, features = ["zlib-rs"] }
+bytes = "1"
 futures.workspace = true
 garcon-agent-opencode = { path = "../garcon-agent-opencode" }
 garcon-agents-common = { path = "../garcon-agents-common" }
@@ -42,14 +32,16 @@ garcon-ledger = { workspace = true, features = ["test-support"] }
 garcon-link = { workspace = true, features = ["test-support"] }
 garcon-runtime = { path = "../garcon-runtime", features = ["test-support"] }
 garcon-stores.workspace = true
+http-body-util = "0.1"
+hyper = { version = "1", features = ["client", "http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
 indexmap.workspace = true
+libc = "0.2"
 url.workspace = true
 uuid = { version = "1", features = ["v4"] }
-ruzstd = "0.8"
 serde_json.workspace = true
 syn = { version = "2", features = ["full", "visit"] }
 tempfile = "3"
 tokio = { workspace = true, features = ["test-util"] }
 tokio-tungstenite = { version = "0.27", default-features = false, features = ["connect"] }
 tokio-util.workspace = true
-tower-service = "0.3"

@@ -1,7 +1,6 @@
 use std::cell::Cell;
 use std::error::Error;
 use std::net::SocketAddr;
-use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use bytes::Bytes;
@@ -17,17 +16,16 @@ use http::header::{
     CACHE_CONTROL, CONTENT_LENGTH, CONTENT_TYPE, HeaderName, HeaderValue, LOCATION,
 };
 use http::{Method, Response, StatusCode};
-use tokio::io::AsyncWriteExt;
 use tokio_util::task::TaskTracker;
 use url::Url;
 
 use super::compose_routes::RouteMap;
-use super::compression::{finish_native, finish_native_file};
+use super::compression::{finish_native, finish_native_buffered, finish_native_file};
 use super::file_response::buffered_body;
 use super::http_request::request_url;
 use super::http_route_types::{
     AuthenticateHttpRequest, FileRouteResult, HttpRouteContext, Route, RouteBody, RouteMetadata,
-    RouteResponse, RouteResult, ServerPrincipal, UnportedRequest,
+    RouteResponse, RouteResult, ServerPrincipal,
 };
 use super::listener::{HttpRequest, HttpResponse};
 use super::route_table::RouteTable;
@@ -39,7 +37,6 @@ pub struct HttpRouteOptions {
     pub compression_enabled: bool,
     pub server_instance_id: Option<String>,
     pub shutting_down: Rc<Cell<bool>>,
-    pub unported_log: Option<PathBuf>,
 }
 
 pub struct HttpRouter {
@@ -270,21 +267,9 @@ impl HttpRouter {
         url.set_path(&pathname);
         let method = request.method().clone();
         let headers = request.headers().clone();
-        let uri = request.uri().clone();
         let context = HttpRouteContext::new(principal, peer)
             .with_workspace_writes(self.workspace_writes.clone());
-        let reply = match invoke_raw_route(route, request, url, context).await {
-            Ok(reply) => reply,
-            Err(error) if error.is::<UnportedRequest>() => mark_unported(
-                self.options.unported_log.as_deref(),
-                &self.logger,
-                &method,
-                uri.path(),
-            )
-            .await
-            .map(RouteBody::Buffered),
-            Err(error) => return Err(error),
-        };
+        let reply = invoke_raw_route(route, request, url, context).await?;
         let (parts, body) = reply.into_parts();
         let enabled = self.options.compression_enabled;
         match body {
@@ -294,6 +279,16 @@ impl HttpRouter {
                     &headers,
                     Response::from_parts(parts, body),
                     enabled,
+                )
+                .await?,
+            )),
+            RouteBody::Cached(body, asset) => Ok(into_http(
+                finish_native_buffered(
+                    &method,
+                    &headers,
+                    Response::from_parts(parts, Some(body)),
+                    enabled,
+                    Some(asset),
                 )
                 .await?,
             )),
@@ -331,20 +326,6 @@ pub(crate) async fn invoke_raw_route(
         }
         reply => reply,
     }
-}
-
-pub(crate) async fn mark_unported(
-    log: Option<&Path>,
-    logger: &dyn Logger,
-    method: &Method,
-    path: &str,
-) -> RouteResponse {
-    if let Some(log) = log
-        && let Err(error) = log_unported(log, method.as_str(), path).await
-    {
-        logger.error(&format!("Could not write the unported route log: {error}"));
-    }
-    unported_response()
 }
 
 pub(crate) fn unhandled_route_error(logger: &dyn Logger, error: &dyn Error) -> RouteResponse {
@@ -423,36 +404,6 @@ pub(crate) fn text_response(
     reply
 }
 
-fn unported_response() -> RouteResponse {
-    let mut reply = response(
-        StatusCode::NOT_IMPLEMENTED,
-        Some(Bytes::from_static(br#"{"error":"not ported"}"#)),
-    );
-    reply.headers_mut().insert(
-        CONTENT_TYPE,
-        HeaderValue::from_static("application/json;charset=utf-8"),
-    );
-    reply
-        .headers_mut()
-        .insert("x-garcon-rs-unported", HeaderValue::from_static("1"));
-    reply
-}
-
-pub(crate) async fn log_unported(
-    path: &Path,
-    method: &str,
-    request_path: &str,
-) -> std::io::Result<()> {
-    let entry = format!("{method} {request_path}\n");
-    let mut log = tokio::fs::OpenOptions::new()
-        .append(true)
-        .create(true)
-        .open(path)
-        .await?;
-    log.write_all(entry.as_bytes()).await?;
-    log.flush().await
-}
-
 #[cfg(test)]
 mod wrapper_tests;
 
@@ -515,7 +466,6 @@ mod tests {
                         compression_enabled: false,
                         server_instance_id: None,
                         shutting_down: Rc::default(),
-                        unported_log: None,
                     },
                     Rc::new(NoAuthentication),
                 )

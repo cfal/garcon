@@ -34,7 +34,7 @@ fn runtime(path: &Path) -> Rc<TicketRuntime> {
     Rc::new(initialize_tickets(
         path,
         TicketServiceOptions {
-            chat_exists: None,
+            chat_exists: Rc::new(|_| false),
             commands_enabled: Rc::new(|| true),
             on_invalidated: None,
             clock: Rc::new(garcon_js::ManualClock::new(1_735_776_000_000)),
@@ -294,7 +294,6 @@ async fn keeps_no_store_on_production_wrapped_authentication_failures_for_every_
             compression_enabled: false,
             server_instance_id: None,
             shutting_down: Rc::new(Cell::new(false)),
-            unported_log: None,
         },
         Rc::new(HttpAuthentication::new(
             auth,
