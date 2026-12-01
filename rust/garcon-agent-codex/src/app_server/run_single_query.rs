@@ -5,11 +5,9 @@ use garcon_agents_common::shared::{
     single_query_input::capture_single_query_input_failure,
 };
 use garcon_agents_common::spawn_failure::spawn_failure_in;
-use garcon_base::{
-    abort_signal::AbortSignal,
-    event_loop::{microtask_hop, spawn_started},
-};
+use garcon_base::event_loop::{microtask_hop, spawn_started};
 use garcon_contract::chat_modes::{PermissionMode, ThinkingMode};
+use garcon_interface::abort_signal::AbortSignal;
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::trim;
 use indexmap::IndexMap;

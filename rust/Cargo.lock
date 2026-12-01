@@ -1140,6 +1140,7 @@ dependencies = [
  "garcon-contract",
  "garcon-interface",
  "garcon-js",
+ "garcon-outbound",
  "indexmap",
  "serde",
  "serde_json",
@@ -1742,7 +1743,6 @@ dependencies = [
 name = "garcon-tls"
 version = "0.0.0"
 dependencies = [
- "garcon-base",
  "rustls",
  "rustls-pki-types",
  "webpki-roots 1.0.12",

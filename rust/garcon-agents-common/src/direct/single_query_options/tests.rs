@@ -1,4 +1,5 @@
 use garcon_base::errors::{SharedDiagnosticError, abort_error_with_message};
+use garcon_outbound::provider_http::ProviderHttpEndpoint;
 use serde_json::json;
 
 use super::*;
@@ -15,7 +16,6 @@ use crate::{
         },
         test_http::{Reply, Wire},
     },
-    shared::provider_http::ProviderHttpEndpoint,
 };
 
 fn options() -> DirectSingleQueryOptions {
