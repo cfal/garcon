@@ -85,8 +85,15 @@ describe('assistant start and schedule commands', () => {
           projectPath: fixture.dirs.project, parentChatId: source, lineage: null,
           preambleSelection: { revision: 0, orderedPreambleIds: [] },
         });
+        const childTerminal = await fixture.client.waitForTurnTerminal(outcome.chatId, undefined, { afterIndex: cursor });
+        expect(childTerminal.type).toBe('agent-run-finished');
+        await fixture.client.waitForProcessing(outcome.chatId, false, { afterIndex: cursor });
       }
-      await fixture.fakeProviders.openAi.waitForRequest({ lastUserText: garconCommandResultContent(outcome) });
+      const commandResult = garconCommandResultContent(outcome);
+      await fixture.fakeProviders.openAi.waitForRequest({ lastUserText: commandResult });
+      if (selection !== 'native-only') {
+        await waitForAssistantTerminal(fixture, source, `echo:${commandResult}`, cursor);
+      }
       await fixture.restartGarcon();
       expect((await fixture.client.listChats()).sessions).toHaveLength(selection === 'native-only' ? 1 : 2);
       expect(userContents((await fixture.client.getMessages(source)).messages)).toEqual([prompt]);
