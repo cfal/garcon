@@ -507,7 +507,7 @@ ports:
 
 | Original file | Tests | Status | Coverage |
 | --- | ---: | --- | --- |
-| server-agents/codex/src/agents/codex/__tests__/usage-format.test.ts | 26 | tests | `tests/usage_format.rs`: `recorded_codex_usage_lines_match`. |
+| server-agents/codex/src/agents/codex/__tests__/usage-format.test.ts | 26 | tests | `tests/cases/usage_format.rs`: `recorded_codex_usage_lines_match`. |
 | server-agents/codex/src/agents/codex/app-server/__tests__/build-user-input.test.js | 7 | recording | `tests/cases/app-server-request-builders` (184 cases). |
 | server-agents/codex/src/agents/codex/app-server/__tests__/paginated-history-source-long.test.js | 1 | suite | `codex-scripted-paginated-history.test.ts`. |
 | <path> | <count> | partial | <existing evidence and the remaining gaps> |
