@@ -1498,13 +1498,6 @@
   },
   {
     "lane": "local",
-    "suite": "integration-tests/tests/server/garcon-stop-agent.test.ts",
-    "test": "markup delegated child can be stopped and resumed without a stop reply",
-    "path": "$.broadcasts",
-    "reason": "Bun 1.4.3 socket 1 reaches the source's last working state in all four samples. The final complete is captured in runs 1/4, not 2/3. The distinct activity track lengths by runs 1/2/3/4 are 14/13/13/14; the last states are complete/working/working/complete. No single strict golden represents both capture ends."
-  },
-  {
-    "lane": "local",
     "suite": "integration-tests/tests/server/garcon-agent-commands.test.ts",
     "test": "assistant start and schedule commands > creates one independent child with persisted parentage and schedules wrapped input in the source chat (held acknowledgment: false)",
     "path": "$.chatOrder.viewNotices[\"1\"][\"{{chatId1}}\"][0].detail[1][0][1]",

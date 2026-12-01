@@ -103,11 +103,16 @@ for (const creation of ['markup', 'cli'] as const) for (const remove of [false, 
         expect(await childOutcome(fixture, parent, 'resumed', 'accepted', resumeCursor)).toMatchObject({ chatId: child });
         await next.received;
         await ack.received;
+        const ackCursor = fixture.client.markEvents();
         ack.releaseText('Synthetic resume acknowledged.');
         next.releaseText('Synthetic resumed final.');
         await fixture.client.waitForProcessing(child, false, { afterIndex: resumeCursor });
         expect(userContents((await fixture.client.getMessages(child)).messages))
           .toEqual(['Synthetic child task.', 'Synthetic resumed task.']);
+        // Both turns were released together; the parent's must finish before teardown.
+        await fixture.client.waitForTurnTerminal(child, undefined, { afterIndex: resumeCursor });
+        await fixture.client.waitForTurnTerminal(parent, undefined, { afterIndex: ackCursor });
+        await fixture.client.waitForProcessing(parent, false, { afterIndex: ackCursor });
       }
     }, { namedWorkspace: WORKSPACE });
   }, 60_000);
@@ -157,6 +162,7 @@ for (const remove of [false, true]) test(`stop with remove=${remove} releases pa
     resume.releaseText(`<garcon-resume-agent ref="busy" chat-id="${child}">Must not overtake the queue.</garcon-resume-agent>`);
     expect(await childOutcome(fixture, parent, 'busy', 'rejected', resumeCursor)).toMatchObject({ reason: 'busy' });
     await rejected.received;
+    const rejectedCursor = fixture.client.markEvents();
     rejected.releaseText('Synthetic busy rejection observed.');
     expect((await fixture.client.getExecutionControl(child)).queue.pause).toEqual(stopped.queue.pause);
     expect(model.requests().some((request) => request.lastUserText.includes('Must not overtake'))).toBe(false);
@@ -169,5 +175,7 @@ for (const remove of [false, true]) test(`stop with remove=${remove} releases pa
     await fixture.client.waitForProcessing(child, false, { afterIndex: queueCursor });
     expect((await fixture.client.getExecutionControl(child)).queue.entries).toEqual([]);
     expect(JSON.stringify(await fixture.client.getMessages(parent))).not.toContain('stop-agent-result');
+    // Nothing above waits for the parent's rejection turn, which must finish before teardown.
+    await fixture.client.waitForTurnTerminal(parent, undefined, { afterIndex: rejectedCursor });
   }, { namedWorkspace: WORKSPACE });
 }, 60_000);
