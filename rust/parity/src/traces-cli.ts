@@ -12,22 +12,23 @@ import { originalOnlyByFile, parseStack, runSuite, selectSuites, suiteEnvironmen
 import { RESTART_METADATA_REFRESH, broadcastExclusions, isSuiteTracePath, isUnstableOriginal, readTraceExclusions, traceGroup } from './trace-unstable.js';
 import { PROJECTION_VERSION } from './chat-order.js';
 import { RAW_CAPTURE_PROOF, assertNoUnstableOriginalGoldens, compareTraces, formatReceiveOrderObservation, formatTraceDifferences, isStrictGolden, mergeTraces,
-  recordStrictTraces, retainRawCapture, readTraces, traceActionOrder, writeTraces, type ExcludedFrames, type Traces } from './traces.js';
+  readRawCaptureEvidence, recordStrictTraces, retainRawCapture, readTraces, traceActionOrder, writeTraces, type ExcludedFrames, type Traces } from './traces.js';
 
 export const TRACES_USAGE = `  bun rust/parity/cli.ts traces record --suite <test file>... --out <dir> [--runs <N>] [--broadcasts-only | --strict] [--lane <lane>]
-  bun rust/parity/cli.ts traces record --strict --from-raw <root> --suite <test file>... --out <dir> [--runs <N>] [--lane <lane>]
+  bun rust/parity/cli.ts traces record --strict --from-raw <root> --suite <test file>... --out <dir> [--runs <N>] [--lane <lane>] [--allow-legacy-launch-set]
   bun rust/parity/cli.ts traces compare <golden dir> <run dir> [--broadcasts-only] [--lane <lane>]
   bun rust/parity/cli.ts traces action-order <raw trace dir>
   bun rust/parity/cli.ts traces replay --suite <test file> --test <full test name> [--lane <lane>] [--stack <controller,worker,cli>]
   Lanes: local (default), controller-dials, worker-dials.`;
 
-function recordArgs(args: string[]): { suites: string[]; output: string; runs: number; lane: Lane; rawRoot?: string } {
+function recordArgs(args: string[]) {
   const suites: string[] = [];
   let collecting = false;
   let output: string | undefined;
   let runs = 2;
   let lane: Lane = 'local';
   let rawRoot: string | undefined;
+  let allowLegacyLaunchSet = false;
   for (let index = 0; index < args.length; index++) {
     const argument = args[index]!;
     if (argument === '--suite') {
@@ -53,6 +54,9 @@ function recordArgs(args: string[]): { suites: string[]; output: string; runs: n
       const value = args[++index];
       if (rawRoot || !value || value.startsWith('-')) throw new Error('--from-raw requires one raw capture root');
       rawRoot = resolve(value);
+    } else if (argument === '--allow-legacy-launch-set') {
+      collecting = false;
+      allowLegacyLaunchSet = true;
     } else if (collecting && !argument.startsWith('-')) {
       suites.push(argument);
     } else {
@@ -60,45 +64,88 @@ function recordArgs(args: string[]): { suites: string[]; output: string; runs: n
     }
   }
   if (!output || suites.length === 0) throw new Error('Recording traces requires --suite and --out');
-  return { suites, output: resolve(output), runs, lane, rawRoot };
+  if (allowLegacyLaunchSet && !rawRoot) throw new Error('--allow-legacy-launch-set requires --from-raw');
+  return { suites, output: resolve(output), runs, lane, rawRoot, allowLegacyLaunchSet };
 }
 
-export async function retainedOriginalSample(directory: string, lane: Lane): Promise<string> {
-  const optionalText = (path: string) => readFile(path, 'utf8').catch((error: NodeJS.ErrnoException) => {
-    if (error.code !== 'ENOENT') throw error;
-    return undefined;
-  });
-  const manifest = await optionalText(join(directory, RAW_CAPTURE_PROOF));
-  let launches: string[] | undefined;
-  if (manifest !== undefined) {
-    const proof: unknown = JSON.parse(manifest);
-    if (!isRecord(proof) || !Array.isArray(proof.launches) || !proof.launches.every(role => typeof role === 'string')) {
-      throw new Error(`Invalid launch proof in ${directory}`);
-    }
-    if (proof.rejection !== undefined) throw new Error(`Rejected original capture in ${directory}: ${proof.rejection}`);
-    launches = proof.launches;
+export function originalLaunchRejection(launches: ReadonlySet<string>, lane: Lane, context: string): string | undefined {
+  for (const launch of launches) {
+    if (!launch.endsWith(':original')) return `Non-original launch ${JSON.stringify(launch)} in ${context}`;
   }
+  if (!launches.has('controller:original')) return `No original controller launch in ${context}`;
+  if (lane !== 'local' && !launches.has('worker:original')) return `No original worker launch in ${context}`;
+}
+
+const optionalText = (file: string) => readFile(file, 'utf8').catch((error: NodeJS.ErrnoException) => {
+  if (error.code !== 'ENOENT') throw error;
+  return undefined;
+});
+
+export async function retainedOriginalSample(directory: string, lane: Lane, options?: {
+  allowLegacyLaunchSet?: boolean; reportLegacy?: (line: string) => void;
+}): Promise<string> {
+  const manifest = await optionalText(join(directory, RAW_CAPTURE_PROOF));
+  const proof: unknown = manifest === undefined ? {} : JSON.parse(manifest);
+  if (!isRecord(proof)) throw new Error(`Invalid capture proof in ${directory}`);
+  if (proof.rejection !== undefined) throw new Error(`Rejected original capture in ${directory}: ${proof.rejection}`);
+  const keys = ['launchLogSha256', 'junitSha256', 'traceSha256'] as const;
+  const hasDigests = keys.some(key => Object.hasOwn(proof, key));
+  if (!hasDigests && !options?.allowLegacyLaunchSet) throw new Error(`Missing capture-time proof in ${directory}`);
   const reports = (await readdir(directory, { withFileTypes: true }))
     .filter(entry => entry.isFile() && entry.name.endsWith('.xml'));
   if (reports.length !== 1) throw new Error(`Expected one JUnit report in ${directory}`);
   const junit = join(directory, reports[0]!.name);
-  const xml = await readFile(junit, 'utf8');
+  const trace = join(directory, 'trace');
+  let xml: string;
+  let launches: string[];
+  if (hasDigests) {
+    const hash = (value: unknown) => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+    if (!keys.every(key => hash(proof[key]))) throw new Error(`Invalid capture-time digests in ${directory}`);
+    const { xml: report, launchLog, traceFiles, digests } = await readRawCaptureEvidence(trace, junit);
+    if (!traceFiles) throw new Error(`No retained JSONL traces in ${trace}`);
+    for (const key of keys) {
+      if (proof[key] !== digests[key]) throw new Error(`Retained capture digest mismatch (${key}) in ${directory}`);
+    }
+    xml = report;
+    launches = launchLog.split('\n').filter(Boolean);
+  } else {
+    const launchLog = await optionalText(`${junit}.launches`);
+    // The historical strict-capture diagnostic also wrote a summary beside the real log.
+    const captureSummary = launchLog !== undefined && Object.keys(proof).length === 5
+      && isRecord(proof.outcomes) && isRecord(proof.metadata) && isRecord(proof.tests)
+      && Array.isArray(proof.failures) && proof.failures.length === 0;
+    if (manifest !== undefined && ((!captureSummary && Object.keys(proof).length !== 1) || !Array.isArray(proof.launches)
+      || !proof.launches.every(role => typeof role === 'string'))) throw new Error(`Not a recorder launch set in ${directory}`);
+    xml = await readFile(junit, 'utf8');
+    if (launchLog === undefined && manifest === undefined) throw new Error(`Missing retained launch evidence in ${directory}`);
+    const captured = manifest === undefined ? undefined : proof.launches as string[];
+    const observed = launchLog?.split('\n').filter(Boolean);
+    if (captured && observed) {
+      const fromManifest = new Set(captured);
+      const fromLog = new Set(observed);
+      if (fromManifest.size !== fromLog.size || [...fromLog].some(role => !fromManifest.has(role))) {
+        throw new Error(`Conflicting legacy launch evidence in ${directory}`);
+      }
+    }
+    launches = observed ?? captured!;
+  }
   const failures: JunitFailure[] = [];
   if (!/<\/testsuites>\s*$/.test(xml) || !parseJunit(xml, failures).size || failures.length) {
     throw new Error(`Incomplete or failing original capture in ${directory}`);
   }
-  launches ??= (await optionalText(`${junit}.launches`))?.split('\n') ?? [];
-  if (lane !== 'local' && !launches.includes('worker:original')) {
-    throw new Error(`No original worker launch in ${directory}`);
-  }
-  return join(directory, 'trace');
+  const rejection = originalLaunchRejection(new Set(launches), lane, directory);
+  if (rejection !== undefined) throw new Error(rejection);
+  if (!hasDigests) (options?.reportLegacy ?? console.log)(`${directory}: ${LEGACY_LAUNCH_NOTE}`);
+  return trace;
 }
+
+const LEGACY_LAUNCH_NOTE = 'legacy launch set, no capture-time digest';
 
 async function record(repoRoot: string, args: string[]): Promise<number> {
   const strict = args.includes('--strict');
   // A strict golden adds the client-dependent order to the broadcast projections.
   const broadcastsOnly = args.includes('--broadcasts-only') || strict;
-  const { suites, output, runs, lane, rawRoot } = recordArgs(args.filter(arg => arg !== '--broadcasts-only' && arg !== '--strict'));
+  const { suites, output, runs, lane, rawRoot, allowLegacyLaunchSet } = recordArgs(args.filter(arg => arg !== '--broadcasts-only' && arg !== '--strict'));
   if (rawRoot && !strict) throw new Error('--from-raw requires --strict');
   const pinned = await pinnedBunVersion(repoRoot);
   if (Bun.version !== pinned) throw new Error(`Recording suite traces requires Bun ${pinned}; this is ${Bun.version}`);
@@ -114,6 +161,7 @@ async function record(repoRoot: string, args: string[]): Promise<number> {
     try {
       const samples: Traces[] = [];
       const restartRefreshFrames: number[] = [];
+      let usedLegacyLaunchSet = false;
       const retained = rawRoot && join(rawRoot, lane, name);
       if (retained) {
         const entries = await readdir(retained, { withFileTypes: true });
@@ -125,16 +173,17 @@ async function record(repoRoot: string, args: string[]): Promise<number> {
       for (let index = 0; index < runs; index++) {
         let sample: string;
         if (retained) {
-          sample = await retainedOriginalSample(join(retained, `original-record-${index + 1}`), lane);
+          sample = await retainedOriginalSample(join(retained, `original-record-${index + 1}`), lane, {
+            allowLegacyLaunchSet, reportLegacy: line => { usedLegacyLaunchSet = true; console.log(line); },
+          });
         } else {
           sample = join(directory!, String(index));
           const junit = join(directory!, `${index}.xml`);
           const run = await runSuite(cwd, file, junit, { ...env, GARCON_TEST_TRACE_DIR: sample });
+          const launches = run.launches ?? new Set<string>();
           const rejection = run.error ?? (run.failures?.length ? run.stderr ?? 'Suite failed during trace recording'
-            : lane !== 'local' && !run.launches?.has('worker:original')
-              ? `No original worker launch in ${lane} recording run ${index + 1}` : undefined);
-          const kept = await retainRawCapture(lane, name, ['original'], `record-${index + 1}`, sample, junit,
-            { launches: run.launches ?? new Set(), rejection });
+            : originalLaunchRejection(launches, lane, `${lane} recording run ${index + 1}`));
+          const kept = await retainRawCapture(lane, name, ['original'], `record-${index + 1}`, sample, junit, rejection);
           if (kept) console.log(`Raw capture kept in ${kept}`);
           if (rejection !== undefined) throw new Error(rejection);
         }
@@ -180,7 +229,8 @@ async function record(repoRoot: string, args: string[]): Promise<number> {
         const paths = declared.filter((entry) => 'test' in entry && entry.path && !isUnstableOriginal(entry)).length;
         const groups = declared.filter(entry => !('test' in entry)).length;
         console.log(`Recorded ${name}: ${recorded} tests, ${noise.length} wildcards, ${tests} tests, ${paths} paths, and ${groups + unstableBroadcasts.length} broadcast groups excluded` +
-          (strict ? `, ${Object.values(golden.get(name) ?? {}).filter(isStrictGolden).length} with contract order at projection ${PROJECTION_VERSION}` : ''));
+          (strict ? `, ${Object.values(golden.get(name) ?? {}).filter(isStrictGolden).length} with contract order at projection ${PROJECTION_VERSION}` : '') +
+          (usedLegacyLaunchSet ? `; ${LEGACY_LAUNCH_NOTE}` : ''));
       }
     } catch (error) {
       console.error(`${name}: ${error instanceof Error ? error.message : String(error)}`);

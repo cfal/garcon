@@ -1,4 +1,4 @@
-import { expect, test } from 'bun:test';
+import { expect, spyOn, test } from 'bun:test';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -514,19 +514,19 @@ test('a raw capture is kept only when GARCON_PARITY_RAW_TRACES names a directory
     await writeFile(join(trace, `${suite}.jsonl`), '{}\n');
     await writeFile(join(run, 'left.xml'), '<testsuite/>');
     const keep = (...names: Parameters<typeof retainRawCapture>) => retainRawCapture(...names);
-    const launches = new Set(['controller:rust', 'worker:original']);
-    const proof = { launches };
+    const launchLog = 'controller:rust\nworker:original\ncontroller:rust\n';
+    await writeFile(join(run, 'left.xml.launches'), launchLog);
     delete process.env[RAW_TRACES_VARIABLE];
-    expect(await keep('local', suite, ['rust', 'original', 'rust'], 'compare-left', trace, join(run, 'left.xml'), proof))
+    expect(await keep('local', suite, ['rust', 'original', 'rust'], 'compare-left', trace, join(run, 'left.xml')))
       .toBeUndefined();
     process.env[RAW_TRACES_VARIABLE] = join(root, 'kept');
-    const mixed = await keep('local', suite, ['rust', 'original', 'rust'], 'compare-left', trace, join(run, 'left.xml'), proof);
+    const mixed = await keep('local', suite, ['rust', 'original', 'rust'], 'compare-left', trace, join(run, 'left.xml'));
     expect(mixed).toBe(join(root, 'kept', 'local', suite, 'rust-original-rust-compare-left'));
     expect(await readFile(join(mixed!, 'trace', `${suite}.jsonl`), 'utf8')).toBe('{}\n');
     expect(await readFile(join(mixed!, 'left.xml'), 'utf8')).toBe('<testsuite/>');
-    expect(await keep('controller-dials', suite, ['original'], 'record-3', trace, join(run, 'left.xml'), proof))
+    expect(await keep('controller-dials', suite, ['original'], 'record-3', trace, join(run, 'left.xml')))
       .toBe(join(root, 'kept', 'controller-dials', suite, 'original-record-3'));
-    expect(JSON.parse(await readFile(join(mixed!, 'capture.json'), 'utf8'))).toEqual({ launches: [...launches] });
+    expect(await readFile(join(mixed!, 'left.xml.launches'), 'utf8')).toBe(launchLog);
     expect(await Bun.file(join(root, 'run', 'trace', `${suite}.jsonl`)).exists()).toBe(true);
   } finally {
     if (previous === undefined) delete process.env[RAW_TRACES_VARIABLE];
@@ -541,27 +541,101 @@ test('a remote rebuild requires proof, and a rejected rerun replaces stale raw f
   try {
     process.env[RAW_TRACES_VARIABLE] = join(root, 'kept');
     const trace = join(root, 'trace'), junit = join(root, 'junit.xml');
-    await mkdir(trace);
+    await mkdir(join(trace, dirname(suite)), { recursive: true });
     await writeFile(join(trace, 'previous.jsonl'), 'old\n');
-    await writeFile(junit, '<testsuites><testsuite><testcase name="one" /></testsuite></testsuites>');
-    const save = (launches: string[], rejection?: string) => retainRawCapture('controller-dials', suite,
-      ['original'], 'record-1', trace, junit, { launches: new Set(launches), rejection });
-    const kept = (await save(['controller:original', 'worker:original']))!;
+    await writeFile(join(trace, `${suite}.jsonl`), '{}\n');
+    const xml = '<testsuites><testsuite><testcase name="one" /></testsuite></testsuites>';
+    const launchLog = 'controller:original\nworker:original\n';
+    await writeFile(junit, xml);
+    await writeFile(`${junit}.launches`, launchLog);
+    const save = (rejection?: string) => retainRawCapture('controller-dials', suite, ['original'], 'record-1', trace, junit, rejection);
+    const kept = (await save())!;
     expect(await retainedOriginalSample(kept, 'controller-dials')).toBe(join(kept, 'trace'));
+    const log = join(kept, 'junit.xml.launches');
+    await rm(log);
+    await expect(retainedOriginalSample(kept, 'controller-dials')).rejects.toThrow('Missing retained launch log');
+    await expect(retainedOriginalSample(kept, 'controller-dials', { allowLegacyLaunchSet: true })).rejects.toThrow('Missing retained launch log');
+    await writeFile(log, launchLog + '\n');
+    await expect(retainedOriginalSample(kept, 'controller-dials')).rejects.toThrow('digest mismatch (launchLogSha256)');
+    await writeFile(log, launchLog);
+    await writeFile(join(kept, 'junit.xml'), xml + '\n');
+    await expect(retainedOriginalSample(kept, 'controller-dials')).rejects.toThrow('digest mismatch (junitSha256)');
+    await writeFile(join(kept, 'junit.xml'), xml);
+    await writeFile(join(kept, 'trace', `${suite}.jsonl`), '{}\n\n');
+    await expect(retainedOriginalSample(kept, 'controller-dials')).rejects.toThrow('digest mismatch (traceSha256)');
     await rm(join(trace, 'previous.jsonl'));
-    await save(['controller:original'], 'No original worker launch');
+    await save('No original worker launch');
     expect(await Bun.file(join(kept, 'trace/previous.jsonl')).exists()).toBeFalse();
     await expect(retainedOriginalSample(kept, 'controller-dials')).rejects.toThrow('Rejected original capture');
     await rm(join(kept, 'capture.json'));
-    await expect(retainedOriginalSample(kept, 'controller-dials')).rejects.toThrow('No original worker launch');
-    await writeFile(join(kept, 'junit.xml.launches'), 'controller:original\nworker:original\n');
-    expect(await retainedOriginalSample(kept, 'controller-dials')).toBe(join(kept, 'trace'));
+    await expect(retainedOriginalSample(kept, 'controller-dials')).rejects.toThrow('Missing capture-time proof');
   } finally {
     if (previous === undefined) delete process.env[RAW_TRACES_VARIABLE];
     else process.env[RAW_TRACES_VARIABLE] = previous;
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('legacy launch evidence needs opt-in and is not inferred from a receipt', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'garcon-legacy-launch-proof-'));
+  try {
+    const junit = join(root, 'junit.xml'), proof = join(root, 'capture.json');
+    await writeFile(junit, '<testsuites><testsuite><testcase name="one" /></testsuite></testsuites>');
+    const report: string[] = [];
+    const options = { allowLegacyLaunchSet: true, reportLegacy: (line: string) => report.push(line) };
+    await expect(retainedOriginalSample(root, 'local', options)).rejects.toThrow('Missing retained launch evidence');
+    const launches = ['controller:original', 'worker:original'];
+    await writeFile(proof, JSON.stringify({ launches, retrospectiveEvidence: 'wrapper receipt' }));
+    await expect(retainedOriginalSample(root, 'controller-dials', options)).rejects.toThrow('Not a recorder launch set');
+    await writeFile(proof, JSON.stringify({ rejection: 'No launch file retained' }));
+    await expect(retainedOriginalSample(root, 'controller-dials', options)).rejects.toThrow('Rejected original capture');
+    await writeFile(proof, JSON.stringify({ launches }));
+    await expect(retainedOriginalSample(root, 'controller-dials')).rejects.toThrow('Missing capture-time proof');
+    expect(await retainedOriginalSample(root, 'controller-dials', options)).toBe(join(root, 'trace'));
+    await rm(proof);
+    await writeFile(`${junit}.launches`, launches.join('\n') + '\n');
+    await expect(retainedOriginalSample(root, 'controller-dials')).rejects.toThrow('Missing capture-time proof');
+    expect(await retainedOriginalSample(root, 'controller-dials', options)).toBe(join(root, 'trace'));
+    const summary = { launches, outcomes: {}, metadata: {}, tests: {}, failures: [] };
+    await writeFile(proof, JSON.stringify({ ...summary, launches: ['controller:original'] }));
+    await expect(retainedOriginalSample(root, 'controller-dials', options)).rejects.toThrow('Conflicting legacy launch evidence');
+    await writeFile(proof, JSON.stringify(summary));
+    expect(await retainedOriginalSample(root, 'controller-dials', options)).toBe(join(root, 'trace'));
+    await rm(`${junit}.launches`);
+    await expect(retainedOriginalSample(root, 'controller-dials', options)).rejects.toThrow('Not a recorder launch set');
+    expect(report).toEqual(Array(3).fill(`${root}: legacy launch set, no capture-time digest`));
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+for (const [name, lane, launches, error] of [
+  ['empty Local proof', 'local', [], 'No original controller launch'],
+  ['Rust Local controller', 'local', ['controller:rust'], 'Non-original launch "controller:rust"'],
+  ['mixed dial capture', 'controller-dials', ['controller:rust', 'worker:original'], 'Non-original launch "controller:rust"'],
+  ['dial capture without a worker', 'controller-dials', ['controller:original'], 'No original worker launch'],
+  ['other implementation beside original roles', 'worker-dials', ['controller:original', 'worker:original', 'cli:shadow'],
+    'Non-original launch "cli:shadow"'],
+] as const) {
+  test(`the offline recorder rejects ${name} even with intact capture digests`, async () => {
+    const root = await mkdtemp(join(tmpdir(), 'garcon-original-launch-proof-'));
+    const previous = process.env[RAW_TRACES_VARIABLE];
+    try {
+      process.env[RAW_TRACES_VARIABLE] = join(root, 'kept');
+      const trace = join(root, 'trace'), junit = join(root, 'junit.xml');
+      await mkdir(join(trace, dirname(suite)), { recursive: true });
+      await writeFile(join(trace, `${suite}.jsonl`), '{}\n');
+      await writeFile(junit, '<testsuites><testsuite><testcase name="one" /></testsuite></testsuites>');
+      await writeFile(`${junit}.launches`, launches.join('\n') + '\n');
+      const kept = (await retainRawCapture(lane, suite, ['original'], 'record-1', trace, junit))!;
+      await expect(retainedOriginalSample(kept, lane)).rejects.toThrow(error);
+    } finally {
+      if (previous === undefined) delete process.env[RAW_TRACES_VARIABLE];
+      else process.env[RAW_TRACES_VARIABLE] = previous;
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+}
 
 test('the recorder writes a stamped strict golden and the runner lists a golden without the stamp', async () => {
   const root = await mkdtemp(join(tmpdir(), 'garcon-strict-recording-'));
@@ -632,13 +706,30 @@ test(${JSON.stringify(title)}, async () => {
     await writeFile(join(root, 'rust/parity/trace-unstable.json'), JSON.stringify([{ ...declaration, lane: 'worker-dials' }]));
     expect(await tracesCli([...rebuild, '--runs', '3'], root)).toBe(0);
     expect(await readFile(join(offline, `${suite}.json`), 'utf8')).toBe(recorded);
-    await writeFile(join(suiteDir, 'original-record-3', '2.xml'), '<testsuites>');
+    const thirdReport = join(suiteDir, 'original-record-3', '2.xml');
+    const thirdXml = await readFile(thirdReport, 'utf8');
+    await writeFile(thirdReport, '<testsuites>');
     expect(await tracesCli([...rebuild, '--runs', '3'], root)).toBe(1);
     expect(await readFile(join(offline, `${suite}.json`), 'utf8')).toBe(recorded);
-    await writeFile(join(suiteDir, 'original-record-3', '2.xml'), await readFile(join(suiteDir, 'original-record-2', '1.xml')));
+    await writeFile(thirdReport, thirdXml);
     await writeFile(join(root, 'rust/parity/trace-unstable.json'), JSON.stringify([{ ...declaration, lane: 'local' }]));
     expect(await tracesCli([...rebuild, '--runs', '3'], root)).toBe(0);
     expect(await Bun.file(join(offline, `${suite}.json`)).exists()).toBe(false);
+
+    await writeFile(join(root, 'rust/parity/trace-unstable.json'), '[]');
+    for (const n of [1, 2, 3]) await rm(join(suiteDir, `original-record-${n}`, 'capture.json'));
+    expect(await tracesCli([...rebuild, '--runs', '3'], root)).toBe(1);
+    expect(await Bun.file(join(offline, `${suite}.json`)).exists()).toBe(false);
+    const logs = spyOn(console, 'log');
+    try {
+      expect(await tracesCli([...rebuild, '--runs', '3', '--allow-legacy-launch-set'], root)).toBe(0);
+      const lines = logs.mock.calls.map(args => args.join(' '));
+      expect(lines.filter(line => line.endsWith('legacy launch set, no capture-time digest'))).toHaveLength(4);
+      expect(lines.some(line => line.startsWith(`Recorded ${suite}`) && line.endsWith('legacy launch set, no capture-time digest'))).toBe(true);
+    } finally {
+      logs.mockRestore();
+    }
+    expect(await readFile(join(offline, `${suite}.json`), 'utf8')).toBe(recorded);
   } finally {
     if (previous === undefined) delete process.env[RAW_TRACES_VARIABLE];
     else process.env[RAW_TRACES_VARIABLE] = previous;
