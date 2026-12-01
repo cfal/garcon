@@ -18,7 +18,7 @@ use tokio::{
     time::{sleep, timeout},
 };
 
-use crate::harness::{
+use super::harness::{
     ExecutionOptions, Fake, Harness, IdlePurgeTiming, SESSION_ID, WAIT, assert_contains,
     assert_flag, assert_matches, joined, launch, settle_io, settled, spawn_start, spawn_turn,
 };

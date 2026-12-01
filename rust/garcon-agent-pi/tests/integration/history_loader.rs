@@ -181,7 +181,7 @@ async fn loads_persisted_pi_history_from_a_real_native_path() {
 async fn applies_active_context_edits_without_losing_original_source_identities() {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("context-edits.jsonl");
-    let text = include_str!("fixtures/context-edits.jsonl");
+    let text = include_str!("../fixtures/context-edits.jsonl");
     fs::write(&path, text).await.unwrap();
     let bad = directory.path().join("invalid.jsonl");
     fs::write(&bad, format!("{text}{{\"type\": false}}\n"))

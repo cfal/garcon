@@ -28,7 +28,7 @@ async fn echoes_stdin_and_preserves_the_real_exit_diagnostic_over_a_failed_write
     let binary = directory.path().join("fake-pi");
     garcon_cases::fixtures::write_executable(
         &binary,
-        include_bytes!("fixtures/one-shot-pi.sh"),
+        include_bytes!("../fixtures/one-shot-pi.sh"),
         0o700,
     )
     .unwrap();
