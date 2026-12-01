@@ -1433,5 +1433,19 @@
     "test": "assistant start and schedule commands > creates one independent child with persisted parentage and schedules wrapped input in the source chat (held acknowledgment: false)",
     "path": "$.broadcasts",
     "reason": "Bun 1.4.3 on socket 1 places the parent agent-start-outcome notice (accepted) at ordinal 9 in runs 1 and 4, and ordinal 7 in runs 2 and 3. The schedule outcome stays at ordinal 6. Ordered original table (runs 1/2/3/4): accepted notice 9/7/7/9; no single strict golden spans both positions."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/scripted-agent-commands.test.ts",
+    "test": "scripted provider agent commands > codex accepts a schedule with explicit selection and receives its private result through its real binary",
+    "path": "$.broadcasts",
+    "reason": "Bun 1.4.3 on socket 1 reports ordinal 4 in the parent transcript with or without the visible schedule outcome. Per-run visible ordinals in that frame (1/2/3/4): []/[4]/[]/[4]. Both variants deliver the schedule result; no single strict golden represents the frame contents."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/scripted-agent-commands.test.ts",
+    "test": "scripted provider agent commands > codex accepts a schedule with explicit selection and receives its private result through its real binary",
+    "path": "$.broadcasts",
+    "reason": "Bun 1.4.3 on socket 1 reports ordinal 4 in the parent transcript with or without the visible schedule outcome. Per-run visible ordinals in that frame (1/2/3/4): []/[]/[4]/[4]. Both variants deliver the schedule result; no single strict golden represents the frame contents."
   }
 ]
