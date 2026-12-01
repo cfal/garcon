@@ -1,6 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { IntegrationDirectories, IntegrationFixture } from './integration-fixture.js';
+import { captureFixtureSettingsBeforeRestart } from './startup-preferences-barrier.js';
 import type { ChatRegistryEntry, ChatRegistrySnapshot } from '../../server/controller/chats/registry-contracts.js';
 import { CHAT_REGISTRY_VERSION } from '../../server/controller/chats/registry-contracts.js';
 
@@ -9,6 +10,8 @@ export async function restartWithSeededChat(
   chatId: string,
   entry: Pick<ChatRegistryEntry, 'agentId' | 'model'> & Partial<ChatRegistryEntry>,
 ): Promise<void> {
+  // Fixture creation publishes its settings to the initial socket only.
+  if (!fixture.hasRestartedController) await captureFixtureSettingsBeforeRestart(fixture.client);
   await fixture.restartGarcon({ beforeStart: async () => {
     const registryPath = join(fixture.dirs.workspace, 'chats.json');
     const file = Bun.file(registryPath);

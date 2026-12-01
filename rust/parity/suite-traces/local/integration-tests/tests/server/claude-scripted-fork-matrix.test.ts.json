@@ -4533,6 +4533,10 @@
         [
           null,
           "settings-changed"
+        ],
+        [
+          null,
+          "ws-pong"
         ]
       ],
       "2": [
@@ -4627,6 +4631,17 @@
     "replyPayloads": {
       "1": {
         "{{requestOnSocket1-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ],
+        "{{requestOnSocket1-2}}": [
           {
             "serverTime": "{{timestamp}}",
             "processing": {
@@ -11229,6 +11244,10 @@
         [
           null,
           "settings-changed"
+        ],
+        [
+          null,
+          "ws-pong"
         ]
       ],
       "2": [
@@ -11250,6 +11269,17 @@
     "replyPayloads": {
       "1": {
         "{{requestOnSocket1-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ],
+        "{{requestOnSocket1-2}}": [
           {
             "serverTime": "{{timestamp}}",
             "processing": {
