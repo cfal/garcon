@@ -1,6 +1,6 @@
 {
   "concurrent executor deletion fences publication while preserving already-saved selections": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
@@ -1419,7 +1419,175 @@
           "global": [
             {
               "type": "executors-changed",
-              "chat": null
+              "chat": null,
+              "detail": [
+                [
+                  "local",
+                  "ready",
+                  null
+                ],
+                [
+                  "{{uuid}}",
+                  "offline",
+                  "offline"
+                ]
+              ]
+            },
+            {
+              "type": "executors-changed",
+              "chat": null,
+              "detail": [
+                [
+                  "local",
+                  "ready",
+                  null
+                ],
+                [
+                  "{{uuid}}",
+                  "offline",
+                  "offline"
+                ]
+              ]
+            },
+            {
+              "type": "executors-changed",
+              "chat": null,
+              "detail": [
+                [
+                  "local",
+                  "ready",
+                  null
+                ]
+              ]
+            },
+            {
+              "type": "executors-changed",
+              "chat": null,
+              "detail": [
+                [
+                  "local",
+                  "ready",
+                  null
+                ],
+                [
+                  "{{uuid}}",
+                  "offline",
+                  "offline"
+                ]
+              ]
+            },
+            {
+              "type": "executors-changed",
+              "chat": null,
+              "detail": [
+                [
+                  "local",
+                  "ready",
+                  null
+                ],
+                [
+                  "{{uuid}}",
+                  "offline",
+                  "offline"
+                ]
+              ]
+            },
+            {
+              "type": "executors-changed",
+              "chat": null,
+              "detail": [
+                [
+                  "local",
+                  "ready",
+                  null
+                ]
+              ]
+            },
+            {
+              "type": "executors-changed",
+              "chat": null,
+              "detail": [
+                [
+                  "local",
+                  "ready",
+                  null
+                ],
+                [
+                  "{{uuid}}",
+                  "offline",
+                  "offline"
+                ]
+              ]
+            },
+            {
+              "type": "executors-changed",
+              "chat": null,
+              "detail": [
+                [
+                  "local",
+                  "ready",
+                  null
+                ],
+                [
+                  "{{uuid}}",
+                  "offline",
+                  "offline"
+                ]
+              ]
+            },
+            {
+              "type": "executors-changed",
+              "chat": null,
+              "detail": [
+                [
+                  "local",
+                  "ready",
+                  null
+                ]
+              ]
+            },
+            {
+              "type": "executors-changed",
+              "chat": null,
+              "detail": [
+                [
+                  "local",
+                  "ready",
+                  null
+                ],
+                [
+                  "{{uuid}}",
+                  "offline",
+                  "offline"
+                ]
+              ]
+            },
+            {
+              "type": "executors-changed",
+              "chat": null,
+              "detail": [
+                [
+                  "local",
+                  "ready",
+                  null
+                ],
+                [
+                  "{{uuid}}",
+                  "offline",
+                  "offline"
+                ]
+              ]
+            },
+            {
+              "type": "executors-changed",
+              "chat": null,
+              "detail": [
+                [
+                  "local",
+                  "ready",
+                  null
+                ]
+              ]
             }
           ]
         }
@@ -1573,7 +1741,7 @@
     }
   },
   "executor removal cannot abandon failed controller-ledger deletion": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2381,7 +2549,19 @@
           "global": [
             {
               "type": "executors-changed",
-              "chat": null
+              "chat": null,
+              "detail": [
+                [
+                  "local",
+                  "ready",
+                  null
+                ],
+                [
+                  "{{uuid}}",
+                  "offline",
+                  "offline"
+                ]
+              ]
             }
           ]
         },
@@ -2389,7 +2569,19 @@
           "global": [
             {
               "type": "executors-changed",
-              "chat": null
+              "chat": null,
+              "detail": [
+                [
+                  "local",
+                  "ready",
+                  null
+                ],
+                [
+                  "{{uuid}}",
+                  "offline",
+                  "offline"
+                ]
+              ]
             }
           ]
         },
@@ -2397,7 +2589,14 @@
           "global": [
             {
               "type": "executors-changed",
-              "chat": null
+              "chat": null,
+              "detail": [
+                [
+                  "local",
+                  "ready",
+                  null
+                ]
+              ]
             }
           ]
         }
@@ -2647,7 +2846,7 @@
     }
   },
   "unknown persisted executors do not prevent chat deletion or handoff to Local": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

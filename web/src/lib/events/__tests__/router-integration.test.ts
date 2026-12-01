@@ -10,6 +10,7 @@ import { ChatTranscriptCache } from '$lib/chat/transcript/chat-transcript-cache.
 import { ConversationTranscriptOverlayStore } from '$lib/chat/transcript/conversation-transcript-overlay-store.svelte.js';
 import { ConversationPanelRegistry } from '$lib/chat/conversation/conversation-panel-registry.svelte.js';
 import { ConversationLifecycleState } from '$lib/chat/conversation/conversation-lifecycle-state.svelte.js';
+import { ConversationLifecycleRegistry } from '$lib/chat/conversation/conversation-lifecycle-registry.svelte.js';
 import { reloadChatFromNative } from '$lib/chat/conversation/reload-chat.js';
 import { AssistantMessage, BashToolUseMessage, PermissionRequestMessage } from '$shared/chat-types';
 import type { CompleteChatHistoryResponse } from '$shared/chat-view';
@@ -242,6 +243,47 @@ function renderRouterWithRawMessages(
 
 	render(RouterIntegrationHost, { connection, drainHandle, stores });
 }
+
+it('keeps a fork failure that arrives on the socket before the acceptance reply', async () => {
+	const socket = new RouterTestSocket();
+	vi.stubGlobal('WebSocket', class extends RouterTestSocket {
+		constructor() { super(); return socket; }
+	});
+	const connection = new WsConnection();
+	const stores = createStores();
+	const lifecycles = new ConversationLifecycleRegistry({
+		sessions: { processingPhase: () => null },
+		processing: { addPresentation: () => () => {} },
+		pushEvents: connection,
+		conversationUi: stores.conversationUi,
+	});
+	const drain = createDrainCursor(connection);
+	const view = render(RouterIntegrationHost, { connection, drainHandle: drain, stores });
+	const chatId = 'fork-target';
+	const turnId = 'fork-turn';
+	const pendingReply = lifecycles.trackTurnReply(chatId);
+	const reply = Promise.withResolvers<string>();
+	const applied = reply.promise.then((acceptedTurnId) => pendingReply.beginTurn(acceptedTurnId));
+	try {
+		connection.connect('token');
+		socket.open();
+		socket.message({ type: 'agent-run-failed', chatId, turnId, error: 'Synthetic fork failure' });
+		flushSync();
+		expect(stores.chatState.appendServerNotice).toHaveBeenCalledExactlyOnceWith(
+			chatId, 'error', 'Synthetic fork failure',
+		);
+		reply.resolve(turnId);
+		await expect(applied).resolves.toBe(false);
+		expect(lifecycles.get(chatId)).toBeNull();
+	} finally {
+		pendingReply.dispose();
+		view.unmount();
+		drain.cleanup();
+		lifecycles.destroy();
+		connection.disconnect();
+		vi.unstubAllGlobals();
+	}
+});
 
 describe('event router integration', () => {
 	afterEach(() => {

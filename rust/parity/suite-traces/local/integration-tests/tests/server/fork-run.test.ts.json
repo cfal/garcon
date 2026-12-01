@@ -1,6 +1,6 @@
 {
   "fork-run lifecycle > atomically forks provider context, runs once, and survives restart": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1521,7 +1521,7 @@
     }
   },
   "fork-run lifecycle > captures a child fork-run while its parent turn is still running": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

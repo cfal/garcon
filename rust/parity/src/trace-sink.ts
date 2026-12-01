@@ -1,6 +1,7 @@
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { parseTerminalStreamServerMessage, terminalIdForMessage } from '../../../common/terminal.js';
+import { newTurnAccepted, turnAction, type ActionIdentity, type TurnAction } from './action-order.js';
 import { contractHeaders, decodeBody, textOrBytes, type CapturedBody } from './capture.js';
 import { normalizeBody, normalizeValue, type Normalization } from './normalize.js';
 import { replyTypes } from './receive-order.js';
@@ -18,12 +19,14 @@ export { installTraceTestContext } from './trace-context.js';
 export interface TraceRecord {
   test: string;
   order: number;
-  stream: 'http' | 'replies' | 'broadcasts';
+  stream: 'http' | 'replies' | 'broadcasts' | 'action-reply';
   group?: string;
   socket?: number;
   afterControllerRestart?: true;
   request?: string;
   contractIds?: Record<string, string>;
+  action?: { kind: TurnAction; sent: number };
+  actionIds?: ActionIdentity;
   fixtureAliases?: readonly FixtureTraceAlias[];
   value: Json;
 }
@@ -99,6 +102,16 @@ function normalizeTerminalBroadcast(test: TraceTest, raw: Json, normalized: Json
   }
 }
 
+function actionIdentity(test: TraceTest, raw: Record<string, unknown>): ActionIdentity | undefined {
+  if (typeof raw.chatId !== 'string') return;
+  const chat = traceId(test.ids, 'actionChat', raw.chatId);
+  return {
+    chat,
+    ...(typeof raw.turnId === 'string' ? { turn: traceId(test.ids, 'actionTurn', raw.turnId) } : {}),
+    ...(typeof raw.clientRequestId === 'string' ? { request: traceId(test.ids, 'actionRequest', raw.clientRequestId) } : {}),
+  };
+}
+
 export class ClientTrace {
   readonly #requestTests = new Map<string, { test: TraceTest; request: string }>();
   readonly #viewIds = new WeakMap<TraceTest, Map<string, Map<string, string>>>();
@@ -163,6 +176,24 @@ export class ClientTrace {
     return response;
   }
 
+  beginAction(method: string, path: string, body: unknown, connected: boolean):
+  ((ok: boolean, parsed: unknown, connected: boolean) => void) | undefined {
+    const kind = turnAction(method, path, body);
+    const test = currentTraceTest();
+    if (!kind || !test || test.finished) return;
+    const sent = test.next++;
+    const socket = connected ? this.#socketId(test) : undefined;
+    const generation = this.#socket;
+    return (ok, parsed, stillConnected) => {
+      if (test.finished || !newTurnAccepted(ok, parsed)) return;
+      const order = test.next++;
+      const sameSocket = stillConnected && this.#socket === generation ? socket : undefined;
+      test.writes[order] = () => write(this.directory, test, {
+        order, socket: sameSocket, stream: 'action-reply', action: { kind, sent }, actionIds: actionIdentity(test, parsed), value: null,
+      });
+    };
+  }
+
   reconnect(afterControllerRestart = false): void {
     this.#requestTests.clear();
     this.#socket = Symbol();
@@ -223,9 +254,11 @@ export class ClientTrace {
         if (typeof raw.serverInstanceId === 'string') contractIds.serverInstanceId = traceId(test.ids, 'serverInstance', raw.serverInstanceId);
       }
       const contract = Object.keys(contractIds).length ? { contractIds } : {};
+      const actionIds = !replyTest && (type === 'chat-processing-updated' || type === 'chat-messages'
+        || type === 'agent-run-finished' || type === 'agent-run-failed') ? actionIdentity(test, message) : undefined;
       write(this.directory, test, replyTest
         ? { order, stream: 'replies', socket, value, request: replyTest.request, ...contract }
-        : { order, stream: 'broadcasts', group: traceGroup(normalizedChat, type), socket, value, ...contract,
+        : { order, stream: 'broadcasts', group: traceGroup(normalizedChat, type), socket, value, actionIds, ...contract,
             ...(afterControllerRestart ? { afterControllerRestart: true } : {}),
             ...(type === 'terminal-attached' && test.fixtureAliases.size ? { fixtureAliases: extra.fixtureAliases } : {}) });
     };

@@ -821,11 +821,11 @@ comparer refuses a golden whose stamp is missing or older than
 its own `stale-golden` status and lists each title as `TRACE STALE GOLDEN`;
 `traces compare` and `traces replay` report it the same way. That is neither a
 match nor a difference, and the run fails until the golden is recorded again.
-Re-publications are collapsed before the recorded runs are
-compared, so a value the original repeated a different number of times
-keeps one contract. As with the legacy streams, a value the runs disagree
-on becomes a wildcard. A title whose frames or their order differ between the
-runs stays legacy only and is reported as `UNSTABLE CONTRACT`. Bump the constant whenever the
+Approved re-publications are collapsed before the recorded runs are
+compared. Only explicitly variable leaves can become wildcards. A title
+with an unresolved broadcast group, payload, or contract-order difference
+stays legacy only and is reported as `UNSTABLE CONTRACT`; a stamped golden
+cannot omit a group marked unstable. Bump the constant whenever the
 projection changes what a golden holds.
 
 Set `GARCON_PARITY_RAW_TRACES` to a directory to keep each sample's raw JSONL
@@ -840,8 +840,19 @@ bun rust/parity/cli.ts traces record --strict --from-raw "$HOME/tmp/kept-traces"
   --out "$HOME/tmp/rebuilt"
 ```
 
-The rebuild requires complete passing JUnit reports and uses the live
-recorder's projection and merge. It does not use native samples as originals.
+The rebuild requires complete passing JUnit reports and, on dial lanes,
+proof of an original worker launch. Newly retained captures keep the launch
+set in `capture.json` and flag rejected runs; a legacy JUnit sidecar ending in
+`.launches` is also accepted as launch proof. A rerun replaces the prior
+sample directory rather than mixing files from two attempts. The rebuild
+uses the live recorder's projection and merge, not native samples.
+
+Fresh raw captures include where the fixture parsed a new turn's HTTP
+acceptance relative to parsed frames on the same socket. This is diagnostic,
+not a difference or a field stored in the golden. Use
+`traces action-order <raw trace dir>` to inspect accepted actions and the
+raw record numbers of their correlated terminals. A `null`
+`replyAfterTerminal` means no terminal could be correlated, not an on-time reply.
 
 `--require-traces` checks every selected lane and file for a golden or a
 whole-test unstable-original declaration before starting tests. The projection
@@ -860,8 +871,10 @@ correlated reply types with chat identity and selected protocol fields. It is
 informational: the report calls a reorder `accepted interleaving` only when
 the payload and `chatOrder` checks pass. A legacy golden without that proof
 produces an unclassified observation instead. All projections respect group
-exclusions. The normal record command does not opt titles into the additional
-projections.
+exclusions. When an older receive slot has no revision coordinate, the
+settings and board inventory comes from its stored broadcast payloads; the
+comparer does not invent the missing receive position. The normal record
+command does not opt titles into the additional projections.
 
 Traced fixtures fence initial socket attachment on executor readiness and
 search startup. The comparer does not drop initial search status or executor

@@ -1,6 +1,6 @@
 {
   "starts on never-connected or unknown executors report executor unavailability": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
@@ -239,7 +239,35 @@
           "global": [
             {
               "type": "executors-changed",
-              "chat": null
+              "chat": null,
+              "detail": [
+                [
+                  "local",
+                  "ready",
+                  null
+                ],
+                [
+                  "{{uuid}}",
+                  "offline",
+                  "offline"
+                ]
+              ]
+            },
+            {
+              "type": "executors-changed",
+              "chat": null,
+              "detail": [
+                [
+                  "local",
+                  "ready",
+                  null
+                ],
+                [
+                  "{{uuid}}",
+                  "offline",
+                  "offline"
+                ]
+              ]
             }
           ]
         }
@@ -306,7 +334,7 @@
     }
   },
   "unknown-agent discovery preserves client responses (remote-controller-dials)": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
@@ -492,7 +520,19 @@
           "global": [
             {
               "type": "executors-changed",
-              "chat": null
+              "chat": null,
+              "detail": [
+                [
+                  "local",
+                  "ready",
+                  null
+                ],
+                [
+                  "{{uuid}}",
+                  "offline",
+                  "offline"
+                ]
+              ]
             }
           ]
         }
@@ -555,7 +595,7 @@
     }
   },
   "unknown-agent discovery preserves client responses (remote-executor-dials)": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {},
     "broadcasts": {
       "[null,\"api-providers-invalidated\"]": {
@@ -741,7 +781,19 @@
           "global": [
             {
               "type": "executors-changed",
-              "chat": null
+              "chat": null,
+              "detail": [
+                [
+                  "local",
+                  "ready",
+                  null
+                ],
+                [
+                  "{{uuid}}",
+                  "offline",
+                  "offline"
+                ]
+              ]
             }
           ]
         }

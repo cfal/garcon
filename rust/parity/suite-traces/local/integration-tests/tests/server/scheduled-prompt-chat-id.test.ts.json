@@ -1,6 +1,6 @@
 {
   "scheduled prompt runtime variables > shares chat ID and dates between the prompt and custom title without exposing the task name": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

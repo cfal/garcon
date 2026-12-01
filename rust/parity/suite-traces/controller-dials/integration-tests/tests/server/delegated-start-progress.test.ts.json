@@ -1,6 +1,6 @@
 {
   "delegated startup progress > preserves committed preparation rows across a crash without replaying startup": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3287,7 +3287,15 @@
             {
               "type": "chat-messages",
               "chat": "{{chatId1}}",
-              "detail": "{{view1}}"
+              "detail": [
+                "{{view1}}",
+                [
+                  [
+                    "turn",
+                    30
+                  ]
+                ]
+              ]
             }
           ]
         }
@@ -3325,7 +3333,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -3375,7 +3384,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
@@ -3923,7 +3933,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          3
         ],
         [
           "{{chatId1}}",

@@ -1,6 +1,6 @@
 {
   "native transcript reload > [TLV5-A13-SERVER-HANDOFF-01] never imports old-owner native activity after handoff": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2111,7 +2111,7 @@
     }
   },
   "native transcript reload > [TLV5-L08.03-SERVER-01] rejects a fixed-watermark replay continuation after native reload replaces its view": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

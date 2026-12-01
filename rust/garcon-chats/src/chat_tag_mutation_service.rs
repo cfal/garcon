@@ -179,7 +179,6 @@ impl ChatTagMutationService {
         let id = chat_id.to_owned();
         self.run_locked(format!("chat:{chat_id}"), async move {
             let durability = service.registry.reconcile_unknown_durability(&id).await;
-            microtask_hop().await;
             match durability {
                 ReconciledDurability::Unavailable => return Err(not_found().into()),
                 ReconciledDurability::StillUnknown => return Err(save_unknown(true).into()),
@@ -227,7 +226,6 @@ impl ChatTagMutationService {
             .archive_state
             .confirm_archive_state(&input.chat_id)
             .await;
-        microtask_hop().await;
         if archived? {
             return Err(ChatBoardDomainError::new(
                 "CHAT_BOARD_TRANSITION_CHAT_ARCHIVED",

@@ -1,6 +1,6 @@
 {
   "scripted OpenCode persistence > carries the chat permission mode into the forked native session": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1221,7 +1221,7 @@
     ]
   },
   "scripted OpenCode persistence > fails resume when the fixture-owned native database no longer contains the session": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2297,7 +2297,7 @@
     ]
   },
   "scripted OpenCode persistence > forks the whole session and isolates later source and fork turns": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3774,7 +3774,7 @@
     ]
   },
   "scripted OpenCode persistence > indexes settled OpenCode transcripts for provider-neutral search": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -5009,7 +5009,7 @@
     ]
   },
   "scripted OpenCode persistence > keeps native identity and transcript stable across graceful restart": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -6144,7 +6144,7 @@
     ]
   },
   "scripted OpenCode persistence > restarts with empty execution state after crash and resumes the same provider session": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -7279,7 +7279,7 @@
     ]
   },
   "scripted OpenCode persistence > terminates the old supervised OpenCode process before crash replacement": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

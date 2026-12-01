@@ -1,6 +1,6 @@
 {
   "exact project paths survive validation, prompt context, folder changes and forwarded handoff": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

@@ -242,7 +242,10 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
             const traceDir = join(directory, 'trace');
             await rm(traceDir, { recursive: true, force: true });
             const result = await runSuite(cwd, file, xml[side], { ...env, GARCON_TEST_TRACE_DIR: traceDir });
-            const kept = await retainRawCapture(lane, suite, stack, `compare-${side}`, traceDir, xml[side]);
+            const kept = await retainRawCapture(lane, suite, stack, `compare-${side}`, traceDir, xml[side], {
+              launches: result.launches ?? new Set(),
+              rejection: result.error ?? (result.failures?.length ? 'Suite assertions failed' : undefined),
+            });
             if (kept) details.push(`TRACE CAPTURE KEPT ${location} (${side}): ${kept}`);
             const excluded: ExcludedFrames = { restartMetadataRefresh: 0 };
             const actual = await readTraces(traceDir, 'jsonl', true, excluded);

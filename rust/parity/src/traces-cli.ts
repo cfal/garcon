@@ -2,6 +2,7 @@ import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseArgs } from 'node:util';
+import { isRecord } from '../../../common/json.js';
 import { parseJunit, type JunitFailure } from '../compare-junit.js';
 import { pinnedBunVersion } from './bun-version.js';
 import { readKnownDifferences } from './known-differences.js';
@@ -10,12 +11,13 @@ import { compareNamedTrace, loadSuiteTraces, originalOnlyTraceStatus, originalOn
 import { originalOnlyByFile, parseStack, runSuite, selectSuites, suiteEnvironment } from './suites-cli.js';
 import { RESTART_METADATA_REFRESH, broadcastExclusions, isSuiteTracePath, isUnstableOriginal, readTraceExclusions, traceGroup } from './trace-unstable.js';
 import { PROJECTION_VERSION } from './chat-order.js';
-import { assertNoUnstableOriginalGoldens, compareTraces, formatReceiveOrderObservation, formatTraceDifferences, isStrictGolden, mergeTraces,
-  recordStrictTraces, retainRawCapture, readTraces, writeTraces, type ExcludedFrames, type Traces } from './traces.js';
+import { RAW_CAPTURE_PROOF, assertNoUnstableOriginalGoldens, compareTraces, formatReceiveOrderObservation, formatTraceDifferences, isStrictGolden, mergeTraces,
+  recordStrictTraces, retainRawCapture, readTraces, traceActionOrder, writeTraces, type ExcludedFrames, type Traces } from './traces.js';
 
 export const TRACES_USAGE = `  bun rust/parity/cli.ts traces record --suite <test file>... --out <dir> [--runs <N>] [--broadcasts-only | --strict] [--lane <lane>]
   bun rust/parity/cli.ts traces record --strict --from-raw <root> --suite <test file>... --out <dir> [--runs <N>] [--lane <lane>]
   bun rust/parity/cli.ts traces compare <golden dir> <run dir> [--broadcasts-only] [--lane <lane>]
+  bun rust/parity/cli.ts traces action-order <raw trace dir>
   bun rust/parity/cli.ts traces replay --suite <test file> --test <full test name> [--lane <lane>] [--stack <controller,worker,cli>]
   Lanes: local (default), controller-dials, worker-dials.`;
 
@@ -61,15 +63,33 @@ function recordArgs(args: string[]): { suites: string[]; output: string; runs: n
   return { suites, output: resolve(output), runs, lane, rawRoot };
 }
 
-async function retainedOriginalSample(root: string, index: number): Promise<string> {
-  const directory = join(root, `original-record-${index + 1}`);
+export async function retainedOriginalSample(directory: string, lane: Lane): Promise<string> {
+  const optionalText = (path: string) => readFile(path, 'utf8').catch((error: NodeJS.ErrnoException) => {
+    if (error.code !== 'ENOENT') throw error;
+    return undefined;
+  });
+  const manifest = await optionalText(join(directory, RAW_CAPTURE_PROOF));
+  let launches: string[] | undefined;
+  if (manifest !== undefined) {
+    const proof: unknown = JSON.parse(manifest);
+    if (!isRecord(proof) || !Array.isArray(proof.launches) || !proof.launches.every(role => typeof role === 'string')) {
+      throw new Error(`Invalid launch proof in ${directory}`);
+    }
+    if (proof.rejection !== undefined) throw new Error(`Rejected original capture in ${directory}: ${proof.rejection}`);
+    launches = proof.launches;
+  }
   const reports = (await readdir(directory, { withFileTypes: true }))
     .filter(entry => entry.isFile() && entry.name.endsWith('.xml'));
   if (reports.length !== 1) throw new Error(`Expected one JUnit report in ${directory}`);
-  const xml = await readFile(join(directory, reports[0]!.name), 'utf8');
+  const junit = join(directory, reports[0]!.name);
+  const xml = await readFile(junit, 'utf8');
   const failures: JunitFailure[] = [];
   if (!/<\/testsuites>\s*$/.test(xml) || !parseJunit(xml, failures).size || failures.length) {
     throw new Error(`Incomplete or failing original capture in ${directory}`);
+  }
+  launches ??= (await optionalText(`${junit}.launches`))?.split('\n') ?? [];
+  if (lane !== 'local' && !launches.includes('worker:original')) {
+    throw new Error(`No original worker launch in ${directory}`);
   }
   return join(directory, 'trace');
 }
@@ -105,18 +125,18 @@ async function record(repoRoot: string, args: string[]): Promise<number> {
       for (let index = 0; index < runs; index++) {
         let sample: string;
         if (retained) {
-          sample = await retainedOriginalSample(retained, index);
+          sample = await retainedOriginalSample(join(retained, `original-record-${index + 1}`), lane);
         } else {
           sample = join(directory!, String(index));
           const junit = join(directory!, `${index}.xml`);
           const run = await runSuite(cwd, file, junit, { ...env, GARCON_TEST_TRACE_DIR: sample });
-          const kept = await retainRawCapture(lane, name, ['original'], `record-${index + 1}`, sample, junit);
+          const rejection = run.error ?? (run.failures?.length ? run.stderr ?? 'Suite failed during trace recording'
+            : lane !== 'local' && !run.launches?.has('worker:original')
+              ? `No original worker launch in ${lane} recording run ${index + 1}` : undefined);
+          const kept = await retainRawCapture(lane, name, ['original'], `record-${index + 1}`, sample, junit,
+            { launches: run.launches ?? new Set(), rejection });
           if (kept) console.log(`Raw capture kept in ${kept}`);
-          if (run.error) throw new Error(run.error);
-          if (run.failures?.length) throw new Error(run.stderr ?? 'Suite failed during trace recording');
-          if (lane !== 'local' && !run.launches?.has('worker:original')) {
-            throw new Error(`No original worker launch in ${lane} recording run ${index + 1}`);
-          }
+          if (rejection !== undefined) throw new Error(rejection);
         }
         const excluded: ExcludedFrames = { restartMetadataRefresh: 0 };
         const trace = await readTraces(sample, 'jsonl', broadcastsOnly, excluded);
@@ -243,6 +263,24 @@ export async function tracesCli(args: string[], repoRoot: string): Promise<numbe
   try {
     if (command === 'record') return await record(repoRoot, operands);
     if (command === 'replay') return await replay(repoRoot, operands);
+    if (command === 'action-order') {
+      if (operands.length !== 1) throw new Error('Action-order requires one raw trace directory.');
+      const traces = await readTraces(operands[0]!, 'jsonl', true);
+      let observed = 0;
+      for (const [suite, tests] of traces) for (const [test, trace] of Object.entries(tests)) {
+        for (const action of traceActionOrder(trace)) {
+          observed++;
+          const replyAfterTerminal = action.terminals.length
+            ? action.terminals.some(terminal => terminal.order < action.reply) : null;
+          console.log(JSON.stringify({ suite, test, ...action, replyAfterTerminal }));
+        }
+      }
+      if (!observed) {
+        console.error('No parsed HTTP action replies were captured.');
+        return 2;
+      }
+      return 0;
+    }
     if (command === 'compare') {
       const { values, positionals: paths } = parseArgs({ args: operands, allowPositionals: true, options: {
         'broadcasts-only': { type: 'boolean' }, lane: { type: 'string' },

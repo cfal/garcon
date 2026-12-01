@@ -1,6 +1,6 @@
 {
   "Claude fork while a turn is running > forks ledger snapshots while native history trails and recovers after the turn": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [

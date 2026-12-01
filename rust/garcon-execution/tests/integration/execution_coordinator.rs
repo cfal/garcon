@@ -69,27 +69,27 @@ use serde_json::{Value, json};
 use tokio::{sync::Notify, task::LocalSet};
 use tokio_util::sync::CancellationToken;
 
-#[path = "support/admission_abort.rs"]
+#[path = "../support/admission_abort.rs"]
 mod admission_abort;
-#[path = "support/chat_id_discovery.rs"]
+#[path = "../support/chat_id_discovery.rs"]
 mod chat_id_discovery;
-#[path = "support/coordinator_control_delivery.rs"]
+#[path = "../support/coordinator_control_delivery.rs"]
 mod coordinator_control_delivery;
-#[path = "support/coordinator_control_queue.rs"]
+#[path = "../support/coordinator_control_queue.rs"]
 mod coordinator_control_queue;
-#[path = "support/coordinator_control_terminal.rs"]
+#[path = "../support/coordinator_control_terminal.rs"]
 mod coordinator_control_terminal;
-#[path = "support/cwd_write_failure.rs"]
+#[path = "../support/cwd_write_failure.rs"]
 mod cwd_write_failure;
-#[path = "support/delete_command.rs"]
+#[path = "../support/delete_command.rs"]
 mod delete_command;
-#[path = "support/permission_commands.rs"]
+#[path = "../support/permission_commands.rs"]
 mod permission_commands;
-#[path = "support/queue_commands.rs"]
+#[path = "../support/queue_commands.rs"]
 mod queue_commands;
-#[path = "support/session_commands.rs"]
+#[path = "../support/session_commands.rs"]
 mod session_commands;
-#[path = "support/stop_commands.rs"]
+#[path = "../support/stop_commands.rs"]
 mod stop_commands;
 
 const CHAT: &str = "chat-1";

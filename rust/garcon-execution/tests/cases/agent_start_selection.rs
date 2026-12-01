@@ -13,7 +13,7 @@ use garcon_execution::agent_start_selection_service::resolve_agent_start_selecti
 use serde_json::{Value, json};
 
 fn fixture() -> Value {
-    garcon_js::json::from_str(include_str!("fixtures/agent-start-selection.json")).unwrap()
+    garcon_js::json::from_str(include_str!("../fixtures/agent-start-selection.json")).unwrap()
 }
 
 fn parent(value: &Value) -> ChatRegistryEntry {

@@ -1,5 +1,26 @@
 [
   {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/shell-notes.test.ts",
+    "test": "Notes persist without execution and preserve mixed formats across Reload (remote-controller-dials)",
+    "path": "$.broadcasts",
+    "reason": "Bun originals disagree on the executor availability track, with nine versus eight executors-changed frames on socket 1. No strict original sequence can be recorded without dropping the executor group."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/garcon-agent-commands.test.ts",
+    "test": "assistant start and schedule commands > resolves delegated inherited selection through the server and persistence",
+    "path": "$.broadcasts",
+    "reason": "Bun originals differ on whether socket 1 receives the delegated child's chat-session-created publication. Its absence cannot be recorded as an excluded strict broadcast group."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/garcon-agent-commands.test.ts",
+    "test": "assistant start and schedule commands > resolves delegated model-only selection through the server and persistence",
+    "path": "$.broadcasts",
+    "reason": "Bun originals differ on whether socket 1 receives the delegated child's chat-session-created publication. Its absence cannot be recorded as an excluded strict broadcast group."
+  },
+  {
     "lane": "controller-dials",
     "suite": "integration-tests/tests/server/opencode-scripted-model.test.ts",
     "test": "OpenCode against a scripted model > completes concurrent chats in two project directories without cross-attribution",
@@ -1398,13 +1419,6 @@
     "test": "Shell output and side effects survive reconnect without replay (remote-executor-dials)",
     "path": "$.broadcasts",
     "reason": "Two orders in three held Bun captures: runs 1/2 have 50 socket-1 frames and run 3 has 47. Reconnect sometimes publishes a brief running/working pair plus another executor-state frame before replay; optimized native matches the 47-frame original's contract tracks."
-  },
-  {
-    "lane": "local",
-    "suite": "integration-tests/tests/server/pull-request-reviews.test.ts",
-    "test": "reviews a pull request in a chat and posts it once through the executor's gh (in-process)",
-    "path": "$.broadcasts",
-    "reason": "Three original captures have 17, 16, and 17 pull-request-reviews-invalidated frames on socket 1. The second capture has one fewer invalidation before the second review chat starts, not a missing capture tail. The original publication count has no single golden."
   },
   {
     "lane": "worker-dials",

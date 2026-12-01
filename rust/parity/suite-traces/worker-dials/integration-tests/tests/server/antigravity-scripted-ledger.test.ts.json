@@ -1,6 +1,6 @@
 {
   "scripted Antigravity ledger > commits input before agy starts and retains one session fact before provider output": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1084,7 +1084,7 @@
     }
   },
   "scripted Antigravity ledger > commits the exact steer before writing the ACP prompt": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -1763,7 +1763,7 @@
     }
   },
   "scripted Antigravity ledger > commits the real agy wakeup output that arrives after its prompt settled": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -2682,7 +2682,7 @@
     }
   },
   "scripted Antigravity ledger > commits trailing output from the real agy prompt after the core Stop terminal": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -3685,7 +3685,7 @@
     }
   },
   "scripted Antigravity ledger > ends a start interrupted before its session fact without a session row": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -5186,7 +5186,7 @@
     }
   },
   "scripted Antigravity ledger > keeps a real agy model failure and recovery off another active chat ledger": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
@@ -6757,7 +6757,7 @@
     }
   },
   "scripted Antigravity ledger > keeps the established Antigravity source after another ACP start fails": {
-    "projection": 6,
+    "projection": 7,
     "broadcastOrder": {
       "1": {
         "{{chatId1}}": [
