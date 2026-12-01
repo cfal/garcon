@@ -8,18 +8,21 @@ import { parseJunit, type JunitFailure } from '../compare-junit.js';
 import legacyLaunchCohorts from '../legacy-launch-cohorts.json';
 import { pinnedBunVersion } from './bun-version.js';
 import { readKnownDifferences } from './known-differences.js';
-import { parseLane, type Lane } from './suite-lanes.js';
+import { laneBackends, parseLane, type Lane } from './suite-lanes.js';
+import { originalTraceCensus } from './suite-evidence-census.js';
+import { originalLaunchRejection } from './suite-outcomes.js';
 import { compareNamedTrace, loadSuiteTraces, originalOnlyTraceStatus, originalOnlyTraceTitles, traceContext } from './suite-trace-check.js';
 import { originalOnlyByFile, parseStack, runSuite, selectSuites, suiteEnvironment } from './suites-cli.js';
 import { RESTART_METADATA_REFRESH, broadcastExclusions, isSuiteTracePath, isUnstableOriginal, readTraceExclusions, traceGroup } from './trace-unstable.js';
 import { PROJECTION_VERSION } from './chat-order.js';
-import { RAW_CAPTURE_PROOF, assertNoUnstableOriginalGoldens, compareTraces, formatReceiveOrderObservation, formatTraceDifferences, isStrictGolden, mergeTraces,
+import { RAW_CAPTURE_PROOF, assertTraceGoldenExclusions, compareTraces, formatReceiveOrderObservation, formatTraceDifferences, isStrictGolden, mergeTraces,
   readRawCaptureEvidence, recordStrictTraces, retainRawCapture, readTraces, traceActionOrder, writeTraces, type ExcludedFrames, type Traces } from './traces.js';
 
 export const TRACES_USAGE = `  bun rust/parity/cli.ts traces record --suite <test file>... --out <dir> [--runs <N>] [--broadcasts-only | --strict] [--lane <lane>]
   bun rust/parity/cli.ts traces record --strict --from-raw <root> --suite <test file>... --out <dir> [--runs <N>] [--lane <lane>] [--allow-legacy-launch-set]
   bun rust/parity/cli.ts traces compare <golden dir> <run dir> [--broadcasts-only] [--lane <lane>]
   bun rust/parity/cli.ts traces action-order <raw trace dir>
+  bun rust/parity/cli.ts traces evidence-census --commit <full SHA> [--lanes <lanes>] <evidence report>...
   bun rust/parity/cli.ts traces replay --suite <test file> --test <full test name> [--lane <lane>] [--stack <controller,worker,cli>]
   Lanes: local (default), controller-dials, worker-dials.`;
 
@@ -70,13 +73,7 @@ function recordArgs(args: string[]) {
   return { suites, output: resolve(output), runs, lane, rawRoot, allowLegacyLaunchSet };
 }
 
-export function originalLaunchRejection(launches: ReadonlySet<string>, lane: Lane, context: string): string | undefined {
-  for (const launch of launches) {
-    if (!launch.endsWith(':original')) return `Non-original launch ${JSON.stringify(launch)} in ${context}`;
-  }
-  if (!launches.has('controller:original')) return `No original controller launch in ${context}`;
-  if (lane !== 'local' && !launches.has('worker:original')) return `No original worker launch in ${context}`;
-}
+export { originalLaunchRejection } from './suite-outcomes.js';
 
 type LegacyLaunchDigest = {
   launchLogSha256: string;
@@ -241,10 +238,11 @@ async function record(repoRoot: string, args: string[]): Promise<number> {
         console.error(formatTraceDifferences(problems));
         failed = true;
       } else {
-        assertNoUnstableOriginalGoldens(golden, declared);
+        assertTraceGoldenExclusions(golden, declared);
         const recorded = Object.keys(golden.get(name) ?? {}).length;
-        if (recorded === 0 && declared.some(isUnstableOriginal)) await rm(join(output, `${name}.json`), { force: true });
-        else await writeTraces(output, golden);
+        if (recorded === 0 && declared.some(entry => isUnstableOriginal(entry) || 'test' in entry && entry.path === undefined)) {
+          await rm(join(output, `${name}.json`), { force: true });
+        } else await writeTraces(output, golden);
         const tests = declared.filter((entry) => 'test' in entry && !entry.path).length;
         const paths = declared.filter((entry) => 'test' in entry && entry.path && !isUnstableOriginal(entry)).length;
         const groups = declared.filter(entry => !('test' in entry)).length;
@@ -358,11 +356,11 @@ export async function tracesCli(args: string[], repoRoot: string): Promise<numbe
       if (paths.length !== 2) throw new Error('Trace comparison requires a golden directory and a run directory.');
       const broadcastsOnly = values['broadcasts-only'] ?? false;
       const lane = parseLane(values.lane ?? 'local');
-      const expected = await readTraces(paths[0]!, 'json');
+      const declared = await readTraceExclusions(repoRoot, lane);
+      const expected = await readTraces(paths[0]!, 'json', declared);
       const excluded = { restartMetadataRefresh: 0 };
       const actual = await readTraces(paths[1]!, 'jsonl', broadcastsOnly, excluded);
       const known = await readKnownDifferences(repoRoot);
-      const declared = await readTraceExclusions(repoRoot, lane);
       const exclusions = broadcastsOnly ? broadcastExclusions(declared) : declared;
       if (expected.size === 0 && !exclusions.some(entry => isUnstableOriginal(entry) && actual.has(entry.suite))) {
         throw new Error('No golden traces found');
@@ -387,6 +385,15 @@ export async function tracesCli(args: string[], repoRoot: string): Promise<numbe
       }
       if (problems.length) console.log(formatTraceDifferences(problems));
       return problems.length || stale.length ? 1 : 0;
+    }
+    if (command === 'evidence-census') {
+      const { values, positionals: reports } = parseArgs({ args: operands, allowPositionals: true, options: {
+        commit: { type: 'string' }, lanes: { type: 'string' },
+      } });
+      const lanes = [...new Set((values.lanes?.split(',') ?? Object.keys(laneBackends)).map(parseLane))];
+      const census = await originalTraceCensus(repoRoot, values.commit ?? '', lanes, reports);
+      console.log(census.lines.join('\n'));
+      return census.complete ? 0 : 1;
     }
     console.log(TRACES_USAGE);
     return command === '--help' || command === '-h' ? 0 : 2;

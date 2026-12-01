@@ -4,9 +4,27 @@ The recorder writes the launch proof and its digests. They are not
 forgery-proof: someone who replaces the retained files and recomputes the
 digests can make them agree. The checks reject missing or non-original
 launches and detect accidental changes to the retained files; they do not
-independently identify the stack that served a trace. Independent confirmation
-of a golden comes from the lift evidence run's original side, which compares a
-fresh original execution of the suite against the golden.
+independently identify the stack that served a trace. Readiness criterion 3
+requires every strict golden to match a fresh original on its lane in the
+final-candidate lift evidence run, as shown by the completeness census. No
+test-level exclusion may cover a title with a strict golden. Record-time
+proof is a secondary guard.
+
+Run the census on the first evidence reports from the final candidate, using
+the candidate's golden tree:
+
+```bash
+bun rust/parity/cli.ts traces evidence-census --commit "$CANDIDATE_SHA" \
+  rust/parity/evidence/"$CANDIDATE_SHA"/server-*-all-rust.md \
+  rust/parity/evidence/"$CANDIDATE_SHA"/restart-crash-*-all-rust.md
+```
+
+Pass only suite outcome reports, including any separate restart or crash
+reports. The census combines shards for the same SHA, checks all three lanes
+by default, and fails with the missing or unmatched suite and title. Stale
+goldens are counted separately and still fail the runner when selected.
+Declared unstable originals have no golden, and a native-only skip does not
+exempt a golden from the original-side check.
 
 `traces record --strict --from-raw` requires capture-time proof by default.
 `--allow-legacy-launch-set` permits only the 37 historical uses in

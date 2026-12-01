@@ -12,7 +12,7 @@ import { comparableTerminalOrder, terminalStreamProjections } from './terminal-t
 import { aliasRetainedOpenCodeTurnMarkers, CLAUDE_BACKGROUND_SETTLE_SUITE, CLAUDE_SCRIPTED_MODEL_SUITE,
   normalizeClaudeCronTime, normalizeClaudeMalformedLatency, normalizePiCodemodeWallTime, PI_SCRIPTED_TOOLS_SUITE } from './trace-literals.js';
 import { variableTraceLeaf } from './trace-variation.js';
-import { alignTokenView, applyTraceTokens, learnTraceTokens, readTokenAnchors, storedTokenAnchors } from './trace-tokens.js';
+import { alignTokenView, applyTraceTokens, collapseNeutralAliases, learnTraceTokens, readTokenAnchors, storedTokenAnchors } from './trace-tokens.js';
 import { RESTART_METADATA_REFRESH, isReceiveOrderPath, isUnstableOriginal, traceGroup, type TraceExclusion } from './trace-unstable.js';
 import { childPath, firstDifference, isObject, mergeRecordings, wildcardPaths, type Difference, type Json } from './wildcard.js';
 import type { TraceRecord } from './trace-sink.js';
@@ -106,9 +106,12 @@ export function groupTrace(records: TraceRecord[], broadcastsOnly = false, exclu
   return Object.fromEntries(tests);
 }
 
+export function readTraces(directory: string, ext: 'json', exclusions?: readonly TraceExclusion[]): Promise<Traces>;
+export function readTraces(directory: string, ext: 'jsonl', broadcastsOnly?: boolean, excluded?: ExcludedFrames): Promise<Traces>;
 export async function readTraces(
-  directory: string, ext: 'json' | 'jsonl', broadcastsOnly = false, excluded?: ExcludedFrames,
+  directory: string, ext: 'json' | 'jsonl', options: boolean | readonly TraceExclusion[] = false, excluded?: ExcludedFrames,
 ): Promise<Traces> {
+  const broadcastsOnly = options === true;
   const traces: Traces = new Map();
   const exists = await stat(directory).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== 'ENOENT') throw error;
@@ -150,6 +153,7 @@ export async function readTraces(
     }
     traces.set(suite, groupTrace(records, broadcastsOnly, excluded));
   }
+  if (ext === 'json' && typeof options !== 'boolean') assertTraceGoldenExclusions(traces, options);
   return traces;
 }
 
@@ -554,10 +558,13 @@ export function recordStrictTraces(runs: [Traces, Traces, ...Traces[]], exclusio
     const groups = new Set(declarations.groups.keys());
     const paths = declarations.paths.get(test);
     const views = raw.map(trace => tokenView(withoutPaths(withoutGroups(trace, groups), paths)));
-    const { anchors, traces } = learnTraceTokens(raw, views.map(view => alignTokenView(views[0]!, view)));
+    const { anchors, neutralRuns, traces } = learnTraceTokens(raw, views.map(view => alignTokenView(views[0]!, view)));
     if (!anchors.length) { unstable.push(issue); continue; }
-    const [first, second, ...rest] = traces.map(trace => new Map([[suite, { [test]: trace }]]));
-    const samples: [Traces, Traces, ...Traces[]] = [first!, second!, ...rest];
+    // A run where two case variants become identical cannot supply their template.
+    // Replay it against the result instead, with no allowances beyond the ordinary gate.
+    const [first, second, ...rest] = traces.filter((_, run) => !neutralRuns.has(run)).map(trace => new Map([[suite, { [test]: trace }]]));
+    if (!first) { unstable.push(issue); continue; }
+    const samples: [Traces, Traces, ...Traces[]] = [first, second ?? first, ...rest];
     const retry = mergeTraces(samples, exclusions);
     const recorded = strictGolden(samples, retry.golden);
     const golden = recorded.golden.get(suite)?.[test];
@@ -573,12 +580,16 @@ export function recordStrictTraces(runs: [Traces, Traces, ...Traces[]], exclusio
     if (missing) { unstable.push(issue); continue; }
     const reference = tokenView(withoutPaths(withoutGroups(golden, groups), paths));
     const tokenAnchors = storedTokenAnchors(reference, anchors);
-    if (!tokenAnchors || raw.some((trace, run) => stableJson(applyTraceTokens(trace,
-      alignTokenView(reference, views[run]!, tokenAnchors), tokenAnchors)) !== stableJson(traces[run]!))) {
+    if (!tokenAnchors) { unstable.push(issue); continue; }
+    const candidate = { ...golden, tokenAnchors };
+    if (raw.some((trace, run) => neutralRuns.has(run) ? compareTraces(new Map([[suite, { [test]: candidate }]]),
+      new Map([[suite, { [test]: trace }]]), [], exclusions).problems.length > 0
+      : stableJson(applyTraceTokens(trace, alignTokenView(reference, views[run]!, tokenAnchors), tokenAnchors).trace)
+        !== stableJson(traces[run]!))) {
       unstable.push(issue);
       continue;
     }
-    strict.golden.get(suite)![test] = { ...golden, tokenAnchors };
+    strict.golden.get(suite)![test] = candidate;
   }
   const noise = [...strict.golden].flatMap(([suite, tests]) => Object.entries(tests).flatMap(([test, trace]) =>
     wildcardPaths(trace).map(path => `${suite} > ${test} at ${path}`)));
@@ -650,12 +661,17 @@ export async function retainRawCapture(
   return directory;
 }
 
-export function assertNoUnstableOriginalGoldens(goldens: Traces, exclusions: readonly TraceExclusion[]): void {
+export function assertTraceGoldenExclusions(goldens: Traces, exclusions: readonly TraceExclusion[]): void {
+  const pathless: string[] = [];
   for (const entry of exclusions) {
     if (isUnstableOriginal(entry) && Object.hasOwn(goldens.get(entry.suite) ?? {}, entry.test)) {
       throw new Error(`Unstable original trace still has a golden: ${entry.suite} > ${entry.test}`);
     }
+    if ('test' in entry && entry.path === undefined && isStrictGolden(goldens.get(entry.suite)?.[entry.test])) {
+      pathless.push(`${entry.suite} > ${entry.test}`);
+    }
   }
+  if (pathless.length) throw new Error(`Strict goldens have test-level exclusions:\n${pathless.join('\n')}`);
 }
 
 export type ReceiveOrderObservation = TraceDifference & {
@@ -1104,7 +1120,7 @@ export function compareTraces(expected: Traces, actual: Traces, known: readonly 
   excludedPaths: number;
   unstableOriginal: { suite: string; test: string; reason: string }[];
 } {
-  assertNoUnstableOriginalGoldens(expected, exclusions);
+  assertTraceGoldenExclusions(expected, exclusions);
   const problems: TraceDifference[] = [];
   const receiveOrder: ReceiveOrderObservation[] = [];
   const freeFrameCounts: FreeFrameCount[] = [];
@@ -1158,9 +1174,11 @@ export function compareTraces(expected: Traces, actual: Traces, known: readonly 
       let coalescedDifference: Difference | null = null;
       const freeCount = (count: Omit<FreeFrameCount, 'suite' | 'test'>) => freeFrameCounts.push({ suite, test, ...count });
       if (contract) {
-        if (tokenAnchors.length && isObject(projectedActual)) {
+        if (tokenAnchors.length && isObject(projectedExpected) && isObject(projectedActual)) {
           const view = alignTokenView(tokenView(projectedExpected), tokenView(projectedActual), tokenAnchors);
-          projectedActual = applyTraceTokens(projectedActual, view, tokenAnchors);
+          const bound = applyTraceTokens(projectedActual, view, tokenAnchors);
+          projectedActual = bound.trace;
+          projectedExpected = collapseNeutralAliases(projectedExpected, bound.neutralAliases);
         }
         const beforePayloads = scopedPayloads(projectedExpected);
         const afterPayloads = scopedPayloads(projectedActual);

@@ -660,10 +660,12 @@ even when outcomes differ; `--report` then names the Markdown file in that
 directory (default `suite-outcomes.md`). Pass the SHA explicitly because the
 build-machine mirror has no `.git`. Pull the evidence directory back through
 the wrapper and commit only the generated Markdown outcome reports (`*.md`).
-For a failing or differing suite, the report shows the first lines of each
-failure and points to `raw/<report>/<attempt>/<lane>/<suite>/`. That ignored directory
-keeps each stack's JUnit XML and the Bun stderr log of any failed or incomplete
-run.
+For every suite and side, the report points to
+`raw/<report>/<attempt>/<lane>/<suite>/`. That ignored directory keeps the
+runner's JUnit XML and verbatim `.xml.launches` file when produced, even for
+passing suites. It also keeps Bun stderr for failed or incomplete runs and
+summarizes assertion failures in the report. Check the final candidate's
+reports with the [original trace completeness census](parity/README.md).
 
 The first evidence report and its raw diagnostics are not overwritten. To
 investigate a flake, reuse its `--evidence` SHA and `--report` name with

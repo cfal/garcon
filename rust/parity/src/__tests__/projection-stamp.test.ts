@@ -362,6 +362,20 @@ test('keeps literal fixture marker stems and does not mistake identifiers for ba
   }
 });
 
+test('does not turn short padded words in free text into binary aliases', () => {
+  const sample = (attr: string) => capture({ ...rows, messages: [{
+    ordinal: 1, message: { type: 'user', content: `html ${attr}"x" ok` },
+  }] });
+  for (const [left, right] of [['src=', 'tag='], ['tag=', 'msg='], ['aQ==', 'ag==']] as const) {
+    const recorded = recordStrictTraces([sample(left), sample(right)]);
+    expect(recorded.unstable).toHaveLength(1);
+    expect(traceOf(recorded.golden)).not.toHaveProperty('tokenAnchors');
+  }
+  const stable = recordStrictTraces([sample('src='), sample('src=')]);
+  expect(stable.unstable).toEqual([]);
+  expect(compareTraces(stable.golden, sample('msg=')).problems).toHaveLength(1);
+});
+
 test('anchors provider suffixes after order-free pairing and correlates the endpoint', () => {
   const settings = (version: number, hex: string, endpointHex = hex, label = 'named_compaction_provider', protocol = 'anthropic'): Json => {
     const ui: Record<string, Json> = version === 1 ? { enabled: true } : {
@@ -403,6 +417,28 @@ test('links deliberate case variants without accepting a different spelling or a
   expect(compareTraces(recorded.golden, sample(a.toUpperCase(), 'abcdefab', bytes('0123456789abcdef'))).problems).toHaveLength(1);
   expect(compareTraces(recorded.golden, sample(a, 'abcdefab', bytes('0123456789abcdef'), b)).problems).toHaveLength(1);
   expect(compareTraces(recorded.golden, sample(a, 'abcdefab', bytes('0123456789abcdef'), b.toUpperCase())).problems).toHaveLength(1);
+});
+
+test('a digit-only core can occupy both linked case aliases in recording and replay', () => {
+  const sample = (core: string, upper = core.toUpperCase(), suffix = 'done') => capture({ ...rows, messages: [{
+    ordinal: 1, message: { type: 'user', content: `RESTART_FIRST_PROMPT_${core} then RESTART_FIRST_REPLY_${upper} ${suffix}` },
+  }] });
+  const concrete = sample('abcdef12');
+  const second = sample('aaaaabbb');
+  const neutral = sample('12345678');
+  for (const runs of [[concrete, second], [neutral, concrete], [concrete, neutral, second]] as const) {
+    const [first, next, ...rest] = runs;
+    const recorded = recordStrictTraces([first, next, ...rest]);
+    expect(recorded.unstable).toEqual([]);
+    expect(traceOf(recorded.golden).tokenAnchors).toMatchObject([
+      { kind: 'hex:8/lower' }, { kind: 'hex:8/upper', sameCoreAs: 1 },
+    ]);
+    expect(compareTraces(recorded.golden, neutral).problems).toEqual([]);
+    expect(compareTraces(recorded.golden, sample('87654321')).problems).toEqual([]);
+    expect(compareTraces(recorded.golden, sample('12345678', '12345679')).problems).toHaveLength(1);
+    expect(compareTraces(recorded.golden, sample('abcdef12', 'abcdef12')).problems).toHaveLength(1);
+  }
+  expect(recordStrictTraces([concrete, sample('12345678', '12345678', 'wrong')]).unstable).toHaveLength(1);
 });
 
 test('preserves path components around a temporary-directory nonce', () => {
