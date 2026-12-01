@@ -14,7 +14,7 @@ use futures::{FutureExt, future::LocalBoxFuture};
 use garcon_agents_common::lifecycle::process_control::{TerminationSignal, signal_group};
 use garcon_agents_common::{
     execution::admission::check_signal,
-    lifecycle::process_control::spawn_with_child_path,
+    lifecycle::process_control::{probe_executable, spawn_with_child_path},
     shared::shared_probe::{InFlightProbes, shared_probe, wait_unless_aborted},
     spawn_failure::spawn_failure,
 };
@@ -141,18 +141,21 @@ pub async fn get_pi_available_models(
     )])));
     env.shift_remove("FORCE_COLOR");
     let path = env.get("PATH").map(OsStr::new);
-    let mut child = spawn_with_child_path(binary, path, |command| {
-        command
-            .arg("--list-models")
-            .env_clear()
-            .envs(&env)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-        #[cfg(unix)]
-        command.process_group(0);
+    let mut child = probe_executable(binary, path, || {
+        spawn_with_child_path(binary, path, |command| {
+            command
+                .arg("--list-models")
+                .env_clear()
+                .envs(&env)
+                .stdin(Stdio::null())
+                .stdout(Stdio::piped())
+                .stderr(Stdio::piped())
+                .kill_on_drop(true);
+            #[cfg(unix)]
+            command.process_group(0);
+        })
     })
+    .flatten()
     .map_err(|error| spawn_failure(binary, error))?;
     let pid = child.id();
     let mut stdout = child.stdout.take();

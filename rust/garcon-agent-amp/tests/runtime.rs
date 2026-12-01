@@ -2,6 +2,7 @@
 
 use std::{
     cell::{Cell, RefCell},
+    ffi::OsStr,
     path::Path,
     process::Stdio,
     rc::Rc,
@@ -11,6 +12,7 @@ use std::{
 use async_trait::async_trait;
 use futures::FutureExt;
 use garcon_agent_amp::{
+    amp_auth::get_amp_auth_status,
     amp_cli::{AmpCliRuntime, create_thread, export_thread, run_single_query},
     config::{AmpConfig, create_amp_config},
     history_loader::load_amp_chat_messages,
@@ -23,7 +25,7 @@ use garcon_agents_common::{
         runtime_event_type,
     },
     lifecycle::process_exit_fence::{DEFAULT_TIMINGS, TerminationTimings},
-    test_support::RecordingLogger,
+    test_support::{RecordingLogger, assert_cli_probe_skipped},
 };
 use garcon_base::errors::{ErrorInput, NamedError, error_metadata, has_node_error_code};
 use garcon_contract::{chat_modes::PermissionMode, chat_types::ChatMessage};
@@ -560,6 +562,9 @@ async fn a_cli_that_cannot_be_started_is_reported_as_the_original_reports_it() {
             };
             let terminal = Rc::new(Notify::new());
             let missing = Rc::new(create_amp_config(Rc::new(Fixture(MISSING.to_owned()))));
+            let auth =
+                assert_cli_probe_skipped(OsStr::new(MISSING), 1, get_amp_auth_status(&missing))
+                    .await;
             let runtime = new_runtime(missing.clone());
             let start_events = Rc::new(RefCell::new(Vec::new()));
             let mut reports = vec![
@@ -616,6 +621,7 @@ async fn a_cli_that_cannot_be_started_is_reported_as_the_original_reports_it() {
 
             assert_eq!(
                 json!({
+                    "auth": auth,
                     "reports": reports,
                     "startEvents": failed_turns(&start_events.borrow()),
                     "launchEvents": failed_turns(&launch_events.borrow()),

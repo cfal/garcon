@@ -4,6 +4,7 @@
 // missing binary, a directory, and a thread-creating CLI, and prints the
 // failures as JSON.
 import type { AgentLogger } from '../../../../server-agents/interface/src/contracts/host.ts';
+import { getAmpAuthStatus } from '../../../../server-agents/amp/src/agents/amp/amp-auth.ts';
 import { AmpCliRuntime, createThread, exportThread, runSingleQuery } from '../../../../server-agents/amp/src/agents/amp/amp-cli.ts';
 import type { AmpConfig } from '../../../../server-agents/amp/src/config.ts';
 
@@ -49,4 +50,6 @@ const vanishingRuntime = new AmpCliRuntime({ config: vanishing, logger });
 await report('turn launch', () => vanishingRuntime.startSession(start('run-two', launchEvents)));
 vanishingRuntime.shutdown();
 
-process.stdout.write(JSON.stringify({ reports, startEvents, launchEvents }));
+const { authenticated, canReauth, label } = await getAmpAuthStatus(missingConfig);
+const auth = { authenticated, canReauth, label: label || 'Amp', source: authenticated ? 'cli' : 'none' };
+process.stdout.write(JSON.stringify({ reports, startEvents, launchEvents, auth }));

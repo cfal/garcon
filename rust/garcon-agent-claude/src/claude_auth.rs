@@ -1,5 +1,6 @@
 use std::{ffi::OsStr, process::Stdio};
 
+use garcon_agents_common::lifecycle::process_control::probe_executable;
 use garcon_js::{json, trim};
 use serde::Serialize;
 use serde_json::Value;
@@ -36,11 +37,18 @@ pub async fn get_claude_auth_status(
     }
 
     // Running the CLI follows its own configuration directory and auth storage rules.
-    let output = Command::new(binary)
-        .args(["auth", "status"])
-        .stdin(Stdio::null())
-        .output()
-        .await;
+    let path = std::env::var_os("PATH");
+    let probe = probe_executable(binary, path.as_deref(), || async {
+        Command::new(binary)
+            .args(["auth", "status"])
+            .stdin(Stdio::null())
+            .output()
+            .await
+    });
+    let output = match probe {
+        Ok(probe) => probe.await,
+        Err(error) => Err(error),
+    };
     let Ok(output) = output else {
         return ClaudeAuthStatus {
             authenticated: false,
@@ -83,6 +91,7 @@ pub async fn get_claude_auth_status(
 mod tests {
     use std::path::Path;
 
+    use garcon_agents_common::test_support::assert_cli_probe_skipped;
     use garcon_cases::fixtures::write_executable;
 
     use super::*;
@@ -164,5 +173,20 @@ mod tests {
         let status = get_claude_auth_status(missing.as_os_str(), None, None).await;
         assert!(!status.authenticated);
         compare_original(&missing, None, None, &status).await;
+    }
+
+    #[tokio::test]
+    async fn missing_bare_claude_reports_signed_out_without_launching() {
+        let binary = Path::new("garcon-claude-missing-b8e021");
+        let status = assert_cli_probe_skipped(
+            binary.as_os_str(),
+            1,
+            get_claude_auth_status(binary.as_os_str(), None, None),
+        )
+        .await;
+        assert!(!status.authenticated);
+        assert!(status.can_reauth);
+        assert!(status.label.is_empty());
+        compare_original(binary, None, None, &status).await;
     }
 }

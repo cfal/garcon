@@ -1,4 +1,7 @@
 use std::{
+    cell::RefCell,
+    ffi::{OsStr, OsString},
+    future::Future,
     sync::mpsc,
     thread,
     time::{Duration, Instant},
@@ -6,6 +9,30 @@ use std::{
 
 mod recording_logger;
 pub use recording_logger::{LogLevel, RecordingLogger};
+
+tokio::task_local! {
+    static CLI_PROBES: RefCell<Vec<(OsString, bool)>>;
+}
+
+pub(crate) fn record_cli_probe(binary: &OsStr, attempted: bool) {
+    let _ = CLI_PROBES.try_with(|probes| probes.borrow_mut().push((binary.to_owned(), attempted)));
+}
+
+pub async fn assert_cli_probe_skipped<T>(
+    binary: &OsStr,
+    count: usize,
+    probe: impl Future<Output = T>,
+) -> T {
+    CLI_PROBES
+        .scope(RefCell::default(), async {
+            let outcome = probe.await;
+            CLI_PROBES.with(|probes| {
+                assert_eq!(*probes.borrow(), vec![(binary.to_owned(), false); count])
+            });
+            outcome
+        })
+        .await
+}
 
 pub struct TimerGapControl {
     finish: mpsc::Sender<()>,
