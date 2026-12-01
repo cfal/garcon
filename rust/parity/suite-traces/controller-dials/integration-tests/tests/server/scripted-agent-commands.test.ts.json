@@ -5028,16 +5028,16 @@
             "type": "chat-messages"
           },
           {
+            "type": "chat-messages"
+          },
+          {
+            "type": "chat-messages"
+          },
+          {
             "type": "chat-processing-updated"
           },
           {
             "type": "agent-run-finished"
-          },
-          {
-            "type": "chat-processing-updated"
-          },
-          {
-            "type": "chat-messages"
           }
         ]
       }
@@ -5079,16 +5079,6 @@
           },
           {
             "activityStatus": "complete",
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
-          },
-          {
-            "activityStatus": null,
-            "chatId": "{{chatId1}}",
-            "type": "chat-activity-updated"
-          },
-          {
-            "activityStatus": "working",
             "chatId": "{{chatId1}}",
             "type": "chat-activity-updated"
           }
@@ -5177,17 +5167,36 @@
           {
             "chatId": "{{chatId1}}",
             "firstOrdinal": 5,
-            "lastOrdinal": 5,
-            "messages": [],
+            "lastOrdinal": 6,
+            "messages": [
+              {
+                "message": {
+                  "command": "while [ ! -f \"{{fixture1}}/project/release-schedule-command\" ]; do sleep 0.05; done",
+                  "timestamp": "{{timestamp}}",
+                  "toolId": "call_command_gate_1",
+                  "type": "bash-tool-use"
+                },
+                "ordinal": 5
+              },
+              {
+                "message": {
+                  "content": {},
+                  "isError": false,
+                  "timestamp": "{{timestamp}}",
+                  "toolId": "call_command_gate_1",
+                  "type": "tool-result"
+                },
+                "ordinal": 6
+              }
+            ],
             "resendCandidates": [],
             "transcriptViewId": "{{uuid}}",
-            "turnId": "{{uuid}}",
             "type": "chat-messages"
           },
           {
             "chatId": "{{chatId1}}",
-            "firstOrdinal": 6,
-            "lastOrdinal": 6,
+            "firstOrdinal": 7,
+            "lastOrdinal": 7,
             "messages": [
               {
                 "message": {
@@ -5195,11 +5204,21 @@
                   "timestamp": "{{timestamp}}",
                   "type": "assistant-message"
                 },
-                "ordinal": 6
+                "ordinal": 7
               }
             ],
             "resendCandidates": [],
             "transcriptViewId": "{{uuid}}",
+            "type": "chat-messages"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "firstOrdinal": 8,
+            "lastOrdinal": 8,
+            "messages": [],
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}",
+            "turnId": "{{uuid}}",
             "type": "chat-messages"
           }
         ]
@@ -5219,11 +5238,6 @@
           {
             "chatId": "{{chatId1}}",
             "phase": null,
-            "type": "chat-processing-updated"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "phase": "running",
             "type": "chat-processing-updated"
           }
         ]
@@ -5510,11 +5524,6 @@
               "type": "agent-run-finished",
               "chat": "{{chatId1}}",
               "detail": "{{turn1}}"
-            },
-            {
-              "type": "chat-processing-updated",
-              "chat": "{{chatId1}}",
-              "detail": "running"
             }
           ]
         }
@@ -5531,16 +5540,6 @@
               "type": "chat-activity-updated",
               "chat": "{{chatId1}}",
               "detail": "complete"
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": null
-            },
-            {
-              "type": "chat-activity-updated",
-              "chat": "{{chatId1}}",
-              "detail": "working"
             }
           ]
         }
@@ -5598,8 +5597,11 @@
               "detail": [
                 "{{view1}}",
                 5,
-                5,
-                []
+                6,
+                [
+                  5,
+                  6
+                ]
               ]
             },
             {
@@ -5607,11 +5609,21 @@
               "chat": "{{chatId1}}",
               "detail": [
                 "{{view1}}",
-                6,
-                6,
+                7,
+                7,
                 [
-                  6
+                  7
                 ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                8,
+                8,
+                []
               ]
             }
           ]
@@ -5658,7 +5670,32 @@
               "detail": [
                 "{{view1}}",
                 5,
-                5,
+                6,
+                [
+                  5,
+                  6
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                7,
+                7,
+                [
+                  7
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                8,
+                8,
                 []
               ]
             },
@@ -5666,18 +5703,6 @@
               "type": "agent-run-finished",
               "chat": "{{chatId1}}",
               "detail": "{{turn1}}"
-            },
-            {
-              "type": "chat-messages",
-              "chat": "{{chatId1}}",
-              "detail": [
-                "{{view1}}",
-                6,
-                6,
-                [
-                  6
-                ]
-              ]
             }
           ]
         }
@@ -5685,6 +5710,11 @@
       "viewMessages": {
         "1": {
           "{{chatId1}}": [
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": "{{view1}}"
+            },
             {
               "type": "chat-messages",
               "chat": "{{chatId1}}",
@@ -5765,6 +5795,11 @@
           "api-providers-invalidated"
         ],
         [
+          null,
+          "settings-changed",
+          1
+        ],
+        [
           "{{chatId1}}",
           "chat-processing-updated",
           "running"
@@ -5778,10 +5813,6 @@
           "{{chatId1}}",
           "chat-list-refresh-requested",
           "chat-added"
-        ],
-        [
-          null,
-          "settings-changed"
         ],
         [
           "{{chatId1}}",
@@ -5833,13 +5864,26 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",
           "chat-messages",
           5,
-          5
+          6
+        ],
+        [
+          "{{chatId1}}",
+          "chat-messages",
+          7,
+          7
+        ],
+        [
+          "{{chatId1}}",
+          "chat-messages",
+          8,
+          8
         ],
         [
           "{{chatId1}}",
@@ -5862,31 +5906,25 @@
           "finished"
         ],
         [
-          "{{chatId1}}",
-          "chat-activity-updated",
-          null
-        ],
-        [
-          "{{chatId1}}",
-          "chat-processing-updated",
-          "running"
-        ],
-        [
-          "{{chatId1}}",
-          "chat-activity-updated",
-          "working"
-        ],
-        [
-          "{{chatId1}}",
-          "chat-messages",
-          6,
-          6
+          null,
+          "ws-pong"
         ]
       ]
     },
     "replyPayloads": {
       "1": {
         "{{requestOnSocket1-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ],
+        "{{requestOnSocket1-2}}": [
           {
             "serverTime": "{{timestamp}}",
             "processing": {
