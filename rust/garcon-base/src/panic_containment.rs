@@ -3,6 +3,10 @@
 //! Every panic log line, contained or not, is a message followed by JSON
 //! fields: `error` (the report's summary), `location` (the panic's source
 //! location, or null) and `backtrace`, then the site's own context fields.
+//! A provider logger takes the same fields through [`PanicReport::log_agent`];
+//! [`PanicReport::warn_agent`] logs at warn level where the original logs a
+//! caught error, and its `error` is the bare panic message, as the original's
+//! line carries the thrown message.
 
 use std::{
     any::Any,
@@ -18,6 +22,7 @@ use std::{
     time::Duration,
 };
 
+use garcon_interface::host::AgentLogger;
 use garcon_js::json::Opaque;
 use indexmap::IndexMap;
 use serde_json::Value;
@@ -50,11 +55,29 @@ impl PanicReport {
     /// unwinds: callers release state after logging, so a logger that panics
     /// is contained and both lines go to stderr instead.
     pub fn log_with(&self, logger: &dyn Logger, message: &str, context: &[(&str, Value)]) {
-        let line = line_with_fields(message, &self.log_fields(context));
-        if let Err(failed) = contain_sync("panic_report.log", || logger.error(&line)) {
-            uncontained_logger().error(&line);
-            failed.log_uncontained("Logger panicked while logging a panic report");
-        }
+        let fields = self.log_fields(context);
+        log_or_fall_back(message, &fields, || {
+            logger.error(&line_with_fields(message, &fields));
+        });
+    }
+
+    /// Logs the report at error level through a provider logger, with the
+    /// fields of [`Self::log_with`]. Never unwinds, as `log_with`.
+    pub fn log_agent(&self, logger: &dyn AgentLogger, message: &str, context: &[(&str, Value)]) {
+        let fields = self.log_fields(context);
+        log_or_fall_back(message, &fields, || logger.error(message, Some(&fields)));
+    }
+
+    /// Logs the report at warn level through a provider logger, where the
+    /// original logs a caught error: `error` is the bare panic message instead
+    /// of the summary. Never unwinds, as `log_with`.
+    pub fn warn_agent(&self, logger: &dyn AgentLogger, message: &str, context: &[(&str, Value)]) {
+        let mut fields = self.log_fields(context);
+        fields.insert(
+            "error".to_owned(),
+            Opaque::from_value(Value::String(self.message.clone())),
+        );
+        log_or_fall_back(message, &fields, || logger.warn(message, Some(&fields)));
     }
 
     /// Writes the report to stderr without entering a boundary, whose
@@ -150,6 +173,15 @@ pub fn install_panic_hook() {
             });
         }));
     });
+}
+
+/// Runs a logger call that may panic; when it does, the line and the logger's
+/// own panic go to stderr instead, so the caller's cleanup after it still runs.
+fn log_or_fall_back(message: &str, fields: &AgentLogFields, log: impl FnOnce()) {
+    if let Err(failed) = contain_sync("panic_report.log", log) {
+        uncontained_logger().error(&line_with_fields(message, fields));
+        failed.log_uncontained("Logger panicked while logging a panic report");
+    }
 }
 
 /// Ignores the configured level: like the default hook, a crash always prints.
@@ -709,6 +741,97 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    #[derive(Default)]
+    struct AgentLines(RefCell<Vec<(&'static str, String, String)>>);
+
+    impl AgentLines {
+        fn push(
+            &self,
+            level: &'static str,
+            message: &str,
+            fields: Option<&IndexMap<String, Opaque>>,
+        ) {
+            self.0.borrow_mut().push((
+                level,
+                message.to_owned(),
+                serde_json::to_string(&fields).unwrap(),
+            ));
+        }
+    }
+
+    impl AgentLogger for AgentLines {
+        fn debug(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
+            self.push("debug", message, fields);
+        }
+        fn info(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
+            self.push("info", message, fields);
+        }
+        fn warn(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
+            self.push("warn", message, fields);
+        }
+        fn error(&self, message: &str, fields: Option<&IndexMap<String, Opaque>>) {
+            self.push("error", message, fields);
+        }
+    }
+
+    fn agent_report() -> PanicReport {
+        PanicReport {
+            site: "test.agent",
+            message: "first line\nsecond line".to_owned(),
+            location: Some("src/agent.rs:1:2".to_owned()),
+            backtrace: "frames".to_owned(),
+        }
+    }
+
+    #[test]
+    fn a_provider_logger_gets_the_same_fields_and_a_warning_the_bare_message() {
+        let lines = AgentLines::default();
+        let report = agent_report();
+        let context = [
+            ("chatId", Value::from("chat-1")),
+            ("error", Value::from("replaced")),
+        ];
+        report.log_agent(&lines, "Synthetic unit panicked", &context);
+        report.warn_agent(&lines, "Synthetic event dropped", &context);
+        assert_eq!(
+            *lines.0.borrow(),
+            [
+                (
+                    "error",
+                    "Synthetic unit panicked".to_owned(),
+                    r#"{"error":"test.agent panicked: first line","location":"src/agent.rs:1:2","backtrace":"frames","chatId":"chat-1"}"#
+                        .to_owned()
+                ),
+                (
+                    "warn",
+                    "Synthetic event dropped".to_owned(),
+                    r#"{"error":"first line\nsecond line","location":"src/agent.rs:1:2","backtrace":"frames","chatId":"chat-1"}"#
+                        .to_owned()
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_panicking_provider_logger_does_not_unwind_into_the_caller() {
+        struct PanicsOnLog;
+
+        impl AgentLogger for PanicsOnLog {
+            fn debug(&self, _message: &str, _fields: Option<&IndexMap<String, Opaque>>) {}
+            fn info(&self, _message: &str, _fields: Option<&IndexMap<String, Opaque>>) {}
+            fn warn(&self, _message: &str, _fields: Option<&IndexMap<String, Opaque>>) {
+                panic!("synthetic warn failure");
+            }
+            fn error(&self, _message: &str, _fields: Option<&IndexMap<String, Opaque>>) {
+                panic!("synthetic error failure");
+            }
+        }
+
+        let report = agent_report();
+        report.log_agent(&PanicsOnLog, "Synthetic unit panicked", &[]);
+        report.warn_agent(&PanicsOnLog, "Synthetic event dropped", &[]);
     }
 
     #[test]

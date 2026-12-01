@@ -842,28 +842,66 @@ fn lease_and_guard_types_release_on_drop() {
         }
     }
 
+    /// Whether a `cfg` attribute compiles its item only for tests: `test`,
+    /// `feature = "test-support"`, an `all` with one of them, or an `any` of them.
+    fn compiled_only_for_tests(attr: &syn::Attribute) -> bool {
+        fn test_only(meta: &syn::Meta) -> bool {
+            let nested = |list: &syn::MetaList| {
+                list.parse_args_with(
+                    syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+                )
+                .map(|metas| metas.into_iter().collect::<Vec<_>>())
+                .unwrap_or_default()
+            };
+            match meta {
+                syn::Meta::Path(path) => path.is_ident("test"),
+                syn::Meta::NameValue(pair) => {
+                    pair.path.is_ident("feature")
+                        && matches!(
+                            &pair.value,
+                            syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(name), .. })
+                                if name.value() == "test-support"
+                        )
+                }
+                syn::Meta::List(list) if list.path.is_ident("all") => {
+                    nested(list).iter().any(test_only)
+                }
+                syn::Meta::List(list) if list.path.is_ident("any") => {
+                    let metas = nested(list);
+                    !metas.is_empty() && metas.iter().all(test_only)
+                }
+                syn::Meta::List(_) => false,
+            }
+        }
+        attr.path().is_ident("cfg")
+            && attr
+                .parse_args::<syn::Meta>()
+                .is_ok_and(|meta| test_only(&meta))
+    }
+
     impl<'ast> Visit<'ast> for Types {
         fn visit_item_mod(&mut self, module: &'ast syn::ItemMod) {
-            let test_only = module.attrs.iter().any(|attr| {
-                attr.path().is_ident("cfg")
-                    && attr
-                        .parse_args::<syn::Ident>()
-                        .is_ok_and(|ident| ident == "test")
-            });
-            if !test_only {
+            if !module.attrs.iter().any(compiled_only_for_tests) {
                 syn::visit::visit_item_mod(self, module);
             }
         }
 
         fn visit_item_struct(&mut self, item: &'ast syn::ItemStruct) {
-            self.declare(&item.ident);
+            if !item.attrs.iter().any(compiled_only_for_tests) {
+                self.declare(&item.ident);
+            }
         }
 
         fn visit_item_enum(&mut self, item: &'ast syn::ItemEnum) {
-            self.declare(&item.ident);
+            if !item.attrs.iter().any(compiled_only_for_tests) {
+                self.declare(&item.ident);
+            }
         }
 
         fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
+            if item.attrs.iter().any(compiled_only_for_tests) {
+                return;
+            }
             if let Some((_, trait_path, _)) = &item.trait_
                 && trait_path
                     .segments
@@ -884,6 +922,8 @@ fn lease_and_guard_types_release_on_drop() {
     }
 
     let mut types = Types::default();
+    // The crates live at the workspace root today. When they move, read their
+    // new root here; an empty scan fails on the lists below instead of passing.
     for entry in workspace_root().read_dir().unwrap() {
         let crate_root = entry.unwrap().path();
         let source_root = crate_root.join("src");
