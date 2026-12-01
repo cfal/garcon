@@ -10442,6 +10442,9 @@
             "type": "chat-processing-updated"
           },
           {
+            "type": "chat-messages"
+          },
+          {
             "type": "chat-processing-updated"
           },
           {
@@ -10657,12 +10660,9 @@
             "messages": [
               {
                 "message": {
-                  "content": "SCRIPTED_OPENCODE_STOP_RECOVERY_PROMPT_{{token4}}",
-                  "metadata": {
-                    "clientMessageId": "{{uuid}}"
-                  },
+                  "content": "SCRIPTED_OPENCODE_STOP_LATE_STEER_REPLY_{{token4}}",
                   "timestamp": "{{timestamp}}",
-                  "type": "user-message"
+                  "type": "assistant-message"
                 },
                 "ordinal": 6
               }
@@ -10678,9 +10678,12 @@
             "messages": [
               {
                 "message": {
-                  "content": "SCRIPTED_OPENCODE_STOP_RECOVERY_REPLY_{{token5}}",
+                  "content": "SCRIPTED_OPENCODE_STOP_RECOVERY_PROMPT_{{token5}}",
+                  "metadata": {
+                    "clientMessageId": "{{uuid}}"
+                  },
                   "timestamp": "{{timestamp}}",
-                  "type": "assistant-message"
+                  "type": "user-message"
                 },
                 "ordinal": 7
               }
@@ -10693,6 +10696,24 @@
             "chatId": "{{chatId1}}",
             "firstOrdinal": 8,
             "lastOrdinal": 8,
+            "messages": [
+              {
+                "message": {
+                  "content": "SCRIPTED_OPENCODE_STOP_RECOVERY_REPLY_{{token6}}",
+                  "timestamp": "{{timestamp}}",
+                  "type": "assistant-message"
+                },
+                "ordinal": 8
+              }
+            ],
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}",
+            "type": "chat-messages"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "firstOrdinal": 9,
+            "lastOrdinal": 9,
             "messages": [],
             "resendCandidates": [],
             "transcriptViewId": "{{uuid}}",
@@ -11169,6 +11190,18 @@
                 "{{view1}}",
                 8,
                 8,
+                [
+                  8
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                9,
+                9,
                 []
               ]
             }
@@ -11270,6 +11303,18 @@
                 "{{view1}}",
                 8,
                 8,
+                [
+                  8
+                ]
+              ]
+            },
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": [
+                "{{view1}}",
+                9,
+                9,
                 []
               ]
             },
@@ -11284,6 +11329,11 @@
       "viewMessages": {
         "1": {
           "{{chatId1}}": [
+            {
+              "type": "chat-messages",
+              "chat": "{{chatId1}}",
+              "detail": "{{view1}}"
+            },
             {
               "type": "chat-messages",
               "chat": "{{chatId1}}",
@@ -11515,24 +11565,9 @@
         ],
         [
           "{{chatId1}}",
-          "chat-processing-updated",
-          "running"
-        ],
-        [
-          "{{chatId1}}",
-          "chat-activity-updated",
-          "working"
-        ],
-        [
-          "{{chatId1}}",
           "chat-messages",
           6,
           6
-        ],
-        [
-          "{{chatId1}}",
-          "chat-activity-updated",
-          "working"
         ],
         [
           "{{chatId1}}",
@@ -11552,9 +11587,30 @@
         ],
         [
           "{{chatId1}}",
+          "chat-activity-updated",
+          "working"
+        ],
+        [
+          "{{chatId1}}",
+          "chat-processing-updated",
+          "running"
+        ],
+        [
+          "{{chatId1}}",
+          "chat-activity-updated",
+          "working"
+        ],
+        [
+          "{{chatId1}}",
           "chat-messages",
           8,
           8
+        ],
+        [
+          "{{chatId1}}",
+          "chat-messages",
+          9,
+          9
         ],
         [
           "{{chatId1}}",
@@ -11656,6 +11712,20 @@
           "[\"{{chatId1}}\",\"chat-messages\"]",
           "1",
           6,
+          "messages",
+          0,
+          "message",
+          "content"
+        ],
+        "slot": 0,
+        "kind": "hex:32/lower"
+      },
+      {
+        "path": [
+          "broadcasts",
+          "[\"{{chatId1}}\",\"chat-messages\"]",
+          "1",
+          7,
           "messages",
           0,
           "message",

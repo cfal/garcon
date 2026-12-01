@@ -6,12 +6,13 @@
 // PIDs it created.
 
 import { createServer, request as httpRequest, type Server } from 'node:http';
-import { readdirSync, readFileSync } from 'node:fs';
+import { appendFileSync, readdirSync, readFileSync } from 'node:fs';
 import { access, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { probeTranscriptLedger, type ProbedTranscriptRow } from './transcript-ledger-probe.js';
 
 export const PINNED_OPENCODE_VERSION = '1.19.6';
+export const OPENCODE_GLOBAL_EVENT_CAPTURE = 'global-event.jsonl';
 const PROVIDER_OWNER_ENV = 'GARCON_TEST_OPENCODE_OWNER_GENERATION';
 
 export interface OpenCodeProcessIdentity {
@@ -643,6 +644,7 @@ export async function runOpenCodeProcessSupervisor(argv: string[]): Promise<numb
         backendUrl,
         listen: serve,
         proxyDir: proxyDir!,
+        captureGlobalEvents: process.env.GARCON_TEST_OPENCODE_CAPTURE_GLOBAL_EVENTS === '1',
       });
       const listening = new Promise<void>((resolve, reject) => {
         frontend!.once('error', reject);
@@ -735,10 +737,20 @@ function startTransportProxy(input: {
   backendUrl: string;
   listen: { hostname: string; port: number };
   proxyDir: string;
+  captureGlobalEvents: boolean;
 }): Server {
   const directivesPath = join(input.proxyDir, 'directives.json');
   const observationsPath = join(input.proxyDir, 'observations.json');
   const ledgerAddressPath = join(input.proxyDir, 'ledger-address');
+  const capturePath = join(input.proxyDir, OPENCODE_GLOBAL_EVENT_CAPTURE);
+  const capture = (connectionId: number, event:
+    | { kind: 'upstream'; held: boolean; data: string }
+    | { kind: 'release' | 'reset' | 'end' },
+  ) => {
+    if (input.captureGlobalEvents) {
+      appendFileSync(capturePath, `${JSON.stringify({ at: Date.now(), connectionId, ...event })}\n`);
+    }
+  };
   const backend = new URL(input.backendUrl);
   const observations: TransportObservations = {
     appliedSeq: 0,
@@ -934,6 +946,7 @@ function startTransportProxy(input: {
         },
         release() {
           if (connection.released || connection.closed) return;
+          capture(connection.id, { kind: 'release' });
           connection.released = true;
           for (const held of runtime.buffered) response.write(held);
           runtime.buffered = [];
@@ -942,6 +955,7 @@ function startTransportProxy(input: {
         },
         reset() {
           if (connection.reset || connection.closed) return;
+          capture(connection.id, { kind: 'reset' });
           connection.reset = true;
           connection.closed = true;
           // A genuine network error: destroying both sockets makes the generated SDK reader
@@ -958,6 +972,13 @@ function startTransportProxy(input: {
       let observedText = '';
       backendResponse.on('data', (chunk: Buffer) => {
         if (connection.reset || connection.closed) return;
+        if (input.captureGlobalEvents) {
+          capture(connection.id, {
+            kind: 'upstream',
+            held: !connection.released && (runtime.holdsConnectedFrame || runtime.markerHold !== null),
+            data: chunk.toString('base64'),
+          });
+        }
         if (runtime.holdsConnectedFrame && !connection.released) {
           runtime.buffered.push(chunk);
           observedText += chunk.toString('utf8');
@@ -990,6 +1011,7 @@ function startTransportProxy(input: {
         response.write(chunk);
       });
       backendResponse.on('end', () => {
+        capture(connection.id, { kind: 'end' });
         connection.closed = true;
         markObservationsDirty();
         response.end();

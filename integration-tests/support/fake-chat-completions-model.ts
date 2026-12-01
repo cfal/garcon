@@ -59,6 +59,7 @@ export interface RecordedChatCompletionsRequest {
   readonly toolResults: ReadonlyArray<{ toolCallId: string; content: string }>;
   readonly receivedAt: number;
   abortedAt: number | null;
+  responseStartedAt: number | null;
 }
 
 export function chatCompletionsText(
@@ -431,6 +432,7 @@ export class FakeChatCompletionsModel {
       toolResults: toolResults(record),
       receivedAt: Date.now(),
       abortedAt: null,
+      responseStartedAt: null,
     };
     const observeAbort = () => {
       if (recorded.abortedAt === null) recorded.abortedAt = Date.now();
@@ -474,6 +476,7 @@ export class FakeChatCompletionsModel {
       return sseResponse(turnChunks([], recorded), { truncated: true });
     }
     const blocks = await (typeof turn === 'function' ? turn(recorded) : turn);
+    recorded.responseStartedAt = Date.now();
     return sseResponse(turnChunks(blocks, recorded));
   }
 }
