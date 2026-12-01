@@ -793,6 +793,72 @@ fn the_public_integration_contract_does_not_load_runtime_or_storage_services() {
     }
 }
 
+/// Whether a `cfg` attribute compiles its item only for tests: `test`,
+/// `feature = "test-support"`, an `all` with one of them, or an `any` of them.
+fn compiled_only_for_tests(attr: &syn::Attribute) -> bool {
+    fn test_only(meta: &syn::Meta) -> bool {
+        let nested = |list: &syn::MetaList| {
+            list.parse_args_with(
+                syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+            )
+            .map(|metas| metas.into_iter().collect::<Vec<_>>())
+            .unwrap_or_default()
+        };
+        match meta {
+            syn::Meta::Path(path) => path.is_ident("test"),
+            syn::Meta::NameValue(pair) => {
+                pair.path.is_ident("feature")
+                    && matches!(
+                        &pair.value,
+                        syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(name), .. })
+                            if name.value() == "test-support"
+                    )
+            }
+            syn::Meta::List(list) if list.path.is_ident("all") => {
+                nested(list).iter().any(test_only)
+            }
+            syn::Meta::List(list) if list.path.is_ident("any") => {
+                let metas = nested(list);
+                !metas.is_empty() && metas.iter().all(test_only)
+            }
+            syn::Meta::List(_) => false,
+        }
+    }
+    attr.path().is_ident("cfg")
+        && attr
+            .parse_args::<syn::Meta>()
+            .is_ok_and(|meta| test_only(&meta))
+}
+
+/// The Rust sources of every crate, by crate directory.
+fn crate_sources() -> Vec<(String, PathBuf)> {
+    let mut sources = Vec::new();
+    // The crates live at the workspace root today; when they move, read their
+    // new root here.
+    for entry in workspace_root().read_dir().unwrap() {
+        let crate_root = entry.unwrap().path();
+        let source_root = crate_root.join("src");
+        if !source_root.is_dir() {
+            continue;
+        }
+        let krate = crate_root
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        sources.extend(
+            rust_sources(&source_root)
+                .into_iter()
+                .map(|path| (krate.clone(), path)),
+        );
+    }
+    assert!(
+        sources.iter().any(|(krate, _)| krate == "garcon-base"),
+        "found no crate sources at the workspace root"
+    );
+    sources
+}
+
 /// Lease and guard types released by something other than their own `Drop`,
 /// by crate directory and type name.
 const RELEASED_WITHOUT_DROP: [(&str, &str); 5] = [
@@ -841,43 +907,6 @@ fn lease_and_guard_types_release_on_drop() {
         }
     }
 
-    /// Whether a `cfg` attribute compiles its item only for tests: `test`,
-    /// `feature = "test-support"`, an `all` with one of them, or an `any` of them.
-    fn compiled_only_for_tests(attr: &syn::Attribute) -> bool {
-        fn test_only(meta: &syn::Meta) -> bool {
-            let nested = |list: &syn::MetaList| {
-                list.parse_args_with(
-                    syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
-                )
-                .map(|metas| metas.into_iter().collect::<Vec<_>>())
-                .unwrap_or_default()
-            };
-            match meta {
-                syn::Meta::Path(path) => path.is_ident("test"),
-                syn::Meta::NameValue(pair) => {
-                    pair.path.is_ident("feature")
-                        && matches!(
-                            &pair.value,
-                            syn::Expr::Lit(syn::ExprLit { lit: syn::Lit::Str(name), .. })
-                                if name.value() == "test-support"
-                        )
-                }
-                syn::Meta::List(list) if list.path.is_ident("all") => {
-                    nested(list).iter().any(test_only)
-                }
-                syn::Meta::List(list) if list.path.is_ident("any") => {
-                    let metas = nested(list);
-                    !metas.is_empty() && metas.iter().all(test_only)
-                }
-                syn::Meta::List(_) => false,
-            }
-        }
-        attr.path().is_ident("cfg")
-            && attr
-                .parse_args::<syn::Meta>()
-                .is_ok_and(|meta| test_only(&meta))
-    }
-
     impl<'ast> Visit<'ast> for Types {
         fn visit_item_mod(&mut self, module: &'ast syn::ItemMod) {
             if !module.attrs.iter().any(compiled_only_for_tests) {
@@ -921,26 +950,13 @@ fn lease_and_guard_types_release_on_drop() {
     }
 
     let mut types = Types::default();
-    // The crates live at the workspace root today. When they move, read their
-    // new root here; an empty scan fails on the lists below instead of passing.
-    for entry in workspace_root().read_dir().unwrap() {
-        let crate_root = entry.unwrap().path();
-        let source_root = crate_root.join("src");
-        if !source_root.is_dir() {
-            continue;
-        }
-        types.krate = crate_root
-            .file_name()
-            .unwrap()
-            .to_string_lossy()
-            .into_owned();
-        for path in rust_sources(&source_root) {
-            let source = std::fs::read_to_string(&path).unwrap();
-            let ast = syn::parse_file(&source)
-                .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
-            types.file = path;
-            types.visit_file(&ast);
-        }
+    for (krate, path) in crate_sources() {
+        let source = std::fs::read_to_string(&path).unwrap();
+        let ast =
+            syn::parse_file(&source).unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+        types.krate = krate;
+        types.file = path;
+        types.visit_file(&ast);
     }
 
     let dropped: BTreeSet<_> = types.dropped.iter().map(key).collect();
@@ -973,6 +989,99 @@ fn lease_and_guard_types_release_on_drop() {
             "{krate} {name} now implements Drop; remove it from the list"
         );
     }
+}
+
+/// A guard that asks `std::thread::panicking()` does not run when a contained
+/// future is dropped, which happens after `catch_unwind` has returned, nor when
+/// its task is simply dropped.
+#[test]
+fn production_code_does_not_ask_whether_the_thread_is_panicking() {
+    #[derive(Default)]
+    struct Panicking {
+        asks: usize,
+    }
+
+    impl Panicking {
+        fn check_macro_tokens(&mut self, mut tokens: syn::buffer::Cursor<'_>) {
+            let mut after_thread = false;
+            while !tokens.eof() {
+                if let Some((inner, _, _, next)) = tokens.any_group() {
+                    self.check_macro_tokens(inner);
+                    after_thread = false;
+                    tokens = next;
+                } else if let Some((ident, next)) = tokens.ident() {
+                    self.asks += usize::from(after_thread && ident == "panicking");
+                    after_thread = ident == "thread";
+                    tokens = next;
+                } else {
+                    tokens = tokens.token_tree().unwrap().1;
+                }
+            }
+        }
+    }
+
+    impl<'ast> Visit<'ast> for Panicking {
+        fn visit_item_mod(&mut self, module: &'ast syn::ItemMod) {
+            if !module.attrs.iter().any(compiled_only_for_tests) {
+                syn::visit::visit_item_mod(self, module);
+            }
+        }
+
+        fn visit_item_fn(&mut self, item: &'ast syn::ItemFn) {
+            let test_only = item
+                .attrs
+                .iter()
+                .any(|attr| attr.path().is_ident("test") || compiled_only_for_tests(attr));
+            if !test_only {
+                syn::visit::visit_item_fn(self, item);
+            }
+        }
+
+        fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
+            if !item.attrs.iter().any(compiled_only_for_tests) {
+                syn::visit::visit_item_impl(self, item);
+            }
+        }
+
+        fn visit_path(&mut self, path: &'ast syn::Path) {
+            let mut names = path.segments.iter().rev().map(|segment| &segment.ident);
+            let asks = names.next().is_some_and(|name| name == "panicking")
+                && names.next().is_some_and(|name| name == "thread");
+            self.asks += usize::from(asks);
+            syn::visit::visit_path(self, path);
+        }
+
+        fn visit_use_name(&mut self, name: &'ast syn::UseName) {
+            self.asks += usize::from(name.ident == "panicking");
+        }
+
+        fn visit_use_rename(&mut self, rename: &'ast syn::UseRename) {
+            self.asks += usize::from(rename.ident == "panicking");
+        }
+
+        fn visit_macro(&mut self, item: &'ast syn::Macro) {
+            self.check_macro_tokens(syn::buffer::TokenBuffer::new2(item.tokens.clone()).begin());
+        }
+    }
+
+    let asking: Vec<_> = crate_sources()
+        .into_iter()
+        .filter(|(_, path)| {
+            let source = std::fs::read_to_string(path).unwrap();
+            let ast = syn::parse_file(&source)
+                .unwrap_or_else(|error| panic!("{}: {error}", path.display()));
+            let mut panicking = Panicking::default();
+            panicking.visit_file(&ast);
+            panicking.asks > 0
+        })
+        .map(|(_, path)| path.display().to_string())
+        .collect();
+    assert!(
+        asking.is_empty(),
+        "these files ask std::thread::panicking(), which is false when a contained \
+         future is dropped and for a plain drop; disarm the guard when its work \
+         completes instead: {asking:?}"
+    );
 }
 
 /// The single-role binaries of ADR-023.

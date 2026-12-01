@@ -1,5 +1,12 @@
 //! Panic boundaries for units of work whose ownership is restored on unwind.
 //!
+//! A guard releases when it is dropped and is disarmed when its work
+//! completes, so it releases alike on a panic and when its task is simply
+//! dropped. It never asks `std::thread::panicking()`: a contained future is
+//! dropped after `catch_unwind` has returned, when that reports false, and a
+//! dropped task is not panicking either. The workspace structure test
+//! rejects it in production code.
+//!
 //! Every panic log line, contained or not, is a message followed by JSON
 //! fields: `error` (the report's summary), `location` (the panic's source
 //! location, or null) and `backtrace`, then the site's own context fields.
