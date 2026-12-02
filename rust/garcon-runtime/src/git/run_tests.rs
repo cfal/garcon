@@ -210,6 +210,33 @@ async fn readonly_git_disables_optional_locks_without_changing_default_environme
     .await;
 }
 
+// The original's Bun.spawn refuses executable text without a shebang, as musl does; glibc's
+// execvp retries it through sh. Recorded in rust/parity/known-differences.md.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_shebang_less_git_on_path_runs_on_glibc_and_is_refused_on_musl() {
+    locally(async {
+        let git = FakeGit::new("");
+        write_executable(&git.0.path().join("git"), "printf shebang-less", 0o755).unwrap();
+        let result = run_git(
+            git.cwd(),
+            args("status"),
+            read_only_git_options(git.options()),
+        )
+        .await;
+        #[cfg(target_env = "gnu")]
+        assert_eq!(result.unwrap().stdout, "shebang-less");
+        #[cfg(target_env = "musl")]
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("Exec format error")
+        );
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn git_spawns_with_the_explicit_worker_child_environment() {
     locally(async {
