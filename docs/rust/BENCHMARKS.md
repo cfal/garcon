@@ -2,6 +2,66 @@
 
 Compare Bun and Rust within each session only. The earlier run and the lift candidate used different machines.
 
+## Fan-out, Paging and Chat-list Lift (2026-12-02, 8 vCPUs)
+
+Targets from the lift candidate below: fan-out to 1, 16 and 64 sockets, newest and deep transcript pages at 16 clients, and the 1,000-chat list at one client. Base is `4399d3633`; the changes are the perf-1 commits that follow it. Both native builds use the `dist` profile.
+
+### Method
+
+- Intel Xeon E3-1270 v6, 8 available cores, Linux 6.8.0-142-generic, Bun 1.4.3, rustc 1.99.1 (58cf8f9c3 2026-10-13).
+- A focused driver (not committed) reused this driver's pieces: `startServer`, the seeded workspaces (10 chats with an identical 10,000-row ledger; 1,000 chats), and `garcon-bench` for HTTP with the same 5 s windows after 2 s of warm-up. Fan-out is the driver's operation: one writer appends a notice row through `POST /api/v1/chats/rows` and waits until every subscribed socket has received its `chat-messages` event, 256 times. It runs on the seeded 10,000-row chat rather than the reloaded long chat. In the final run, 513 notice rows are appended before fan-out, as in the driver, where fan-out follows the 513-row append workload; every idle fan-out reads resend candidates back through those rows.
+- Rates are operations per second over the whole window. CPU/op is user plus system time of the server process tree divided by operations; it includes kernel time for socket writes.
+- Configurations rotate per round; each row is the median of three rounds with the observed range.
+- The host was shared with another optimization session. Every build and run held a machine-wide lock, but processes outside it (orphaned `opencode serve` children of other sessions' suites, about 30 GiB resident and swapped) raised the load during parts of the session. Start 1-minute load averages are listed per row. The first round of the new build ran while the load rose from 6.0 to 13.3; its results are the low ends of the new build's ranges, and each median is the lower of the other two rounds.
+
+### Final Comparison
+
+Final code; fan-out after 513 appended notice rows.
+
+| Workload | Clients | Bun | Native base | Native new | New vs. Bun | New vs. base | Start loads (Bun / base / new) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | --- |
+| Transcript page, newest (req/s) | 16 | 2,805.0 (2,354.0..2,826.6) | 2,287.4 (2,143.8..2,313.8) | 2,538.0 (1,368.4..2,566.4) | -9.5% | +11.0% | 8.2, 4.1, 2.3 / 5.7, 9.3, 2.0 / 6.0, 5.9, 3.2 |
+| Transcript page, deep (req/s) | 16 | 2,755.2 (2,263.8..2,755.8) | 2,231.6 (2,077.2..2,273.8) | 2,532.8 (1,244.0..2,556.4) | -8.1% | +13.5% | 7.3, 3.6, 2.3 / 5.5, 8.5, 1.9 / 6.5, 5.5, 3.0 |
+| Fan-out (rows/s) | 1 | 284.7 (248.0..286.0) | 239.6 (215.4..246.0) | 351.5 (119.7..367.7) | +23.5% | +46.7% | 7.3, 3.6, 2.3 / 5.4, 8.5, 1.8 / 6.9, 5.5, 3.0 |
+| Fan-out (rows/s) | 16 | 194.2 (183.7..205.1) | 159.0 (157.3..167.6) | 257.6 (95.7..265.6) | +32.6% | +62.0% | 7.0, 3.6, 2.3 / 5.4, 8.5, 1.8 / 13.3, 5.5, 3.0 |
+| Fan-out (rows/s) | 64 | 152.9 (133.9..153.1) | 114.4 (105.8..115.0) | 177.2 (146.7..186.8) | +15.9% | +54.9% | 7.0, 3.7, 2.2 / 5.2, 8.0, 1.9 / 12.5, 5.2, 2.9 |
+| Chat list, 1,000 chats, gzip (req/s) | 1 | 252.0 (216.8..254.2) | 222.6 (177.8..227.2) | 286.4 (285.8..289.6) | +13.7% | +28.7% | 6.2, 3.3, 2.2 / 4.8, 7.1, 1.6 / 10.9, 4.7, 2.6 |
+
+| Workload | Clients | Bun CPU/op (us) | Base CPU/op (us) | New CPU/op (us) |
+| --- | ---: | ---: | ---: | ---: |
+| Transcript page, newest | 16 | 380 | 437 | 394 |
+| Transcript page, deep | 16 | 377 | 447 | 396 |
+| Fan-out | 1 | 3,164 | 3,438 | 2,266 |
+| Fan-out | 16 | 4,375 | 5,313 | 3,047 |
+| Fan-out | 64 | 6,172 | 7,930 | 4,063 |
+| Chat list, 1,000 chats | 1 | 4,351 | 4,376 | 3,387 |
+
+With the prefilled rows, base native trailed Bun at every socket count (by 16%, 18% and 25%), as in the lift-candidate table; the new build led at every count. Paging gained 11 to 14% over base and still trails Bun by 8 to 10%. At 16 clients Bun's process tree used about 1.06 CPU-seconds per second, while the native controller's work stays on its one core thread (ADR-017), so the remaining gap is CPU per request on that thread. The chat list led Bun by 14%.
+
+### Steps
+
+Each run compares Bun, base and the build at that step, 3 rounds each, without the prefilled rows.
+
+| Step | Run start loads | Measured change against base in the same run |
+| --- | --- | --- |
+| Shared broadcast deflate | 5.8 to 9.2 | Fan-out to 64 sockets 155.3 to 183.0 rows/s, CPU/op 5,664 to 3,789 us; to 16 sockets 259.4 to 295.6 |
+| Plus registry borrow for the chat list, cached resend statements, notice detail without a copy | 1.6 to 5.3 | Chat list 225.0 to 289.0 req/s; pages 2,278.0 to 2,318.8; fan-out to 64 sockets 157.7 to 230.4 |
+| Plus leaf-skipping normalize and drop, owned page projection | 1.4 to 2.3 | Pages 2,312.2 to 2,449.0 (Bun 2,824.2); chat list 228.8 to 297.6; fan-out to 64 sockets 151.8 to 222.3 |
+| Plus text reader without per-string UTF-8 checks, bracket-count depth bound, cached escape finder | 19.9 to 40.0 (A/B against the previous step, pages only) | Pages 2,418.6 to 2,493.0 newest and 2,410.4 to 2,430.0 deep, a small difference at that load. An interleaved reader benchmark of the two pipelines (start load 17.8) measured 748 to 602 ns per stored assistant row (paired ratio 0.794, range 0.758 to 0.931 over 15 pairs) and 1,822 to 1,509 ns per stored notice row (0.840, 0.781 to 0.877) |
+
+### What Changed
+
+- **Fan-out:** Each browser socket compressed every published message with its own deflate state and reset it afterwards; with the 388-byte `chat-messages` event the instrumented base spent 41 us per socket in that send. Every browser socket negotiates the same permessage-deflate parameters without server context takeover, so publication now deflates a message once and stages the encoded frame on each such socket after any control frames the codec owes. Sockets without compression keep the per-socket path. Frames inflate to the same text; their bytes can differ from a socket's own because the codec's output depends on its buffer history. Backpressure still counts encoded bytes per socket.
+- **Resend scan:** An idle fan-out reads resend candidates backwards through every notice since the last provider row, as the original does. A notice detail was copied and normalized before being parsed into its typed form; it is now parsed from the already normalized payload. The resend statements are cached like the ledger's other statements.
+- **Pages:** Stored rows are parsed with less per-row work (normalization and release skip scalar values instead of queueing them; text is read without the byte reader's UTF-8 recheck; the depth check counts brackets when that bound is below serde's recursion limit). A page read moves provider messages into the response instead of copying them.
+- **Chat list:** The route projected entries from a full copy of every registry entry; it now borrows the registry while projecting.
+
+### Scope Checks
+
+- No payload, status or ordering change: parity replay passed 13,414 of 13,414 cases and 129 of 129 disk snapshots against the release build.
+- The page gap is not closed. In an instrumented build, reading the 100 stored rows (the SQLite query and parsing each row into a JSON tree before typed validation) took about 230 of the route's 354 us per request.
+- `deflates_a_broadcast_once_for_every_subscriber_that_negotiated_compression` fails if publication returns to one compression per socket.
+
 ## Release Profiles (2026-12-01, 8 vCPUs)
 
 Native controller only. Three release builds of the lift candidate's source were measured on its host with its harness. No profile setting was committed: each build overrode the release profile through Cargo environment variables.
