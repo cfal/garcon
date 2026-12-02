@@ -32,8 +32,7 @@ async fn returns_ordinary_drive_paths_for_existing_and_missing_targets() {
         let result = resolve_real_within_base(project.to_str().unwrap(), relative)
             .await
             .unwrap();
-        assert_eq!(Path::new(&result), Path::new(ordinary).join(relative));
-        assert!(!result.starts_with(r"\\?\"));
+        assert_eq!(result, format!(r"{ordinary}\{relative}"));
     }
 }
 
