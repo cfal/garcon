@@ -4,6 +4,8 @@ import * as filesystem from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { connect, createServer, type AddressInfo, type Socket } from 'node:net';
+import { tcpLinkProxy } from '../../../server/remote/__tests__/tcp-link-proxy.js';
 import { ProtocolError } from 'puppeteer-core';
 import {
   antigravityAcpFrames,
@@ -827,6 +829,36 @@ describe('integration support contracts', () => {
     expect(startTimeTicks).not.toBeNull();
     expect(processIdentityAlive(process.pid, startTimeTicks)).toBe(true);
     expect(processIdentityAlive(process.pid, `${startTimeTicks}-reused`)).toBe(false);
+  });
+
+  test('holds new link proxy connections unanswered until they are released', async () => {
+    const accepted: Socket[] = [];
+    const target = createServer(socket => {
+      accepted.push(socket);
+      socket.on('data', chunk => socket.write(chunk));
+    });
+    await new Promise<void>(resolve => target.listen(0, '127.0.0.1', resolve));
+    const proxy = await tcpLinkProxy(new URL(`ws://127.0.0.1:${(target.address() as AddressInfo).port}/`));
+    const client = connect(Number(new URL(proxy.url).port), '127.0.0.1');
+    try {
+      proxy.holdConnections();
+      await new Promise<void>(resolve => client.once('connect', resolve));
+      client.write('held bytes');
+      for (let retry = 0; retry < 500 && proxy.heldConnections === 0; retry++) await Bun.sleep(2);
+      expect(proxy.heldConnections).toBe(1);
+      expect(proxy.connections).toBe(0);
+      expect(accepted).toHaveLength(0);
+      const echoed = new Promise<string>(resolve => client.once('data', chunk => resolve(chunk.toString())));
+      proxy.releaseConnections();
+      expect(await withTimeout(echoed, 5_000, () => 'released connection echo')).toBe('held bytes');
+      expect(proxy.heldConnections).toBe(0);
+      expect(proxy.connections).toBe(1);
+      expect(accepted).toHaveLength(1);
+    } finally {
+      client.destroy();
+      await proxy.close();
+      await new Promise<void>(resolve => target.close(() => resolve()));
+    }
   });
 
   test('settles deferred values only once', async () => {

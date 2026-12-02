@@ -3414,7 +3414,7 @@
                 "allowExecutorManagement": false,
                 "availability": "ready",
                 "bulk": {
-                  "availability": "offline",
+                  "availability": "reconnecting",
                   "lastError": {
                     "code": "EXECUTOR_BULK_UNAVAILABLE",
                     "message": "Executor connection lost"
@@ -3468,7 +3468,7 @@
               {
                 "allowControllerCli": false,
                 "allowExecutorManagement": false,
-                "availability": "reconnecting",
+                "availability": "ready",
                 "bulk": {
                   "availability": "offline",
                   "lastError": {
@@ -4389,7 +4389,7 @@
                 [
                   "{{uuid}}",
                   "ready",
-                  "offline"
+                  "reconnecting"
                 ]
               ]
             },
@@ -4404,7 +4404,7 @@
                 ],
                 [
                   "{{uuid}}",
-                  "reconnecting",
+                  "ready",
                   "offline"
                 ]
               ]
