@@ -2,6 +2,63 @@
 
 Compare Bun and Rust within each session only. The earlier run and the lift candidate used different machines.
 
+## Merged Optimizations (2026-12-02, 8 vCPUs)
+
+The two lift branches below, merged at `cd4e2fd20`, against their base `4399d3633` and the Bun original, in one session. This checks the rows each branch targeted after both are combined, plus two control rows neither branch should move.
+
+### Method
+
+- Intel Xeon E3-1270 v6, 8 available cores, Linux 6.8.0-142-generic, Bun 1.4.3, rustc 1.99.1 (58cf8f9c3 2026-10-13). Both native builds use the `dist` profile, each built from a checkout of its own commit.
+- The committed driver, with the row filter added after the merge, ran all three stacks in one rotation. `<base>` is a checkout of `4399d3633`:
+
+```sh
+bun rust/parity/bench.ts --repetitions 3 --max-load 3 \
+  --native 'Native merged=rust/target/dist' --native 'Native base=<base>/rust/target/dist' \
+  --only 'Pre-append ledger timestamp to last subscriber' \
+  --only 'transcript page, newest@16' --only 'transcript page, deep@16' --only 'chat list, 1000 chats@1' \
+  --only 'Reload 10,000 rows' --only 'Fork 10,000 rows' --only 'Bulk lane file read, 2 MiB' \
+  --only 'WebSocket ping' --only 'Settings read' --output <report> --raw <samples>
+```
+
+- The rows are the driver's: 5 s HTTP and ping windows after 2 s of warm-up; fan-out to 1, 16 and 64 sockets of the reloaded 10,000-row chat after its 513 appended notice rows, 256 rows each; 12 sequential Reload and Fork operations of that chat; 24 sequential 2 MiB identity-encoded reads through a controller-dials worker, where each native controller is paired with its own build's executor and the Bun controller with the merged executor.
+- Each cell is the median of three rounds, with the lowest and highest round in parentheses. CPU/op is user plus system time of the server process tree divided by operations; the remote rows add the controller and worker trees.
+- Every stack started only once the 1-minute load average was below 3. The host was shared with other sessions, whose processes are invisible to the driver; the start loads were:
+
+| Phase | Round 1 | Round 2 | Round 3 |
+| --- | --- | --- | --- |
+| HTTP and ping | Bun 2.89, merged 2.94, base 2.43 | merged 2.31, base 2.21, Bun 2.24 | base 2.25, Bun 2.42, merged 2.22 |
+| Stateful workloads | Bun 2.48, merged 2.99, base 2.92 | merged 2.89, base 2.92, Bun 2.62 | base 2.69, Bun 2.77, merged 2.64 |
+
+### Results
+
+| Workload | Clients | Bun | Native base | Native merged | Merged vs. base | Merged vs. Bun | CPU/op Bun / base / merged (us) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Transcript page, newest (req/s) | 16 | 2,832.8 (2,639.8..2,839.0) | 2,437.8 (2,397.2..2,448.0) | 2,662.0 (2,635.2..2,691.6) | +9.2% | -6.0% | 379 / 411 / 376 |
+| Transcript page, deep (req/s) | 16 | 2,840.2 (2,550.8..2,867.4) | 2,382.2 (2,353.2..2,411.6) | 2,688.2 (2,582.0..2,690.6) | +12.8% | -5.4% | 367 / 420 / 372 |
+| Chat list, 1,000 chats, gzip (req/s) | 1 | 234.0 (207.6..239.6) | 214.4 (213.8..267.0) | 294.8 (285.0..299.8) | +37.5% | +26.0% | 4,624 / 4,562 / 3,277 |
+| Fan-out (rows/s) | 1 | 294.8 (243.6..296.9) | 261.1 (259.9..271.9) | 345.7 (345.5..358.8) | +32.4% | +17.3% | 2,813 / 3,281 / 2,070 |
+| Fan-out (rows/s) | 16 | 208.5 (193.1..217.1) | 171.9 (169.7..172.9) | 270.9 (267.6..271.3) | +57.6% | +29.9% | 4,258 / 5,234 / 2,891 |
+| Fan-out (rows/s) | 64 | 148.6 (133.7..156.9) | 116.9 (115.0..118.0) | 188.5 (170.6..190.3) | +61.1% | +26.8% | 6,016 / 7,852 / 3,906 |
+| 2 MiB bulk read, Rust worker (reads/s) | 1 | 49.3 (48.8..52.7) | 36.9 (36.0..38.0) | 56.8 (39.2..57.5) | +53.8% | +15.1% | 24,583 / 29,583 / 17,917 |
+| 2 MiB bulk read, Bun worker (reads/s) | 1 | 50.7 (49.9..51.0) | 39.3 (35.9..39.5) | 45.5 (44.3..54.5) | +15.8% | -10.3% | 27,500 / 31,250 / 27,083 |
+| WebSocket ping (pongs/s), control | 1 | 27,054.4 (24,460.6..27,498.4) | 28,413.0 (28,046.4..29,067.6) | 28,955.8 (28,118.2..29,543.0) | +1.9% | +7.0% | 23 / 22 / 21 |
+| WebSocket ping (pongs/s), control | 16 | 56,182.4 (52,388.0..56,436.0) | 52,184.2 (51,704.2..52,971.6) | 53,869.0 (52,841.8..54,529.4) | +3.2% | -4.1% | 18 / 19 / 19 |
+| WebSocket ping (pongs/s), control | 64 | 51,432.4 (47,387.4..52,323.4) | 50,557.6 (50,131.8..50,607.8) | 51,272.0 (51,258.6..52,817.2) | +1.4% | -0.3% | 20 / 20 / 19 |
+| Settings read (req/s), control | 1 | 1,020.3 (980.4..1,036.7) | 2,029.8 (1,784.9..2,037.0) | 2,033.4 (1,881.5..2,078.2) | +0.2% | +99.3% | 1,406 / 469 / 430 |
+
+| Long-chat operation | Bun | Native base | Native merged | Merged vs. base |
+| --- | ---: | ---: | ---: | ---: |
+| Reload 10,000 rows, p50 (ms) | 692.03 (689.57..1,557.52) | 742.59 (708.10..748.67) | 635.99 (586.71..703.47) | -14.4% |
+| Reload 10,000 rows, CPU per operation (ms) | 266.67 (264.17..295.83) | 251.67 (250.00..257.50) | 215.83 (213.33..215.83) | -14.2% |
+| Fork 10,000 rows, p50 (ms) | 514.14 (466.23..929.60) | 487.11 (473.92..493.03) | 458.71 (451.76..470.67) | -5.8% |
+| Fork 10,000 rows, CPU per operation (ms) | 147.50 (142.50..160.83) | 134.17 (133.33..138.33) | 108.33 (107.50..110.00) | -19.3% |
+
+Every merged round beat every base round on pages, the chat list, fan-out at each socket count, both bulk reads, and Reload and Fork wall time and CPU, so each targeted gain held after the merge. Against the branches' own measurements, the long-chat and bulk-read gains were larger here (Reload CPU -14% against -7.2%, Fork CPU -19% against -4.9%, all-Rust bulk p50 -35% against -20%) and the other gains similar (fan-out +32 to +61% against +47 to +62%, pages +9 to +13% against +11 to +14%, chat list +38% against +29%). Fan-out to 64 sockets halved its CPU per row. Against Bun, the merged build leads on fan-out, the chat list, Reload and Fork, and still trails on pages, by 5 to 6%. The control rows moved by 3.2% or less; their ranges overlap except for 64-socket ping (+1.4%).
+
+The all-Rust bulk read ran at 39.2 reads/s in its first round and at 56.8 and 57.5 in the other two. Its median p50 was 17.22 ms against 26.60 for base and 19.34 for the Bun controller with the same worker, so at the median the native controller no longer trails Bun on this row. With a Bun worker the merged controller beat base in every round but still trails the Bun controller (21.42 against 19.01 ms p50).
+
+During Reload, both native builds logged event-loop stalls of 252 to 457 ms in `ledger view discard` with the transcript commit fanout, or in `ledger staging batch`: 12 stall lines across the three merged rounds and 9 for base. Merged also logged one 272 ms stall in the export that verifies the forks after the Fork sample. The largest probe round trip during Reload was 379 ms for merged, 462 ms for base and 656 ms for Bun.
+
 ## Fan-out, Paging and Chat-list Lift (2026-12-02, 8 vCPUs)
 
 Targets from the lift candidate below: fan-out to 1, 16 and 64 sockets, newest and deep transcript pages at 16 clients, and the 1,000-chat list at one client. Base is `4399d3633`; the changes are the perf-1 commits that follow it. Both native builds use the `dist` profile.
