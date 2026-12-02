@@ -27,6 +27,7 @@ import {
   type ConfiguredTestProvider,
   type DirectTestAgents,
 } from './garcon-client.js';
+import { configDirMarker, linuxUptimeTicks, reapFixtureStrays } from './fixture-strays.js';
 import { GarconProcess } from './garcon-process.js';
 import { ExecutionBackendFixture, executionBackend, type ExecutionBackend, type ExecutorReadiness } from './execution-backend.js';
 
@@ -232,6 +233,8 @@ export class IntegrationFixture {
   readonly #clients = new Map<string, GarconTestClient>();
   readonly #completedRuns: IntegrationProcessRunDiagnostics[] = [];
   #disposed = false;
+  // Processes started before the latest crash may belong to the crashed generation.
+  #lastCrashTicks: number | null = null;
 
   private constructor(input: {
     dirs: IntegrationDirectories;
@@ -477,6 +480,7 @@ export class IntegrationFixture {
     const previousPort = Number(new URL(this.garcon.baseUrl).port);
     await this.#closeClients();
     await this.garcon.crash();
+    this.#lastCrashTicks = linuxUptimeTicks();
     if (!options.preserveExecutorWorker) await this.#backend.stop();
     const expiredAt = new Date(Date.now() - 60_000);
     for (const directory of new Set([this.dirs.config, this.dirs.workspace])) {
@@ -490,6 +494,7 @@ export class IntegrationFixture {
 
   async crashAndRestartExecutorWorker(projectBasePath?: string): Promise<void> {
     await this.#backend.crashAndRestartWorker(projectBasePath);
+    this.#lastCrashTicks = linuxUptimeTicks();
   }
 
   async directOpenAiNativePath(chatId: string): Promise<string> {
@@ -578,6 +583,8 @@ export class IntegrationFixture {
     if (this.#disposed) return;
     this.#disposed = true;
     const errors: unknown[] = [];
+    // A Garcon that already exited, as after a final crash, did not stop gracefully.
+    if (!this.garcon.isRunning) this.#lastCrashTicks = linuxUptimeTicks();
     try {
       await this.#closeClients();
     } catch (error) {
@@ -608,6 +615,11 @@ export class IntegrationFixture {
       } catch (error) {
         errors.push(error);
       }
+    }
+    try {
+      await this.#reapStrays();
+    } catch (error) {
+      errors.push(error);
     }
     const forbiddenPersistedValues = [
       ...sensitiveEnvironmentValues(this.#serverEnvironment),
@@ -640,6 +652,25 @@ export class IntegrationFixture {
         throw new Error(`Integration fixture cleanup failed.\n${this.describe()}`);
       }
       throw new AggregateError(errors, `Integration fixture cleanup failed.\n${this.describe()}`);
+    }
+  }
+
+  // Kills processes that still carry this fixture's configuration root. The
+  // original leaves provider children behind on a graceful stop, so its strays
+  // are only reported; the all-Rust stack reaps them and must leave none.
+  async #reapStrays(): Promise<void> {
+    const markers = [...new Set([this.dirs.config, this.executionDirs.config])].map(configDirMarker);
+    const strays = await reapFixtureStrays(markers);
+    if (strays.length === 0) return;
+    const describe = (list: typeof strays) => list.map(({ pid, command }) => `${pid} ${command}`).join('\n');
+    console.warn(`Integration fixture ${this.dirs.root} killed processes it left behind:\n${describe(strays)}`);
+    const allRust = (process.env.GARCON_TEST_CONTROLLER ?? 'original') === 'rust'
+      && (this.#backend.backend === 'in-process' || (process.env.GARCON_TEST_WORKER ?? 'original') === 'rust');
+    if (!allRust) return;
+    const crashedAt = this.#lastCrashTicks;
+    const afterGracefulStop = strays.filter(({ startTimeTicks }) => crashedAt === null || startTimeTicks > crashedAt);
+    if (afterGracefulStop.length > 0) {
+      throw new Error(`The all-Rust stack left processes behind after a graceful stop:\n${describe(afterGracefulStop)}`);
     }
   }
 
