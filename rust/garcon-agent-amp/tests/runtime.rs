@@ -966,6 +966,56 @@ async fn marks_aborted_sessions_safely_and_allows_a_later_resume_on_the_same_thr
         .await;
 }
 
+#[tokio::test]
+async fn a_termination_that_panics_fails_every_abort_and_a_later_turn_on_the_session_runs() {
+    use garcon_base::panic_containment::test_fault;
+
+    LocalSet::new()
+        .run_until(async {
+            timeout(Duration::from_secs(10), async {
+                let root = tempfile::tempdir().unwrap();
+                let host = conformance_host("amp", root.path()).unwrap();
+                let runtime = AmpCliRuntime::new(
+                    config(root.path()),
+                    host.logger,
+                    Rc::new(ManualClock::new(0)),
+                    DEFAULT_TIMINGS,
+                );
+                let start = request(root.path(), "hold", Rc::default(), Rc::new(Notify::new()));
+                let started = runtime.start_session(start).await.unwrap();
+                let id = started.agent_session_id;
+                let fault = test_fault::arm_once("amp_cli.termination");
+                let (first, second) = tokio::join!(runtime.abort(&id), runtime.abort(&id));
+                drop(fault);
+                for result in [first, second] {
+                    assert_eq!(
+                        result.unwrap_err().to_string(),
+                        "amp_cli.termination panicked: test fault at amp_cli.termination"
+                    );
+                }
+                assert!(runtime.running_sessions().is_empty());
+                let resumed = Rc::new(RefCell::new(Vec::new()));
+                runtime
+                    .run_turn(AmpResumeRequest {
+                        start: request(
+                            root.path(),
+                            "second",
+                            resumed.clone(),
+                            Rc::new(Notify::new()),
+                        ),
+                        agent_session_id: id,
+                    })
+                    .await
+                    .unwrap();
+                assert_amp_reply(&resumed.borrow());
+                runtime.shutdown().await.unwrap();
+            })
+            .await
+            .unwrap();
+        })
+        .await;
+}
+
 fn assert_amp_reply(events: &[AgentRuntimeEvent]) {
     let mut events = events
         .iter()
