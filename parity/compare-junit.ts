@@ -2,7 +2,7 @@
 // Compares end-to-end suite outcomes between two controllers, test by test.
 // Each argument is a JUnit report file or a directory of them, as written by
 // `bun test --reporter=junit`. Exits non-zero when any test's outcome differs
-// or a test ran under only one controller. See rust/README.md.
+// or a test ran under only one controller. See docs/rust/README.md.
 
 import { readdir, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';

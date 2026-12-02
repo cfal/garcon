@@ -42,7 +42,7 @@ export function executorLaunch(repoRoot: string): { command: string[] } {
     const combined = process.env.GARCON_TEST_RUST_COMBINED_BINARY;
     return combined
       ? { command: [combined, 'executor'] }
-      : { command: [process.env.GARCON_TEST_RUST_EXECUTOR_BINARY ?? join(repoRoot, 'rust/target/release/garcon-executor')] };
+      : { command: [process.env.GARCON_TEST_RUST_EXECUTOR_BINARY ?? join(repoRoot, 'target/release/garcon-executor')] };
   }
   throw new Error(`Unknown worker: ${worker}`);
 }

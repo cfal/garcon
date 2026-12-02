@@ -67,7 +67,7 @@ describe('Rust packaging', () => {
     const { scripts } = JSON.parse(await Bun.file(path.join(repoRoot, 'package.json')).text());
     const result = Bun.spawnSync([process.execPath, 'run', 'start'], { cwd: repoRoot, stdout: 'pipe', stderr: 'pipe' });
     expect(result.exitCode).not.toBe(0);
-    expect(result.stderr.toString()).toContain('cargo run --release --manifest-path rust/Cargo.toml -p garcon-server --');
+    expect(result.stderr.toString()).toContain('cargo run --release -p garcon-server --');
     for (const name of ['server', 'help', 'cli', 'build-exe:rust']) expect(scripts[name]).toBeUndefined();
     expect(scripts['start:original']).toBe('bun scripts/start.js');
     expect(scripts['server:original']).toBe('bun server/main.ts');
@@ -76,7 +76,7 @@ describe('Rust packaging', () => {
   });
 
   test('shipped builds use a dist profile that keeps unwinding and symbols and leaves release at its defaults', async () => {
-    const manifest = Bun.TOML.parse(await Bun.file(path.join(repoRoot, 'rust/Cargo.toml')).text());
+    const manifest = Bun.TOML.parse(await Bun.file(path.join(repoRoot, 'Cargo.toml')).text());
     expect(manifest.profile).toEqual({
       [shippedRustProfile]: { inherits: 'release', lto: 'thin', 'codegen-units': 1, panic: 'unwind' },
     });
@@ -86,7 +86,7 @@ describe('Rust packaging', () => {
     const workflow = Bun.YAML.parse(await Bun.file(path.join(repoRoot, '.github/workflows/rust-parity.yml')).text());
     const packaging = workflow.jobs['rust-dist'];
     const run = (name) => packaging.steps.find((step) => step.name === name);
-    const binaries = `rust/target/${shippedRustProfile}`;
+    const binaries = `target/${shippedRustProfile}`;
     expect(run('Build the shipped binaries').run).toEndWith(
       `--profile ${shippedRustProfile} --bin garcon-server --bin garcon-executor --bin garcon-controller --bin garcon-cli`);
     expect(run('Run native smoke suites').env.GARCON_SMOKE_RELEASE_DIR).toBe(`\${{ github.workspace }}/${binaries}`);

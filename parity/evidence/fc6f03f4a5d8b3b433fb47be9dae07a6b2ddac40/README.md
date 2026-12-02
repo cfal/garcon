@@ -27,7 +27,7 @@ broadcast tests on both stacks without a trace divergence.
 | `chat-activity-recovery` | controller-dials | pass | fail | Same nested JSON limit. Fixed in `3086610d8`. |
 | `chat-activity-recovery` | worker-dials | pass | fail | Same nested JSON limit. Fixed in `3086610d8`. |
 | `executor-reconnect-indicator` | controller-dials fixture in Lightpanda | pass | fail | Transient shorter on Rust: the same ordered frames showed reconnecting for 11 ms versus 37 ms. Rust had resumed by a 30 ms render probe. Test made deterministic in `77c90baec`. |
-| `self-handoff` | Local | pass | fail | [ADR-014](../../../rust/DECISIONS.md#adr-014-only-current-version-workspaces): Rust refused the seeded v7 workspace and directed the user to 0.4.2. |
+| `self-handoff` | Local | pass | fail | [ADR-014](../../../docs/rust/DECISIONS.md#adr-014-only-current-version-workspaces): Rust refused the seeded v7 workspace and directed the user to 0.4.2. |
 | `self-handoff` | controller-dials | pass | fail | Same ADR-014 refusal. |
 | `self-handoff` | worker-dials | pass | fail | Same ADR-014 refusal. |
 | `shell-review-regressions` | Local | pass | fail | Rust accepted a lone-surrogate Shell command; the original rejected it with 422 `INVALID_SETTINGS`. |

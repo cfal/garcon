@@ -6,7 +6,7 @@ import { AmpCliRuntime } from '../amp-cli.js';
 
 processExitConformance(() => new AmpCliRuntime({ terminationTimings: { termMs: 20, killMs: 20 } }));
 publicCliLifecycle(
-  new URL('../../../../../../rust/garcon-agent-amp/tests/fixtures/amp.ts', import.meta.url),
+  new URL('../../../../../../crates/garcon-agent-amp/tests/fixtures/amp.ts', import.meta.url),
   'T-00000000-0000-4000-8000-000000000002',
   binary => new AmpCliRuntime({ config: { binary: () => binary } }),
 );

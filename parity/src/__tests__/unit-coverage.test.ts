@@ -135,14 +135,14 @@ test('fails on a missing, duplicated, stale or miscounted row and summarises eac
   const fixture = mkdtempSync(join(tmpdir(), 'unit-coverage-'));
   const write = (path: string, content: string) => writeFixture(fixture, path, content);
   try {
-    write('rust/garcon-cli/tests/args.rs', '#[test]\nfn a() {}\n#[test]\nfn b() {}\n');
+    write('crates/garcon-cli/tests/args.rs', '#[test]\nfn a() {}\n#[test]\nfn b() {}\n');
     write('cli/__tests__/args.test.ts', "test('a', () => {});\ntest('b', () => {});\n");
     write('common/__tests__/json.test.js', "test('a', () => {});\n");
     write('common/__tests__/leftover.test.js', "test('a', () => {});\n");
-    write('rust/garcon-cli/tests/unit-coverage.md', header
+    write('crates/garcon-cli/tests/unit-coverage.md', header
       + row('cli/__tests__/args.test.ts', 2, 'tests', '`args.rs`: `a`, `b`')
       + row('common/__tests__/json.test.js', 1, 'suite', '`json` cases'));
-    write('rust/garcon-contract/tests/unit-coverage.md', header
+    write('crates/garcon-contract/tests/unit-coverage.md', header
       + row('common/__tests__/json.test.js', 3, 'unreviewed', '')
       + row('common/__tests__/retired.test.js', 1, 'not applicable', 'Removed upstream.'));
     write('server/__tests__/unrowed.test.ts', "test('a', () => {});\n");
@@ -154,34 +154,34 @@ test('fails on a missing, duplicated, stale or miscounted row and summarises eac
     ]);
     const review = reviewUnitCoverage(fixture);
     expect(review.problems).toEqual([
-      'rust/garcon-contract/tests/unit-coverage.md:3: "common/__tests__/json.test.js" already has a row in rust/garcon-cli/tests/unit-coverage.md',
-      'rust/garcon-contract/tests/unit-coverage.md:4: "common/__tests__/retired.test.js" does not exist',
+      'crates/garcon-contract/tests/unit-coverage.md:3: "common/__tests__/json.test.js" already has a row in crates/garcon-cli/tests/unit-coverage.md',
+      'crates/garcon-contract/tests/unit-coverage.md:4: "common/__tests__/retired.test.js" does not exist',
       'no row for common/__tests__/leftover.test.js (1 test)',
       'no row for server/__tests__/unrowed.test.ts (1 test)',
     ]);
     expect(review.domains).toEqual([
-      { table: 'rust/garcon-cli/tests/unit-coverage.md', files: 2, tests: 3, ...noPartial, unreviewed: 0, notApplicable: 0 },
-      { table: 'rust/garcon-contract/tests/unit-coverage.md', files: 0, tests: 0, ...noPartial, unreviewed: 0, notApplicable: 0 },
+      { table: 'crates/garcon-cli/tests/unit-coverage.md', files: 2, tests: 3, ...noPartial, unreviewed: 0, notApplicable: 0 },
+      { table: 'crates/garcon-contract/tests/unit-coverage.md', files: 0, tests: 0, ...noPartial, unreviewed: 0, notApplicable: 0 },
     ]);
     expect([review.files, review.tests]).toEqual([4, 5]);
 
-    write('rust/garcon-cli/tests/unit-coverage.md', header
+    write('crates/garcon-cli/tests/unit-coverage.md', header
       + row('cli/__tests__/args.test.ts', 1, 'tests', '`args.rs`: `a`')
       + row('common/__tests__/json.test.js', 1, 'unreviewed', '')
       + row('common/__tests__/leftover.test.js', 1, 'not applicable', 'Bun only.'));
-    write('rust/garcon-contract/tests/unit-coverage.md', header
+    write('crates/garcon-contract/tests/unit-coverage.md', header
       + row('server/__tests__/unrowed.test.ts', 1, 'recording', '`cases/unrowed`: 4 cases'));
     const complete = reviewUnitCoverage(fixture);
-    expect(complete.problems).toEqual(['rust/garcon-cli/tests/unit-coverage.md:3: "cli/__tests__/args.test.ts" declares 2 tests, the row says 1']);
-    write('rust/garcon-cli/tests/unit-coverage.md', header
+    expect(complete.problems).toEqual(['crates/garcon-cli/tests/unit-coverage.md:3: "cli/__tests__/args.test.ts" declares 2 tests, the row says 1']);
+    write('crates/garcon-cli/tests/unit-coverage.md', header
       + row('cli/__tests__/args.test.ts', 2, 'tests', '`args.rs`: `a`, `b`')
       + row('common/__tests__/json.test.js', 1, 'unreviewed', '')
       + row('common/__tests__/leftover.test.js', 1, 'not applicable', 'Bun only.'));
     const settled = reviewUnitCoverage(fixture);
     expect(settled.problems).toEqual([]);
     expect(settled.domains).toEqual([
-      { table: 'rust/garcon-cli/tests/unit-coverage.md', files: 3, tests: 4, ...noPartial, unreviewed: 1, notApplicable: 1 },
-      { table: 'rust/garcon-contract/tests/unit-coverage.md', files: 1, tests: 1, ...noPartial, unreviewed: 0, notApplicable: 0 },
+      { table: 'crates/garcon-cli/tests/unit-coverage.md', files: 3, tests: 4, ...noPartial, unreviewed: 1, notApplicable: 1 },
+      { table: 'crates/garcon-contract/tests/unit-coverage.md', files: 1, tests: 1, ...noPartial, unreviewed: 0, notApplicable: 0 },
     ]);
   } finally {
     rmSync(fixture, { recursive: true, force: true });
@@ -190,10 +190,10 @@ test('fails on a missing, duplicated, stale or miscounted row and summarises eac
 
 test('fails when a merge leaves a file twice in one table, reviewed or not', () => {
   const fixture = mkdtempSync(join(tmpdir(), 'unit-coverage-'));
-  const table = 'rust/garcon-cli/tests/unit-coverage.md';
+  const table = 'crates/garcon-cli/tests/unit-coverage.md';
   const row = (status: string, coverage: string) => `| cli/__tests__/args.test.ts | 1 | ${status} | ${coverage} |\n`;
   const write = (content: string) => {
-    for (const dir of ['cli/__tests__', 'rust/garcon-cli/tests']) mkdirSync(join(fixture, dir), { recursive: true });
+    for (const dir of ['cli/__tests__', 'crates/garcon-cli/tests']) mkdirSync(join(fixture, dir), { recursive: true });
     writeFileSync(join(fixture, 'cli/__tests__/args.test.ts'), "test('a', () => {});\n");
     writeFileSync(join(fixture, table), content);
   };
@@ -219,7 +219,7 @@ test('fails when a merge leaves a file twice in one table, reviewed or not', () 
 
 test('requires a partial status for a known coverage gap and tallies partial declarations', () => {
   const fixture = mkdtempSync(join(tmpdir(), 'unit-coverage-'));
-  const table = 'rust/garcon-cli/tests/unit-coverage.md';
+  const table = 'crates/garcon-cli/tests/unit-coverage.md';
   const file = 'cli/__tests__/args.test.ts';
   try {
     writeFixture(fixture, file, "test('a', () => {});\ntest('b', () => {});");
@@ -254,13 +254,13 @@ test('requires a partial status for a known coverage gap and tallies partial dec
 
 test('resolves every Rust and suite citation, rejecting missing files, non-tests and unregistered drivers', () => {
   const fixture = mkdtempSync(join(tmpdir(), 'unit-coverage-'));
-  const table = 'rust/garcon-cli/tests/unit-coverage.md';
+  const table = 'crates/garcon-cli/tests/unit-coverage.md';
   const file = 'cli/__tests__/args.test.ts';
   const write = (path: string, content: string) => writeFixture(fixture, path, content);
   try {
     write(file, "test('a', () => {});");
-    write('rust/garcon-cli/src/args.rs', '#[tokio::test(start_paused = true)]\nasync fn test_arguments() {}\nfn helper() {}');
-    write('rust/garcon-server/tests/remote_client/cases.rs', 'remote_fault_test! {\n#[exclusive]\nasync fn remote_call() {}\n}');
+    write('crates/garcon-cli/src/args.rs', '#[tokio::test(start_paused = true)]\nasync fn test_arguments() {}\nfn helper() {}');
+    write('crates/garcon-server/tests/remote_client/cases.rs', 'remote_fault_test! {\n#[exclusive]\nasync fn remote_call() {}\n}');
     write('integration-tests/tests/server/valid.test.ts', '');
     write('integration-tests/tests/sacs/drivers.ts', [
       "const registered: SacsDriverFactory = { id: 'registered' };",
@@ -276,11 +276,11 @@ test('resolves every Rust and suite citation, rejecting missing files, non-tests
 
     write(table, header + row(file, 1, 'partial', [
       valid,
-      '`rust/garcon-cli/src/stale.rs`, `src/args.rs::helper`, `src/args.rs::absent`.',
+      '`crates/garcon-cli/src/stale.rs`, `src/args.rs::helper`, `src/args.rs::absent`.',
       '`integration-tests/tests/server/absent.test.ts`, `absent*.test.ts` with driver `not-in-roster`.',
     ].join(' ')));
     expect(reviewUnitCoverage(fixture).problems).toEqual([
-      `${table}:3: "${file}" cites a nonexistent Rust file: rust/garcon-cli/src/stale.rs`,
+      `${table}:3: "${file}" cites a nonexistent Rust file: crates/garcon-cli/src/stale.rs`,
       `${table}:3: "${file}" cites a nonexistent Rust test: src/args.rs::helper`,
       `${table}:3: "${file}" cites a nonexistent Rust test: src/args.rs::absent`,
       `${table}:3: "${file}" cites a nonexistent suite file: integration-tests/tests/server/absent.test.ts`,
@@ -319,7 +319,7 @@ test('accepts only named, reasoned per-title exemptions and still reports other 
 
 test('checks the shipped JavaScript asset and the original test in a title exemption', () => {
   const fixture = mkdtempSync(join(tmpdir(), 'unit-coverage-'));
-  const table = 'rust/garcon-cli/tests/unit-coverage.md';
+  const table = 'crates/garcon-cli/tests/unit-coverage.md';
   const file = 'cli/__tests__/args.test.ts';
   const asset = 'cli/plugin.mjs';
   const exemption = (test: string) => row(file, 1, 'tests',
@@ -360,7 +360,7 @@ test('requires a Rust type and an untyped entry disposition for unrepresentable 
 
 test('resolves the untyped entry test for unrepresentable input', () => {
   const fixture = mkdtempSync(join(tmpdir(), 'unit-coverage-'));
-  const table = 'rust/garcon-cli/tests/unit-coverage.md';
+  const table = 'crates/garcon-cli/tests/unit-coverage.md';
   const file = 'cli/__tests__/args.test.ts';
   const exemption = 'Not applicable: input not representable `handles a null ID` [reason: `ChatId`; `src/lib.rs::rejects_null_id`].';
   try {
@@ -369,11 +369,11 @@ test('resolves the untyped entry test for unrepresentable input', () => {
     expect(reviewUnitCoverage(fixture).problems).toEqual([
       `${table}:3: "${file}" cites a nonexistent Rust file: src/lib.rs`,
     ]);
-    writeFixture(fixture, 'rust/garcon-cli/src/lib.rs', 'fn rejects_null_id() {}\n');
+    writeFixture(fixture, 'crates/garcon-cli/src/lib.rs', 'fn rejects_null_id() {}\n');
     expect(reviewUnitCoverage(fixture).problems).toEqual([
       `${table}:3: "${file}" cites a nonexistent Rust test: src/lib.rs::rejects_null_id`,
     ]);
-    writeFixture(fixture, 'rust/garcon-cli/src/lib.rs', '#[test]\nfn rejects_null_id() {}\n');
+    writeFixture(fixture, 'crates/garcon-cli/src/lib.rs', '#[test]\nfn rejects_null_id() {}\n');
     expect(reviewUnitCoverage(fixture).problems).toEqual([]);
   } finally {
     rmSync(fixture, { recursive: true, force: true });
@@ -383,12 +383,12 @@ test('resolves the untyped entry test for unrepresentable input', () => {
 test('preserves local suffix priority and finds named macro tests and suite wildcards', () => {
   const fixture = mkdtempSync(join(tmpdir(), 'unit-coverage-'));
   const original = 'cli/__tests__/args.test.ts';
-  const table = 'rust/garcon-cli/tests/unit-coverage.md';
+  const table = 'crates/garcon-cli/tests/unit-coverage.md';
   try {
     writeFixture(fixture, original, "test('a', () => {});");
-    writeFixture(fixture, 'rust/garcon-cli/src/wires/peer.rs', '#[test]\nfn local_peer() {}\n'
+    writeFixture(fixture, 'crates/garcon-cli/src/wires/peer.rs', '#[test]\nfn local_peer() {}\n'
       + 'remote_fault_test! {\n#[exclusive]\nasync fn dropped_peer() {}\n}\n');
-    writeFixture(fixture, 'rust/garcon-http/src/wires/peer.rs', '#[test]\nfn foreign_peer() {}\n');
+    writeFixture(fixture, 'crates/garcon-http/src/wires/peer.rs', '#[test]\nfn foreign_peer() {}\n');
     writeFixture(fixture, 'integration-tests/tests/server/peer-smoke.test.ts', '');
     writeFixture(fixture, table, header + row(original, 1, 'tests',
       '`wires/peer.rs::nested::local_peer`, `wires/peer.rs::dropped_peer`, `peer-*.test.ts`.'));

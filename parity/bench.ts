@@ -1,5 +1,5 @@
 #!/usr/bin/env bun
-// Compares the shipped (dist profile) server build with the original. See rust/BENCHMARKS.md.
+// Compares the shipped (dist profile) server build with the original. See docs/rust/BENCHMARKS.md.
 
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -18,7 +18,7 @@ import { measureWorkloads, renderWorkloads, type WorkloadData } from './src/benc
 import { originalBuild, startServer, type ParityDirectories, type ServerBuild, type StartedServer } from './src/environment.js';
 
 const repoRoot = resolve(import.meta.dir, '..');
-const binaryDir = join(resolve(repoRoot, process.env.CARGO_TARGET_DIR ?? 'rust/target'), 'dist');
+const binaryDir = join(resolve(repoRoot, process.env.CARGO_TARGET_DIR ?? 'target'), 'dist');
 const benchBinary = join(binaryDir, 'garcon-bench');
 const serverBinary = join(binaryDir, 'garcon-server');
 const webBuildDir = join(repoRoot, 'web/build');
@@ -271,8 +271,8 @@ async function measure(server: StartedServer, scenario: Scenario, seconds: numbe
 
 const { values } = parseArgs({ args: Bun.argv.slice(2), options: {
   repetitions: { type: 'string', default: '3' }, seconds: { type: 'string', default: '5' },
-  warmup: { type: 'string', default: '2' }, output: { type: 'string', default: 'rust/BENCHMARKS.md' },
-  raw: { type: 'string', default: 'rust/target/bench/raw.json' }, base: { type: 'string' },
+  warmup: { type: 'string', default: '2' }, output: { type: 'string', default: 'docs/rust/BENCHMARKS.md' },
+  raw: { type: 'string', default: 'target/bench/raw.json' }, base: { type: 'string' },
   'idle-seconds': { type: 'string', default: '60' },
   phase: { type: 'string', default: 'all' }, previous: { type: 'string' },
 } });
@@ -288,10 +288,10 @@ if (phase === 'recheck' && !values.previous) throw new Error('--phase recheck re
 if (!Number.isSafeInteger(repetitions) || repetitions < 1 || !Number.isFinite(seconds) || seconds <= 0
   || !Number.isFinite(warmup) || warmup < 0 || !Number.isFinite(idleSeconds) || idleSeconds <= 0) throw new Error('Invalid sample duration or count');
 for (const required of [benchBinary, serverBinary, join(webBuildDir, 'index.html')]) {
-  if (!existsSync(required)) throw new Error(`Missing ${required}; run bun run build and cargo build --locked --profile dist --manifest-path rust/Cargo.toml`);
+  if (!existsSync(required)) throw new Error(`Missing ${required}; run bun run build and cargo build --locked --profile dist`);
 }
 const metadata = { machine: hostname(), cpu: cpus()[0]?.model ?? 'unknown', cores: availableParallelism(),
-  kernel: release(), bun: Bun.version, rustc: commandOutput(['rustc', '--version'], join(repoRoot, 'rust')),
+  kernel: release(), bun: Bun.version, rustc: commandOutput(['rustc', '--version'], repoRoot),
   commit: values.base ?? commandOutput(['git', 'rev-parse', 'HEAD']), repetitions, seconds, warmup, idleSeconds };
 const asset = assets();
 const plan = scenarios(asset);

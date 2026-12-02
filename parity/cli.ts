@@ -1,7 +1,7 @@
 #!/usr/bin/env bun
 // Records the TypeScript controller's observable HTTP and WebSocket behavior
 // and replays it against the original or native build, following rust-anything's record/replay
-// model. See rust/README.md.
+// model. See docs/rust/README.md.
 
 import { writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';

@@ -37,30 +37,30 @@ jobs:
         run: git --version
 
       - name: Test the controller
-        run: cargo test --locked --manifest-path rust/Cargo.toml -p garcon-controller --lib
+        run: cargo test --locked -p garcon-controller --lib
 
       - name: Test the executor
-        run: cargo test --locked --manifest-path rust/Cargo.toml -p garcon-executor --lib
+        run: cargo test --locked -p garcon-executor --lib
 
       - name: Test PTY thread start failures
-        run: cargo test --locked --manifest-path rust/Cargo.toml -p garcon-runtime --lib terminals::pty::thread_refusal_tests
+        run: cargo test --locked -p garcon-runtime --lib terminals::pty::thread_refusal_tests
 
       - name: Test Win32 error code mapping
         shell: bash
         run: |
-          cargo test --locked --manifest-path rust/Cargo.toml -p garcon-base --test integration \
+          cargo test --locked -p garcon-base --test integration \
             errors_fs_interop::maps_win32_codes_to_buns_diagnostic_names -- --exact | tee "$RUNNER_TEMP/win32-codes.log"
           grep -q '^test result: ok\. 1 passed' "$RUNNER_TEMP/win32-codes.log"
 
       - name: Test deep Code Mode programs on small stacks
         run: |
-          cargo test --locked --manifest-path rust/Cargo.toml -p garcon-agent-codex --lib code_mode_command_parser
-          cargo test --locked --manifest-path rust/Cargo.toml -p garcon-agent-codex --test cases code_mode_command_parser
+          cargo test --locked -p garcon-agent-codex --lib code_mode_command_parser
+          cargo test --locked -p garcon-agent-codex --test cases code_mode_command_parser
 
       - name: Build the controller and executor
-        run: cargo build --locked --manifest-path rust/Cargo.toml -p garcon-controller -p garcon-executor
+        run: cargo build --locked -p garcon-controller -p garcon-executor
 
       - name: Start both binaries and open and close a worker PTY
         run: |
           Get-Command powershell.exe -CommandType Application -ErrorAction Stop
-          bun scripts/smoke-rust-processes.js rust/target/debug
+          bun scripts/smoke-rust-processes.js target/debug

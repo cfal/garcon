@@ -72,7 +72,7 @@ test('an original-only title without a strict golden is not a gap, as in a suite
     const fixtures = await loadSuiteTraces(root, 'local');
     const captured = await readTraces(join(root, 'capture'), 'jsonl', true, { restartMetadataRefresh: 0 }, 'original');
     const originalOnly = new Map([['tests/server/traced.test.ts', [{
-      file: 'tests/server/traced.test.ts', name: 'original only', reason: 'Synthetic.', nativeCounterpart: 'rust/README.md',
+      file: 'tests/server/traced.test.ts', name: 'original only', reason: 'Synthetic.', nativeCounterpart: 'docs/rust/README.md',
     }]]]);
     expect(traceCoverageGaps(fixtures, captured, new Set([traced]), originalOnly)).toEqual([]);
     expect(traceCoverageGaps(fixtures, captured, new Set([traced]))).toEqual([

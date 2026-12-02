@@ -37,7 +37,7 @@ export async function writeBundleChecksums(root) {
 
 async function runCargo(args, env = process.env) {
   const child = Bun.spawn(['cargo', ...args], {
-    cwd: path.join(repoRoot, 'rust'),
+    cwd: repoRoot,
     env,
     stdout: 'pipe',
     stderr: 'inherit',

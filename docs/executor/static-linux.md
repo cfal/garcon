@@ -113,7 +113,7 @@ Do not change the product or update goldens to make a check pass.
 
 1. Build and package the musl worker as above. Build the host controller and
    comparison worker with the shipped profile:
-   `cargo build --locked --profile dist --manifest-path rust/Cargo.toml -p garcon-controller -p garcon-server -p garcon-executor`.
+   `cargo build --locked --profile dist -p garcon-controller -p garcon-server -p garcon-executor`.
    Record the source, toolchain versions, `stat -c %s` size, and SHA-256 of
    both executors.
 2. From the checkout root, set
@@ -130,7 +130,7 @@ Do not change the product or update goldens to make a check pass.
 
    ```bash
    GARCON_TEST_RUST_EXECUTOR_BINARY="$worker" \
-     cargo test --locked --release --manifest-path rust/Cargo.toml \
+     cargo test --locked --release \
      -p garcon-execution --test integration -- \
      --ignored remote_client_interop::native_worker_supports_both_dial_directions
    ```

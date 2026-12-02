@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { relative, resolve } from 'node:path';
 
 const parity = resolve(import.meta.dir, '../..');
-const crates = resolve(parity, '../rust');
+const crates = resolve(parity, '../crates');
 
 function digest(text: string): string {
   return createHash('sha256').update(text).digest('hex').slice(0, 16);

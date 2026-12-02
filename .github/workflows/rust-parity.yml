@@ -53,30 +53,30 @@ jobs:
         run: bun test --max-concurrency=1 parity/src/__tests__/known-differences-inventory.test.ts
 
       - name: Check Rust formatting
-        run: cargo fmt --manifest-path rust/Cargo.toml --all --check
+        run: cargo fmt --all --check
 
       - name: Lint Rust
-        run: cargo clippy --locked --manifest-path rust/Cargo.toml --release --all-targets -- -D warnings
+        run: cargo clippy --locked --release --all-targets -- -D warnings
 
       - name: Run Rust unit tests
         env:
           GARCON_TEST_REQUIRE_ALL_SHELLS: "1"
-        run: cargo test --locked --manifest-path rust/Cargo.toml --release
+        run: cargo test --locked --release
 
       - name: Run the long transcript render comparisons
         shell: bash
         run: |
-          cargo test --locked --manifest-path rust/Cargo.toml --release -p garcon-chats --test integration \
+          cargo test --locked --release -p garcon-chats --test integration \
             -- --include-ignored long_ | tee "$RUNNER_TEMP/long-renders.log"
           grep -q '^test result: ok\. 3 passed' "$RUNNER_TEMP/long-renders.log"
 
       - name: Build the Rust workspace
-        run: cargo build --locked --manifest-path rust/Cargo.toml --release --workspace
+        run: cargo build --locked --release --workspace
 
       - name: Exercise the native worker in both dial directions
         env:
-          GARCON_TEST_RUST_EXECUTOR_BINARY: ${{ github.workspace }}/rust/target/release/garcon-executor
-        run: cargo test --locked --manifest-path rust/Cargo.toml --release -p garcon-execution --test integration -- --include-ignored remote_client_interop
+          GARCON_TEST_RUST_EXECUTOR_BINARY: ${{ github.workspace }}/target/release/garcon-executor
+        run: cargo test --locked --release -p garcon-execution --test integration -- --include-ignored remote_client_interop
 
   # Builds what ships with the dist profile and verifies those binaries.
   rust-dist:
@@ -107,11 +107,11 @@ jobs:
         run: bun install --cwd integration-tests --frozen-lockfile
 
       - name: Build the shipped binaries
-        run: cargo build --locked --manifest-path rust/Cargo.toml --profile dist --bin garcon-server --bin garcon-executor --bin garcon-controller --bin garcon-cli
+        run: cargo build --locked --profile dist --bin garcon-server --bin garcon-executor --bin garcon-controller --bin garcon-cli
 
       - name: Run native smoke suites
         env:
-          GARCON_SMOKE_RELEASE_DIR: ${{ github.workspace }}/rust/target/dist
+          GARCON_SMOKE_RELEASE_DIR: ${{ github.workspace }}/target/dist
         run: bash parity/native-smoke-stage.sh
 
       - name: Install the x86-64 musl toolchain
@@ -140,7 +140,7 @@ jobs:
             echo "Static executor has an ELF interpreter or a shared library dependency" >&2
             exit 1
           fi
-          bun scripts/smoke-rust-processes.js rust/target/dist --static-executor "$binary"
+          bun scripts/smoke-rust-processes.js target/dist --static-executor "$binary"
 
       - name: Upload the static Linux executor
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -155,7 +155,7 @@ jobs:
         run: bun run parity:replay
 
       - name: Replay recordings against the native controller
-        run: bun parity/cli.ts replay --build rust/target/dist/garcon-server --report parity/replay-report-native.md
+        run: bun parity/cli.ts replay --build target/dist/garcon-server --report parity/replay-report-native.md
 
       - name: Check the committed native replay report
         run: git diff --exit-code parity/replay-report-native.md

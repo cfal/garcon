@@ -680,8 +680,8 @@ GARCON_TEST_EXECUTION_BACKEND=remote-executor-dials bun run --cwd integration-te
 bun run build
 bun run build-exe:compile
 bun run build-exe:smoke
-cargo build --release --manifest-path rust/Cargo.toml -p garcon-server
-timeout 30s rust/target/release/garcon-server --port 0 --bind-address 0.0.0.0
+cargo build --release -p garcon-server
+timeout 30s target/release/garcon-server --port 0 --bind-address 0.0.0.0
 ```
 
 Verify the final bounded startup reaches readiness; a timeout after healthy startup is expected, a compile/startup failure is not. Use a separate workspace/port, never the user's running server. Extend executable smoke coverage to worker mode and its full-URL argument. The existing scripted roster remains Claude, Codex, OpenCode on Linux, Pi, and the three Direct integrations; conformance covers all shipped integrations, not equal live behavioral evidence. Cursor remains unit-only. No paid/live gate is claimed by passing these checks.

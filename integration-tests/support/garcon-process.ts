@@ -93,7 +93,7 @@ export async function pumpLines(
 export function controllerLaunch(repoRoot: string) {
   const controller = process.env.GARCON_TEST_CONTROLLER ?? 'original';
   if (controller === 'original') return { controller, command: [process.execPath, 'server/main.ts'] };
-  const releaseBinary = join(repoRoot, 'rust/target/release/garcon-server');
+  const releaseBinary = join(repoRoot, 'target/release/garcon-server');
   if (controller === 'rust') {
     return {
       controller,

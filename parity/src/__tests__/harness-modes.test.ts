@@ -36,7 +36,7 @@ test('controller selection resolves the original and Rust commands', () => {
   }, () => {
     expect(controllerLaunch(root)).toMatchObject({
       controller: 'rust',
-      command: ['/checkout/rust/target/release/garcon-server'],
+      command: ['/checkout/target/release/garcon-server'],
     });
     process.env.GARCON_TEST_RUST_CONTROLLER_BINARY = '/rust-controller';
     expect(controllerLaunch(root).command).toEqual(['/rust-controller']);
@@ -53,7 +53,7 @@ test('worker selection resolves the binary for serving and revealing credentials
     expect(executorLaunch(root).command).toEqual([process.execPath, 'server/main.ts', 'executor']);
   });
   withEnvironment({ GARCON_TEST_WORKER: 'rust', GARCON_TEST_RUST_EXECUTOR_BINARY: undefined, GARCON_TEST_RUST_COMBINED_BINARY: undefined }, () => {
-    expect(executorLaunch(root).command).toEqual(['/checkout/rust/target/release/garcon-executor']);
+    expect(executorLaunch(root).command).toEqual(['/checkout/target/release/garcon-executor']);
     process.env.GARCON_TEST_RUST_EXECUTOR_BINARY = '/rust-executor';
     expect(executorLaunch(root).command).toEqual(['/rust-executor']);
     process.env.GARCON_TEST_RUST_COMBINED_BINARY = '/rust-combined';

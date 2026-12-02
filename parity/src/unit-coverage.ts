@@ -1,5 +1,5 @@
 // Dispositions for every original unit test file: the Rust tests, recording or
-// suite that covers it, or why none applies. See rust/README.md,
+// suite that covers it, or why none applies. See docs/rust/README.md,
 // "Unit coverage dispositions".
 //
 // Per-title exemptions use "Not applicable: KIND `TITLE` [reason: EVIDENCE]".
@@ -230,9 +230,9 @@ export function listOriginalTestFiles(root: string): string[] {
 }
 
 export function listCoverageTables(root: string): string[] {
-  return scan(join(root, 'rust'), COVERAGE_TABLE_GLOB)
+  return scan(join(root, 'crates'), COVERAGE_TABLE_GLOB)
     .filter((path) => !path.startsWith('target/'))
-    .map((path) => `rust/${path}`)
+    .map((path) => `crates/${path}`)
     .sort();
 }
 
@@ -306,7 +306,7 @@ export function parseCoverageTable(text: string): { rows: (CoverageRow & { line:
   return { rows, problems };
 }
 
-/** Compares the original's test files with the disposition tables under `rust/`. */
+/** Compares the original's test files with the disposition tables under `crates/`. */
 export function reviewUnitCoverage(root: string): CoverageReview {
   const counts = new Map<string, number>();
   for (const file of listOriginalTestFiles(root)) {
@@ -394,7 +394,7 @@ class CoverageCitations {
   }
 
   private indexRustPaths(): void {
-    const rust = join(this.root, 'rust');
+    const rust = join(this.root, 'crates');
     if (!existsSync(rust)) return;
     const glob = new Bun.Glob('**/*.rs');
     for (const crate of readdirSync(rust, { withFileTypes: true })) {
@@ -403,7 +403,7 @@ class CoverageCitations {
         const directory = join(rust, crate.name, area);
         if (!existsSync(directory)) continue;
         for (const path of glob.scanSync({ cwd: directory })) {
-          const file = `rust/${crate.name}/${area}/${path}`;
+          const file = `crates/${crate.name}/${area}/${path}`;
           this.files.set(file, true);
           for (let slash = file.indexOf('/'); slash >= 0; slash = file.indexOf('/', slash + 1)) {
             const suffix = file.slice(slash + 1);
@@ -453,13 +453,13 @@ class CoverageCitations {
 
   private rustPaths(table: string, path: string): readonly string[] {
     const crate = dirname(dirname(table));
-    if (path.startsWith('rust/') || path.startsWith('garcon-')) {
-      const file = normalize(path.startsWith('rust/') ? path : `rust/${path}`);
+    if (path.startsWith('crates/') || path.startsWith('garcon-')) {
+      const file = normalize(path.startsWith('crates/') ? path : `crates/${path}`);
       return this.isFile(file) ? [file] : [];
     }
     if (path.startsWith('../')) {
       const relative = normalize(join(dirname(table), path));
-      return relative.startsWith('rust/') && this.isFile(relative) ? [relative] : [];
+      return relative.startsWith('crates/') && this.isFile(relative) ? [relative] : [];
     }
     const file = normalize(`${crate}/${path}`);
     if (this.isFile(file)) return [file];

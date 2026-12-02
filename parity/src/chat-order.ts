@@ -48,7 +48,7 @@ export class ChatOrderProjection {
   private readonly terminalClosed = new Set<string>();
   private readonly terminalTakenOver = new Set<string>();
 
-  // See ADR-033, "Original WebSocket order guarantees", in rust/DECISIONS.md.
+  // See ADR-033, "Original WebSocket order guarantees", in docs/rust/DECISIONS.md.
   add({ socket, chat, type, payload, request }: Frame): void {
     if (!isObject(payload)) return;
     const append = (track: string, scope: string, detail?: Json) => {

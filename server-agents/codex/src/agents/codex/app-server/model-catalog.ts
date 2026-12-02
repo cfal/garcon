@@ -19,7 +19,7 @@ export function resolveCodexModelCatalogPath(): string {
   const catalogPath = typeof compiledPath === 'string'
     ? compiledPath
     : fileURLToPath(new URL(
-      '../../../../../../rust/garcon-agent-codex/src/build/codex-model-catalog.json',
+      '../../../../../../crates/garcon-agent-codex/src/build/codex-model-catalog.json',
       import.meta.url,
     ));
   if (!existsSync(catalogPath)) {

@@ -86,7 +86,8 @@ WORKDIR /app
 COPY --from=build-bun /usr/local/bin/bun /usr/local/bin/bun
 # Only Rust inputs reach this stage, so its cached layers survive web and TypeScript changes.
 COPY package.json ./
-COPY rust/ rust/
+COPY Cargo.toml Cargo.lock rust-toolchain.toml clippy.toml ./
+COPY crates/ crates/
 COPY scripts/rust-packaging.js scripts/web-build-cache.js scripts/
 # Builders on small machines pass --build-arg CARGO_BUILD_JOBS=1; unset uses every core.
 ARG CARGO_BUILD_JOBS
@@ -99,7 +100,7 @@ RUN set -eu; \
         AR_aarch64_unknown_linux_gnu=aarch64-linux-gnu-ar; \
     fi; \
     bun scripts/rust-packaging.js --binaries-only; \
-    rm -rf rust/target
+    rm -rf target
 
 FROM base AS runtime
 

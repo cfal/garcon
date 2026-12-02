@@ -30,7 +30,7 @@ Garcon runs agents, terminals, files, Git, and pull request commands on the host
 
 Requirements: Git (2.29 or newer for Workbench Push), a modern browser, and at least one coding agent CLI (signed in) or API provider. Install the CLIs you use on each executor and put them on its service `PATH`. Source setup and prebuilt Garcon executables do not provision them; the Docker image does. Pull request features also need an authenticated GitHub CLI (`gh`).
 
-Garcon runs as native binaries and does not need Bun at runtime. Building from source needs a Rust toolchain ([rustup](https://rustup.rs/) installs the version pinned in `rust/rust-toolchain.toml`), a C toolchain, and [Bun](https://bun.sh/) for the one build step that uses it: installing the web app's dependencies and building the web app that the server serves.
+Garcon runs as native binaries and does not need Bun at runtime. Building from source needs a Rust toolchain ([rustup](https://rustup.rs/) installs the version pinned in `rust-toolchain.toml`), a C toolchain, and [Bun](https://bun.sh/) for the one build step that uses it: installing the web app's dependencies and building the web app that the server serves.
 
 Choose one path:
 
@@ -48,10 +48,10 @@ git clone https://github.com/cfal/garcon.git
 cd garcon
 bun run setup   # install dependencies (build time only)
 bun run build   # build the web app the server serves (build time only)
-cargo run --release --manifest-path rust/Cargo.toml -p garcon-server -- --project-base-dir ~/repos
+cargo run --release -p garcon-server -- --project-base-dir ~/repos
 ```
 
-Replace `~/repos` with the folder that holds your projects. Open `http://127.0.0.1:8080`. The first `cargo run` compiles the server, which takes several minutes, and can take half an hour on a small machine. Later runs can start `rust/target/release/garcon-server` directly; it finds the checkout's `web/build` on its own. The server stops when the terminal closes or you press Ctrl+C. Contributors running integration tests or the full `bun run check` also need `bun run setup:integration`; normal setup skips those test tools.
+Replace `~/repos` with the folder that holds your projects. Open `http://127.0.0.1:8080`. The first `cargo run` compiles the server, which takes several minutes, and can take half an hour on a small machine. Later runs can start `target/release/garcon-server` directly; it finds the checkout's `web/build` on its own. The server stops when the terminal closes or you press Ctrl+C. Contributors running integration tests or the full `bun run check` also need `bun run setup:integration`; normal setup skips those test tools.
 
 Want to use your own domain, such as `https://garcon.example.com`? Interactive setup offers **Connect a custom domain with Cloudflare Tunnel** (optional, default No). The [Cloudflare Tunnel guide](docs/cloudflare-tunnel.md) covers prerequisites, background startup, Docker, and removal. You can also connect later, after starting Garcon and creating your account:
 
@@ -103,7 +103,7 @@ Run `garcon-server --help` for every option, and see the [server configuration r
 
 Each recipe starts Garcon at login, restarts it after a crash, writes a log, pins the config folder, and runs as your normal user. While the service runs, do not also start Garcon by hand on the same config folder.
 
-Use absolute paths. The recipes run a source build's `rust/target/release/garcon-server`; for a release bundle, use its `bin/garcon-server` instead. Services do not load your shell profile, so set `PATH` to include the folders that hold your agent CLIs. Copy the value from `echo $PATH` in a working terminal.
+Use absolute paths. The recipes run a source build's `target/release/garcon-server`; for a release bundle, use its `bin/garcon-server` instead. Services do not load your shell profile, so set `PATH` to include the folders that hold your agent CLIs. Copy the value from `echo $PATH` in a working terminal.
 
 ### Linux (systemd user service)
 
@@ -118,7 +118,7 @@ After=network-online.target
 WorkingDirectory=%h/garcon
 Environment=GARCON_CONFIG_DIR=%h/.garcon
 Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
-ExecStart=%h/garcon/rust/target/release/garcon-server --project-base-dir %h/repos
+ExecStart=%h/garcon/target/release/garcon-server --project-base-dir %h/repos
 Restart=always
 RestartSec=10
 
@@ -149,7 +149,7 @@ Create `~/Library/LaunchAgents/` first. Save this as `~/Library/LaunchAgents/app
   <key>WorkingDirectory</key><string>/Users/you/garcon</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/Users/you/garcon/rust/target/release/garcon-server</string>
+    <string>/Users/you/garcon/target/release/garcon-server</string>
     <string>--project-base-dir</string>
     <string>/Users/you/repos</string>
   </array>
@@ -272,7 +272,7 @@ The [garcon-skills](https://github.com/cfal/garcon-skills) package and the [CLI]
 
 ### Developing Garcon
 
-Read [AGENTS.md](AGENTS.md) for the repository's engineering rules, then [docs/file-structure.md](docs/file-structure.md). Validate changes with `bun run check`, `bun run test`, and a timed `cargo run --release --manifest-path rust/Cargo.toml -p garcon-server -- --port 0`; never stop a server you did not start.
+Read [AGENTS.md](AGENTS.md) for the repository's engineering rules, then [docs/file-structure.md](docs/file-structure.md). Validate changes with `bun run check`, `bun run test`, and a timed `cargo run --release -p garcon-server -- --port 0`; never stop a server you did not start.
 
 ## Why Garcon
 
@@ -372,7 +372,7 @@ garcon-cli --runtime controller resume-async 1785337200123456 \
   --allow-steer "Address the review finding and rerun the tests."
 ```
 
-See the [CLI and server guide](docs/cli.md) for the full command and connection reference. `garcon-cli` ships in the server bundle and builds with `cargo build --release --manifest-path rust/Cargo.toml -p garcon-cli`.
+See the [CLI and server guide](docs/cli.md) for the full command and connection reference. `garcon-cli` ships in the server bundle and builds with `cargo build --release -p garcon-cli`.
 
 The companion [cfal/garcon-skills](https://github.com/cfal/garcon-skills) package exposes the same control plane to Claude, Codex, Pi, and other skill-aware agents:
 
@@ -440,7 +440,7 @@ bun run test       # Run server, CLI, and web tests
 ```
 
 - `web/`: SvelteKit and Svelte 5 frontend.
-- `rust/`: the native server, executor, and CLI. See [rust/README.md](rust/README.md).
+- `rust/`: the native server, executor, and CLI. See [rust/README.md](docs/rust/README.md).
 - `server/`: the TypeScript reference server, kept for comparison tooling until it is retired; `bun run start:original` starts it explicitly.
 - `server-agents/`: agent-specific runtimes and translation behind the integration boundary.
 - `common/`: shared chat, transport, agent, provider, and API contracts.

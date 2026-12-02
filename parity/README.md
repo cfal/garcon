@@ -12,7 +12,7 @@ bun run parity:replay:native
 
 For a release binary outside the default target directory, use
 `bun parity/cli.ts replay --build "$CARGO_TARGET_DIR/release/garcon-server" --report parity/replay-report-native.md`.
-CI replays the shipped binary the same way from `rust/target/dist`.
+CI replays the shipped binary the same way from `target/dist`.
 `--build` always selects the native approvals; without it, the original
 must match its recording without approvals. Rust is launched directly with
 no controller selector. The TypeScript original remains the reference,

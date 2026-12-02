@@ -50,7 +50,7 @@ async function settleSearchStartup(garcon: GarconProcess, client: GarconTestClie
   // The disabled snapshot does not acknowledge publication. Wait out its 250 ms
   // coalescer plus margin from the startup banner (search/controller.ts initialize;
   // server-agents/common/src/search/transcript-search-service.ts #scheduleEmit;
-  // rust/garcon-search/src/transcript_search_service/status.rs schedule_emit).
+  // crates/garcon-search/src/transcript_search_service/status.rs schedule_emit).
   const remaining = garcon.startedAt + 300 - performance.now();
   if (remaining > 0) await Bun.sleep(remaining);
 }

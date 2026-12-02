@@ -32,7 +32,7 @@ Local medians are milliseconds from the first app-server assistant frame:
 
 [Original target capture](../../../server/controller/agents/runtime-router.ts#L332)
 awaits the cached producer binding and resolution of the provider steer
-target. [Native target capture](../../../rust/garcon-execution/src/runtime_router/launch.rs#L565)
+target. [Native target capture](../../../crates/garcon-execution/src/runtime_router/launch.rs#L565)
 can resolve both in the same poll. The timed region covered both operations
 and accounted for about 1.12 ms of the 4.50 ms difference. Most of the
 remaining difference accumulated before request handling; these probes do

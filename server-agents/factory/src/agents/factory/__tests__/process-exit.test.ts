@@ -4,7 +4,7 @@ import { FactoryCliRuntime } from '../factory-cli.js';
 
 processExitConformance(() => new FactoryCliRuntime({ terminationTimings: { termMs: 20, killMs: 20 } }));
 publicCliLifecycle(
-  new URL('../../../../../../rust/garcon-agent-factory/tests/fixtures/droid.ts', import.meta.url),
+  new URL('../../../../../../crates/garcon-agent-factory/tests/fixtures/droid.ts', import.meta.url),
   'peer',
   (binary, root) => new FactoryCliRuntime({ config: {
     binary: () => binary,

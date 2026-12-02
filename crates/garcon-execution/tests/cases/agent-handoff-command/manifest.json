@@ -1,0 +1,13 @@
+{
+  "module": "crates/garcon-execution/tests/oracles/agent-handoff-command.ts",
+  "tests": [
+    "server/controller/agents/__tests__/agent-handoff-service.test.js"
+  ],
+  "inputs": "crates/garcon-execution/tests/inputs/agent-handoff-command.jsonl",
+  "guards": [],
+  "jsonArguments": [],
+  "bunVersion": "1.4.3",
+  "notCaptured": [],
+  "cases": 12,
+  "sha256": "83f056d8d7daff10e0396fc3b3f70d41e193ebdbbc98e54e13c96b89d2dbee85"
+}

@@ -11,7 +11,7 @@ export const traceGroup = (chat: string | null, type: string): string => JSON.st
 
 // Repair completes with one refetch request, not a durable state transition.
 // See server/controller/server-event-wiring.ts:778 and
-// rust/garcon-http/src/server_event_wiring.rs:287.
+// crates/garcon-http/src/server_event_wiring.rs:287.
 export const RESTART_METADATA_REFRESH = {
   group: traceGroup(null, 'chat-list-refresh-requested'),
   reason: 'startup one-shot refresh a later socket may not observe',

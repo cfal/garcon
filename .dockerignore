@@ -3,8 +3,8 @@
 web/build
 native/**
 !native/package.json
-rust/target
-rust/*/tests/cases
+target
+crates/*/tests/cases
 parity/**
 !parity/package.json
 dist

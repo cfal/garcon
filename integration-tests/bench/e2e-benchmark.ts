@@ -4,7 +4,7 @@
 // turn, a transcript fetch, and a real Chromium page load of that chat, cold
 // and warm. Both controllers run side by side and are measured in alternating
 // order. Requires `bun run build` and `bun run rust:build`; see
-// rust/BENCHMARKS.md.
+// docs/rust/BENCHMARKS.md.
 
 import { parseArgs } from 'node:util';
 import { authenticateChromiumContext, withChromiumFixture, type ChromiumFixture } from '../support/chromium-fixture.js';

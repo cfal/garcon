@@ -1,4 +1,4 @@
-import '../../../../rust/garcon-agent-codex/src/build/codex-model-catalog.json' with { type: 'file' };
+import '../../../../crates/garcon-agent-codex/src/build/codex-model-catalog.json' with { type: 'file' };
 import { rmSync } from 'node:fs';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
