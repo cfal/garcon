@@ -195,7 +195,10 @@ describe.skipIf(!ANTIGRAVITY_BINARY || process.platform === 'win32')('scripted A
         const { client, executionDirs } = fixture;
         const chatId = fixture.newChatId();
         const path = await watchAntigravityLedger(fixture, chatId);
-        await client.startChat(scriptedAntigravityStartRequest({ chatId, projectPath: executionDirs.project, command: FIRST }));
+        await waitForScriptedFixtureSettings(client);
+        await startAndObserveStartupPreferences(client, scriptedAntigravityStartRequest({
+          chatId, projectPath: executionDirs.project, command: FIRST,
+        }));
         await withTimeout(held.requested, LIVE_TURN_TIMEOUT_MS, () => 'agy did not request the interruptible turn');
         const barrier = join(executionDirs.home, 'agy-hold-cancel');
         await writeFile(barrier, '');

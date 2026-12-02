@@ -3134,6 +3134,124 @@
               "version": 1
             },
             "type": "settings-changed"
+          },
+          {
+            "settings": {
+              "executionDefaults": {
+                "byAgent": {
+                  "antigravity": {
+                    "agentSettingsById": {
+                      "antigravity": {
+                        "ownerId": "antigravity",
+                        "schemaVersion": 1,
+                        "values": {}
+                      }
+                    },
+                    "permissionMode": "default",
+                    "thinkingMode": "none"
+                  }
+                },
+                "global": {
+                  "agentSettingsById": {},
+                  "permissionMode": "default",
+                  "thinkingMode": "none"
+                }
+              },
+              "features": {
+                "agentCommands": {
+                  "chatIdDiscovery": true,
+                  "enabled": true,
+                  "resumeAgent": true,
+                  "schedule": true,
+                  "sendMessage": true,
+                  "startAgent": true,
+                  "tickets": true
+                },
+                "transcriptSearch": {
+                  "enabled": false
+                }
+              },
+              "paths": {
+                "browseStartPath": "",
+                "pinnedProjectPaths": [],
+                "recentProjectPaths": [
+                  "{{fixture1}}/project"
+                ]
+              },
+              "pinnedChatIds": [],
+              "projectBasePath": "{{fixture1}}/project",
+              "recentAgentSettings": [
+                {
+                  "agentId": "antigravity",
+                  "apiProviderId": null,
+                  "model": "gemini-3.1-pro-low",
+                  "modelEndpointId": null,
+                  "modelProtocol": null
+                }
+              ],
+              "telegram": {
+                "botFirstName": null,
+                "botTokenAvailable": false,
+                "botUsername": null,
+                "linkUrl": null,
+                "pendingLink": false,
+                "recipientDisplayName": null,
+                "recipientLinked": false,
+                "recipientUsername": null
+              },
+              "ui": {
+                "chatTitle": {
+                  "enabled": false
+                }
+              },
+              "uiEffective": {
+                "agentSwitchCompaction": {
+                  "agentId": "claude",
+                  "apiProviderId": null,
+                  "contextWindowTokens": 500000,
+                  "enabled": false,
+                  "executorId": "local",
+                  "model": "haiku",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "auto",
+                  "thinkingMode": "none"
+                },
+                "chatTitle": {
+                  "agentId": "claude",
+                  "apiProviderId": null,
+                  "enabled": false,
+                  "executorId": "local",
+                  "model": "haiku",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "manual",
+                  "thinkingMode": "none"
+                },
+                "commitMessage": {
+                  "agentId": "claude",
+                  "apiProviderId": null,
+                  "executorId": "local",
+                  "model": "haiku",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "auto",
+                  "thinkingMode": "none"
+                },
+                "promptRefinement": {
+                  "agentId": "claude",
+                  "apiProviderId": null,
+                  "executorId": "local",
+                  "model": "haiku",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "auto",
+                  "thinkingMode": "none"
+                }
+              },
+              "version": 2
+            },
+            "type": "settings-changed"
           }
         ]
       }
@@ -3473,7 +3591,8 @@
         ],
         [
           null,
-          "settings-changed"
+          "settings-changed",
+          1
         ],
         [
           "{{chatId1}}",
@@ -3520,6 +3639,11 @@
           "{{chatId1}}",
           "chat-activity-updated",
           "working"
+        ],
+        [
+          null,
+          "settings-changed",
+          2
         ],
         [
           "{{chatId1}}",

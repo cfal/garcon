@@ -32,6 +32,7 @@ import {
   scriptedAntigravityRunRequest,
   scriptedAntigravityStartRequest,
   startScriptedAntigravityTestEnvironment,
+  waitForScriptedFixtureSettings,
 } from '../../support/scripted-antigravity.js';
 import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
 import { startScriptedCodexTestEnvironment } from '../../support/scripted-codex.js';
@@ -425,7 +426,10 @@ if (ANTIGRAVITY_BINARY) {
         id: 'antigravity',
         serverEnvironment: environment.serverEnvironment,
         prepareWorkspace: environment.prepareWorkspace,
-        startChat: (client, input) => client.startChat(scriptedAntigravityStartRequest(input)),
+        startChat: async (client, input) => {
+          await waitForScriptedFixtureSettings(client);
+          return startAndObserveStartupPreferences(client, scriptedAntigravityStartRequest(input));
+        },
         runRequest: scriptedAntigravityRunRequest,
         holdReply: (reply) => environment.model.scriptHeldTurn([geminiText(reply)]),
         releaseHeldAfterNextRequest: async (held) => {
