@@ -372,7 +372,7 @@ describe('ChatExecutionCoordinator', () => {
     return coordinator.enqueueAccepted({
       command: { key: `${entryId}-command`, chatId: 'chat-1', clientRequestId: `${entryId}-request`, entryId },
       content, images: [], clientMessageId: `${entryId}-message`, transcriptViewId: 'view-1',
-      owner: { agentId, executorId: 'local', model: 'target-model' }, switchesOwner: true,
+      owner: { agentId, executorId: 'local', model: 'target-model' },
       admissionDeadline: null, settlement: { settleQueueMutation: mock(async () => undefined) },
     });
   }

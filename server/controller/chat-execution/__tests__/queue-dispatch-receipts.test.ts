@@ -11,7 +11,7 @@ import { QueueDrainer } from '../queue-drainer.js';
 function createControls(): ChatExecutionControlOperations {
   return new ChatExecutionControlOperations(new InMemoryChatExecutionControlRepository('instance'), {
     runExclusive: (_chatId, operation) => operation(),
-    chatExists: () => true,
+    chatExists: () => true, currentOwner: () => null,
     unsettledQueueReceiptKeys: () => new Set(),
     publish() {},
     inputAccepted() {},

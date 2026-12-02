@@ -135,8 +135,8 @@ export class ConversationAgentTarget {
 		return !isSameAgentOwner(pending.selection, this.effectiveOwner(chatId));
 	}
 
-	// The queue exposes only the target's identity, model, and any new folder, so its settings
-	// are shown as the target's defaults.
+	// Shows the modes the queued owner will actually run with; the queue omits agent settings
+	// and modes the handoff left unset, which then show as the target's defaults.
 	#queuedSwitchSelection(
 		queued: QueueEntryOwner,
 		durable: ConversationExecutionSelection,
@@ -152,12 +152,15 @@ export class ConversationAgentTarget {
 			},
 			this.deps.modelCatalogForExecutor(executorId),
 		);
+		const defaults = this.deps.getExecutionDefaults(queued.agentId, executorId);
 		return {
 			executorId,
 			projectPath: queued.projectPath ?? durable.projectPath,
 			agentId: queued.agentId,
 			...model,
-			...this.deps.getExecutionDefaults(queued.agentId, executorId),
+			...defaults,
+			permissionMode: queued.permissionMode ?? defaults.permissionMode,
+			thinkingMode: queued.thinkingMode ?? defaults.thinkingMode,
 		};
 	}
 }

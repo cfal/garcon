@@ -1,3 +1,5 @@
+import { isPermissionMode, isThinkingMode, type PermissionMode, type ThinkingMode } from './chat-modes.js';
+
 // A turn entry waits to start the next turn. A steer entry is guidance for the active turn,
 // delivered once the turn can take it; with no turn running it starts the next turn.
 export type QueueEntryKind = 'turn' | 'steer';
@@ -16,6 +18,8 @@ export interface QueueEntryOwner {
   executorId: string;
   projectPath?: string;
   model: string;
+  permissionMode?: PermissionMode;
+  thinkingMode?: ThinkingMode;
 }
 
 export interface QueueEntry {
@@ -82,11 +86,15 @@ function parseQueueEntryOwner(value: unknown): QueueEntryOwner | null {
   if (typeof item.agentId !== 'string' || !item.agentId || typeof item.model !== 'string') return null;
   if (typeof item.executorId !== 'string' || !item.executorId) return null;
   if (item.projectPath !== undefined && typeof item.projectPath !== 'string') return null;
+  if (item.permissionMode !== undefined && !isPermissionMode(item.permissionMode)) return null;
+  if (item.thinkingMode !== undefined && !isThinkingMode(item.thinkingMode)) return null;
   return {
     agentId: item.agentId,
     executorId: item.executorId,
     ...(item.projectPath === undefined ? {} : { projectPath: item.projectPath }),
     model: item.model,
+    ...(item.permissionMode === undefined ? {} : { permissionMode: item.permissionMode }),
+    ...(item.thinkingMode === undefined ? {} : { thinkingMode: item.thinkingMode }),
   };
 }
 

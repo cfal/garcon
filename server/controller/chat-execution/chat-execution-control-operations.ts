@@ -9,6 +9,7 @@ import {
   type StoredQueueEntry,
   type QueuedTurnOwner,
 } from './control-state.ts';
+import { isSameAgentOwner, type AgentOwnerIdentity } from '../../../common/agent-owner.ts';
 import { DomainError } from '../../common/domain-error.ts';
 import { createLogger } from '../../common/log.ts';
 import type { ChatExecutionControlRepository } from './chat-execution-control-repository.ts';
@@ -53,6 +54,7 @@ export interface ChatExecutionControlOperationsHost {
   unsettledQueueReceiptKeys(chatId: string): ReadonlySet<string>;
   publish(chatId: string, control: StoredChatExecutionControlState): void;
   inputAccepted(chatId: string): void;
+  currentOwner(chatId: string): AgentOwnerIdentity | null;
 }
 
 type ControlChangeResult = { control: StoredChatExecutionControlState; changed: boolean };
@@ -84,7 +86,6 @@ export class ChatExecutionControlOperations {
       command?: QueueCommandIdentity;
       submission?: StoredQueueSubmissionIdentity;
       owner?: QueuedTurnOwner;
-      switchesOwner?: boolean;
     },
     admissionDeadline: number | null = null,
   ): Promise<QueueCommandMutationResult & { entry: QueueEntry | null }> {
@@ -97,7 +98,7 @@ export class ChatExecutionControlOperations {
       );
       // An entry for another owner runs in that owner's project with its selection, which the
       // caller validated before enqueueing.
-      if (transition.outcome.status === 'ok' && !transition.outcome.value.duplicate && !input.switchesOwner) {
+      if (transition.outcome.status === 'ok' && !transition.outcome.value.duplicate && this.#forCurrentOwner(chatId, input.owner)) {
         await this.projectAdmission.assertAvailable(chatId, admissionDeadline);
         if (input.images.length > 0) {
           this.attachmentAdmission.assertSupported(chatId, input.images);
@@ -111,6 +112,11 @@ export class ChatExecutionControlOperations {
       }
       return { ...result, control: committed.control };
     });
+  }
+
+  #forCurrentOwner(chatId: string, owner: QueuedTurnOwner | undefined): boolean {
+    const current = owner && this.host.currentOwner(chatId);
+    return !owner || !current || isSameAgentOwner(owner, current);
   }
 
   async createSteer(

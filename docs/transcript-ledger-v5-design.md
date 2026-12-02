@@ -2469,12 +2469,13 @@ the chat, the handoff to the entry's owner commits through the promptless path
 above under the chat's mutation lock and transcript-snapshot reservation, with the
 entry still heading the queue as its admission guard, and the entry then
 dispatches as an ordinary queued turn. Removing or reordering entries therefore
-never retargets the others. A failed commit pauses the queue at that entry
+never moves the others to another agent or executor. A failed commit pauses the queue at that entry
 (`queued-turn-failed`) and keeps it queued; a decision left to ownership recovery
 waits for that recovery, whose commit resumes the queue; a changed head or another
 execution owner supersedes the attempt, and the next drain checks again. Only the
-owner is pinned: an entry for the current owner runs with its current model and
-settings. An entry for another owner cannot steer the active turn.
+agent and executor are pinned: an entry for the current owner runs with its
+current model, settings, and folder. Input the server queues itself, such as a
+scheduled prompt, is validated against and pinned to the current owner. An entry for another owner cannot steer the active turn.
 
 ### 12.2 Continuation to a new chat (`/handoff`)
 

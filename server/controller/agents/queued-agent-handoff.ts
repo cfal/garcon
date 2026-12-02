@@ -73,7 +73,7 @@ class QueuedHandoffSupersededError extends Error {
 }
 
 // The owner a chat's next turn runs on now, with the selection a later handoff back to it needs.
-function currentOwner(chat: ChatRegistryEntry): QueuedTurnOwner {
+export function currentQueuedTurnOwner(chat: ChatRegistryEntry): QueuedTurnOwner {
   const agentSettings = chat.agentSettingsById[chat.agentId];
   return {
     executorId: effectiveExecutorId(chat.executorId),
@@ -100,23 +100,22 @@ export class QueuedAgentHandoffs {
     readonly chatMutationLock: KeyedPromiseLock;
   }) {}
 
-  // Without a handoff the entry keeps the owner of the entry before it, or else the current
-  // owner. A handoff target must differ from that owner; its omitted executor and folder
-  // follow that owner, so a handoff committed later cannot move them.
+  // Without a handoff the entry keeps the owner of the entry before it, whose destination was
+  // validated when that entry was queued, or else the current owner. A handoff target must
+  // differ from that owner; its omitted executor and folder follow that owner, so a handoff
+  // committed later cannot move them.
   async ownerFor(input: {
     readonly chatId: string;
     readonly chat: ChatRegistryEntry;
     readonly handoff?: AgentHandoffRequest;
     readonly clientMessageId: string;
     readonly deadline: number;
-  }): Promise<{ owner: QueuedTurnOwner; switched: ResolvedAgentHandoffTarget | null }> {
+  }): Promise<{ owner: QueuedTurnOwner; resolved: ResolvedAgentHandoffTarget | null }> {
     const { chat, handoff } = input;
     const preceding = (await this.deps.execution.readChatExecutionControl(input.chatId)).entries
       .findLast((entry) => entry.owner && entry.submission?.clientMessageId !== input.clientMessageId);
-    const source = preceding?.owner ?? currentOwner(chat);
-    if (!handoff) {
-      return { owner: source, switched: isSameAgentOwner(source, chat) ? null : await this.#validate(chat, source, input.deadline) };
-    }
+    const source = preceding?.owner ?? currentQueuedTurnOwner(chat);
+    if (!handoff) return { owner: source, resolved: null };
     if (handoff.expectedAgentOwnershipEpoch !== chat.agentOwnershipEpoch) {
       throw new CommandValidationError('STALE_CHAT_OWNERSHIP', 'Chat ownership changed before the message was queued.', 409);
     }
@@ -132,11 +131,7 @@ export class QueuedAgentHandoffs {
         400,
       );
     }
-    return { owner, switched: await this.#validate(chat, owner, input.deadline) };
-  }
-
-  #validate(chat: ChatRegistryEntry, owner: QueuedTurnOwner, deadline: number): Promise<ResolvedAgentHandoffTarget> {
-    return this.deps.handoffs.validateQueuedTarget({ chat, target: owner, deadline });
+    return { owner, resolved: await this.deps.handoffs.validateQueuedTarget({ chat, target: owner, deadline: input.deadline }) };
   }
 
   // Anything that changed the head or took execution since the drain stopped supersedes the

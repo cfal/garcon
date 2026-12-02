@@ -101,6 +101,7 @@ vi.mock('$lib/api/chats.js', () => ({
 	replaceQueuedInput: vi.fn(),
 	updateChatModel: vi.fn(),
 	updateExecutionSettings: vi.fn(),
+	validateStart: vi.fn(async () => ({ valid: true })),
 }));
 
 vi.mock('$lib/api/scheduled-prompts.js', () => ({
@@ -6043,6 +6044,55 @@ describe('ConversationSessionController', () => {
 			expect(controller.pendingAgentHandoff('chat-1')?.request.target.agentId).toBe('claude');
 			expect(controller.executionSettingsLocked('chat-1')).toBe(false);
 			expect(deps.agentState.agentId).toBe('claude');
+		});
+
+		it('shows the modes a queued owner will run with', () => {
+			const { deps, controller } = busyController();
+			const entry = switchingEntry('codex');
+			entry.owner = { ...entry.owner!, permissionMode: 'plan', thinkingMode: 'high' };
+			deps.conversationUi.getExecutionControl.mockReturnValue(controlWithQueue({ entries: [entry] }));
+
+			controller.handleChatSwitchIfChanged('chat-1');
+
+			expect(deps.agentState).toMatchObject({
+				agentId: 'codex',
+				permissionMode: 'plan',
+				thinkingMode: 'high',
+			});
+		});
+
+		it('defers a pick confirmed while a direct send is still being admitted', async () => {
+			const remote = '22222222-2222-4222-8222-222222222222';
+			const { deps } = createDeps(createRunningChat());
+			const controller = new ConversationSessionController(deps);
+			controller.handleChatSwitchIfChanged('chat-1');
+			controller.handleModelSelectionChange({ executorId: remote, agentId: 'claude', modelValue: 'sonnet' });
+			expect(controller.executorHandoff.target?.executorId).toBe(remote);
+			const run = deferred<Awaited<ReturnType<typeof runChat>>>();
+			mockRunChat.mockReturnValueOnce(run.promise);
+			deps.composerState.inputText = 'Direct send';
+			const submission = controller.submitForChat('chat-1');
+			await vi.waitFor(() => expect(mockRunChat).toHaveBeenCalledOnce());
+
+			await controller.executorHandoff.confirm('/worker/project');
+			await vi.waitFor(() => expect(controller.pendingAgentHandoff('chat-1')).not.toBeNull());
+
+			expect(controller.pendingAgentHandoff('chat-1')?.request.target).toMatchObject({
+				executorId: remote,
+				projectPath: '/worker/project',
+			});
+			expect(mockHandoffChat).not.toHaveBeenCalled();
+			expect(deps.chatState.appendLocalNoticeForChat).not.toHaveBeenCalled();
+			run.resolve({
+				success: true,
+				commandType: 'agent-run',
+				clientRequestId: 'req-run',
+				chatId: 'chat-1',
+				turnId: 'turn-1',
+				status: 'accepted',
+				acceptedAt: '2026-08-04T00:00:00.000Z',
+			});
+			expect(await submission).toBe('accepted');
 		});
 
 		it('drops a pick that the queue already switches to', async () => {

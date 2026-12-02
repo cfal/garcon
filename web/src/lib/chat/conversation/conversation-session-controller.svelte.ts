@@ -131,7 +131,9 @@ export class ConversationSessionController {
 			pendingHandoffs: agentTarget.pendingHandoffs,
 			currentPendingHandoff: (chatId) => agentTarget.pending(chatId),
 			effectiveOwner: (chatId) => agentTarget.effectiveOwner(chatId),
-			handoffMustWait: (chatId) => agentTarget.handoffMustWait(chatId),
+			// A direct send this client is still admitting makes the chat busy before the server says so.
+			handoffMustWait: (chatId) =>
+				this.isDirectAdmissionPending(chatId) || agentTarget.handoffMustWait(chatId),
 			projectUnavailable: (chatId) => deps.isProjectUnavailable?.(chatId) ?? false,
 			getExecutionDefaults: deps.getExecutionDefaults,
 		});

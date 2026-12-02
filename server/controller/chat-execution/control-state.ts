@@ -72,6 +72,8 @@ export function toClientQueueEntry(entry: StoredQueueEntry): QueueEntry {
         executorId: owner.executorId,
         ...(owner.projectPath === undefined ? {} : { projectPath: owner.projectPath }),
         model: owner.model,
+        ...(owner.permissionMode === undefined ? {} : { permissionMode: owner.permissionMode }),
+        ...(owner.thinkingMode === undefined ? {} : { thinkingMode: owner.thinkingMode }),
       },
     } : {}),
   };

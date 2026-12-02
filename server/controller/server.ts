@@ -520,7 +520,7 @@ export async function startServer(): Promise<void> {
         eventWiring?.notifyAgentHandoff(chatId);
         // Resumes a queue whose next entry waited on this handoff's recovery.
         void queue?.readChatExecutionControl(chatId).then((control) => (
-          queue && nextQueuedTurn(control) && !queue.ownsExecution(chatId) ? queue.triggerDrain(chatId) : undefined
+          queue && nextQueuedTurn(control) ? queue.triggerDrain(chatId) : undefined
         )).catch(() => undefined);
       },
     });

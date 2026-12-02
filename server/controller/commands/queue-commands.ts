@@ -1,4 +1,6 @@
 import crypto from 'crypto';
+import { isSameAgentOwner } from '../../../common/agent-owner.js';
+import { currentQueuedTurnOwner } from '../agents/queued-agent-handoff.js';
 import { hasLeadingSlashCommand, scheduledPromptSelectionMatches } from '../../../common/scheduled-prompts.js';
 import type {
   QueueEntryCommandResponse,
@@ -257,7 +259,7 @@ export class QueueCommands {
           clientRequestId: input.clientRequestId,
           clientMessageId: input.clientMessageId,
           transcriptViewId,
-        }, deadline);
+        }, deadline, 'current-owner');
         return { type: 'queued', chatId, entryId: result.entryId };
       }
       await this.support.submitHttpRun({
@@ -280,6 +282,7 @@ export class QueueCommands {
   private async submitQueueEntryCreateLocked(
     input: QueueEntryCreateCommandRequest,
     deadline: number,
+    follows: 'queue-tail' | 'current-owner' = 'queue-tail',
   ): Promise<QueueEntryCommandResponse> {
     const content = input.content;
     const preparedEntryId = crypto.randomUUID();
@@ -302,10 +305,10 @@ export class QueueCommands {
       entryId: preparedEntryId,
     };
     const observed = await this.deps.ledger.observe(acceptance);
-    let owner: Awaited<ReturnType<QueueCommands['queuedTurnOwner']>> | undefined;
+    let owner: QueuedTurnOwner | undefined;
     if (!observed || (observed.kind === 'duplicate' && observed.record.status === 'accepted')) {
       this.assertQueueSelection(input);
-      owner = await this.queuedTurnOwner(input, deadline);
+      owner = await this.queuedTurnOwner(input, deadline, follows);
     }
     const ledger = observed ?? await this.deps.ledger.accept(acceptance);
     this.support.throwOnConflict(ledger, 'clientRequestId was reused with different payload');
@@ -332,7 +335,7 @@ export class QueueCommands {
       clientMessageId: input.clientMessageId,
       transcriptViewId: input.transcriptViewId,
       excludedResendOrdinals: input.excludedResendOrdinals,
-      ...(owner ? { owner: owner.owner, switchesOwner: owner.switchesOwner } : {}),
+      ...(owner ? { owner } : {}),
       settlement: this.support.settlement,
       admissionDeadline: deadline,
     });
@@ -380,17 +383,23 @@ export class QueueCommands {
     }
   }
 
+  // Composed input runs on the owner shown at the tail of the queue; server input such as a
+  // scheduled prompt was validated against the current owner and runs on it.
   private async queuedTurnOwner(
     input: QueueEntryCreateCommandRequest,
     deadline: number,
-  ): Promise<{ owner: QueuedTurnOwner; switchesOwner: boolean }> {
+    follows: 'queue-tail' | 'current-owner',
+  ): Promise<QueuedTurnOwner> {
     const chat = this.deps.chats.getChat(input.chatId);
     if (!chat) throw new CommandValidationError('SESSION_NOT_FOUND', 'Session not found', 404);
-    const { owner, switched } = await this.deps.queuedHandoffs.ownerFor({
+    if (follows === 'current-owner') return currentQueuedTurnOwner(chat);
+    const { owner, resolved } = await this.deps.queuedHandoffs.ownerFor({
       chatId: input.chatId, chat, handoff: input.handoff, clientMessageId: input.clientMessageId, deadline,
     });
-    if (switched) this.support.assertAttachmentsSupported({ ...switched, attachments: input.images ?? [] });
-    return { owner, switchesOwner: switched !== null };
+    if (!isSameAgentOwner(owner, chat)) {
+      this.support.assertAttachmentsSupported({ ...(resolved ?? owner), attachments: input.images ?? [] });
+    }
+    return owner;
   }
 
   private async throwRecordedQueueMutationFailure(record: CommandLedgerRecord): Promise<void> {

@@ -1,4 +1,3 @@
-import { isDeepStrictEqual } from 'node:util';
 import type { AutomaticQueuePauseKind, QueueEntry, QueueEntryKind } from '../../../common/queue-state.ts';
 import type { QueueEntryPlacement } from '../../../common/chat-command-contracts.ts';
 import type { AgentCommandImage } from '../../../common/ws-requests.ts';
@@ -214,11 +213,7 @@ function insertQueueEntry(
       && entry.submission.transcriptViewId === input.submission!.transcriptViewId
     ));
     if (submitted) {
-      if (
-        submitted.content !== input.content
-        || !sameImages(submitted.images, input.images)
-        || !isDeepStrictEqual(submitted.owner, input.owner)
-      ) {
+      if (submitted.content !== input.content || !sameImages(submitted.images, input.images)) {
         return rejected(current, {
           code: 'IDEMPOTENCY_CONFLICT',
           clientMessageId: input.submission.clientMessageId,

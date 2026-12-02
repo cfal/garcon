@@ -147,6 +147,7 @@ export class ChatExecutionCoordinator extends EventEmitter<ChatExecutionCoordina
       chatExists: (chatId) => this.#chatExists(chatId),
       unsettledQueueReceiptKeys,
       inputAccepted: (chatId) => { this.emit('input-accepted', chatId); },
+      currentOwner: (chatId) => options.queuedAgentHandoff.currentOwner(chatId),
       publish: (chatId, control) => {
         this.#queuedSteers.observe(chatId, control);
         this.emit('execution-control-updated', chatId, control);

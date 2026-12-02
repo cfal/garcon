@@ -198,9 +198,8 @@ export interface AcceptedQueueCreate {
   clientMessageId: string;
   transcriptViewId: string;
   excludedResendOrdinals?: readonly number[];
+  // The caller validated an owner other than the current one against its destination.
   owner?: QueuedTurnOwner;
-  // The caller validated the entry against an owner other than the current one.
-  switchesOwner?: boolean;
   settlement: CommandSettlementPort;
   // See ProjectAdmissionPort.assertAvailable.
   admissionDeadline: number | null;
