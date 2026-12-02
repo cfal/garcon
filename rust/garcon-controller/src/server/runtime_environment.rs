@@ -2,15 +2,15 @@ use std::{error::Error, path::PathBuf};
 
 use crate::config::{ServerConfig, initialize_server_config, is_help_requested};
 
-/// The parsed native startup, with the child discovery environment installed.
-pub struct NativeStartup(pub(super) Result<Option<ServerConfig>, String>);
+/// The parsed controller startup, with the child discovery environment installed.
+pub struct ControllerStartup(pub(super) Result<Option<ServerConfig>, String>);
 
-/// Installs the process panic hook, prepares the native startup and sets the
+/// Installs the process panic hook, prepares the controller startup and sets the
 /// CLI discovery context inherited by children.
 ///
 /// # Safety
 /// Call once from main, before starting a runtime or any other threads.
-pub unsafe fn install() -> NativeStartup {
+pub unsafe fn install() -> ControllerStartup {
     garcon_base::panic_containment::install_panic_hook();
     let args: Vec<_> = std::env::args().skip(1).collect();
     let config = prepare(&args);
@@ -28,7 +28,7 @@ pub unsafe fn install() -> NativeStartup {
             std::env::set_var("GARCON_RUNTIME", "controller");
         }
     }
-    NativeStartup(config.map_err(|error| error.to_string()))
+    ControllerStartup(config.map_err(|error| error.to_string()))
 }
 
 fn prepare(args: &[String]) -> Result<Option<ServerConfig>, Box<dyn Error>> {
