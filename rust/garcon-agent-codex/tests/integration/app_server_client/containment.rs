@@ -251,3 +251,134 @@ async fn a_panicking_interrupt_attempt_settles_false_and_the_next_attempt_runs()
         })
         .await;
 }
+
+type RuntimeEvents = tokio::sync::mpsc::UnboundedReceiver<AgentRuntimeEvent>;
+
+async fn running_turn(fixture: &Rc<Fixture>) -> (CodexAppServerRuntime, RuntimeEvents) {
+    let path = fixture._directory.path().to_owned();
+    let native_path = path.join("rollout.jsonl");
+    let release = path.join("release-steer");
+    tokio::fs::write(&native_path, "{}\n").await.unwrap();
+    tokio::fs::write(&release, "").await.unwrap();
+    let factory = {
+        let fixture = fixture.clone();
+        Rc::new(
+            move |_, _: Option<&garcon_agent_codex::runtime_types::CodexProviderConfig>| {
+                let mut options = fixture.options("managed-steer-terminal");
+                options.env.insert(
+                    "SYNTHETIC_CODEX_NATIVE_PATH".into(),
+                    native_path.to_str().unwrap().into(),
+                );
+                options.env.insert(
+                    "SYNTHETIC_CODEX_STEER_RELEASE".into(),
+                    release.to_str().unwrap().into(),
+                );
+                Ok(CodexAppServerClient::new(options))
+            },
+        )
+    };
+    let runtime = CodexAppServerRuntime::new(CodexAppServerRuntimeOptions::new(
+        factory,
+        Rc::new(|| "synthetic-occurrence".into()),
+    ));
+    let (publish, mut events) = tokio::sync::mpsc::unbounded_channel();
+    runtime
+        .start_session(CodexStartRequest {
+            execution: CodexExecutionRequest {
+                activation: ThreadActivationSettings {
+                    model: "synthetic-model".into(),
+                    project_path: path.to_str().unwrap().into(),
+                    permission_mode: PermissionMode::Default,
+                    speed: None,
+                    codex_config: None,
+                },
+                thinking_mode: None,
+                model_endpoint_id: None,
+                client_message_id: None,
+                admission: None,
+                command: "first".into(),
+                images: vec![],
+                env_overrides: None,
+                operation: codex_operation(
+                    "chat",
+                    "run",
+                    Rc::new(move |event| {
+                        let _ = publish.send(event);
+                    }),
+                ),
+            },
+            on_session_activated: None,
+        })
+        .await
+        .unwrap();
+    assert!(matches!(
+        events.try_recv().unwrap(),
+        AgentRuntimeEvent::Steerable
+    ));
+    (runtime, events)
+}
+
+async fn abort_with_a_panicking_interrupt(runtime: &CodexAppServerRuntime) {
+    let _fault = test_fault::arm_once("codex.interrupt.attempt");
+    assert!(!runtime.abort("thread").await);
+}
+
+#[tokio::test]
+async fn after_a_panicking_interrupt_the_next_abort_sends_turn_interrupt() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Rc::new(Fixture::new(FIXTURE));
+            let (runtime, _events) = running_turn(&fixture).await;
+            abort_with_a_panicking_interrupt(&runtime).await;
+            assert!(runtime.abort("thread").await);
+            let interrupts = fixture
+                .frames()
+                .iter()
+                .filter(|frame| frame["method"] == "turn/interrupt")
+                .count();
+            assert_eq!(interrupts, 2);
+            runtime.shutdown().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn after_a_panicking_interrupt_a_natural_completion_is_finished() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Rc::new(Fixture::new(FIXTURE));
+            let (runtime, mut events) = running_turn(&fixture).await;
+            abort_with_a_panicking_interrupt(&runtime).await;
+            let path = fixture._directory.path().to_str().unwrap().to_owned();
+            let request = RuntimeSteerRequest {
+                chat_id: "chat".into(),
+                project_path: path,
+                agent_session_id: "thread".into(),
+                native_session: None,
+                target: Some(runtime.capture_steer_target("thread").unwrap()),
+                input: "Finish.".into(),
+                question_reply: None,
+                client_message_id: "steer".into(),
+                prepare_delivery: Rc::new(|| async { Ok(()) }.boxed_local()),
+            };
+            runtime.steer(request).await.unwrap();
+            let outcome = loop {
+                let event = tokio::time::timeout(Duration::from_secs(5), events.recv())
+                    .await
+                    .unwrap()
+                    .unwrap();
+                if let AgentRuntimeEvent::RunEnded { outcome, .. } = event {
+                    break outcome;
+                }
+            };
+            // An aborted completion is also reported as Finished, without its answer.
+            assert!(matches!(
+                outcome,
+                ProviderRunOutcome::Finished {
+                    final_response: Some(AgentFinalResponse::Text { text })
+                } if text == "Final answer."
+            ));
+            runtime.shutdown().await;
+        })
+        .await;
+}
