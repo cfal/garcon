@@ -51,8 +51,7 @@ use super::{
     runtime_events::{
         AgentRuntimeEvent, AgentRuntimeExecution, AgentRuntimeExecutionContext,
         AgentRuntimePublisher, AgentRuntimeResumeRequest, AgentRuntimeStartRequest,
-        ProviderRunOutcome, RuntimePermissionResponse, log_contained_panic_with_context,
-        panic_error, warn_contained_panic,
+        ProviderRunOutcome, RuntimePermissionResponse, panic_error,
     },
 };
 
@@ -191,11 +190,10 @@ impl AgentExecutionAdmission for Admission {
             )
         })
         .unwrap_or_else(|report| {
-            log_contained_panic_with_context(
+            report.log_agent(
                 &*owner.logger,
                 "Execution start notification failed",
-                &report,
-                [(
+                &[(
                     "chatId",
                     Value::String(self.operation.binding.chat_id.clone()),
                 )],
@@ -775,11 +773,10 @@ impl State {
                     ("reason", error.to_string()),
                 ],
             ),
-            Err(report) => warn_contained_panic(
+            Err(report) => report.warn_agent(
                 &*self.logger,
                 "Dropped a provider event for an unavailable transcript sink",
-                &report,
-                [
+                &[
                     ("chatId", Value::String(chat_id.clone())),
                     ("eventType", Value::String(event_type.to_owned())),
                 ],

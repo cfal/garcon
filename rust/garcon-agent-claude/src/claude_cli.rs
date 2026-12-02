@@ -85,7 +85,7 @@ use crate::{
         CLAUDE_STEER_IDLE_FENCE_TIMEOUT, CLAUDE_STEER_WRITE_TIMEOUT, ClaudeSteeringController,
         ClaudeSteeringControllerOptions,
     },
-    turn_publisher::{ClaudeTurnPublisher, log_panic},
+    turn_publisher::ClaudeTurnPublisher,
     user_input::{
         ClaudeUserInputFrameOptions, build_claude_initial_user_content,
         build_claude_user_input_frame,
@@ -844,11 +844,10 @@ impl ClaudeCli {
             };
             if let Err(report) = contain_sync("claude.turn.publish", || (operation.publish)(ended))
             {
-                log_panic(
+                report.log_agent(
                     self.logger.as_ref(),
                     "Claude publisher rejected a failed start event",
-                    &report,
-                    [
+                    &[
                         ("agentSessionId", json!(agent_session_id)),
                         ("eventType", json!("run-ended")),
                     ],

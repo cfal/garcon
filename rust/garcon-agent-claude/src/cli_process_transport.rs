@@ -35,8 +35,6 @@ use tokio::{
 };
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
-use crate::turn_publisher::log_panic;
-
 pub use garcon_agents_common::lifecycle::process_control::TerminationSignal as ClaudeProcessSignal;
 
 pub const MAX_STDOUT_FRAME_BYTES: usize = 64 * 1024 * 1024;
@@ -94,12 +92,7 @@ pub(crate) fn shared_exit(
         match contain_future("claude.transport.wait", exited).await {
             Ok(result) => result,
             Err(report) => {
-                log_panic(
-                    logger.as_ref(),
-                    "Claude child exit observation failed",
-                    &report,
-                    [],
-                );
+                report.log_agent(logger.as_ref(), "Claude child exit observation failed", &[]);
                 Err("Claude child exit observation panicked".to_owned())
             }
         }
@@ -468,11 +461,10 @@ impl ClaudeProcessTransport {
                     if let Err(report) = contain_sync("claude.transport.exit_callback", || {
                         (options.on_exit)(observation);
                     }) {
-                        log_panic(
+                        report.log_agent(
                             process.logger.as_ref(),
                             "Claude exit callback failed",
-                            &report,
-                            [],
+                            &[],
                         );
                         process.report_failure(
                             ClaudeTransportFailureKind::Stdout,
@@ -549,12 +541,7 @@ impl ClaudeProcessTransport {
             match contain_future("claude.transport.retire", process.retire(shutdown)).await {
                 Ok(result) => result,
                 Err(report) => {
-                    log_panic(
-                        process.logger.as_ref(),
-                        "Claude CLI retirement failed",
-                        &report,
-                        [],
-                    );
+                    report.log_agent(process.logger.as_ref(), "Claude CLI retirement failed", &[]);
                     Err("Claude CLI retirement panicked".to_owned())
                 }
             }
@@ -575,11 +562,10 @@ impl Inner {
         // The I/O task does not own Child. Close this process through its signal path
         // and leave the shared exit observation running for retirement and shutdown.
         let signal_error = self.kill(ClaudeProcessSignal::Sigkill).err();
-        log_panic(
+        report.log_agent(
             self.logger.as_ref(),
             "Claude CLI transport stopped",
-            report,
-            [(
+            &[(
                 "signalError",
                 json!(signal_error.map(|error| error.to_string())),
             )],
@@ -601,12 +587,7 @@ impl Inner {
                 (self.on_failure)(ClaudeTransportFailure { kind, message });
             })
         {
-            log_panic(
-                self.logger.as_ref(),
-                "Claude failure callback failed",
-                &report,
-                [],
-            );
+            report.log_agent(self.logger.as_ref(), "Claude failure callback failed", &[]);
         }
     }
 

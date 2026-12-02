@@ -225,7 +225,7 @@ impl TranscriptSearchService {
             let outcome = tokio::select! { biased;
                 () = life.cancelled() => Err(SearchServiceError::Unavailable),
                 result = run => result.unwrap_or_else(|report| {
-                    self.log_panic("Transcript search job failed.", &report);
+                    report.log_agent(&*self.logger, "Transcript search job failed.", &[]);
                     Err(SearchServiceError::Unavailable)
                 }),
             };
@@ -328,7 +328,7 @@ impl TranscriptSearchService {
         let result = contain_future("search.ingest_stream", stream)
             .await
             .unwrap_or_else(|report| {
-                self.log_panic("Transcript search sync failed.", &report);
+                report.log_agent(&*self.logger, "Transcript search sync failed.", &[]);
                 Err(SearchServiceError::Unavailable)
             });
         if let Err(error) = &result

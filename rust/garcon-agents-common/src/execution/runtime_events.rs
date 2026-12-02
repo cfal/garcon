@@ -5,7 +5,6 @@ use std::{any::Any, error::Error, rc::Rc};
 use async_trait::async_trait;
 use futures::future::LocalBoxFuture;
 use garcon_base::errors::NamedError;
-use garcon_base::log::create_logger;
 use garcon_base::panic_containment::{PanicReport, contain_sync};
 use garcon_contract::{
     agent_execution::{AgentAttachment, AgentEndpointSelection},
@@ -20,7 +19,6 @@ use garcon_contract::{
 use garcon_interface::{
     execution::{AgentExecutionAdmission, AgentRunningSession},
     execution_v5::{AgentExecutionContextV5, AgentExecutionSubmission},
-    host::AgentLogger,
     native_message_source::NativeSourced,
     producer::{
         AgentEstablishedSession, AgentFinalResponse, AgentProducedRow,
@@ -29,8 +27,6 @@ use garcon_interface::{
     resources::ExecutorResult,
     transcript::AgentNativeSessionRef,
 };
-use garcon_js::json::Opaque;
-use serde_json::Value;
 
 use crate::native_session::provider_metadata::provider_metadata;
 
@@ -192,68 +188,6 @@ pub fn panic_error(report: &PanicReport) -> Box<dyn Error> {
     })
 }
 
-/// Logs a contained panic once, with its backtrace, through a provider logger.
-pub fn log_contained_panic(logger: &dyn AgentLogger, message: &str, report: &PanicReport) {
-    log_contained_panic_with_context(logger, message, report, []);
-}
-
-/// Logs a contained panic at error level: `error`, `location` and
-/// `backtrace` first, then the site's context fields, which cannot replace
-/// them. Never unwinds, so the caller's cleanup after it still runs.
-pub fn log_contained_panic_with_context<'a>(
-    logger: &dyn AgentLogger,
-    message: &str,
-    report: &PanicReport,
-    context: impl IntoIterator<Item = (&'a str, Value)>,
-) {
-    let context = context.into_iter().collect::<Vec<_>>();
-    let fields = report.log_fields(&context);
-    if let Err(failed) = contain_sync("runtime_events.log_panic", || {
-        logger.error(message, Some(&fields));
-    }) {
-        log_unlogged_panic(message, report, &context, &failed);
-    }
-}
-
-/// Logs a contained panic at warning level where the original logs a caught
-/// error there. `error` carries the bare panic message, as the original's
-/// line carries the thrown message; the fields are otherwise those of
-/// [`log_contained_panic_with_context`]. Never unwinds.
-pub fn warn_contained_panic<'a>(
-    logger: &dyn AgentLogger,
-    message: &str,
-    report: &PanicReport,
-    context: impl IntoIterator<Item = (&'a str, Value)>,
-) {
-    let context = context.into_iter().collect::<Vec<_>>();
-    let mut fields = report.log_fields(&context);
-    fields.insert(
-        "error".to_owned(),
-        Opaque::from_value(Value::String(report.message.clone())),
-    );
-    if let Err(failed) = contain_sync("runtime_events.warn_panic", || {
-        logger.warn(message, Some(&fields));
-    }) {
-        log_unlogged_panic(message, report, &context, &failed);
-    }
-}
-
-/// Writes a report its provider logger failed to log, and that failure, to
-/// the process log.
-fn log_unlogged_panic(
-    message: &str,
-    report: &PanicReport,
-    context: &[(&str, Value)],
-    failed: &PanicReport,
-) {
-    let logger = create_logger("panic");
-    report.log_with(&logger, message, context);
-    failed.log(
-        &logger,
-        "Provider logger panicked while logging a panic report",
-    );
-}
-
 #[async_trait(?Send)]
 pub trait AgentRuntimeExecution {
     async fn start(
@@ -283,87 +217,4 @@ pub fn runtime_rows(
             }
         })
         .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use garcon_base::panic_containment::contain_sync;
-    use indexmap::IndexMap;
-    use serde_json::json;
-
-    use super::*;
-    use crate::test_support::{LogLevel, RecordingLogger};
-
-    fn planted() -> PanicReport {
-        contain_sync("runtime_events.test", || panic!("planted")).unwrap_err()
-    }
-
-    fn keys(fields: &Value) -> Vec<String> {
-        fields.as_object().unwrap().keys().cloned().collect()
-    }
-
-    #[test]
-    fn logs_a_contained_panic_with_its_report_then_its_context() {
-        let report = planted();
-        let logger = RecordingLogger::default();
-        log_contained_panic_with_context(
-            &logger,
-            "Context failed",
-            &report,
-            [
-                ("sessionId", json!("session-1")),
-                ("error", json!("replaced")),
-            ],
-        );
-        log_contained_panic(&logger, "Bare failed", &report);
-
-        let calls = logger.calls();
-        assert_eq!(calls[0].1, "Context failed");
-        assert_eq!(
-            keys(&calls[0].2),
-            ["error", "location", "backtrace", "sessionId"]
-        );
-        assert_eq!(calls[0].2["sessionId"], "session-1");
-        assert_eq!(calls[0].2["error"], "runtime_events.test panicked: planted");
-        assert!(calls[0].2["backtrace"].as_str().is_some());
-        assert_eq!(keys(&calls[1].2), ["error", "location", "backtrace"]);
-    }
-
-    #[test]
-    fn warns_with_the_bare_panic_message_and_a_null_location() {
-        let mut report = planted();
-        report.location = None;
-        let logger = RecordingLogger::default();
-        warn_contained_panic(&logger, "Rejected", &report, [("eventType", json!("rows"))]);
-
-        let (level, message, fields) = &logger.calls()[0];
-        assert_eq!(*level, LogLevel::Warn);
-        assert_eq!(message, "Rejected");
-        assert_eq!(
-            keys(fields),
-            ["error", "location", "backtrace", "eventType"]
-        );
-        assert_eq!(fields["error"], "planted");
-        assert_eq!(fields["location"], Value::Null);
-    }
-
-    struct Panicking;
-
-    impl AgentLogger for Panicking {
-        fn debug(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-        fn info(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
-        fn warn(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {
-            panic!("planted logger panic");
-        }
-        fn error(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {
-            panic!("planted logger panic");
-        }
-    }
-
-    #[test]
-    fn a_panicking_provider_logger_does_not_unwind_into_the_caller() {
-        let report = planted();
-        log_contained_panic_with_context(&Panicking, "Failed", &report, [("chatId", json!("1"))]);
-        warn_contained_panic(&Panicking, "Rejected", &report, []);
-    }
 }

@@ -12,7 +12,7 @@ use garcon_agents_common::execution::{
     admission::assert_execution_open,
     producer_adapter::failure_detail,
     resource_table::{AgentResourceTable, DEFAULT_AGENT_RESOURCE_LIMIT},
-    runtime_events::{log_contained_panic, panic_error},
+    runtime_events::panic_error,
 };
 use garcon_base::{
     event_loop::microtask_hop,
@@ -264,7 +264,7 @@ impl ShellExecution {
             {
                 Ok(result) => result,
                 Err(report) => {
-                    log_contained_panic(&*state.logger, "Shell run failed", &report);
+                    report.log_agent(&*state.logger, "Shell run failed", &[]);
                     Err(panic_error(&report))
                 }
             }
@@ -396,10 +396,10 @@ impl State {
                     "Shell transcript publication failed; native history retained",
                     Some(&reason(error.as_ref())),
                 ),
-                Err(report) => log_contained_panic(
+                Err(report) => report.log_agent(
                     &*self.logger,
                     "Shell transcript publication failed; native history retained",
-                    &report,
+                    &[],
                 ),
             }
         }

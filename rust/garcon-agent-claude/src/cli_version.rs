@@ -24,7 +24,6 @@ use crate::cli_process_transport::{
     ClaudeProcessSignal, ClaudeSubprocess, ProcessOutput, shared_exit,
     spawn_claude_subprocess_with_stdin,
 };
-use crate::turn_publisher::log_panic;
 
 pub type CliVersion = [Number; 3];
 pub const MINIMUM_CLAUDE_CLI_VERSION: CliVersion = [Number(2.0), Number(1.0), Number(238.0)];
@@ -235,11 +234,10 @@ impl ClaudeCliVersionProbe {
             })
             .await;
             settled.unwrap_or_else(|report| {
-                log_panic(
+                report.log_agent(
                     create_agent_logger("claude").as_ref(),
                     "Claude CLI version probe failed",
-                    &report,
-                    [],
+                    &[],
                 );
                 Err("Claude CLI version probe failed".to_owned())
             })

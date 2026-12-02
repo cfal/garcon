@@ -20,8 +20,7 @@ use garcon_agents_common::{
     execution::admission::check_signal,
     execution::runtime_events::{
         AgentRuntimeEvent, AgentRuntimeOperation, ProviderRunOutcome, RuntimeSteerRequest,
-        RuntimeSteerTarget, log_contained_panic_with_context, publish_contained,
-        runtime_event_type, runtime_rows, warn_contained_panic,
+        RuntimeSteerTarget, publish_contained, runtime_event_type, runtime_rows,
     },
     lifecycle::{
         child_kill_guard::{ChildKillDisarm, ChildKillGuard},
@@ -677,11 +676,10 @@ impl AmpCliRuntime {
                         drop(guards.0);
                         failure.replace(Some(report));
                         if let Some(report) = &*failure.borrow() {
-                            log_contained_panic_with_context(
+                            report.log_agent(
                                 &*runtime.0.logger,
                                 "Amp stdout reader failed.",
-                                report,
-                                [("sessionId", json!(session.id))],
+                                &[("sessionId", json!(session.id))],
                             );
                         }
                     }
@@ -1351,11 +1349,10 @@ fn publish(turn: &Turn, event: AgentRuntimeEvent) {
     // A publisher failure must not leave a turn waiting for settlement.
     let event_type = runtime_event_type(&event);
     if let Err(report) = publish_contained(&turn.operation.publish, event) {
-        warn_contained_panic(
+        report.warn_agent(
             &*turn.logger,
             "Amp publisher rejected an event.",
-            &report,
-            [
+            &[
                 ("sessionId", json!(turn.session_id)),
                 ("eventType", json!(event_type)),
             ],
