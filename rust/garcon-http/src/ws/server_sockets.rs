@@ -277,7 +277,7 @@ impl BrowserSockets {
         }
         let id = reservation.id();
         let peer = self.delivery.add(reservation, principal, transport.clone());
-        let session = SessionRelease {
+        let session = BrowserSessionGuard {
             sockets: self,
             id,
             peer: Some(Rc::clone(&peer)),
@@ -416,13 +416,13 @@ impl BrowserSockets {
 /// Releases a browser session's peer and client slot, then runs its close
 /// cleanup, however the session ends: a panic or a dropped task releases them
 /// with an abnormal close.
-struct SessionRelease<'a> {
+struct BrowserSessionGuard<'a> {
     sockets: &'a BrowserSockets,
     id: Uuid,
     peer: Option<Rc<PrimaryPeer>>,
 }
 
-impl SessionRelease<'_> {
+impl BrowserSessionGuard<'_> {
     fn release(mut self, close: BrowserCloseDiagnostic) {
         if let Some(peer) = self.peer.take() {
             self.sockets.delivery.remove(self.id);
@@ -431,7 +431,7 @@ impl SessionRelease<'_> {
     }
 }
 
-impl Drop for SessionRelease<'_> {
+impl Drop for BrowserSessionGuard<'_> {
     fn drop(&mut self) {
         let Some(peer) = self.peer.take() else {
             return;
