@@ -1397,6 +1397,54 @@ setInterval(() => {}, 10000);
         assert_eq!(within(spawn().wait()).await.unwrap(), 3);
     }
 
+    pub(super) async fn dropping_a_command_whose_exit_observation_failed_still_terminates_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let pid_file = directory.path().join("pid");
+        let shutdown = AcpShutdown::default();
+        let mut command = Command::new("sh");
+        command
+            .args(["-c", r#"echo $$ > "$1"; exec sleep 60"#, "sh"])
+            .arg(&pid_file)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        let fault =
+            garcon_base::panic_containment::test_fault::arm_once("acp.transport.exit.observe");
+        let running = AcpCommand::spawn(&mut command, Some(&shutdown), Into::into).unwrap();
+        assert_eq!(
+            within(running.wait()).await.unwrap_err().to_string(),
+            "acp.transport.exit panicked: test fault at acp.transport.exit.observe"
+        );
+        drop(fault);
+        within(wait_for(|| {
+            std::fs::read_to_string(&pid_file).is_ok_and(|pid| pid.ends_with('\n'))
+        }))
+        .await;
+        let pid = std::fs::read_to_string(&pid_file)
+            .unwrap()
+            .trim()
+            .to_owned();
+        let state = || {
+            let ps = std::process::Command::new("ps")
+                .args(["-o", "stat=", "-p", &pid])
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&ps.stdout).trim().to_owned()
+        };
+        assert!(
+            !state().is_empty() && !state().starts_with('Z'),
+            "{}",
+            state()
+        );
+        drop(running);
+        // Nothing reaps the child here, so a terminated child stays a zombie.
+        within(wait_for(|| {
+            let state = state();
+            state.is_empty() || state.starts_with('Z')
+        }))
+        .await;
+    }
+
     pub(super) async fn closes_only_its_generation_when_a_reader_callback_panics() {
         let (transport, failing) = shell_transport(
             r#"read -r line; printf '%s\n' '{"jsonrpc":"2.0","method":"boom"}'; exec sleep 60"#,
@@ -1556,4 +1604,5 @@ local_tests! {
         reports_nothing_for_an_unconfirmed_write_the_child_will_not_read,
         closes_only_its_generation_when_a_reader_callback_panics,
         a_panicking_exit_observation_fails_every_waiter_and_spares_the_next_command,
+        dropping_a_command_whose_exit_observation_failed_still_terminates_it,
 }

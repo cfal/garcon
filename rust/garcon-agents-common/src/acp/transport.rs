@@ -88,6 +88,7 @@ pub trait AcpProcess {
 type ProcessExit = Shared<LocalBoxFuture<'static, Result<i32, Rc<dyn Error>>>>;
 
 const EXIT_SITE: &str = "acp.transport.exit";
+const EXIT_OBSERVE_SITE: &str = "acp.transport.exit.observe";
 
 struct TransportProcess {
     process: RefCell<Box<dyn AcpProcess>>,
@@ -101,6 +102,7 @@ impl TransportProcess {
         // the exit for all of them.
         let exited = process.exited();
         let exit = contain_future(EXIT_SITE, async move {
+            test_fault::maybe_panic(EXIT_OBSERVE_SITE);
             let result = exited.await;
             test_fault::maybe_panic(EXIT_SITE);
             result
@@ -192,8 +194,10 @@ impl AcpCommand {
 
 impl Drop for AcpCommand {
     fn drop(&mut self) {
+        // Only an observed exit spares the child; a failed observation did
+        // not confirm one.
         if let Some(child) = &self.child
-            && self.process.exit.peek().is_none()
+            && !matches!(self.process.exit.peek(), Some(Ok(_)))
         {
             child.terminate(AcpSignal::Sigterm);
         }

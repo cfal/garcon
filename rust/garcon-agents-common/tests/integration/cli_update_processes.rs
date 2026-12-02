@@ -1413,3 +1413,157 @@ async fn a_panicking_run_finishes_failed_and_the_next_update_starts() {
         })
         .await;
 }
+
+/// A logger that panics the first time it logs `CLI update finished.`.
+#[derive(Default)]
+struct PanicsOnFinished {
+    panicked: Cell<bool>,
+}
+
+impl PanicsOnFinished {
+    fn log(&self, message: &str) {
+        if message == "CLI update finished." && !self.panicked.replace(true) {
+            panic!("synthetic logger failure");
+        }
+    }
+}
+
+impl AgentLogger for PanicsOnFinished {
+    fn debug(&self, _message: &str, _fields: Option<&IndexMap<String, Opaque>>) {}
+    fn info(&self, message: &str, _fields: Option<&IndexMap<String, Opaque>>) {
+        self.log(message);
+    }
+    fn warn(&self, message: &str, _fields: Option<&IndexMap<String, Opaque>>) {
+        self.log(message);
+    }
+    fn error(&self, _message: &str, _fields: Option<&IndexMap<String, Opaque>>) {}
+}
+
+fn service_logging_to(fixture: &Fixture, logger: Rc<PanicsOnFinished>) -> CliUpdateService {
+    let mut options = fixture.options_for(pathstr(&fixture.launcher), false);
+    options.logger = logger;
+    CliUpdateService::new(options)
+}
+
+async fn assert_next_update_installs(fixture: &Fixture, service: &CliUpdateService) {
+    const NEWER: &str = "2.1.302";
+    fixture.npm(NEWER, &fixture.install(NEWER));
+    let restarted = service.start_update().await.unwrap();
+    assert_eq!(restarted.run.state, State::Running);
+    let updated = settled(service).await;
+    assert_eq!(updated.run.state, State::Succeeded);
+    assert_eq!(updated.current_version.as_deref(), Some(NEWER));
+}
+
+#[tokio::test]
+async fn a_logger_that_panics_after_a_run_settles_keeps_its_outcome_and_the_next_update_starts() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new();
+            fixture.npm(AFTER, &fixture.install(AFTER));
+            let logger = Rc::new(PanicsOnFinished::default());
+            let service = service_logging_to(&fixture, logger.clone());
+            service.start_update().await.unwrap();
+            let terminal = settled(&service).await;
+            assert!(logger.panicked.get());
+            assert_eq!(terminal.run.state, State::Succeeded);
+            assert_eq!(
+                terminal.run.message.as_deref(),
+                Some(
+                    "Updated Synthetic CLI to 2.1.300. Running chats keep the previous version; new sessions use the update."
+                )
+            );
+            assert_next_update_installs(&fixture, &service).await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_logger_that_panics_on_a_failed_run_keeps_the_real_failure() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new();
+            fixture.npm(
+                AFTER,
+                "echo 'npm error synthetic install failure' >&2; exit 3",
+            );
+            let logger = Rc::new(PanicsOnFinished::default());
+            let service = service_logging_to(&fixture, logger.clone());
+            service.start_update().await.unwrap();
+            let terminal = settled(&service).await;
+            assert!(logger.panicked.get());
+            assert_eq!(terminal.run.state, State::Failed);
+            assert_eq!(
+                terminal.run.message.as_deref(),
+                Some("The update command exited with code 3: npm error synthetic install failure")
+            );
+            assert_next_update_installs(&fixture, &service).await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_logger_that_panics_when_the_cli_is_already_current_keeps_the_succeeded_run() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new();
+            fixture.npm(BEFORE, "exit 42");
+            let logger = Rc::new(PanicsOnFinished::default());
+            let service = service_logging_to(&fixture, logger.clone());
+            assert_eq!(
+                service.start_update().await.unwrap_err().to_string(),
+                "cli_update.begin panicked: synthetic logger failure"
+            );
+            assert!(logger.panicked.get());
+            let terminal = status(&service, false).await;
+            assert_eq!(terminal.run.state, State::Succeeded);
+            assert_eq!(
+                terminal.run.message.as_deref(),
+                Some("Synthetic CLI 2.1.238 is already the latest version.")
+            );
+            assert_next_update_installs(&fixture, &service).await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn an_invalid_clock_when_the_run_finishes_fails_the_run_and_the_next_update_starts() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new();
+            fixture.npm(AFTER, &format!("sleep 0.2; {}", fixture.install(AFTER)));
+            let now = garcon_js::date_parse::date_parse(TIMESTAMP).unwrap();
+            let clock = Rc::new(ManualClock::new(now));
+            let mut options = fixture.options_for(pathstr(&fixture.launcher), false);
+            options.clock = Some(clock.clone());
+            let service = CliUpdateService::new(options);
+            assert_eq!(
+                service.start_update().await.unwrap().run.state,
+                State::Running
+            );
+            clock.set(i64::MAX);
+            // The run snapshot answers status without the clock until the run
+            // settles; then the inspection's own timestamp fails.
+            timeout(Duration::from_secs(10), async {
+                while service
+                    .status(status_request())
+                    .await
+                    .is_ok_and(|status| status.run.state == State::Running)
+                {
+                    sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .unwrap();
+            clock.set(now);
+            let stopped = status(&service, false).await;
+            assert_eq!(stopped.run.state, State::Failed);
+            assert_eq!(
+                stopped.run.message.as_deref(),
+                Some("The update stopped before it finished.")
+            );
+            assert_eq!(stopped.run.finished_at, None);
+            assert_next_update_installs(&fixture, &service).await;
+        })
+        .await;
+}

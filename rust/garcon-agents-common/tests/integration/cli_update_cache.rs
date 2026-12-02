@@ -450,3 +450,51 @@ async fn a_panicking_lookup_gives_every_sharing_caller_no_version_and_is_forgott
         })
         .await;
 }
+
+/// A clock that panics on its `panic_on`th reading only.
+struct PanicsOnReading {
+    readings: Cell<u32>,
+    panic_on: u32,
+}
+
+impl garcon_js::clock::Clock for PanicsOnReading {
+    fn now_ms(&self) -> i64 {
+        self.readings.set(self.readings.get() + 1);
+        if self.readings.get() == self.panic_on {
+            panic!("synthetic clock failure");
+        }
+        0
+    }
+}
+
+#[tokio::test]
+async fn a_clock_that_panics_while_recording_an_expiry_forgets_the_entry() {
+    LocalSet::new()
+        .run_until(async {
+            // The second caller's freshness check is the first reading; the
+            // shared lookup's expiry is the second.
+            let clock = Rc::new(PanicsOnReading {
+                readings: Cell::new(0),
+                panic_on: 2,
+            });
+            let cache = LatestVersionCache::new(clock.clone());
+            let calls = Rc::new(Cell::new(0));
+            let counted = |calls: Rc<Cell<u32>>, value: &'static str| -> LatestVersionLookup {
+                Box::new(move || {
+                    async move {
+                        calls.set(calls.get() + 1);
+                        Ok(Some(value.to_owned()))
+                    }
+                    .boxed_local()
+                })
+            };
+            let first = cache.get("clock".into(), counted(calls.clone(), "1.0.0"), false);
+            let second = cache.get("clock".into(), counted(calls.clone(), "2.0.0"), false);
+            assert_eq!(tokio::join!(first, second), (None, None));
+            assert_eq!(clock.readings.get(), 2);
+            let next = cache.get("clock".into(), counted(calls.clone(), "1.2.3"), false);
+            assert_eq!(next.await, Some("1.2.3".into()));
+            assert_eq!(calls.get(), 2);
+        })
+        .await;
+}
