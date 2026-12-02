@@ -12,8 +12,8 @@ The two lift branches below, merged at `cd4e2fd20`, against their base `4399d363
 - The committed driver, with the row filter added after the merge, ran all three stacks in one rotation. `<base>` is a checkout of `4399d3633`:
 
 ```sh
-bun rust/parity/bench.ts --repetitions 3 --max-load 3 \
-  --native 'Native merged=rust/target/dist' --native 'Native base=<base>/rust/target/dist' \
+bun parity/bench.ts --repetitions 3 --max-load 3 \
+  --native 'Native merged=target/dist' --native 'Native base=<base>/target/dist' \
   --only 'Pre-append ledger timestamp to last subscriber' \
   --only 'transcript page, newest@16' --only 'transcript page, deep@16' --only 'chat list, 1000 chats@1' \
   --only 'Reload 10,000 rows' --only 'Fork 10,000 rows' --only 'Bulk lane file read, 2 MiB' \
@@ -126,7 +126,7 @@ Targets the rows of the lift candidate where native trailed Bun: Reload and Fork
 ### Method
 
 - Host: Intel Xeon E3-1270 v6 (4 cores, 8 threads), Linux 6.8.0-142-generic, overlay root filesystem, Bun 1.4.3, rustc 1.99.1 (58cf8f9c3 2026-10-13), `dist` profile for both native builds.
-- The workloads are those of `rust/parity/src/benchmark-workloads.ts`, run by a focused copy of that driver so only these rows run: the same 10,000-row Direct fixture with 12 sequential Reload and Fork operations after one warm-up, and 24 sequential 2 MiB identity-encoded `files/text` reads through a controller-dials worker after one warm-up. Base, after and the Bun original rotate in each of three rounds. CPU per operation is user plus system time of the process trees over the measured operations, from `/proc` ticks; for the bulk read it is reported for the controller and the worker separately.
+- The workloads are those of `parity/src/benchmark-workloads.ts`, run by a focused copy of that driver so only these rows run: the same 10,000-row Direct fixture with 12 sequential Reload and Fork operations after one warm-up, and 24 sequential 2 MiB identity-encoded `files/text` reads through a controller-dials worker after one warm-up. Base, after and the Bun original rotate in each of three rounds. CPU per operation is user plus system time of the process trees over the measured operations, from `/proc` ticks; for the bulk read it is reported for the controller and the worker separately.
 - The host was shared: every build and benchmark ran under a machine-wide lock, but unrelated work outside the lock kept the load high. 1-minute load averages are given with each table. Medians are of the three per-round p50s; the range is the lowest and highest round.
 - On this host SQLite inserts and deletes are disk-bound: a long-chat operation took 0.5 to 3.7 s of wall time against 0.2 s on the lift host, with large run-to-run spread. bun:sqlite 3.53.4 and the bundled SQLite 3.54.1 took the same time for the 10,000-row staging inserts and bounded deletes when run alone (inserts 225 to 360 ms and 255 to 400 ms, deletes 190 to 690 ms on both), so the native gap is not in SQLite. CPU per operation is the primary measure for the long-chat rows here; wall time is listed but mostly measures the disk.
 
