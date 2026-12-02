@@ -41,6 +41,8 @@ mod manifest;
 pub mod markers;
 mod replay;
 mod result_order;
+#[cfg(unix)]
+pub mod shutdown_process;
 
 pub use arguments::{bigint, javascript_number, round_tripped, text, unknown};
 pub use replay::{

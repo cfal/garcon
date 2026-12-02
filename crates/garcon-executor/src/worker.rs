@@ -14,6 +14,7 @@ use garcon_base::event_loop_stalls::{ActivityTracker, EventLoopStallOptions};
 use garcon_base::executor_disconnect::ExecutorSessionLostError;
 use garcon_base::listener_set::ListenerSet;
 use garcon_base::log::{Logger, create_logger};
+use garcon_base::shutdown_signal::ShutdownSignal;
 use garcon_base::subscription::Subscription;
 use garcon_base::workspace_lease::{WorkspaceLeaseOptions, acquire_workspace_lease};
 use garcon_contract::api_providers::ApiProviderModelDiscoveryResponse;
@@ -450,6 +451,7 @@ impl Executor {
         start_gateway: impl AsyncFnOnce(&str, &Rc<Worker>) -> ExecutorResult<CliGateway>,
         on_listening: impl FnOnce(&Url, Option<&str>) -> ExecutorResult<()>,
     ) -> ExecutorResult<()> {
+        let signal = ShutdownSignal::register()?;
         let data_dir = executor_data_directory(&options.config_dir);
         let mut builder = fs::DirBuilder::new();
         builder.recursive(true);
@@ -477,6 +479,7 @@ impl Executor {
             environment.into(),
             &lease.workspace_dir,
             stop,
+            signal,
             start_gateway,
             on_listening,
         )
@@ -759,6 +762,7 @@ async fn serve_leased(
     child_environment: ChildEnvironment,
     data_dir: &Path,
     stop: CancellationToken,
+    signal: ShutdownSignal,
     start_gateway: impl AsyncFnOnce(&str, &Rc<Worker>) -> ExecutorResult<CliGateway>,
     on_listening: impl FnOnce(&Url, Option<&str>) -> ExecutorResult<()>,
 ) -> ExecutorResult<()> {
@@ -847,7 +851,6 @@ async fn serve_leased(
     let session = worker.on_session();
     let result = async {
         let _session = session.map_err(startup_link_error)?;
-        let signal = ShutdownSignal::new()?;
         match options.connection {
             WorkerConnection::Listen {
                 port,
@@ -874,7 +877,9 @@ async fn serve_leased(
         }
         tokio::select! {
             () = stop.cancelled() => {}
-            () = signal.wait() => {}
+            () = signal.wait() => {
+                create_logger("executor").info("executor: shutting down...");
+            }
             () = link.wait_for_listener_failure() => {
                 return Err("Executor link listener could not recover".into());
             }
@@ -911,44 +916,6 @@ async fn serve_leased(
 
 fn startup_link_error(error: SessionError) -> Box<dyn Error> {
     error.to_string().into()
-}
-
-struct ShutdownSignal {
-    #[cfg(unix)]
-    terminate: tokio::signal::unix::Signal,
-    #[cfg(unix)]
-    interrupt: tokio::signal::unix::Signal,
-    #[cfg(windows)]
-    interrupt: tokio::signal::windows::CtrlC,
-}
-
-impl ShutdownSignal {
-    fn new() -> io::Result<Self> {
-        #[cfg(unix)]
-        {
-            use tokio::signal::unix::{SignalKind, signal};
-            Ok(Self {
-                terminate: signal(SignalKind::terminate())?,
-                interrupt: signal(SignalKind::interrupt())?,
-            })
-        }
-        #[cfg(windows)]
-        {
-            Ok(Self {
-                interrupt: tokio::signal::windows::ctrl_c()?,
-            })
-        }
-    }
-
-    async fn wait(mut self) {
-        #[cfg(unix)]
-        tokio::select! {
-            _ = self.terminate.recv() => {}
-            _ = self.interrupt.recv() => {}
-        }
-        #[cfg(windows)]
-        let _ = self.interrupt.recv().await;
-    }
 }
 
 #[derive(Serialize)]

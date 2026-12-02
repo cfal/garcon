@@ -33,6 +33,7 @@ pub mod reference_retention;
 pub mod runtime_proof;
 pub mod runtime_thread;
 pub mod server_runtime;
+pub mod shutdown_signal;
 pub mod stored_json;
 pub mod subscription;
 pub mod task_worker;
