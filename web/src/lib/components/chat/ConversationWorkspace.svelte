@@ -38,6 +38,7 @@
 	import { applyChatMessageBatchActivity } from '$lib/chat/sessions/chat-message-batch-activity.js';
 	import { ConversationSessionController } from '$lib/chat/conversation/conversation-session-controller.svelte.js';
 	import { requiresQueuedSubmission } from '$lib/chat/conversation/submission-classifier.js';
+	import { agentOwnerLabel } from '$lib/chat/conversation/effective-agent-owner.js';
 	import { CurrentConversationPanelTranscript } from '$lib/chat/conversation/current-conversation-panel-transcript.js';
 	import { CurrentConversationLifecycle } from '$lib/chat/conversation/current-conversation-lifecycle.js';
 	import {
@@ -365,6 +366,17 @@
 	const directAdmissionPending = $derived(
 		controller.isDirectAdmissionPending(sessions.selectedChatId),
 	);
+	const pendingAgentSwitchLabel = $derived.by(() => {
+		const pending = controller.pendingAgentHandoff(sessions.selectedChatId);
+		if (!pending) return null;
+		return agentOwnerLabel(pending.selection, sessions.selectedChat?.executorId, {
+			catalogs: rootModelCatalog,
+			executors,
+		});
+	});
+	const executionSettingsLocked = $derived(
+		controller.executionSettingsLocked(sessions.selectedChatId),
+	);
 	function allowsConversationalActions(chatId: string): boolean {
 		const chat = sessions.byId[chatId];
 		if (!chat) return false;
@@ -421,6 +433,9 @@
 		const chatId = sessions.selectedChatId;
 		// The selected record may hydrate after the route-selected ID.
 		void sessions.selectedChat;
+		// Queued switches and pending picks change the displayed owner without a record change.
+		void conversationUi.getExecutionControl(chatId);
+		void controller.pendingAgentHandoff(chatId);
 		untrack(() => controller.handleChatSwitchIfChanged(chatId));
 	});
 
@@ -604,6 +619,12 @@
 			{isVisible}
 			{isPresented}
 			{directAdmissionPending}
+			{pendingAgentSwitchLabel}
+			onCancelPendingAgentSwitch={() => {
+				const chatId = sessions.selectedChatId;
+				if (chatId) controller.discardPendingAgentHandoff(chatId);
+			}}
+			{executionSettingsLocked}
 			requiresQueuedSubmission={composerRequiresQueuedSubmission}
 			{composerEditorOpenRequestId}
 			onsubmit={onSubmit}

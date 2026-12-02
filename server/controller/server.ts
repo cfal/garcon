@@ -106,6 +106,7 @@ import {
   rollbackLegacyCarryOverMigration,
 } from './migrations/carryover/chat-carryover-rollback.js';
 import { AgentHandoffService } from './agents/agent-handoff-service.js';
+import { QueuedAgentHandoffs } from './agents/queued-agent-handoff.js';
 import { initializeSnippetAndPreambleServices } from './snippets/setup.js';
 import { ChatPreambleSelectionService } from './preambles/chat-selection-service.js';
 import { createCarriedContext } from './chats/carryover/context.js';
@@ -534,6 +535,8 @@ export async function startServer(): Promise<void> {
       (chatId) => chatRegistry.hasChat(chatId),
       new InMemoryChatExecutionControlRepository(runtimeState.identity.instanceId),
       {
+        // Only drains reach the commit, and nothing is queued before the command service below exists.
+        queuedAgentHandoff: { currentOwner: (chatId) => chatRegistry.getChat(chatId), commit: (input) => queuedAgentHandoffs.commit(input) },
         projectAdmission,
         executionPolicy: (chatId) => agentRegistry.chatExecutionPolicy(chatId),
         workingDirectorySettlement: new WorkingDirectorySettler({ registry: chatRegistry, ledger: transcriptLedger, inspect: inspectProject, lock: chatMutationLock }),
@@ -548,6 +551,8 @@ export async function startServer(): Promise<void> {
       },
     );
     transcriptLedger.subscribeRunEndedCommitted((chatId, runId) => queue.markRunTerminalCommitted(chatId, runId));
+    const queuedAgentHandoffs: QueuedAgentHandoffs = new QueuedAgentHandoffs({ chats: chatRegistry, execution: queue, handoffs, chatMutationLock,
+      currentTranscriptViewId: (chatId, signal) => agentRegistry.currentTranscriptViewId(chatId, signal) });
     executionQueries = queue;
     const transcriptReload = new TranscriptReloadService({
       ledger: transcriptLedger,
@@ -614,6 +619,7 @@ export async function startServer(): Promise<void> {
     const chatCommands = new ChatCommandService({
       chats: chatRegistry,
       queue,
+      queuedHandoffs: queuedAgentHandoffs,
       ledger: commandLedger,
       settings,
       recentTitleIcons,

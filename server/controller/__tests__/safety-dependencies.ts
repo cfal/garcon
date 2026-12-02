@@ -10,7 +10,11 @@ export function controllerSafetyDependencies() {
     chatMutationLock: new KeyedPromiseLock(),
     canDispatch: () => true,
     isExecutorConfigured: () => true,
-  } satisfies Pick<ChatExecutionCoordinatorOptions, 'canDispatch'> & {
+    queuedAgentHandoff: {
+      currentOwner: () => null,
+      commit: async () => { throw new Error('Unexpected queued agent handoff'); },
+    },
+  } satisfies Pick<ChatExecutionCoordinatorOptions, 'canDispatch' | 'queuedAgentHandoff'> & {
     selectionAdmissionLock: KeyedPromiseLock;
     chatMutationLock: KeyedPromiseLock;
     isExecutorConfigured(executorId: string): boolean;

@@ -1526,8 +1526,9 @@ continuations:
 
 - **In-place handoff** (12.1): acquire the existing per-chat execution
   reservation; require no active run with its `run-ended` committed and
-  an empty future-turn queue; close the sink; run the verified
-  checkpoint; then write the durable ownership decision.
+  no queued input ahead of the handoff (an empty future-turn queue, or
+  the handoff's own queued entry at its head); close the sink; run the
+  verified checkpoint; then write the durable ownership decision.
 - **Manual reload** (11): acquire the reservation; require no active run
   with its `run-ended` committed and an empty future-turn queue; close
   the sink; then stage. A staging failure issues a fresh sink bound to
@@ -1537,8 +1538,9 @@ continuations:
   cleared, the connection is closed, and the chat directory is removed.
 - **Shutdown**: close sinks; everything accepted is already committed.
 
-The UI directs the user to run or remove queued entries before reload or
-handoff; nothing is silently cleared or retargeted.
+The UI directs the user to run or remove queued entries before reload;
+a handoff chosen while input is running or queued travels with the next
+queued entry instead (12.1). Nothing is silently cleared or retargeted.
 
 ## 6. Ordering and the Run Lifecycle
 
@@ -2389,9 +2391,10 @@ the ledger checkpointed, so a crash on either side of the decision is
 unambiguous:
 
 1. Core acquires the per-chat execution reservation, requires no active
-   run with its `run-ended` committed, and requires an empty future-turn
-   queue (the UI directs the user to run or remove queued entries;
-   nothing is silently cleared or retargeted).
+   run with its `run-ended` committed, and requires no queued input
+   ahead of the handoff: an empty future-turn queue for the promptless
+   command, or the handoff's own entry at the head of the queue for a
+   queued handoff. Nothing is silently cleared or retargeted.
 2. Core closes the outgoing sink (5.3); everything accepted is already
    committed.
 3. Core validates the handoff as an in-memory plan — target identity and
@@ -2453,6 +2456,23 @@ are reported on dispatch without reverting the committed target. Model-only chan
 retain the existing owner and use the model PATCH command. An uncertain handoff
 response refreshes the authoritative chat projection; it never automatically
 retries the handoff or rolls back ownership.
+
+A queued entry may carry a handoff (`QueueEntryCreateCommandRequest.handoff`),
+which the composer sends with the next message when the user picks another
+owner while the chat is processing or has queued or paused input. Entries
+without a handoff run on the owner in effect at their queue position, so entries
+queued before it keep their owner. Enqueue validates the target against the owner
+the entry follows, the target of the nearest earlier queued handoff or else the
+current owner; an omitted executor or folder follows that owner, and the executor
+is fixed at enqueue. When the entry heads the queue with no active run, the drain
+stops before dequeuing it. Once the drain has released the chat, the handoff
+commits through the promptless path above under the chat's mutation lock and
+transcript-snapshot reservation, with the entry still heading the queue as its
+admission guard, and the entry then dispatches as an ordinary queued turn on the
+new owner. A failed commit pauses the queue at that entry (`queued-turn-failed`)
+and keeps it queued; a changed head or another execution owner supersedes the
+attempt, and the next drain checks again. An entry that switches owners cannot
+steer the active turn, which belongs to the owner it leaves.
 
 ### 12.2 Continuation to a new chat (`/handoff`)
 

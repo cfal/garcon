@@ -34,6 +34,8 @@ import { ConversationPermissionService } from './conversation-permission-service
 import { AcceptedInputSubmissionService } from '$lib/chat/conversation/accepted-input-submission-service.js';
 import type { ConversationSubmissionOutcome } from '$lib/chat/conversation/conversation-submission-outcome.js';
 import { classifySubmission } from '$lib/chat/conversation/submission-classifier.js';
+import { ConversationAgentTarget } from './conversation-agent-target.js';
+import type { PendingAgentHandoff } from './pending-agent-handoffs.svelte.js';
 import {
 	errorDetail,
 	prepareChatImages,
@@ -90,6 +92,7 @@ export class ConversationSessionController {
 	readonly #settings: ConversationSettingsController;
 	readonly #permissions: ConversationPermissionService;
 	#observedExecutionProjection: ConversationExecutionProjection | undefined;
+	readonly #agentTarget: ConversationAgentTarget;
 	readonly #handoffForkConfirmation = new HandoffForkConfirmationState();
 	readonly executorHandoff: ExecutorHandoffProjectState;
 	readonly clearHistory: ConversationClearController;
@@ -107,6 +110,8 @@ export class ConversationSessionController {
 			},
 		);
 		this.#acceptedInputs = new AcceptedInputSubmissionService();
+		const agentTarget = new ConversationAgentTarget(deps);
+		this.#agentTarget = agentTarget;
 		this.#slashCommands = new ConversationSlashCommandService(
 			{
 				...deps,
@@ -123,6 +128,10 @@ export class ConversationSessionController {
 			chooseDestination: (chatId, executorId, path, model) =>
 				this.executorHandoff.ask(chatId, executorId, path, model),
 			commitHandoff: (chatId, handoff) => this.#commitHandoff(chatId, handoff),
+			pendingHandoffs: agentTarget.pendingHandoffs,
+			currentPendingHandoff: (chatId) => agentTarget.pending(chatId),
+			effectiveOwner: (chatId) => agentTarget.effectiveOwner(chatId),
+			handoffMustWait: (chatId) => agentTarget.handoffMustWait(chatId),
 			projectUnavailable: (chatId) => deps.isProjectUnavailable?.(chatId) ?? false,
 			getExecutionDefaults: deps.getExecutionDefaults,
 		});
@@ -170,7 +179,24 @@ export class ConversationSessionController {
 			get agentSwitch() {
 				return agentSwitch;
 			},
+			pendingAgentSelection: {
+				patch: (chatId, patch) => agentTarget.patchPending(chatId, patch),
+				locksExecutionSettings: (chatId) => agentTarget.executionSettingsLocked(chatId),
+			},
 		});
+	}
+
+	// Returns the pick the next composer submission hands the chat off with.
+	pendingAgentHandoff(chatId: string | null): PendingAgentHandoff | null {
+		return this.#agentTarget.pending(chatId);
+	}
+
+	discardPendingAgentHandoff(chatId: string): void {
+		this.#agentTarget.discard(chatId);
+	}
+
+	executionSettingsLocked(chatId: string | null): boolean {
+		return this.#agentTarget.executionSettingsLocked(chatId);
 	}
 
 	#executionSelectionForChat(chatId: string): ConversationExecutionSelection | null {
@@ -249,15 +275,16 @@ export class ConversationSessionController {
 
 	#reconcileExecutionSelection(chatId: string | null): void {
 		if (!chatId || chatId !== this.deps.sessions.selectedChatId) return;
-		const projection = this.deps.sessions.byId[chatId];
-		if (sameExecutionProjection(this.#observedExecutionProjection, projection)) return;
-		this.#observedExecutionProjection = projection;
-		const selection = executionSelectionFromProjection(projection);
-		if (selection) this.#applyExecutionSelection(selection);
+		const displayed = this.#agentTarget.displayedSelection(chatId) ?? undefined;
+		if (sameExecutionProjection(this.#observedExecutionProjection, displayed)) return;
+		this.#observedExecutionProjection = displayed;
+		if (displayed) this.#applyExecutionSelection(displayed);
 	}
 
-	// Deduplicates chat-switch calls so the component effect can be stateless.
+	// Deduplicates chat-switch calls so the component effect can be stateless. The effect also
+	// reruns for queue and pending-pick changes, which can change the displayed owner.
 	handleChatSwitchIfChanged(chatId: string | null): void {
+		this.#agentTarget.prune();
 		if (this.executorHandoff.target && this.executorHandoff.target.chatId !== chatId)
 			this.executorHandoff.cancel();
 		if (chatId === this.#lastChatId) {
@@ -574,9 +601,14 @@ export class ConversationSessionController {
 		const literal = agent.executionPolicy === 'literal';
 		const contentMode = literal ? 'literal' as const : undefined;
 		const contentFormat = literal ? literalInputFormat(agent.inputFormatByModel, selection.model ?? '') : undefined;
+		// The composer selection already shows this pick, so the checks above validated its target.
+		const handoff =
+			!isDraft && deps.sessions.selectedChatId === chatId ? this.pendingAgentHandoff(chatId) : null;
 		const capturedSelection = {
-			model: literal ? selection.model ?? undefined : undefined,
-			expectedAgentId: selection.agentId ?? undefined,
+			model: literal && !handoff ? selection.model ?? undefined : undefined,
+			// The server checks expectations against the durable owner, which the composer
+			// selection no longer mirrors while a switch is pending or queued.
+			expectedAgentId: (isDraft ? selection.agentId : selected.agentId) ?? undefined,
 			expectedAgentOwnershipEpoch: selected.agentOwnershipEpoch ?? undefined,
 		};
 		if (!literal) text = text.trim();
@@ -705,16 +737,23 @@ export class ConversationSessionController {
 				previousImages,
 				ownsComposer,
 				composerRevisionAfterClear,
+				...(handoff ? { handoff: handoff.request } : {}),
 			};
 			if (route === 'queue') {
-				return submitQueueRoute(deps, this.#acceptedInputs, this.#queue, context);
+				return submitQueueRoute(deps, this.#acceptedInputs, this.#queue, context).then(
+					(outcome) => this.#agentTarget.settle(chatId, handoff, outcome),
+				);
 			}
 			if (route === 'draft') {
 				if (!startup) return 'rejected';
 				return await submitDraftRoute(deps, this.#acceptedInputs, { ...context, startup });
 			}
 			this.#reconcileExecutionSelection(chatId);
-			const outcome = await submitRunRoute(deps, this.#acceptedInputs, this.#queue, context);
+			const outcome = this.#agentTarget.settle(
+				chatId,
+				handoff,
+				await submitRunRoute(deps, this.#acceptedInputs, this.#queue, context),
+			);
 			await deps.requestProcessingSnapshot('admission').catch(() => undefined);
 			return outcome;
 		} finally {
@@ -747,7 +786,13 @@ export class ConversationSessionController {
 		) {
 			return 'no-op';
 		}
-		if (selected.status !== 'running' || !selected.isProcessing || !text) {
+		// Steering would reach the owner a pending pick replaces, so the message queues with it.
+		if (
+			selected.status !== 'running' ||
+			!selected.isProcessing ||
+			!text ||
+			this.pendingAgentHandoff(chatId)
+		) {
 			return this.submitForChat(chatId);
 		}
 		return submitSteerPreferenceRoute(deps, this.#acceptedInputs, {

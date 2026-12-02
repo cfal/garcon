@@ -32,6 +32,7 @@ test('draining rejects a preamble input without a receipt but preserves an alrea
   const runAgentTurn = mock(unexpected);
   const drainer = new QueueDrainer({
     controls, ownership: new ExecutionOwnership(),
+    queuedAgentHandoff: { currentOwner: () => null, commit: unexpected },
     getDrainOptions: () => ({}), runSelectionAdmissionExclusive: (_id, operation) => operation(),
     projectAdmission: { assertAvailable: async () => {} }, attachmentAdmission: { assertSupported() {} },
     turnRunner: {
@@ -42,6 +43,7 @@ test('draining rejects a preamble input without a receipt but preserves an alrea
       isShuttingDown: () => false, registerQueued, publishTurnFailed, publishIdle() {}, publishTurnStarted() {},
       appendControlReceipt: unexpected, isControlInputViewCurrent: unexpected,
       discardPreparedInput: unexpected, publishProjectUnavailable: unexpected, retireAttempt: unexpected,
+      triggerDrain: unexpected, trackTask: unexpected,
     },
   });
 

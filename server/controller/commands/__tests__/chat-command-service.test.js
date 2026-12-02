@@ -1,4 +1,5 @@
 import { controllerSafetyDependencies } from "../../__tests__/safety-dependencies.js";
+import { QueuedAgentHandoffs } from '../../agents/queued-agent-handoff.js';
 import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
 import { promises as fs } from 'fs';
 import os from 'os';
@@ -611,6 +612,12 @@ function makeService(overrides = {}) {
   const handoffPreparations = [];
   const defaultHandoffs = {
     cancelPreparation: mock(() => undefined),
+    validateQueuedTarget: mock(async ({ target }) => ({
+      ...target,
+      apiProviderId: null,
+      modelEndpointId: null,
+      modelProtocol: null,
+    })),
     resolveTarget: mock(async ({ chat, handoff }) => {
       if (handoff.expectedAgentOwnershipEpoch !== chat.agentOwnershipEpoch) {
         throw new DomainError(
@@ -737,6 +744,10 @@ function makeService(overrides = {}) {
     transcripts,
     ownership,
     handoffs,
+    queuedHandoffs: new QueuedAgentHandoffs({
+      chats, execution: queue, handoffs, chatMutationLock: new KeyedPromiseLock(),
+      currentTranscriptViewId: async () => 'view-1',
+    }),
     transientFeeds: overrides.transientFeeds ?? {
       validateAction: mock(() => ({
         message: new PermissionRequestMessage('2026-11-02T00:00:00.000Z', 'permission-test',
@@ -3221,6 +3232,23 @@ describe('ChatCommandService', () => {
     expect(f.queue.reserveDirectTurn).not.toHaveBeenCalled();
     expect(f.queue.admitUserInput).not.toHaveBeenCalled();
     expect(f.queue.runReservedTurn).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['a stale owner epoch', { expectedAgentOwnershipEpoch: 'epoch-0' }, 'STALE_CHAT_OWNERSHIP'],
+    ['the agent the message already runs on', { target: { agentId: 'claude', model: 'opus' } }, 'VALIDATION_FAILED'],
+  ])('rejects a queued handoff for %s without queueing the message', async (_case, change, code) => {
+    const f = makeService();
+    const { handoff } = handoffRunInput();
+
+    await expect(f.service.submitQueueEntryCreate({
+      chatId: SOURCE_CHAT_ID,
+      content: 'switch later',
+      clientRequestId: 'req-queued-handoff',
+      handoff: { ...handoff, ...change },
+    })).rejects.toMatchObject({ code });
+
+    expect((await f.queue.readChatExecutionControl(SOURCE_CHAT_ID)).entries).toEqual([]);
   });
 
   it('refuses a promptless decision when control input arrives after the initial idle check', async () => {

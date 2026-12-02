@@ -70,6 +70,7 @@
 	import { transientLayerAttachment } from '$lib/workspace/transient-layer-action.js';
 	import { allocateTransientLayerId } from '$lib/workspace/transient-layer-id.js';
 	import ResendCandidateChips from './ResendCandidateChips.svelte';
+	import PendingAgentSwitchNotice from './PendingAgentSwitchNotice.svelte';
 	import { PromptComposerAttachmentController } from './prompt-composer-attachment-controller.js';
 	import { PromptComposerRefinementController } from './prompt-composer-refinement-controller.js';
 	import { PromptComposerFocusDelivery } from './prompt-composer-focus-delivery.svelte.js';
@@ -90,6 +91,9 @@
 		recallIdentity = null,
 		onExcludeResendCandidate,
 		directAdmissionPending = false,
+		pendingAgentSwitchLabel = null,
+		onCancelPendingAgentSwitch,
+		executionSettingsLocked = false,
 		requiresQueuedSubmission = false,
 		isVisible = true,
 		isPresented: isPresentedOverride,
@@ -736,6 +740,13 @@
 			}}
 			class="relative"
 		>
+			{#if pendingAgentSwitchLabel}
+				<PendingAgentSwitchNotice
+					agentLabel={pendingAgentSwitchLabel}
+					disabled={directAdmissionPending}
+					onCancel={() => onCancelPendingAgentSwitch?.()}
+				/>
+			{/if}
 			{#if !selectedIsProcessing}
 				<ResendCandidateChips
 					candidates={resendCandidates}
@@ -794,6 +805,7 @@
 				isPromptRefinementPending={promptRefinement.pending}
 				editingDisabled={isDisabled}
 				settingsDisabled={directAdmissionPending}
+				{executionSettingsLocked}
 				isPromptTransformPending={promptTransformPending}
 				{promptTransformStatus}
 				permission={{

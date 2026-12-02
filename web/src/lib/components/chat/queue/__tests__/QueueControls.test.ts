@@ -411,6 +411,20 @@ describe('inline queue', () => {
 		expect(screen.getByText('synthetic.png')).toBeTruthy();
 	});
 
+	it('labels an agent-switching entry and offers no steering for it', () => {
+		const queue = makeQueue(['q0', 'q1']);
+		queue.entries[1].agentSwitch = { agentId: 'codex', executorId: 'local', model: 'gpt-5.5' };
+		renderControls(queue, {
+			canSteer: true,
+			onSteer: vi.fn(),
+			agentSwitchLabel: (agentSwitch) => `Label for ${agentSwitch.agentId}`,
+		});
+		expect(row('q1').getByText(m.chat_queue_switches_agent({ agent: 'Label for codex' }))).toBeTruthy();
+		expect(row('q1').queryByRole('button', { name: m.chat_queue_steer() })).toBeNull();
+		expect(row('q0').getByRole('button', { name: m.chat_queue_steer() })).toBeTruthy();
+		expect(row('q0').queryByText(m.chat_queue_switches_agent({ agent: 'Label for codex' }))).toBeNull();
+	});
+
 	it('keeps pending steers visible without offering another steering request', () => {
 		const queue = makeQueue(['q0']);
 		queue.entries[0].kind = 'steer';

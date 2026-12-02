@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import type { AgentIntegration } from '@garcon/server-agent-interface';
 import type {
   AgentHandoffRequest,
+  AgentHandoffTarget,
 } from '../../../common/chat-command-contracts.js';
 import type { AgentCatalogEntry } from '../../../common/agents.js';
 import type { ApiProviderEndpointResolver } from '../api-providers/endpoint-resolver.js';
@@ -124,7 +125,6 @@ export class AgentHandoffService {
     readonly signal?: AbortSignal;
     readonly deadline: number;
   }): Promise<ResolvedAgentHandoffTarget> {
-    const { deadline } = input;
     if (input.handoff.expectedAgentOwnershipEpoch !== input.chat.agentOwnershipEpoch) {
       throw new DomainError(
         'STALE_CHAT_OWNERSHIP',
@@ -141,6 +141,36 @@ export class AgentHandoffService {
         400,
       );
     }
+    return this.#resolveDestination({ ...input, requested, executorId });
+  }
+
+  // Validates a handoff that a queued entry carries. Its source is whichever owner precedes the
+  // entry in the queue, so only the destination is checked here; resolveTarget checks the
+  // source again when the entry reaches the head.
+  async validateQueuedTarget(input: {
+    readonly chat: ChatRegistryEntry;
+    readonly target: AgentHandoffTarget & { readonly executorId: string };
+    readonly signal?: AbortSignal;
+    readonly deadline: number;
+  }): Promise<ResolvedAgentHandoffTarget> {
+    return this.#resolveDestination({
+      chat: input.chat,
+      requested: input.target,
+      executorId: effectiveExecutorId(input.target.executorId),
+      signal: input.signal,
+      deadline: input.deadline,
+    });
+  }
+
+  async #resolveDestination(input: {
+    readonly chat: ChatRegistryEntry;
+    readonly requested: AgentHandoffTarget;
+    readonly executorId: string;
+    readonly permissionFallbackPolicy?: 'require-explicit-bypass';
+    readonly signal?: AbortSignal;
+    readonly deadline: number;
+  }): Promise<ResolvedAgentHandoffTarget> {
+    const { deadline, requested, executorId } = input;
     const projectPath = await resolveStartProjectPath(
       requested.projectPath ?? input.chat.projectPath, this.deps.inspectProject, executorId, readBefore(deadline, input.signal),
     );

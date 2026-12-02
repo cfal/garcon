@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import type { AutomaticQueuePauseKind, QueueEntry, QueueEntryKind } from '../../../common/queue-state.ts';
 import type { QueueEntryPlacement } from '../../../common/chat-command-contracts.ts';
 import type { AgentCommandImage } from '../../../common/ws-requests.ts';
@@ -16,6 +17,7 @@ import {
   type StoredChatExecutionControlState,
   type StoredQueueSubmissionIdentity,
   type StoredQueueEntry,
+  type QueuedHandoffTarget,
 } from './control-state.ts';
 
 export interface TransitionContext {
@@ -178,6 +180,7 @@ interface QueueEntryInput {
   images: readonly AgentCommandImage[];
   command?: QueueCommandIdentity;
   submission?: StoredQueueSubmissionIdentity;
+  handoffTarget?: QueuedHandoffTarget;
 }
 
 export function createQueueEntry(
@@ -192,7 +195,7 @@ export function createQueueEntry(
 // before any queued turn starts.
 export function createQueuedSteer(
   current: StoredChatExecutionControlState,
-  input: Omit<QueueEntryInput, 'images'>,
+  input: Omit<QueueEntryInput, 'images' | 'handoffTarget'>,
   context: TransitionContext,
 ): ControlTransition<QueueMutationValue> {
   return insertQueueEntry(current, { ...input, images: [] }, 'steer', context);
@@ -211,7 +214,11 @@ function insertQueueEntry(
       && entry.submission.transcriptViewId === input.submission!.transcriptViewId
     ));
     if (submitted) {
-      if (submitted.content !== input.content || !sameImages(submitted.images, input.images)) {
+      if (
+        submitted.content !== input.content
+        || !sameImages(submitted.images, input.images)
+        || !isDeepStrictEqual(submitted.handoffTarget, input.handoffTarget)
+      ) {
         return rejected(current, {
           code: 'IDEMPOTENCY_CONFLICT',
           clientMessageId: input.submission.clientMessageId,
@@ -254,6 +261,7 @@ function insertQueueEntry(
     createdAt: context.now,
     updatedAt: context.now,
     ...(input.submission ? { submission: { ...input.submission } } : {}),
+    ...(input.handoffTarget ? { handoffTarget: structuredClone(input.handoffTarget) } : {}),
   };
   if (kind === 'steer') insertPendingSteer(next.entries, entry);
   else next.entries.push(entry);

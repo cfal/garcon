@@ -291,7 +291,8 @@ export class ConversationQueueController {
 		entry: QueueEntry,
 		expectedReorderRevision: number,
 	): Promise<void> {
-		if (!this.#hasChat(chatId)) return;
+		// A switching entry belongs to its target owner, not the turn that steering would reach.
+		if (!this.#hasChat(chatId) || entry.agentSwitch) return;
 		const response = this.options.conversationUi.captureExecutionResponse();
 		this.options.chatState.clearLocalNoticesForChat(chatId);
 		const submission = this.options.acceptedInputs.steerQueuedEntry({

@@ -3,6 +3,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { TranscriptMessage } from '../../../common/chat-view.js';
 import { isRecord } from '../../../common/json.js';
+import type { AgentRunFinishedMessage } from '../../../common/ws-events.js';
 import {
   assistantContents,
   userContents,
@@ -222,6 +223,64 @@ describe('repeated agent handoff lifecycle', () => {
       });
       expect((await fixture.client.listChats()).sessions.find((chat) => chat.id === chatId))
         .toMatchObject({ agentId: fixture.directAgents.anthropic.agentId });
+    });
+  });
+
+  test('runs a queued agent handoff after the turn ahead of it and later entries on its target', async () => {
+    await withIntegrationFixture('queued-agent-handoff', async (fixture) => {
+      const chatId = fixture.newChatId();
+      const source = fixture.directAgents.openAi;
+      const target = fixture.directAgents.anthropic;
+      const held = fixture.fakeProviders.openAi.holdNext({ model: source.provider.model });
+      await fixture.client.startDirectChat({
+        chatId,
+        content: 'running-turn',
+        projectPath: fixture.dirs.project,
+        agent: source,
+      });
+      await held.received;
+      const sourceChat = (await fixture.client.listChats()).sessions.find((chat) => chat.id === chatId);
+      if (!sourceChat) throw new Error('Source chat was not registered.');
+
+      await fixture.client.enqueueNew(chatId, 'queued-on-source');
+      await fixture.client.enqueue({
+        chatId,
+        clientRequestId: crypto.randomUUID(),
+        content: 'queued-switch',
+        handoff: fixture.client.directHandoffRequest({
+          agent: target,
+          expectedAgentOwnershipEpoch: sourceChat.agentOwnershipEpoch,
+        }),
+      });
+      await fixture.client.enqueueNew(chatId, 'queued-after-switch');
+      const control = await fixture.client.getExecutionControl(chatId);
+      expect(control.queue.entries.map((entry) => [entry.content, entry.agentSwitch?.agentId ?? null])).toEqual([
+        ['queued-on-source', null],
+        ['queued-switch', target.agentId],
+        ['queued-after-switch', null],
+      ]);
+
+      held.releaseText('running-answer');
+      await fixture.client.waitForEventCount(
+        (message): message is AgentRunFinishedMessage => message.type === 'agent-run-finished' && message.chatId === chatId,
+        4,
+        'all queued turns finished',
+      );
+
+      expect(fixture.fakeProviders.openAi.requests().map((request) => request.lastUserText))
+        .toEqual(['running-turn', 'queued-on-source']);
+      const carriedSwitch = expectedCarriedInput(
+        ['running-turn', 'running-answer', 'queued-on-source', 'echo:queued-on-source'],
+        'queued-switch',
+      );
+      expect(fixture.fakeProviders.anthropic.requests().map((request) => request.lastUserText))
+        .toEqual([carriedSwitch, 'queued-after-switch']);
+      expect((await fixture.client.listChats()).sessions.find((chat) => chat.id === chatId))
+        .toMatchObject({ agentId: target.agentId });
+      await expectHistory(fixture, chatId, {
+        users: ['running-turn', 'queued-on-source', 'queued-switch', 'queued-after-switch'],
+        assistants: ['running-answer', 'echo:queued-on-source', `echo:${carriedSwitch}`, 'echo:queued-after-switch'],
+      });
     });
   });
 

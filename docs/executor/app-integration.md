@@ -3,7 +3,9 @@
 Status: historical second-stage proposal, researched on 2026-09-19 against `2bf52dafc`. Subsequent implementation supersedes its transport and UI details. See [Current Transport](./transport.md), [Files](./files.md), [Git](./git.md), and [Terminals](./terminal.md) for the newer boundaries. The text below preserves the original proposal, not a current module or feature inventory.
 
 Current composer policy: executor, agent, and destination-folder choices commit
-immediately through the promptless handoff command once confirmed; model-only
+immediately through the promptless handoff command once confirmed; while the chat
+is processing or has queued or paused input, they travel with the next message as
+a queued handoff instead (Transcript Ledger v5, section 12.1); model-only
 changes use the model PATCH command. Neither sends a prompt or consumes the
 composer draft, and cancelling a destination leaves the saved owner unchanged.
 Composer text and recovered file drafts retain their existing persistence.

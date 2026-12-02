@@ -2,6 +2,7 @@
 	import { onDestroy, tick, untrack } from 'svelte';
 	import type { ChatQueueState, QueueEntry } from '$lib/types/chat';
 	import type { QueueEntryPlacement } from '$shared/chat-command-contracts';
+	import type { QueueEntryAgentSwitch } from '$shared/queue-state';
 	import { CHAT_DOCK_SURFACE_CLASS } from '$lib/chat/conversation/chat-max-width.js';
 	import { isQueuedInputDragData } from './queued-input-dnd.js';
 	import QueuedInputTrayRow from './QueuedInputTrayRow.svelte';
@@ -37,6 +38,7 @@
 			reorderRevision: number,
 		) => Promise<void>;
 		announcementsEnabled?: boolean;
+		agentSwitchLabel?: (agentSwitch: QueueEntryAgentSwitch) => string;
 	}
 
 	let {
@@ -54,6 +56,7 @@
 		onDelete,
 		onMove,
 		announcementsEnabled = true,
+		agentSwitchLabel = (agentSwitch) => agentSwitch.agentId,
 	}: Props = $props();
 
 	type MutationKind = 'pausing' | 'resuming' | 'interrupting' | 'steering' | 'deleting' | 'moving';
@@ -265,7 +268,8 @@
 							{steering}
 							{announcementsEnabled}
 							deleting={mutation?.kind === 'deleting' && mutation.entryId === entry.id}
-							canSteer={canSteer && entry.kind !== 'steer' && Boolean(onSteer)}
+							agentSwitchLabel={entry.agentSwitch ? agentSwitchLabel(entry.agentSwitch) : null}
+							canSteer={canSteer && entry.kind !== 'steer' && !entry.agentSwitch && Boolean(onSteer)}
 							canInterrupt={index === 0 && canInterrupt && !queue.pause && Boolean(onInterrupt)}
 							onSteer={() => {
 								if (onSteer && queue && entries.some((candidate) => candidate.id === entry.id)) {

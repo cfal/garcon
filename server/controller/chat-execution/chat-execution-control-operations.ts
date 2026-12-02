@@ -7,6 +7,7 @@ import {
   type StoredControlInputEntry,
   type StoredQueueSubmissionIdentity,
   type StoredQueueEntry,
+  type QueuedHandoffTarget,
 } from './control-state.ts';
 import { DomainError } from '../../common/domain-error.ts';
 import { createLogger } from '../../common/log.ts';
@@ -82,6 +83,7 @@ export class ChatExecutionControlOperations {
       images: readonly AgentCommandImage[];
       command?: QueueCommandIdentity;
       submission?: StoredQueueSubmissionIdentity;
+      handoffTarget?: QueuedHandoffTarget;
     },
     admissionDeadline: number | null = null,
   ): Promise<QueueCommandMutationResult & { entry: QueueEntry | null }> {
@@ -92,7 +94,9 @@ export class ChatExecutionControlOperations {
         input,
         this.#transitionContext(chatId),
       );
-      if (transition.outcome.status === 'ok' && !transition.outcome.value.duplicate) {
+      // A handoff entry runs in its target's project with its target's selection, which the
+      // caller validated before enqueueing.
+      if (transition.outcome.status === 'ok' && !transition.outcome.value.duplicate && !input.handoffTarget) {
         await this.projectAdmission.assertAvailable(chatId, admissionDeadline);
         if (input.images.length > 0) {
           this.attachmentAdmission.assertSupported(chatId, input.images);

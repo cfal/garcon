@@ -354,6 +354,18 @@ export class SteerCommands {
           await this.#settleQueueFailure(command, error, 'not-sent');
           throw error;
         }
+        // The active turn belongs to the owner this entry hands off from.
+        if (observedEntry.handoffTarget) {
+          const error = new QueueEntrySteerError(
+            'OPERATION_UNSUPPORTED',
+            'Queued messages that switch agents cannot steer the active turn',
+            409,
+            'not-sent',
+            await this.deps.queue.readChatExecutionControl(input.chatId),
+          );
+          await this.#settleQueueFailure(command, error, 'not-sent');
+          throw error;
+        }
         let target: CapturedSteerTarget | null;
         try {
           target = await this.#queueableTarget(input.chatId, observedTarget, deadline);

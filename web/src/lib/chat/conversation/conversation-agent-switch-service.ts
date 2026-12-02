@@ -11,6 +11,9 @@ import type {
 } from './executor-handoff-project.svelte.js';
 import type { ConversationExecutionSelection } from './conversation-execution-selection.js';
 import type { AgentHandoffRequest } from '$shared/chat-command-contracts';
+import { ApiError } from '$lib/api/client.js';
+import { sameAgentOwner, type AgentOwner } from './effective-agent-owner.js';
+import type { PendingAgentHandoff, PendingAgentHandoffs } from './pending-agent-handoffs.svelte.js';
 
 interface AgentSwitchSessions {
 	selectedChat: ChatSessionRecord | null;
@@ -60,6 +63,12 @@ export interface ConversationAgentSwitchDeps {
 		model: ExecutorHandoffModel,
 	): Promise<ExecutorHandoffDestination | null>;
 	commitHandoff(chatId: string, handoff: AgentHandoffRequest): Promise<void>;
+	pendingHandoffs: Pick<PendingAgentHandoffs, 'set' | 'discard'>;
+	currentPendingHandoff(chatId: string): PendingAgentHandoff | null;
+	// The owner once the queue drains: the last queued switch target, else the durable owner.
+	effectiveOwner(chatId: string): AgentOwner;
+	// Shares the predicate that routes a submission to the queue.
+	handoffMustWait(chatId: string): boolean;
 	projectUnavailable(chatId: string): boolean;
 	getExecutionDefaults(
 		agentId: SessionAgentId,
@@ -81,25 +90,28 @@ export class ConversationAgentSwitchService {
 		const version = ++this.#selectionVersion;
 		const durable = this.deps.sessions.selectedChat;
 		if (!durable || durable.id !== chatId) return;
+		const isDraft = this.deps.sessions.isDraft(chatId);
 		const ownershipEpoch = durable.agentOwnershipEpoch;
-		const executorId = effectiveExecutorId(next.executorId ?? durable.executorId);
-		if (
-			!this.deps.sessions.isDraft(chatId) &&
-			next.agentId === durable.agentId &&
-			executorId === effectiveExecutorId(durable.executorId)
-		) {
-			return;
-		}
+		const durableExecutorId = effectiveExecutorId(durable.executorId);
+		const executorId = effectiveExecutorId(next.executorId ?? this.deps.agentState.executorId);
+		if (!isDraft && this.#returnsToEffectiveOwner(chatId, next.agentId, executorId)) return;
 
+		// A pending pick already carries a confirmed destination; other non-draft picks start
+		// from the durable location because a queued switch does not expose its folder.
+		const pending = isDraft ? null : this.deps.currentPendingHandoff(chatId);
+		const baseExecutorId = isDraft
+			? effectiveExecutorId(this.deps.agentState.executorId)
+			: effectiveExecutorId(pending?.selection.executorId ?? durableExecutorId);
 		let agentId = next.agentId;
 		let modelValue = next.modelValue;
-		let projectPath = durable.projectPath;
+		let projectPath = pending?.selection.projectPath ?? durable.projectPath;
 		let model: ResolvedModelSelection;
 		// Agents that cannot update their project path have no other in-place recovery
 		// from an unavailable folder, so a switch away from one also chooses a folder.
-		const chooseFolder = !this.deps.sessions.isDraft(chatId) && this.deps.projectUnavailable(chatId);
-		if (executorId !== effectiveExecutorId(this.deps.agentState.executorId) || chooseFolder) {
-			if (executorId === effectiveExecutorId(durable.executorId)) projectPath = durable.projectPath;
+		const chooseFolder =
+			!isDraft && projectPath === durable.projectPath && this.deps.projectUnavailable(chatId);
+		if (executorId !== baseExecutorId || chooseFolder) {
+			if (executorId === durableExecutorId) projectPath = durable.projectPath;
 			const current = this.deps.agentState;
 			const catalog = this.deps.modelCatalogForExecutor(current.executorId);
 			if (agentId === current.agentId && modelValue === current.model) {
@@ -137,13 +149,7 @@ export class ConversationAgentSwitchService {
 			this.deps.sessions.selectedChat.agentOwnershipEpoch !== ownershipEpoch
 		)
 			return;
-		if (
-			!this.deps.sessions.isDraft(chatId) &&
-			agentId === durable.agentId &&
-			executorId === effectiveExecutorId(durable.executorId)
-		) {
-			return;
-		}
+		if (!isDraft && this.#returnsToEffectiveOwner(chatId, agentId, executorId)) return;
 		const defaults = this.deps.getExecutionDefaults(agentId, executorId);
 		const selection: ConversationExecutionSelection = {
 			executorId,
@@ -158,7 +164,7 @@ export class ConversationAgentSwitchService {
 			agentSettings: defaults.agentSettings,
 		};
 
-		if (this.deps.sessions.isDraft(chatId)) {
+		if (isDraft) {
 			this.#applyAgentState(selection, modelValue);
 			this.deps.sessions.patchDraftStartup(chatId, { ...selection, executorId });
 			this.deps.sessions.patchChat(chatId, selection);
@@ -169,16 +175,36 @@ export class ConversationAgentSwitchService {
 			throw new Error('Literal execution agents cannot receive handoffs. Start a new chat instead.');
 		}
 		const { projectPath: destinationProjectPath, ...target } = selection;
-		await this.deps.commitHandoff(chatId, {
-			target: {
-				...target,
-				...(executorId !== effectiveExecutorId(durable.executorId) ||
-				destinationProjectPath !== durable.projectPath
-					? { projectPath: destinationProjectPath }
-					: {}),
-			},
+		// Names the folder whenever the target leaves the owner it would otherwise inherit one
+		// from, so a queued switch never runs in another executor's folder.
+		const namesFolder =
+			executorId !== durableExecutorId ||
+			executorId !== effectiveExecutorId(this.deps.effectiveOwner(chatId).executorId) ||
+			destinationProjectPath !== durable.projectPath;
+		const handoff: AgentHandoffRequest = {
+			target: { ...target, ...(namesFolder ? { projectPath: destinationProjectPath } : {}) },
 			expectedAgentOwnershipEpoch: ownershipEpoch,
-		});
+		};
+		// Once a pick is pending, later picks replace it rather than committing, so the composer
+		// never switches owner underneath a selection the user is still composing against.
+		const deferred = { request: handoff, selection };
+		if (this.deps.currentPendingHandoff(chatId) || this.deps.handoffMustWait(chatId)) {
+			this.deps.pendingHandoffs.set(chatId, deferred);
+			return;
+		}
+		try {
+			await this.deps.commitHandoff(chatId, handoff);
+		} catch (error) {
+			// Work admitted by another client since the local idle check defers the pick too.
+			if (!(error instanceof ApiError) || error.errorCode !== 'AGENT_HANDOFF_REQUIRES_IDLE') throw error;
+			this.deps.pendingHandoffs.set(chatId, deferred);
+		}
+	}
+
+	#returnsToEffectiveOwner(chatId: string, agentId: string, executorId: string): boolean {
+		if (!sameAgentOwner(this.deps.effectiveOwner(chatId), { agentId, executorId })) return false;
+		this.deps.pendingHandoffs.discard(chatId);
+		return true;
 	}
 
 	#applyAgentState(selection: ConversationExecutionSelection, modelValue?: string): void {

@@ -11,6 +11,7 @@ import type { ApiProtocol, ApiProviderCatalogEntry } from '../../common/api-prov
 import type {
   AgentInterruptAndSendCommandRequest,
   AgentInterruptAndSendResponse,
+  AgentHandoffRequest,
   AgentRunCommandRequest,
   AgentStopCommandRequest,
   AgentStopResponse,
@@ -648,22 +649,28 @@ export class GarconTestClient {
       clientMessageId: input.clientMessageId ?? crypto.randomUUID(),
       chatId: input.chatId,
       command: input.content,
-      handoff: {
-        expectedAgentOwnershipEpoch,
-        target: {
-          ...(input.executorId === undefined ? {} : { executorId: input.executorId }),
-          ...(input.projectPath === undefined ? {} : { projectPath: input.projectPath }),
-          agentId: input.agent.agentId,
-          model: input.agent.provider.model,
-          apiProviderId: input.agent.provider.providerId,
-          modelEndpointId: input.agent.provider.endpointId,
-          modelProtocol: input.agent.provider.protocol,
-          permissionMode: 'default',
-          thinkingMode: 'none',
-          agentSettings: input.agent.agentSettings,
-        },
-      },
+      handoff: this.directHandoffRequest({ ...input, expectedAgentOwnershipEpoch }),
     });
+  }
+
+  directHandoffRequest(
+    input: Pick<DirectHandoffInput, 'agent' | 'executorId' | 'projectPath'> & { expectedAgentOwnershipEpoch: string },
+  ): AgentHandoffRequest {
+    return {
+      expectedAgentOwnershipEpoch: input.expectedAgentOwnershipEpoch,
+      target: {
+        ...(input.executorId === undefined ? {} : { executorId: input.executorId }),
+        ...(input.projectPath === undefined ? {} : { projectPath: input.projectPath }),
+        agentId: input.agent.agentId,
+        model: input.agent.provider.model,
+        apiProviderId: input.agent.provider.providerId,
+        modelEndpointId: input.agent.provider.endpointId,
+        modelProtocol: input.agent.provider.protocol,
+        permissionMode: 'default',
+        thinkingMode: 'none',
+        agentSettings: input.agent.agentSettings,
+      },
+    };
   }
 
   directRunRequest(input: DirectRunInput): Omit<AgentRunCommandRequest, 'transcriptViewId'> {
