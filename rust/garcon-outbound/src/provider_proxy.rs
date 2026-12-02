@@ -1,4 +1,5 @@
-//! Environment proxy selection for Bun's provider requests.
+//! Environment proxy selection for Bun's provider requests, and the CLI's
+//! direct route to a loopback controller or gateway.
 
 use std::net::IpAddr;
 
@@ -97,6 +98,16 @@ impl ProviderProxy {
         }
     }
 
+    /// A CLI request to a loopback controller or gateway never uses a proxy,
+    /// whatever the proxy variables and `NO_PROXY` say, so its bearer token
+    /// stays on the host. Any other target keeps [`Self::for_url`].
+    pub(super) fn for_cli_url(&self, url: &Url) -> Option<String> {
+        if is_loopback_target(url) {
+            return None;
+        }
+        self.for_url(url)
+    }
+
     pub(super) fn for_url(&self, url: &Url) -> Option<String> {
         if self.bypass_all || self.bypass.iter().any(|entry| entry.matches(url)) {
             return None;
@@ -110,9 +121,65 @@ impl ProviderProxy {
     }
 }
 
+/// The literal name `localhost` in any case, with or without a trailing dot,
+/// 127.0.0.0/8, `::1` and IPv4-mapped loopback. Another name, `foo.localhost`
+/// included, reaches loopback only if the resolver says so, so it is not
+/// treated as loopback here.
+fn is_loopback_target(url: &Url) -> bool {
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    if let Ok(ip) = host.trim_matches(['[', ']']).parse::<IpAddr>() {
+        return ip.to_canonical().is_loopback();
+    }
+    host.strip_suffix('.')
+        .unwrap_or(host)
+        .eq_ignore_ascii_case("localhost")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sends_cli_requests_to_loopback_directly_and_others_through_the_proxy() {
+        let proxy = ProviderProxy::from_lookup(|key| match key {
+            "HTTP_PROXY" | "HTTPS_PROXY" | "ALL_PROXY" => {
+                Some("http://proxy.fixture.invalid".into())
+            }
+            _ => None,
+        });
+        for value in [
+            "http://localhost:8080/api",
+            "https://LocalHost./api",
+            "http://127.0.0.1:8080",
+            "http://127.255.255.254",
+            "http://127.1:8080",
+            "http://[::1]:8080",
+            "http://[::ffff:127.0.0.1]:8080",
+            "http://[::ffff:7f00:2]",
+        ] {
+            let url = Url::parse(value).unwrap();
+            assert!(proxy.for_cli_url(&url).is_none(), "{value}");
+            assert!(proxy.for_url(&url).is_some(), "provider {value}");
+        }
+        for value in [
+            "http://garcon-cli.invalid:8080",
+            "http://foo.localhost:8080",
+            "http://localhost.fixture.invalid",
+            "http://128.0.0.1",
+            "http://[::2]",
+            "http://[::127.0.0.1]",
+            "http://[::ffff:10.0.0.1]",
+        ] {
+            let url = Url::parse(value).unwrap();
+            assert_eq!(
+                proxy.for_cli_url(&url).as_deref(),
+                Some("http://proxy.fixture.invalid"),
+                "{value}"
+            );
+        }
+    }
 
     #[test]
     fn uses_nonempty_lowercase_values_before_uppercase_values_and_all_proxy() {

@@ -12,6 +12,7 @@ import {
   type CliRuntimeDescriptor,
 } from '@garcon/common/server-runtime';
 import { CliError } from './errors.js';
+import { cliRequestInit } from './loopback-requests.js';
 import { parseBasePath } from '@garcon/common/base-path';
 
 const RUNTIME_PROBE_TIMEOUT_MS = 5_000;
@@ -137,11 +138,12 @@ export async function probeRuntime(
   const challenge = crypto.randomBytes(32).toString('base64url');
   let response: Response;
   try {
-    response = await fetchFn(`${baseUrl}/api/v1/runtime?challenge=${encodeURIComponent(challenge)}`, {
+    const url = `${baseUrl}/api/v1/runtime?challenge=${encodeURIComponent(challenge)}`;
+    response = await fetchFn(url, cliRequestInit(url, {
       headers: { Accept: 'application/json' },
       redirect: 'error',
       signal: requestSignal,
-    });
+    }));
   } catch (error) {
     if (signal?.aborted) throw error;
     throw new CliError('runtime verification', 'runtime probe could not reach the server', 3, {
@@ -196,11 +198,12 @@ async function connectRuntime(candidate: RuntimeCandidate, options: RuntimeDisco
   const { descriptor, baseUrl } = endpoint;
   assertServerUrl(options.serverUrl, baseUrl);
   const fetchFn = dependencies.fetch ?? fetch;
-  const response = await fetchFn(`${baseUrl}/api/v1/cli/context`, {
+  const contextUrl = `${baseUrl}/api/v1/cli/context`;
+  const response = await fetchFn(contextUrl, cliRequestInit(contextUrl, {
     headers: { Accept: 'application/json', Authorization: `Bearer ${descriptor.localCapability}` },
     redirect: 'error',
     signal: AbortSignal.any([AbortSignal.timeout(RUNTIME_PROBE_TIMEOUT_MS), ...(options.signal ? [options.signal] : [])]),
-  });
+  }));
   if (!response.ok) throw new CliError('discovery', `CLI context unavailable (HTTP ${response.status})`, 3);
   const context = parseCliContext(await response.json());
   if ('workspaceDir' in descriptor && context.serverInstanceId !== descriptor.instanceId) {

@@ -683,6 +683,10 @@ try {
     if (mode === 'unsupported-schema') await writeFile(descriptorPath, JSON.stringify({ ...descriptor, schemaVersion: 2 }));
     const original = [process.execPath, 'cli/main.ts', '--config-dir', root, '--runtime', 'controller', 'list', 'agents', '--json'];
     const expected = await run(original);
+    // A loopback controller is reached directly whatever the proxy variables say.
+    if (mode === 'proxy' && (expected.proxyRequests !== 0 || expected.status !== 0)) {
+      throw new Error(`A loopback CLI request used the proxy: ${JSON.stringify(expected)}`);
+    }
     output.push(expected);
     if (rust) {
       const actual = await run([...rust, 'list', 'agents', '--json']);
@@ -693,15 +697,19 @@ try {
   }
   await writeFile(descriptorPath, JSON.stringify(descriptor));
   const base = [process.execPath, 'cli/main.ts', '--config-dir', root, '--runtime', 'controller'];
-  for (mode of ['gateway-list', 'gateway-lookup', 'gateway-ticket-default', 'gateway-denied']) {
+  for (mode of ['gateway-list', 'gateway-proxy', 'gateway-lookup', 'gateway-ticket-default', 'gateway-denied']) {
     const args = ['--config-dir', gatewayRoot, '--runtime', 'executor',
       ...(mode === 'gateway-lookup' ? ['lookup-native-session', 'synthetic-native']
         : mode === 'gateway-ticket-default' ? ['ticket', 'create', '--title', 'Synthetic task', '--cwd', root, '--json']
         : ['list', 'agents', '--json'])];
     const expected = await run([process.execPath, 'cli/main.ts', ...args]);
     output.push(expected);
+    // The executor's loopback gateway is reached directly whatever the proxy variables say.
+    if (mode === 'gateway-proxy' && expected.proxyRequests !== 0) {
+      throw new Error(`A loopback gateway request used the proxy: ${JSON.stringify(expected)}`);
+    }
     if (mode !== 'gateway-denied') {
-      const path = mode === 'gateway-list' ? '/api/v1/models' : mode === 'gateway-lookup' ? '/api/v1/chats/lookup-native-session' : '/api/v1/tickets/project-default';
+      const path = mode === 'gateway-list' || mode === 'gateway-proxy' ? '/api/v1/models' : mode === 'gateway-lookup' ? '/api/v1/chats/lookup-native-session' : '/api/v1/tickets/project-default';
       const target = expected.targetRequests.find((entry) => entry.path === path);
       const selected = target?.body ? JSON.parse(target.body).executorId : new URLSearchParams(target?.query).get('executorId');
       if (expected.status !== 0 || selected !== executorId || target?.instance !== instanceId) {
@@ -1656,7 +1664,7 @@ async function run(args: string[]) {
   submittedBody = undefined;
   submissionCount = 0;
   controlRouteTimes = [];
-  const proxyUrl = mode === 'proxy' || mode === 'no-proxy' ? proxy.url.origin : '';
+  const proxyUrl = mode === 'proxy' || mode === 'no-proxy' || mode === 'gateway-proxy' ? proxy.url.origin : '';
   const noProxy = mode === 'no-proxy' ? '127.0.0.1' : '';
   const env = { ...process.env, HTTP_PROXY: proxyUrl, http_proxy: proxyUrl,
     HTTPS_PROXY: proxyUrl, https_proxy: proxyUrl, ALL_PROXY: proxyUrl, all_proxy: proxyUrl, NO_PROXY: noProxy, no_proxy: noProxy };

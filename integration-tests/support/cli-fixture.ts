@@ -53,10 +53,11 @@ export async function runCli(
   fixture: IntegrationFixture,
   arguments_: readonly string[],
   runtime = cliRuntime(fixture),
+  environment: Record<string, string> = {},
 ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
   const child = spawnCli([...cliConnectionArguments(fixture, runtime), ...arguments_], {
     cwd: REPO_ROOT,
-    env: cliEnvironment({ HOME: cliDirectories(fixture, runtime).home }),
+    env: cliEnvironment({ HOME: cliDirectories(fixture, runtime).home, ...environment }),
     stdin: 'ignore',
     stdout: 'pipe',
     stderr: 'pipe',
