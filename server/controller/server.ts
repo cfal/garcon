@@ -227,6 +227,7 @@ export async function startServer(): Promise<void> {
         return providerAccess.resolveCredential(executorId, reference);
       },
     });
+    const isExecutorConfigured = (executorId: string) => executorId === 'local' || executors.config.get(executorId) !== null;
     const retainExecutorReferences = executors.retainReferences;
     const retainProviderReferences = apiProviderStore.referenceWrites.retain;
     const providerPolicy = createApiProviderPolicy(apiProviderStore, executors, workspaceDir);
@@ -322,7 +323,7 @@ export async function startServer(): Promise<void> {
       registry: chatRegistry,
       integrations: directory,
       ledger: transcriptLedger,
-      isExecutorConfigured: (executorId) => executorId === 'local' || executors.config.get(executorId) !== null,
+      isExecutorConfigured,
     });
     // Persists the version before ownership recovery can remove chats and rewrite the migrated registry.
     await workspaceMigrations.finish();
@@ -556,7 +557,7 @@ export async function startServer(): Promise<void> {
     transcriptLedger.subscribeRunEndedCommitted((chatId, runId) => queue.markRunTerminalCommitted(chatId, runId));
     queuedAgentHandoffs = new QueuedAgentHandoffs({ chats: chatRegistry, execution: queue, handoffs, chatMutationLock,
       isExecutorReady: (executorId) => executors.isReady(executorId),
-      isExecutorConfigured: (executorId) => executorId === 'local' || executors.config.get(executorId) !== null,
+      isExecutorConfigured,
       onExecutorReady: (listener) => executors.onAvailabilityChanged((id, availability) => availability === 'ready' && listener(id)),
       currentTranscriptViewId: (chatId, signal) => agentRegistry.currentTranscriptViewId(chatId, signal) });
     executionQueries = queue;

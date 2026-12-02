@@ -3,6 +3,7 @@ import type { RunAgentTurnOptions } from '../agents/session-types.ts';
 import {
   hasPendingTurnInput,
   nextQueuedTurn,
+  type StoredChatExecutionControlState,
   type StoredControlInputEntry,
   type StoredQueueEntry,
 } from './control-state.ts';
@@ -91,9 +92,14 @@ export class QueueDrainer {
   constructor(private readonly deps: QueueDispatchDeps) {}
 
   #shouldHalt(chatId: string): boolean {
+    return this.deps.callbacks.canDispatch?.(chatId) === false || this.#mustStop(chatId);
+  }
+
+  // A handoff is ledger-based and does not need the current owner's executor, so only these
+  // stop a drain before it can hand the chat off.
+  #mustStop(chatId: string): boolean {
     const { ownership, turnRunner, callbacks } = this.deps;
     return callbacks.isShuttingDown()
-      || callbacks.canDispatch?.(chatId) === false
       || ownership.hasSuppression(chatId, 'abort')
       || ownership.hasSuppression(chatId, 'deletion')
       || ownership.hasSuppression(chatId, 'manual-stop')
@@ -129,6 +135,11 @@ export class QueueDrainer {
     this.deps.callbacks.publishTurnFailed(chatId, error instanceof Error ? error.message : String(error), options);
   }
 
+  handsOffNext(chatId: string, control: StoredChatExecutionControlState): boolean {
+    const next = nextQueuedTurn(control);
+    return next !== null && this.#awaitsHandoff(chatId, next);
+  }
+
   #awaitsHandoff(chatId: string, entry: StoredQueueEntry): boolean {
     if (!entry.owner) return false;
     const current = this.deps.queuedAgentHandoff.currentOwner(chatId);
@@ -139,7 +150,7 @@ export class QueueDrainer {
     const { ownership, controls, callbacks } = this.deps;
     const halted = new Error('Queue dispatch halted before admission');
     const handoffFirst = new Error('Queued entry hands off before dispatch');
-    while (!this.#shouldHalt(chatId)) {
+    while (!this.#mustStop(chatId)) {
       const lingering = ownership.attempt(chatId);
       if (lingering) {
         const control = await controls.read(chatId);
@@ -155,10 +166,11 @@ export class QueueDrainer {
       }
       if (
         pending.entries.some((entry) => entry.status === 'steering')
-        || this.#shouldHalt(chatId)
+        || this.#mustStop(chatId)
       ) return;
       const next = nextQueuedTurn(pending);
       if (next && this.#awaitsHandoff(chatId, next)) return { kind: 'agent-handoff', entryId: next.id };
+      if (this.#shouldHalt(chatId)) return;
       if (pending.entries.length > 0) {
         try {
           await this.deps.projectAdmission.assertAvailable(chatId, null);

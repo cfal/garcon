@@ -395,6 +395,25 @@ describe('ChatExecutionCoordinator', () => {
     expect(runs).toEqual(['second on codex']);
   });
 
+  it('hands off away from an owner whose executor cannot dispatch', async () => {
+    let owner = { agentId: 'claude', executorId: 'offline-worker' };
+    const runs = [];
+    const fixture = createFixture({
+      canDispatch: () => owner.executorId !== 'offline-worker',
+      turnRunner: { runAgentTurn: mock(async (_chatId, content) => { runs.push(`${content} on ${owner.agentId}`); }) },
+      queuedAgentHandoff: {
+        currentOwner: () => owner,
+        commit: async () => { owner = { agentId: 'codex', executorId: 'local' }; return 'committed'; },
+      },
+    });
+    coordinator = fixture.coordinator;
+    await enqueueSwitchingEntry('switch', 'second', 'codex');
+
+    await waitFor(() => runs.length === 1);
+
+    expect(runs).toEqual(['second on codex']);
+  });
+
   it('pauses at a queued entry whose handoff fails and keeps it queued', async () => {
     const failures = [];
     const fixture = createFixture({

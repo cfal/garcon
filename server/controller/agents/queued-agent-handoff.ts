@@ -178,7 +178,9 @@ export class QueuedAgentHandoffs {
           });
           return 'committed';
         } catch (error) {
+          // Ownership recovery may have moved the chat after its source was read.
           if (error instanceof QueuedHandoffSupersededError) return 'superseded';
+          if (error instanceof DomainError && error.code === 'STALE_CHAT_OWNERSHIP') return 'superseded';
           if (error instanceof DomainError && error.code === 'OWNERSHIP_TRANSFER_PENDING') {
             this.#waiting.set(input.chatId, { kind: 'recovery' });
             return 'deferred';

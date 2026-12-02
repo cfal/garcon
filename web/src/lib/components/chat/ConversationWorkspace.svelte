@@ -377,8 +377,8 @@
 	const executionSettingsLocked = $derived(
 		controller.executionSettingsLocked(sessions.selectedChatId),
 	);
-	const queuesForAnotherOwner = $derived(
-		controller.queuesForAnotherOwner(sessions.selectedChatId),
+	const inheritsQueuedOwner = $derived(
+		controller.inheritsQueuedOwner(sessions.selectedChatId),
 	);
 	function allowsConversationalActions(chatId: string): boolean {
 		const chat = sessions.byId[chatId];
@@ -436,10 +436,15 @@
 		const chatId = sessions.selectedChatId;
 		// The selected record may hydrate after the route-selected ID.
 		void sessions.selectedChat;
-		// Queued switches and pending picks change the displayed owner without a record change.
-		void conversationUi.getExecutionControl(chatId);
-		void controller.pendingAgentHandoff(chatId);
 		untrack(() => controller.handleChatSwitchIfChanged(chatId));
+	});
+
+	// Queued switches and pending picks change the displayed owner without a record change. The
+	// selection keeps its identity while its inputs are unchanged, so other queue updates stop here.
+	const displayedSelection = $derived(controller.displayedSelection(sessions.selectedChatId));
+	$effect(() => {
+		void displayedSelection;
+		untrack(() => controller.reconcileDisplayedSelection());
 	});
 
 	$effect(() => {
@@ -628,7 +633,7 @@
 				if (chatId) controller.discardPendingAgentHandoff(chatId);
 			}}
 			{executionSettingsLocked}
-			{queuesForAnotherOwner}
+			{inheritsQueuedOwner}
 			requiresQueuedSubmission={composerRequiresQueuedSubmission}
 			{composerEditorOpenRequestId}
 			onsubmit={onSubmit}

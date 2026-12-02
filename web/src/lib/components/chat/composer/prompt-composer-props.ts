@@ -24,8 +24,8 @@ export interface PromptComposerProps {
 	onCancelPendingAgentSwitch?: () => void;
 	// Disables owner-specific settings while the picker shows a queued switch target.
 	executionSettingsLocked?: boolean;
-	// The next message queues for another owner, whose availability does not gate sending.
-	queuesForAnotherOwner?: boolean;
+	// The next message queues on a queued switch's owner, whose availability does not gate sending.
+	inheritsQueuedOwner?: boolean;
 	requiresQueuedSubmission?: boolean;
 	isVisible?: boolean;
 	isPresented?: boolean;

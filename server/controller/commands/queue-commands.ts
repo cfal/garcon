@@ -308,7 +308,11 @@ export class QueueCommands {
     };
     const observed = await this.deps.ledger.observe(acceptance);
     let owner: QueuedTurnOwner | undefined;
-    if (!observed || (observed.kind === 'duplicate' && observed.record.status === 'accepted')) {
+    // A retry whose entry is already queued resolves to that entry without revalidating it.
+    const alreadyQueued = (await this.deps.queue.readChatExecutionControl(input.chatId)).entries.some((entry) => (
+      entry.submission?.clientMessageId === input.clientMessageId && entry.submission.transcriptViewId === input.transcriptViewId
+    ));
+    if (!alreadyQueued && (!observed || (observed.kind === 'duplicate' && observed.record.status === 'accepted'))) {
       this.assertQueueSelection(input);
       owner = await this.queuedTurnOwner(input, deadline);
     }

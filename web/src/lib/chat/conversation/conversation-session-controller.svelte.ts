@@ -201,14 +201,16 @@ export class ConversationSessionController {
 		return this.#agentTarget.executionSettingsLocked(chatId);
 	}
 
-	// A message that queues for another owner is admitted by the controller and handed off once
-	// that owner is ready, so the owner's availability does not gate sending it.
-	queuesForAnotherOwner(chatId: string | null): boolean {
-		return (
-			chatId !== null &&
-			this.#agentTarget.nextMessageChangesOwner(chatId) &&
-			this.#agentTarget.handoffMustWait(chatId)
-		);
+	inheritsQueuedOwner(chatId: string | null): boolean {
+		return this.#agentTarget.inheritsQueuedOwner(chatId);
+	}
+
+	displayedSelection(chatId: string | null): ConversationExecutionSelection | null {
+		return chatId ? this.#agentTarget.displayedSelection(chatId) : null;
+	}
+
+	reconcileDisplayedSelection(): void {
+		this.#reconcileExecutionSelection(this.deps.sessions.selectedChatId);
 	}
 
 	#executionSelectionForChat(chatId: string): ConversationExecutionSelection | null {
@@ -293,8 +295,7 @@ export class ConversationSessionController {
 		if (displayed) this.#applyExecutionSelection(displayed);
 	}
 
-	// Deduplicates chat-switch calls so the component effect can be stateless. The effect also
-	// reruns for queue and pending-pick changes, which can change the displayed owner.
+	// Deduplicates chat-switch calls so the component effect can be stateless.
 	handleChatSwitchIfChanged(chatId: string | null): void {
 		this.#agentTarget.prune();
 		if (this.executorHandoff.target && this.executorHandoff.target.chatId !== chatId)
@@ -610,9 +611,9 @@ export class ConversationSessionController {
 		const executorId = selection.executorId ?? 'local';
 		const agent = deps.modelCatalogForExecutor(executorId).getAgent(selection.agentId ?? '');
 		// Evaluated only when an owner check would block, so other routes never consult the queue.
-		const queuesForOtherOwner = () =>
-			deps.sessions.selectedChatId === chatId && this.queuesForAnotherOwner(chatId);
-		if (!agent && !queuesForOtherOwner())
+		const inheritsQueuedOwner = () =>
+			deps.sessions.selectedChatId === chatId && this.inheritsQueuedOwner(chatId);
+		if (!agent && !inheritsQueuedOwner())
 			return isDraft && source === 'automatic-start' ? rejectUnavailableDraftStart(deps, chatId) : 'no-op';
 		// Handoff targets are never literal, so an owner whose catalog is offline converses.
 		const executionPolicy = agent?.executionPolicy ?? 'conversation';
@@ -634,7 +635,7 @@ export class ConversationSessionController {
 			(isDraft || !isControllerSlashCommand(text, executionPolicy)) &&
 			(!deps.canSubmitToExecutor(executorId) ||
 				!isCustomProviderSelectionAvailable(deps.modelCatalogForExecutor(executorId), selection)) &&
-			!queuesForOtherOwner()
+			!inheritsQueuedOwner()
 		) {
 			return selected.status === 'draft' && source === 'automatic-start'
 				? rejectUnavailableDraftStart(deps, chatId)

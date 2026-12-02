@@ -5806,8 +5806,8 @@ describe('ConversationSessionController', () => {
 
 		function pickCodex(controller: ConversationSessionController): void {
 			controller.handleModelSelectionChange({ agentId: 'codex', modelValue: 'gpt-5.5' });
-			// Mirrors the workspace effect, which reruns when the pending pick changes.
-			controller.handleChatSwitchIfChanged('chat-1');
+			// Mirrors the workspace effect, which reruns when the displayed selection changes.
+			controller.reconcileDisplayedSelection();
 		}
 
 		function queuedResponse() {
@@ -6164,7 +6164,7 @@ describe('ConversationSessionController', () => {
 			deps.canSubmitToExecutor.mockImplementation((executorId) => executorId === 'local');
 			controller.handleChatSwitchIfChanged('chat-1');
 			expect(deps.agentState.executorId).toBe(remote);
-			expect(controller.queuesForAnotherOwner('chat-1')).toBe(true);
+			expect(controller.inheritsQueuedOwner('chat-1')).toBe(true);
 			deps.composerState.inputText = 'Run when the worker is back';
 			mockCreateQueuedInput.mockResolvedValueOnce(queuedResponse());
 
@@ -6173,6 +6173,22 @@ describe('ConversationSessionController', () => {
 			expect(mockCreateQueuedInput).toHaveBeenCalledWith(
 				expect.objectContaining({ content: 'Run when the worker is back' }),
 			);
+		});
+
+		it('gates a queued message carrying a pick on the pick target executor', async () => {
+			const remote = '22222222-2222-4222-8222-222222222222';
+			const { deps, controller } = busyController();
+			controller.handleModelSelectionChange({ executorId: remote, agentId: 'claude', modelValue: 'sonnet' });
+			await controller.executorHandoff.confirm('/worker/project');
+			await vi.waitFor(() => expect(controller.pendingAgentHandoff('chat-1')).not.toBeNull());
+			controller.reconcileDisplayedSelection();
+			deps.canSubmitToExecutor.mockImplementation((executorId) => executorId === 'local');
+			deps.composerState.inputText = 'Needs the worker now';
+
+			expect(controller.inheritsQueuedOwner('chat-1')).toBe(false);
+			expect(await controller.submitForChat('chat-1')).toBe('no-op');
+			expect(mockCreateQueuedInput).not.toHaveBeenCalled();
+			expect(deps.composerState.inputText).toBe('Needs the worker now');
 		});
 
 		it('keeps the displayed queued owner across equivalent queue updates', () => {

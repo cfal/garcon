@@ -346,7 +346,7 @@ export class ChatExecutionCoordinator extends EventEmitter<ChatExecutionCoordina
       }
       return;
     }
-    const dispatchBlocked = Boolean(queue.pause) || !this.#canDispatch(chatId);
+    const dispatchBlocked = Boolean(queue.pause) || (!this.#canDispatch(chatId) && !this.#queueDrainer.handsOffNext(chatId, queue));
     const hasQueued = !dispatchBlocked && (
       queue.controlEntries.length > 0
       || queue.entries.some((entry) => entry.status === 'queued')

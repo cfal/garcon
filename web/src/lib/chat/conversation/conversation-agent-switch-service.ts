@@ -152,7 +152,9 @@ export class ConversationAgentSwitchService {
 			this.deps.sessions.selectedChat.agentOwnershipEpoch !== ownershipEpoch
 		)
 			return;
-		if (!isDraft && this.#returnsToEffectiveOwner(chatId, agentId, executorId)) return;
+		// A draft that started while the destination dialog was open is handed off, not patched.
+		const draftNow = this.deps.sessions.isDraft(chatId);
+		if (!draftNow && this.#returnsToEffectiveOwner(chatId, agentId, executorId)) return;
 		const defaults = this.deps.getExecutionDefaults(agentId, executorId);
 		const selection: ConversationExecutionSelection = {
 			executorId,
@@ -167,7 +169,7 @@ export class ConversationAgentSwitchService {
 			agentSettings: defaults.agentSettings,
 		};
 
-		if (isDraft) {
+		if (draftNow) {
 			this.#applyAgentState(selection, modelValue);
 			this.deps.sessions.patchDraftStartup(chatId, { ...selection, executorId });
 			this.deps.sessions.patchChat(chatId, selection);

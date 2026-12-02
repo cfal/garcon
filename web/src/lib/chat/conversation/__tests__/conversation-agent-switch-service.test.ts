@@ -261,6 +261,26 @@ describe('ConversationAgentSwitchService', () => {
 		expect(deps.commitHandoff).not.toHaveBeenCalled();
 	});
 
+	it('hands off a draft that started while the destination dialog was open', async () => {
+		const { deps, service, chat } = harness();
+		chat.status = 'draft';
+		const confirmation = Promise.withResolvers<ExecutorHandoffDestination | null>();
+		deps.chooseDestination.mockReturnValueOnce(confirmation.promise);
+		const switching = service.switchAgent('chat-1', {
+			executorId: remote,
+			agentId: 'claude',
+			modelValue: 'sonnet',
+		});
+		chat.status = 'running';
+		confirmation.resolve({ projectPath: '/remote', selection: model });
+		await switching;
+		expect(deps.sessions.patchDraftStartup).not.toHaveBeenCalled();
+		expect(deps.commitHandoff).toHaveBeenCalledWith(
+			'chat-1',
+			expect.objectContaining({ target: expect.objectContaining({ executorId: remote }) }),
+		);
+	});
+
 	it('updates unstarted draft configuration without a server handoff', async () => {
 		const { deps, service, chat, agentState } = harness();
 		chat.status = 'draft';

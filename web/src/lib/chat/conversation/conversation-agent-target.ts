@@ -38,27 +38,12 @@ interface DisplayInputs {
 	queued: QueueEntryOwner | null;
 }
 
-function sameQueuedOwner(left: QueueEntryOwner | null, right: QueueEntryOwner | null): boolean {
-	if (left === right) return true;
-	if (!left || !right) return false;
-	const { agentSettings: leftSettings, ...leftFields } = left;
-	const { agentSettings: rightSettings, ...rightFields } = right;
-	const keys = new Set([...Object.keys(leftFields), ...Object.keys(rightFields)]);
-	for (const key of keys) {
-		if (leftFields[key as keyof typeof leftFields] !== rightFields[key as keyof typeof rightFields])
-			return false;
-	}
-	return (
-		leftSettings === rightSettings ||
-		stableJsonStringify(leftSettings ?? null) === stableJsonStringify(rightSettings ?? null)
-	);
-}
-
 function sameDisplayInputs(left: DisplayInputs, right: DisplayInputs): boolean {
 	return (
 		left.chat === right.chat &&
 		left.pending === right.pending &&
-		sameQueuedOwner(left.queued, right.queued)
+		(left.queued === right.queued ||
+			stableJsonStringify(left.queued) === stableJsonStringify(right.queued))
 	);
 }
 
@@ -142,6 +127,18 @@ export class ConversationAgentTarget {
 	// must not steer the current turn.
 	nextMessageChangesOwner(chatId: string): boolean {
 		return this.pending(chatId) !== null || this.#ownerSwitchQueued(chatId);
+	}
+
+	// A busy chat's message without a pick queues on the queued switch's owner, which the
+	// server does not revalidate, so that owner's availability does not gate sending it. A
+	// carried pick is validated at enqueue and gates like a direct send.
+	inheritsQueuedOwner(chatId: string | null): boolean {
+		return (
+			chatId !== null &&
+			!this.pending(chatId) &&
+			this.#ownerSwitchQueued(chatId) &&
+			this.handoffMustWait(chatId)
+		);
 	}
 
 	effectiveOwner(chatId: string): AgentOwnerLocation {
