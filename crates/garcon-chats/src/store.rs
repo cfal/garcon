@@ -295,6 +295,22 @@ impl ChatRegistry {
             .collect()
     }
 
+    /// Lends every chat to `read` without copying the entries. `read` may
+    /// query the registry but must not change it.
+    pub fn read_all_chats<R>(
+        &self,
+        read: impl for<'a> FnOnce(&mut dyn Iterator<Item = (&'a ChatId, &'a ChatRegistryEntry)>) -> R,
+    ) -> R {
+        let state = self.state.borrow();
+        read(
+            &mut state
+                .snapshot
+                .sessions
+                .iter()
+                .map(|(id, stored)| (id, &stored.entry)),
+        )
+    }
+
     pub fn list_chat_ids(&self) -> Vec<ChatId> {
         self.state
             .borrow()
