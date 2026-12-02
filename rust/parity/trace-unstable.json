@@ -1505,13 +1505,6 @@
   },
   {
     "lane": "worker-dials",
-    "suite": "integration-tests/tests/server/shell-continuity.test.ts",
-    "test": "Shell output and side effects survive reconnect without replay (remote-executor-dials)",
-    "path": "$.broadcasts",
-    "reason": "Two orders in three held Bun captures: runs 1/2 have 50 socket-1 frames and run 3 has 47. Reconnect sometimes publishes a brief running/working pair plus another executor-state frame before replay; optimized native matches the 47-frame original's contract tracks."
-  },
-  {
-    "lane": "worker-dials",
     "suite": "integration-tests/tests/server/scripted-agent-commands.test.ts",
     "test": "scripted provider agent commands > claude reports exact snapshot-child results and repairs a malformed resume with literal prompts through its real binary",
     "path": "$.broadcasts",

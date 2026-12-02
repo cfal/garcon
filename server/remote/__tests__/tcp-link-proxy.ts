@@ -22,10 +22,23 @@ export async function tcpLinkProxy(target: URL) {
   let rate: number | null = null;
   let silent = false;
   let refusing = false;
+  let holding = false;
+  const heldClients = new Set<Socket>();
   let corrupting = false;
   let connections = 0;
   const server = createServer(client => {
     if (refusing) { client.destroy(); return; }
+    if (holding) {
+      // Accepted but unanswered: the dialer's bytes wait here until release.
+      client.pause();
+      heldClients.add(client); sockets.add(client);
+      const drop = () => { heldClients.delete(client); sockets.delete(client); };
+      client.once('close', drop); client.once('error', drop);
+      return;
+    }
+    attach(client);
+  });
+  const attach = (client: Socket) => {
     const id = ++connections;
     const upstream = connect(Number(target.port), target.hostname);
     sockets.add(client); sockets.add(upstream);
@@ -71,6 +84,7 @@ export async function tcpLinkProxy(target: URL) {
       });
     };
     forward(client, upstream); forward(upstream, client);
+    client.resume();
     const close = () => {
       paths.delete(id);
       held.clear();
@@ -105,7 +119,7 @@ export async function tcpLinkProxy(target: URL) {
         });
       },
     });
-  });
+  };
   await new Promise<void>(resolve => server.listen(0, '0.0.0.0', resolve));
   const url = new URL(target.href);
   url.hostname = '127.0.0.1';
@@ -113,6 +127,7 @@ export async function tcpLinkProxy(target: URL) {
   return {
     url: url.href,
     get connections() { return connections; },
+    get heldConnections() { return heldClients.size; },
     get activeConnectionIds() { return [...paths.keys()]; },
     capture(id: number): ProxyConnection {
       const connection = paths.get(id);
@@ -128,6 +143,15 @@ export async function tcpLinkProxy(target: URL) {
     // Keeps a lost link down: redials are closed until connections are accepted again.
     refuseConnections() { refusing = true; },
     acceptConnections() { refusing = false; },
+    // Accepts new connections without answering them, so an immediate redial
+    // waits instead of failing; release connects them to the target in order.
+    holdConnections() { holding = true; },
+    releaseConnections() {
+      holding = false;
+      const held = [...heldClients];
+      heldClients.clear();
+      for (const client of held) if (!client.destroyed) attach(client);
+    },
     disconnect() { for (const socket of sockets) socket.destroy(); },
     async close() {
       for (const timer of timers) clearTimeout(timer);
