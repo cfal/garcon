@@ -57,13 +57,11 @@ COPY rust/parity/package.json rust/parity/
 RUN bun install --frozen-lockfile --filter '!garcon-native'
 
 COPY common/ common/
-COPY cli/ cli/
-COPY server/ server/
-COPY server-agents/ server-agents/
 COPY scripts/ scripts/
 COPY web/ web/
 
-RUN bun run build
+# The image needs only the web app; the build's input-hash marker serves source checkouts.
+RUN bun run build && rm -f web/build/.garcon-build-input-hash
 
 # Builds on the build platform; the arm64 image's binaries are cross-compiled, not emulated.
 FROM --platform=$BUILDPLATFORM ${RUST_IMAGE} AS rust-build
@@ -199,6 +197,7 @@ ENV CODEX_HOME="${HOME}/.codex"
 ENV GARCON_CONFIG_DIR="${HOME}/.garcon"
 ENV GARCON_BIND_ADDRESS=0.0.0.0
 ENV GARCON_PORT=8080
+ENV GARCON_WEB_BUILD_DIR=/app/web/build
 ENV GARCON_PROJECT_BASE_DIR=/projects
 ENV GIT_CONFIG_GLOBAL="${HOME}/.config/git/config"
 ENV PI_CODING_AGENT_DIR="${HOME}/.pi/agent"

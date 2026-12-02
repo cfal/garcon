@@ -94,6 +94,12 @@ describe('Docker contract', () => {
       'COPY --from=rust-build /app/dist/rust/bin/ /usr/local/bin/',
     ]);
     expect(runtime).toContain('RUN garcon-cli --help > /dev/null');
+    expect(runtime).toMatch(/^ENV GARCON_WEB_BUILD_DIR=\/app\/web\/build$/m);
+    const build = stages.find(stage => stage.startsWith('base AS build\n')) ?? '';
+    expect(copies(build.slice(build.indexOf('RUN bun install')))).toEqual([
+      'COPY common/ common/', 'COPY scripts/ scripts/', 'COPY web/ web/',
+    ]);
+    expect(build).toContain('RUN bun run build && rm -f web/build/.garcon-build-input-hash');
     expect(dockerfile).not.toContain('ENTRYPOINT');
     expect(dockerfile).not.toContain('docker/garcon-cli');
   });
@@ -286,11 +292,13 @@ describe('Docker contract', () => {
 
   test('smokes the candidate Docker image before merging packaging changes', () => {
     const workflow = Bun.YAML.parse(dockerPublishWorkflow);
-    expect(workflow.on.pull_request.paths).toContain('Dockerfile');
-    expect(workflow.on.pull_request.paths).toContain('cli/**');
-    for (const path of ['rust/**', 'scripts/rust-packaging.js', 'scripts/web-build-cache.js']) {
-      expect(workflow.on.pull_request.paths).toContain(path);
+    const paths = workflow.on.pull_request.paths;
+    for (const path of ['Dockerfile', 'common/**', 'web/**', '**/package.json', 'bun.lock', 'rust/**',
+      'scripts/build-web.js', 'scripts/runtime-shell.ts', 'scripts/rust-packaging.js', 'scripts/web-build-cache.js']) {
+      expect(paths).toContain(path);
     }
+    // The image carries only the web build and the native binaries.
+    for (const path of ['docker/**', 'cli/**', 'server/**', 'server-agents/**']) expect(paths).not.toContain(path);
     const verify = workflow.jobs.verify_pr;
     expect(verify['timeout-minutes']).toBe(60);
     expect(verify.if).toBe("github.event_name == 'pull_request'");

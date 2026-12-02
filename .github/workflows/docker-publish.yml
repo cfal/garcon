@@ -5,17 +5,16 @@ on:
     paths:
       - Dockerfile
       - .dockerignore
-      - docker/**
       - docker-compose*.yml
-      - cli/**
       - common/**
-      - server/**
-      - server-agents/**
-      - package.json
+      - web/**
+      - '**/package.json'
       - bun.lock
       - bunfig.toml
       - patches/**
       - rust/**
+      - scripts/build-web.js
+      - scripts/runtime-shell.ts
       - scripts/rust-packaging.js
       - scripts/web-build-cache.js
       - scripts/smoke-docker.js
