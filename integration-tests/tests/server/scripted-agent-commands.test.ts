@@ -403,6 +403,7 @@ describe('scripted provider agent commands', () => {
               : input.endsWith(result));
             expect(deliveries).toHaveLength(1);
             expect(deliveries[0]!.split(result)).toHaveLength(2);
+            if (claudeCommandEnd) expect(deliveries[0]).toContain(start.command);
             expect(JSON.stringify(transcript.messages)).not.toContain('<garcon-start-agent');
             expect(JSON.stringify(transcript.messages)).not.toContain('<garcon-schedule');
             if (createsChild) {
