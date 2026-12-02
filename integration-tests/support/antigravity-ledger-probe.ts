@@ -17,7 +17,7 @@ interface StoredRow {
 }
 
 interface Observation {
-  method: 'source-start' | 'initialize' | 'session/new' | 'session/resume' | 'session/prompt' | 'prompt-writing';
+  method: 'source-start' | 'initialize' | 'session/new' | 'session/resume' | 'session/prompt' | 'prompt-writing' | 'cancel-suppressed';
   source: string;
   texts: string[];
   rows: StoredRow[];
@@ -137,6 +137,7 @@ async function relayInput(source: string): Promise<void> {
   const address = readFileSync(join(home, 'agy-ledger-address'), 'utf8');
   const observations = join(home, 'agy-ledger-observations.jsonl');
   const hold = join(home, 'agy-hold-prompt');
+  const suppressCancel = join(home, 'agy-suppress-cancel');
   const chunk = Buffer.allocUnsafe(65_536);
   function record(method: Observation['method'], texts: string[] = []): void {
     const observation: Observation = { method, source, texts, rows: committedRows(address) };
@@ -164,9 +165,10 @@ async function relayInput(source: string): Promise<void> {
         const texts = params?.prompt?.flatMap(part => part.type === 'text' && part.text ? [part.text] : []) ?? [];
         record(method, texts);
       }
-      if (method === 'session/cancel') {
-        const barrier = join(home, 'agy-hold-cancel');
-        while (existsSync(barrier)) await Bun.sleep(20);
+      if (method === 'session/cancel' && existsSync(suppressCancel)) {
+        // A delayed session-wide cancel can interrupt the successor after the old prompt settles.
+        record('cancel-suppressed');
+        continue;
       }
       await forward(frame);
     }
