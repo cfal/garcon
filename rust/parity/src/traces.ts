@@ -1192,6 +1192,33 @@ function withoutLatestValues(order: Json | undefined, broadcasts: Json | undefin
   }));
 }
 
+export interface TraceTitle {
+  suite: string;
+  test: string;
+  declared: boolean;
+  recorded: Json | undefined;
+  received: Json | undefined;
+  stale: { found: number | null } | undefined;
+}
+
+function suiteTitles(suite: string, before: Tests, after: Tests, declarations: ReturnType<typeof suiteExclusions>): TraceTitle[] {
+  return keys(before, after).map((test) => {
+    const recorded = Object.hasOwn(before, test) ? before[test] : undefined;
+    return {
+      suite, test, recorded,
+      declared: declarations.tests.has(test) || declarations.unstableOriginal.has(test),
+      received: Object.hasOwn(after, test) ? after[test] : undefined,
+      stale: staleGolden(recorded),
+    };
+  });
+}
+
+/** Classifies each title as the comparison does before it projects or compares any content. */
+export function traceTitles(expected: Traces, actual: Traces, exclusions: readonly TraceExclusion[]): TraceTitle[] {
+  return suites(expected, actual).flatMap((suite) =>
+    suiteTitles(suite, expected.get(suite) ?? {}, actual.get(suite) ?? {}, suiteExclusions(exclusions, suite)));
+}
+
 export function compareTraces(expected: Traces, actual: Traces, known: readonly KnownDifference[] = [], exclusions: readonly TraceExclusion[] = []): {
   total: number;
   problems: TraceDifference[];
@@ -1224,11 +1251,10 @@ export function compareTraces(expected: Traces, actual: Traces, known: readonly 
     excludedTests += declarations.tests.size;
     excludedBroadcasts += declarations.groups.size;
     for (const paths of declarations.paths.values()) excludedPaths += paths.size;
-    const names = new Set(keys(before, after));
-    for (const test of names) {
-      if (declarations.tests.has(test) || declarations.unstableOriginal.has(test)) continue;
-      const recorded = Object.hasOwn(before, test) ? before[test] : undefined;
-      const outdated = staleGolden(recorded);
+    const titles = suiteTitles(suite, before, after, declarations);
+    const names = new Set(titles.map(({ test }) => test));
+    for (const { test, declared, recorded, received, stale: outdated } of titles) {
+      if (declared) continue;
       if (outdated) {
         stale.push({ suite, test, ...outdated });
         continue;
@@ -1245,7 +1271,6 @@ export function compareTraces(expected: Traces, actual: Traces, known: readonly 
           groups.add(entry.group);
         }
       }
-      const received = Object.hasOwn(after, test) ? after[test] : undefined;
       const tokenAnchors = isObject(expectedTest) ? readTokenAnchors(expectedTest.tokenAnchors) : [];
       expectedTest = withoutFields(expectedTest, ['tokenAnchors']);
       const paths = declarations.paths.get(test);

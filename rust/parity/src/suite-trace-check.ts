@@ -4,14 +4,14 @@ import { readKnownDifferences, suiteKnownDifferencesForLane, type KnownDifferenc
 import type { Lane } from './suite-lanes.js';
 import { originalOnlyTitle, type OriginalOnlyTest } from './suite-outcomes.js';
 import { broadcastExclusions, isReceiveOrderPath, isSuiteTracePath, isUnstableOriginal, readTraceExclusions, type TraceExclusion } from './trace-unstable.js';
-import { compareTraces, isStrictGolden, readTraces, type TraceDifference, type Traces } from './traces.js';
+import { compareTraces, isStrictGolden, readTraces, traceTitles, type TraceDifference, type TraceTitle, type Traces } from './traces.js';
 import { isObject, parseJsonPath, type Json } from './wildcard.js';
 
 type TraceRegression = Pick<TraceDifference, 'suite' | 'test'> & Pick<TraceDifference['difference'], 'path' | 'expected' | 'actual'> & {
   intermittent?: boolean;
 };
 
-interface SuiteTraces {
+export interface SuiteTraces {
   goldens: Traces;
   known: readonly KnownDifference[];
   exclusions: readonly TraceExclusion[];
@@ -71,9 +71,11 @@ export function originalOnlyTraceStatus(counterpart: string): string {
   return `not compared (original-only, counterpart: ${counterpart})`;
 }
 
-export function compareSuiteTrace(
+// Prepares one suite as a suites run compares it: original-only titles leave both sides, and only the
+// controller's known differences apply.
+function suiteComparison(
   suite: string, goldens: SuiteTraces, actual: Traces, controller: 'original' | 'rust',
-  originalOnly: readonly OriginalOnlyTest[] = [],
+  originalOnly: readonly OriginalOnlyTest[],
 ) {
   if (!hasSuiteTrace(goldens, suite)) throw new Error(`No golden trace for ${suite}.`);
   const expected = goldens.goldens.get(suite) ?? {};
@@ -89,12 +91,32 @@ export function compareSuiteTrace(
   }
   const retain = (titles: Record<string, Json>) => skipped.size
     ? Object.fromEntries(Object.entries(titles).filter(([test]) => !skipped.has(test))) : titles;
-  const compared = skipped.size && actual.has(suite) ? new Map(actual).set(suite, retain(received)) : actual;
   return {
-    ...compareTraces(new Map([[suite, retain(expected)]]), compared,
-      known.filter(entry => entry.name !== suite || !skipped.has(entry.case)), goldens.exclusions),
+    expected, skipped,
+    retainedGoldens: new Map([[suite, retain(expected)]]) as Traces,
+    retainedActual: skipped.size && actual.has(suite) ? new Map(actual).set(suite, retain(received)) : actual,
+    known: known.filter(entry => entry.name !== suite || !skipped.has(entry.case)),
+  };
+}
+
+export function compareSuiteTrace(
+  suite: string, goldens: SuiteTraces, actual: Traces, controller: 'original' | 'rust',
+  originalOnly: readonly OriginalOnlyTest[] = [],
+) {
+  const { expected, skipped, retainedGoldens, retainedActual, known } = suiteComparison(suite, goldens, actual, controller, originalOnly);
+  return {
+    ...compareTraces(retainedGoldens, retainedActual, known, goldens.exclusions),
     notCompared: [...skipped].map(([test, nativeCounterpart]) => ({ test, nativeCounterpart, bothSides: !isStrictGolden(expected[test]) })),
   };
+}
+
+/** Lists one suite's titles as compareSuiteTrace classifies them, before any content is compared. */
+export function suiteTraceTitles(
+  suite: string, goldens: SuiteTraces, actual: Traces, controller: 'original' | 'rust',
+  originalOnly: readonly OriginalOnlyTest[] = [],
+): TraceTitle[] {
+  const { retainedGoldens, retainedActual } = suiteComparison(suite, goldens, actual, controller, originalOnly);
+  return traceTitles(retainedGoldens, retainedActual, goldens.exclusions).filter(title => title.suite === suite);
 }
 
 // A named replay compares its one test as the suite run would, so the same known differences
