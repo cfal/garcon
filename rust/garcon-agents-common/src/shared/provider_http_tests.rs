@@ -4,6 +4,7 @@ use std::process::Stdio;
 use std::time::Duration;
 
 use garcon_base::errors::NamedError;
+use garcon_cases::child_test::run_child_test;
 use garcon_contract::chat_modes::ThinkingMode;
 use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
 use garcon_interface::resources::ExecutorResult;
@@ -236,11 +237,8 @@ fn child_command(test: &str, mode: &str, endpoint: &str) -> Command {
     command
 }
 
-async fn run_child(mut command: Command) {
-    let output = tokio::time::timeout(Duration::from_secs(10), command.output())
-        .await
-        .unwrap()
-        .unwrap();
+async fn run_child(command: Command) {
+    let output = run_child_test(command).await;
     assert!(
         output.status.success(),
         "{}\n{}",

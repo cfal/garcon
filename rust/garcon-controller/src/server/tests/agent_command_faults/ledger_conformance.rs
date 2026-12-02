@@ -1,6 +1,7 @@
-use std::{fs::File, time::SystemTime};
+use std::time::SystemTime;
 
 use garcon_base::domain_error::TRANSCRIPT_TEMPORARILY_UNAVAILABLE_MESSAGE;
+use garcon_cases::child_test::run_child_test;
 use garcon_chats::{
     native_activity::NATIVE_TRANSCRIPT_DRIFT_NOTICE, registry_contracts::CarryOverSegmentRef,
     store::ChatRegistryPatch,
@@ -100,8 +101,6 @@ async fn tlv5_l09_04_a10_only_newer_valid_native_activity_publishes_an_operation
 #[tokio::test]
 async fn tlv5_obs_01_test_09_native_activity_logs_context_but_never_probe_contents() {
     const CAPTURE: &str = "GARCON_TEST_CAPTURE_NATIVE_ACTIVITY_DIAGNOSTICS";
-    // The process budget includes image loading, both probe waits, and fixture I/O.
-    const CHILD_WAIT: Duration = Duration::from_secs(60);
     const PRIVATE: [&str; 5] = [
         "SYNTHETIC_PRIVATE_PROMPT",
         "SYNTHETIC_PRIVATE_ASSISTANT_TEXT",
@@ -147,43 +146,22 @@ async fn tlv5_obs_01_test_09_native_activity_logs_context_but_never_probe_conten
     }
 
     let (_, module) = module_path!().split_once("::").unwrap();
-    let capture = tempfile::tempdir().unwrap();
-    let stdout = capture.path().join("stdout");
-    let stderr = capture.path().join("stderr");
-    let launched_at = SystemTime::now();
-    // Read the files even on timeout, without waiting for pipes to reach EOF.
-    let mut child = tokio::process::Command::new(std::env::current_exe().unwrap())
+    let mut child = tokio::process::Command::new(std::env::current_exe().unwrap());
+    child
         .args([
             "--exact",
             &format!("{module}::tlv5_obs_01_test_09_native_activity_logs_context_but_never_probe_contents"),
             "--nocapture",
         ])
         .env(CAPTURE, "1")
-        .env("GARCON_LOG_LEVEL", "warn")
-        .stdout(File::create(&stdout).unwrap())
-        .stderr(File::create(&stderr).unwrap())
-        .kill_on_drop(true)
-        .spawn()
-        .unwrap();
-    let status = timeout(CHILD_WAIT, child.wait()).await;
-    let kill_error = if status.is_err() {
-        child.start_kill().err()
-    } else {
-        None
-    };
+        .env("GARCON_LOG_LEVEL", "warn");
+    let output = run_child_test(child).await;
     let logs = format!(
         "child stdout:\n{}\nchild stderr:\n{}",
-        String::from_utf8_lossy(&std::fs::read(stdout).unwrap()),
-        String::from_utf8_lossy(&std::fs::read(stderr).unwrap())
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
     );
-    let status = status
-        .unwrap_or_else(|_| {
-            panic!(
-                "native-activity child launched at {launched_at:?} timed out after {CHILD_WAIT:?} (kill error: {kill_error:?})\n{logs}"
-            )
-        })
-        .unwrap_or_else(|error| panic!("could not wait for native-activity child: {error}\n{logs}"));
-    assert!(status.success(), "{logs}");
+    assert!(output.status.success(), "{logs}");
     for secret in PRIVATE {
         assert!(
             !logs.contains(secret),
@@ -463,11 +441,11 @@ async fn tlv5_a03_retries_a_submission_after_crashing_between_commit_and_dispatc
 
             let root = tempfile::tempdir().unwrap();
             let (_, module) = module_path!().split_once("::").unwrap();
-            let output = timeout(WAIT, tokio::process::Command::new(std::env::current_exe().unwrap())
+            let mut child = tokio::process::Command::new(std::env::current_exe().unwrap());
+            child
                 .args(["--exact", &format!("{module}::tlv5_a03_retries_a_submission_after_crashing_between_commit_and_dispatch"), "--nocapture"])
-                .env(CHILD_ROOT, root.path())
-                .kill_on_drop(true)
-                .output()).await.unwrap().unwrap();
+                .env(CHILD_ROOT, root.path());
+            let output = run_child_test(child).await;
             assert_eq!(output.status.code(), Some(EXIT_AFTER_COMMIT), "{}\n{}",
                 String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
 

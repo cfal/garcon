@@ -3,6 +3,7 @@ mod tls;
 
 use std::cell::Cell;
 
+use garcon_cases::child_test::run_child_test;
 use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -891,11 +892,12 @@ async fn wss_pairs_both_lanes_with_trusted_or_explicitly_unverified_tls_but_alwa
             eventually(|| peer.current().is_none()).await;
             let mut trusted = tokio::process::Command::new(std::env::current_exe().unwrap());
             let test = "websocket_link::tests::wss_pairs_both_lanes_with_trusted_or_explicitly_unverified_tls_but_always_requires_noise";
-            let status = timeout(Duration::from_secs(10), trusted
+            trusted
                 .args(["--exact", test, "--test-threads=1"])
                 .env(ADDRESS, address).env(ROLE, dialer.as_str())
                 .env("NODE_EXTRA_CA_CERTS", &ca).env_remove("SSL_CERT_FILE").env("SSL_CERT_DIR", "")
-                .env_remove("NODE_USE_SYSTEM_CA").kill_on_drop(true).output()).await.unwrap().unwrap();
+                .env_remove("NODE_USE_SYSTEM_CA");
+            let status = run_child_test(trusted).await;
             let stdout = String::from_utf8_lossy(&status.stdout);
             assert!(status.status.success() && stdout.contains("1 passed"), "trusted TLS child failed: {stdout} {}", String::from_utf8_lossy(&status.stderr));
             peer.dispose().await;

@@ -1,6 +1,6 @@
 use std::{path::Path, time::Duration};
 
-use garcon_cases::{CaseError, replay, unknown};
+use garcon_cases::{CaseError, child_test::run_child_test, replay, unknown};
 use garcon_js::clock::ManualClock;
 use serde::Deserialize;
 use tempfile::TempDir;
@@ -275,18 +275,12 @@ async fn warns_once_for_ignored_prompt_records_and_reports_the_backup() {
             .await
             .unwrap();
 
-        let output = tokio::time::timeout(
-            Duration::from_secs(10),
-            tokio::process::Command::new(std::env::current_exe().unwrap())
-                .args(["--exact", &case, "--nocapture"])
-                .env(WORKSPACE, workspace.path())
-                .env(garcon_base::log::LOG_LEVEL_VARIABLE, "warn")
-                .kill_on_drop(true)
-                .output(),
-        )
-        .await
-        .unwrap()
-        .unwrap();
+        let mut child = tokio::process::Command::new(std::env::current_exe().unwrap());
+        child
+            .args(["--exact", &case, "--nocapture"])
+            .env(WORKSPACE, workspace.path())
+            .env(garcon_base::log::LOG_LEVEL_VARIABLE, "warn");
+        let output = run_child_test(child).await;
         let stderr = String::from_utf8(output.stderr).unwrap();
         assert!(
             output.status.success(),
