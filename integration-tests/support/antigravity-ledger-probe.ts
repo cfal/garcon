@@ -5,10 +5,10 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
-import { withTimeout } from './deferred.js';
 import type { IntegrationDirectories, IntegrationFixture, IntegrationFixtureOptions } from './integration-fixture.js';
 import { completeJsonLines } from './json-lines.js';
 import type { ScriptedAntigravityTestEnvironment } from './scripted-antigravity.js';
+import { superviseProbePipeline } from './supervised-probe-pipeline.js';
 
 interface StoredRow {
   ordinal: number;
@@ -223,43 +223,8 @@ async function probe(source: string, mode: string | undefined): Promise<void> {
 async function supervise(args: string[]): Promise<number> {
   const source = String(process.pid);
   const relay = [process.execPath, fileURLToPath(import.meta.url), source];
-  const stopping = Promise.withResolvers<number>();
-  const stop = () => stopping.resolve(0);
-  const children: Bun.Subprocess[] = [];
-  process.on('SIGTERM', stop);
-  process.on('SIGINT', stop);
-  try {
-    await probe(source, 'source-start');
-    const input = Bun.spawn(relay, { stdin: 'inherit', stdout: 'pipe', stderr: 'inherit' });
-    children.push(input);
-    const agent = Bun.spawn([process.env.SCRIPTED_AGY!, ...args], {
-      stdin: input.stdout, stdout: 'pipe', stderr: 'inherit',
-    });
-    children.push(agent);
-    const output = Bun.spawn([...relay, 'output'], {
-      stdin: agent.stdout, stdout: 'inherit', stderr: 'inherit',
-    });
-    children.push(output);
-    const completed = Promise.all([input.exited, agent.exited, output.exited]).then(([, , code]) => code);
-    return await Promise.race([completed, stopping.promise]);
-  } finally {
-    const signal = (name: 'SIGTERM' | 'SIGKILL') => {
-      for (const child of children) {
-        if (child.exitCode === null && child.signalCode === null) child.kill(name);
-      }
-    };
-    signal('SIGTERM');
-    const exited = Promise.all(children.map(child => child.exited));
-    try {
-      await withTimeout(exited, 250, () => 'Ledger probe children did not exit after SIGTERM');
-    } catch {
-      signal('SIGKILL');
-      await exited;
-    } finally {
-      process.off('SIGTERM', stop);
-      process.off('SIGINT', stop);
-    }
-  }
+  await probe(source, 'source-start');
+  return superviseProbePipeline(relay, [process.env.SCRIPTED_AGY!, ...args], [...relay, 'output']);
 }
 
 if (import.meta.main) {

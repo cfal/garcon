@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ChatExecutionControlUpdatedMessage } from '../../../common/ws-events.js';
+import { antigravitySteerProbeEnvironment, waitForSteerProbeMarker, writeAntigravitySteerProbe } from '../../support/antigravity-steer-probe.js';
 import { assistantContents, userContents } from '../../support/chat-assertions.js';
 import { withTimeout } from '../../support/deferred.js';
 import { geminiFunctionCall, geminiText } from '../../support/fake-gemini-model.js';
@@ -114,12 +115,10 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity steering', () => {
       }).then(ack => ({ ack }), error => ({ error }));
       const release = () => writeFile(join(executionDirs.home, 'release-steer'), '');
       try {
-        await waitForWire(() => Bun.file(join(executionDirs.home, 'steer-written')).exists(), 'the steering frame');
+        await waitForSteerProbeMarker(executionDirs.home, 'steer-written', LIVE_TURN_TIMEOUT_MS);
         held.release();
         if (outcome === 'steer error') {
-          const frames = Bun.file(join(executionDirs.home, 'agy-output'));
-          await waitForWire(async () => (await frames.text()).split('\n').slice(0, -1)
-            .some(line => JSON.parse(line).result?.stopReason === 'end_turn'), 'the original RPC reply');
+          await waitForSteerProbeMarker(executionDirs.home, 'agy-original-reply', LIVE_TURN_TIMEOUT_MS);
           await release();
         }
         expect(await result).toMatchObject(outcome === 'success without usage'
@@ -151,19 +150,11 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity steering', () => {
       expect(requests[1]?.lastUserText).toContain(steer);
       model.assertSettled();
     }, {
-      serverEnvironment: { ...serverEnvironment, SCRIPTED_AGY: ANTIGRAVITY_BINARY },
+      serverEnvironment: { ...serverEnvironment, ...antigravitySteerProbeEnvironment(ANTIGRAVITY_BINARY, steer) },
       resolveServerEnvironment: (dirs) => ({ GARCON_ANTIGRAVITY_BINARY: join(dirs.home, 'hold-steer') }),
       async prepareWorkspace(dirs) {
         await prepareWorkspace(dirs);
-        // Delays only the steering frame on stdin; every reply comes unmodified from agy.
-        await writeFile(join(dirs.home, 'hold-steer'), [
-          '#!/bin/sh',
-          'if [ "$1" != acp ]; then exec "$SCRIPTED_AGY" "$@"; fi',
-          'while IFS= read -r frame; do',
-          `  case "$frame" in *${steer}*) touch "$HOME/steer-written"; while [ -d "$HOME" ] && [ ! -f "$HOME/release-steer" ]; do sleep 0.05; done ;; esac`,
-          '  printf "%s\\n" "$frame"',
-          'done | "$SCRIPTED_AGY" "$@" | tee "$HOME/agy-output"',
-        ].join('\n'), { mode: 0o700 });
+        await writeAntigravitySteerProbe(dirs.home);
       },
     }).finally(() => { held.release(); model.reset(); });
   }, 120_000);
@@ -252,14 +243,6 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity steering', () => {
     }).finally(() => { held.release(); model.reset(); });
   }, 120_000);
 });
-
-async function waitForWire(observed: () => Promise<boolean>, description: string): Promise<void> {
-  const deadline = Date.now() + LIVE_TURN_TIMEOUT_MS;
-  while (!await observed()) {
-    if (Date.now() >= deadline) throw new Error(`Timed out waiting for ${description}`);
-    await Bun.sleep(20);
-  }
-}
 
 function marker(label: string): string {
   return `SCRIPTED_ANTIGRAVITY_STEER_${label}_${crypto.randomUUID().replaceAll('-', '')}`;
