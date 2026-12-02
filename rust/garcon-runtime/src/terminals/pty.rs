@@ -675,10 +675,8 @@ mod thread_refusal_tests {
         let unread = || {
             let mut bytes: libc::c_int = 0;
             // SAFETY: FIONREAD only reports how many bytes the pipe holds.
-            assert_eq!(
-                unsafe { libc::ioctl(probe.as_raw_fd(), libc::FIONREAD, &mut bytes) },
-                0
-            );
+            let status = unsafe { libc::ioctl(probe.as_raw_fd(), libc::FIONREAD, &mut bytes) };
+            assert_eq!(status, 0);
             usize::try_from(bytes).unwrap()
         };
         let handles = Arc::new(Handles {
