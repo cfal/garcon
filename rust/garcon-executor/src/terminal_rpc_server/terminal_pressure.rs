@@ -372,12 +372,14 @@ async fn exercise_pressure() {
 }
 
 /// Forwards one dialed link and can stop reading what the worker sends, as a stalled reader does.
+/// Every proxied connection, primary and bulk alike, watches the same stall state.
+#[cfg(target_os = "linux")]
 struct StallingProxy {
     port: u16,
-    stalled: Rc<Cell<bool>>,
-    resumed: Rc<tokio::sync::Notify>,
+    stalled: tokio::sync::watch::Sender<bool>,
 }
 
+#[cfg(target_os = "linux")]
 impl StallingProxy {
     async fn start(target: std::net::SocketAddr) -> Self {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -385,55 +387,47 @@ impl StallingProxy {
 
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let port = listener.local_addr().unwrap().port();
-        let stalled = Rc::new(Cell::new(false));
-        let resumed = Rc::new(tokio::sync::Notify::new());
-        tokio::task::spawn_local({
-            let (stalled, resumed) = (stalled.clone(), resumed.clone());
-            async move {
-                while let Ok((client, _)) = listener.accept().await {
-                    let upstream = TcpStream::connect(target).await.unwrap();
-                    let (mut client_read, mut client_write) = client.into_split();
-                    let (mut upstream_read, mut upstream_write) = upstream.into_split();
-                    tokio::task::spawn_local(async move {
-                        let _ = tokio::io::copy(&mut client_read, &mut upstream_write).await;
-                    });
-                    let (stalled, resumed) = (stalled.clone(), resumed.clone());
-                    tokio::task::spawn_local(async move {
-                        let mut buffer = vec![0; 64 * 1024];
-                        loop {
-                            while stalled.get() {
-                                resumed.notified().await;
-                            }
-                            let count = match upstream_read.read(&mut buffer).await {
-                                Ok(0) | Err(_) => return,
-                                Ok(count) => count,
-                            };
-                            if client_write.write_all(&buffer[..count]).await.is_err() {
-                                return;
-                            }
+        let (stalled, stall) = tokio::sync::watch::channel(false);
+        tokio::task::spawn_local(async move {
+            while let Ok((client, _)) = listener.accept().await {
+                let upstream = TcpStream::connect(target).await.unwrap();
+                let (mut client_read, mut client_write) = client.into_split();
+                let (mut upstream_read, mut upstream_write) = upstream.into_split();
+                tokio::task::spawn_local(async move {
+                    let _ = tokio::io::copy(&mut client_read, &mut upstream_write).await;
+                });
+                let mut stall = stall.clone();
+                tokio::task::spawn_local(async move {
+                    let mut buffer = vec![0; 64 * 1024];
+                    loop {
+                        if stall.wait_for(|stalled| !*stalled).await.is_err() {
+                            return;
                         }
-                    });
-                }
+                        let count = match upstream_read.read(&mut buffer).await {
+                            Ok(0) | Err(_) => return,
+                            Ok(count) => count,
+                        };
+                        if client_write.write_all(&buffer[..count]).await.is_err() {
+                            return;
+                        }
+                    }
+                });
             }
         });
-        Self {
-            port,
-            stalled,
-            resumed,
-        }
+        Self { port, stalled }
     }
 
     fn stall(&self) {
-        self.stalled.set(true);
+        self.stalled.send_replace(true);
     }
 
     fn resume(&self) {
-        self.stalled.set(false);
-        self.resumed.notify_one();
+        self.stalled.send_replace(false);
     }
 }
 
 /// The most a stalled reader's link can absorb: both loopback socket buffers at their limit.
+#[cfg(target_os = "linux")]
 fn loopback_buffer_limit() -> usize {
     ["tcp_rmem", "tcp_wmem"]
         .into_iter()
@@ -452,6 +446,7 @@ fn loopback_buffer_limit() -> usize {
 // The native worker reads the PTY through a bounded channel and refuses terminal output once its
 // session queue and socket are full, so a reader that stops detaches the subscriber instead of
 // growing the worker's memory. Controller-dials only: the proxy sits on the controller's dial.
+#[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_stalled_reader_detaches_terminal_output_with_the_worker_queue_bounded() {
     use garcon_base::executor_connection_url::create_executor_secret;
@@ -575,13 +570,15 @@ async fn a_stalled_reader_detaches_terminal_output_with_the_worker_queue_bounded
                 )
                 .await
                 .unwrap();
-            // The worker's own state shows the detach; nothing has to cross the stalled link.
+            // The worker's own state shows the detach. Its only detach signal is the notice that
+            // crosses the stalled link, so the attachment map is polled.
             let channel = worker_connection.primary.transport.channel.clone();
             let mut most_queued = 0;
             while !server.attachments.borrow().is_empty() {
                 most_queued = most_queued.max(channel.queued_bytes());
                 tokio::time::sleep(Duration::from_millis(2)).await;
             }
+            most_queued = most_queued.max(channel.queued_bytes());
             assert!(
                 most_queued <= QUEUE_BOUND,
                 "the worker queued {most_queued} bytes behind a stalled reader"

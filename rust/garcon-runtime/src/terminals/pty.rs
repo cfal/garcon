@@ -642,22 +642,45 @@ mod thread_refusal_tests {
         .expect("the child is reaped and no output thread remains");
     }
 
-    // A stalled consumer bounds what the reader takes from the terminal: the channel fills, the
-    // reader stops reading, and the producer cannot write past one pipe's capacity.
+    /// Writes chunks until the non-blocking pipe refuses one, and returns the bytes it took.
+    #[cfg(target_os = "linux")]
+    fn fill(writer: &mut io::PipeWriter, chunk: &[u8]) -> usize {
+        let mut written = 0;
+        loop {
+            match writer.write(chunk) {
+                Ok(count) => written += count,
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => return written,
+                Err(error) => panic!("{error}"),
+            }
+        }
+    }
+
+    // A stalled consumer bounds what the reader takes from the terminal: the channel fills and the
+    // reader parks with one more chunk, so the producer stops at the pipe's capacity.
     #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn a_stalled_consumer_back_pressures_the_terminal_producer() {
         use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
         use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 
+        // The PTY channel's bound, pinned so that widening it fails here.
+        const CHANNEL_CHUNKS: usize = 16;
+        assert_eq!(OUTPUT_QUEUE, CHANNEL_CHUNKS);
         let _real = REAL_PTY.acquire().await.unwrap();
         let (reader, mut writer) = io::pipe().unwrap();
         for end in [reader.as_fd(), writer.as_fd()] {
             fcntl_setfl(end, fcntl_getfl(end).unwrap() | OFlags::NONBLOCK).unwrap();
         }
-        // SAFETY: F_GETPIPE_SZ only reads the pipe's capacity.
-        let capacity = unsafe { libc::fcntl(writer.as_raw_fd(), libc::F_GETPIPE_SZ) };
-        let capacity = usize::try_from(capacity).unwrap();
+        let probe = reader.try_clone().unwrap();
+        let unread = || {
+            let mut bytes: libc::c_int = 0;
+            // SAFETY: FIONREAD only reports how many bytes the pipe holds.
+            assert_eq!(
+                unsafe { libc::ioctl(probe.as_raw_fd(), libc::FIONREAD, &mut bytes) },
+                0
+            );
+            usize::try_from(bytes).unwrap()
+        };
         let handles = Arc::new(Handles {
             master: Mutex::new(None),
             writer: Mutex::new(Box::new(io::sink())),
@@ -673,49 +696,44 @@ mod thread_refusal_tests {
         let instructions = start(Arc::clone(&handles), reader, child, sender).unwrap();
 
         let chunk = [b'x'; READ_BYTES];
-        let mut written = 0;
-        loop {
-            match writer.write(&chunk) {
-                Ok(count) => written += count,
-                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                    if receiver.len() == OUTPUT_QUEUE {
-                        break;
-                    }
-                    tokio::task::yield_now().await;
+        // The reader has parked once two refusals, with the reader given its turn between them,
+        // see the same consumption while the channel is full.
+        let taken = timeout(Duration::from_secs(20), async {
+            let mut written = 0;
+            let mut previous = None;
+            loop {
+                written += fill(&mut writer, &chunk);
+                let taken = written - unread();
+                if receiver.len() >= CHANNEL_CHUNKS && previous == Some(taken) {
+                    break taken;
                 }
-                Err(error) => panic!("{error}"),
+                previous = Some(taken);
+                std::thread::yield_now();
+                tokio::task::yield_now().await;
             }
-        }
-        // The reader may still take the chunk it holds for the full channel; beyond that, the
-        // full channel, that chunk, and the pipe are all the producer can hand over.
-        loop {
-            match writer.write(&chunk) {
-                Ok(count) => written += count,
-                Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
-                Err(error) => panic!("{error}"),
-            }
-        }
+        })
+        .await
+        .expect("the reader kept draining behind a stalled consumer");
+        assert_eq!(receiver.len(), CHANNEL_CHUNKS);
         assert!(
-            written <= (OUTPUT_QUEUE + 1) * READ_BYTES + capacity,
-            "{written} bytes written past the bound"
+            taken <= (CHANNEL_CHUNKS + 1) * READ_BYTES,
+            "the reader took {taken} bytes behind a stalled consumer"
         );
 
-        let mut drained = 0;
-        while drained < 2 * READ_BYTES {
-            let Some(PtyEvent::Output(text)) = receiver.recv().await else {
-                panic!("the reader stopped before its output was drained");
-            };
-            drained += text.len();
-        }
-        loop {
-            match writer.write(&chunk) {
-                Ok(_) => break,
-                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
-                    let _ = receiver.recv().await;
-                }
-                Err(error) => panic!("{error}"),
+        timeout(Duration::from_secs(20), async {
+            let mut drained = 0;
+            while drained < 2 * READ_BYTES {
+                let Some(PtyEvent::Output(text)) = receiver.recv().await else {
+                    panic!("the reader stopped before its output was drained");
+                };
+                drained += text.len();
             }
-        }
+            while fill(&mut writer, &chunk) == 0 {
+                let _ = receiver.recv().await;
+            }
+        })
+        .await
+        .expect("the producer did not resume once the consumer drained");
         handles.stopped.cancel();
         drop(receiver);
         drop(instructions);
