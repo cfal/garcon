@@ -940,3 +940,183 @@ record harmless variations once under
 not as per-title parity requirements. Passing a strict sample does not prove
 that other schedules preserve the contract; use held tests for the required
 order where possible.
+
+## ADR-034: Contain a panic where the original catches its error, and release state by guards
+
+Status: accepted (2026-12-02)
+
+Context: The robustness audit at `fce0b96f3` found no panic reachable from
+external input or routine environment failure. It did find eight Medium gaps
+and two Low where the original catches a thrown error at a boundary and keeps
+serving, but the port could hang, wedge state, orphan a child process, or
+drop a client with an unexplained EOF. With `panic = "unwind"` a panic ends
+only its task, so whatever that task held stays held unless something
+releases it as the stack unwinds or the task is dropped. The policy was
+approved as a draft with six constraints, built across ten lanes, and then
+consolidated; this record describes what was built.
+
+Decision: A panic is caught at the boundary where the original catches a
+thrown error, logged once with its location and backtrace, and answered as
+the original answers that error. State the unit of work held is released by
+guards.
+
+### The primitive
+
+`garcon_base::panic_containment` provides:
+
+- `contain_sync` and `contain_future`. A contained future is polled in place:
+  the wrapper adds no await, spawn, hop or yield. After its poll panics, the
+  inner future is dropped inside a boundary of its own, and a panic from that
+  drop is logged too.
+- `spawn_contained` and `spawn_started_contained`, for a task whose body is
+  the boundary.
+- `spawn_supervised_loop`, with `LoopPolicy::ContinueNextTick` or
+  `RestartWithBackoff`, for a loop that restarts. Stopping it drops the
+  iteration in flight, so a loop whose admitted iteration must finish during
+  shutdown contains each callback in its own loop instead; the scheduled
+  prompt timer does.
+- `ScopeGuard` (`defer`), whose `disarm` takes `&self`, so a guard shared
+  through an `Rc` or moved into a closure can be disarmed.
+- `PanicReport::log`, `log_with`, `log_agent` and `warn_agent`, described
+  under logging below.
+- `test_fault::maybe_panic`, a planted panic for tests, compiled only into
+  `garcon-base`'s own tests and builds with the `test-support` feature.
+
+### Boundaries and answers
+
+- HTTP request: `500` with the original's unhandled-route JSON on the
+  connection, which stays open. The worker's CLI gateway answers a panicked
+  dispatch with `503 CLI_OUTCOME_UNKNOWN`.
+- Browser WebSocket message: a `WsFault` with "WebSocket operation failed";
+  the socket stays open. `BrowserSessionGuard` releases the peer and its
+  client slot however the session ends.
+- Per-chat server event task: its settlement guard removes the task, runs
+  the fanout continuations and wakes the chat's next task; the next wait for
+  idle reports the panic once.
+- Incoming executor RPC: an error reply; the admission lease is released on
+  drop.
+- Execution coordinator: chat ownership, direct and snapshot reservations,
+  and stop tasks are released by guards, so a panicked turn neither leaves a
+  chat processing nor blocks the next one.
+- Provider event publication: a panic is logged without unwinding into
+  the reader; it neither fails the turn nor kills the child process.
+- Provider output reader: a panic fails the turn or the transport and kills
+  the child process.
+- `TaskWorker` job: the job fails with the panic's message, its thread is
+  retired, and a fresh thread serves the next job.
+
+Loops:
+
+- The controller's HTTP accept loop and the workspace lease heartbeat are
+  fatal. The controller cancels its fatal-shutdown token, runs its existing
+  orderly shutdown (ADR-022) and exits non-zero. A heartbeat with no
+  compromise handler exits with status 1, as explicit lock loss does.
+- The worker's executor link listener restarts with backoff; when the
+  restarts are exhausted the worker returns an error through its own
+  shutdown path.
+- The event-loop stall monitor and terminal pruning continue on the next
+  tick. The review scanner, metadata repair, transcript search and the
+  scheduled prompt timer contain each tick or callback where it runs.
+- A per-connection or per-session loop (a browser socket, a Noise link, a
+  provider's output reader) ends only its own connection or session, which
+  is retired rather than reused.
+- The shared ACP runtime closes its sessions through its shutdown owner,
+  `AcpShutdown`, which fences process launches and joins pending native
+  work; its guards cover only a turn that unwinds or is dropped.
+
+### Guards
+
+A guard releases when it is dropped and is disarmed when its work
+completes, so it releases alike on a panic and when its task is simply
+dropped. Cooperative closes (a terminate signal and its grace period, a
+drain, a normal exit) are unchanged: a guard acts only on unwind or drop.
+Four rules came out of the lane reviews:
+
+1. State is released by a guard (`defer` or a domain `Drop`), never by code
+   that runs after an await or after a call into an injected logger, clock
+   or callback. Wrapping the future in a boundary is not enough when the
+   cleanup follows it.
+2. State claimed before a spawn is guarded right after the claim, and the
+   guard moves into the task. A guard built inside the task body does not
+   exist until the first poll, so a task dropped unpolled would strand the
+   state (`spawn_started` polls once synchronously).
+3. Logging a contained panic never unwinds. The `PanicReport` methods
+   contain the logger call; if the logger panics, the line and that panic go
+   to stderr and the caller's cleanup still runs.
+4. A guard never asks `std::thread::panicking()`. A contained future is
+   dropped after `catch_unwind` has returned, when that reports false, and a
+   dropped task is not panicking either.
+
+A `Drop` body cannot fail: no `expect`, no `?`-propagated emit, nothing that
+awaits; cleanup that must await is handed to an owner that runs it. A child
+process whose owner is abandoned is killed by `ChildKillGuard` (its process
+or its process group on Unix, `TerminateProcess` on Windows); the reaper
+disarms it through a `ChildKillDisarm` handle when it observes the exit.
+Where one task owns the `tokio::process::Child` itself, `kill_on_drop(true)`
+is enough.
+
+`AssertUnwindSafe` at the boundaries is sound on the single core thread
+(ADR-017): `RefCell` does not poison, `clippy::await_holding_refcell_ref` is
+denied so no borrow spans an await, and state that spans an await is held by
+a guard.
+
+### Logging
+
+Every panic log line is a message followed by JSON fields: `error` (the
+report's summary), `location` (or null) and `backtrace`, then the site's
+context fields, which cannot replace those three. `log` and `log_with` write
+through a `Logger`; `log_agent` and `warn_agent` write through a provider's
+`AgentLogger`. `warn_agent` logs at warn level where the original logs a
+caught error, with the bare panic message as `error`, as the original's
+line carries the thrown message. A report is never lost because its logger
+failed: if the logger itself panics, the line and the logger's own panic go
+to stderr at error level whatever `GARCON_LOG_LEVEL` says, and the caller
+continues. Before the consolidation Claude's turn publisher and the
+transcript search service dropped such a report silently, and the shared
+provider events wrote it at the configured level.
+
+One process panic hook is installed in each server binary's startup setup
+(`garcon-server`, the controller and the executor), before any thread
+starts. Inside a boundary it records the location and backtrace
+and prints nothing, so the boundary logs the panic once. An uncontained
+panic prints at error level whatever `GARCON_LOG_LEVEL` says. A panic that
+escapes a destructor during a contained unwind prints both panics before
+the process aborts.
+
+### Stacks
+
+Each server binary runs its runtime on a thread with a fixed 8 MiB stack
+(`SERVER_STACK_BYTES`), as do the blocking pool, the task worker and the
+search workers. An uncontained panic on that thread exits with 101 after
+one log line. PTY threads copy bounded chunks without recursing and keep a
+fixed 2 MiB stack (`PTY_THREAD_STACK_BYTES`), which leaves room to capture a
+contained panic's backtrace. Deep JSON values are written and copied with
+a stack that grows per level, so their depth does not depend on the
+thread's stack.
+
+### Constraints every change held to
+
+1. Nothing changes when nothing panics. A wrapper polls in place and adds no
+   await, spawn, hop or yield; a change of task structure is named in its
+   commit with the file and line, for the ordering census (ADR-033).
+2. Fatal means orderly: the existing shutdown path and a non-zero exit, with
+   no `exit` or abort from a guard.
+3. `Drop` bodies cannot fail.
+4. No Clippy ban over every spawn site; the structure checks below instead.
+5. Tests are part of each fix. A planted panic asserts what the client
+   observes, that the state is released, and that the next unit of work
+   succeeds; each such test fails with containment removed, with its guard
+   removed, and with its plant removed.
+6. Each lane kept to its own files.
+
+Consequences: The workspace structure test rejects a production type named
+for a lease or guard that has no `Drop`, unless it is listed with the field
+that releases it (`ProducerLease` is listed because core closes it
+explicitly); it rejects `std::thread::panicking()` in production code; and
+it keeps `test-support` a dev-dependency feature, so no plant reaches a
+release binary. Every plant left in production code is reached by a merged
+test. Some failures are outside this record and end the process: stack
+overflow, allocation failure, a panic escaping a destructor during
+unwinding, a panic crossing a foreign function boundary, and fatal signals.
+They are left to process supervision and to the crash recovery of the
+durable stores.
