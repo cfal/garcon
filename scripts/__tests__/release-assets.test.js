@@ -1,14 +1,39 @@
 import { expect, test } from 'bun:test';
 import { lstat, mkdir, mkdtemp, readFile, readdir, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { assembleRelease, releaseInputs, verifyRelease } from '../release-assets.js';
+import { rustBundleBinaries, sha256File, staticExecutorName } from '../rust-packaging.js';
 import { inspectArtifact, targets } from '../../native/scripts/distribution.js';
 
 function command(args, cwd) {
   const result = Bun.spawnSync(args, { cwd, stdout: 'pipe', stderr: 'pipe' });
   if (result.exitCode) throw new Error(result.stderr.toString());
   return result.stdout.toString().trim();
+}
+
+async function writeFiles(root, files) {
+  for (const [file, content] of Object.entries(files)) {
+    await mkdir(dirname(join(root, file)), { recursive: true });
+    await writeFile(join(root, file), content);
+  }
+}
+
+async function writeBundleSums(root, files) {
+  const lines = [];
+  for (const file of files) lines.push(`${await sha256File(join(root, file))}  ${file}\n`);
+  await writeFile(join(root, 'SHA256SUMS'), lines.join(''));
+}
+
+const bundleFiles = {
+  ...Object.fromEntries(rustBundleBinaries.map(name => [`bin/${name}`, `synthetic ${name}`])),
+  'web/build/index.html': '<!doctype html>',
+  'web/build/_app/app.js': 'synthetic asset',
+};
+
+async function writeStaticSum(folder) {
+  const digest = await sha256File(join(folder, staticExecutorName));
+  await writeFile(join(folder, `${staticExecutorName}.sha256`), `${digest}  ${staticExecutorName}\n`);
 }
 
 async function fixture(run) {
@@ -24,12 +49,20 @@ async function fixture(run) {
     const input = join(directory, 'input');
     const output = join(directory, 'output');
     for (const entry of releaseInputs('0.4.0')) {
-      const folder = join(input, entry.artifact, 'nested');
-      await mkdir(folder, { recursive: true });
-      if (!entry.target) {
-        await writeFile(join(folder, entry.artifact), 'synthetic executable');
+      if (entry.kind === 'server-bundle') {
+        const folder = join(input, entry.artifact);
+        await writeFiles(folder, bundleFiles);
+        await writeBundleSums(folder, Object.keys(bundleFiles));
         continue;
       }
+      if (entry.kind === 'static-executor') {
+        const folder = join(input, entry.artifact);
+        await writeFiles(folder, { [staticExecutorName]: 'synthetic static executor' });
+        await writeStaticSum(folder);
+        continue;
+      }
+      const folder = join(input, entry.artifact, 'nested');
+      await mkdir(folder, { recursive: true });
       const target = targets[entry.target];
       const artifacts = [];
       for (const format of target.formats) {
@@ -63,8 +96,8 @@ async function fixture(run) {
 test('assembles exact archives, preserves preview manifests, and checksums final bytes', () => fixture(async options => {
   const manifest = await assembleRelease(options);
   expect(manifest.sourceCommit).toBe(options.sourceCommit);
-  expect(manifest.artifacts).toHaveLength(10);
-  expect(await readdir(options.output)).toHaveLength(12);
+  expect(manifest.artifacts).toHaveLength(9);
+  expect(await readdir(options.output)).toHaveLength(11);
   expect(await verifyRelease(options.output, options)).toEqual(manifest);
   command(['sha256sum', '--check', '--strict', 'SHA256SUMS'], options.output);
   const checksumFiles = (await readFile(join(options.output, 'SHA256SUMS'), 'utf8'))
@@ -78,10 +111,20 @@ test('assembles exact archives, preserves preview manifests, and checksums final
   const source = command(['tar', '-tzf', join(options.output, 'garcon-v0.4.0-source.tar.gz')], options.directory);
   expect(source).toContain('garcon-v0.4.0/package.json');
   expect(source).not.toContain('input/');
-  const linux = releaseInputs('0.4.0')[0];
+  const [linux, staticExecutor] = releaseInputs('0.4.0');
   const extracted = join(options.directory, 'extracted');
-  command(['unzip', '-q', join(options.output, linux.archive), '-d', extracted], options.directory);
-  expect((await lstat(join(extracted, linux.artifact))).mode & 0o777).toBe(0o755);
+  await mkdir(extracted);
+  for (const entry of [linux, staticExecutor]) {
+    command(['tar', '-xzf', join(options.output, entry.archive), '-C', extracted], options.directory);
+  }
+  const bundle = join(extracted, linux.artifact);
+  for (const name of rustBundleBinaries) expect((await lstat(join(bundle, 'bin', name))).mode & 0o777).toBe(0o755);
+  command(['sha256sum', '--check', '--strict', 'SHA256SUMS'], bundle);
+  expect(await readFile(join(bundle, 'LICENSE'), 'utf8')).toBe('Synthetic license\n');
+  const executor = join(extracted, staticExecutor.artifact);
+  expect((await lstat(join(executor, staticExecutorName))).mode & 0o777).toBe(0o755);
+  command(['sha256sum', '--check', '--strict', `${staticExecutorName}.sha256`], executor);
+  expect((await readdir(executor)).sort()).toEqual(['LICENSE', staticExecutorName, `${staticExecutorName}.sha256`].sort());
   for (const mismatch of [{ sourceCommit: 'b'.repeat(40) }, { repository: 'another/project' }, { version: '0.4.1' }]) {
     await expect(verifyRelease(options.output, { ...options, ...mismatch })).rejects.toThrow('inventory or source');
   }
@@ -94,30 +137,38 @@ test('assembles exact archives, preserves preview manifests, and checksums final
   await expect(verifyRelease(options.output, options)).rejects.toThrow('hash/size mismatch');
 }));
 
-test('requires exactly one correctly named executable in each server/CLI artifact', async () => {
-  for (const changed of ['extra', 'renamed']) {
-    await fixture(async options => {
-      const server = releaseInputs('0.4.0')[0];
-      const folder = join(options.input, server.artifact, 'nested');
-      if (changed === 'extra') await writeFile(join(folder, 'extra'), 'extra');
-      else await rename(join(folder, server.artifact), join(folder, 'wrong-name'));
-      await expect(assembleRelease(options)).rejects.toThrow('Invalid executable artifact');
-    });
-  }
-});
-
-test('rejects empty executable payloads', () => fixture(async options => {
-  const server = releaseInputs('0.4.0')[0];
-  await writeFile(join(options.input, server.artifact, 'nested', server.artifact), '');
-  await expect(assembleRelease(options)).rejects.toThrow('Empty or non-regular release file');
+test.each([
+  ['an unlisted file', 'differ from its SHA256SUMS', async folder => writeFile(join(folder, 'web/build/extra.js'), 'extra')],
+  ['a modified binary', 'checksum mismatch: bin/garcon-server', async folder => writeFile(join(folder, 'bin/garcon-server'), 'changed')],
+  ['a missing binary', 'Invalid Rust bundle layout', async folder => {
+    await rm(join(folder, 'bin/garcon-cli'));
+    await writeBundleSums(folder, Object.keys(bundleFiles).filter(file => file !== 'bin/garcon-cli'));
+  }],
+  ['an empty binary', 'Empty or non-regular release file', async folder => {
+    await writeFile(join(folder, 'bin/garcon-cli'), '');
+    await writeBundleSums(folder, Object.keys(bundleFiles));
+  }],
+  ['a symlinked binary', 'Non-regular release input', async (folder, directory) => {
+    await rm(join(folder, 'bin/garcon-cli'));
+    await symlink(join(directory, 'LICENSE'), join(folder, 'bin/garcon-cli'));
+  }],
+])('rejects a Rust bundle with %s', (_name, message, mutate) => fixture(async options => {
+  await mutate(join(options.input, releaseInputs('0.4.0')[0].artifact), options.directory);
+  await expect(assembleRelease(options)).rejects.toThrow(message);
 }));
 
-test('rejects symlinked executable payloads', () => fixture(async options => {
-  const server = releaseInputs('0.4.0')[0];
-  const path = join(options.input, server.artifact, 'nested', server.artifact);
-  await rm(path);
-  await symlink(join(options.directory, 'LICENSE'), path);
-  await expect(assembleRelease(options)).rejects.toThrow('Non-regular release input');
+test.each([
+  ['a renamed binary', 'Invalid static executor artifact', async folder => {
+    await rename(join(folder, staticExecutorName), join(folder, 'garcon-executor'));
+  }],
+  ['a stale checksum', 'Static executor checksum mismatch', async folder => writeFile(join(folder, staticExecutorName), 'changed')],
+  ['an empty binary', 'Empty or non-regular release file', async folder => {
+    await writeFile(join(folder, staticExecutorName), '');
+    await writeStaticSum(folder);
+  }],
+])('rejects a static executor with %s', (_name, message, mutate) => fixture(async options => {
+  await mutate(join(options.input, releaseInputs('0.4.0')[1].artifact));
+  await expect(assembleRelease(options)).rejects.toThrow(message);
 }));
 
 test.each([

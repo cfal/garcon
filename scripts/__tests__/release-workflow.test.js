@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { releaseInputs } from '../release-assets.js';
 
 const workflow = name => Bun.YAML.parse(readFileSync(resolve(import.meta.dir, `../../.github/workflows/${name}.yml`), 'utf8'));
 
@@ -27,6 +28,18 @@ test('release assembly depends on same-run server and native gates, with distinc
   expect(download.with.pattern).toBe('garcon-*');
   expect(download.with['merge-multiple']).toBe(false);
   expect(download.with['run-id']).toBeUndefined();
+});
+
+test('the release job smokes and uploads exactly the Linux Rust release inputs', () => {
+  const steps = workflow('build-exe').jobs['build-exe'].steps;
+  const uploads = steps.filter(step => step.uses?.startsWith('actions/upload-artifact@'))
+    .map(step => step.with.name.replace('${{ env.PACKAGE_VERSION }}', '0.4.0'));
+  expect(uploads).toEqual(releaseInputs('0.4.0').filter(entry => !entry.target).map(entry => entry.artifact));
+  const commands = steps.map(step => step.run ?? '');
+  expect(commands).toContain('bun run build-exe:compile');
+  expect(commands).toContain('bun run build-exe:smoke');
+  expect(commands).toContain('bun scripts/build-exe.js --static-executor');
+  expect(commands.join('\n')).not.toMatch(/--original|smoke-exe|windows/i);
 });
 
 test('only the final publisher can mutate releases and attestations', () => {

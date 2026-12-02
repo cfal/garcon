@@ -3,6 +3,7 @@ ARG BUN_IMAGE=oven/bun:1.4.2
 ARG RUST_IMAGE=rust:1.99.1-slim-bookworm
 
 FROM ${BUN_IMAGE} AS bun
+FROM --platform=$BUILDPLATFORM ${BUN_IMAGE} AS build-bun
 
 FROM ${NODE_IMAGE} AS base
 
@@ -23,10 +24,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     apt-get install -y --no-install-recommends gh && \
     rm -rf /var/lib/apt/lists/*
 
+FROM base AS build
+
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 RUN ln -s /usr/local/bin/bun /usr/local/bin/bunx
-
-FROM base AS build
 
 WORKDIR /app
 
@@ -63,6 +64,44 @@ COPY scripts/ scripts/
 COPY web/ web/
 
 RUN bun run build
+
+# Builds on the build platform; the arm64 image's binaries are cross-compiled, not emulated.
+FROM --platform=$BUILDPLATFORM ${RUST_IMAGE} AS rust-build
+
+ARG BUILDARCH
+ARG TARGETARCH
+
+RUN set -eu; \
+    packages=build-essential; \
+    if [ "${TARGETARCH}" != "${BUILDARCH}" ]; then \
+      if [ "${BUILDARCH}/${TARGETARCH}" != amd64/arm64 ]; then \
+        echo "Unsupported Rust cross build from ${BUILDARCH} to ${TARGETARCH}" >&2; \
+        exit 1; \
+      fi; \
+      packages="${packages} gcc-aarch64-linux-gnu libc6-dev-arm64-cross"; \
+      rustup target add aarch64-unknown-linux-gnu; \
+    fi; \
+    apt-get update && apt-get install -y --no-install-recommends ${packages} && \
+    rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+COPY --from=build-bun /usr/local/bin/bun /usr/local/bin/bun
+# Only Rust inputs reach this stage, so its cached layers survive web and TypeScript changes.
+COPY package.json ./
+COPY rust/ rust/
+COPY scripts/rust-packaging.js scripts/web-build-cache.js scripts/
+# Builders on small machines pass --build-arg CARGO_BUILD_JOBS=1; unset uses every core.
+ARG CARGO_BUILD_JOBS
+RUN set -eu; \
+    if [ -z "${CARGO_BUILD_JOBS:-}" ]; then unset CARGO_BUILD_JOBS; fi; \
+    if [ "${TARGETARCH}" != "${BUILDARCH}" ]; then \
+      export CARGO_BUILD_TARGET=aarch64-unknown-linux-gnu \
+        CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
+        CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc \
+        AR_aarch64_unknown_linux_gnu=aarch64-linux-gnu-ar; \
+    fi; \
+    bun scripts/rust-packaging.js --binaries-only; \
+    rm -rf rust/target
 
 FROM base AS runtime
 
@@ -151,15 +190,8 @@ RUN codex --version && pi --version && \
 USER root
 WORKDIR /app
 
-COPY --from=build /app/package.json /app/bun.lock /app/bunfig.toml ./
-COPY --from=build /app/node_modules/ node_modules/
-COPY --from=build /app/server/ server/
-COPY --from=build /app/common/ common/
-COPY --from=build /app/server-agents/ server-agents/
-COPY rust/garcon-agent-codex/src/build/codex-model-catalog.json rust/garcon-agent-codex/src/build/
 COPY --from=build /app/web/build/ web/build/
-COPY --from=build /app/cli/ cli/
-COPY --chmod=755 docker/garcon-cli /usr/local/bin/garcon-cli
+COPY --from=rust-build /app/dist/rust/bin/ /usr/local/bin/
 
 RUN printf '%s\n' 'export PATH="$HOME/.local/bin:$PATH"' > /etc/profile.d/garcon-path.sh
 
@@ -177,27 +209,4 @@ EXPOSE 8080
 
 USER garcon
 RUN garcon-cli --help > /dev/null
-CMD ["bun", "server/main.ts"]
-
-FROM ${RUST_IMAGE} AS rust-build
-
-RUN apt-get update && apt-get install -y --no-install-recommends build-essential && \
-    rm -rf /var/lib/apt/lists/*
-
-WORKDIR /app
-COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
-COPY --from=build /app/web/build/ web/build/
-COPY package.json ./
-COPY rust/ rust/
-COPY scripts/rust-packaging.js scripts/web-build-cache.js scripts/
-RUN CARGO_BUILD_JOBS=1 bun scripts/rust-packaging.js
-
-FROM runtime AS rust-runtime
-
-USER root
-RUN rm /usr/local/bin/garcon-cli
-COPY --from=rust-build /app/dist/rust/bin/ /usr/local/bin/
-USER garcon
 CMD ["garcon-server"]
-
-FROM runtime AS default

@@ -59,10 +59,12 @@ port from the runtime descriptor. To use a remote-only controller, substitute
 [pairing guide](../docs/cli.md#executor-connections). Do not point two running
 controllers at the same workspace or two workers at the same executor state.
 
-`bun run build-exe:rust` builds the host bundle when a distributable tree is
-needed. Keep its `bin/` and `web/build/` together.
+`bun run build-exe` builds the host bundle in `dist/rust` (`bin/`, `web/build/`
+and a `SHA256SUMS` covering both) and smoke-tests it with Bun absent from PATH.
+Keep its `bin/` and `web/build/` together. The packaging scripts run on Bun;
+the packaged binaries do not need it.
 
-On x86-64 Linux, `bun scripts/build-exe.js --rust --static-executor` packages
+On x86-64 Linux, `bun scripts/build-exe.js --static-executor` packages
 only the musl-linked `garcon-executor` and its checksum, without a web build.
 It still uses host programs such as Git, a shell and enabled provider CLIs.
 See [Static Linux Executor](../docs/executor/static-linux.md) for toolchain
@@ -72,7 +74,7 @@ Shipped binaries use the `dist` profile in [Cargo.toml](Cargo.toml): release
 with thin LTO and one codegen unit, unwinding kept for panic containment, and
 debug info and symbol stripping at the release defaults, so backtraces still
 name functions. The host bundle, the static executor package and the
-`rust-runtime` Docker target build it into `target/dist/` (or
+Docker image's Rust stage build it into `target/dist/` (or
 `target/<triple>/dist/`), and the [benchmark driver](parity/bench.ts) reads
 that directory. Tests, the parity gate and source launches stay on `release`,
 which links each test binary much faster. The CI `rust-dist` job runs the

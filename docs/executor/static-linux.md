@@ -24,15 +24,15 @@ example, Debian's `build-essential` and `musl-tools`) and the pinned Rust target
 
 ```bash
 rustup target add --toolchain 1.99.1 x86_64-unknown-linux-musl
-CARGO_BUILD_JOBS=1 bun scripts/build-exe.js --rust --static-executor
+CARGO_BUILD_JOBS=1 bun scripts/build-exe.js --static-executor
 cd dist/rust-static-executor
 sha256sum --check --strict garcon-executor-linux-x86_64-musl.sha256
 ```
 
 Transfer `garcon-executor-linux-x86_64-musl` and its `.sha256` sidecar together.
 Verify again on the destination and ensure the binary is executable
-(`chmod +x garcon-executor-linux-x86_64-musl` after a CI download). The existing
-`--rust` host bundle and `rust-runtime` Docker target are unchanged.
+(`chmod +x garcon-executor-linux-x86_64-musl` after a CI download). Releases ship
+it as `garcon-executor-v<version>-linux-x86_64-musl.tar.gz`, beside the host bundle.
 
 ## Owner Smoke Runbook
 
@@ -44,7 +44,7 @@ or a trusted private network only. For other networks use `wss:` with the
 The URL fragment is a credential; do not put its value in shell history or logs.
 
 On the controller host, start a same-release controller with its web build.
-Build that bundle with `bun run build` followed by `bun scripts/build-exe.js --rust`.
+Build that bundle with `bun run build` followed by `bun scripts/build-exe.js`, or extract a release bundle.
 Open the public URL, complete first-run sign-in, and open Executors.
 For a combined controller and Local executor check, use the same flags and
 web build with `/path/to/dist/rust/bin/garcon-server` instead.

@@ -53,8 +53,15 @@ flowchart LR
 
 The draft contains exactly 12 assets:
 
-- Three ZIPs: Linux x64 server, Windows x64 server, Linux x64 CLI. Each contains
-  its versioned executable and LICENSE. Windows server runtime is unverified.
+- `garcon-v<version>-linux-x64.tar.gz`: the native Linux x64 server bundle,
+  with `bin/garcon-server`, `bin/garcon-controller`, `bin/garcon-executor`,
+  `bin/garcon-cli`, the web app in `web/build/`, a `SHA256SUMS` covering every
+  bundle file, and LICENSE. Run `bin/garcon-server` from the extracted folder;
+  it needs no Bun or Node. The bundle is smoke-tested with Bun absent from PATH.
+- `garcon-executor-v<version>-linux-x86_64-musl.tar.gz`: the statically linked
+  Linux x64 executor with its `.sha256` and LICENSE.
+- There is no Windows or macOS server download; Windows downloads return with
+  the native Windows build.
 - Six `garcon-native-preview-v<version>-<platform>.zip` files: Linux x64
   (`.deb` and AppImage), Windows x64 (NSIS), macOS arm64 and x64 (DMG), Android
   (universal build-only debug APK), and iOS simulator (original `.app.zip`). Each
