@@ -181,7 +181,10 @@ mod store_tests {
 
     use crate::native_store::{NativeLog, testing as store_testing};
     use garcon_contract::chat_types::ChatMessage;
-    use garcon_interface::{errors::AgentIntegrationErrorCode, transcript::AgentNativeSessionRef};
+    use garcon_interface::errors::AgentIntegrationErrorCode;
+    #[cfg(unix)]
+    use garcon_interface::transcript::AgentNativeSessionRef;
+    #[cfg(unix)]
     use serde_json::json;
     use tokio::fs;
     use tokio_util::sync::CancellationToken;
@@ -191,7 +194,9 @@ mod store_tests {
     use super::support::integration_error;
     use super::{CHAT_ID, CommandOutcomeKind, InputFormat, SESSION_ID, literal_input, support};
 
+    #[cfg(unix)]
     const OTHER_ID: &str = "00000000-0000-4000-8000-000000000002";
+    #[cfg(unix)]
     const LINKED_ID: &str = "00000000-0000-4000-8000-000000000003";
 
     #[tokio::test]

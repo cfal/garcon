@@ -217,6 +217,7 @@ async fn run<T>(future: impl Future<Output = T>) -> T {
 }
 
 // `until` for a wait whose failure needs to say what it was waiting for.
+#[cfg(unix)]
 async fn awaited(what: &str, mut condition: impl FnMut() -> bool) {
     timeout(Duration::from_secs(5), async {
         while !condition() {

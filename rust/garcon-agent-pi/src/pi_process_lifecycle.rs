@@ -86,10 +86,10 @@ impl PiProcess {
         {
             let _ = force;
             let (response, result) = tokio::sync::oneshot::channel();
-            if self.kill_requests.send(response).is_ok() {
-                if let Ok(result) = result.await {
-                    result?;
-                }
+            if self.kill_requests.send(response).is_ok()
+                && let Ok(result) = result.await
+            {
+                result?;
             }
         }
         Ok(())
