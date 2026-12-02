@@ -91,15 +91,12 @@ function optionsForTurn(
 export class QueueDrainer {
   constructor(private readonly deps: QueueDispatchDeps) {}
 
+  // A handoff is ledger-based and does not need the current owner's executor, so an unready
+  // executor does not stop a drain whose next entry hands the chat off.
   #shouldHalt(chatId: string): boolean {
-    return this.deps.callbacks.canDispatch?.(chatId) === false || this.#mustStop(chatId);
-  }
-
-  // A handoff is ledger-based and does not need the current owner's executor, so only these
-  // stop a drain before it can hand the chat off.
-  #mustStop(chatId: string): boolean {
     const { ownership, turnRunner, callbacks } = this.deps;
     return callbacks.isShuttingDown()
+      || (callbacks.canDispatch?.(chatId) === false && !this.handsOffNext(chatId, this.deps.controls.peek(chatId)))
       || ownership.hasSuppression(chatId, 'abort')
       || ownership.hasSuppression(chatId, 'deletion')
       || ownership.hasSuppression(chatId, 'manual-stop')
@@ -150,7 +147,7 @@ export class QueueDrainer {
     const { ownership, controls, callbacks } = this.deps;
     const halted = new Error('Queue dispatch halted before admission');
     const handoffFirst = new Error('Queued entry hands off before dispatch');
-    while (!this.#mustStop(chatId)) {
+    while (!this.#shouldHalt(chatId)) {
       const lingering = ownership.attempt(chatId);
       if (lingering) {
         const control = await controls.read(chatId);
@@ -166,11 +163,10 @@ export class QueueDrainer {
       }
       if (
         pending.entries.some((entry) => entry.status === 'steering')
-        || this.#mustStop(chatId)
+        || this.#shouldHalt(chatId)
       ) return;
       const next = nextQueuedTurn(pending);
       if (next && this.#awaitsHandoff(chatId, next)) return { kind: 'agent-handoff', entryId: next.id };
-      if (this.#shouldHalt(chatId)) return;
       if (pending.entries.length > 0) {
         try {
           await this.deps.projectAdmission.assertAvailable(chatId, null);

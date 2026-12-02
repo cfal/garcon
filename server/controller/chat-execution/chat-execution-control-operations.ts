@@ -74,6 +74,11 @@ export class ChatExecutionControlOperations {
     ));
   }
 
+  // An unlocked snapshot for synchronous dispatch decisions that later locked steps check again.
+  peek(chatId: string): StoredChatExecutionControlState {
+    return this.repository.load(chatId);
+  }
+
   withControl<T>(chatId: string, operation: (control: StoredChatExecutionControlState) => Promise<T>): Promise<T> {
     return this.host.runExclusive(chatId, () => operation(cloneStoredChatExecutionControl(this.repository.load(chatId))));
   }

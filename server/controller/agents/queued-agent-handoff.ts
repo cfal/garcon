@@ -155,6 +155,8 @@ export class QueuedAgentHandoffs {
   // resumeAfterExecutorReady drains. The commit holds the chat lock, so its executor reads keep
   // the interactive bound that lets a Stop or Delete queued behind the lock complete.
   commit(input: Parameters<QueuedAgentHandoffPort['commit']>[0]): Promise<QueuedAgentHandoffOutcome> {
+    // A new attempt replaces whatever an earlier one was waiting on.
+    this.#waiting.delete(input.chatId);
     return this.deps.chatMutationLock.runExclusive(`chat:${input.chatId}`, async () => {
       const { execution } = this.deps;
       const source = this.deps.chats.getChat(input.chatId);
