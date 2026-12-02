@@ -370,3 +370,234 @@ async fn exercise_pressure() {
     worker.disconnect();
     runtime.shutdown();
 }
+
+/// Forwards one dialed link and can stop reading what the worker sends, as a stalled reader does.
+/// Every proxied connection, primary and bulk alike, watches the same stall state.
+#[cfg(target_os = "linux")]
+struct StallingProxy {
+    port: u16,
+    stalled: tokio::sync::watch::Sender<bool>,
+}
+
+#[cfg(target_os = "linux")]
+impl StallingProxy {
+    async fn start(target: std::net::SocketAddr) -> Self {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use tokio::net::{TcpListener, TcpStream};
+
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let (stalled, stall) = tokio::sync::watch::channel(false);
+        tokio::task::spawn_local(async move {
+            while let Ok((client, _)) = listener.accept().await {
+                let upstream = TcpStream::connect(target).await.unwrap();
+                let (mut client_read, mut client_write) = client.into_split();
+                let (mut upstream_read, mut upstream_write) = upstream.into_split();
+                tokio::task::spawn_local(async move {
+                    let _ = tokio::io::copy(&mut client_read, &mut upstream_write).await;
+                });
+                let mut stall = stall.clone();
+                tokio::task::spawn_local(async move {
+                    let mut buffer = vec![0; 64 * 1024];
+                    loop {
+                        if stall.wait_for(|stalled| !*stalled).await.is_err() {
+                            return;
+                        }
+                        let count = match upstream_read.read(&mut buffer).await {
+                            Ok(0) | Err(_) => return,
+                            Ok(count) => count,
+                        };
+                        if client_write.write_all(&buffer[..count]).await.is_err() {
+                            return;
+                        }
+                    }
+                });
+            }
+        });
+        Self { port, stalled }
+    }
+
+    fn stall(&self) {
+        self.stalled.send_replace(true);
+    }
+
+    fn resume(&self) {
+        self.stalled.send_replace(false);
+    }
+}
+
+/// The most a stalled reader's link can absorb: both loopback socket buffers at their limit.
+#[cfg(target_os = "linux")]
+fn loopback_buffer_limit() -> usize {
+    ["tcp_rmem", "tcp_wmem"]
+        .into_iter()
+        .map(|name| {
+            let fields = std::fs::read_to_string(format!("/proc/sys/net/ipv4/{name}")).unwrap();
+            fields
+                .split_whitespace()
+                .nth(2)
+                .unwrap()
+                .parse::<usize>()
+                .unwrap()
+        })
+        .sum()
+}
+
+// The native worker reads the PTY through a bounded channel and refuses terminal output once its
+// session queue and socket are full, so a reader that stops detaches the subscriber instead of
+// growing the worker's memory. Controller-dials only: the proxy sits on the controller's dial.
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn a_stalled_reader_detaches_terminal_output_with_the_worker_queue_bounded() {
+    use garcon_base::executor_connection_url::create_executor_secret;
+    use garcon_link::link_handshake::LinkRole;
+    use garcon_link::rpc_connection::ExecutorRpcConnection;
+    use garcon_link::session_socket::SESSION_SOCKET_BUFFER_BYTES;
+    use garcon_link::websocket_link::{WebSocketLink, WebSocketLinkOptions};
+
+    const QUEUE_BOUND: usize = 2 * 1024 * 1024;
+    LocalSet::new()
+        .run_until(timeout(Duration::from_secs(60), async {
+            let secret = create_executor_secret().unwrap();
+            let link = |role: LinkRole| {
+                let mut options = WebSocketLinkOptions::new(role, secret.clone());
+                options.no_tls = true;
+                if role == LinkRole::Controller {
+                    options.executor_id = Some("12345678-1234-4abc-8abd-1234567890ab".into());
+                }
+                WebSocketLink::new(options).unwrap()
+            };
+            let (worker, controller) = (link(LinkRole::Worker), link(LinkRole::Controller));
+            let sessions = |link: &Rc<WebSocketLink>| {
+                let (send, receive) = mpsc::unbounded_channel();
+                let weak = Rc::downgrade(link);
+                let subscription = link
+                    .on_session(Rc::new(move |session| {
+                        let connection = ExecutorRpcConnection::new(
+                            weak.upgrade().unwrap(),
+                            session,
+                            Default::default(),
+                        )?;
+                        let _ = send.send(connection);
+                        Ok(())
+                    }))
+                    .unwrap();
+                (subscription, receive)
+            };
+            let (_worker_sessions, mut worker_sessions) = sessions(&worker);
+            let (_controller_sessions, mut controller_sessions) = sessions(&controller);
+            let mut address =
+                url::Url::parse(&worker.listen(0, "127.0.0.1", None).await.unwrap()).unwrap();
+            let target = format!("127.0.0.1:{}", address.port().unwrap())
+                .parse()
+                .unwrap();
+            let proxy = StallingProxy::start(target).await;
+            address.set_port(Some(proxy.port)).unwrap();
+            controller.dial(address.as_str()).unwrap();
+            let controller_connection = controller_sessions.recv().await.unwrap();
+            let worker_connection = worker_sessions.recv().await.unwrap();
+            let (notices, mut noticed) = mpsc::unbounded_channel();
+            controller_connection
+                .primary
+                .set_terminal_handler(Rc::new(move |frame| {
+                    let _ = notices.send(frame.message.payload);
+                    Ok(())
+                }));
+            controller_connection
+                .primary
+                .transport
+                .ready()
+                .await
+                .unwrap();
+            worker_connection.primary.transport.ready().await.unwrap();
+            controller_connection.activate().unwrap();
+            worker_connection.activate().unwrap();
+
+            let project = tempfile::tempdir().unwrap();
+            let mut options = TerminalManagerOptions::new(project.path().to_str().unwrap().into());
+            options.user_shell = Some("/bin/sh".into());
+            let runtime = TerminalRuntime::new(options);
+            let service = Rc::new(runtime.service("local").unwrap());
+            let server = TerminalRpcServer::new(service.clone(), &worker_connection.primary);
+            let authority = TerminalAuthority {
+                key: "synthetic-user".into(),
+                expires_at_ms: None,
+            };
+            let inventory = service.list(authority.clone(), None).await.unwrap();
+            let terminal = service
+                .create(
+                    authority.clone(),
+                    TerminalCreateRequest {
+                        request_id: "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee".into(),
+                        executor_id: None,
+                        expected_terminal_runtime_id: inventory.terminal_runtime_id,
+                        requested_initial_working_directory: None,
+                    },
+                    None,
+                )
+                .await
+                .unwrap()
+                .terminal
+                .terminal_id;
+            server
+                .attach(
+                    authority.clone(),
+                    "attachment".into(),
+                    TerminalAttachRequest {
+                        r#type: TerminalAttachKind::TerminalAttach,
+                        terminal_id: terminal.clone(),
+                        client_id: "synthetic".into(),
+                        after_sequence: Number(0.0),
+                        intent: TerminalAttachIntent::Restore,
+                        attachment_epoch: inventory.attachment_epoch,
+                        attachment_id: Some("attachment".into()),
+                    },
+                )
+                .await
+                .unwrap();
+            let peer = server
+                .require_attachment("attachment", &authority, &terminal)
+                .unwrap();
+
+            proxy.stall();
+            let output = 2 * (loopback_buffer_limit() + QUEUE_BOUND + SESSION_SOCKET_BUFFER_BYTES);
+            service
+                .input(
+                    authority.clone(),
+                    peer,
+                    terminal.clone(),
+                    format!("head -c {output} /dev/zero | tr '\\000' x\r"),
+                )
+                .await
+                .unwrap();
+            // The worker's own state shows the detach. Its only detach signal is the notice that
+            // crosses the stalled link, so the attachment map is polled.
+            let channel = worker_connection.primary.transport.channel.clone();
+            let mut most_queued = 0;
+            while !server.attachments.borrow().is_empty() {
+                most_queued = most_queued.max(channel.queued_bytes());
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+            most_queued = most_queued.max(channel.queued_bytes());
+            assert!(
+                most_queued <= QUEUE_BOUND,
+                "the worker queued {most_queued} bytes behind a stalled reader"
+            );
+
+            proxy.resume();
+            loop {
+                if let Message::TerminalError { code, .. } = noticed.recv().await.unwrap()
+                    && code == Code::TERMINAL_BACKPRESSURE
+                {
+                    break;
+                }
+            }
+            server.disconnect();
+            service.dispose();
+            runtime.shutdown();
+            controller.dispose().await;
+            worker.dispose().await;
+        }))
+        .await
+        .expect("a stalled reader did not detach terminal output");
+}
