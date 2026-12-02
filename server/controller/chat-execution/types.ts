@@ -25,7 +25,10 @@ import {
   cloneStoredChatExecutionControl,
   type StoredChatExecutionControlState,
   type StoredControlInputEntry,
+  type QueuedTurnOwner,
+  type StoredQueueEntry,
 } from './control-state.ts';
+import type { AgentOwnerIdentity } from '../../../common/agent-owner.ts';
 import { DomainError } from '../../common/domain-error.ts';
 import type { TurnIdentity } from '../lib/turn-identity.ts';
 import type { QueuedTurnFinalizationOutcome } from './turn-finalization-tracker.ts';
@@ -38,7 +41,24 @@ import type {
   TransitionRejection,
 } from './chat-execution-control-transitions.ts';
 
+export type QueuedAgentHandoffOutcome = 'committed' | 'superseded' | 'deferred' | 'failed';
+
+// Hands the chat off to the owner of the queued entry heading the queue. The
+// implementation takes the chat's mutation lock and transcript-snapshot reservation, so the
+// coordinator calls it only after the drain that found the entry has ended, and never awaits it
+// from a caller that may hold that lock. pauseOnFailure runs before the reservation is
+// released, so no drain can start the entry on the old owner in between.
+export interface QueuedAgentHandoffPort {
+  currentOwner(chatId: string): AgentOwnerIdentity | null;
+  commit(input: {
+    chatId: string;
+    entryId: string;
+    pauseOnFailure(error: unknown, entry: StoredQueueEntry): Promise<void>;
+  }): Promise<QueuedAgentHandoffOutcome>;
+}
+
 export interface ChatExecutionCoordinatorOptions {
+  queuedAgentHandoff: QueuedAgentHandoffPort;
   executionPolicy?: (chatId: string) => 'conversation' | 'literal';
   workingDirectorySettlement?: WorkingDirectorySettlementPort;
   projectAdmission: ProjectAdmissionPort;
@@ -179,6 +199,8 @@ export interface AcceptedQueueCreate {
   clientMessageId: string;
   transcriptViewId: string;
   excludedResendOrdinals?: readonly number[];
+  // The caller validated an owner other than the current one against its destination.
+  owner?: QueuedTurnOwner;
   settlement: CommandSettlementPort;
   // See ProjectAdmissionPort.assertAvailable.
   admissionDeadline: number | null;

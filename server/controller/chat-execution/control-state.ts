@@ -1,7 +1,9 @@
+import type { AgentHandoffTarget } from '../../../common/chat-command-contracts.ts';
 import type { ChatExecutionControlState } from '../../../common/chat-execution-control.ts';
 import type {
   QueueEntry,
   QueueEntryAttachment,
+  QueueEntryOwner,
   QueuePause,
   RecentlyDispatchedQueueEntry,
 } from '../../../common/queue-state.ts';
@@ -18,11 +20,25 @@ export interface StoredQueueSubmissionIdentity {
   excludedResendOrdinals?: readonly number[];
 }
 
+// The owner a queued turn runs on, with the full selection a handoff to it needs. Its agent and
+// executor are fixed at enqueue; a turn whose owner matches the chat's runs with the chat's
+// current model, settings, and folder.
+export type QueuedTurnOwner = AgentHandoffTarget & { executorId: string };
+
 // Payloads are immutable for an entry's lifetime: replacement edits only text.
-export interface StoredQueueEntry extends Omit<QueueEntry, 'attachments'> {
+export interface StoredQueueEntry extends Omit<QueueEntry, 'attachments' | 'owner'> {
   status: 'queued' | 'steering';
   images: readonly AgentCommandImage[];
   submission?: StoredQueueSubmissionIdentity;
+  owner?: QueuedTurnOwner;
+}
+
+// The queued turn that dispatches next, or null when a pause, control input, or a steer in
+// flight comes first.
+export function nextQueuedTurn(control: StoredChatExecutionControlState): StoredQueueEntry | null {
+  if (control.pause || control.controlEntries.length > 0) return null;
+  if (control.entries.some((entry) => entry.status === 'steering')) return null;
+  return control.entries.find((entry) => entry.status === 'queued') ?? null;
 }
 
 // Queued payloads stay in controller memory until dispatch, so each chat may
@@ -48,14 +64,23 @@ export function queueEntryAttachments(
 }
 
 export function toClientQueueEntry(entry: StoredQueueEntry): QueueEntry {
-  const { status: _status, submission: _submission, images, ...clientEntry } = entry;
-  return { ...clientEntry, attachments: queueEntryAttachments(images) };
+  const { status: _status, submission: _submission, images, owner, ...clientEntry } = entry;
+  return {
+    ...clientEntry,
+    attachments: queueEntryAttachments(images),
+    ...(owner ? { owner: clientQueueEntryOwner(owner) } : {}),
+  };
+}
+
+function clientQueueEntryOwner({ modelProtocol: _protocol, ...owner }: QueuedTurnOwner): QueueEntryOwner {
+  return structuredClone(owner);
 }
 
 export function cloneStoredQueueEntry(entry: StoredQueueEntry): StoredQueueEntry {
   return {
     ...entry,
     images: entry.images.map((image) => ({ ...image })),
+    ...(entry.owner ? { owner: structuredClone(entry.owner) } : {}),
     ...(entry.submission ? {
       submission: {
         ...entry.submission,

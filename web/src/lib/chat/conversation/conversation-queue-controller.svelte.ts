@@ -18,6 +18,7 @@ import type {
 	QueueEntryPlacement,
 } from '$shared/chat-command-contracts';
 import type { QueueEntry } from '$shared/queue-state';
+import { canSteerQueuedEntry } from './effective-agent-owner.js';
 import { createClientCommandId } from './client-command-id.js';
 import type { AcceptedInputSubmissionService } from './accepted-input-submission-service.js';
 import type { SessionControllerDeps } from './conversation-session-controller.svelte.js';
@@ -291,7 +292,8 @@ export class ConversationQueueController {
 		entry: QueueEntry,
 		expectedReorderRevision: number,
 	): Promise<void> {
-		if (!this.#hasChat(chatId)) return;
+		const chat = this.options.sessions.byId[chatId];
+		if (!chat || !canSteerQueuedEntry(entry, chat)) return;
 		const response = this.options.conversationUi.captureExecutionResponse();
 		this.options.chatState.clearLocalNoticesForChat(chatId);
 		const submission = this.options.acceptedInputs.steerQueuedEntry({

@@ -106,6 +106,7 @@ import {
   rollbackLegacyCarryOverMigration,
 } from './migrations/carryover/chat-carryover-rollback.js';
 import { AgentHandoffService } from './agents/agent-handoff-service.js';
+import { QueuedAgentHandoffs } from './agents/queued-agent-handoff.js';
 import { initializeSnippetAndPreambleServices } from './snippets/setup.js';
 import { ChatPreambleSelectionService } from './preambles/chat-selection-service.js';
 import { createCarriedContext } from './chats/carryover/context.js';
@@ -226,6 +227,7 @@ export async function startServer(): Promise<void> {
         return providerAccess.resolveCredential(executorId, reference);
       },
     });
+    const isExecutorConfigured = (executorId: string) => executorId === 'local' || executors.config.get(executorId) !== null;
     const retainExecutorReferences = executors.retainReferences;
     const retainProviderReferences = apiProviderStore.referenceWrites.retain;
     const providerPolicy = createApiProviderPolicy(apiProviderStore, executors, workspaceDir);
@@ -321,7 +323,7 @@ export async function startServer(): Promise<void> {
       registry: chatRegistry,
       integrations: directory,
       ledger: transcriptLedger,
-      isExecutorConfigured: (executorId) => executorId === 'local' || executors.config.get(executorId) !== null,
+      isExecutorConfigured,
     });
     // Persists the version before ownership recovery can remove chats and rewrite the migrated registry.
     await workspaceMigrations.finish();
@@ -503,6 +505,8 @@ export async function startServer(): Promise<void> {
       transcriptReader,
       nativeTranscriptActivity,
     );
+    // Assigned once the execution coordinator exists; handoff recovery may commit before then.
+    let queuedAgentHandoffs: QueuedAgentHandoffs | null = null;
     const handoffs = new AgentHandoffService({
       inspectProject,
       registry: chatRegistry,
@@ -516,6 +520,7 @@ export async function startServer(): Promise<void> {
       reopenProducer: (chatId) => agentRegistry.reopenTranscriptProducer(chatId),
       onCommitted(chatId) {
         eventWiring?.notifyAgentHandoff(chatId);
+        queuedAgentHandoffs?.resumeAfterRecovery(chatId);
       },
     });
     void handoffs.recoverPendingHandoffs().catch((error) => {
@@ -534,6 +539,8 @@ export async function startServer(): Promise<void> {
       (chatId) => chatRegistry.hasChat(chatId),
       new InMemoryChatExecutionControlRepository(runtimeState.identity.instanceId),
       {
+        // Only drains reach the commit, and nothing is queued before the command service below exists.
+        queuedAgentHandoff: { currentOwner: (chatId) => chatRegistry.getChat(chatId), commit: (input) => queuedAgentHandoffs!.commit(input) },
         projectAdmission,
         executionPolicy: (chatId) => agentRegistry.chatExecutionPolicy(chatId),
         workingDirectorySettlement: new WorkingDirectorySettler({ registry: chatRegistry, ledger: transcriptLedger, inspect: inspectProject, lock: chatMutationLock }),
@@ -548,6 +555,11 @@ export async function startServer(): Promise<void> {
       },
     );
     transcriptLedger.subscribeRunEndedCommitted((chatId, runId) => queue.markRunTerminalCommitted(chatId, runId));
+    queuedAgentHandoffs = new QueuedAgentHandoffs({ chats: chatRegistry, execution: queue, handoffs, chatMutationLock,
+      isExecutorReady: (executorId) => executors.isReady(executorId),
+      isExecutorConfigured,
+      onExecutorReady: (listener) => executors.onAvailabilityChanged((id, availability) => availability === 'ready' && listener(id)),
+      currentTranscriptViewId: (chatId, signal) => agentRegistry.currentTranscriptViewId(chatId, signal) });
     executionQueries = queue;
     const transcriptReload = new TranscriptReloadService({
       ledger: transcriptLedger,
@@ -614,6 +626,7 @@ export async function startServer(): Promise<void> {
     const chatCommands = new ChatCommandService({
       chats: chatRegistry,
       queue,
+      queuedHandoffs: queuedAgentHandoffs,
       ledger: commandLedger,
       settings,
       recentTitleIcons,

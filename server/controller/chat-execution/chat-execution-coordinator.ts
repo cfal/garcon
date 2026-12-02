@@ -63,7 +63,7 @@ import {
   type TurnFailedCallback,
   type TurnSettledCallback,
 } from './types.ts';
-import { QueueDrainer } from './queue-drainer.ts';
+import { QueueDrainer, type QueueDrainYield } from './queue-drainer.ts';
 import { ChatExecutionControlOperations } from './chat-execution-control-operations.ts';
 import { ExecutionOwnership } from './execution-ownership.ts';
 import { AcceptedInputHandler } from './accepted-input-handler.ts';
@@ -125,15 +125,10 @@ export class ChatExecutionCoordinator extends EventEmitter<ChatExecutionCoordina
     if (!inputTranscript) throw new Error('ChatExecutionCoordinator requires an input transcript');
     if (!getDrainOptions) throw new Error('ChatExecutionCoordinator requires a drain option resolver');
     if (!chatExists) throw new Error('ChatExecutionCoordinator requires a chat existence resolver');
-    if (!controls) {
-      throw new Error('ChatExecutionCoordinator requires an execution control repository');
-    }
-    if (!options?.projectAdmission) {
-      throw new Error('ChatExecutionCoordinator requires project admission');
-    }
-    if (!options.attachmentAdmission) {
-      throw new Error('ChatExecutionCoordinator requires attachment admission');
-    }
+    if (!controls) throw new Error('ChatExecutionCoordinator requires an execution control repository');
+    if (!options?.projectAdmission) throw new Error('ChatExecutionCoordinator requires project admission');
+    if (!options.queuedAgentHandoff) throw new Error('ChatExecutionCoordinator requires queued agent handoff');
+    if (!options.attachmentAdmission) throw new Error('ChatExecutionCoordinator requires attachment admission');
     const unsettledQueueReceiptKeys = options.unsettledQueueReceiptKeys ?? (() => new Set());
     const appendControlReceipt = options.appendControlReceipt ?? (() => undefined);
     if (!options.selectionAdmissionLock || typeof options.canDispatch !== 'function') throw new Error('ChatExecutionCoordinator requires shared selection admission and dispatch policy');
@@ -152,6 +147,7 @@ export class ChatExecutionCoordinator extends EventEmitter<ChatExecutionCoordina
       chatExists: (chatId) => this.#chatExists(chatId),
       unsettledQueueReceiptKeys,
       inputAccepted: (chatId) => { this.emit('input-accepted', chatId); },
+      currentOwner: (chatId) => options.queuedAgentHandoff.currentOwner(chatId),
       publish: (chatId, control) => {
         this.#queuedSteers.observe(chatId, control);
         this.emit('execution-control-updated', chatId, control);
@@ -216,6 +212,7 @@ export class ChatExecutionCoordinator extends EventEmitter<ChatExecutionCoordina
     });
     this.#queueDrainer = new QueueDrainer({
       ownership: this.#ownership,
+      queuedAgentHandoff: options.queuedAgentHandoff,
       controls: this.#controlOperations,
       turnRunner: this.#turnRunner,
       getDrainOptions,
@@ -227,6 +224,8 @@ export class ChatExecutionCoordinator extends EventEmitter<ChatExecutionCoordina
         publishTurnStarted: (chatId, runId) => { this.emit('turn-started', chatId, runId); },
         canDispatch: this.#canDispatch,
         isShuttingDown: () => this.#shuttingDown,
+        triggerDrain: (chatId) => this.triggerDrain(chatId),
+        trackTask: (task) => { this.#trackDispatch(task); },
         registerQueued: (chatId, content, options) => (
           this.#acceptedInputTranscript.registerQueued(chatId, content, options)
         ),
@@ -347,7 +346,7 @@ export class ChatExecutionCoordinator extends EventEmitter<ChatExecutionCoordina
       }
       return;
     }
-    const dispatchBlocked = Boolean(queue.pause) || !this.#canDispatch(chatId);
+    const dispatchBlocked = Boolean(queue.pause) || (!this.#canDispatch(chatId) && !this.#queueDrainer.handsOffNext(chatId, queue));
     const hasQueued = !dispatchBlocked && (
       queue.controlEntries.length > 0
       || queue.entries.some((entry) => entry.status === 'queued')
@@ -694,15 +693,17 @@ export class ChatExecutionCoordinator extends EventEmitter<ChatExecutionCoordina
       || this.#isDrainSuppressed(chatId)
     ) return;
     this.#ownership.beginDrain(chatId);
+    let yielded: QueueDrainYield | void;
     try {
       this.#ownership.consumeDrainRequest(chatId);
-      await this.#queueDrainer.run(chatId);
+      yielded = await this.#queueDrainer.run(chatId);
     } finally {
       this.#ownership.endDrain(chatId);
       this.#ownership.exitManualStop(chatId, { drainStillActive: false });
       this.#ownership.notifyOwnersChanged();
       this.#invalidateProcessing(chatId);
     }
+    if (yielded && !this.#shuttingDown) return this.#queueDrainer.commitQueuedHandoff(chatId, yielded.entryId);
     if (!this.#shuttingDown && this.#ownership.hasDrainRequest(chatId)) await this.checkChatIdle(chatId);
   }
 

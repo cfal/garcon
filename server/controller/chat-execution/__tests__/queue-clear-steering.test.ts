@@ -16,7 +16,7 @@ function fixture() {
   const locks = new KeyedPromiseLock();
   const controls = new ChatExecutionControlOperations(new InMemoryChatExecutionControlRepository('instance'), {
     runExclusive: (id, operation) => locks.runExclusive(id, operation),
-    chatExists: () => true,
+    chatExists: () => true, currentOwner: () => null,
     unsettledQueueReceiptKeys: () => new Set(),
     publish() {},
     inputAccepted() {},

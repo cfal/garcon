@@ -10,6 +10,7 @@ import { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte';
 import {
 	ConversationSettingsController,
 	type ConversationSettingsControllerOptions,
+	type PendingAgentSelectionSettings,
 } from '../conversation-settings-controller.svelte.js';
 
 vi.mock('$lib/api/chats.js', () => ({
@@ -119,6 +120,12 @@ function createHarness() {
 	};
 	const chatState = { appendLocalNoticeForChat: vi.fn() };
 	const agentSwitch = { switchAgent: vi.fn(async () => undefined) };
+	const pendingAgentSelection = {
+		patch: vi.fn<PendingAgentSelectionSettings['patch']>(() => false),
+		locksExecutionSettings: vi.fn<PendingAgentSelectionSettings['locksExecutionSettings']>(
+			() => false,
+		),
+	} satisfies PendingAgentSelectionSettings;
 	const options = {
 		get sessions() {
 			return sessions;
@@ -135,6 +142,7 @@ function createHarness() {
 		get agentSwitch() {
 			return agentSwitch;
 		},
+		pendingAgentSelection,
 	} satisfies ConversationSettingsControllerOptions;
 	return {
 		options,
@@ -143,6 +151,7 @@ function createHarness() {
 		chatState,
 		sessions,
 		agentState,
+		pendingAgentSelection,
 	};
 }
 
@@ -506,5 +515,39 @@ describe('ConversationSettingsController', () => {
 		refresh.resolve();
 		await waiting;
 		expect(settled).toHaveBeenCalledWith(true);
+	});
+
+	it('applies started-chat settings to a pending agent pick instead of the durable owner', () => {
+		const { controller, pendingAgentSelection, sessions } = createHarness();
+		pendingAgentSelection.patch.mockReturnValue(true);
+
+		controller.handlePermissionModeChange('plan');
+		controller.handleThinkingModeChange('high');
+		controller.handleAgentSettingChange(effort, 'high');
+		controller.handleModelChange('sonnet');
+
+		expect(pendingAgentSelection.patch.mock.calls).toEqual([
+			['chat-1', { permissionMode: 'plan' }],
+			['chat-1', { thinkingMode: 'high' }],
+			['chat-1', { agentSettings: { ...chat().agentSettings, values: { effort: 'high' } } }],
+			[
+				'chat-1',
+				{ model: 'sonnet', apiProviderId: null, modelEndpointId: null, modelProtocol: null },
+			],
+		]);
+		expect(updateExecutionSettings).not.toHaveBeenCalled();
+		expect(updateChatModel).not.toHaveBeenCalled();
+		expect(sessions.settingsMutations.pendingFor('chat-1')).toBeNull();
+	});
+
+	it('leaves the durable owner untouched while a queued switch target is displayed', () => {
+		const { controller, pendingAgentSelection } = createHarness();
+		pendingAgentSelection.locksExecutionSettings.mockReturnValue(true);
+
+		controller.handlePermissionModeChange('plan');
+		controller.handleModelChange('sonnet');
+
+		expect(updateExecutionSettings).not.toHaveBeenCalled();
+		expect(updateChatModel).not.toHaveBeenCalled();
 	});
 });

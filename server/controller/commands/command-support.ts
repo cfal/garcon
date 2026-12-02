@@ -51,6 +51,7 @@ import { agentHandoffReplayDisposition, withHandoffChatProjection } from '../age
 import { agentRunCommandPayload } from '../agents/agent-run-command-input.js';
 import type { AgentOwnershipJournal } from '../chats/agent-ownership-journal.js';
 import type { AgentHandoffService } from '../agents/agent-handoff-service.js';
+import type { QueuedAgentHandoffs } from '../agents/queued-agent-handoff.js';
 import type { ChatListProjector } from '../chats/chat-list-projector.js';
 import type { ForkedChatResult } from '../chats/fork-chat.js';
 import type { RecentTitleIconSource } from '../chats/recent-title-icons.js';
@@ -179,6 +180,7 @@ export interface ChatCommandServiceDeps {
   transcripts: TranscriptLedgerService;
   chatListProjector: Pick<ChatListProjector, 'buildOne'>;
   ownership: Pick<AgentOwnershipJournal, 'delete'>;
+  queuedHandoffs: Pick<QueuedAgentHandoffs, 'ownerFor'>;
   handoffs: Pick<
     AgentHandoffService,
     | 'resolveTarget'

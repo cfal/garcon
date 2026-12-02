@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import { isSameAgentOwner } from '../../../common/agent-owner.js';
 import { hasLeadingSlashCommand, scheduledPromptSelectionMatches } from '../../../common/scheduled-prompts.js';
 import type {
   QueueEntryCommandResponse,
@@ -13,6 +14,7 @@ import { QueueEntryMutationError } from '../chat-execution/chat-execution-coordi
 import {
   hasPendingTurnInput,
   toClientChatExecutionControlState,
+  type QueuedTurnOwner,
 } from '../chat-execution/control-state.ts';
 import type { CommandLedgerRecord, LedgerAcceptInput } from './command-ledger.js';
 import {
@@ -250,6 +252,10 @@ export class QueueCommands {
         return { type: 'skipped-busy', chatId };
       }
       if (busy || queueBlocksDirectRun) {
+        // A captured selection names the current owner, which any queued handoff ahead replaces.
+        if (input.expectedSelection && control.entries.some((entry) => entry.owner && !isSameAgentOwner(entry.owner, session))) {
+          throw new CommandValidationError('VALIDATION_FAILED', 'Scheduled input was not sent because the chat execution mode or owner changed. Recreate the schedule for the intended mode.', 409);
+        }
         const result = await this.submitQueueEntryCreateLocked({
           chatId,
           content: command,
@@ -296,12 +302,19 @@ export class QueueCommands {
         expectedModel: input.expectedModel,
         expectedAgentId: input.expectedAgentId,
         expectedAgentOwnershipEpoch: input.expectedAgentOwnershipEpoch,
+        handoff: input.handoff,
       },
       entryId: preparedEntryId,
     };
     const observed = await this.deps.ledger.observe(acceptance);
-    if (!observed || (observed.kind === 'duplicate' && observed.record.status === 'accepted')) {
+    let owner: QueuedTurnOwner | undefined;
+    // A retry whose entry is already queued resolves to that entry without revalidating it.
+    const alreadyQueued = (await this.deps.queue.readChatExecutionControl(input.chatId)).entries.some((entry) => (
+      entry.submission?.clientMessageId === input.clientMessageId && entry.submission.transcriptViewId === input.transcriptViewId
+    ));
+    if (!alreadyQueued && (!observed || (observed.kind === 'duplicate' && observed.record.status === 'accepted'))) {
       this.assertQueueSelection(input);
+      owner = await this.queuedTurnOwner(input, deadline);
     }
     const ledger = observed ?? await this.deps.ledger.accept(acceptance);
     this.support.throwOnConflict(ledger, 'clientRequestId was reused with different payload');
@@ -328,6 +341,7 @@ export class QueueCommands {
       clientMessageId: input.clientMessageId,
       transcriptViewId: input.transcriptViewId,
       excludedResendOrdinals: input.excludedResendOrdinals,
+      ...(owner ? { owner } : {}),
       settlement: this.support.settlement,
       admissionDeadline: deadline,
     });
@@ -373,6 +387,21 @@ export class QueueCommands {
       && this.deps.agents.executionPolicy(chat.agentId, chat.executorId) === 'literal') {
       throw new CommandValidationError('VALIDATION_FAILED', 'Execution mode changed before the message was queued.', 409);
     }
+  }
+
+  private async queuedTurnOwner(
+    input: QueueEntryCreateCommandRequest,
+    deadline: number,
+  ): Promise<QueuedTurnOwner> {
+    const chat = this.deps.chats.getChat(input.chatId);
+    if (!chat) throw new CommandValidationError('SESSION_NOT_FOUND', 'Session not found', 404);
+    const { owner, resolved } = await this.deps.queuedHandoffs.ownerFor({
+      chatId: input.chatId, chat, handoff: input.handoff, clientMessageId: input.clientMessageId, deadline,
+    });
+    if (!isSameAgentOwner(owner, chat)) {
+      this.support.assertAttachmentsSupported({ ...(resolved ?? owner), attachments: input.images ?? [] });
+    }
+    return owner;
   }
 
   private async throwRecordedQueueMutationFailure(record: CommandLedgerRecord): Promise<void> {

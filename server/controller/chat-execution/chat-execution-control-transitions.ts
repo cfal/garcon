@@ -16,6 +16,7 @@ import {
   type StoredChatExecutionControlState,
   type StoredQueueSubmissionIdentity,
   type StoredQueueEntry,
+  type QueuedTurnOwner,
 } from './control-state.ts';
 
 export interface TransitionContext {
@@ -178,6 +179,7 @@ interface QueueEntryInput {
   images: readonly AgentCommandImage[];
   command?: QueueCommandIdentity;
   submission?: StoredQueueSubmissionIdentity;
+  owner?: QueuedTurnOwner;
 }
 
 export function createQueueEntry(
@@ -192,7 +194,7 @@ export function createQueueEntry(
 // before any queued turn starts.
 export function createQueuedSteer(
   current: StoredChatExecutionControlState,
-  input: Omit<QueueEntryInput, 'images'>,
+  input: Omit<QueueEntryInput, 'images' | 'owner'>,
   context: TransitionContext,
 ): ControlTransition<QueueMutationValue> {
   return insertQueueEntry(current, { ...input, images: [] }, 'steer', context);
@@ -254,6 +256,7 @@ function insertQueueEntry(
     createdAt: context.now,
     updatedAt: context.now,
     ...(input.submission ? { submission: { ...input.submission } } : {}),
+    ...(input.owner ? { owner: structuredClone(input.owner) } : {}),
   };
   if (kind === 'steer') insertPendingSteer(next.entries, entry);
   else next.entries.push(entry);

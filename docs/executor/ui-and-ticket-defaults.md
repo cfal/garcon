@@ -45,6 +45,7 @@ Handoff behavior:
 - Confirm the destination directory with that executor's pinned folders, a pin toggle, a live folder check, browsing through its Files service, and worktree selection when the folder is a Git repository. "Use This Executor" stays disabled until the folder validates on the destination, and the folder is checked again on confirmation.
 - Keep the current agent/model when supported; otherwise require an explicit replacement on the destination, and say so while the destination catalog lacks the selection.
 - Cancel leaves the prior selection unchanged. Confirmation commits the complete destination through the promptless handoff command without sending a prompt or consuming the composer draft.
+- While the chat is processing or has queued or paused input, confirmation keeps the selection pending in the composer instead, and the next message queues with it. Each queued message keeps the owner it was written for, and the chat is handed off to that owner when the message reaches the head of the queue. The queue labels the message where the owner changes.
 - Switching agents on the same executor while the chat's folder is known to be unavailable opens the same dialog to choose a folder, since some agents cannot update their project path.
 - Do not implicitly stop a turn, discard queued input, or migrate project files.
 

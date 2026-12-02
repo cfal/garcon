@@ -14,6 +14,7 @@ import { InMemoryChatExecutionControlRepository } from '../../../server/controll
 import { CommandSupport } from '../../../server/controller/commands/command-support.js';
 import { CommandLedger } from '../../../server/controller/commands/command-ledger.js';
 import { QueueCommands } from '../../../server/controller/commands/queue-commands.js';
+import { QueuedAgentHandoffs } from '../../../server/controller/agents/queued-agent-handoff.js';
 import { KeyedPromiseLock } from '../../../server/common/keyed-lock.js';
 import { inspectProjectDirectory } from '../../../server/controller/__tests__/project-inspector.js';
 import { ScheduledPromptScheduler, cronExpressionForUtcInstant } from '../../../server/controller/scheduled-prompts/scheduler.js';
@@ -85,7 +86,10 @@ async function withPipeline(run) {
       appendControlReceipt: () => {},
       isControlInputViewCurrent: (chatId, viewId) => ledger.existingCurrentView(chatId)?.viewId === viewId,
     });
-  const commands = new QueueCommands(new CommandSupport({ chats: registry, queue: execution,
+  const queuedHandoffs = new QueuedAgentHandoffs({ chats: registry, execution, handoffs: {}, chatMutationLock: lock,
+    currentTranscriptViewId: async (chatId) => ledger.currentView(chatId).viewId,
+    isExecutorReady: () => true, isExecutorConfigured: () => true, onExecutorReady: () => undefined });
+  const commands = new QueueCommands(new CommandSupport({ chats: registry, queue: execution, queuedHandoffs,
     ledger: new CommandLedger(), chatMutationLock: lock,
     agents: { currentTranscriptViewId: async (chatId) => ledger.currentView(chatId).viewId,
       executionPolicy: () => 'conversation' },

@@ -54,6 +54,7 @@ async function fixture(options: {
     selectionAdmissionLock: new KeyedPromiseLock(), canDispatch: () => false,
     projectAdmission: { assertAvailable: async () => {} }, attachmentAdmission: { assertSupported() {} },
     isControlInputViewCurrent: () => true, resolveSteerContent: options.resolveSteerContent,
+    queuedAgentHandoff: { currentOwner: () => null, commit: unused },
   });
   const discard = spyOn(queue, 'discardPendingChatInput');
   const deps = {
@@ -81,6 +82,7 @@ async function fixture(options: {
     get chatListProjector() { return unused(); },
     get ownership() { return unused(); },
     get handoffs() { return unused(); },
+    get queuedHandoffs() { return unused(); },
     get transientFeeds() { return unused(); },
     get preambles() { return unused(); },
     get chatTags() { return unused(); },

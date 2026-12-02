@@ -23,6 +23,7 @@ import { runOptionsForCommand } from '../agents/agent-run-command-input.js';
 import { runProjectPathUpdateTransaction } from '../agents/project-path-update-transaction.js';
 import type { StartedAgentSession } from '../agents/session-types.js';
 import { toClientChatExecutionControlState } from '../chat-execution/control-state.ts';
+import { commitReservedHandoff } from '../agents/queued-agent-handoff.js';
 import type { TranscriptSnapshotReservation } from '../chat-execution/types.ts';
 import { DomainError } from '../../common/domain-error.js';
 import { createLogger } from '../../common/log.js';
@@ -72,18 +73,14 @@ export class SessionCommands {
         if (!source) throw new CommandValidationError('SESSION_NOT_FOUND', 'Session not found', 404);
         reservation = this.deps.queue.reserveTranscriptSnapshot(input.chatId);
         assertAgentHandoffIdle(await this.deps.queue.readChatExecutionControl(input.chatId), false);
-        await this.deps.agents.currentTranscriptViewId(input.chatId, signal);
-        const target = await this.deps.handoffs.resolveTarget({ chat: source, handoff: input.handoff, signal, deadline });
-        const preparation = this.deps.handoffs.createPreparation({
-          chatId: input.chatId, clientRequestId: input.clientRequestId,
-          handoff: input.handoff, source, target, command: null,
-          guardDecision: (decide) => this.deps.queue.withChatExecutionControl(input.chatId, async (control) => {
-            signal.throwIfAborted();
-            assertAgentHandoffIdle(control, false);
-            return decide();
-          }),
+        await commitReservedHandoff({
+          handoffs: this.deps.handoffs,
+          execution: this.deps.queue,
+          currentTranscriptViewId: (chatId, abort) => this.deps.agents.currentTranscriptViewId(chatId, abort),
+        }, {
+          chatId: input.chatId, clientRequestId: input.clientRequestId, handoff: input.handoff, source, signal, deadline,
+          assertAdmissible: (control) => assertAgentHandoffIdle(control, false),
         });
-        await preparation.prepare({ signal, assertAdmissionActive: () => signal.throwIfAborted() });
         return { success: true, chatId: input.chatId, chat: await this.support.projectCommandChat(input.chatId) };
       } catch (error) {
         throw await withCurrentExecutionControl({ chatId: input.chatId, error, handoff: true,

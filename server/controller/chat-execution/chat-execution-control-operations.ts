@@ -7,7 +7,9 @@ import {
   type StoredControlInputEntry,
   type StoredQueueSubmissionIdentity,
   type StoredQueueEntry,
+  type QueuedTurnOwner,
 } from './control-state.ts';
+import { isSameAgentOwner, type AgentOwnerIdentity } from '../../../common/agent-owner.ts';
 import { DomainError } from '../../common/domain-error.ts';
 import { createLogger } from '../../common/log.ts';
 import type { ChatExecutionControlRepository } from './chat-execution-control-repository.ts';
@@ -52,6 +54,7 @@ export interface ChatExecutionControlOperationsHost {
   unsettledQueueReceiptKeys(chatId: string): ReadonlySet<string>;
   publish(chatId: string, control: StoredChatExecutionControlState): void;
   inputAccepted(chatId: string): void;
+  currentOwner(chatId: string): AgentOwnerIdentity | null;
 }
 
 type ControlChangeResult = { control: StoredChatExecutionControlState; changed: boolean };
@@ -71,6 +74,11 @@ export class ChatExecutionControlOperations {
     ));
   }
 
+  // An unlocked snapshot for synchronous dispatch decisions that later locked steps check again.
+  peek(chatId: string): StoredChatExecutionControlState {
+    return this.repository.load(chatId);
+  }
+
   withControl<T>(chatId: string, operation: (control: StoredChatExecutionControlState) => Promise<T>): Promise<T> {
     return this.host.runExclusive(chatId, () => operation(cloneStoredChatExecutionControl(this.repository.load(chatId))));
   }
@@ -82,6 +90,7 @@ export class ChatExecutionControlOperations {
       images: readonly AgentCommandImage[];
       command?: QueueCommandIdentity;
       submission?: StoredQueueSubmissionIdentity;
+      owner?: QueuedTurnOwner;
     },
     admissionDeadline: number | null = null,
   ): Promise<QueueCommandMutationResult & { entry: QueueEntry | null }> {
@@ -92,7 +101,9 @@ export class ChatExecutionControlOperations {
         input,
         this.#transitionContext(chatId),
       );
-      if (transition.outcome.status === 'ok' && !transition.outcome.value.duplicate) {
+      // An entry for another owner runs in that owner's project with its selection, which the
+      // caller validated before enqueueing.
+      if (transition.outcome.status === 'ok' && !transition.outcome.value.duplicate && this.#forCurrentOwner(chatId, input.owner)) {
         await this.projectAdmission.assertAvailable(chatId, admissionDeadline);
         if (input.images.length > 0) {
           this.attachmentAdmission.assertSupported(chatId, input.images);
@@ -106,6 +117,11 @@ export class ChatExecutionControlOperations {
       }
       return { ...result, control: committed.control };
     });
+  }
+
+  #forCurrentOwner(chatId: string, owner: QueuedTurnOwner | undefined): boolean {
+    const current = owner && this.host.currentOwner(chatId);
+    return !owner || !current || isSameAgentOwner(owner, current);
   }
 
   async createSteer(

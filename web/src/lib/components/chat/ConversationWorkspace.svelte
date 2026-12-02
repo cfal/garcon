@@ -38,6 +38,7 @@
 	import { applyChatMessageBatchActivity } from '$lib/chat/sessions/chat-message-batch-activity.js';
 	import { ConversationSessionController } from '$lib/chat/conversation/conversation-session-controller.svelte.js';
 	import { requiresQueuedSubmission } from '$lib/chat/conversation/submission-classifier.js';
+	import { agentOwnerLabel } from '$lib/chat/conversation/effective-agent-owner.js';
 	import { CurrentConversationPanelTranscript } from '$lib/chat/conversation/current-conversation-panel-transcript.js';
 	import { CurrentConversationLifecycle } from '$lib/chat/conversation/current-conversation-lifecycle.js';
 	import {
@@ -365,6 +366,20 @@
 	const directAdmissionPending = $derived(
 		controller.isDirectAdmissionPending(sessions.selectedChatId),
 	);
+	const pendingAgentSwitchLabel = $derived.by(() => {
+		const pending = controller.pendingAgentHandoff(sessions.selectedChatId);
+		if (!pending) return null;
+		return agentOwnerLabel(pending.selection, sessions.selectedChat?.executorId, {
+			catalogs: rootModelCatalog,
+			executors,
+		});
+	});
+	const executionSettingsLocked = $derived(
+		controller.executionSettingsLocked(sessions.selectedChatId),
+	);
+	const inheritsQueuedOwner = $derived(
+		controller.inheritsQueuedOwner(sessions.selectedChatId),
+	);
 	function allowsConversationalActions(chatId: string): boolean {
 		const chat = sessions.byId[chatId];
 		if (!chat) return false;
@@ -422,6 +437,14 @@
 		// The selected record may hydrate after the route-selected ID.
 		void sessions.selectedChat;
 		untrack(() => controller.handleChatSwitchIfChanged(chatId));
+	});
+
+	// Queued switches and pending picks change the displayed owner without a record change. The
+	// selection keeps its identity while its inputs are unchanged, so other queue updates stop here.
+	const displayedSelection = $derived(controller.displayedSelection(sessions.selectedChatId));
+	$effect(() => {
+		void displayedSelection;
+		untrack(() => controller.reconcileDisplayedSelection());
 	});
 
 	$effect(() => {
@@ -604,6 +627,13 @@
 			{isVisible}
 			{isPresented}
 			{directAdmissionPending}
+			{pendingAgentSwitchLabel}
+			onCancelPendingAgentSwitch={() => {
+				const chatId = sessions.selectedChatId;
+				if (chatId) controller.discardPendingAgentHandoff(chatId);
+			}}
+			{executionSettingsLocked}
+			{inheritsQueuedOwner}
 			requiresQueuedSubmission={composerRequiresQueuedSubmission}
 			{composerEditorOpenRequestId}
 			onsubmit={onSubmit}

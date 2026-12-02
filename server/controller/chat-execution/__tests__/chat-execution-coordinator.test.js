@@ -87,6 +87,7 @@ function createFixture(overrides = {}) {
     overrides.controlRepository
       ?? new InMemoryChatExecutionControlRepository('server-instance-test'),
     { ...controllerSafetyDependencies(),
+      ...(overrides.queuedAgentHandoff ? { queuedAgentHandoff: overrides.queuedAgentHandoff } : {}),
       projectAdmission,
       attachmentAdmission,
       canDispatch: overrides.canDispatch ?? (() => true),
@@ -365,6 +366,77 @@ describe('ChatExecutionCoordinator', () => {
     expect(control.entries).toEqual([]);
     expect(control.pause).toBeNull();
     expect(failures).toEqual([{ chatId: 'chat-1', message: 'launch failed' }]);
+  });
+
+  function enqueueSwitchingEntry(entryId, content, agentId) {
+    return coordinator.enqueueAccepted({
+      command: { key: `${entryId}-command`, chatId: 'chat-1', clientRequestId: `${entryId}-request`, entryId },
+      content, images: [], clientMessageId: `${entryId}-message`, transcriptViewId: 'view-1',
+      owner: { agentId, executorId: 'local', model: 'target-model' },
+      admissionDeadline: null, settlement: { settleQueueMutation: mock(async () => undefined) },
+    });
+  }
+
+  it('runs a queued entry for another agent on that agent once the handoff commits', async () => {
+    let owner = { agentId: 'claude', executorId: null };
+    const runs = [];
+    const fixture = createFixture({
+      turnRunner: { runAgentTurn: mock(async (_chatId, content) => { runs.push(`${content} on ${owner.agentId}`); }) },
+      queuedAgentHandoff: {
+        currentOwner: () => owner,
+        commit: async () => { owner = { agentId: 'codex', executorId: 'local' }; return 'committed'; },
+      },
+    });
+    coordinator = fixture.coordinator;
+    await enqueueSwitchingEntry('switch', 'second', 'codex');
+
+    await waitFor(() => runs.length === 1);
+
+    expect(runs).toEqual(['second on codex']);
+  });
+
+  it('hands off away from an owner whose executor cannot dispatch', async () => {
+    let owner = { agentId: 'claude', executorId: 'offline-worker' };
+    const runs = [];
+    const fixture = createFixture({
+      canDispatch: () => owner.executorId !== 'offline-worker',
+      turnRunner: { runAgentTurn: mock(async (_chatId, content) => { runs.push(`${content} on ${owner.agentId}`); }) },
+      queuedAgentHandoff: {
+        currentOwner: () => owner,
+        commit: async () => { owner = { agentId: 'codex', executorId: 'local' }; return 'committed'; },
+      },
+    });
+    coordinator = fixture.coordinator;
+    await enqueueSwitchingEntry('switch', 'second', 'codex');
+
+    await waitFor(() => runs.length === 1);
+
+    expect(runs).toEqual(['second on codex']);
+  });
+
+  it('pauses at a queued entry whose handoff fails and keeps it queued', async () => {
+    const failures = [];
+    const fixture = createFixture({
+      queuedAgentHandoff: {
+        currentOwner: () => ({ agentId: 'claude', executorId: null }),
+        commit: async ({ chatId, pauseOnFailure }) => {
+          const [entry] = (await coordinator.readChatExecutionControl(chatId)).entries;
+          await pauseOnFailure(new Error('Unsupported agent: codex'), entry);
+          return 'failed';
+        },
+      },
+    });
+    coordinator = fixture.coordinator;
+    coordinator.onTurnFailed((chatId, message) => failures.push({ chatId, message }));
+    await enqueueSwitchingEntry('switch', 'second', 'codex');
+
+    await waitFor(() => failures.length === 1);
+
+    const control = await coordinator.readChatExecutionControl('chat-1');
+    expect(control.entries.map((entry) => entry.id)).toEqual(['switch']);
+    expect(control.pause).toMatchObject({ kind: 'queued-turn-failed', entryId: 'switch' });
+    expect(failures).toEqual([{ chatId: 'chat-1', message: 'Unsupported agent: codex' }]);
+    expect(fixture.turnRunner.runAgentTurn).not.toHaveBeenCalled();
   });
 
   it('pauses the remaining queue before releasing a failed queued turn', async () => {

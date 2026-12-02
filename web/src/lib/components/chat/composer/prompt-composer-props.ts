@@ -19,6 +19,13 @@ export interface PromptComposerProps {
 	recallIdentity?: string | null;
 	onExcludeResendCandidate?: (ordinal: number) => void;
 	directAdmissionPending?: boolean;
+	// Names the owner the next message hands the chat off to while a pick is pending.
+	pendingAgentSwitchLabel?: string | null;
+	onCancelPendingAgentSwitch?: () => void;
+	// Disables owner-specific settings while the picker shows a queued switch target.
+	executionSettingsLocked?: boolean;
+	// The next message queues on a queued switch's owner, whose availability does not gate sending.
+	inheritsQueuedOwner?: boolean;
 	requiresQueuedSubmission?: boolean;
 	isVisible?: boolean;
 	isPresented?: boolean;

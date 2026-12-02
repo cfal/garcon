@@ -2,7 +2,9 @@ import { describe, expect, test } from 'bun:test';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { TranscriptMessage } from '../../../common/chat-view.js';
+import { effectiveExecutorId } from '../../../common/executors.js';
 import { isRecord } from '../../../common/json.js';
+import type { AgentRunFinishedMessage } from '../../../common/ws-events.js';
 import {
   assistantContents,
   userContents,
@@ -222,6 +224,113 @@ describe('repeated agent handoff lifecycle', () => {
       });
       expect((await fixture.client.listChats()).sessions.find((chat) => chat.id === chatId))
         .toMatchObject({ agentId: fixture.directAgents.anthropic.agentId });
+    });
+  });
+
+  // Remote lanes start the chat on Local and queue the switch onto the worker executor.
+  test('runs a queued agent handoff after the turn ahead of it and later entries on its target', async () => {
+    await withIntegrationFixture('queued-agent-handoff', async (fixture) => {
+      const chatId = fixture.newChatId();
+      const source = fixture.directAgents.openAi;
+      const target = fixture.directAgents.anthropic;
+      const { executorId } = fixture.client;
+      if (executorId !== 'local') {
+        await fixture.client.put(`/api/v1/api-provider-assignments?executorId=local&apiProviderId=${source.provider.providerId}`, {});
+      }
+      const held = fixture.fakeProviders.openAi.holdNext({ model: source.provider.model });
+      await fixture.client.startChat({
+        ...fixture.client.directStartRequest({ chatId, content: 'running-turn', projectPath: fixture.dirs.project, agent: source }),
+        executorId: 'local',
+      });
+      await held.received;
+      const sourceChat = (await fixture.client.listChats()).sessions.find((chat) => chat.id === chatId);
+      if (!sourceChat) throw new Error('Source chat was not registered.');
+
+      await fixture.client.enqueueNew(chatId, 'queued-on-source');
+      await fixture.client.enqueue({
+        chatId,
+        clientRequestId: crypto.randomUUID(),
+        content: 'queued-switch',
+        handoff: fixture.client.directHandoffRequest({
+          agent: target,
+          executorId,
+          projectPath: fixture.executionDirs.project,
+          expectedAgentOwnershipEpoch: sourceChat.agentOwnershipEpoch,
+        }),
+      });
+      await fixture.client.enqueueNew(chatId, 'queued-after-switch');
+      const control = await fixture.client.getExecutionControl(chatId);
+      expect(control.queue.entries.map((entry) => [entry.content, entry.owner?.agentId])).toEqual([
+        ['queued-on-source', source.agentId],
+        ['queued-switch', target.agentId],
+        ['queued-after-switch', target.agentId],
+      ]);
+
+      held.releaseText('running-answer');
+      await fixture.client.waitForEventCount(
+        (message): message is AgentRunFinishedMessage => message.type === 'agent-run-finished' && message.chatId === chatId,
+        4,
+        'all queued turns finished',
+      );
+
+      expect(fixture.fakeProviders.openAi.requests().map((request) => request.lastUserText))
+        .toEqual(['running-turn', 'queued-on-source']);
+      const carriedSwitch = expectedCarriedInput(
+        ['running-turn', 'running-answer', 'queued-on-source', 'echo:queued-on-source'],
+        'queued-switch',
+      );
+      expect(fixture.fakeProviders.anthropic.requests().map((request) => request.lastUserText))
+        .toEqual([carriedSwitch, 'queued-after-switch']);
+      const switched = (await fixture.client.getChatSnapshot(chatId)).chat;
+      expect(switched).toMatchObject({ agentId: target.agentId, projectPath: fixture.executionDirs.project });
+      expect(effectiveExecutorId(switched.executorId)).toBe(executorId);
+      await expectHistory(fixture, chatId, {
+        users: ['running-turn', 'queued-on-source', 'queued-switch', 'queued-after-switch'],
+        assistants: ['running-answer', 'echo:queued-on-source', `echo:${carriedSwitch}`, 'echo:queued-after-switch'],
+      });
+    }, { projectRoots: 'separate' });
+  });
+
+  test('keeps a queued entry on its agent when the switching entry ahead of it is removed', async () => {
+    await withIntegrationFixture('queued-agent-handoff-removal', async (fixture) => {
+      const chatId = fixture.newChatId();
+      const source = fixture.directAgents.openAi;
+      const target = fixture.directAgents.anthropic;
+      const held = fixture.fakeProviders.openAi.holdNext({ model: source.provider.model });
+      await fixture.client.startDirectChat({
+        chatId,
+        content: 'running-turn',
+        projectPath: fixture.dirs.project,
+        agent: source,
+      });
+      await held.received;
+      const sourceChat = (await fixture.client.listChats()).sessions.find((chat) => chat.id === chatId);
+      if (!sourceChat) throw new Error('Source chat was not registered.');
+      const switching = await fixture.client.enqueue({
+        chatId,
+        clientRequestId: crypto.randomUUID(),
+        content: 'removed-switch',
+        handoff: fixture.client.directHandoffRequest({
+          agent: target,
+          expectedAgentOwnershipEpoch: sourceChat.agentOwnershipEpoch,
+        }),
+      });
+      await fixture.client.enqueueNew(chatId, 'written-for-target');
+      await fixture.client.deleteQueued({ chatId, clientRequestId: crypto.randomUUID(), entryId: switching.entryId });
+
+      held.releaseText('running-answer');
+      await fixture.client.waitForEventCount(
+        (message): message is AgentRunFinishedMessage => message.type === 'agent-run-finished' && message.chatId === chatId,
+        2,
+        'the remaining queued turn finished',
+      );
+
+      expect(fixture.fakeProviders.openAi.requests().map((request) => request.lastUserText)).toEqual(['running-turn']);
+      expect(fixture.fakeProviders.anthropic.requests().map((request) => request.lastUserText)).toEqual([
+        expectedCarriedInput(['running-turn', 'running-answer'], 'written-for-target'),
+      ]);
+      expect((await fixture.client.listChats()).sessions.find((chat) => chat.id === chatId))
+        .toMatchObject({ agentId: target.agentId });
     });
   });
 
