@@ -893,21 +893,69 @@ describe('integration support contracts', () => {
   });
 
   test('bounds what a held proxy direction reads, so its sender meets backpressure', async () => {
-    await withProxiedConnection(async ({ client, path, delivered }) => {
+    await withProxiedConnection(async ({ client, peer, path, delivered, returned }) => {
       const before = path.received.toTarget;
       path.hold('toTarget');
-      // Far more than the held bound and the loopback socket buffers together.
       const payload = Buffer.alloc(32 * 1024 * 1024);
       for (let index = 0; index < payload.length; index += 4) payload.writeUInt32BE(index, index);
       client.write(payload);
       await path.waitForBytes('toTarget', before + HELD_BUFFER_BYTES);
-      expect(client.writableLength).toBeGreaterThan(0);
-      expect(path.received.toTarget - before).toBeLessThan(payload.length);
+
+      // Reverse traffic gives an unbounded reader time to pass the cap without a sleep.
+      const reverse = Buffer.alloc(8 * 1024 * 1024, 0x62);
+      peer.write(reverse);
+      expect((await returned.atLeast(reverse.length)).equals(reverse)).toBe(true);
+      expect(path.received.toTarget - before).toBeLessThan(2 * HELD_BUFFER_BYTES);
       expect(delivered()).toHaveLength(0);
       path.restore();
       expect((await delivered.atLeast(payload.length)).equals(payload)).toBe(true);
     });
   });
+
+  test('blackholing a held proxy direction discards queued bytes before restore', async () => {
+    await withProxiedConnection(async ({ client, path, delivered }) => {
+      const held = Buffer.from('held bytes');
+      path.hold('toTarget');
+      client.write(held);
+      await path.waitForBytes('toTarget', held.length);
+      path.blackhole();
+      path.restore();
+
+      const live = Buffer.from('live bytes');
+      client.write(live);
+      expect(await delivered.atLeast(live.length)).toEqual(live);
+    });
+  });
+
+  test('blackholing a saturated held proxy direction resumes counting without forwarding', async () => {
+    await withProxiedConnection(async ({ client, path, delivered }) => {
+      const payload = Buffer.alloc(4 * HELD_BUFFER_BYTES, 0x61);
+      path.hold('toTarget');
+      client.write(payload);
+      await path.waitForBytes('toTarget', HELD_BUFFER_BYTES);
+      path.blackhole();
+      await path.waitForBytes('toTarget', payload.length);
+      expect(delivered()).toHaveLength(0);
+    });
+  }, 15_000);
+
+  test('switching the held proxy direction flushes only the newly unheld direction', async () => {
+    await withProxiedConnection(async ({ client, peer, path, delivered, returned }) => {
+      const outbound = Buffer.alloc(HELD_BUFFER_BYTES, 0x61);
+      path.hold('toTarget');
+      client.write(outbound);
+      await path.waitForBytes('toTarget', outbound.length);
+
+      const inbound = Buffer.from('held reverse bytes');
+      path.hold('fromTarget');
+      peer.write(inbound);
+      await path.waitForBytes('fromTarget', inbound.length);
+      expect((await delivered.atLeast(outbound.length)).equals(outbound)).toBe(true);
+      expect(returned()).toHaveLength(0);
+      path.restore();
+      expect(await returned.atLeast(inbound.length)).toEqual(inbound);
+    });
+  }, 15_000);
 
   test('settles deferred values only once', async () => {
     const deferred = new Deferred<string>();
@@ -2108,28 +2156,40 @@ describe('fixture strays', () => {
 
 interface ProxiedConnection {
   client: Socket;
+  peer: Socket;
   path: ProxyConnection;
-  delivered: (() => Buffer) & { atLeast(bytes: number): Promise<Buffer> };
+  delivered: ReturnType<typeof collectProxyBytes>;
+  returned: ReturnType<typeof collectProxyBytes>;
 }
 
-/** Connects a client to a byte-collecting target through the link proxy. */
 async function withProxiedConnection(run: (connection: ProxiedConnection) => Promise<void>): Promise<void> {
-  const chunks: Buffer[] = [];
-  let total = 0;
-  const watchers = new Set<() => void>();
-  const accepted = Promise.withResolvers<void>();
-  const target = createServer(socket => {
-    accepted.resolve();
-    socket.on('data', (chunk: Buffer) => {
-      chunks.push(chunk);
-      total += chunk.length;
-      for (const watcher of watchers) watcher();
-    });
-  });
+  const accepted = Promise.withResolvers<Socket>();
+  const target = createServer(socket => accepted.resolve(socket));
   await new Promise<void>(resolve => target.listen(0, '127.0.0.1', resolve));
   const proxy = await tcpLinkProxy(new URL(`ws://127.0.0.1:${(target.address() as AddressInfo).port}/`));
   const client = connect(Number(new URL(proxy.url).port), '127.0.0.1');
-  const delivered = Object.assign(() => Buffer.concat(chunks), {
+  try {
+    // The proxy dials the target when it attaches the client, so an accepted target means a captured path.
+    const peer = await accepted.promise;
+    const [id] = proxy.activeConnectionIds;
+    await run({ client, peer, path: proxy.capture(id!), delivered: collectProxyBytes(peer), returned: collectProxyBytes(client) });
+  } finally {
+    client.destroy();
+    await proxy.close();
+    await new Promise<void>(resolve => target.close(() => resolve()));
+  }
+}
+
+function collectProxyBytes(socket: Socket) {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  const watchers = new Set<() => void>();
+  socket.on('data', (chunk: Buffer) => {
+    chunks.push(chunk);
+    total += chunk.length;
+    for (const watcher of watchers) watcher();
+  });
+  return Object.assign(() => Buffer.concat(chunks), {
     atLeast(bytes: number) {
       return withTimeout(new Promise<Buffer>(resolve => {
         const check = () => {
@@ -2142,14 +2202,4 @@ async function withProxiedConnection(run: (connection: ProxiedConnection) => Pro
       }), 10_000, () => `${bytes} bytes delivered through the proxy`);
     },
   });
-  try {
-    // The proxy dials the target when it attaches the client, so an accepted target means a captured path.
-    await accepted.promise;
-    const [id] = proxy.activeConnectionIds;
-    await run({ client, path: proxy.capture(id!), delivered });
-  } finally {
-    client.destroy();
-    await proxy.close();
-    await new Promise<void>(resolve => target.close(() => resolve()));
-  }
 }

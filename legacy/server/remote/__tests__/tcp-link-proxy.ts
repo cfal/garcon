@@ -60,7 +60,7 @@ export async function tcpLinkProxy(target: URL) {
       const isHeld = () => mode.holding === 'both' || mode.holding === direction;
       const pump = () => {
         if (writing || source.destroyed || destination.destroyed) return;
-        if (mode.silent) { pending.length = 0; pendingBytes = 0; offset = 0; source.resume(); return; }
+        if (mode.silent) { source.resume(); return; }
         if (isHeld()) {
           // A held direction keeps reading, so everything that arrives is counted in order and
           // a small frame such as a heartbeat cannot hide what follows it; past the bound the
@@ -119,8 +119,14 @@ export async function tcpLinkProxy(target: URL) {
       get connected() { return !client.destroyed && !upstream.destroyed; },
       get received() { return { ...received }; },
       throttle(bytesPerSecond) { mode.rate = bytesPerSecond; },
-      blackhole() { mode.silent = true; },
-      hold(direction) { mode.holding = direction ?? 'both'; },
+      blackhole() {
+        mode.silent = true;
+        for (const lane of lanes) { lane.drop(); lane.pump(); }
+      },
+      hold(direction) {
+        mode.holding = direction ?? 'both';
+        for (const lane of lanes) lane.pump();
+      },
       restore() {
         mode.silent = false; mode.holding = null; mode.rate = null;
         for (const lane of lanes) lane.pump();
