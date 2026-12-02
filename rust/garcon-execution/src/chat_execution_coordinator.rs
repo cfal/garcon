@@ -2522,23 +2522,13 @@ impl ChatExecutionCommands for ChatExecutionCoordinator {
     async fn interrupt_active_turn(&self, chat: &str) -> ExecutionOperationResult<ChatStopOutcome> {
         let owner = self.owned();
         let chat = chat.to_owned();
-        // Interrupt-and-send requests the drain on every exit, as the original's finally does.
-        let mut rearm = defer({
-            let owner = owner.clone();
-            let chat = chat.clone();
-            move || {
-                let requested = contain_sync("execution.interrupt.rearm", || {
-                    owner.request_drain(&chat, "interrupt")
-                });
-                owner.settle_detached("queue: interrupt drain request failed", requested);
-            }
-        });
         self.owned_operation(Box::pin(async move {
             let result = owner
                 .request_stop(&chat, ChatStopIntent::InterruptAndSend)
                 .wait()
                 .await;
-            rearm.disarm();
+            // Unlike its neighbours this exit needs no guard: owned_operation owns the future once
+            // polled, and every outcome but an internal panic reaches this drain request.
             owner.request_drain(&chat, "interrupt")?;
             result
         }))
