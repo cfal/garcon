@@ -453,7 +453,7 @@ fn turn_events_cases_match() {
                     Some(Rc::clone(&published)),
                 );
                 let event = event(&unknown(function, args.get(1))?);
-                let event_belongs = open_code_event_belongs_to_turn(&turn, &event);
+                let event_belongs = open_code_event_belongs_to_turn(&turn, &event, &publish_direct);
                 let published = published.borrow().clone();
                 Ok(json!({
                     "belongs": event_belongs,

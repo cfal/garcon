@@ -260,7 +260,12 @@ pub fn accept_unique_open_code_turn_event(
     !replayed
 }
 
-pub fn open_code_event_belongs_to_turn(turn: &OpenCodeTurnContext, event: &SseEvent) -> bool {
+/// `publish` delivers the turn's events through the runtime's contained publisher.
+pub fn open_code_event_belongs_to_turn(
+    turn: &OpenCodeTurnContext,
+    event: &SseEvent,
+    publish: &dyn Fn(&AgentRuntimeOperation, AgentRuntimeEvent),
+) -> bool {
     let properties = &event.properties;
     match event.kind.as_str() {
         "message.updated" => {
@@ -331,13 +336,13 @@ pub fn open_code_event_belongs_to_turn(turn: &OpenCodeTurnContext, event: &SseEv
                     return false;
                 }
                 turn.borrow_mut().provider_message_id = Some(message_id.to_owned());
-                let (compaction, publish) = {
+                let (compaction, operation) = {
                     let turn = turn.borrow();
-                    (turn.compaction, turn.operation.publish.clone())
+                    (turn.compaction, turn.operation.clone())
                 };
                 // Steering joins the loop that answers this message, so the turn can take it from now on.
                 if !compaction {
-                    publish(AgentRuntimeEvent::Steerable);
+                    publish(&operation, AgentRuntimeEvent::Steerable);
                 }
                 return false;
             }

@@ -7,7 +7,7 @@
 
 use std::rc::Rc;
 
-use crate::support::{RecordingLogger, recording_logger};
+use crate::support::{RecordingLogger, publish_direct, recording_logger};
 use garcon_agent_opencode::agents::opencode::compaction_routing::{
     OpenCodeCompactionPartRouteInput, adopt_open_code_compaction_part_route,
 };
@@ -838,7 +838,11 @@ fn adopts_an_automatic_compaction_control_part_and_resolves_its_internal_summary
         routes.resolve_named("session-1", &summary),
         &operation.route
     ));
-    assert!(open_code_event_belongs_to_turn(&operation.turn, &summary));
+    assert!(open_code_event_belongs_to_turn(
+        &operation.turn,
+        &summary,
+        &publish_direct
+    ));
     routes.observe(&operation.route, &summary);
 
     let summary_part = part_event(
@@ -870,11 +874,13 @@ fn adopts_an_automatic_compaction_control_part_and_resolves_its_internal_summary
     ));
     assert!(open_code_event_belongs_to_turn(
         &operation.turn,
-        &summary_part
+        &summary_part,
+        &publish_direct
     ));
     assert!(open_code_event_belongs_to_turn(
         &operation.turn,
-        &summary_delta
+        &summary_delta,
+        &publish_direct
     ));
     let turn = operation.turn.borrow();
     assert!(

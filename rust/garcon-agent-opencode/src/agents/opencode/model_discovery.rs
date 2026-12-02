@@ -9,6 +9,7 @@ use futures::{
     FutureExt,
     future::{LocalBoxFuture, Shared},
 };
+use garcon_base::panic_containment::{defer, test_fault};
 use garcon_contract::chat_modes::ThinkingMode;
 use garcon_interface::{host::AgentLogger, resources::ExecutorResult};
 use garcon_js::Clock;
@@ -92,11 +93,20 @@ impl OpenCodeModelDiscovery {
                 .boxed_local()
                 .shared();
             self.pending.replace(Some(pending.clone()));
+            // Armed before the spawn, so a discovery task dropped or unwinding
+            // before it settles still lets a later caller discover again.
+            let release = defer({
+                let discovery = self.clone();
+                move || {
+                    discovery.pending.take();
+                }
+            });
             spawn_local({
                 let discovery = self.clone();
                 async move {
+                    test_fault::maybe_panic("opencode.model_discovery");
                     let models = discovery.load().await;
-                    discovery.pending.take();
+                    release.run_now();
                     let _ = send.send(models);
                 }
             });

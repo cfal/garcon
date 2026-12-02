@@ -1,3 +1,4 @@
+use garcon_base::panic_containment::{contain_future, contain_sync, defer, test_fault};
 use garcon_contract::chat_modes::PermissionMode;
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode as Code},
@@ -365,17 +366,76 @@ impl OpenCodeRuntime {
         self.pending_session_aborts
             .borrow_mut()
             .insert(session.clone(), pending.clone());
+        // Armed before the spawn, so an abort task dropped or unwinding before
+        // it settles still lets a later stop request abort the session.
+        let release = defer({
+            let runtime = self.clone();
+            let session = session.clone();
+            move || {
+                runtime
+                    .pending_session_aborts
+                    .borrow_mut()
+                    .shift_remove(&session);
+            }
+        });
+        // An abort that never settles must not leave the turn deferring its
+        // terminal or refusing steering: recover as the original's catch does.
+        let recover = defer({
+            let runtime = self.clone();
+            let session = session.clone();
+            let turn = turn.clone();
+            let id = id.to_owned();
+            move || {
+                let _ = contain_sync("opencode.session_abort.recover", || {
+                    runtime.recover_unsettled_abort(&id, &session, &turn);
+                });
+            }
+        });
         let runtime = self.clone();
         let id = id.to_owned();
         spawn_local(async move {
-            let result = runtime.abort_running_session(&id, &session, &turn).await;
-            runtime
-                .pending_session_aborts
-                .borrow_mut()
-                .shift_remove(&session);
+            let mut recover = recover;
+            let aborted = contain_future("opencode.session_abort", async {
+                test_fault::maybe_panic("opencode.session_abort");
+                runtime.abort_running_session(&id, &session, &turn).await
+            })
+            .await;
+            let result = match aborted {
+                Ok(result) => {
+                    recover.disarm();
+                    result
+                }
+                Err(report) => {
+                    report.warn_agent(
+                        runtime.logger.as_ref(),
+                        "OpenCode session abort failed",
+                        &[("agentSessionId", json!(id))],
+                    );
+                    recover.run_now();
+                    false
+                }
+            };
+            release.run_now();
             let _ = send.send(result);
         });
         pending.boxed_local()
+    }
+
+    /// Lets a turn whose abort task ended without settling finish again.
+    fn recover_unsettled_abort(
+        &self,
+        id: &str,
+        session: &OpenCodeSession,
+        turn: &super::super::turn_events::OpenCodeTurnContext,
+    ) {
+        {
+            let mut data = session.borrow_mut();
+            if data.turn != *turn || data.aborting != Some(true) {
+                return;
+            }
+            data.aborting = Some(false);
+        }
+        self.release_deferred_terminal(id, session);
     }
 
     async fn abort_running_session(
@@ -421,15 +481,18 @@ impl OpenCodeRuntime {
                 .await
         }
         .await;
+        test_fault::maybe_panic("opencode.session_abort.settle");
         session.borrow_mut().aborting = Some(false);
         if let Err(failure) = result {
-            runtime.logger.warn(
-                "OpenCode session abort failed",
-                Some(&log_fields([
-                    ("agentSessionId", json!(id)),
-                    ("error", json!(failure.to_string())),
-                ])),
-            );
+            let message = "OpenCode session abort failed";
+            let fields = log_fields([
+                ("agentSessionId", json!(id)),
+                ("error", json!(failure.to_string())),
+            ]);
+            // The release must not sit behind a logger that can unwind.
+            log_contained(runtime.logger.as_ref(), message, || {
+                runtime.logger.warn(message, Some(&fields));
+            });
             runtime.release_deferred_terminal(id, session);
             return false;
         }

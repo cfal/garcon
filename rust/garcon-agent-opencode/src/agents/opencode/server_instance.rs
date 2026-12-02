@@ -15,6 +15,7 @@ use garcon_agents_common::lifecycle::process_control::exit_signal_name;
 #[cfg(unix)]
 use garcon_agents_common::lifecycle::process_control::{TerminationSignal, signal_process};
 use garcon_agents_common::spawn_failure::spawn_failure_in;
+use garcon_base::panic_containment::{contain_future, test_fault};
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::OptionalNullable;
 use indexmap::IndexMap;
@@ -32,7 +33,7 @@ use super::instance_lifecycle::{OpenCodeInstance, OpenCodeServer, OpenCodeServer
 use super::jsonc::{self, ParseOptions};
 use super::sdk_client::OpenCodeSdkClient;
 use super::session_identity_plugin::resolve_session_identity_plugin_url;
-use crate::js::{AbortSignal, error, is_js_whitespace, shared_error};
+use crate::js::{AbortSignal, ContainedPanic, SharedError, error, is_js_whitespace, shared_error};
 
 const PROCESS_STOP_GRACE: Duration = Duration::from_millis(500);
 
@@ -284,7 +285,18 @@ async fn create_open_code_instance_at(
         let exit_observed = exit_observed.clone();
         async move {
             let _lifetime = lifetime;
-            let outcome = observe_process(child, stdout, stderr, closing).await;
+            // The child's kill-on-drop ends it if the observer unwinds.
+            let outcome = contain_future(
+                "opencode.server.observe",
+                observe_process(child, stdout, stderr, closing),
+            )
+            .await
+            .unwrap_or_else(|report| {
+                OpenCodeServerTermination::Error(SharedError::from_diagnostic(ContainedPanic(
+                    report,
+                )))
+            });
+            test_fault::maybe_panic("opencode.server.observe.settled");
             exit_observed.set(true);
             let _ = terminated.send(outcome);
         }
@@ -400,6 +412,7 @@ async fn observe_process<Out: AsyncRead + Unpin, Err: AsyncRead + Unpin>(
     mut stderr: Option<Err>,
     mut close: oneshot::Receiver<()>,
 ) -> OpenCodeServerTermination {
+    test_fault::maybe_panic("opencode.server.observe");
     let mut stdout_bytes = [0; 8192];
     let mut stderr_bytes = [0; 8192];
     let outcome = loop {
@@ -607,6 +620,86 @@ exec /bin/sleep 60\n";
             assert!(exit_observed());
             assert!(matches!(termination.await, OpenCodeServerTermination::Exit { code: None, .. }));
         }).await;
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn an_observer_panic_kills_the_child_and_settles_termination_with_the_panic() {
+        LocalSet::new()
+            .run_until(async {
+                let (_directory, path) = fake_cli(START);
+                let _fault =
+                    garcon_base::panic_containment::test_fault::arm_once("opencode.server.observe");
+                let instance = timeout(Duration::from_secs(5), start_fake_cli(&path))
+                    .await
+                    .expect("ready within fixture deadline")
+                    .expect("fake CLI ready");
+                let pid = std::fs::read_to_string(path.with_extension("pid"))
+                    .expect("CLI PID")
+                    .parse()
+                    .expect("numeric PID");
+                let identity = live_identity(pid).expect("child alive at readiness");
+                let server = instance.server.as_ref().expect("process lifetime");
+                let termination = server.termination.clone().expect("termination promise");
+                let outcome = timeout(Duration::from_secs(5), termination)
+                    .await
+                    .expect("observer settles termination");
+                let OpenCodeServerTermination::Error(failure) = outcome else {
+                    panic!("expected the contained observer panic, got {outcome:?}");
+                };
+                assert!(crate::js::error_of::<ContainedPanic>(&failure).is_some());
+                assert!(
+                    failure
+                        .to_string()
+                        .starts_with("opencode.server.observe panicked"),
+                    "{failure}"
+                );
+                let killed = timeout(Duration::from_secs(5), async {
+                    while live_identity(pid).as_deref() == Some(&identity) {
+                        sleep(Duration::from_millis(10)).await;
+                    }
+                })
+                .await;
+                if killed.is_err() {
+                    let _ = signal_process(pid, TerminationSignal::Sigkill);
+                }
+                killed.expect("the unwound observer kills its child");
+            })
+            .await;
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_panic_after_the_observer_settles_still_ends_the_termination() {
+        LocalSet::new()
+            .run_until(async {
+                let (_directory, path) = fake_cli(START);
+                let _fault = garcon_base::panic_containment::test_fault::arm_once(
+                    "opencode.server.observe.settled",
+                );
+                let instance = timeout(Duration::from_secs(5), start_fake_cli(&path))
+                    .await
+                    .expect("ready within fixture deadline")
+                    .expect("fake CLI ready");
+                let pid = std::fs::read_to_string(path.with_extension("pid"))
+                    .expect("CLI PID")
+                    .parse()
+                    .expect("numeric PID");
+                signal_process(pid, TerminationSignal::Sigterm).expect("signal fixture PID");
+                let server = instance.server.as_ref().expect("process lifetime");
+                let termination = server.termination.clone().expect("termination promise");
+                let outcome = timeout(Duration::from_secs(5), termination)
+                    .await
+                    .expect("the dropped sender settles termination");
+                let OpenCodeServerTermination::Error(failure) = outcome else {
+                    panic!("expected the lifetime to end without a result, got {outcome:?}");
+                };
+                assert_eq!(
+                    failure.to_string(),
+                    "OpenCode server lifetime ended without a termination result"
+                );
+            })
+            .await;
     }
 
     #[cfg(target_os = "linux")]

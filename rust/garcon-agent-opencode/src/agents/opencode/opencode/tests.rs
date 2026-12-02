@@ -26,6 +26,7 @@ mod idle_retirement;
 mod models;
 mod native_activity;
 mod operation_routing;
+mod panic_containment;
 mod server_death;
 mod session_activation;
 mod steering;
