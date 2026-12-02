@@ -146,6 +146,56 @@ async fn starts_only_with_a_native_transcript_and_resumes_after_the_process_exit
 }
 
 #[tokio::test]
+async fn a_termination_that_panics_fails_every_abort_and_a_later_turn_on_the_session_runs() {
+    use garcon_base::panic_containment::test_fault;
+
+    LocalSet::new()
+        .run_until(async {
+            timeout(Duration::from_secs(10), async {
+                let root = tempfile::tempdir().unwrap();
+                let runtime = setup(root.path());
+                let events = Rc::new(RefCell::new(Vec::new()));
+                let initial = request(root.path(), "hold", "synthetic-chat", events.clone());
+                let id = runtime
+                    .start_session(initial)
+                    .await
+                    .unwrap()
+                    .agent_session_id;
+                let fault = test_fault::arm_once("factory_cli.termination");
+                let (first, second) = tokio::join!(runtime.abort(&id), runtime.abort(&id));
+                drop(fault);
+                for result in [first, second] {
+                    assert_eq!(
+                        result.unwrap_err().to_string(),
+                        "factory_cli.termination panicked: test fault at factory_cli.termination"
+                    );
+                }
+                assert!(runtime.running_sessions().is_empty());
+                runtime
+                    .run_turn(FactoryResumeRequest {
+                        start: request(root.path(), "continued", "synthetic-chat", events.clone()),
+                        agent_session_id: id,
+                    })
+                    .await
+                    .unwrap();
+                assert!(events.borrow().iter().any(|event| matches!(
+                    event,
+                    AgentRuntimeEvent::RunEnded {
+                        outcome: ProviderRunOutcome::Finished {
+                            final_response: Some(AgentFinalResponse::Text { text })
+                        },
+                        ..
+                    } if text == "Reply: continued"
+                )));
+                runtime.shutdown().await.unwrap();
+            })
+            .await
+            .unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn resolves_startsession_on_system_init_before_the_turn_finishes() {
     LocalSet::new()
         .run_until(async {

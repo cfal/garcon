@@ -389,7 +389,7 @@ async fn tlv5_l07_10_factory_retires_sources_and_activation_callbacks_without_di
             runtime.release_session(CHAT, Some(&id));
             assert!(runtime.0.exits.assert_clear(&id).is_err());
             let termination = turn.termination.borrow().clone().unwrap();
-            assert!(termination.await);
+            assert_eq!(termination.await, Ok(true));
             assert!(process.exited.borrow().is_some());
             runtime.0.exits.assert_clear(&id).unwrap();
 
@@ -420,7 +420,7 @@ async fn tlv5_l07_10_factory_retires_sources_and_activation_callbacks_without_di
         }
         runtime.release_session(&peer.chat_id, Some("peer"));
         let termination = peer_turn.termination.borrow().clone().unwrap();
-        assert!(termination.await);
+        assert_eq!(termination.await, Ok(true));
         assert!(peer_process.exited.borrow().is_some());
         peer_run.await.unwrap();
     })

@@ -404,7 +404,10 @@ impl StartedTracker {
 
 type Turn = Rc<TurnState>;
 type Session = Rc<SessionState>;
-type Termination = Shared<LocalBoxFuture<'static, bool>>;
+/// Whether the exit was confirmed; an error when settling the termination panicked.
+type Termination = Shared<LocalBoxFuture<'static, Result<bool, String>>>;
+
+const TERMINATION_SITE: &str = "factory_cli.termination";
 
 struct TurnState {
     operation: AgentRuntimeOperation,
@@ -1243,7 +1246,7 @@ impl FactoryCliRuntime {
         let Some(process) = process else {
             retire_source(session, turn);
             self.complete_turn(session, turn);
-            return async { true }.boxed_local().shared();
+            return async { Ok(true) }.boxed_local().shared();
         };
         let id = session.id.borrow().clone();
         let settled = self.0.exits.terminate(&session.exit_key(), process, {
@@ -1254,16 +1257,33 @@ impl FactoryCliRuntime {
             }
         });
         let logger = self.0.logger.clone();
-        let termination = async move {
-            let exited = settled.await;
-            if !exited {
-                logger.error(
-                    "Factory process exit unconfirmed after SIGKILL.",
-                    Some(&fields([("sessionId", json!(id))])),
-                );
+        // Contained before it is shared, so a panic while the termination
+        // settles fails every waiter's abort, as the original's rejected
+        // promise does, instead of poisoning the turn's termination.
+        let termination = contain_future(TERMINATION_SITE, {
+            let (logger, id) = (logger.clone(), id.clone());
+            async move {
+                let exited = settled.await;
+                test_fault::maybe_panic(TERMINATION_SITE);
+                if !exited {
+                    logger.error(
+                        "Factory process exit unconfirmed after SIGKILL.",
+                        Some(&fields([("sessionId", json!(id))])),
+                    );
+                }
+                exited
             }
-            exited
-        }
+        })
+        .map(move |contained| {
+            contained.map_err(|report| {
+                report.log_agent(
+                    logger.as_ref(),
+                    "Factory process termination failed",
+                    &[("sessionId", json!(id))],
+                );
+                report.summary()
+            })
+        })
         .boxed_local()
         .shared();
         turn.termination.replace(Some(termination.clone()));
@@ -1297,7 +1317,7 @@ impl FactoryCliRuntime {
         let Some(turn) = turn.filter(|turn| turn.process.borrow().is_some()) else {
             return Ok(false);
         };
-        Ok(self.terminate(&session, &turn).await)
+        self.terminate(&session, &turn).await.map_err(Into::into)
     }
 
     pub fn running_sessions(&self) -> Vec<AgentRunningSession> {
