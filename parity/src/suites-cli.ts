@@ -7,6 +7,7 @@ import { SERVER_SUITE_TIMEOUT_MS, withServerSuiteLane } from '../../integration-
 import { SUITE_STRAY_LOG } from '../../integration-tests/support/fixture-strays.js';
 import { SUITE_LAUNCH_LOG } from '../../integration-tests/support/suite-launch-evidence.js';
 import { parseJunit, type JunitFailure } from '../compare-junit.js';
+import fixtureOnlySuites from '../suite-fixture-only.json';
 import nativeCounterparts from '../suite-native-counterparts.json';
 import originalOnlyTests from '../suite-original-only.json';
 import { bunCheck, pinnedBunVersion } from './bun-version.js';
@@ -26,8 +27,9 @@ const testFile = /\.(?:test|spec)\.[cm]?[jt]sx?$/;
 
 export const SUITES_USAGE = `  bun parity/cli.ts suites --left <controller,worker,cli> --right <controller,worker,cli>
       --lanes <local,controller-dials,worker-dials> [--files-from <path>] [--report <path>]
-      [--evidence <full commit SHA>] [--require-traces] <files, directories or globs>...
+      [--evidence <full commit SHA>] [--require-traces] [--allow-fixture-only] <files, directories or globs>...
       Each stack component is original or rust. Paths are relative to integration-tests/ or the repository root.
+      --allow-fixture-only accepts declared support suites only when neither side launches or has trace fixtures.
       Retry an existing evidence report with --rerun-test <test name> --rerun-cause <cause>.`;
 
 export function parseStack(value: string): Stack {
@@ -170,6 +172,7 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
       'files-from': { type: 'string', multiple: true }, report: { type: 'string' }, evidence: { type: 'string' },
       'rerun-test': { type: 'string' }, 'rerun-cause': { type: 'string' },
       'require-traces': { type: 'boolean' },
+      'allow-fixture-only': { type: 'boolean' },
       help: { type: 'boolean', short: 'h' },
     } });
     if (values.help) { console.log(SUITES_USAGE); return 0; }
@@ -206,6 +209,7 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
     const originalSide = left[0] === right[0] ? undefined : left[0] === 'original' ? 'left' : 'right';
     const originalOnly = await originalOnlyByFile(repoRoot, files);
     const counterparts: Readonly<Record<string, string>> = nativeCounterparts;
+    const fixtureOnly: Readonly<Record<string, string>> = values['allow-fixture-only'] ? fixtureOnlySuites : {};
     for (const file of files) {
       const path = counterparts[file];
       if (path && !(await stat(resolve(repoRoot, inside(repoRoot, path)))).isFile()) {
@@ -248,6 +252,7 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
             if (!hasSuiteTrace(traces, suite)) return runSuite(cwd, file, xml[side], env);
             const traceDir = join(directory, 'trace');
             await rm(traceDir, { recursive: true, force: true });
+            await mkdir(traceDir);
             const result = await runSuite(cwd, file, xml[side], { ...env, GARCON_TEST_TRACE_DIR: traceDir });
             const kept = await retainRawCapture(lane, suite, stack, `compare-${side}`, traceDir, xml[side],
               result.error ?? (result.failures?.length ? 'Suite assertions failed' : undefined));
@@ -317,6 +322,12 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
           };
           const before = await run('left', left, leftEnv);
           const after = await run('right', right, rightEnv);
+          const fixtureReason = fixtureOnly[file];
+          const hasLaunch = !!(before.launches?.size || after.launches?.size);
+          if (fixtureReason && (hasLaunch || hasSuiteTrace(traces, suite))) {
+            details.push(`ERROR ${location}: fixture-only declaration is invalid for a suite with launches or trace fixtures.`);
+            different = true;
+          }
           if (restartRefreshFrames.left || restartRefreshFrames.right) {
             details.push(`TRACE EXCLUSION ${location}: restart metadata refresh, left ${restartRefreshFrames.left}, right ${restartRefreshFrames.right}; ${RESTART_METADATA_REFRESH.reason} (not gating).`);
           }
@@ -359,9 +370,13 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
           for (const test of result.skippedBoth) details.push(`SKIPPED BOTH ${location} :: ${test}`);
           if (result.inProcess) {
             const counterpart = counterparts[file];
-            const classification = before.launches?.size || after.launches?.size ? 'NO PAIRED LAUNCH' : 'IN-PROCESS (TypeScript only)';
-            details.push(`${classification} ${location}: no paired launch of a compared component. Native: ${counterpart ?? 'none'}`);
-            if (!counterpart) different = true;
+            if (fixtureReason && !hasLaunch) {
+              details.push(`FIXTURE ONLY ${location}: ${fixtureReason}`);
+            } else {
+              const classification = hasLaunch ? 'NO PAIRED LAUNCH' : 'IN-PROCESS (TypeScript only)';
+              details.push(`${classification} ${location}: no paired launch of a compared component. Native: ${counterpart ?? 'none'}`);
+              if (!counterpart) different = true;
+            }
           }
         }
         different ||= counters.differing > 0 || counters.failedBoth > 0 || counters['partial-stack'] > 0 || counters['stale-golden'] > 0;

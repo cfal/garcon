@@ -1,0 +1,16 @@
+{
+  "tests/server/antigravity-ledger-probe.test.ts": "ACP probe wrapper supervision.",
+  "tests/server/codex-fixture.test.ts": "Scripted CLI fixture isolation.",
+  "tests/server/fake-chat-completions-model.test.ts": "Fake model behavior.",
+  "tests/server/fake-claude-model.test.ts": "Fake model behavior.",
+  "tests/server/garcon-schedule-pipeline.test.js": "Injected schedule pipeline contract.",
+  "tests/server/git-fixture.test.ts": "Git fixture isolation.",
+  "tests/server/live-claude-protocol-probe.test.ts": "Pinned CLI probe harness.",
+  "tests/server/live-codex-credential-proxy.test.ts": "Credential proxy test harness.",
+  "tests/server/live-codex-protocol-probe.test.ts": "Pinned CLI probe harness.",
+  "tests/server/opencode-supervisor.test.ts": "Scripted process supervisor.",
+  "tests/server/persisted-chat-support.test.ts": "Persisted chat test helpers.",
+  "tests/server/pi-model-discovery.test.ts": "Pinned CLI model catalog fixture.",
+  "tests/server/reload-helper.test.ts": "Transcript reload test helper.",
+  "tests/server/server-suite-inventory.test.ts": "Integration lane inventory."
+}

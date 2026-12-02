@@ -52,6 +52,12 @@ with the `.test.ts` suffix):
 - Local only, in addition: `execution-backend`, `execution-worker-process`,
   `executor-delete-cleanup`, `executor-reference-deletion`, `executor-restart`.
 
+Nightly Local parity uses [the Local restart manifest](local-restart-suites.txt)
+and compares the original stack with the dist-profile native controller, worker
+and CLI. The workflow publishes first reports and launch evidence even on green;
+short-lived synthetic captures are available separately. It does not change the
+pull-request integration matrix or run a cross-lane census.
+
 For each lane, put only its separately scheduled files in `restart_manifest`,
 one exact path per line. Exclude those files from its server cell, not from
 other lanes. For example, `executor-restart` goldens on a dial lane belong in
