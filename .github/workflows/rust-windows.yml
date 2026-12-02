@@ -45,6 +45,13 @@ jobs:
       - name: Test PTY thread start failures
         run: cargo test --locked -p garcon-runtime --lib terminals::pty::thread_refusal_tests
 
+      - name: Test native Windows project path boundaries
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --locked -p garcon-base --lib path_boundary::windows_tests:: | tee "$RUNNER_TEMP/project-paths.log"
+          grep -q '^test result: ok\. 3 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/project-paths.log"
+
       - name: Test Win32 error code mapping
         shell: bash
         run: |
