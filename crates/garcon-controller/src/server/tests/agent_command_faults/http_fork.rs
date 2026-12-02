@@ -1,3 +1,5 @@
+use std::{io::Write, time::Instant};
+
 use super::*;
 
 const TARGET: &str = "1111111111111112";
@@ -518,21 +520,39 @@ async fn post_fork_disables_the_bun_idle_timeout_and_preserves_retryable_refusal
 
 #[tokio::test]
 async fn post_fork_run_disables_the_bun_idle_timeout_forks_once_and_schedules_the_target_turn() {
-    with_forking(Duration::from_millis(4_500), async |f| {
+    const FORK_DELAY: Duration = Duration::from_millis(4_500);
+    // The fixture exercises the server's idle timeout, not host filesystem latency.
+    const IO_HANG_GUARD: Duration = Duration::from_secs(30);
+
+    with_forking(FORK_DELAY, async |f| {
         let (entered, wait) = oneshot::channel();
         f.provider.start.set(Some(entered));
         let mut input = fork_run_body();
         input["allowHandoffFork"] = json!(true);
-        let (status, _, body) = f.http("POST", "fork-run", input.clone()).await;
+        let (status, body) = measured_fork_run(
+            f,
+            "first request",
+            input.clone(),
+            FORK_DELAY + IO_HANG_GUARD,
+        )
+        .await;
         assert_eq!(status, 202, "{body}");
         assert_eq!(body["commandType"], "fork-run");
         assert_eq!(body["chatId"], TARGET);
         assert_eq!(body["chat"]["id"], TARGET);
         assert_eq!(body["chat"]["orderGroup"], "normal");
-        let launch = timeout(WAIT, wait).await.unwrap().unwrap();
+        let started = Instant::now();
+        let launch = timeout(WAIT, wait).await;
+        let _ = writeln!(
+            std::io::stderr().lock(),
+            "fork-run launch wait after reply: {:?}, received={}",
+            started.elapsed(),
+            matches!(&launch, Ok(Ok(_))),
+        );
+        let launch = launch.unwrap().unwrap();
         assert_eq!(launch.chat, TARGET);
         assert_eq!(body["turnId"], launch.run.as_str());
-        let (status, _, duplicate) = f.http("POST", "fork-run", input).await;
+        let (status, duplicate) = measured_fork_run(f, "duplicate", input, IO_HANG_GUARD).await;
         assert_eq!(status, 202, "{duplicate}");
         assert_eq!(duplicate["status"], "duplicate");
         assert_eq!(duplicate["turnId"], launch.run.as_str());
@@ -540,6 +560,25 @@ async fn post_fork_run_disables_the_bun_idle_timeout_forks_once_and_schedules_th
         assert_eq!(f.provider.start_count.get(), 1);
     })
     .await;
+}
+
+async fn measured_fork_run(
+    f: &Fixture,
+    phase: &str,
+    input: Value,
+    watchdog: Duration,
+) -> (u16, Value) {
+    let started = Instant::now();
+    let reply =
+        http_runs::request_with_watchdog(&f.controller, "POST", "fork-run", input, watchdog).await;
+    let _ = writeln!(
+        std::io::stderr().lock(),
+        "fork-run {phase}: {:?}, status={:?}",
+        started.elapsed(),
+        reply.as_ref().map(|(status, _, _)| status),
+    );
+    let (status, _, body) = reply.expect("fork-run HTTP exchange did not finish");
+    (status, body)
 }
 
 #[tokio::test]
