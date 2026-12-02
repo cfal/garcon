@@ -63,6 +63,49 @@ async function showWorkbenchDiff(page: Page): Promise<void> {
   await page.waitForSelector('[data-git-diff-pane][aria-hidden="false"]');
 }
 
+async function waitForSettledGitBodies(page: Page): Promise<void> {
+  await page.waitForFunction(
+    () => {
+      const scope = globalThis as typeof globalThis & {
+        __garconGitBodyRequestsInFlight?: number;
+      };
+      const hasLoadingPlaceholder = [
+        ...document.querySelectorAll<HTMLElement>('[data-git-placeholder-row]'),
+      ].some((row) => row.dataset.gitPlaceholderState === 'loading');
+      return (scope.__garconGitBodyRequestsInFlight ?? 0) === 0 && !hasLoadingPlaceholder;
+    },
+    { timeout: 20_000 },
+  );
+}
+
+// A body landing above the top row moves scrollTop, and one landing at the top row moves the
+// rendered window without moving scrollTop, so the offset is re-applied until neither happens.
+async function settleGitVirtualScrollTop(page: Page, scrollTop: number): Promise<void> {
+  let settledScrollTop = Number.NaN;
+  for (let attempt = 0; attempt < 3 && settledScrollTop !== scrollTop; attempt += 1) {
+    await setLightpandaVirtualScrollTop(
+      page,
+      '[data-git-virtual-diff-root]',
+      '[data-git-virtual-diff-sizer]',
+      scrollTop,
+    );
+    await page.waitForFunction(
+      () =>
+        Number(document.querySelector<HTMLElement>('[data-git-virtual-row]')?.dataset.index ?? 0) >
+        0,
+      { timeout: 20_000 },
+    );
+    await waitForSettledGitBodies(page);
+    settledScrollTop = await page.$eval(
+      '[data-git-virtual-diff-root]',
+      (viewport) => (viewport as HTMLElement).scrollTop,
+    );
+  }
+  if (settledScrollTop !== scrollTop) {
+    throw new Error(`Git virtual viewport settled at ${settledScrollTop}, not ${scrollTop}.`);
+  }
+}
+
 describe('Lightpanda Git virtual demand lifecycle', () => {
   test('continues loading far visible rows after the retained Git surface is hidden and restored', async () => {
     await withE2eFixture('git-virtual-demand-lifecycle', async (fixture) => {
@@ -197,31 +240,8 @@ describe('Lightpanda Git virtual demand lifecycle', () => {
           ) > 0,
         { timeout: 20_000 },
       );
-      await fixture.page.waitForFunction(
-        () => {
-          const scope = globalThis as typeof globalThis & {
-            __garconGitBodyRequestsInFlight?: number;
-          };
-          const hasLoadingPlaceholder = [
-            ...document.querySelectorAll<HTMLElement>('[data-git-placeholder-row]'),
-          ].some((row) => row.dataset.gitPlaceholderState === 'loading');
-          return (scope.__garconGitBodyRequestsInFlight ?? 0) === 0 && !hasLoadingPlaceholder;
-        },
-        { timeout: 20_000 },
-      );
-      await setLightpandaVirtualScrollTop(
-        fixture.page,
-        '[data-git-virtual-diff-root]',
-        '[data-git-virtual-diff-sizer]',
-        2_000,
-      );
-      await fixture.page.waitForFunction(
-        () =>
-          Number(
-            document.querySelector<HTMLElement>('[data-git-virtual-row]')?.dataset.index ?? 0,
-          ) > 0,
-        { timeout: 20_000 },
-      );
+      await waitForSettledGitBodies(fixture.page);
+      await settleGitVirtualScrollTop(fixture.page, 2_000);
       await fixture.page.evaluate(
         () =>
           new Promise<void>((resolve) => {
@@ -262,6 +282,9 @@ describe('Lightpanda Git virtual demand lifecycle', () => {
         { timeout: 20_000 },
       );
       await showWorkbenchDiff(fixture.page);
+      // Restoring republishes viewport demand. Re-scrolling here would hide a restore that
+      // loses the offset, so this sample only waits for the bodies that demand requests.
+      await waitForSettledGitBodies(fixture.page);
       const retainedAfter = await fixture.page.evaluate(() => {
         const viewport = document.querySelector<HTMLElement>('[data-git-virtual-diff-root]');
         const firstRow = document.querySelector<HTMLElement>('[data-git-virtual-row]');
