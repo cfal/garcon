@@ -225,7 +225,7 @@ not change these peers. Identical outcomes are not Rust-worker coverage.
 
 - The original eagerly cascades abandoned staging rows during a synchronous
   open, despite the bounded cleanup described in ledger design section 4.2.
-  The port keeps that behavior. In one build-machine run the connection
+  The port keeps that behavior. In one run the connection
   test reopened two equivalent FULL-mode databases, each with 60,000
   abandoned rows with 200 code units of message content per row. It took
   251.64 ms on Bun 1.4.3 and 448.49 ms in the Rust debug build. The paired
@@ -233,7 +233,7 @@ not change these peers. Identical outcomes are not Rust-worker coverage.
   excludes seeding and process startup. The test checks that current and
   retained staging rows survive and abandoned rows are gone.
 - Append-and-compose still scans backward inside its synchronous write
-  transaction. In a build-machine comparison over 20,000 transparent
+  transaction. In a comparison over 20,000 transparent
   notice rows, appending the next input and composing its prompt took
   70.84 ms on Bun 1.4.3 and 507.10 ms in the Rust debug build. The paired
   release run took 53.98 ms on Bun and 38.77 ms in Rust. The timer excludes

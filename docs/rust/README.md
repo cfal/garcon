@@ -79,7 +79,7 @@ that directory. Tests, the parity gate and source launches stay on `release`,
 which links each test binary much faster. The CI `rust-dist` job runs the
 smoke stage and both replays against the `dist` binaries.
 
-The profile was chosen from one session's comparison in
+The profile was chosen from the release profile comparison in
 [BENCHMARKS.md](BENCHMARKS.md) (Release Profiles). Against the release
 default, thin LTO cut the server binary from 132 to 88 MiB, the executor from
 71 to 47 MiB and idle RSS by 14%. Throughput was mixed: single-chat Direct

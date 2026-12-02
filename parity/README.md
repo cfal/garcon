@@ -117,7 +117,7 @@ and does not apply Rust's known differences. The default is `rust`.
 lane, suite, and ordered JSONL inventory, JUnit, and launch evidence digests
 for all three samples. The original-role checks still apply. The rebuild
 report names the matching IDs and says `legacy launch set, no capture-time digest`.
-The ten agent-acp cohorts recorded with only a launch-set manifest are not
+The ten ACP provider suite cohorts recorded with only a launch-set manifest are not
 on the list; they require fresh originals.
 
 **Stamp-7 and stamp-8 correction.** The

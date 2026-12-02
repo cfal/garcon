@@ -89,7 +89,7 @@ in the table below, fixed or declared after the pin.
 
 First evidence only: no cell was rerun for a pass. None of these is a Rust behavior
 difference. Each classification except the CI smoke row was independently checked. The CI
-smoke classification was accepted.
+smoke classification rests on the source trace alone, without an independent re-check.
 
 - These fixes were checked with no further issues:
   - `8186b4e1a` (`delegated-start-progress` and `garcon-stop-agent`);

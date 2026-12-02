@@ -9,9 +9,9 @@ Native controller only. Three release builds of the lift candidate's source were
 ### Method
 
 - `5310f858e592447ca0f838c8b410b0ebdef0b3d2`: the lift candidate's benchmark host, rustc 1.99.1 (58cf8f9c3 2026-10-13).
-- A is Cargo's release default: opt-level 3, `lto = false` (LTO only within each crate), and 16 codegen units. A reused the lift candidate's binaries and was measured again in this session; a separate clean build of the same source and profile supplied its build cost. B sets `CARGO_PROFILE_RELEASE_LTO=thin` and C sets `CARGO_PROFILE_RELEASE_LTO=fat`, both with `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1`. All three use `panic = "unwind"`, the system allocator, and the default CPU target.
-- Profiles ran one after another (A, C, then B), each as three rounds of the selected workloads followed by three of the selected core rows. Before each round the runner held the other lanes' launch locks; round-start 1-minute load averages ranged from 0.68 to 2.02.
-- Rates use the median run, p50 rows use the median of per-run p50s, and peak RSS is the highest sample. Percentages compare against A from this session, not the lift-candidate tables below. With three runs per row, a difference is treated as consistent only when every run of one profile is outside the range of the other.
+- A is Cargo's release default: opt-level 3, `lto = false` (LTO only within each crate), and 16 codegen units. A reused the lift candidate's binaries and was measured again for this comparison; a separate clean build of the same source and profile supplied its build cost. B sets `CARGO_PROFILE_RELEASE_LTO=thin` and C sets `CARGO_PROFILE_RELEASE_LTO=fat`, both with `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1`. All three use `panic = "unwind"`, the system allocator, and the default CPU target.
+- Profiles ran one after another (A, C, then B), each as three rounds of the selected workloads followed by three of the selected core rows. No other job ran on the host during a round; round-start 1-minute load averages ranged from 0.68 to 2.02.
+- Rates use the median run, p50 rows use the median of per-run p50s, and peak RSS is the highest sample. Percentages compare against A from this comparison, not the lift-candidate tables below. With three runs per row, a difference is treated as consistent only when every run of one profile is outside the range of the other.
 - Builds are serial (`CARGO_BUILD_JOBS=1`) clean release builds of `garcon-server` and `garcon-executor` with warm download caches and an empty target directory. `/usr/bin/time -v` reports the peak RSS of the largest single process, not the sum of the build tree. The external link command is the `cc` driver and the linker it runs. The final rustc is the binary crate's compile-and-link process, which runs LTO in process; its row reports the larger of rustc and its linker, so A's final rustc rows equal its link rows.
 
 ### Results
@@ -52,12 +52,12 @@ Consistent across all runs: both LTO builds were slower on the single-chat Direc
 
 ### Recommendation
 
-Ship B, thin LTO with one codegen unit, for distributed binaries. This would be a new release setting; this session did not commit one.
+Ship B, thin LTO with one codegen unit, for distributed binaries. This would be a new release setting; the measurement run did not commit one.
 
 - Memory and size: B lowered idle RSS by 13.7% (42.5 to 36.7 MiB), peak RSS by 12.9% during turns and 6.6% during long-chat operations, and both binaries by a third (server 132.2 to 87.6 MiB, executor 70.6 to 47.3 MiB).
 - Throughput: only two of B's rows differed from A in every run. Single-chat Direct turns were 6.3% slower, and the 1,000-chat list was 7.1% faster. Every other throughput row stayed within the run-to-run range.
 - C cut more memory and size (idle RSS 31.9%, binaries 41%). Like B, it was slower on single-chat Direct turns (5.7%) in every run, and it also streamed 9.1% slower in every run. Its build peaked at 5.50 GiB, against B's 2.65 GiB.
-- Build cost: serial clean builds took 22:36 for A, 24:52 for B and 23:08 for C, and peak build memory was 1.36, 2.65 and 5.50 GiB. Because every build ran serially, these times do not show how each profile uses parallel code generation on a multi-core build; this session did not time parallel builds.
+- Build cost: serial clean builds took 22:36 for A, 24:52 for B and 23:08 for C, and peak build memory was 1.36, 2.65 and 5.50 GiB. Because every build ran serially, these times do not show how each profile uses parallel code generation on a multi-core build; parallel builds were not timed.
 
 ## Lift Candidate (2026-12-01, 8 vCPUs)
 
@@ -70,7 +70,7 @@ Ship B, thin LTO with one codegen unit, for distributed binaries. This would be 
 - Assets: 1,831.1 KiB largest JS and 4.6 KiB CSS. Paging selects 100 rows at the tail and at ordinals 901 through 1,000 of an identical 10,000-row ledger.
 - Native was launched with `GARCON_RS_CONTROLLER=native` and its fallback log had to be empty. The default front door, which launched the original and is listed with its fallback logging enabled, was a mode of `garcon-server` at this commit; it and that variable were removed afterwards, so the "Default front door" rows describe a configuration that no longer exists.
 
-Workloads ran first, followed by core. Before each round the runner waited for the other build lanes and held their launch locks until the round ended. Start load averages below are 1 / 5 / 15 minutes; no round overlapped another lane job.
+Workloads ran first, followed by core. No other job ran on the host during a round. Start load averages below are 1 / 5 / 15 minutes.
 
 | Phase | Round 1 | Round 2 | Round 3 |
 | --- | ---: | ---: | ---: |

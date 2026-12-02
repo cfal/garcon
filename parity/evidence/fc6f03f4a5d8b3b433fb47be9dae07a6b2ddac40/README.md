@@ -37,7 +37,7 @@ broadcast tests on both stacks without a trace divergence.
 | `codex-fork-at-message` | Local | fail | fail | The runner did not put the pinned Codex CLI on PATH. Fixed in `b0933ab7c`. |
 | `codex-fork-at-message` | controller-dials | fail | fail | Same runner PATH omission. |
 | `codex-fork-at-message` | worker-dials | fail | fail | Same runner PATH omission. |
-| `file-editor-polish` | Local Chromium | fail | fail | The long build-machine `TMPDIR` made the full title too wide at 3200 px. The test passed in [CI run 46331979819](https://github.com/cfal/garcon/actions/runs/46331979819/job/141563672391) and on both discovery stacks with `/tmp`; no font, viewport, SPA, or test change was needed. |
+| `file-editor-polish` | Local Chromium | fail | fail | The long `TMPDIR` path made the full title too wide at 3200 px. The test passed in [CI run 46331979819](https://github.com/cfal/garcon/actions/runs/46331979819/job/141563672391) and on both discovery stacks with `/tmp`; no font, viewport, SPA, or test change was needed. |
 
 The `self-handoff` assertions for current-format fork and handoff naming,
 duplicate replay, nested names, and gap reuse ran on both stacks before the

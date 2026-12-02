@@ -5,8 +5,9 @@
 > request handling. The phased handover, front-door fixture wiring, proxy
 > shadowing, relay implementation and dual-mode startup in ADR-003, ADR-006,
 > ADR-009, ADR-010 and ADR-012 are historical too. ADR-023 describes role
-> composition, not the complete binary list. The reference-runtime pin still
-> applies. See the [workspace guide](README.md)
+> composition, not the complete binary list. The reference-runtime pin in
+> [ADR-026](#adr-026-bun-143-is-the-reference-runtime) still applies.
+> See the [workspace guide](README.md)
 > and [engineering rules](RULES.md) for current practice.
 
 Architecture decisions for the Rust rewrite. ADRs are numbered in order and
@@ -892,11 +893,10 @@ suites compare the estimates exactly. Only broadcast rows are aligned.
 A compaction row in a reload reply would compare exactly; no golden records
 one today.
 
-The JavaScript-ordered executor will not be built. The architecture report
-*Scoping Report: JavaScript-Ordered Current-Thread Executor in `garcon-base`*
-(`js-ordered-executor-scope.md`, at `1920bb3ec`, 2026-11-30) estimated about
-400 lines for a two-queue executor on top of Tokio, but inventoried 299
-production local spawn sites in 163 files across 19 crates and 4,383 Tokio
+The JavaScript-ordered executor will not be built. At `1920bb3ec` (2026-11-30),
+the estimate was about 400 lines for a two-queue executor on top of Tokio,
+but the implementation would also touch 299 production local spawn sites in
+163 files across 19 crates and 4,383 Tokio
 tests. The proposal also needed message-dispatch
 boundaries and a temporary `LocalSet` fallback for tests; the executor alone
 could not separate callbacks that currently run in one transport poll. That
