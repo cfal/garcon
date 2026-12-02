@@ -3,12 +3,12 @@ use std::rc::Rc;
 use garcon_agents_common::execution::runtime_events::{
     AgentRuntimeEvent, ProviderRunOutcome, runtime_rows,
 };
-use garcon_base::panic_containment::{PanicReport, contain_sync};
+use garcon_base::panic_containment::contain_sync;
 use garcon_contract::chat_types::ChatMessage;
 use garcon_interface::{
     host::AgentLogger, native_message_source::NativeSourced, producer::AgentRunFailureDetail,
 };
-use serde_json::{Value, json};
+use serde_json::json;
 
 use crate::active_turn::ClaudeActiveTurn;
 
@@ -34,11 +34,10 @@ impl ClaudeTurnPublisher {
         {
             let prefix =
                 String::from_utf16_lossy(&session_id.encode_utf16().take(8).collect::<Vec<_>>());
-            log_panic(
+            report.log_agent(
                 self.logger.as_ref(),
                 "Claude publisher rejected an event",
-                &report,
-                [
+                &[
                     ("sessionId", json!(prefix)),
                     ("runId", json!(turn.operation.run_id)),
                     ("eventType", json!(kind)),
@@ -105,16 +104,4 @@ impl ClaudeTurnPublisher {
             },
         );
     }
-}
-
-pub(crate) fn log_panic(
-    logger: &dyn AgentLogger,
-    context: &str,
-    report: &PanicReport,
-    context_fields: impl IntoIterator<Item = (&'static str, Value)>,
-) {
-    let context_fields: Vec<_> = context_fields.into_iter().collect();
-    let fields = report.log_fields(&context_fields);
-    // A failing logger must not undo the boundary that is reporting the panic.
-    let _ = contain_sync("claude.panic_log", || logger.error(context, Some(&fields)));
 }

@@ -3,7 +3,6 @@ use std::cell::Cell;
 use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
 use std::rc::{Rc, Weak};
 
-use tokio::task::AbortHandle;
 #[cfg(windows)]
 use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_TERMINATE, TerminateProcess};
 
@@ -18,7 +17,6 @@ pub struct ChildKillGuard {
     armed: Rc<ArmedChild>,
     #[cfg(unix)]
     kill_process_group: bool,
-    auxiliary_task: Option<AbortHandle>,
 }
 
 struct ArmedChild {
@@ -72,15 +70,7 @@ impl ChildKillGuard {
             }),
             #[cfg(unix)]
             kill_process_group,
-            auxiliary_task: None,
         }
-    }
-
-    /// Aborts an auxiliary task after signaling on armed drop. Never pass the
-    /// task that owns and reaps the child: it must still confirm the exit.
-    pub fn abort_on_kill(mut self, handle: AbortHandle) -> Self {
-        self.auxiliary_task = Some(handle);
-        self
     }
 
     pub fn disarm_handle(&self) -> ChildKillDisarm {
@@ -112,9 +102,6 @@ impl Drop for ChildKillGuard {
         if let Some(process) = self.armed.process.take() {
             // SAFETY: the owned handle still refers to the child opened at arming.
             unsafe { TerminateProcess(process.as_raw_handle(), 1) };
-        }
-        if let Some(task) = self.auxiliary_task.take() {
-            task.abort();
         }
     }
 }
@@ -195,9 +182,7 @@ mod tests {
                     .spawn()
                     .unwrap();
                 let stdin = child.stdin.take();
-                let auxiliary = tokio::spawn(std::future::pending::<()>());
-                let guard = ChildKillGuard::new_process(child.id().unwrap())
-                    .abort_on_kill(auxiliary.abort_handle());
+                let guard = ChildKillGuard::new_process(child.id().unwrap());
                 let disarm = guard.disarm_handle();
                 let (reaping, started) = oneshot::channel();
                 let reaper = tokio::task::spawn_local(async move {
@@ -219,13 +204,6 @@ mod tests {
                 }
                 #[cfg(windows)]
                 assert_eq!(status.code(), Some(1));
-                assert!(
-                    timeout(LIMIT, auxiliary)
-                        .await
-                        .unwrap()
-                        .unwrap_err()
-                        .is_cancelled()
-                );
             })
             .await;
     }
@@ -243,10 +221,7 @@ mod tests {
                 #[cfg(windows)]
                 command.args(["/D", "/C", "exit 0"]);
                 let mut child = command.kill_on_drop(true).spawn().unwrap();
-                let (ready, finish) = oneshot::channel();
-                let auxiliary = tokio::spawn(finish);
-                let guard = ChildKillGuard::new_process(child.id().unwrap())
-                    .abort_on_kill(auxiliary.abort_handle());
+                let guard = ChildKillGuard::new_process(child.id().unwrap());
                 let disarm = guard.disarm_handle();
                 let reaper = tokio::task::spawn_local(async move {
                     let status = child.wait().await.unwrap();
@@ -257,8 +232,6 @@ mod tests {
                 assert!(timeout(LIMIT, reaper).await.unwrap().unwrap().success());
                 assert!(guard.armed.pid.get().is_none());
                 panic_while_reading(guard);
-                ready.send(()).unwrap();
-                timeout(LIMIT, auxiliary).await.unwrap().unwrap().unwrap();
             })
             .await;
     }

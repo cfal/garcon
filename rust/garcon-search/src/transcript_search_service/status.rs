@@ -242,7 +242,7 @@ impl TranscriptSearchService {
             let service = self.clone();
             let life = self.lifecycle_token();
             // Every return of refresh_status clears active itself; this covers unwind and drop.
-            let mut release = defer({
+            let release = defer({
                 let service = Rc::downgrade(self);
                 move || {
                     if let Some(service) = service.upgrade()
@@ -263,7 +263,11 @@ impl TranscriptSearchService {
                         if service.status.borrow().counts_dirty {
                             service.schedule_retry();
                         }
-                        service.log_panic("Transcript search status refresh failed.", &report);
+                        report.log_agent(
+                            &*service.logger,
+                            "Transcript search status refresh failed.",
+                            &[],
+                        );
                     }
                 }
             });
@@ -503,7 +507,11 @@ impl TranscriptSearchService {
         let listeners = self.status.borrow().listeners.clone();
         for listener in listeners.iter_live() {
             if let Err(report) = contain_sync("search.status_listener", || listener(&snapshot)) {
-                self.log_panic("Transcript search status listener failed.", &report);
+                report.log_agent(
+                    &*self.logger,
+                    "Transcript search status listener failed.",
+                    &[],
+                );
             }
         }
     }

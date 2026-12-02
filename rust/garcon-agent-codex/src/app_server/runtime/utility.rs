@@ -105,7 +105,7 @@ impl CodexAppServerUtility {
                 state.next_generation += 1;
                 // Armed before the spawn: a failed load, a contained panic, or a
                 // task dropped before it settles forgets its snapshot.
-                let mut forget = defer({
+                let forget = defer({
                     let utility = Rc::downgrade(&self.0);
                     move || {
                         if let Some(utility) = utility.upgrade()

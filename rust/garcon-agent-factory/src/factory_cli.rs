@@ -26,9 +26,8 @@ use futures::{
 };
 use garcon_agents_common::{
     execution::runtime_events::{
-        AgentRuntimeEvent, AgentRuntimeOperation, ProviderRunOutcome,
-        log_contained_panic_with_context, panic_error, publish_contained, runtime_event_type,
-        runtime_rows, warn_contained_panic,
+        AgentRuntimeEvent, AgentRuntimeOperation, ProviderRunOutcome, panic_error,
+        publish_contained, runtime_event_type, runtime_rows,
     },
     lifecycle::{
         child_kill_guard::{ChildKillDisarm, ChildKillGuard},
@@ -784,7 +783,7 @@ impl FactoryCliRuntime {
                 (self.clone(), session.clone(), turn.clone(), child.clone());
             async move {
                 // Captures the pair whole, so an unpolled task drops it in field order.
-                let mut guards = guards;
+                let guards = guards;
                 let read = runtime.read_stdout(session.clone(), turn.clone(), child, stdout);
                 match contain_future("factory_cli.read_stdout", read).await {
                     // A settled reader has observed the exit or started a graceful termination.
@@ -796,11 +795,10 @@ impl FactoryCliRuntime {
                         drop(guards.0);
                         failure.replace(Some(report));
                         if let Some(report) = &*failure.borrow() {
-                            log_contained_panic_with_context(
+                            report.log_agent(
                                 &*runtime.0.logger,
                                 "Factory stdout reader failed.",
-                                report,
-                                [("sessionId", session_log_id(&session))],
+                                &[("sessionId", session_log_id(&session))],
                             );
                         }
                     }
@@ -1083,11 +1081,10 @@ impl FactoryCliRuntime {
                             {
                                 Ok(activated) => activated?,
                                 Err(report) => {
-                                    log_contained_panic_with_context(
+                                    report.log_agent(
                                         &*self.0.logger,
                                         "Factory session activation failed.",
-                                        &report,
-                                        [("sessionId", json!(id))],
+                                        &[("sessionId", json!(id))],
                                     );
                                     return Err(panic_error(&report));
                                 }
@@ -1207,11 +1204,10 @@ impl FactoryCliRuntime {
     fn publish(&self, session: &Session, turn: &Turn, event: AgentRuntimeEvent) {
         let event_type = runtime_event_type(&event);
         if let Err(report) = publish_contained(&turn.operation.publish, event) {
-            warn_contained_panic(
+            report.warn_agent(
                 &*self.0.logger,
                 "Factory publisher rejected an event.",
-                &report,
-                [
+                &[
                     ("sessionId", session_log_id(session)),
                     ("eventType", json!(event_type)),
                 ],

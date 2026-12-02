@@ -361,7 +361,7 @@ impl QueueDrainer {
             let client_message_id = options.client_message_id.clone();
             let user_input = matches!(result.input, DequeuedTurnInput::User { .. });
             // The coordinator's drain boundary retires the attempt; this guard owns only the input.
-            let mut discard_after_panic = defer(|| {
+            let discard_after_panic = defer(|| {
                 if user_input {
                     self.discard_after_panic(chat_id, client_message_id.as_deref());
                 }

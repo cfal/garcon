@@ -13,7 +13,6 @@ use crate::cli_process_transport::{
     ClaudeExitUnconfirmed, ClaudeProbeTasks, ClaudeProcessOptions, ClaudeProcessSignal,
     ClaudeProcessTransport, ClaudeProcessTransportOptions, spawn_claude_subprocess,
 };
-use crate::turn_publisher::log_panic;
 
 const PROBE_TIMEOUT: Duration = Duration::from_secs(12);
 const CACHE_TTL_MS: i64 = 5 * 60_000;
@@ -163,11 +162,10 @@ impl ClaudeSlashCommandDiscovery {
                 let commands = match contain_future("claude.commands.probe", probe).await {
                     Ok(commands) => commands,
                     Err(report) => {
-                        log_panic(
+                        report.log_agent(
                             logger.as_ref(),
                             "Claude slash-command probe rejected",
-                            &report,
-                            [("projectPath", json!(probe_path))],
+                            &[("projectPath", json!(probe_path))],
                         );
                         Vec::new()
                     }
@@ -190,11 +188,10 @@ impl ClaudeSlashCommandDiscovery {
             })
             .await;
             settled.unwrap_or_else(|report| {
-                log_panic(
+                report.log_agent(
                     logger.as_ref(),
                     "Claude slash-command probe failed",
-                    &report,
-                    [("projectPath", json!(probe_path))],
+                    &[("projectPath", json!(probe_path))],
                 );
                 Vec::new()
             })
@@ -323,7 +320,7 @@ async fn probe_claude_slash_commands(
         max_stdout_frame_bytes: None,
     });
     tasks.observe_exit("slash-command probe", transport.exited());
-    let mut kill_on_abandon = defer(|| {
+    let kill_on_abandon = defer(|| {
         let _ = transport.kill(ClaudeProcessSignal::Sigkill);
     });
     let request = json!({ "type": "control_request", "request_id": request_id, "request": { "subtype": "initialize" } });

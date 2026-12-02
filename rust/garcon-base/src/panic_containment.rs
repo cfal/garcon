@@ -333,22 +333,24 @@ where
 
 #[must_use = "a ScopeGuard dropped immediately runs its cleanup at once"]
 pub struct ScopeGuard<F: FnOnce()> {
-    cleanup: Option<F>,
+    cleanup: Cell<Option<F>>,
 }
 
 impl<F: FnOnce()> ScopeGuard<F> {
     /// Cleanup may run during unwinding and must not panic.
     pub fn new(cleanup: F) -> Self {
         Self {
-            cleanup: Some(cleanup),
+            cleanup: Cell::new(Some(cleanup)),
         }
     }
 
-    pub fn disarm(&mut self) {
-        self.cleanup = None;
+    /// Takes `&self`, so a guard shared by reference, held in an `Rc` or moved
+    /// into a closure can still be disarmed.
+    pub fn disarm(&self) {
+        drop(self.cleanup.take());
     }
 
-    pub fn run_now(mut self) {
+    pub fn run_now(self) {
         if let Some(cleanup) = self.cleanup.take() {
             cleanup();
         }
@@ -357,7 +359,7 @@ impl<F: FnOnce()> ScopeGuard<F> {
 
 impl<F: FnOnce()> Drop for ScopeGuard<F> {
     fn drop(&mut self) {
-        if let Some(cleanup) = self.cleanup.take() {
+        if let Some(cleanup) = self.cleanup.get_mut().take() {
             cleanup();
         }
     }
@@ -378,9 +380,6 @@ pub enum LoopPolicy {
         max_backoff: Duration,
         max_consecutive: u32,
         on_exhausted: Option<CancellationToken>,
-    },
-    FatalShutdown {
-        shutdown: CancellationToken,
     },
 }
 
@@ -427,10 +426,6 @@ where
 
             consecutive = consecutive.saturating_add(1);
             let delay = match &policy {
-                LoopPolicy::FatalShutdown { shutdown } => {
-                    shutdown.cancel();
-                    return;
-                }
                 LoopPolicy::ContinueNextTick {
                     max_consecutive,
                     cooldown,
@@ -842,6 +837,29 @@ mod tests {
     }
 
     #[test]
+    fn a_guard_disarms_through_a_shared_reference() {
+        let ran = Rc::new(Cell::new(0));
+        let count = || {
+            let ran = ran.clone();
+            move || ran.set(ran.get() + 1)
+        };
+        let guard = Rc::new(defer(count()));
+        let finish = {
+            let guard = guard.clone();
+            move || guard.disarm()
+        };
+        finish();
+        drop(finish);
+        drop(guard);
+        assert_eq!(ran.get(), 0);
+
+        let armed = Rc::new(defer(count()));
+        drop(armed.clone());
+        drop(armed);
+        assert_eq!(ran.get(), 1);
+    }
+
+    #[test]
     fn installed_hook_emits_one_log_per_panic() {
         if !in_child() {
             let (success, stderr) = run_child(
@@ -1081,8 +1099,11 @@ mod tests {
                     "test.logger",
                     Rc::new(PanicsOnError),
                     CancellationToken::new(),
-                    LoopPolicy::FatalShutdown {
-                        shutdown: shutdown.clone(),
+                    LoopPolicy::RestartWithBackoff {
+                        base_backoff: Duration::ZERO,
+                        max_backoff: Duration::ZERO,
+                        max_consecutive: 1,
+                        on_exhausted: Some(shutdown.clone()),
                     },
                     || -> std::future::Ready<LoopStep> { panic!("synthetic tick") },
                 );

@@ -17,7 +17,7 @@ use garcon_agents_common::{
     chats::artificial_native_path::ARTIFICIAL_NATIVE_PATH_PREFIX,
     execution::runtime_events::{
         AgentRuntimeEvent, ProviderRunOutcome, RuntimeSteerRequest, RuntimeSteerTarget,
-        publish_contained, runtime_event_type, runtime_rows, warn_contained_panic,
+        publish_contained, runtime_event_type, runtime_rows,
     },
     lifecycle::process_control::spawn_with_child_path,
     shared::{
@@ -616,11 +616,10 @@ impl PiRpcRuntime {
                                     );
                                 }
                             }
-                            Err(report) => warn_contained_panic(
+                            Err(report) => report.warn_agent(
                                 &*runtime.0.logger,
                                 "Pi RPC event handling failed",
-                                &report,
-                                context(),
+                                &context(),
                             ),
                         }
                     }
@@ -1243,11 +1242,10 @@ impl PiRpcRuntime {
         let event_type = runtime_event_type(&event);
         let publish = turn.borrow().operation.publish.clone();
         if let Err(report) = publish_contained(&publish, event) {
-            warn_contained_panic(
+            report.warn_agent(
                 &*self.0.logger,
                 "Pi publisher rejected an event",
-                &report,
-                [
+                &[
                     ("sessionId", json!(session.borrow().id)),
                     ("eventType", json!(event_type)),
                 ],

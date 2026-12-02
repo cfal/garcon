@@ -1,6 +1,6 @@
 use std::{future::Future, io::ErrorKind, pin::Pin, rc::Rc, time::Duration};
 
-use garcon_base::panic_containment::{PanicReport, contain_future, contain_sync};
+use garcon_base::panic_containment::{contain_future, contain_sync};
 use garcon_contract::chat_search::TranscriptSearchPhase;
 use serde_json::json;
 use tokio::time::{Instant, sleep};
@@ -230,8 +230,11 @@ impl TranscriptSearchService {
                         Ok(Err(_)) if life.is_cancelled() => return,
                         failed => {
                             if let Err(report) = failed {
-                                service
-                                    .log_panic("Transcript search worker restart failed.", &report);
+                                report.log_agent(
+                                    &*service.logger,
+                                    "Transcript search worker restart failed.",
+                                    &[],
+                                );
                             }
                             service.logger.warn(
                                 "Transcript search worker restart failed.",
@@ -268,7 +271,11 @@ impl TranscriptSearchService {
                                 Err(report) => Err(report),
                             };
                             if let Err(report) = &result {
-                                service.log_panic("Transcript search resync failed.", report);
+                                report.log_agent(
+                                    &*service.logger,
+                                    "Transcript search resync failed.",
+                                    &[],
+                                );
                             }
                             if !matches!(result, Ok(Ok(()))) {
                                 service.logger.warn(
@@ -289,14 +296,6 @@ impl TranscriptSearchService {
                     break;
                 }
             }
-        });
-    }
-
-    pub(super) fn log_panic(&self, message: &str, report: &PanicReport) {
-        let fields = report.log_fields(&[]);
-        // A failing logger must not undo the boundary that is reporting the panic.
-        let _ = contain_sync("search.panic_log", || {
-            self.logger.error(message, Some(&fields));
         });
     }
 

@@ -237,7 +237,7 @@ impl TerminalRpcServer {
         };
         // An attach dropped before it completes, by a panic or by its caller, retires the
         // attachment; a successor under the same id is kept.
-        let mut rollback = defer(|| {
+        let rollback = defer(|| {
             let failed = contain_sync("terminals.attach_cleanup", || {
                 let current = self
                     .attachments

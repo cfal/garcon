@@ -7,10 +7,10 @@ use garcon_base::{
     domain_error::DomainError,
     errors::{DiagnosticError, ErrorInput, ErrorMetadata},
     log::Logger,
-    panic_containment::PanicReport,
+    panic_containment::{PanicReport, ScopeGuard},
 };
 use garcon_contract::{chat_stop::ChatStopOutcome, error_codes::ErrorCode};
-use std::{cell::Cell, error::Error, fmt, future::Future, pin::Pin, rc::Rc};
+use std::{error::Error, fmt, future::Future, pin::Pin, rc::Rc};
 
 use async_trait::async_trait;
 use garcon_contract::{
@@ -654,25 +654,8 @@ pub(crate) fn contained_panic_error() -> DomainError {
     )
 }
 
-pub(crate) struct SnapshotReleaseGuard(Cell<Option<Box<dyn FnOnce()>>>);
-
-impl SnapshotReleaseGuard {
-    pub(crate) fn new(release: impl FnOnce() + 'static) -> Self {
-        Self(Cell::new(Some(Box::new(release))))
-    }
-
-    pub(crate) fn disarm(&self) {
-        self.0.take();
-    }
-}
-
-impl Drop for SnapshotReleaseGuard {
-    fn drop(&mut self) {
-        if let Some(release) = self.0.get_mut().take() {
-            release();
-        }
-    }
-}
+/// Releases a snapshot its last holder drops without releasing it.
+pub(crate) type SnapshotReleaseGuard = ScopeGuard<Box<dyn FnOnce()>>;
 
 #[async_trait(?Send)]
 pub trait ChatExecutionCommands {
