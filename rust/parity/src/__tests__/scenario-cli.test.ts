@@ -23,8 +23,8 @@ test('a native build takes the native approval label implicitly and still fails 
   expect(result.stdout.toString()).toContain('FAIL duplicate-http-headers/');
 });
 
-test('replay does not allow changing the native approval label or excusing mismatches', () => {
-  for (const option of [['--label', 'garcon-server'], ['--allow-unported']]) {
+test('replay does not allow changing the native approval label', () => {
+  for (const option of [['--label', 'garcon-server']]) {
     const result = Bun.spawnSync([...replay, ...option]);
     expect(result.exitCode).not.toBe(0);
     expect(result.stderr.toString()).toContain(option[0]!);

@@ -188,4 +188,4 @@ Update the table when moving tests or changing what a title covers.
   before releasing workspace ownership.
 
 [DECISIONS.md](DECISIONS.md) is the historical ADR record.
-See [TODO.md](TODO.md) for remaining work and decisions once it is added.
+See [TODO.md](TODO.md) for remaining work and decisions.

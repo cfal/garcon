@@ -91,7 +91,7 @@ export interface ServerOptions {
   webBuildDir?: string;
   prepare?(dirs: ParityDirectories): Promise<void>;
   onReady?(pid: number): void;
-  // Extra environment for this server, such as a unit kill switch.
+  // Extra environment for this server, such as a restricted PATH.
   environment?: Record<string, string>;
   // `none` starts without a provisioned account, for registration and the
   // setup-required states. No session token is taken, and a request that asks

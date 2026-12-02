@@ -1,11 +1,11 @@
 # Rust lift: known differences
 
 Reference: the TypeScript release on Bun 1.4.3. The comparison target is the
-native Rust release, not the temporary front door. This list distinguishes
-user decisions, standing approvals for JavaScript boundary behavior, and
-items still needing a decision. An exception in a replay is evidence of a
-difference, not by itself evidence of approval. Missing coverage is tracked
-separately in [coverage-gaps.md](coverage-gaps.md).
+native Rust release. This list distinguishes user decisions, standing approvals
+for JavaScript boundary behavior, and items still needing a decision. An
+exception in a replay is evidence of a difference, not by itself evidence of
+approval. Missing coverage is tracked separately in
+[coverage-gaps.md](coverage-gaps.md).
 
 ## Release and transport behavior
 

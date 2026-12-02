@@ -19,6 +19,7 @@ async function importRaw(input: object) {
 }
 
 test('refuses the previous three-stack benchmark format', async () => {
+  // Raw samples from before the front door was retired: no version, one of its three configurations.
   const legacy = { metadata, load: [{ configuration: 'Default front door' }], fallback: [] };
   await expect(importRaw(legacy)).rejects.toThrow('incompatible benchmark format');
 });
