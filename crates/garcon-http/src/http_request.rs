@@ -82,8 +82,18 @@ impl AuthenticateHttpRequest for HttpAuthentication {
 pub struct InvalidRequestUrl;
 
 /// Constructs the handler URL only after route selection and authentication.
-/// Bun uses Host even when the HTTP request target is an absolute URL.
 pub fn request_url<B>(request: &Request<B>) -> Result<Url, InvalidRequestUrl> {
+    let uri = request.uri();
+    if let Some(scheme) = uri.scheme_str() {
+        if !matches!(scheme, "http" | "https")
+            || !uri
+                .authority()
+                .is_some_and(|authority| !authority.as_str().contains('@'))
+        {
+            return Err(InvalidRequestUrl);
+        }
+        return Url::parse(&uri.to_string()).map_err(|_| InvalidRequestUrl);
+    }
     let host = request
         .headers()
         .get(HOST)
@@ -95,10 +105,7 @@ pub fn request_url<B>(request: &Request<B>) -> Result<Url, InvalidRequestUrl> {
                     .any(|byte| byte <= b' ' || matches!(byte, b'@' | b'/' | b'\\' | b'?' | b'#'))
         })
         .ok_or(InvalidRequestUrl)?;
-    let target = request
-        .uri()
-        .path_and_query()
-        .map_or("/", |target| target.as_str());
+    let target = uri.path_and_query().map_or("/", |target| target.as_str());
     Url::parse(&format!("http://{host}{target}")).map_err(|_| InvalidRequestUrl)
 }
 
@@ -321,7 +328,7 @@ mod tests {
     #[test]
     fn takes_the_first_host_and_normalizes_the_handler_url_after_routing() {
         let request = Request::builder()
-            .uri("https://ignored.example/a/../wild//abc?q=%20")
+            .uri("/a/../wild//abc?q=%20")
             .header(HOST, "UPPERCASE.example:1234")
             .header(HOST, "second.example")
             .body(())
@@ -331,6 +338,20 @@ mod tests {
             request_url(&request).unwrap().as_str(),
             "http://uppercase.example:1234/wild//abc?q=%20"
         );
+    }
+
+    #[test]
+    fn absolute_form_uses_the_target_origin_instead_of_host() {
+        for host in [None, Some("ignored.example")] {
+            let mut request = Request::get("https://target.example:8443/a/../wild//abc?q=%20");
+            if let Some(host) = host {
+                request = request.header(HOST, host);
+            }
+            assert_eq!(
+                request_url(&request.body(()).unwrap()).unwrap().as_str(),
+                "https://target.example:8443/wild//abc?q=%20"
+            );
+        }
     }
 
     #[test]
