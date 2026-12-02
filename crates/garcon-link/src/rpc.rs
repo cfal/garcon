@@ -1284,7 +1284,10 @@ impl ExecutorRpc {
             .and_then(Value::as_str)
             .ok_or_else(|| protocol_error("RPC request ID is required"))?;
         match kind {
-            "result" | "error" => self.receive_reply(id, kind, &frame, payload.len()),
+            "result" | "error" => {
+                let (id, kind) = (id.to_owned(), kind.to_owned());
+                self.receive_reply(&id, &kind, frame, payload.len())
+            }
             "cancel" => {
                 let incoming = self.state.borrow().incoming.get(id).cloned();
                 if let Some(incoming) = incoming {
@@ -1331,7 +1334,26 @@ impl ExecutorRpc {
         self: &Rc<Self>,
         id: &str,
         kind: &str,
+        frame: Opaque,
+        bytes: usize,
+    ) -> Result<(), SessionError> {
+        // The value moves out of the frame: a bulk reply can carry megabytes.
+        let mut frame = frame.into_value();
+        let value = frame
+            .as_object_mut()
+            .and_then(|fields| fields.shift_remove("value"))
+            .map(Opaque::from_value);
+        let settled = self.settle_reply(id, kind, &frame, value, bytes);
+        garcon_js::json::drop_value(frame);
+        settled
+    }
+
+    fn settle_reply(
+        self: &Rc<Self>,
+        id: &str,
+        kind: &str,
         frame: &Value,
+        value: Option<Opaque>,
         bytes: usize,
     ) -> Result<(), SessionError> {
         let call = self.state.borrow().pending.get(id).cloned();
@@ -1351,7 +1373,7 @@ impl ExecutorRpc {
             call => call,
         };
         let Some(call) = call else {
-            self.receive_late_reply(id, kind, frame);
+            self.receive_late_reply(id, kind, value);
             return Ok(());
         };
         let failure = if kind == "error" {
@@ -1371,18 +1393,17 @@ impl ExecutorRpc {
         }
         match failure {
             Some(error) => call.settle(Err(error)),
-            None => call.settle(Ok(frame.get("value").map(Opaque::from_ref))),
+            None => call.settle(Ok(value)),
         }
         Ok(())
     }
 
     /// Hands a reply that no longer has a waiting call to its retained late-result handler.
-    fn receive_late_reply(self: &Rc<Self>, id: &str, kind: &str, frame: &Value) {
+    fn receive_late_reply(self: &Rc<Self>, id: &str, kind: &str, result: Option<Opaque>) {
         let late = self.state.borrow_mut().late_results.shift_remove(id);
         if let Some(late) = late {
             late.release();
             if kind == "result" {
-                let result = frame.get("value").map(Opaque::from_ref);
                 let rpc = Rc::clone(self);
                 spawn_local(async move {
                     if rpc.retired() {
