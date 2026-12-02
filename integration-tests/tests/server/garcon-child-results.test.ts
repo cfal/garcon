@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { AgentChildOutcomeNoticeDetail } from '../../../common/garcon-agent-result.js';
 import { garconCommandResultContent } from '../../../common/garcon-command-results.js';
-import type { ChatMessagesMessage } from '../../../common/ws-events.js';
+import type { AgentRunFinishedMessage, ChatMessagesMessage } from '../../../common/ws-events.js';
 import type { ChatRegistrySnapshot } from '../../../legacy/server/controller/chats/registry-contracts.js';
 import { messagesOfType, userContents } from '../../support/chat-assertions.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
@@ -20,6 +20,22 @@ async function outcome(fixture: IntegrationFixture, chatId: string, ref: string,
   const detail = messagesOfType(event.messages, 'transcript-notice').find((message) => matches(message.detail))?.detail;
   if (!matches(detail)) throw new Error('Missing child outcome');
   return detail;
+}
+
+// The interrupted notice is recorded under the parent's mutation lock without waiting for the
+// parent's turn, so it lands on either side of the acknowledgment turn's terminal row unless that
+// turn has finished before the child is interrupted.
+async function acknowledgmentFinished(fixture: IntegrationFixture, chatId: string, content: string, afterIndex: number): Promise<void> {
+  await fixture.client.waitForEvent(
+    (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === chatId
+      && event.messages.some(({ message }) => message.type === 'assistant-message' && message.content === content),
+    'acknowledgment reply', { afterIndex },
+  );
+  // The delegating turn and the acknowledgment turn are the parent's only turns after the cursor.
+  await fixture.client.waitForEventCount(
+    (event): event is AgentRunFinishedMessage => event.type === 'agent-run-finished' && event.chatId === chatId,
+    2, 'acknowledgment turn finished', { afterIndex },
+  );
 }
 
 describe('delegated snapshot turns and results', () => {
@@ -42,6 +58,7 @@ describe('delegated snapshot turns and results', () => {
       await ack.received;
       ack.releaseText('Synthetic interruption admission observed.');
       child.expectAbort();
+      await acknowledgmentFinished(fixture, parent, 'Synthetic interruption admission observed.', cursor);
       if (interruption === 'chat-deleted') await fixture.client.deleteChat(admitted.chatId);
       else await fixture.client.stopChat({ chatId: admitted.chatId, clientRequestId: 'synthetic-stop' });
       const interrupted = await outcome(fixture, parent, 'interruption', 'interrupted', cursor);

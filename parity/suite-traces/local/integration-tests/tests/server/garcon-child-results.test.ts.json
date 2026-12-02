@@ -1703,6 +1703,38 @@
           "working"
         ],
         [
+          "{{chatId1}}",
+          "chat-messages",
+          6,
+          6
+        ],
+        [
+          "{{chatId1}}",
+          "chat-messages",
+          7,
+          7
+        ],
+        [
+          "{{chatId1}}",
+          "chat-activity-updated",
+          "complete"
+        ],
+        [
+          "{{chatId1}}",
+          "chat-processing-updated",
+          null
+        ],
+        [
+          "{{chatId1}}",
+          "chat-activity-updated",
+          "complete"
+        ],
+        [
+          "{{chatId1}}",
+          "agent-run-finished",
+          "finished"
+        ],
+        [
           "{{chatId2}}",
           "chat-messages",
           6,
@@ -1753,38 +1785,6 @@
           "{{chatId2}}",
           "chat-activity-updated",
           null
-        ],
-        [
-          "{{chatId1}}",
-          "chat-messages",
-          6,
-          6
-        ],
-        [
-          "{{chatId1}}",
-          "chat-messages",
-          7,
-          7
-        ],
-        [
-          "{{chatId1}}",
-          "chat-activity-updated",
-          "complete"
-        ],
-        [
-          "{{chatId1}}",
-          "chat-processing-updated",
-          null
-        ],
-        [
-          "{{chatId1}}",
-          "chat-activity-updated",
-          "complete"
-        ],
-        [
-          "{{chatId1}}",
-          "agent-run-finished",
-          "finished"
         ],
         [
           "{{chatId2}}",
@@ -1903,13 +1903,13 @@
             "type": "chat-messages"
           },
           {
-            "type": "chat-messages"
-          },
-          {
             "type": "chat-processing-updated"
           },
           {
             "type": "agent-run-finished"
+          },
+          {
+            "type": "chat-messages"
           },
           {
             "type": "chat-processing-updated"
@@ -2166,6 +2166,34 @@
             "messages": [
               {
                 "message": {
+                  "content": "Synthetic interruption admission observed.",
+                  "timestamp": "{{timestamp}}",
+                  "type": "assistant-message"
+                },
+                "ordinal": 6
+              }
+            ],
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}",
+            "type": "chat-messages"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "firstOrdinal": 7,
+            "lastOrdinal": 7,
+            "messages": [],
+            "resendCandidates": [],
+            "transcriptViewId": "{{uuid}}",
+            "turnId": "{{uuid}}",
+            "type": "chat-messages"
+          },
+          {
+            "chatId": "{{chatId1}}",
+            "firstOrdinal": 8,
+            "lastOrdinal": 8,
+            "messages": [
+              {
+                "message": {
                   "content": "Start agent (interruption): interrupted; chat {{chatId2}}: user-stop.",
                   "detail": {
                     "async": false,
@@ -2185,39 +2213,11 @@
                   "title": "Start agent",
                   "type": "transcript-notice"
                 },
-                "ordinal": 6
+                "ordinal": 8
               }
             ],
             "resendCandidates": [],
             "transcriptViewId": "{{uuid}}",
-            "type": "chat-messages"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "firstOrdinal": 7,
-            "lastOrdinal": 7,
-            "messages": [
-              {
-                "message": {
-                  "content": "Synthetic interruption admission observed.",
-                  "timestamp": "{{timestamp}}",
-                  "type": "assistant-message"
-                },
-                "ordinal": 7
-              }
-            ],
-            "resendCandidates": [],
-            "transcriptViewId": "{{uuid}}",
-            "type": "chat-messages"
-          },
-          {
-            "chatId": "{{chatId1}}",
-            "firstOrdinal": 8,
-            "lastOrdinal": 8,
-            "messages": [],
-            "resendCandidates": [],
-            "transcriptViewId": "{{uuid}}",
-            "turnId": "{{uuid}}",
             "type": "chat-messages"
           },
           {
@@ -3346,8 +3346,8 @@
                 "{{view1}}",
                 [
                   [
-                    "turn",
-                    3
+                    "fixed",
+                    8
                   ]
                 ]
               ]
@@ -3560,6 +3560,38 @@
           "working"
         ],
         [
+          "{{chatId1}}",
+          "chat-messages",
+          6,
+          6
+        ],
+        [
+          "{{chatId1}}",
+          "chat-messages",
+          7,
+          7
+        ],
+        [
+          "{{chatId1}}",
+          "chat-activity-updated",
+          "complete"
+        ],
+        [
+          "{{chatId1}}",
+          "chat-processing-updated",
+          null
+        ],
+        [
+          "{{chatId1}}",
+          "chat-activity-updated",
+          "complete"
+        ],
+        [
+          "{{chatId1}}",
+          "agent-run-finished",
+          "finished"
+        ],
+        [
           "{{chatId2}}",
           "chat-messages",
           6,
@@ -3604,60 +3636,28 @@
         [
           "{{chatId1}}",
           "chat-messages",
-          6,
-          6
-        ],
-        [
-          "{{chatId2}}",
-          "chat-processing-updated",
-          null
-        ],
-        [
-          "{{chatId2}}",
-          "chat-activity-updated",
-          null
-        ],
-        [
-          "{{chatId2}}",
-          "chat-processing-updated",
-          null
-        ],
-        [
-          "{{chatId2}}",
-          "chat-activity-updated",
-          null
-        ],
-        [
-          "{{chatId1}}",
-          "chat-messages",
-          7,
-          7
-        ],
-        [
-          "{{chatId1}}",
-          "chat-messages",
           8,
           8
         ],
         [
-          "{{chatId1}}",
-          "chat-activity-updated",
-          "complete"
-        ],
-        [
-          "{{chatId1}}",
+          "{{chatId2}}",
           "chat-processing-updated",
           null
         ],
         [
-          "{{chatId1}}",
+          "{{chatId2}}",
           "chat-activity-updated",
-          "complete"
+          null
         ],
         [
-          "{{chatId1}}",
-          "agent-run-finished",
-          "finished"
+          "{{chatId2}}",
+          "chat-processing-updated",
+          null
+        ],
+        [
+          "{{chatId2}}",
+          "chat-activity-updated",
+          null
         ],
         [
           "{{chatId1}}",
