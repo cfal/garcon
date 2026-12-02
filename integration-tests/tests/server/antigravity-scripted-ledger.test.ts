@@ -200,8 +200,8 @@ describe.skipIf(!ANTIGRAVITY_BINARY || process.platform === 'win32')('scripted A
           chatId, projectPath: executionDirs.project, command: FIRST,
         }));
         await withTimeout(held.requested, LIVE_TURN_TIMEOUT_MS, () => 'agy did not request the interruptible turn');
-        const barrier = join(executionDirs.home, 'agy-hold-cancel');
-        await writeFile(barrier, '');
+        const suppressCancel = join(executionDirs.home, 'agy-suppress-cancel');
+        await writeFile(suppressCancel, '');
         const cursor = client.markEvents();
         try {
           expect((await client.stopChat({ chatId, clientRequestId: crypto.randomUUID() })).outcome)
@@ -211,7 +211,7 @@ describe.skipIf(!ANTIGRAVITY_BINARY || process.platform === 'win32')('scripted A
           expect(stopped.map(row => row.kind)).toEqual(['user-input', 'session', 'run-ended']);
           expect(storedValue(stopped.at(-1)!)).toMatchObject({ origin: 'core', outcome: 'interrupted' });
 
-          // Only cancel delivery is held; the pinned CLI emits and settles its original prompt normally.
+          await antigravityObservation(fixture, 'cancel-suppressed', LIVE_TURN_TIMEOUT_MS);
           held.release();
           await client.waitForEvent(
             (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === chatId
@@ -223,7 +223,7 @@ describe.skipIf(!ANTIGRAVITY_BINARY || process.platform === 'win32')('scripted A
           expect(withLate.slice(stopped.length).map(row => row.kind)).toEqual(['provider-row']);
           expect(storedValue(withLate.at(-1)!)).toMatchObject({ type: 'assistant-message', content: lateReply });
         } finally {
-          await rm(barrier, { force: true });
+          await rm(suppressCancel, { force: true });
         }
 
         const next = await client.runChat(scriptedAntigravityRunRequest({ chatId, command: RESUME }));
