@@ -15,26 +15,44 @@ const group = JSON.stringify([null, type]);
 const allowance: SearchRebuildProgress = { suite, test: title, socket: '1', reason: 'scoped allowance under test' };
 
 type Trace = Record<string, any>;
-type Chats = { failed: number; indexed: number; pending: number; total: number; unindexed: number };
+type Status = Record<string, any>;
+type Counts = { total: number; indexed: number; pending: number; failed: number };
+
+// Socket 1 frames 433, 442 and 444 of the c277a2084 final-e Local hybrid right-side capture, verbatim.
+const EDGE = { status: { version: 1, phase: 'rebuilding', chats: { total: 22, indexed: 0, pending: 0, failed: 0, unindexed: 22 },
+  queuedJobs: 0, resync: { completedChats: 0, totalChats: 22 }, backlogRows: 0, activeChat: null, lastErrorCode: null,
+  updatedAt: '{{timestamp}}' }, type };
+const KEPT = { status: { version: 1, phase: 'rebuilding', chats: { total: 22, indexed: 19, pending: 1, failed: 0, unindexed: 2 },
+  queuedJobs: 1, resync: { completedChats: 19, totalChats: 22 }, backlogRows: 4, activeChat: { position: 0, total: 4 },
+  lastErrorCode: null, updatedAt: '{{timestamp}}' }, type };
+const READY = { status: { version: 1, phase: 'ready', chats: { total: 22, indexed: 22, pending: 0, failed: 0, unindexed: 0 },
+  queuedJobs: 0, resync: null, backlogRows: 0, activeChat: null, lastErrorCode: null, updatedAt: '{{timestamp}}' }, type };
+
+function variant(frame: Json, change: (status: Status) => void): Json {
+  const copy = structuredClone(frame) as { status: Status };
+  change(copy.status);
+  return copy;
+}
+
+// A rebuilding snapshot derived from the kept one, with unindexed set by the publishers' formula.
+function progress(counts: Partial<Counts>, resync?: Json, fields: Status = {}): Json {
+  return variant(KEPT, status => {
+    const chats = { ...status.chats, ...counts };
+    chats.unindexed = Math.max(0, chats.total - chats.indexed - chats.pending - chats.failed);
+    Object.assign(status, { chats }, resync === undefined ? {} : { resync }, fields);
+  });
+}
 
 async function golden(lane = 'local'): Promise<Trace> {
   return decodeTraceTests(await Bun.file(join(repoRoot, 'parity/suite-traces', lane, `${suite}.json`)).text())[title] as Trace;
 }
 
-// The intermediate snapshot the Rust side sent in the c277a2084 final-e Local hybrid cell.
-function snapshot(chats: Partial<Chats> = {}, resync: Json = { completedChats: 19, totalChats: 22 }, lastErrorCode: Json = null): Json {
-  return {
-    status: {
-      activeChat: { position: 0, total: 4 }, backlogRows: 4,
-      chats: { failed: 0, indexed: 19, pending: 0, total: 22, unindexed: 2, ...chats },
-      lastErrorCode, phase: 'rebuilding', queuedJobs: 1, resync, updatedAt: '{{timestamp}}', version: 1,
-    },
-    type,
-  };
-}
-
 function phaseOf(frame: Json): string {
   return isObject(frame) && isObject(frame.status) ? String(frame.status.phase) : '';
+}
+
+function searchPositions(received: Json[][]): number[] {
+  return received.flatMap((entry, position) => entry[0] === null && entry[1] === type ? [position] : []);
 }
 
 // Inserts frames on socket 1 before its search status frame at `index`, in all three projected streams.
@@ -42,10 +60,9 @@ function insert(trace: Trace, index: number, frames: Json[]): Trace {
   const copy = structuredClone(trace);
   copy.broadcasts[group]['1'].splice(index, 0, ...frames);
   copy.chatOrder[type]['1'].global.splice(index, 0, ...frames.map(frame => ({ type, chat: null, detail: phaseOf(frame) })));
-  const received: Json[][] = copy.receiveOrder['1'];
-  const positions = received.flatMap((entry, position) => entry[0] === null && entry[1] === type ? [position] : []);
+  const positions = searchPositions(copy.receiveOrder['1']);
   const at = index < positions.length ? positions[index]! : positions.at(-1)! + 1;
-  received.splice(at, 0, ...frames.map(frame => [null, type, phaseOf(frame)]));
+  copy.receiveOrder['1'].splice(at, 0, ...frames.map(frame => [null, type, phaseOf(frame)]));
   return copy;
 }
 
@@ -53,10 +70,7 @@ function remove(trace: Trace, index: number): Trace {
   const copy = structuredClone(trace);
   copy.broadcasts[group]['1'].splice(index, 1);
   copy.chatOrder[type]['1'].global.splice(index, 1);
-  const received: Json[][] = copy.receiveOrder['1'];
-  const at = received.map((entry, position) => [entry, position] as const)
-    .filter(([entry]) => entry[0] === null && entry[1] === type)[index]![1];
-  received.splice(at, 1);
+  copy.receiveOrder['1'].splice(searchPositions(copy.receiveOrder['1'])[index]!, 1);
   return copy;
 }
 
@@ -64,58 +78,81 @@ function compare(expected: Trace, actual: Trace, allowances: readonly SearchRebu
   return compareTraces(new Map([[suite, { [title]: expected }]]), new Map([[suite, { [title]: actual }]]), [], [], allowances);
 }
 
-const READY = 3;
+const READY_INDEX = 3;
+const withKept = (trace: Trace) => insert(trace, READY_INDEX, [KEPT]);
 
 describe('search rebuild progress allowance', () => {
-  test('declares the title on socket 1 of every lane, once each', async () => {
-    for (const lane of ['local', 'controller-dials', 'worker-dials'] as const) {
-      const entries = await readSearchRebuildProgress(repoRoot, lane);
-      expect(entries.map(({ suite, test, socket }) => ({ suite, test, socket }))).toEqual([{ suite, test: title, socket: '1' }]);
-      const recorded = (await golden(lane)).broadcasts[group]['1'].map(phaseOf);
-      expect(recorded).toEqual(['opening', 'degraded', 'rebuilding', 'ready']);
-    }
+  test('declares the title on socket 1 on Local only', async () => {
+    expect((await readSearchRebuildProgress(repoRoot, 'local')).map(({ suite, test, socket }) => ({ suite, test, socket })))
+      .toEqual([{ suite, test: title, socket: '1' }]);
+    for (const lane of ['controller-dials', 'worker-dials'] as const) expect(await readSearchRebuildProgress(repoRoot, lane)).toEqual([]);
+  });
+
+  test('uses the recorded edge and ready as fixtures', async () => {
+    const frames = (await golden()).broadcasts[group]['1'];
+    expect(frames.map(phaseOf)).toEqual(['opening', 'degraded', 'rebuilding', 'ready']);
+    expect(frames[2]).toEqual(EDGE);
+    expect(frames[READY_INDEX]).toEqual(READY);
   });
 
   test('accepts the kept intermediate snapshot and keeps every other frame strict', async () => {
     const expected = await golden();
     expect(compare(expected, expected).acceptedRebuildProgress).toEqual([]);
-    const result = compare(expected, insert(expected, READY, [snapshot()]));
+    const result = compare(expected, withKept(expected));
     expect(result.problems).toEqual([]);
     expect(result.receiveOrder.filter(observation => observation.test === title)).toEqual([]);
     expect(result.acceptedRebuildProgress).toEqual([{ suite, test: title, socket: '1', accepted: 1 }]);
-    const several = compare(expected, insert(expected, READY, [snapshot({ indexed: 7, unindexed: 14 }, { completedChats: 7, totalChats: 22 }), snapshot()]));
+    const earlier = progress({ indexed: 7 }, { completedChats: 7, totalChats: 22 }, { backlogRows: 9, activeChat: { position: 2, total: 9 } });
+    const several = compare(expected, insert(expected, READY_INDEX, [earlier, KEPT]));
     expect(several.problems).toEqual([]);
     expect(several.acceptedRebuildProgress[0]!.accepted).toBe(2);
   });
 
   test.each([
-    ['ready removed', (trace: Trace) => remove(insert(trace, READY, [snapshot()]), READY + 1)],
-    ['progress regressing', (trace: Trace) => insert(trace, READY, [snapshot(), snapshot({ indexed: 15, unindexed: 6 }, { completedChats: 15, totalChats: 22 })])],
-    ['the failed count changed on socket 2', (trace: Trace) => {
-      const changed = insert(trace, READY, [snapshot()]);
+    ['ready removed', 0, (trace: Trace) => remove(withKept(trace), READY_INDEX + 1)],
+    ['progress regressing', 0, (trace: Trace) => insert(trace, READY_INDEX, [KEPT, progress({ indexed: 15 }, { completedChats: 15, totalChats: 22 })])],
+    ['the failed count changed on socket 2', 1, (trace: Trace) => {
+      const changed = withKept(trace);
       changed.broadcasts[group]['2'][0].status.chats.failed = 21;
       return changed;
     }],
     // An identical rebuilding/ready pulse repeated after ready is the existing A3 re-publication rule's case.
-    ['an extra resync restarting inside the rebuild', (trace: Trace) => {
-      const restart = structuredClone(trace.broadcasts[group]['1'][2]);
-      return insert(trace, READY, [snapshot(), restart]);
+    ['an extra resync restarting inside the rebuild', 0, (trace: Trace) => insert(trace, READY_INDEX, [KEPT, structuredClone(EDGE)])],
+    ['an extra resync after ready', 0, (trace: Trace) => insert(trace, READY_INDEX + 1,
+      [variant(EDGE, status => Object.assign(status.chats, { indexed: 22, unindexed: 0 })), structuredClone(READY)])],
+    ['a changed total', 0, (trace: Trace) => insert(trace, READY_INDEX, [progress({ total: 23 })])],
+    ['unindexed outside the publishers\' accounting', 0, (trace: Trace) => insert(trace, READY_INDEX,
+      [variant(KEPT, status => { status.chats.unindexed = 20; })])],
+    ['a same-length wrong phase in the search status track', 0, (trace: Trace) => {
+      const changed = withKept(trace);
+      changed.chatOrder[type]['1'].global[READY_INDEX].detail = 'failed';
+      return changed;
     }],
-    ['an extra resync after ready', (trace: Trace) => {
-      const restart = structuredClone(trace.broadcasts[group]['1'][2]);
-      restart.status.chats = { ...restart.status.chats, indexed: 22, unindexed: 0 };
-      return insert(trace, READY + 1, [restart, structuredClone(trace.broadcasts[group]['1'][3])]);
+    ['a same-length wrong phase in the receive order', 0, (trace: Trace) => {
+      const changed = withKept(trace);
+      changed.receiveOrder['1'][searchPositions(changed.receiveOrder['1'])[READY_INDEX]!][2] = 'failed';
+      return changed;
     }],
-    ['a changed total', (trace: Trace) => insert(trace, READY, [snapshot({ total: 23 })])],
-  ])('rejects %s', async (_name, mutate) => {
+    ['a missing search status track', 0, (trace: Trace) => {
+      const changed = withKept(trace);
+      delete changed.chatOrder[type]['1'];
+      return changed;
+    }],
+    ['a missing receive order', 0, (trace: Trace) => {
+      const changed = withKept(trace);
+      delete changed.receiveOrder['1'];
+      return changed;
+    }],
+  ])('rejects %s', async (_name, accepted, mutate) => {
     const expected = await golden();
     const result = compare(expected, mutate(expected));
     expect(result.problems.length).toBeGreaterThan(0);
+    expect(result.acceptedRebuildProgress.reduce((sum, entry) => sum + entry.accepted, 0)).toBe(accepted);
   });
 
-  test('accepts nothing without the declaration, on another socket or for another title', async () => {
+  test('accepts nothing without the declaration, on another socket, title or suite', async () => {
     const expected = await golden();
-    const actual = insert(expected, READY, [snapshot()]);
+    const actual = withKept(expected);
     for (const allowances of [[], [{ ...allowance, socket: '2' }], [{ ...allowance, test: `${title} (other)` }],
       [{ ...allowance, suite: 'integration-tests/tests/server/other.test.ts' }]]) {
       const result = compare(expected, actual, allowances);
@@ -124,50 +161,67 @@ describe('search rebuild progress allowance', () => {
     }
   });
 
-  test('removes nothing when the streams do not hold the same frames', async () => {
-    const actual = insert(await golden(), READY, [snapshot()]);
-    const shortTrack = structuredClone(actual);
-    shortTrack.chatOrder[type]['1'].global.pop();
-    expect(withoutIntermediateRebuildProgress(shortTrack, '1').accepted).toBe(0);
-    const shortOrder = structuredClone(actual);
-    shortOrder.receiveOrder['1'] = shortOrder.receiveOrder['1'].filter((entry: Json[]) => entry[2] !== 'opening');
-    expect(withoutIntermediateRebuildProgress(shortOrder, '1').accepted).toBe(0);
+  test('removes nothing unless all three streams hold the same frames ordinal by ordinal', async () => {
+    const actual = withKept(await golden());
     expect(withoutIntermediateRebuildProgress(actual, '1').accepted).toBe(1);
+    const cases: ((trace: Trace) => void)[] = [
+      trace => { trace.chatOrder[type]['1'].global.pop(); },
+      trace => { trace.chatOrder[type]['1'].global.push({ type, chat: null, detail: 'ready' }); },
+      trace => { trace.receiveOrder['1'].push([null, type, 'ready']); },
+      trace => { delete trace.chatOrder[type]['1'].global; },
+      trace => { trace.receiveOrder['1'] = trace.receiveOrder['1'].filter((entry: Json[]) => entry[2] !== 'opening'); },
+      trace => { trace.chatOrder[type]['1'].global[READY_INDEX].detail = 'failed'; },
+      trace => { trace.chatOrder[type]['1'].global[READY_INDEX].chat = 'chat'; },
+      trace => { trace.chatOrder[type]['1'].global[READY_INDEX].extra = true; },
+      trace => { trace.receiveOrder['1'][searchPositions(trace.receiveOrder['1'])[READY_INDEX]!][2] = 'failed'; },
+      trace => { trace.receiveOrder['1'][searchPositions(trace.receiveOrder['1'])[READY_INDEX]!].push('extra'); },
+      trace => { trace.receiveOrder['1'][searchPositions(trace.receiveOrder['1'])[READY_INDEX]!][0] = 'chat'; },
+      trace => { delete trace.chatOrder[type]['1']; },
+      trace => { delete trace.chatOrder[type]; },
+      trace => { delete trace.chatOrder; },
+      trace => { delete trace.receiveOrder['1']; },
+      trace => { delete trace.receiveOrder; },
+    ];
+    for (const change of cases) {
+      const changed = structuredClone(actual);
+      change(changed);
+      expect(withoutIntermediateRebuildProgress(changed, '1').accepted).toBe(0);
+    }
   });
 });
 
 describe('intermediate rebuild snapshots', () => {
-  const edge = (chats: Partial<Chats> = {}, resync: Json = { completedChats: 0, totalChats: 22 }, lastErrorCode: Json = null) => {
-    const frame = snapshot({ indexed: 0, unindexed: 22, ...chats }, resync, lastErrorCode) as { status: Record<string, Json> };
-    return frame;
-  };
-  const ready = (chats: Partial<Chats> = {}) => ({ status: { chats: { failed: 0, indexed: 22, pending: 0, total: 22, unindexed: 0, ...chats },
-    lastErrorCode: null, phase: 'ready', resync: null }, type });
   const run = (...frames: Json[]) => intermediateRebuildSnapshots(frames);
 
-  test('selects only snapshots of the rebuild that ends in ready', () => {
-    expect(run(edge(), snapshot(), ready())).toEqual([1]);
-    expect(run(edge(), ready())).toEqual([]);
-    expect(run(ready(), edge(), snapshot(), ready())).toEqual([2]);
+  test('selects only valid snapshots of the rebuild that ends in ready', () => {
+    expect(run(EDGE, KEPT, READY)).toEqual([1]);
+    expect(run(EDGE, READY)).toEqual([]);
+    expect(run(READY, EDGE, KEPT, READY)).toEqual([2]);
+    expect(run(EDGE, variant(KEPT, status => { status.updatedAt = '2026-12-02T09:00:00.000Z'; }), READY)).toEqual([1]);
   });
 
   test.each([
-    ['no ready after the snapshots', [edge(), snapshot()]],
-    ['a rebuild that ends in another phase', [edge(), snapshot(), { status: { ...ready().status, phase: 'degraded' }, type }]],
-    ['an edge without a resync', [edge({}, null), snapshot(), ready()]],
-    ['neither the edge nor the snapshot naming a resync', [edge({}, null), snapshot({}, null), ready()]],
-    ['an edge beyond its total', [edge({ indexed: 22, failed: 1 }), snapshot(), ready()]],
-    ['a changed total', [edge(), snapshot({ total: 23 }), ready({ total: 23 })]],
-    ['indexed regressing', [edge(), snapshot(), snapshot({ indexed: 18 }, { completedChats: 20, totalChats: 22 }), ready()]],
-    ['failed regressing', [edge(), snapshot({ failed: 1 }), snapshot({ failed: 0 }, { completedChats: 20, totalChats: 22 }), ready()]],
-    ['counts beyond the total', [edge(), snapshot({ indexed: 22, failed: 1 }), ready({ failed: 1 })]],
-    ['another resync total', [edge(), snapshot({}, { completedChats: 19, totalChats: 23 }), ready()]],
-    ['a snapshot without a resync', [edge(), snapshot({}, null), ready()]],
-    ['completed regressing', [edge(), snapshot(), snapshot({ indexed: 20 }, { completedChats: 18, totalChats: 22 }), ready()]],
-    ['completed beyond the resync', [edge(), snapshot({}, { completedChats: 23, totalChats: 22 }), ready()]],
-    ['a changed error code', [edge(), snapshot({}, { completedChats: 19, totalChats: 22 }, 'SEARCH_FAILED'), ready()]],
-    ['a ready that regresses', [edge(), snapshot(), ready({ indexed: 18 })]],
-    ['a malformed snapshot', [edge(), { status: { phase: 'rebuilding', chats: { total: '22' } }, type }, ready()]],
+    ['no ready after the snapshots', [EDGE, KEPT]],
+    ['a rebuild that ends in another phase', [EDGE, KEPT, variant(READY, status => { status.phase = 'degraded'; })]],
+    ['a changed total', [EDGE, progress({ total: 23 }), variant(READY, status => Object.assign(status.chats, { total: 23, indexed: 23 }))]],
+    ['indexed regressing', [EDGE, KEPT, progress({ indexed: 18 }, { completedChats: 20, totalChats: 22 }), READY]],
+    ['failed regressing', [EDGE, progress({ failed: 1 }), progress({ failed: 0 }, { completedChats: 20, totalChats: 22 }), READY]],
+    ['counts beyond the total', [EDGE, progress({ indexed: 22, pending: 0, failed: 1 }), READY]],
+    ['counts beyond the total through ready', [EDGE, progress({ indexed: 22, pending: 0, failed: 1 }),
+      variant(READY, status => Object.assign(status.chats, { failed: 1 }))]],
+    ['another resync total', [EDGE, progress({}, { completedChats: 19, totalChats: 23 }), READY]],
+    ['a snapshot without a resync', [EDGE, progress({}, null), READY]],
+    ['neither the edge nor the snapshot naming a resync', [variant(EDGE, status => { status.resync = null; }), progress({}, null), READY]],
+    ['completed regressing', [EDGE, KEPT, progress({ indexed: 20 }, { completedChats: 18, totalChats: 22 }), READY]],
+    ['completed beyond the resync', [EDGE, progress({}, { completedChats: 23, totalChats: 22 }), READY]],
+    ['a changed error code', [EDGE, progress({}, undefined, { lastErrorCode: 'SEARCH_FAILED' }), READY]],
+    ['a ready that regresses', [EDGE, KEPT, variant(READY, status => Object.assign(status.chats, { indexed: 18, unindexed: 4 }))]],
+    ['the kept snapshot with unindexed 20 instead of 2', [EDGE, variant(KEPT, status => { status.chats.unindexed = 20; }), READY]],
+    ['an unknown status field', [EDGE, variant(KEPT, status => { status.note = 'extra'; }), READY]],
+    ['a non-canonical time', [EDGE, variant(KEPT, status => { status.updatedAt = '2026-12-02'; }), READY]],
+    ['an invalid active chat', [EDGE, progress({}, undefined, { activeChat: { position: 5, total: 4 } }), READY]],
+    ['a frame with another field', [EDGE, { ...KEPT, extra: true }, READY]],
+    ['a frame of another type', [EDGE, { ...KEPT, type: 'transcript-search-progress' }, READY]],
   ])('selects nothing for %s', (_name, frames) => {
     expect(intermediateRebuildSnapshots(frames as Json[])).toEqual([]);
   });

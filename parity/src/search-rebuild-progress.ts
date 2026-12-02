@@ -1,5 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { isTranscriptSearchStatusV1, type TranscriptSearchStatusV1 } from '../../common/chat-search.js';
 import { parseLane, type Lane } from './suite-lanes.js';
 import { isObject, type Json } from './wildcard.js';
 
@@ -39,85 +40,90 @@ export async function readSearchRebuildProgress(repoRoot: string, lane: Lane): P
   });
 }
 
-interface Progress {
-  phase: string;
-  total: number;
-  indexed: number;
-  failed: number;
-  resync: { completed: number; total: number } | undefined;
-  lastErrorCode: Json | undefined;
-}
+// Captures replace each publication time with this token; validation substitutes a canonical time.
+const TIMESTAMP_TOKEN = '{{timestamp}}';
+const VALIDATION_TIME = '1970-01-01T00:00:00.000Z';
 
-const count = (value: Json | undefined): value is number => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
-
-function progress(frame: Json): Progress | undefined {
-  if (!isObject(frame) || frame.type !== TYPE || !isObject(frame.status)) return;
-  const { phase, chats, resync, lastErrorCode } = frame.status;
-  if (typeof phase !== 'string' || !isObject(chats) || !count(chats.total) || !count(chats.indexed) || !count(chats.failed)) return;
-  const valid = isObject(resync) && count(resync.completedChats) && count(resync.totalChats);
-  if (resync !== null && !valid) return;
-  return {
-    phase, total: chats.total, indexed: chats.indexed, failed: chats.failed, lastErrorCode,
-    resync: valid ? { completed: resync.completedChats as number, total: resync.totalChats as number } : undefined,
-  };
+// Reads a frame as a valid V1 status whose chat counts follow both publishers' accounting:
+// legacy/server-agents/common/src/search/transcript-search-service.ts #publishIfChanged and
+// crates/garcon-search/src/transcript_search_service/status.rs set unindexed this way.
+function readStatus(frame: Json): TranscriptSearchStatusV1 | undefined {
+  if (!isObject(frame) || Object.keys(frame).length !== 2 || frame.type !== TYPE || !isObject(frame.status)) return;
+  const candidate = frame.status.updatedAt === TIMESTAMP_TOKEN ? { ...frame.status, updatedAt: VALIDATION_TIME } : frame.status;
+  if (!isTranscriptSearchStatusV1(candidate)) return;
+  const { total, indexed, pending, failed, unindexed } = candidate.chats;
+  return unindexed === Math.max(0, total - indexed - pending - failed) ? candidate : undefined;
 }
 
 // Returns the indexes of the snapshots between the first rebuilding edge and the ready that ends
 // it, when every one is progress of that rebuild; otherwise none, so the comparison sees them all.
+// Backlog, queue and active-chat progress may vary; every other field is fixed or monotone.
 export function intermediateRebuildSnapshots(frames: readonly Json[]): number[] {
-  const statuses = frames.map(progress);
+  const statuses = frames.map(readStatus);
   const edge = statuses.findIndex(status => status?.phase === 'rebuilding');
   if (edge === -1) return [];
+  // A frame that is not a valid status ends the scan, so it is never dropped.
   const end = statuses.findIndex((status, index) => index > edge && status?.phase !== 'rebuilding');
   const first = statuses[edge]!;
   if (statuses[end]?.phase !== 'ready') return [];
   let previous = first;
   for (let index = edge + 1; index <= end; index++) {
-    // A frame without a readable status ends the scan above, so every frame up to `end` has one.
     const current = statuses[index]!;
-    if (current.total !== first.total || current.indexed < previous.indexed
-      || current.failed < previous.failed || current.indexed + current.failed > first.total) return [];
+    const { chats } = current;
+    if (chats.total !== first.chats.total || chats.indexed < previous.chats.indexed
+      || chats.failed < previous.chats.failed || chats.indexed + chats.failed > first.chats.total) return [];
     if (index === end) break;
     // The edge and every earlier snapshot name this resync once the first snapshot matched it.
     const { resync } = current;
-    if (!resync || resync.total !== first.resync?.total || resync.completed < previous.resync!.completed
-      || resync.completed > resync.total || current.lastErrorCode !== first.lastErrorCode) return [];
+    if (!resync || resync.totalChats !== first.resync?.totalChats
+      || resync.completedChats < previous.resync!.completedChats || current.lastErrorCode !== first.lastErrorCode) return [];
     previous = current;
   }
   return Array.from({ length: end - edge - 1 }, (_, offset) => edge + 1 + offset);
 }
 
+const phaseOf = (frame: Json): Json => isObject(frame) && isObject(frame.status) ? frame.status.phase ?? null : null;
+
+const isTrackEvent = (event: Json, phase: Json): boolean => isObject(event) && Object.keys(event).length === 3
+  && event.type === TYPE && event.chat === null && event.detail === phase;
+
+const isReceivedEvent = (entry: Json, phase: Json): boolean => Array.isArray(entry) && entry.length === 3
+  && entry[0] === null && entry[1] === TYPE && entry[2] === phase;
+
 // Removes accepted snapshots from the socket's broadcast group, search status track and receive
-// order together; when those streams do not hold the same frames, nothing is removed.
+// order together. All three streams must hold the same frames, ordinal by ordinal, or nothing is removed.
 export function withoutIntermediateRebuildProgress(trace: Json | undefined, socket: string): { trace: Json | undefined; accepted: number } {
   const unchanged = { trace, accepted: 0 };
-  if (!isObject(trace) || !isObject(trace.broadcasts)) return unchanged;
+  if (!isObject(trace) || !isObject(trace.broadcasts) || !isObject(trace.chatOrder) || !isObject(trace.receiveOrder)) return unchanged;
   const group = trace.broadcasts[GROUP];
   const frames = isObject(group) ? group[socket] : undefined;
-  if (!isObject(group) || !Array.isArray(frames)) return unchanged;
+  const track = trace.chatOrder[TYPE];
+  const scopes = isObject(track) ? track[socket] : undefined;
+  const events = isObject(scopes) ? scopes.global : undefined;
+  const received = trace.receiveOrder[socket];
+  if (!isObject(group) || !Array.isArray(frames) || !isObject(track) || !isObject(scopes) || !Array.isArray(events)
+    || !Array.isArray(received)) return unchanged;
+  const searchEntries = received.filter(entry => Array.isArray(entry) && entry[1] === TYPE);
+  if (events.length !== frames.length || searchEntries.length !== frames.length
+    || frames.some((frame, index) => !isTrackEvent(events[index]!, phaseOf(frame)) || !isReceivedEvent(searchEntries[index]!, phaseOf(frame)))) {
+    return unchanged;
+  }
   const dropped = new Set(intermediateRebuildSnapshots(frames));
   if (!dropped.size) return unchanged;
   const kept = <T>(values: readonly T[]) => values.filter((_, index) => !dropped.has(index));
-  const result: Record<string, Json> = { ...trace, broadcasts: { ...trace.broadcasts, [GROUP]: { ...group, [socket]: kept(frames) } } };
-
-  const track = isObject(trace.chatOrder) && isObject(trace.chatOrder[TYPE]) ? trace.chatOrder[TYPE] : undefined;
-  const scopes = track && isObject(track[socket]) ? track[socket] : undefined;
-  if (track && scopes) {
-    const events = scopes.global;
-    if (!Array.isArray(events) || events.length !== frames.length) return unchanged;
-    result.chatOrder = { ...trace.chatOrder as Record<string, Json>, [TYPE]: { ...track, [socket]: { ...scopes, global: kept(events) } } };
-  }
-
-  const received = isObject(trace.receiveOrder) ? trace.receiveOrder[socket] : undefined;
-  if (Array.isArray(received)) {
-    let ordinal = -1;
-    const remaining = received.filter(entry => {
-      if (!Array.isArray(entry) || entry[0] !== null || entry[1] !== TYPE) return true;
-      ordinal += 1;
-      return !dropped.has(ordinal);
-    });
-    if (ordinal + 1 !== frames.length) return unchanged;
-    result.receiveOrder = { ...trace.receiveOrder as Record<string, Json>, [socket]: remaining };
-  }
-  return { trace: result, accepted: dropped.size };
+  let ordinal = -1;
+  const remaining = received.filter(entry => {
+    if (!Array.isArray(entry) || entry[1] !== TYPE) return true;
+    ordinal += 1;
+    return !dropped.has(ordinal);
+  });
+  return {
+    trace: {
+      ...trace,
+      broadcasts: { ...trace.broadcasts, [GROUP]: { ...group, [socket]: kept(frames) } },
+      chatOrder: { ...trace.chatOrder, [TYPE]: { ...track, [socket]: { ...scopes, global: kept(events) } } },
+      receiveOrder: { ...trace.receiveOrder, [socket]: remaining },
+    },
+    accepted: dropped.size,
+  };
 }

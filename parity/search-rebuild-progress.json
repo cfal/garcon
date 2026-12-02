@@ -4,20 +4,6 @@
     "suite": "integration-tests/tests/server/transcript-corruption-isolation.test.ts",
     "test": "transcript corruption isolation > bounds failed-chat search details while preserving the complete failure count",
     "socket": "1",
-    "reason": "Search progress cadence (A3; ADR-033). Both implementations publish phase edges at once and coalesce same-phase progress for 250 ms, so this 22-chat rebuild sends intermediate rebuilding snapshots on socket 1 whenever it outlasts the window: the Rust side of the c277a2084 final-e server-local-hybrid cell sent one at 19 of 22 chats, the golden none. Only snapshots of the recorded rebuild between its rebuilding edge and ready are accepted, with the same total, resync and error code and monotone counters within the total; every phase edge, the final ready and socket 2 stay exact."
-  },
-  {
-    "lane": "controller-dials",
-    "suite": "integration-tests/tests/server/transcript-corruption-isolation.test.ts",
-    "test": "transcript corruption isolation > bounds failed-chat search details while preserving the complete failure count",
-    "socket": "1",
-    "reason": "Search progress cadence (A3; ADR-033). Both implementations publish phase edges at once and coalesce same-phase progress for 250 ms, so this 22-chat rebuild sends intermediate rebuilding snapshots on socket 1 whenever it outlasts the window: the Rust side of the c277a2084 final-e server-local-hybrid cell sent one at 19 of 22 chats, the golden none. Only snapshots of the recorded rebuild between its rebuilding edge and ready are accepted, with the same total, resync and error code and monotone counters within the total; every phase edge, the final ready and socket 2 stay exact."
-  },
-  {
-    "lane": "worker-dials",
-    "suite": "integration-tests/tests/server/transcript-corruption-isolation.test.ts",
-    "test": "transcript corruption isolation > bounds failed-chat search details while preserving the complete failure count",
-    "socket": "1",
-    "reason": "Search progress cadence (A3; ADR-033). Both implementations publish phase edges at once and coalesce same-phase progress for 250 ms, so this 22-chat rebuild sends intermediate rebuilding snapshots on socket 1 whenever it outlasts the window: the Rust side of the c277a2084 final-e server-local-hybrid cell sent one at 19 of 22 chats, the golden none. Only snapshots of the recorded rebuild between its rebuilding edge and ready are accepted, with the same total, resync and error code and monotone counters within the total; every phase edge, the final ready and socket 2 stay exact."
+    "reason": "Search progress cadence (A3; ADR-033). Both implementations publish phase edges at once and coalesce same-phase progress for 250 ms, so this 22-chat rebuild sends intermediate rebuilding snapshots on socket 1 whenever it outlasts the window: the Rust side of the c277a2084 final-e server-local-hybrid cell sent one at 19 of 22 chats, the golden none. Retained original captures show the same publisher sending such snapshots in transcript-search-pagination, not in this title. Only valid V1 snapshots of the recorded rebuild between its rebuilding edge and ready are accepted, with the publishers' chat accounting, the same total, resync and error code, and monotone counters within the total, and only when the broadcast, search status track and receive order agree frame by frame; every phase edge, the final ready and socket 2 stay exact."
   }
 ]
