@@ -1236,6 +1236,10 @@ const PANIC_SITES: [(&str, [usize; 6]); 31] = [
 /// Counts of each kind in `PANIC_SITE_KINDS`.
 type PanicSiteCounts = [usize; 6];
 
+const INCLUDE_REJECTION: &str = "include! pulls in code the panic-site scan does not read";
+const MACRO_MODULE_REJECTION: &str =
+    "an out-of-line module declared inside a macro is not followed by the panic-site scan";
+
 fn method_site_kind(name: &str) -> Option<usize> {
     PANIC_SITE_KINDS[..4].iter().position(|kind| *kind == name)
 }
@@ -1263,6 +1267,8 @@ struct PanicSiteScan {
     counts: PanicSiteCounts,
     modules: Vec<DeclaredModule>,
     within: Vec<String>,
+    /// Constructs the scan cannot follow, which shipping source may not use.
+    rejected: Vec<&'static str>,
 }
 
 impl PanicSiteScan {
@@ -1271,7 +1277,7 @@ impl PanicSiteScan {
     }
 
     /// Macro bodies are not parsed, so their tokens are matched instead:
-    /// `.kind(...)`, `Option::kind` or `Result::kind`, and `panic!` or
+    /// `.kind(...)`, any path ending in `::kind`, and `panic!` or
     /// `unreachable!`, at any depth.
     fn scan_macro_tokens(&mut self, tokens: proc_macro2::TokenStream) {
         use proc_macro2::{Delimiter, TokenTree};
@@ -1290,13 +1296,7 @@ impl PanicSiteScan {
                                 Some(TokenTree::Group(group))
                                     if group.delimiter() == Delimiter::Parenthesis
                             );
-                        let named = index > 2
-                            && punct(index - 1, ':')
-                            && punct(index - 2, ':')
-                            && matches!(
-                                &tokens[index - 3],
-                                TokenTree::Ident(owner) if owner == "Option" || owner == "Result"
-                            );
+                        let named = index > 1 && punct(index - 1, ':') && punct(index - 2, ':');
                         if called || named {
                             self.record(kind);
                         }
@@ -1305,6 +1305,15 @@ impl PanicSiteScan {
                         && punct(index + 1, '!')
                     {
                         self.record(kind);
+                    }
+                    if name == "include" && punct(index + 1, '!') {
+                        self.rejected.push(INCLUDE_REJECTION);
+                    }
+                    if name == "mod"
+                        && matches!(tokens.get(index + 1), Some(TokenTree::Ident(_)))
+                        && punct(index + 2, ';')
+                    {
+                        self.rejected.push(MACRO_MODULE_REJECTION);
                     }
                 }
                 TokenTree::Punct(_) | TokenTree::Literal(_) => {}
@@ -1377,19 +1386,33 @@ fn expr_attrs(expr: &syn::Expr) -> &[syn::Attribute] {
     }
 }
 
-/// Whether attributes compile their item only for tests, or mark a test.
+/// Whether attributes compile their item only for tests, or mark a test,
+/// directly or through `cfg_attr`.
 fn test_code(attrs: &[syn::Attribute]) -> bool {
+    let marks_test = |path: &syn::Path| {
+        path.segments
+            .last()
+            .is_some_and(|segment| segment.ident == "test")
+    };
     attrs.iter().any(|attr| {
         compiled_only_for_tests(attr)
-            || attr
-                .path()
-                .segments
-                .last()
-                .is_some_and(|segment| segment.ident == "test")
+            || marks_test(attr.path())
+            || (attr.path().is_ident("cfg_attr")
+                && attr
+                    .parse_args_with(
+                        syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+                    )
+                    .is_ok_and(|metas| metas.iter().skip(1).any(|meta| marks_test(meta.path()))))
     })
 }
 
 impl<'ast> Visit<'ast> for PanicSiteScan {
+    fn visit_file(&mut self, file: &'ast syn::File) {
+        if !test_code(&file.attrs) {
+            syn::visit::visit_file(self, file);
+        }
+    }
+
     fn visit_item(&mut self, item: &'ast syn::Item) {
         if !test_code(item_attrs(item)) {
             syn::visit::visit_item(self, item);
@@ -1486,16 +1509,13 @@ impl<'ast> Visit<'ast> for PanicSiteScan {
         syn::visit::visit_expr_method_call(self, call);
     }
 
+    // Any qualified path to a panicking method counts, whatever its owner:
+    // `Option::unwrap`, `<Result<T, E>>::expect`, or an alias's.
     fn visit_expr_path(&mut self, path: &'ast syn::ExprPath) {
-        let mut names = path
-            .path
-            .segments
-            .iter()
-            .rev()
-            .map(|segment| &segment.ident);
-        if let (Some(name), Some(owner)) = (names.next(), names.next())
-            && (owner == "Option" || owner == "Result")
-            && let Some(kind) = method_site_kind(&name.to_string())
+        let qualified = path.qself.is_some() || path.path.segments.len() > 1;
+        if qualified
+            && let Some(name) = path.path.segments.last()
+            && let Some(kind) = method_site_kind(&name.ident.to_string())
         {
             self.record(kind);
         }
@@ -1503,10 +1523,14 @@ impl<'ast> Visit<'ast> for PanicSiteScan {
     }
 
     fn visit_macro(&mut self, item: &'ast syn::Macro) {
-        if let Some(name) = item.path.segments.last()
-            && let Some(kind) = macro_site_kind(&name.ident.to_string())
-        {
-            self.record(kind);
+        if let Some(name) = item.path.segments.last() {
+            let name = name.ident.to_string();
+            if let Some(kind) = macro_site_kind(&name) {
+                self.record(kind);
+            }
+            if name == "include" {
+                self.rejected.push(INCLUDE_REJECTION);
+            }
         }
         self.scan_macro_tokens(item.tokens.clone());
     }
@@ -1519,9 +1543,16 @@ fn scan_panic_sites(source: &str) -> syn::Result<PanicSiteScan> {
 }
 
 /// The panic sites in each file of a crate reached from its target roots
-/// through modules compiled outside tests.
-fn crate_panic_sites(roots: &[PathBuf]) -> BTreeMap<PathBuf, PanicSiteCounts> {
+/// through modules compiled outside tests, and the constructs the scan
+/// rejected, by file.
+fn crate_panic_sites(
+    roots: &[PathBuf],
+) -> (
+    BTreeMap<PathBuf, PanicSiteCounts>,
+    Vec<(PathBuf, &'static str)>,
+) {
     let mut files = BTreeMap::new();
+    let mut rejected = Vec::new();
     // Each file with the directory its out-of-line modules live in.
     let mut pending: Vec<(PathBuf, PathBuf)> = roots
         .iter()
@@ -1566,9 +1597,10 @@ fn crate_panic_sites(roots: &[PathBuf]) -> BTreeMap<PathBuf, PanicSiteCounts> {
                 }
             });
         }
+        rejected.extend(scan.rejected.iter().map(|reason| (file.clone(), *reason)));
         files.insert(file, scan.counts);
     }
-    files
+    (files, rejected)
 }
 
 fn panic_sites_table(actual: &BTreeMap<String, PanicSiteCounts>) -> String {
@@ -1592,6 +1624,7 @@ fn shipping_crates_record_every_panic_site_in_the_table() {
         .collect();
     let mut actual = BTreeMap::new();
     let mut files_by_crate = BTreeMap::new();
+    let mut rejections = Vec::new();
     for package in metadata["packages"].as_array().unwrap() {
         if !members.contains(package["id"].as_str().unwrap()) {
             continue;
@@ -1611,7 +1644,8 @@ fn shipping_crates_record_every_panic_site_in_the_table() {
             })
             .map(|target| PathBuf::from(target["src_path"].as_str().unwrap()))
             .collect();
-        let files = crate_panic_sites(&roots);
+        let (files, rejected) = crate_panic_sites(&roots);
+        rejections.extend(rejected);
         let mut counts = PanicSiteCounts::default();
         for file_counts in files.values() {
             for (total, count) in counts.iter_mut().zip(file_counts) {
@@ -1626,7 +1660,16 @@ fn shipping_crates_record_every_panic_site_in_the_table() {
         .map(|(krate, counts)| ((*krate).to_owned(), *counts))
         .collect();
 
-    let mut differences = Vec::new();
+    let mut differences: Vec<String> = rejections
+        .iter()
+        .map(|(file, reason)| {
+            let file = file.strip_prefix(workspace_root()).unwrap_or(file);
+            format!(
+                "{}: {reason}; shipping source may not use it",
+                file.display()
+            )
+        })
+        .collect();
     for krate in actual
         .keys()
         .chain(recorded.keys())
@@ -1675,6 +1718,52 @@ fn shipping_crates_record_every_panic_site_in_the_table() {
          feature) is not counted.\n\nThe table for the current source:\n\n{}",
         differences.join("\n"),
         panic_sites_table(&actual)
+    );
+}
+
+/// Whether a manifest inherits the workspace lint table.
+fn takes_workspace_lints(manifest: &str) -> bool {
+    let mut in_lints = false;
+    manifest.lines().map(str::trim).any(|line| {
+        if line.starts_with('[') {
+            in_lints = line == "[lints]";
+            return false;
+        }
+        let line = line.replace(' ', "");
+        (in_lints && line == "workspace=true") || line == "lints.workspace=true"
+    })
+}
+
+#[test]
+fn every_workspace_crate_takes_the_workspace_lints() {
+    assert!(takes_workspace_lints(
+        "[package]\nname = \"a\"\n\n[lints]\nworkspace = true\n"
+    ));
+    assert!(!takes_workspace_lints(
+        "[lints]\n\n[dependencies]\nworkspace = true\n"
+    ));
+    assert!(!takes_workspace_lints("[package]\nname = \"a\"\n"));
+    let metadata = metadata();
+    let members: BTreeSet<&str> = strings(&metadata["workspace_members"])
+        .into_iter()
+        .collect();
+    let missing: Vec<_> = metadata["packages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|package| members.contains(package["id"].as_str().unwrap()))
+        .filter(|package| {
+            let manifest =
+                std::fs::read_to_string(package["manifest_path"].as_str().unwrap()).unwrap();
+            !takes_workspace_lints(&manifest)
+        })
+        .map(|package| package["name"].as_str().unwrap().to_owned())
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "these crates do not inherit [workspace.lints], so the workspace's denied \
+         lints (todo!, unimplemented!, dbg! among them) do not apply to them; add \
+         `[lints]` with `workspace = true` to their manifests: {missing:?}"
     );
 }
 
@@ -1781,5 +1870,94 @@ fn the_panic_site_scanner_counts_only_code_compiled_outside_tests() {
                 Some("x.rs".to_owned())
             ),
         ]
+    );
+}
+
+#[test]
+fn the_panic_site_scanner_follows_paths_macros_and_modules_and_rejects_what_it_cannot_read() {
+    let scan = |source: &str| scan_panic_sites(source).unwrap();
+    let counts = |source: &str| scan(source).counts;
+    // A path outside any macro, so only the path visitor can see it.
+    assert_eq!(
+        counts(
+            "fn f(v: Vec<Option<u8>>) -> Vec<u8> { v.into_iter().map(Option::unwrap).collect() }"
+        ),
+        [1, 0, 0, 0, 0, 0]
+    );
+    assert_eq!(
+        counts(
+            "fn f(o: Option<u8>, r: Result<u8, ()>, l: std::sync::LockResult<u8>) -> u8 {
+                 <Option<u8>>::unwrap(o) + <Result<u8, ()>>::expect(r, \"x\")
+                     + std::sync::LockResult::unwrap(l)
+             }"
+        ),
+        [2, 0, 1, 0, 0, 0]
+    );
+    assert_eq!(
+        counts(
+            "fn f(o: Option<u8>, r: Result<u8, ()>) -> String {
+                 let _ = vec![Option::<u8>::unwrap(o)];
+                 format!(\"{}\", <Result<u8, ()>>::expect_err(r, \"x\"))
+             }"
+        ),
+        [1, 0, 0, 1, 0, 0]
+    );
+    for gate in ["#[cfg(any(test, unix))]", "#[cfg(feature = \"other\")]"] {
+        assert_eq!(
+            counts(&format!(
+                "{gate} fn f(o: Option<u8>) -> u8 {{ o.unwrap() }}"
+            )),
+            [1, 0, 0, 0, 0, 0],
+            "{gate}"
+        );
+    }
+    assert_eq!(
+        counts("macro_rules! fail { () => { panic!(\"never\") } }"),
+        [0, 0, 0, 0, 1, 0]
+    );
+    assert_eq!(
+        counts("fn f() { mod inner { pub fn g(o: Option<u8>) -> u8 { o.unwrap() } } }"),
+        [1, 0, 0, 0, 0, 0]
+    );
+    for inner in ["#![cfg(test)]", "#![cfg(feature = \"test-support\")]"] {
+        assert_eq!(
+            counts(&format!(
+                "{inner}\nfn f(o: Option<u8>) -> u8 {{ o.unwrap() }}"
+            )),
+            [0; 6],
+            "{inner}"
+        );
+    }
+    for marker in [
+        "#[cfg_attr(unix, test)]",
+        "#[cfg_attr(not(miri), tokio::test)]",
+    ] {
+        assert_eq!(
+            counts(&format!("{marker} fn case() {{ Some(1).unwrap(); }}")),
+            [0; 6],
+            "{marker}"
+        );
+    }
+    let declared = scan("#[path = \"platform/linux.rs\"] mod platform;").modules;
+    assert_eq!(declared.len(), 1);
+    assert_eq!(declared[0].path.as_deref(), Some("platform/linux.rs"));
+    assert_eq!(
+        scan("include!(\"generated.rs\");").rejected,
+        [INCLUDE_REJECTION]
+    );
+    assert_eq!(
+        scan("fn f() -> u8 { include!(\"value.rs\") }").rejected,
+        [INCLUDE_REJECTION]
+    );
+    assert!(
+        scan(
+            "const A: &str = include_str!(\"a.txt\"); const B: &[u8] = include_bytes!(\"b.bin\");"
+        )
+        .rejected
+        .is_empty()
+    );
+    assert_eq!(
+        scan("cfg_if::cfg_if! { if #[cfg(unix)] { mod platform; } else { mod other; } }").rejected,
+        [MACRO_MODULE_REJECTION, MACRO_MODULE_REJECTION]
     );
 }
