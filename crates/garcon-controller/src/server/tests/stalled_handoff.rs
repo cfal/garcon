@@ -1,7 +1,17 @@
-use std::{future::pending, path::Path, rc::Rc, time::Duration};
+use std::{
+    cell::Cell,
+    future::{pending, poll_fn},
+    io::{self, Write},
+    path::Path,
+    rc::Rc,
+    time::{Duration, Instant},
+};
 
 use async_trait::async_trait;
-use garcon_base::workspace_lease::WORKSPACE_LOCK_NAME;
+use garcon_base::{
+    log::{Console, LogLevel, LogMethod, ScopedLogger, Sink},
+    workspace_lease::WORKSPACE_LOCK_NAME,
+};
 use garcon_chats::{
     agent_ownership_journal::DecideHandoff,
     agent_ownership_journal_format::{
@@ -23,16 +33,31 @@ use garcon_execution::{
     agent_handoff_service::{AgentHandoffOptions, AgentHandoffService, HandoffRuntimePorts},
     agent_handoff_target::AgentHandoffTargetResolver,
 };
-use garcon_interface::resources::ExecutorResult;
+use garcon_interface::{execution_runtime::ExecutionRuntimeApi, resources::ExecutorResult};
 use garcon_js::OptionalNullable;
 use garcon_ledger::store::InitializeViewInput;
 use serde_json::json;
 use tokio::{sync::Notify, task::LocalSet};
 
-use super::{Controller, SHUTDOWN_TIMEOUT, config};
+use super::{
+    Controller, ControllerResources, SHUTDOWN_TIMEOUT, TEST_SHUTDOWN_TIMEOUT, bind_listener, config,
+};
 use crate::server::unavailable_local_executor::rollback_fixture::DisposeProbe;
 
 struct StalledReopen(Notify);
+
+const BACKGROUND_TIMEOUT: &str = "server: shutdown background phases timed out";
+
+struct ShutdownLog(Rc<Cell<Option<Instant>>>);
+
+impl Sink for ShutdownLog {
+    fn write(&self, method: LogMethod, line: &str) {
+        if method == LogMethod::Warn && line.ends_with(BACKGROUND_TIMEOUT) {
+            self.0.set(Some(Instant::now()));
+        }
+        Console.write(method, line);
+    }
+}
 
 #[async_trait(?Send)]
 impl HandoffRuntimePorts for StalledReopen {
@@ -246,10 +271,23 @@ async fn shutdown_disposes_local_when_producer_recovery_stalls() {
                 let config = config(root.path());
                 let lock = Path::new(&config.workspace_dir).join(WORKSPACE_LOCK_NAME);
                 let local = Rc::new(DisposeProbe::default());
-                let mut controller = Controller::start(config, local.clone())
-                    .await
-                    .unwrap()
-                    .with_test_shutdown_timeout(SHUTDOWN_TIMEOUT);
+                let background_expired = Rc::new(Cell::new(None));
+                let logger = ScopedLogger::with_sink(
+                    "server",
+                    LogLevel::Info,
+                    ShutdownLog(background_expired.clone()),
+                );
+                let runtime_local = local.clone();
+                let mut controller = Controller::start_with_resources(
+                    config,
+                    async move |_| Ok(runtime_local as Rc<dyn ExecutionRuntimeApi>),
+                    ControllerResources::default(),
+                    Rc::new(logger),
+                    bind_listener,
+                )
+                .await
+                .unwrap()
+                .with_test_shutdown_timeout(SHUTDOWN_TIMEOUT);
                 // Wait for the real startup scan before planting an intent for the fixture.
                 let startup_tasks = controller.chats().startup_tasks();
                 startup_tasks.close();
@@ -272,14 +310,60 @@ async fn shutdown_disposes_local_when_producer_recovery_stalls() {
                 tokio::time::timeout(Duration::from_secs(3), runtime.0.notified())
                     .await
                     .expect("producer recovery did not start");
-                let error = tokio::time::timeout(Duration::from_secs(6), controller.shutdown())
-                    .await
-                    .expect("producer recovery prevented shutdown")
-                    .unwrap_err();
-                assert_eq!(
-                    error.to_string(),
-                    "server: shutdown background phases timed out"
+                let orders = controller.chats().order_tasks().clone();
+                let closed = controller.resources.closed.clone();
+                let listener = controller.listener.task.abort_handle();
+                let started = Instant::now();
+                let mut shutdown = std::pin::pin!(controller.shutdown());
+                let entry = tokio::time::timeout(TEST_SHUTDOWN_TIMEOUT, async {
+                    tokio::select! {
+                        biased;
+                        result = &mut shutdown => Some(result),
+                        () = async {
+                            while !orders.is_closed() {
+                                tokio::task::yield_now().await;
+                            }
+                        } => None,
+                    }
+                })
+                .await;
+                let _ = writeln!(
+                    io::stderr().lock(),
+                    "stalled handoff shutdown (startup={startup}): drain entry at {:?}, result={entry:?}, closed={:?}",
+                    started.elapsed(),
+                    closed.borrow(),
                 );
+                assert!(matches!(entry, Ok(None)), "shutdown did not reach the background drain");
+
+                tokio::time::pause();
+                tokio::time::advance(SHUTDOWN_TIMEOUT).await;
+                tokio::time::resume();
+
+                let mut chats_closed = None;
+                let mut listener_stopped = None;
+                // Guards a hung fixture, not the duration of mandatory write settlement.
+                let result = tokio::time::timeout(TEST_SHUTDOWN_TIMEOUT, poll_fn(|cx| {
+                    let result = shutdown.as_mut().poll(cx);
+                    if chats_closed.is_none() && closed.borrow().contains(&"chats") {
+                        chats_closed = Some(started.elapsed());
+                    }
+                    if listener_stopped.is_none() && listener.is_finished() {
+                        listener_stopped = Some(started.elapsed());
+                    }
+                    result
+                }))
+                .await;
+                let background_expired = background_expired.get().map(|at| at.duration_since(started));
+                let _ = writeln!(
+                    io::stderr().lock(),
+                    "stalled handoff shutdown (startup={startup}): result={result:?} at {:?}, background_expired={background_expired:?}, chats_closed={chats_closed:?}, listener_stopped={listener_stopped:?}, closed={:?}, local_disposals={}, lease_present={}",
+                    started.elapsed(),
+                    closed.borrow(),
+                    local.0.get(),
+                    lock.exists(),
+                );
+                let error = result.expect("producer recovery prevented shutdown").unwrap_err();
+                assert_eq!(error.to_string(), BACKGROUND_TIMEOUT);
                 assert_eq!(local.0.get(), 1);
                 assert!(!lock.exists());
             }
