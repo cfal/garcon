@@ -878,7 +878,7 @@ mod tests {
                             .header("content-length", "4096")
                             .body(Some(Bytes::from(vec![b'a'; 4096])))
                             .unwrap();
-                        crate::compression::finish_native(request.method(), request.headers(), response, true)
+                        crate::compression::finish_response(request.method(), request.headers(), response, true)
                             .await
                             .unwrap()
                             .map(|body| buffered_body(body.unwrap_or_default()))

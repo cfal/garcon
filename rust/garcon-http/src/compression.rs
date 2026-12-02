@@ -395,16 +395,16 @@ fn select_range(
 
 /// Applies range selection and compression on the controller's local runtime.
 /// A null body is distinct from a present body of zero bytes.
-pub async fn finish_native(
+pub async fn finish_response(
     method: &Method,
     request: &HeaderMap,
     response: Response<Option<Bytes>>,
     enabled: bool,
 ) -> std::io::Result<Response<Option<Bytes>>> {
-    finish_native_buffered(method, request, response, enabled, None).await
+    finish_response_with_cache(method, request, response, enabled, None).await
 }
 
-pub(crate) async fn finish_native_buffered(
+pub(crate) async fn finish_response_with_cache(
     method: &Method,
     request: &HeaderMap,
     response: Response<Option<Bytes>>,
@@ -457,7 +457,7 @@ pub(crate) async fn finish_native_buffered(
     ))
 }
 
-pub(crate) async fn finish_native_file(
+pub(crate) async fn finish_file_response(
     method: &Method,
     request: &HeaderMap,
     response: Response<FileResponseBody>,
@@ -579,7 +579,7 @@ mod tests {
         let mut response = Response::new(Some(asset.body));
         *response.status_mut() = asset.status;
         *response.headers_mut() = asset.headers;
-        finish_native(&Method::GET, request, response, true)
+        finish_response(&Method::GET, request, response, true)
             .await
             .unwrap()
     }

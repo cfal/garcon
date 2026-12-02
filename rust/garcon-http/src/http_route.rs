@@ -21,7 +21,7 @@ use tokio_util::task::TaskTracker;
 use url::Url;
 
 use super::compose_routes::RouteMap;
-use super::compression::{finish_native, finish_native_buffered, finish_native_file};
+use super::compression::{finish_file_response, finish_response, finish_response_with_cache};
 use super::file_response::buffered_body;
 use super::http_request::request_url;
 use super::http_route_types::{
@@ -228,7 +228,7 @@ impl HttpRouter {
                             .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
                     }
                     return Ok(into_http(
-                        finish_native(
+                        finish_response(
                             request.method(),
                             request.headers(),
                             *rejection,
@@ -263,7 +263,7 @@ impl HttpRouter {
         let mut url = request_url(&request)?;
         let Some(pathname) = strip_base_path(url.path(), &self.options.base_path) else {
             return Ok(into_http(
-                finish_native(
+                finish_response(
                     request.method(),
                     request.headers(),
                     not_found(request.method()),
@@ -283,7 +283,7 @@ impl HttpRouter {
         let enabled = self.options.compression_enabled;
         match body {
             RouteBody::Buffered(body) => Ok(into_http(
-                finish_native(
+                finish_response(
                     &method,
                     &headers,
                     Response::from_parts(parts, body),
@@ -292,7 +292,7 @@ impl HttpRouter {
                 .await?,
             )),
             RouteBody::Cached(body, asset) => Ok(into_http(
-                finish_native_buffered(
+                finish_response_with_cache(
                     &method,
                     &headers,
                     Response::from_parts(parts, Some(body)),
@@ -301,7 +301,7 @@ impl HttpRouter {
                 )
                 .await?,
             )),
-            RouteBody::File(file) => Ok(finish_native_file(
+            RouteBody::File(file) => Ok(finish_file_response(
                 &method,
                 &headers,
                 Response::from_parts(parts, file),

@@ -1,6 +1,6 @@
 use bytes::Bytes;
 use garcon_cases::{CaseError, replay, text};
-use garcon_http::compression::{Encoding, finish_native, negotiate_encoding};
+use garcon_http::compression::{Encoding, finish_response, negotiate_encoding};
 use http::header::{
     ACCEPT_ENCODING, ACCEPT_RANGES, CACHE_CONTROL, CONTENT_ENCODING, CONTENT_LENGTH, CONTENT_RANGE,
     CONTENT_TYPE, ETAG, IF_RANGE, RANGE, VARY,
@@ -35,14 +35,14 @@ async fn native_compression_reads_every_field_of_a_request_header() {
     request.append(ACCEPT_ENCODING, HeaderValue::from_static("gzip;q=.2"));
     request.append(ACCEPT_ENCODING, HeaderValue::from_static("zstd;q=.9"));
     let body = Bytes::from(vec![b'a'; 2048]);
-    let response = finish_native(&Method::GET, &request, text_response(body.clone()), true)
+    let response = finish_response(&Method::GET, &request, text_response(body.clone()), true)
         .await
         .unwrap();
     assert_eq!(response.headers()[CONTENT_ENCODING], "zstd");
 
     request.append(RANGE, HeaderValue::from_static("bytes=0-9"));
     request.append(RANGE, HeaderValue::from_static("bytes=99-100"));
-    let response = finish_native(&Method::GET, &request, text_response(body.clone()), true)
+    let response = finish_response(&Method::GET, &request, text_response(body.clone()), true)
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
@@ -68,7 +68,7 @@ async fn compresses_each_encoding_and_keeps_the_original_representation_metadata
             response
                 .headers_mut()
                 .insert(VARY, HeaderValue::from_static(vary));
-            let response = finish_native(&Method::GET, &request, response, true)
+            let response = finish_response(&Method::GET, &request, response, true)
                 .await
                 .unwrap();
             assert_eq!(response.headers()[CONTENT_ENCODING], encoding.token());
@@ -100,7 +100,7 @@ async fn only_eligible_responses_vary_on_accept_encoding() {
         response
             .headers_mut()
             .insert(key, HeaderValue::from_static(value));
-        let response = finish_native(&Method::GET, &request, response, true)
+        let response = finish_response(&Method::GET, &request, response, true)
             .await
             .unwrap();
         assert!(!response.headers().contains_key(VARY), "{value}");
@@ -111,7 +111,7 @@ async fn only_eligible_responses_vary_on_accept_encoding() {
         (Method::GET, Some(text.clone()), false),
         (Method::GET, None, true),
     ] {
-        let response = finish_native(&method, &request, Response::new(body.clone()), enabled)
+        let response = finish_response(&method, &request, Response::new(body.clone()), enabled)
             .await
             .unwrap();
         assert!(!response.headers().contains_key(VARY));
@@ -122,7 +122,7 @@ async fn only_eligible_responses_vary_on_accept_encoding() {
         .insert(CONTENT_TYPE, HeaderValue::from_static("image/svg+xml"));
     svg.headers_mut()
         .insert(VARY, HeaderValue::from_static("Origin, accept-encoding"));
-    let response = finish_native(&Method::GET, &request, svg, true)
+    let response = finish_response(&Method::GET, &request, svg, true)
         .await
         .unwrap();
     assert_eq!(response.headers()[VARY], "Origin, accept-encoding");
@@ -143,7 +143,7 @@ async fn selects_a_single_byte_range_before_compression() {
         request.insert(RANGE, HeaderValue::from_static(range));
         request.insert(ACCEPT_ENCODING, HeaderValue::from_static("gzip"));
         let original = text_response(Bytes::from_static(b"0123456789"));
-        let response = finish_native(&Method::GET, &request, original, false)
+        let response = finish_response(&Method::GET, &request, original, false)
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT, "{range}");
@@ -163,7 +163,7 @@ async fn selects_a_single_byte_range_before_compression() {
         let mut request = HeaderMap::new();
         request.insert(RANGE, HeaderValue::from_static(range));
         let original = text_response(Bytes::from_static(b"0123456789"));
-        let response = finish_native(&Method::GET, &request, original, true)
+        let response = finish_response(&Method::GET, &request, original, true)
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::RANGE_NOT_SATISFIABLE);
@@ -197,7 +197,7 @@ async fn ignores_unverifiable_or_unsupported_ranges_without_compressing() {
         response
             .headers_mut()
             .insert(ETAG, HeaderValue::from_static("\"tag\""));
-        let response = finish_native(&Method::GET, &request, response, true)
+        let response = finish_response(&Method::GET, &request, response, true)
             .await
             .unwrap();
         assert!(!response.headers().contains_key(VARY));
@@ -243,7 +243,7 @@ fn exposes_a_supported_set_that_excludes_brotli() {
 async fn serves_range_requests_before_compression() {
     let mut request = accept("gzip");
     request.insert(RANGE, HeaderValue::from_static("bytes=0-99"));
-    let response = finish_native(
+    let response = finish_response(
         &Method::GET,
         &request,
         plain(Bytes::from(vec![b'x'; 6000])),
@@ -263,7 +263,7 @@ async fn skips_text_event_stream() {
     response
         .headers_mut()
         .insert(CONTENT_TYPE, HeaderValue::from_static("text/event-stream"));
-    let response = finish_native(&Method::GET, &accept("gzip"), response, true)
+    let response = finish_response(&Method::GET, &accept("gzip"), response, true)
         .await
         .unwrap();
     assert!(!response.headers().contains_key(CONTENT_ENCODING));
@@ -275,7 +275,7 @@ async fn compresses_image_svg_xml_despite_the_image_prefix() {
     response
         .headers_mut()
         .insert(CONTENT_TYPE, HeaderValue::from_static("image/svg+xml"));
-    let response = finish_native(&Method::GET, &accept("gzip"), response, true)
+    let response = finish_response(&Method::GET, &accept("gzip"), response, true)
         .await
         .unwrap();
     assert_eq!(response.headers()[CONTENT_ENCODING], "gzip");
@@ -288,7 +288,7 @@ async fn streams_unknown_length_responses_instead_of_buffering() {
         .header(CONTENT_TYPE, "text/plain")
         .body(Some(body.clone()))
         .unwrap();
-    let response = finish_native(&Method::GET, &accept("gzip"), response, true)
+    let response = finish_response(&Method::GET, &accept("gzip"), response, true)
         .await
         .unwrap();
     assert_eq!(response.headers()[CONTENT_ENCODING], "gzip");
@@ -307,7 +307,7 @@ async fn leaves_weak_etags_unchanged() {
     response
         .headers_mut()
         .insert(ETAG, HeaderValue::from_static("W/\"abc123\""));
-    let response = finish_native(&Method::GET, &accept("gzip"), response, true)
+    let response = finish_response(&Method::GET, &accept("gzip"), response, true)
         .await
         .unwrap();
     assert_eq!(response.headers()[CONTENT_ENCODING], "gzip");
@@ -326,7 +326,7 @@ async fn preserves_status_and_body_across_range_requests() {
             original = original.header(CONTENT_RANGE, "bytes 5-9/10");
         }
         let original = original.body(Some(Bytes::from_static(b"56789"))).unwrap();
-        let response = finish_native(&Method::GET, &request, original, true)
+        let response = finish_response(&Method::GET, &request, original, true)
             .await
             .unwrap();
         assert_eq!(response.status().as_u16(), status);
@@ -354,7 +354,7 @@ async fn ignores_unknown_or_invalid_length_headers() {
         let original = original
             .body(Some(Bytes::from_static(b"full body")))
             .unwrap();
-        let response = finish_native(&Method::GET, &request, original, true)
+        let response = finish_response(&Method::GET, &request, original, true)
             .await
             .unwrap();
         assert_eq!(response.status(), StatusCode::OK, "{length:?}");
@@ -372,7 +372,7 @@ async fn preserves_an_encoded_representation_and_its_encoding() {
         .header(CONTENT_ENCODING, "gzip")
         .body(Some(bytes.clone()))
         .unwrap();
-    let response = finish_native(&Method::GET, &request, original, true)
+    let response = finish_response(&Method::GET, &request, original, true)
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
@@ -389,7 +389,7 @@ async fn honors_a_matching_strong_if_range_etag() {
     original
         .headers_mut()
         .insert(ETAG, HeaderValue::from_static("\"current\""));
-    let response = finish_native(&Method::GET, &request, original, true)
+    let response = finish_response(&Method::GET, &request, original, true)
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
@@ -399,7 +399,7 @@ async fn honors_a_matching_strong_if_range_etag() {
 #[tokio::test]
 async fn adds_vary_accept_encoding_without_setting_content_encoding_for_brotli_only() {
     let body = Bytes::from("hello ".repeat(1000));
-    let response = finish_native(&Method::GET, &accept("br"), plain(body.clone()), true)
+    let response = finish_response(&Method::GET, &accept("br"), plain(body.clone()), true)
         .await
         .unwrap();
     assert!(!response.headers().contains_key(CONTENT_ENCODING));
@@ -418,7 +418,7 @@ async fn appends_to_an_existing_vary_header_without_duplicating() {
         original
             .headers_mut()
             .insert(VARY, HeaderValue::from_static(vary));
-        let response = finish_native(&Method::GET, &accept("br"), original, true)
+        let response = finish_response(&Method::GET, &accept("br"), original, true)
             .await
             .unwrap();
         assert_eq!(response.headers()[VARY], expected);

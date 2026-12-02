@@ -477,7 +477,7 @@ mod tests {
             let (parts, RouteBody::Cached(contents, asset)) = reply.into_parts() else {
                 panic!("cacheable asset must be buffered");
             };
-            crate::compression::finish_native_buffered(
+            crate::compression::finish_response_with_cache(
                 &Method::GET,
                 &request,
                 Response::from_parts(parts, Some(contents)),
