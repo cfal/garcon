@@ -7,7 +7,7 @@
 
 mod pipe;
 
-use std::cell::{Cell, OnceCell, RefCell};
+use std::cell::{OnceCell, RefCell};
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::future::Future;
@@ -22,7 +22,7 @@ use futures::{
 use garcon_base::{
     listener_set::ListenerSet,
     log::create_logger,
-    panic_containment::{contain_future, contain_sync, test_fault},
+    panic_containment::{ScopeGuard, contain_future, contain_sync, test_fault},
     subscription::Subscription,
 };
 use garcon_interface::resources::ExecutorResult;
@@ -849,36 +849,17 @@ fn deliver_exit(listener: &dyn Fn(i32), exit_code: i32) {
     }
 }
 
-/// Ends a reader's process generation when its read fails, or when the
-/// reader is dropped before it finished: by an unwind, by an outer boundary
-/// after a panic, or with its LocalSet. The exit watcher disarms it before
-/// aborting a reader whose generation it reports itself.
-struct ReadFailure {
-    transport: Weak<TransportInner>,
-    generation: u64,
-    armed: Rc<Cell<bool>>,
-}
+/// Closes a reader's process generation when the reader is dropped before it
+/// settled: by an unwind, by an outer boundary after a panic, or with its
+/// LocalSet. The exit watcher disarms it before aborting a reader whose
+/// generation it reports itself.
+type ReadFailure = ScopeGuard<Box<dyn FnOnce()>>;
 
-impl ReadFailure {
-    fn close(&self, error: Rc<dyn Error>) {
-        self.armed.set(false);
-        if let Some(inner) = self.transport.upgrade()
-            && inner.is_process(self.generation)
-        {
-            inner.close_with_error(error, AcpSignal::Sigkill);
-        }
-    }
-}
-
-impl Drop for ReadFailure {
-    fn drop(&mut self) {
-        if self.armed.get()
-            && let Err(report) = contain_sync("acp.transport.read_dropped", || {
-                self.close(shared_error(TRANSPORT_FAILED));
-            })
-        {
-            report.log_with(&create_logger("acp:transport"), TRANSPORT_FAILED, &[]);
-        }
+fn close_generation(transport: &Weak<TransportInner>, generation: u64, error: Rc<dyn Error>) {
+    if let Some(inner) = transport.upgrade()
+        && inner.is_process(generation)
+    {
+        inner.close_with_error(error, AcpSignal::Sigkill);
     }
 }
 
@@ -886,12 +867,14 @@ impl Drop for ReadFailure {
 /// generation.
 struct ReadTask {
     task: JoinHandle<()>,
-    armed: Rc<Cell<bool>>,
+    failure: Weak<ReadFailure>,
 }
 
 impl ReadTask {
     fn abandon(&self) {
-        self.armed.set(false);
+        if let Some(failure) = self.failure.upgrade() {
+            failure.disarm();
+        }
         self.task.abort();
     }
 }
@@ -975,12 +958,17 @@ impl TransportInner {
         generation: u64,
     ) -> ReadTask {
         let transport = self.weak();
-        let armed = Rc::new(Cell::new(true));
-        let failure = ReadFailure {
-            transport: Weak::clone(&transport),
-            generation,
-            armed: Rc::clone(&armed),
-        };
+        let failure: Rc<ReadFailure> = Rc::new(ScopeGuard::new(Box::new({
+            let transport = Weak::clone(&transport);
+            move || {
+                if let Err(report) = contain_sync("acp.transport.read_dropped", || {
+                    close_generation(&transport, generation, shared_error(TRANSPORT_FAILED));
+                }) {
+                    report.log_with(&create_logger("acp:transport"), TRANSPORT_FAILED, &[]);
+                }
+            }
+        })));
+        let abandon = Rc::downgrade(&failure);
         let task = spawn_local(async move {
             let read = contain_future(
                 "acp.transport.read_lines",
@@ -988,16 +976,20 @@ impl TransportInner {
             )
             .await;
             test_fault::maybe_panic("acp.transport.read_settled");
+            failure.disarm();
             match read {
-                Ok(Ok(())) => failure.armed.set(false),
-                Ok(Err(error)) => failure.close(Rc::from(error)),
+                Ok(Ok(())) => {}
+                Ok(Err(error)) => close_generation(&transport, generation, Rc::from(error)),
                 Err(report) => {
-                    failure.close(shared_error(TRANSPORT_FAILED));
+                    close_generation(&transport, generation, shared_error(TRANSPORT_FAILED));
                     report.log_with(&create_logger("acp:transport"), TRANSPORT_FAILED, &[]);
                 }
             }
         });
-        ReadTask { task, armed }
+        ReadTask {
+            task,
+            failure: abandon,
+        }
     }
 
     /// Drains stdout before rejecting unanswered requests or reporting exit.

@@ -1885,11 +1885,11 @@ impl ChatExecutionCoordinator {
         reservation: TranscriptSnapshotReservation,
     ) -> Rc<SnapshotReleaseGuard> {
         let owner = Rc::downgrade(&self.owned());
-        Rc::new(SnapshotReleaseGuard::new(move || {
+        Rc::new(SnapshotReleaseGuard::new(Box::new(move || {
             if let Some(owner) = owner.upgrade() {
                 owner.release_abandoned_snapshot(&reservation);
             }
-        }))
+        })))
     }
 
     /// Runs when the last holder drops a snapshot it never released, such as a panicked mutation.
