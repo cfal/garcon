@@ -12,7 +12,8 @@ import type {
 import type { ConversationExecutionSelection } from './conversation-execution-selection.js';
 import type { AgentHandoffRequest } from '$shared/chat-command-contracts';
 import { ApiError } from '$lib/api/client.js';
-import { sameAgentOwner, type AgentOwner } from './effective-agent-owner.js';
+import { isSameAgentOwner } from '$shared/agent-owner';
+import type { AgentOwnerLocation } from './effective-agent-owner.js';
 import type { PendingAgentHandoff, PendingAgentHandoffs } from './pending-agent-handoffs.svelte.js';
 
 interface AgentSwitchSessions {
@@ -66,7 +67,7 @@ export interface ConversationAgentSwitchDeps {
 	pendingHandoffs: Pick<PendingAgentHandoffs, 'set' | 'discard'>;
 	currentPendingHandoff(chatId: string): PendingAgentHandoff | null;
 	// The owner once the queue drains: the last queued switch target, else the durable owner.
-	effectiveOwner(chatId: string): AgentOwner;
+	effectiveOwner(chatId: string): AgentOwnerLocation;
 	// Shares the predicate that routes a submission to the queue.
 	handoffMustWait(chatId: string): boolean;
 	projectUnavailable(chatId: string): boolean;
@@ -96,15 +97,17 @@ export class ConversationAgentSwitchService {
 		const executorId = effectiveExecutorId(next.executorId ?? this.deps.agentState.executorId);
 		if (!isDraft && this.#returnsToEffectiveOwner(chatId, next.agentId, executorId)) return;
 
-		// A pending pick already carries a confirmed destination; other non-draft picks start
-		// from the durable location because a queued switch does not expose its folder.
+		// Non-draft picks start from the location they would inherit: a pending pick's confirmed
+		// destination, else the queued owner's folder when known, else the durable folder.
 		const pending = isDraft ? null : this.deps.currentPendingHandoff(chatId);
-		const baseExecutorId = isDraft
-			? effectiveExecutorId(this.deps.agentState.executorId)
-			: effectiveExecutorId(pending?.selection.executorId ?? durableExecutorId);
+		const tail = isDraft ? null : this.deps.effectiveOwner(chatId);
+		const base = pending?.selection ?? (tail?.projectPath ? tail : durable);
+		const baseExecutorId = effectiveExecutorId(
+			isDraft ? this.deps.agentState.executorId : base.executorId,
+		);
 		let agentId = next.agentId;
 		let modelValue = next.modelValue;
-		let projectPath = pending?.selection.projectPath ?? durable.projectPath;
+		let projectPath = base.projectPath ?? durable.projectPath;
 		let model: ResolvedModelSelection;
 		// Agents that cannot update their project path have no other in-place recovery
 		// from an unavailable folder, so a switch away from one also chooses a folder.
@@ -202,7 +205,7 @@ export class ConversationAgentSwitchService {
 	}
 
 	#returnsToEffectiveOwner(chatId: string, agentId: string, executorId: string): boolean {
-		if (!sameAgentOwner(this.deps.effectiveOwner(chatId), { agentId, executorId })) return false;
+		if (!isSameAgentOwner(this.deps.effectiveOwner(chatId), { agentId, executorId })) return false;
 		this.deps.pendingHandoffs.discard(chatId);
 		return true;
 	}

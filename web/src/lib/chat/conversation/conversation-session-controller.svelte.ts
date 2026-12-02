@@ -737,7 +737,7 @@ export class ConversationSessionController {
 				previousImages,
 				ownsComposer,
 				composerRevisionAfterClear,
-				...(handoff ? { handoff: handoff.request } : {}),
+				...(handoff ? { handoff: this.#agentTarget.submittedRequest(chatId, handoff) } : {}),
 			};
 			if (route === 'queue') {
 				return submitQueueRoute(deps, this.#acceptedInputs, this.#queue, context).then(
@@ -786,12 +786,13 @@ export class ConversationSessionController {
 		) {
 			return 'no-op';
 		}
-		// Steering would reach the owner a pending pick replaces, so the message queues with it.
+		// Steering would reach the current owner although the message is meant for the owner a
+		// pending pick or queued switch moves to, so it queues instead.
 		if (
 			selected.status !== 'running' ||
 			!selected.isProcessing ||
 			!text ||
-			this.pendingAgentHandoff(chatId)
+			this.#agentTarget.nextMessageChangesOwner(chatId)
 		) {
 			return this.submitForChat(chatId);
 		}

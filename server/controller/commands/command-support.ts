@@ -180,7 +180,7 @@ export interface ChatCommandServiceDeps {
   transcripts: TranscriptLedgerService;
   chatListProjector: Pick<ChatListProjector, 'buildOne'>;
   ownership: Pick<AgentOwnershipJournal, 'delete'>;
-  queuedHandoffs: Pick<QueuedAgentHandoffs, 'validateTarget'>;
+  queuedHandoffs: Pick<QueuedAgentHandoffs, 'ownerFor'>;
   handoffs: Pick<
     AgentHandoffService,
     | 'resolveTarget'

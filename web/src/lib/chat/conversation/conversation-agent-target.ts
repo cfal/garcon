@@ -1,6 +1,8 @@
+import { isSameAgentOwner } from '$shared/agent-owner';
+import type { AgentHandoffRequest } from '$shared/chat-command-contracts';
 import type { ChatExecutionControlState } from '$shared/chat-execution-control';
 import { effectiveExecutorId } from '$shared/executors';
-import type { QueueEntryAgentSwitch } from '$shared/queue-state';
+import type { QueueEntryOwner } from '$shared/queue-state';
 import { isChatProcessing } from '$lib/chat/sessions/chat-processing.js';
 import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
 import {
@@ -11,9 +13,8 @@ import { resolveConversationModelSelection } from './conversation-model-selectio
 import type { ConversationSubmissionOutcome } from './conversation-submission-outcome.js';
 import {
 	effectiveTailOwner,
-	lastQueuedAgentSwitch,
-	sameAgentOwner,
-	type AgentOwner,
+	lastQueuedOwner,
+	type AgentOwnerLocation,
 } from './effective-agent-owner.js';
 import {
 	PendingAgentHandoffs,
@@ -37,7 +38,7 @@ export interface ConversationAgentTargetDeps {
 }
 
 // Resolves the owner a started chat's next composer message runs on: a pending pick, else
-// the last queued switch target, else the durable owner.
+// the owner of the last queued turn, else the durable owner.
 export class ConversationAgentTarget {
 	// Lives with the conversation runtime rather than a chat view so a pick survives chat
 	// switches; it is never persisted.
@@ -45,7 +46,8 @@ export class ConversationAgentTarget {
 
 	constructor(private readonly deps: ConversationAgentTargetDeps) {}
 
-	// Drops a pick whose ownership epoch is stale or whose target the queue already switches to.
+	// Drops a pick whose target the queue already runs on. An ownership change in between, such
+	// as an earlier queued switch committing, keeps it: the user still sees and means it.
 	pending(chatId: string | null): PendingAgentHandoff | null {
 		if (!chatId) return null;
 		const pending = this.pendingHandoffs.get(chatId);
@@ -75,19 +77,31 @@ export class ConversationAgentTarget {
 		this.pendingHandoffs.prune((chatId, pending) => this.#isCurrent(chatId, pending));
 	}
 
+	// Binds the carried pick to the ownership the composer showed it against when sent.
+	submittedRequest(chatId: string, pending: PendingAgentHandoff): AgentHandoffRequest {
+		const epoch = this.deps.sessions.byId[chatId]?.agentOwnershipEpoch;
+		return epoch ? { ...pending.request, expectedAgentOwnershipEpoch: epoch } : pending.request;
+	}
+
 	// A queued switch without a newer pick shows its target, whose settings cannot be edited
 	// until it runs: changes would otherwise land on the owner it replaces.
 	executionSettingsLocked(chatId: string | null): boolean {
-		if (!chatId || this.pending(chatId)) return false;
-		const chat = this.deps.sessions.byId[chatId];
-		if (!chat || chat.status === 'draft') return false;
-		const queued = lastQueuedAgentSwitch(this.deps.conversationUi.getExecutionControl(chatId));
-		return queued !== null && !sameAgentOwner(queued, chat);
+		return chatId !== null && !this.pending(chatId) && this.#ownerSwitchQueued(chatId);
 	}
 
-	effectiveOwner(chatId: string): AgentOwner {
+	// The next composer message is meant for another owner than the one running now, so it
+	// must not steer the current turn.
+	nextMessageChangesOwner(chatId: string): boolean {
+		return this.pending(chatId) !== null || this.#ownerSwitchQueued(chatId);
+	}
+
+	effectiveOwner(chatId: string): AgentOwnerLocation {
 		const chat = this.deps.sessions.byId[chatId];
-		const durable = { agentId: chat?.agentId ?? '', executorId: chat?.executorId };
+		const durable = {
+			agentId: chat?.agentId ?? '',
+			executorId: chat?.executorId,
+			projectPath: chat?.projectPath,
+		};
 		return effectiveTailOwner(durable, this.deps.conversationUi.getExecutionControl(chatId));
 	}
 
@@ -105,22 +119,26 @@ export class ConversationAgentTarget {
 		if (!durable || chat?.status === 'draft') return durable;
 		const pending = this.pending(chatId);
 		if (pending) return pending.selection;
-		const queued = lastQueuedAgentSwitch(this.deps.conversationUi.getExecutionControl(chatId));
-		if (!queued || sameAgentOwner(queued, durable)) return durable;
+		const queued = lastQueuedOwner(this.deps.conversationUi.getExecutionControl(chatId));
+		if (!queued || isSameAgentOwner(queued, durable)) return durable;
 		return this.#queuedSwitchSelection(queued, durable);
 	}
 
-	#isCurrent(chatId: string, pending: PendingAgentHandoff): boolean {
+	#ownerSwitchQueued(chatId: string): boolean {
 		const chat = this.deps.sessions.byId[chatId];
-		if (!chat || chat.agentOwnershipEpoch !== pending.request.expectedAgentOwnershipEpoch)
-			return false;
-		return !sameAgentOwner(pending.selection, this.effectiveOwner(chatId));
+		if (!chat || chat.status === 'draft') return false;
+		return !isSameAgentOwner(this.effectiveOwner(chatId), chat);
+	}
+
+	#isCurrent(chatId: string, pending: PendingAgentHandoff): boolean {
+		if (!this.deps.sessions.byId[chatId]) return false;
+		return !isSameAgentOwner(pending.selection, this.effectiveOwner(chatId));
 	}
 
 	// The queue exposes only the target's identity, model, and any new folder, so its settings
 	// are shown as the target's defaults.
 	#queuedSwitchSelection(
-		queued: QueueEntryAgentSwitch,
+		queued: QueueEntryOwner,
 		durable: ConversationExecutionSelection,
 	): ConversationExecutionSelection {
 		const executorId = effectiveExecutorId(queued.executorId);

@@ -13,7 +13,7 @@ import { QueueEntryMutationError } from '../chat-execution/chat-execution-coordi
 import {
   hasPendingTurnInput,
   toClientChatExecutionControlState,
-  type QueuedHandoffTarget,
+  type QueuedTurnOwner,
 } from '../chat-execution/control-state.ts';
 import type { CommandLedgerRecord, LedgerAcceptInput } from './command-ledger.js';
 import {
@@ -302,10 +302,10 @@ export class QueueCommands {
       entryId: preparedEntryId,
     };
     const observed = await this.deps.ledger.observe(acceptance);
-    let handoffTarget: QueuedHandoffTarget | undefined;
+    let owner: Awaited<ReturnType<QueueCommands['queuedTurnOwner']>> | undefined;
     if (!observed || (observed.kind === 'duplicate' && observed.record.status === 'accepted')) {
       this.assertQueueSelection(input);
-      handoffTarget = await this.queuedHandoffTarget(input, deadline);
+      owner = await this.queuedTurnOwner(input, deadline);
     }
     const ledger = observed ?? await this.deps.ledger.accept(acceptance);
     this.support.throwOnConflict(ledger, 'clientRequestId was reused with different payload');
@@ -332,7 +332,7 @@ export class QueueCommands {
       clientMessageId: input.clientMessageId,
       transcriptViewId: input.transcriptViewId,
       excludedResendOrdinals: input.excludedResendOrdinals,
-      ...(handoffTarget ? { handoffTarget } : {}),
+      ...(owner ? { owner: owner.owner, switchesOwner: owner.switchesOwner } : {}),
       settlement: this.support.settlement,
       admissionDeadline: deadline,
     });
@@ -380,18 +380,17 @@ export class QueueCommands {
     }
   }
 
-  private async queuedHandoffTarget(
+  private async queuedTurnOwner(
     input: QueueEntryCreateCommandRequest,
     deadline: number,
-  ): Promise<QueuedHandoffTarget | undefined> {
-    if (!input.handoff) return undefined;
+  ): Promise<{ owner: QueuedTurnOwner; switchesOwner: boolean }> {
     const chat = this.deps.chats.getChat(input.chatId);
     if (!chat) throw new CommandValidationError('SESSION_NOT_FOUND', 'Session not found', 404);
-    const { target, resolved } = await this.deps.queuedHandoffs.validateTarget({
+    const { owner, switched } = await this.deps.queuedHandoffs.ownerFor({
       chatId: input.chatId, chat, handoff: input.handoff, clientMessageId: input.clientMessageId, deadline,
     });
-    this.support.assertAttachmentsSupported({ ...resolved, attachments: input.images ?? [] });
-    return target;
+    if (switched) this.support.assertAttachmentsSupported({ ...switched, attachments: input.images ?? [] });
+    return { owner, switchesOwner: switched !== null };
   }
 
   private async throwRecordedQueueMutationFailure(record: CommandLedgerRecord): Promise<void> {

@@ -17,7 +17,7 @@ import {
   type StoredChatExecutionControlState,
   type StoredQueueSubmissionIdentity,
   type StoredQueueEntry,
-  type QueuedHandoffTarget,
+  type QueuedTurnOwner,
 } from './control-state.ts';
 
 export interface TransitionContext {
@@ -180,7 +180,7 @@ interface QueueEntryInput {
   images: readonly AgentCommandImage[];
   command?: QueueCommandIdentity;
   submission?: StoredQueueSubmissionIdentity;
-  handoffTarget?: QueuedHandoffTarget;
+  owner?: QueuedTurnOwner;
 }
 
 export function createQueueEntry(
@@ -195,7 +195,7 @@ export function createQueueEntry(
 // before any queued turn starts.
 export function createQueuedSteer(
   current: StoredChatExecutionControlState,
-  input: Omit<QueueEntryInput, 'images' | 'handoffTarget'>,
+  input: Omit<QueueEntryInput, 'images' | 'owner'>,
   context: TransitionContext,
 ): ControlTransition<QueueMutationValue> {
   return insertQueueEntry(current, { ...input, images: [] }, 'steer', context);
@@ -217,7 +217,7 @@ function insertQueueEntry(
       if (
         submitted.content !== input.content
         || !sameImages(submitted.images, input.images)
-        || !isDeepStrictEqual(submitted.handoffTarget, input.handoffTarget)
+        || !isDeepStrictEqual(submitted.owner, input.owner)
       ) {
         return rejected(current, {
           code: 'IDEMPOTENCY_CONFLICT',
@@ -261,7 +261,7 @@ function insertQueueEntry(
     createdAt: context.now,
     updatedAt: context.now,
     ...(input.submission ? { submission: { ...input.submission } } : {}),
-    ...(input.handoffTarget ? { handoffTarget: structuredClone(input.handoffTarget) } : {}),
+    ...(input.owner ? { owner: structuredClone(input.owner) } : {}),
   };
   if (kind === 'steer') insertPendingSteer(next.entries, entry);
   else next.entries.push(entry);

@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { isSameAgentOwner } from '../../../common/agent-owner.js';
 import type {
   CommandAcceptedResponse,
   CommandErrorCode,
@@ -354,11 +355,12 @@ export class SteerCommands {
           await this.#settleQueueFailure(command, error, 'not-sent');
           throw error;
         }
-        // The active turn belongs to the owner this entry hands off from.
-        if (observedEntry.handoffTarget) {
+        // The active turn belongs to another owner than the one this entry was queued for.
+        const owner = this.deps.chats.getChat(input.chatId);
+        if (observedEntry.owner && owner && !isSameAgentOwner(observedEntry.owner, owner)) {
           const error = new QueueEntrySteerError(
             'OPERATION_UNSUPPORTED',
-            'Queued messages that switch agents cannot steer the active turn',
+            'Queued messages for another agent cannot steer the active turn',
             409,
             'not-sent',
             await this.deps.queue.readChatExecutionControl(input.chatId),

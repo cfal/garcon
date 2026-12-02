@@ -4,12 +4,14 @@ import { effectiveExecutorId } from '../../../common/executors.js';
 import { interactiveDeadline } from '../../common/interactive-deadline.js';
 import type { KeyedPromiseLock } from '../../common/keyed-lock.js';
 import { createLogger } from '../../common/log.js';
+import { isSameAgentOwner } from '../../../common/agent-owner.js';
 import {
-  isSameAgentOwner,
-  queuedHandoffAtHead,
-  type QueuedHandoffTarget,
+  nextQueuedTurn,
+  type QueuedTurnOwner,
   type StoredChatExecutionControlState,
+  type StoredQueueEntry,
 } from '../chat-execution/control-state.js';
+import { DomainError } from '../../common/domain-error.js';
 import type {
   ChatExecutionCommands,
   QueuedAgentHandoffOutcome,
@@ -70,9 +72,26 @@ class QueuedHandoffSupersededError extends Error {
   }
 }
 
-// A queued entry may carry an in-place handoff that commits when the entry heads the queue.
-// Entries without one run on the owner in effect at their position, so each handoff is checked
-// against the owner its entry follows rather than the current one.
+// The owner a chat's next turn runs on now, with the selection a later handoff back to it needs.
+function currentOwner(chat: ChatRegistryEntry): QueuedTurnOwner {
+  const agentSettings = chat.agentSettingsById[chat.agentId];
+  return {
+    executorId: effectiveExecutorId(chat.executorId),
+    projectPath: chat.projectPath,
+    agentId: chat.agentId,
+    model: chat.model,
+    apiProviderId: chat.apiProviderId ?? null,
+    modelEndpointId: chat.modelEndpointId ?? null,
+    modelProtocol: chat.modelProtocol ?? null,
+    permissionMode: chat.permissionMode,
+    thinkingMode: chat.thinkingMode,
+    ...(agentSettings ? { agentSettings } : {}),
+  };
+}
+
+// Pins every queued turn to the owner it was written for, as T3 Code pins each message's
+// model selection. When an entry heads the queue on another owner, the chat is handed off to
+// that owner first, so deleting or reordering entries never retargets the ones left.
 export class QueuedAgentHandoffs {
   constructor(private readonly deps: ReservedHandoffDeps & {
     readonly handoffs: Pick<AgentHandoffService, 'resolveTarget' | 'createPreparation' | 'validateQueuedTarget'>;
@@ -81,68 +100,74 @@ export class QueuedAgentHandoffs {
     readonly chatMutationLock: KeyedPromiseLock;
   }) {}
 
-  // An omitted executor or project follows the owner the entry hands off from. The executor is
-  // fixed now so that a handoff committed later cannot move it.
-  async validateTarget(input: {
+  // Without a handoff the entry keeps the owner of the entry before it, or else the current
+  // owner. A handoff target must differ from that owner; its omitted executor and folder
+  // follow that owner, so a handoff committed later cannot move them.
+  async ownerFor(input: {
     readonly chatId: string;
     readonly chat: ChatRegistryEntry;
-    readonly handoff: AgentHandoffRequest;
+    readonly handoff?: AgentHandoffRequest;
     readonly clientMessageId: string;
     readonly deadline: number;
-  }): Promise<{ target: QueuedHandoffTarget; resolved: ResolvedAgentHandoffTarget }> {
+  }): Promise<{ owner: QueuedTurnOwner; switched: ResolvedAgentHandoffTarget | null }> {
     const { chat, handoff } = input;
+    const preceding = (await this.deps.execution.readChatExecutionControl(input.chatId)).entries
+      .findLast((entry) => entry.owner && entry.submission?.clientMessageId !== input.clientMessageId);
+    const source = preceding?.owner ?? currentOwner(chat);
+    if (!handoff) {
+      return { owner: source, switched: isSameAgentOwner(source, chat) ? null : await this.#validate(chat, source, input.deadline) };
+    }
     if (handoff.expectedAgentOwnershipEpoch !== chat.agentOwnershipEpoch) {
       throw new CommandValidationError('STALE_CHAT_OWNERSHIP', 'Chat ownership changed before the message was queued.', 409);
     }
-    const preceding = (await this.deps.execution.readChatExecutionControl(input.chatId)).entries
-      .filter((entry) => entry.submission?.clientMessageId !== input.clientMessageId);
-    const source = preceding.findLast((entry) => entry.handoffTarget)?.handoffTarget ?? chat;
-    const target: QueuedHandoffTarget = {
+    const owner: QueuedTurnOwner = {
       ...handoff.target,
       executorId: effectiveExecutorId(handoff.target.executorId === undefined ? source.executorId : handoff.target.executorId),
+      projectPath: handoff.target.projectPath ?? source.projectPath,
     };
-    if (isSameAgentOwner(target, source)) {
+    if (isSameAgentOwner(owner, source)) {
       throw new CommandValidationError(
         'VALIDATION_FAILED',
         'A queued handoff target must differ from the agent the message would otherwise run on.',
         400,
       );
     }
-    const projectPath = preceding.findLast((entry) => entry.handoffTarget?.projectPath)?.handoffTarget?.projectPath
-      ?? chat.projectPath;
-    const resolved = await this.deps.handoffs.validateQueuedTarget({
-      chat: { ...chat, projectPath }, target, deadline: input.deadline,
-    });
-    return { target, resolved };
+    return { owner, switched: await this.#validate(chat, owner, input.deadline) };
+  }
+
+  #validate(chat: ChatRegistryEntry, owner: QueuedTurnOwner, deadline: number): Promise<ResolvedAgentHandoffTarget> {
+    return this.deps.handoffs.validateQueuedTarget({ chat, target: owner, deadline });
   }
 
   // Anything that changed the head or took execution since the drain stopped supersedes the
-  // handoff; the next drain looks again.
+  // handoff; the next drain looks again. A decision whose roll-forward was left to recovery is
+  // deferred rather than failed: the recovery's commit drains the queue.
   commit(input: Parameters<QueuedAgentHandoffPort['commit']>[0]): Promise<QueuedAgentHandoffOutcome> {
-    const deadline = interactiveDeadline();
     return this.deps.chatMutationLock.runExclusive(`chat:${input.chatId}`, async () => {
       const { execution } = this.deps;
       const source = this.deps.chats.getChat(input.chatId);
       if (!source || execution.ownsExecution(input.chatId)) return 'superseded';
       const reservation = execution.reserveTranscriptSnapshot(input.chatId);
       try {
-        const entry = queuedHandoffAtHead(await execution.readChatExecutionControl(input.chatId), input.entryId);
-        if (!entry?.handoffTarget || isSameAgentOwner(entry.handoffTarget, source)) return 'superseded';
+        const entry = queuedTurnAtHead(await execution.readChatExecutionControl(input.chatId), input.entryId);
+        if (!entry?.owner || isSameAgentOwner(entry.owner, source)) return 'superseded';
         try {
           await commitReservedHandoff(this.deps, {
             chatId: input.chatId,
             clientRequestId: crypto.randomUUID(),
-            handoff: { target: entry.handoffTarget, expectedAgentOwnershipEpoch: source.agentOwnershipEpoch },
+            handoff: { target: entry.owner, expectedAgentOwnershipEpoch: source.agentOwnershipEpoch },
             source,
             signal: new AbortController().signal,
-            deadline,
+            // Background work: the lock wait does not count against the executor checks.
+            deadline: interactiveDeadline(),
             assertAdmissible: (control) => {
-              if (!queuedHandoffAtHead(control, input.entryId)) throw new QueuedHandoffSupersededError();
+              if (!queuedTurnAtHead(control, input.entryId)) throw new QueuedHandoffSupersededError();
             },
           });
           return 'committed';
         } catch (error) {
           if (error instanceof QueuedHandoffSupersededError) return 'superseded';
+          if (error instanceof DomainError && error.code === 'OWNERSHIP_TRANSFER_PENDING') return 'deferred';
           logger.warn('Queued agent handoff failed', {
             chatId: input.chatId,
             entryId: input.entryId,
@@ -156,4 +181,9 @@ export class QueuedAgentHandoffs {
       }
     });
   }
+}
+
+function queuedTurnAtHead(control: StoredChatExecutionControlState, entryId: string): StoredQueueEntry | null {
+  const head = nextQueuedTurn(control);
+  return head?.id === entryId ? head : null;
 }

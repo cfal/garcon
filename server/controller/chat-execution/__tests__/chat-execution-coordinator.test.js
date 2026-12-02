@@ -372,12 +372,12 @@ describe('ChatExecutionCoordinator', () => {
     return coordinator.enqueueAccepted({
       command: { key: `${entryId}-command`, chatId: 'chat-1', clientRequestId: `${entryId}-request`, entryId },
       content, images: [], clientMessageId: `${entryId}-message`, transcriptViewId: 'view-1',
-      handoffTarget: { agentId, executorId: 'local', model: 'target-model' },
+      owner: { agentId, executorId: 'local', model: 'target-model' }, switchesOwner: true,
       admissionDeadline: null, settlement: { settleQueueMutation: mock(async () => undefined) },
     });
   }
 
-  it('runs a queued entry that switches agents on its target once the handoff commits', async () => {
+  it('runs a queued entry for another agent on that agent once the handoff commits', async () => {
     let owner = { agentId: 'claude', executorId: null };
     const runs = [];
     const fixture = createFixture({
@@ -395,7 +395,7 @@ describe('ChatExecutionCoordinator', () => {
     expect(runs).toEqual(['second on codex']);
   });
 
-  it('pauses at a queued entry whose agent switch fails and keeps it queued', async () => {
+  it('pauses at a queued entry whose handoff fails and keeps it queued', async () => {
     const failures = [];
     const fixture = createFixture({
       queuedAgentHandoff: {

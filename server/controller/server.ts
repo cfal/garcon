@@ -107,6 +107,7 @@ import {
 } from './migrations/carryover/chat-carryover-rollback.js';
 import { AgentHandoffService } from './agents/agent-handoff-service.js';
 import { QueuedAgentHandoffs } from './agents/queued-agent-handoff.js';
+import { nextQueuedTurn } from './chat-execution/control-state.js';
 import { initializeSnippetAndPreambleServices } from './snippets/setup.js';
 import { ChatPreambleSelectionService } from './preambles/chat-selection-service.js';
 import { createCarriedContext } from './chats/carryover/context.js';
@@ -517,6 +518,10 @@ export async function startServer(): Promise<void> {
       reopenProducer: (chatId) => agentRegistry.reopenTranscriptProducer(chatId),
       onCommitted(chatId) {
         eventWiring?.notifyAgentHandoff(chatId);
+        // Resumes a queue whose next entry waited on this handoff's recovery.
+        void queue?.readChatExecutionControl(chatId).then((control) => (
+          queue && nextQueuedTurn(control) && !queue.ownsExecution(chatId) ? queue.triggerDrain(chatId) : undefined
+        )).catch(() => undefined);
       },
     });
     void handoffs.recoverPendingHandoffs().catch((error) => {

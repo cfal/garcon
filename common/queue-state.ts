@@ -9,12 +9,11 @@ export interface QueueEntryAttachment {
   mimeType: string;
 }
 
-// The owner a queued turn hands the chat off to before it runs. Entries without one run on
-// the owner in effect at their queue position.
-export interface QueueEntryAgentSwitch {
+// The owner a queued turn runs on, fixed when it is queued. When the chat has moved to another
+// owner by the time the entry heads the queue, the chat is handed off to this one first.
+export interface QueueEntryOwner {
   agentId: string;
   executorId: string;
-  // Present when the handoff moves the chat to another folder.
   projectPath?: string;
   model: string;
 }
@@ -24,7 +23,7 @@ export interface QueueEntry {
   content: string;
   kind: QueueEntryKind;
   attachments: QueueEntryAttachment[];
-  agentSwitch?: QueueEntryAgentSwitch;
+  owner?: QueueEntryOwner;
   revision: number;
   createdAt: string;
   updatedAt: string;
@@ -77,7 +76,7 @@ function parseQueueEntryAttachment(value: unknown): QueueEntryAttachment | null 
   return { name: item.name, mimeType: item.mimeType };
 }
 
-function parseQueueEntryAgentSwitch(value: unknown): QueueEntryAgentSwitch | null {
+function parseQueueEntryOwner(value: unknown): QueueEntryOwner | null {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   const item = value as Record<string, unknown>;
   if (typeof item.agentId !== 'string' || !item.agentId || typeof item.model !== 'string') return null;
@@ -106,15 +105,15 @@ function parseQueueEntry(value: unknown): QueueEntry | null {
   if (!Array.isArray(item.attachments)) return null;
   const attachments = item.attachments.map(parseQueueEntryAttachment);
   if (attachments.some((attachment) => attachment === null)) return null;
-  const agentSwitch = item.agentSwitch === undefined ? undefined : parseQueueEntryAgentSwitch(item.agentSwitch);
-  if (agentSwitch === null) return null;
+  const owner = item.owner === undefined ? undefined : parseQueueEntryOwner(item.owner);
+  if (owner === null) return null;
 
   return {
     id,
     content,
     kind,
     attachments: attachments as QueueEntryAttachment[],
-    ...(agentSwitch ? { agentSwitch } : {}),
+    ...(owner ? { owner } : {}),
     revision,
     createdAt,
     updatedAt,

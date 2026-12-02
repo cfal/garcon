@@ -70,7 +70,16 @@ export class ConversationSettingsController {
 
 	#appliesOutsideDurableOwner(chatId: string, patch: PendingAgentHandoffPatch): boolean {
 		const pending = this.options.pendingAgentSelection;
-		return pending.patch(chatId, patch) || pending.locksExecutionSettings(chatId);
+		if (pending.patch(chatId, patch)) return true;
+		if (!pending.locksExecutionSettings(chatId)) return false;
+		// The model picker stays usable for choosing another agent, so a same-agent change
+		// reaches here and is explained rather than dropped.
+		this.options.chatState.appendLocalNoticeForChat(
+			chatId,
+			'info',
+			m.chat_notice_queued_agent_settings_locked(),
+		);
+		return true;
 	}
 
 	#changeSetting(

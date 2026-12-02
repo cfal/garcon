@@ -9,7 +9,7 @@
 	import MessageRenderFallback from './transcript/MessageRenderFallback.svelte';
 	import QueueControls from './queue/QueueControls.svelte';
 	import { agentOwnerLabel } from '$lib/chat/conversation/effective-agent-owner.js';
-	import type { QueueEntryAgentSwitch } from '$shared/queue-state';
+	import type { QueueEntryOwner } from '$shared/queue-state';
 	import type { ConversationPanelActions } from './conversation-panel-actions.js';
 	import type { ConversationPanelRegistration } from '$lib/chat/conversation/conversation-panel-registry.svelte.js';
 	import type { ConversationFeedPresentationPort } from '$lib/chat/transcript/conversation-feed-presentation-port.js';
@@ -81,8 +81,8 @@
 	const quickGit = getGitQuickSummary();
 	const quickGitBranches = getGitBranchActions();
 	const executors = getExecutors();
-	function queuedAgentSwitchLabel(agentSwitch: QueueEntryAgentSwitch): string {
-		return agentOwnerLabel(agentSwitch, chat.executorId, {
+	function queuedOwnerLabel(owner: QueueEntryOwner): string {
+		return agentOwnerLabel(owner, chat.executorId, {
 			catalogs: rootModelCatalog,
 			executors,
 		});
@@ -392,7 +392,8 @@
 				{canInterrupt}
 				{canSteer}
 				{announcementsEnabled}
-				agentSwitchLabel={queuedAgentSwitchLabel}
+				currentOwner={chat}
+				ownerLabel={queuedOwnerLabel}
 				onInterrupt={() => actions?.interruptQueue(surfaceId, chatId)}
 				onSteer={(entry, revision) => actions?.steerQueue(surfaceId, chatId, entry, revision)}
 				onPause={() => actions?.pauseQueue(surfaceId, chatId) ?? Promise.resolve()}

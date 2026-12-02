@@ -25,9 +25,9 @@ import {
   cloneStoredChatExecutionControl,
   type StoredChatExecutionControlState,
   type StoredControlInputEntry,
-  type QueuedHandoffTarget,
-  type AgentOwnerIdentity,
+  type QueuedTurnOwner,
 } from './control-state.ts';
+import type { AgentOwnerIdentity } from '../../../common/agent-owner.ts';
 import { DomainError } from '../../common/domain-error.ts';
 import type { TurnIdentity } from '../lib/turn-identity.ts';
 import type { QueuedTurnFinalizationOutcome } from './turn-finalization-tracker.ts';
@@ -40,9 +40,9 @@ import type {
   TransitionRejection,
 } from './chat-execution-control-transitions.ts';
 
-export type QueuedAgentHandoffOutcome = 'committed' | 'superseded' | 'failed';
+export type QueuedAgentHandoffOutcome = 'committed' | 'superseded' | 'deferred' | 'failed';
 
-// Commits the in-place handoff a queued entry carries once that entry heads the queue. The
+// Hands the chat off to the owner of the queued entry heading the queue. The
 // implementation takes the chat's mutation lock and transcript-snapshot reservation, so the
 // coordinator calls it only after the drain that found the entry has ended, and never awaits it
 // from a caller that may hold that lock. `pauseOnFailure` runs before the reservation is
@@ -198,7 +198,9 @@ export interface AcceptedQueueCreate {
   clientMessageId: string;
   transcriptViewId: string;
   excludedResendOrdinals?: readonly number[];
-  handoffTarget?: QueuedHandoffTarget;
+  owner?: QueuedTurnOwner;
+  // The caller validated the entry against an owner other than the current one.
+  switchesOwner?: boolean;
   settlement: CommandSettlementPort;
   // See ProjectAdmissionPort.assertAvailable.
   admissionDeadline: number | null;

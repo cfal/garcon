@@ -5,7 +5,7 @@ import {
 	type ConversationAgentSwitchDeps,
 } from '../conversation-agent-switch-service.js';
 import type { ExecutorHandoffDestination } from '../executor-handoff-project.svelte.js';
-import type { AgentOwner } from '../effective-agent-owner.js';
+import type { AgentOwnerLocation } from '../effective-agent-owner.js';
 import { PendingAgentHandoffs } from '../pending-agent-handoffs.svelte.js';
 
 const remote = '22222222-2222-4222-8222-222222222222';
@@ -63,7 +63,7 @@ function harness() {
 		selectionValueFor: (_agentId, value) => value,
 	};
 	const pendingHandoffs = new PendingAgentHandoffs();
-	const owner: { queued: AgentOwner | null } = { queued: null };
+	const owner: { queued: AgentOwnerLocation | null } = { queued: null };
 	const deps = {
 		sessions: {
 			selectedChat: chat,
@@ -347,6 +347,20 @@ describe('ConversationAgentSwitchService', () => {
 				agentId: 'amp',
 				executorId: 'local',
 				projectPath: '/local',
+			});
+		});
+
+		it('starts from a queued owner folder on its executor', async () => {
+			const { deps, service, pendingHandoffs, owner, agentState } = harness();
+			deps.handoffMustWait.mockReturnValue(true);
+			owner.queued = { agentId: 'codex', executorId: remote, projectPath: '/queued' };
+			agentState.executorId = remote;
+			await service.switchAgent('chat-1', { agentId: 'amp', modelValue: 'smart' });
+			expect(deps.chooseDestination).not.toHaveBeenCalled();
+			expect(pendingHandoffs.get('chat-1')?.request.target).toMatchObject({
+				agentId: 'amp',
+				executorId: remote,
+				projectPath: '/queued',
 			});
 		});
 

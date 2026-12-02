@@ -106,7 +106,7 @@ export class AcceptedInputHandler {
             ? { excludedResendOrdinals: [...input.excludedResendOrdinals] }
             : {}),
         },
-        ...(input.handoffTarget ? { handoffTarget: input.handoffTarget } : {}),
+        ...(input.owner ? { owner: input.owner, switchesOwner: input.switchesOwner } : {}),
       }, input.admissionDeadline);
       await input.settlement.settleQueueMutation(input.command, result.entryId);
       this.#coordinator.requestDrain(input.command.chatId, 'accepted enqueue');

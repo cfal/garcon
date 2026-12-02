@@ -32,9 +32,9 @@ const MAX_LINES = 1000;
 // Sidebar activity status adds input-acceptance and turn-start notifications; outcome
 // tracking stays in chat metadata.
 // Reserved-steer guards and honest discard receipts stay with execution ownership.
-// Queued agent handoffs add a drain stop before an entry that switches agents and the
-// commit that resumes it; handoff validation and the commit itself stay with agents.
-const EXECUTION_FOOTPRINT_BUDGET = 9476;
+// Queued turns pinned to an agent add a drain stop before an entry for another agent and the
+// handoff that resumes it; owner pinning and the handoff itself stay with agents.
+const EXECUTION_FOOTPRINT_BUDGET = 9462;
 
 const GRANDFATHER = {
   'server/runtime/git/diff-engine.ts': 1575,

@@ -2,11 +2,11 @@ import crypto from 'crypto';
 import type { RunAgentTurnOptions } from '../agents/session-types.ts';
 import {
   hasPendingTurnInput,
-  headQueuedHandoff,
-  isSameAgentOwner,
+  nextQueuedTurn,
   type StoredControlInputEntry,
   type StoredQueueEntry,
 } from './control-state.ts';
+import { isSameAgentOwner } from '../../../common/agent-owner.ts';
 import { createLogger } from '../../common/log.ts';
 import { DomainError, ProjectUnavailableError } from '../../common/domain-error.ts';
 import { isRecoverablePreambleAdmissionError } from '../preambles/selection.js';
@@ -41,7 +41,7 @@ export interface QueueDispatchCallbacks {
   retireAttempt(chatId: string, attempt: QueueExecutionAttempt): void;
 }
 
-// The drain stops before an entry whose handoff has not committed; the coordinator commits it
+// The drain stops before an entry queued for another owner; the coordinator hands the chat off
 // through commitQueuedHandoff once the drain no longer owns the chat.
 export interface QueueDrainYield {
   readonly kind: 'agent-handoff';
@@ -101,7 +101,7 @@ export class QueueDrainer {
       || turnRunner.isChatRunning(chatId);
   }
 
-  // Commits the handoff of the entry that stopped a drain, then drains again. The commit is
+  // Hands the chat off to the owner of the entry that stopped a drain, then drains again. The commit is
   // tracked but not awaited: drains run under callers that may hold the chat's mutation lock,
   // which the handoff takes.
   commitQueuedHandoff(chatId: string, entryId: string): void {
@@ -114,7 +114,7 @@ export class QueueDrainer {
         callbacks.publishTurnFailed(chatId, error instanceof Error ? error.message : String(error), this.deps.getDrainOptions(chatId));
       },
     }).then(async (outcome) => {
-      if (outcome !== 'failed') await callbacks.triggerDrain(chatId);
+      if (outcome === 'committed' || outcome === 'superseded') await callbacks.triggerDrain(chatId);
     }).catch((error: unknown) => {
       logger.error('queue: queued agent handoff failed', {
         chatId,
@@ -126,9 +126,9 @@ export class QueueDrainer {
   }
 
   #awaitsHandoff(chatId: string, entry: StoredQueueEntry): boolean {
-    if (!entry.handoffTarget) return false;
-    const owner = this.deps.queuedAgentHandoff.currentOwner(chatId);
-    return owner !== null && !isSameAgentOwner(entry.handoffTarget, owner);
+    if (!entry.owner) return false;
+    const current = this.deps.queuedAgentHandoff.currentOwner(chatId);
+    return current !== null && !isSameAgentOwner(entry.owner, current);
   }
 
   async run(chatId: string): Promise<QueueDrainYield | void> {
@@ -153,10 +153,8 @@ export class QueueDrainer {
         pending.entries.some((entry) => entry.status === 'steering')
         || this.#shouldHalt(chatId)
       ) return;
-      const switching = headQueuedHandoff(pending);
-      if (switching && this.#awaitsHandoff(chatId, switching)) {
-        return { kind: 'agent-handoff', entryId: switching.id };
-      }
+      const next = nextQueuedTurn(pending);
+      if (next && this.#awaitsHandoff(chatId, next)) return { kind: 'agent-handoff', entryId: next.id };
       if (pending.entries.length > 0) {
         try {
           await this.deps.projectAdmission.assertAvailable(chatId, null);
@@ -186,6 +184,8 @@ export class QueueDrainer {
           chatId,
           () => controls.dequeueNextTurn(chatId, (input) => {
             if (this.#shouldHalt(chatId)) throw halted;
+            // A reorder since the read above can bring an entry for another owner to the head.
+            if (input.kind === 'user' && this.#awaitsHandoff(chatId, input.entry)) throw handoffFirst;
             options = optionsForTurn(this.deps.getDrainOptions(chatId), input);
             callbacks.publishTurnStarted(chatId, options.turnId!);
             if (input.kind === 'control') {
@@ -201,8 +201,6 @@ export class QueueDrainer {
               inputInserted = true;
               return 'inserted';
             }
-            // A reorder since the read above can bring a handoff entry to the head.
-            if (this.#awaitsHandoff(chatId, input.entry)) throw handoffFirst;
             // The selection may have changed since enqueue. Throwing aborts the
             // dequeue uncommitted, so the entry and its attachments stay queued.
             if (input.entry.images.length > 0) {

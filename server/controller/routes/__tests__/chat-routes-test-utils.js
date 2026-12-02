@@ -1,4 +1,5 @@
 import { CommandLedger } from '../../commands/command-ledger.js';
+import { QueuedAgentHandoffs } from '../../agents/queued-agent-handoff.js';
 import { ChatCommandService } from '../../commands/chat-command-service.js';
 import { createForkedChat } from '../../chats/fork-chat.js';
 import { ChatListProjector } from '../../chats/chat-list-projector.js';
@@ -63,8 +64,13 @@ export function createRouteCommandService({
       ),
     }),
   };
+  const chatMutationLock = controllerSafetyDependencies().chatMutationLock;
   return new ChatCommandService({
-    chatMutationLock: controllerSafetyDependencies().chatMutationLock,
+    chatMutationLock,
+    queuedHandoffs: new QueuedAgentHandoffs({
+      chats: registry, execution: queue, handoffs: handoffs ?? {}, chatMutationLock,
+      currentTranscriptViewId: async () => 'view-1',
+    }),
     inspectProject: inspectProjectDirectory,
     chats: registry,
     queue,

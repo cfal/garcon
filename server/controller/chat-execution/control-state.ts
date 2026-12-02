@@ -1,6 +1,5 @@
 import type { AgentHandoffTarget } from '../../../common/chat-command-contracts.ts';
 import type { ChatExecutionControlState } from '../../../common/chat-execution-control.ts';
-import { effectiveExecutorId } from '../../../common/executors.ts';
 import type {
   QueueEntry,
   QueueEntryAttachment,
@@ -20,43 +19,24 @@ export interface StoredQueueSubmissionIdentity {
   excludedResendOrdinals?: readonly number[];
 }
 
-// A queued handoff target always names its executor: an omitted one would otherwise follow
-// whichever owner is current when the entry reaches the head.
-export type QueuedHandoffTarget = AgentHandoffTarget & { executorId: string };
+// The owner a queued turn runs on, with the full selection a handoff to it needs. It always
+// names its executor and folder, so it never follows whichever owner is current at dispatch.
+export type QueuedTurnOwner = AgentHandoffTarget & { executorId: string };
 
 // Payloads are immutable for an entry's lifetime: replacement edits only text.
-export interface StoredQueueEntry extends Omit<QueueEntry, 'attachments' | 'agentSwitch'> {
+export interface StoredQueueEntry extends Omit<QueueEntry, 'attachments' | 'owner'> {
   status: 'queued' | 'steering';
   images: readonly AgentCommandImage[];
   submission?: StoredQueueSubmissionIdentity;
-  handoffTarget?: QueuedHandoffTarget;
+  owner?: QueuedTurnOwner;
 }
 
-export interface AgentOwnerIdentity {
-  agentId: string;
-  executorId?: string | null;
-}
-
-export function isSameAgentOwner(left: AgentOwnerIdentity, right: AgentOwnerIdentity): boolean {
-  return left.agentId === right.agentId
-    && effectiveExecutorId(left.executorId) === effectiveExecutorId(right.executorId);
-}
-
-// The entry whose handoff must commit before anything else dispatches, or null when the next
-// dispatch is not a queued turn with a handoff.
-export function headQueuedHandoff(control: StoredChatExecutionControlState): StoredQueueEntry | null {
+// The queued turn that dispatches next, or null when a pause, control input, or a steer in
+// flight comes first.
+export function nextQueuedTurn(control: StoredChatExecutionControlState): StoredQueueEntry | null {
   if (control.pause || control.controlEntries.length > 0) return null;
   if (control.entries.some((entry) => entry.status === 'steering')) return null;
-  const head = control.entries.find((entry) => entry.status === 'queued');
-  return head?.handoffTarget ? head : null;
-}
-
-export function queuedHandoffAtHead(
-  control: StoredChatExecutionControlState,
-  entryId: string,
-): StoredQueueEntry | null {
-  const head = headQueuedHandoff(control);
-  return head?.id === entryId ? head : null;
+  return control.entries.find((entry) => entry.status === 'queued') ?? null;
 }
 
 // Queued payloads stay in controller memory until dispatch, so each chat may
@@ -82,16 +62,16 @@ export function queueEntryAttachments(
 }
 
 export function toClientQueueEntry(entry: StoredQueueEntry): QueueEntry {
-  const { status: _status, submission: _submission, images, handoffTarget, ...clientEntry } = entry;
+  const { status: _status, submission: _submission, images, owner, ...clientEntry } = entry;
   return {
     ...clientEntry,
     attachments: queueEntryAttachments(images),
-    ...(handoffTarget ? {
-      agentSwitch: {
-        agentId: handoffTarget.agentId,
-        executorId: handoffTarget.executorId,
-        ...(handoffTarget.projectPath === undefined ? {} : { projectPath: handoffTarget.projectPath }),
-        model: handoffTarget.model,
+    ...(owner ? {
+      owner: {
+        agentId: owner.agentId,
+        executorId: owner.executorId,
+        ...(owner.projectPath === undefined ? {} : { projectPath: owner.projectPath }),
+        model: owner.model,
       },
     } : {}),
   };
@@ -101,7 +81,7 @@ export function cloneStoredQueueEntry(entry: StoredQueueEntry): StoredQueueEntry
   return {
     ...entry,
     images: entry.images.map((image) => ({ ...image })),
-    ...(entry.handoffTarget ? { handoffTarget: structuredClone(entry.handoffTarget) } : {}),
+    ...(entry.owner ? { owner: structuredClone(entry.owner) } : {}),
     ...(entry.submission ? {
       submission: {
         ...entry.submission,
