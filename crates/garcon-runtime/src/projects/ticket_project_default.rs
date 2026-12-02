@@ -459,9 +459,10 @@ mod tests {
 
         LocalSet::new()
             .run_until(async {
-                let scratch = std::env::home_dir().unwrap().join("tmp/link");
-                fs::create_dir_all(&scratch).await.unwrap();
-                let temp = tempfile::tempdir_in(scratch).unwrap();
+                let temp = tempfile::Builder::new()
+                    .prefix("ticket-project-")
+                    .tempdir()
+                    .unwrap();
                 let root = fs::canonicalize(temp.path()).await.unwrap();
                 let linked = root.join("linked");
                 let primary = root.join("primary");

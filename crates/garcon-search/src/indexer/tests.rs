@@ -1,4 +1,4 @@
-use std::{future::ready, path::PathBuf};
+use std::future::ready;
 
 use garcon_contract::chat_search::ChatSearchSnippetRole;
 
@@ -33,11 +33,9 @@ fn rows() -> IndexerRequest {
 
 #[tokio::test(start_paused = true)]
 async fn reopening_during_a_yield_fences_both_ingest_and_stale_cleanup() {
-    let root = PathBuf::from(std::env::var_os("HOME").unwrap()).join("tmp/interface");
-    std::fs::create_dir_all(&root).unwrap();
     let directory = tempfile::Builder::new()
         .prefix("search-reopen-")
-        .tempdir_in(root)
+        .tempdir()
         .unwrap();
     let (send, _read) = mpsc::channel(1);
     let reply = Reply {

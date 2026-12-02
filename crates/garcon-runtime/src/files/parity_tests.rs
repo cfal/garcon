@@ -1,7 +1,7 @@
 use std::ffi::OsString;
 use std::os::unix::ffi::OsStringExt;
 use std::os::unix::fs::{PermissionsExt, symlink};
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -159,9 +159,11 @@ fn recorded_revisions_match_exact_integer_metadata() {
 }
 
 fn fixture() -> TempDir {
-    let parent = PathBuf::from(std::env::var_os("HOME").unwrap()).join("tmp/link");
-    std::fs::create_dir_all(&parent).unwrap();
-    tempfile::tempdir_in(parent).unwrap()
+    let parent = std::fs::canonicalize(std::env::temp_dir()).unwrap();
+    tempfile::Builder::new()
+        .prefix("files-parity-")
+        .tempdir_in(parent)
+        .unwrap()
 }
 
 struct TreeFixture(TempDir);
@@ -318,7 +320,7 @@ async fn typescript_and_rust_share_file_identity_metadata_and_order() {
     if rustix::process::geteuid().is_root()
         && std::env::var_os("GARCON_FILES_WITHOUT_DAC").is_none()
     {
-        // The build host runs tests as root; drop only the child's DAC bypass.
+        // Running as root would bypass the fixture's permission checks.
         let output = Command::new("setpriv")
             .args(["--bounding-set=-dac_override,-dac_read_search", "--"])
             .arg(std::env::current_exe().unwrap())

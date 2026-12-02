@@ -1,4 +1,4 @@
-use std::{path::PathBuf, time::Duration};
+use std::time::Duration;
 
 use garcon_contract::chat_search::{
     ChatSearchResultMode, ChatSearchSnippetRole, TranscriptSearchAllowedChat,
@@ -57,11 +57,9 @@ async fn query(worker: &ReaderWorker, chat: &str) -> Result<ReaderEvent, WorkerE
 }
 
 fn directory() -> tempfile::TempDir {
-    let root = PathBuf::from(std::env::var_os("HOME").unwrap()).join("tmp/interface");
-    std::fs::create_dir_all(&root).unwrap();
     tempfile::Builder::new()
         .prefix("search-workers-")
-        .tempdir_in(&root)
+        .tempdir()
         .unwrap()
 }
 

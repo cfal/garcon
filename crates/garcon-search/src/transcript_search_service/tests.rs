@@ -63,12 +63,9 @@ impl AgentLogger for Logs {
 }
 
 pub(super) fn directory() -> tempfile::TempDir {
-    let home = PathBuf::from(std::env::var_os("HOME").unwrap());
-    let root = home.join("tmp/interface");
-    std::fs::create_dir_all(&root).unwrap();
     tempfile::Builder::new()
         .prefix("search-service-")
-        .tempdir_in(root)
+        .tempdir()
         .unwrap()
 }
 
