@@ -73,6 +73,8 @@ tokio-util = "0.7"
 url = "2"
 
 [workspace.lints.clippy]
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
 await_holding_refcell_ref = "deny"
 dbg_macro = "deny"
 todo = "deny"
