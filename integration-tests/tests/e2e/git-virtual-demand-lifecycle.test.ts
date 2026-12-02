@@ -226,6 +226,9 @@ describe('Lightpanda Git virtual demand lifecycle', () => {
         () => document.querySelectorAll('[data-git-virtual-row]').length > 0,
         { timeout: 20_000 },
       );
+      // The first file's navigation body is only visible to the settled predicate while its
+      // placeholder is mounted, so it lands here rather than after scrolling away from it.
+      await waitForSettledGitBodies(fixture.page);
 
       await setLightpandaVirtualScrollTop(
         fixture.page,
