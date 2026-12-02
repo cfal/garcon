@@ -82,7 +82,7 @@ export async function retainSuiteEvidence(
   const raw = join(evidence.raw, lane, file);
   await mkdir(raw, { recursive: true });
   for (const [side, { xml, stderr }] of Object.entries(sides)) {
-    for (const suffix of ['', '.launches']) {
+    for (const suffix of ['', '.launches', '.strays']) {
       const target = join(raw, `${side}.xml${suffix}`);
       await copyFile(xml + suffix, target).catch((error: NodeJS.ErrnoException) => {
         if (error.code !== 'ENOENT') throw error;

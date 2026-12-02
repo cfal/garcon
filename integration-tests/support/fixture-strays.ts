@@ -29,6 +29,9 @@ export interface ClassifiedStray extends FixtureStray {
   beforeCrash: boolean;
 }
 
+/** The file a suites runner names for a suite's stray lines; set only by the runner. */
+export const SUITE_STRAY_LOG = 'GARCON_TEST_SUITE_STRAY_LOG';
+
 // Linux reports process start times in USER_HZ, which is 100 on every supported architecture.
 const USER_HZ = 100;
 const REAP_GRACE_MS = 2_000;
@@ -160,15 +163,20 @@ export function strayLine(stray: ClassifiedStray): string {
 }
 
 /**
- * Appends stray lines under the suite's trace directory, which the parity
- * runner copies when it keeps raw captures; trace reading ignores this file.
+ * Appends stray lines to the suites runner's stray log, which it keeps with a
+ * suite's evidence, and under the suite's trace directory, which it copies
+ * when it keeps raw captures; trace reading ignores that file.
  */
 export async function recordStrays(
   lines: readonly string[],
   traceDir = process.env.GARCON_TEST_TRACE_DIR,
+  strayLog = process.env[SUITE_STRAY_LOG],
 ): Promise<void> {
-  if (!traceDir || lines.length === 0) return;
+  if (lines.length === 0) return;
+  const text = `${lines.join('\n')}\n`;
+  if (strayLog) await appendFile(strayLog, text);
+  if (!traceDir) return;
   const directory = join(traceDir, 'diagnostics');
   await mkdir(directory, { recursive: true });
-  await appendFile(join(directory, 'strays.log'), `${lines.join('\n')}\n`);
+  await appendFile(join(directory, 'strays.log'), text);
 }

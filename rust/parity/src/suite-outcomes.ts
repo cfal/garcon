@@ -16,6 +16,8 @@ export interface SuiteRun {
   error?: string;
   failures?: readonly JunitFailure[];
   stderr?: string;
+  /** Processes the suite's fixtures reaped after a stop, one line each. */
+  strays?: readonly string[];
 }
 
 export function originalLaunchRejection(launches: ReadonlySet<string>, lane: Lane, context: string): string | undefined {

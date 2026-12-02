@@ -134,4 +134,21 @@ describe('fixture stray classification', () => {
       await rm(traceDir, { recursive: true, force: true });
     }
   });
+
+  test('appends to the runner stray log when it names one, and writes nothing without strays', async () => {
+    const directory = await mkdtemp(join(tmpdir(), 'garcon-stray-log-'));
+    const strayLog = join(directory, 'suite.xml.strays');
+    try {
+      await recordStrays([], directory, strayLog);
+      expect(await Bun.file(strayLog).exists()).toBe(false);
+      expect(await Bun.file(join(directory, 'diagnostics', 'strays.log')).exists()).toBe(false);
+      await recordStrays(['pid=1 side=controller stack=rust command=a'], undefined, strayLog);
+      await recordStrays(['pid=2 side=worker stack=original command=b'], undefined, strayLog);
+      expect(await readFile(strayLog, 'utf8')).toBe(
+        'pid=1 side=controller stack=rust command=a\npid=2 side=worker stack=original command=b\n',
+      );
+    } finally {
+      await rm(directory, { recursive: true, force: true });
+    }
+  });
 });
