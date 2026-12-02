@@ -112,21 +112,6 @@ function terminateRequestKey(terminalId: string, requestId: string): string {
   return JSON.stringify([terminalId, requestId]);
 }
 
-async function defaultSpawnPty(
-  file: string,
-  args: string[],
-  options: {
-    name: string;
-    cols: number;
-    rows: number;
-    cwd: string;
-    env: Record<string, string>;
-  },
-): Promise<IPty> {
-  const { spawn } = await import("bun-pty");
-  return spawn(file, args, options);
-}
-
 export class TerminalManager {
   readonly executorId: string;
   readonly terminalRuntimeId: string;
@@ -266,9 +251,10 @@ export class TerminalManager {
           cwd,
           env: ptyEnvironment(),
         };
+        // bun-pty starts reading in a microtask, so spawn and listener setup cannot yield.
         pty = this.#spawnPty
           ? this.#spawnPty(shell, [], options)
-          : await defaultSpawnPty(shell, [], options);
+          : (await import("bun-pty")).spawn(shell, [], options);
       } catch (error) {
         logger.error("terminal create failed:", errorMessage(error));
         return this.#cacheCreateError(
