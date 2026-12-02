@@ -7,7 +7,7 @@ use http::{Method, Response};
 use super::super::app_title::PublicAppTitle;
 use super::super::asset_cache::{ASSET_CACHE_BUDGET, AssetCache};
 use super::super::compose_routes::RouteMap;
-use super::super::compression::NativeResponse;
+use super::super::compression::BufferedResponse;
 use super::super::http_route_types::{Route, RouteMetadata, RouteResponse};
 use super::super::static_assets::{serve_manifest, serve_path, serve_shell};
 
@@ -17,10 +17,10 @@ pub struct StaticRoutes {
     pub app_title: Rc<dyn Fn() -> PublicAppTitle>,
 }
 
-fn as_route_response(native: NativeResponse) -> RouteResponse {
-    let mut response = Response::new(Some(native.body));
-    *response.status_mut() = native.status;
-    *response.headers_mut() = native.headers;
+fn as_route_response(buffered: BufferedResponse) -> RouteResponse {
+    let mut response = Response::new(Some(buffered.body));
+    *response.status_mut() = buffered.status;
+    *response.headers_mut() = buffered.headers;
     response
 }
 

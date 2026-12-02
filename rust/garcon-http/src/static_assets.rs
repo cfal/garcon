@@ -13,7 +13,7 @@ use hyper::{Response, StatusCode};
 
 use crate::app_title::{PublicAppTitle, apply_manifest_title, inject_app_title_into_shell};
 use crate::asset_cache::{AssetCache, CachedAsset, FileVersion};
-use crate::compression::NativeResponse;
+use crate::compression::BufferedResponse;
 use crate::file_response::FileResponseBody;
 use crate::http_route_types::RouteBody;
 
@@ -91,13 +91,13 @@ pub(crate) fn cache_control(pathname: &str) -> Option<&'static str> {
 }
 
 /// The original's `jsonError('Not found', 404)`.
-pub fn not_found() -> NativeResponse {
+pub fn not_found() -> BufferedResponse {
     let mut headers = HeaderMap::new();
     headers.insert(
         CONTENT_TYPE,
         HeaderValue::from_static("application/json;charset=utf-8"),
     );
-    NativeResponse {
+    BufferedResponse {
         status: StatusCode::NOT_FOUND,
         headers,
         body: Bytes::from_static(
@@ -136,8 +136,8 @@ async fn resolve(build_dir: &Path, pathname: &str) -> Option<(PathBuf, std::fs::
     .flatten()
 }
 
-fn file_response(pathname: &str, content_type: &'static str, contents: Bytes) -> NativeResponse {
-    NativeResponse {
+fn file_response(pathname: &str, content_type: &'static str, contents: Bytes) -> BufferedResponse {
+    BufferedResponse {
         status: StatusCode::OK,
         headers: file_headers(pathname, content_type, contents.len() as u64),
         body: contents,
@@ -178,7 +178,7 @@ pub async fn serve_shell(
     build_dir: &Path,
     base_path: &str,
     app_title: &PublicAppTitle,
-) -> Result<NativeResponse, UnmountableShell> {
+) -> Result<BufferedResponse, UnmountableShell> {
     let Some(template) = read_text(build_dir, "/index.html").await else {
         return Ok(not_found());
     };
@@ -197,7 +197,7 @@ pub async fn serve_shell(
 pub async fn serve_manifest(
     build_dir: &Path,
     app_title: &PublicAppTitle,
-) -> Result<NativeResponse, serde_json::Error> {
+) -> Result<BufferedResponse, serde_json::Error> {
     let Some(template) = read_text(build_dir, "/site.webmanifest")
         .await
         .filter(|text| !text.is_empty())
