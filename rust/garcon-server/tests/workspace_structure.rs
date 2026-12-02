@@ -584,7 +584,11 @@ fn tlv5_l07_03_audits_the_captured_publisher_in_each_native_runtime_family() {
         ),
         (
             "garcon-agent-codex/src/app_server/operation_routes.rs",
-            "(owned.publish)(build(&owned.run_id))",
+            "let event = build(&owned.run_id);",
+        ),
+        (
+            "garcon-agent-codex/src/app_server/operation_routes.rs",
+            "(owned.publish)(event);",
         ),
         (
             "garcon-agent-factory/src/factory_cli.rs",
