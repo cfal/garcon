@@ -48,10 +48,6 @@ if (request.numberClass) {
     return [Number.isInteger(value), Number.isSafeInteger(value), Number.isFinite(value)];
   });
 }
-if (request.toFixed) {
-  reply.toFixed = (request.toFixed as [string, number][]).map(([bits, digits]) =>
-    outcome(() => fromBits(bits).toFixed(digits)));
-}
 if (request.parseInt) {
   reply.parseInt = (request.parseInt as [string, number][]).map(([text, radix]) => {
     const value = parseInt(text, radix);

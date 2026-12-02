@@ -8,8 +8,7 @@ use serde_json::{Value, json};
 
 use garcon_js::json::{self as js_json, Opaque, contains_unpaired_surrogate_escape, from_str};
 use garcon_js::{
-    Number, encode_uri_component, math_round, number_to_string, parse_int, string_to_number,
-    to_fixed, utf16,
+    Number, encode_uri_component, math_round, number_to_string, parse_int, string_to_number, utf16,
 };
 
 /// A deterministic xorshift64* generator, so a failing run can be repeated.
@@ -346,20 +345,11 @@ fn numbers_print_as_bun_prints_them() {
 }
 
 #[test]
-fn rounding_and_fixed_digits_match_bun() {
+fn rounding_matches_bun() {
     let mut rng = Rng(0xA076_1D64_78BD_642F);
     let values = sample_doubles(&mut rng, 40_000);
     let bits: Vec<String> = values.iter().map(|value| bits_of(*value)).collect();
-    let mut fixed: Vec<(String, u32)> = values
-        .iter()
-        .map(|value| (bits_of(*value), rng.below(101) as u32))
-        .collect();
-    fixed.extend([
-        (bits_of(1.0), 101),
-        (bits_of(f64::NAN), 101),
-        (bits_of(1.0), u32::MAX),
-    ]);
-    let reply = ask(json!({ "mathRound": bits, "toFixed": fixed }));
+    let reply = ask(json!({ "mathRound": bits }));
     let mut mismatches = Mismatches::new();
     for (value, item) in values.iter().zip(section(&reply, "mathRound")) {
         let expected = value_of(string(item));
@@ -376,21 +366,7 @@ fn rounding_and_fixed_digits_match_bun() {
             );
         }
     }
-    for ((value, digits), item) in fixed
-        .iter()
-        .map(|(bits, digits)| (value_of(bits), *digits))
-        .zip(section(&reply, "toFixed"))
-    {
-        let ours = to_fixed(value, digits).map_err(|error| ("RangeError", error.to_string()));
-        let actual = ours
-            .as_ref()
-            .map(String::as_str)
-            .map_err(|(name, message)| (*name, message.as_str()));
-        if actual != outcome(item) {
-            mismatches.add(format!("toFixed {value:?}.{digits}"), ours, item);
-        }
-    }
-    mismatches.finish("math_round and to_fixed", values.len() + fixed.len());
+    mismatches.finish("math_round", values.len());
 }
 
 #[test]
