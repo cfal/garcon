@@ -33,6 +33,7 @@
 //! ```
 
 mod arguments;
+pub mod child_test;
 mod compare;
 #[cfg(unix)]
 pub mod fixtures;

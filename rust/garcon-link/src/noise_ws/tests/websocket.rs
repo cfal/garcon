@@ -4,6 +4,7 @@ use std::cell::Cell;
 use std::rc::Rc;
 
 use futures::{SinkExt, StreamExt};
+use garcon_cases::child_test::run_child_test;
 use tokio_tungstenite::connect_async;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_util::sync::CancellationToken;
@@ -334,9 +335,8 @@ fn verifies_environment_ca(variable: &str, test: &str) {
             .env_remove("SSL_CERT_FILE")
             .env("SSL_CERT_DIR", "")
             .env_remove("NODE_USE_SYSTEM_CA")
-            .env(variable, certificate)
-            .kill_on_drop(true);
-        let result = deadline(child.output(), 5_000).await.unwrap();
+            .env(variable, certificate);
+        let result = run_child_test(child).await;
         let stdout = String::from_utf8_lossy(&result.stdout);
         assert!(
             result.status.success() && stdout.contains("1 passed"),

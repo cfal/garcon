@@ -1,5 +1,6 @@
 use std::time::Duration;
 
+use garcon_cases::child_test::run_child_test;
 use garcon_chats::{
     carryover::segments::carry_over_revision,
     metadata_store::{ChatMetadataIdentity, MetadataSource},
@@ -466,12 +467,12 @@ async fn logs_invalid_metadata_by_name_without_echoing_contents_and_defers_absen
             .await;
         return;
     }
-    let result = timeout(WAIT, tokio::process::Command::new(std::env::current_exe().unwrap())
+    let mut child = tokio::process::Command::new(std::env::current_exe().unwrap());
+    child
         .args(["--exact", "repair_cases::logs_invalid_metadata_by_name_without_echoing_contents_and_defers_absent_previews_quietly", "--nocapture"])
         .env(CAPTURE, "1")
-        .env("GARCON_LOG_LEVEL", "warn")
-        .kill_on_drop(true)
-        .output()).await.unwrap().unwrap();
+        .env("GARCON_LOG_LEVEL", "warn");
+    let result = run_child_test(child).await;
     let output = String::from_utf8_lossy(&result.stdout);
     let warnings = String::from_utf8_lossy(&result.stderr);
     assert!(result.status.success(), "{output}\n{warnings}");
