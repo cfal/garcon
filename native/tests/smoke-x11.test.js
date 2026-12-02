@@ -5,7 +5,7 @@ import { join } from 'node:path';
 
 const displayRefused = 'Failed to open the display from the DISPLAY environment variable.';
 
-async function runSmoke(mode) {
+async function runSmoke(mode, { startupMs = 10_000 } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'smoke-x11-'));
   const trace = join(root, 'trace');
   try {
@@ -15,6 +15,10 @@ async function runSmoke(mode) {
     const xdotool = `#!/bin/sh
 case "$1" in
   getmouselocation)
+    if [ "$MODE" = 'no display' ]; then
+      echo 'display refused' >> "$TRACE"
+      exit 1
+    fi
     if ! grep -qx 'display refused' "$TRACE"; then
       echo 'display refused' >> "$TRACE"
       exit 1
@@ -22,6 +26,9 @@ case "$1" in
     echo 'display ready' >> "$TRACE"
     ;;
   get_desktop)
+    if [ "$MODE" = 'existing manager' ] && grep -qx 'display ready' "$TRACE"; then
+      exit 0
+    fi
     grep -qx 'manager ready' "$TRACE"
     ;;
   *) exit 2 ;;
@@ -43,6 +50,11 @@ if [ "$MODE" = 'fatal' ]; then
   echo 'Other manager startup failure' >&2
   exit 1
 fi
+if [ "$MODE" = 'signalled' ]; then
+  echo 'manager signalled' >> "$TRACE"
+  ulimit -c 0
+  kill -ABRT $$
+fi
 echo 'manager ready' >> "$TRACE"
 exec cat "$HOLD"
 `;
@@ -50,7 +62,12 @@ exec cat "$HOLD"
     await writeFile(join(root, 'openbox'), openbox, { mode: 0o755 });
     const hold = join(root, 'hold');
     expect(Bun.spawnSync(['mkfifo', hold]).exitCode).toBe(0);
-    const child = Bun.spawn([process.execPath, join(root, 'smoke-x11.js')], {
+    const preload = join(root, 'deadline.js');
+    await writeFile(preload, `
+      const timeout = AbortSignal.timeout;
+      AbortSignal.timeout = milliseconds => timeout(milliseconds === 10_000 ? ${startupMs} : milliseconds);
+    `);
+    const child = Bun.spawn([process.execPath, '--preload', preload, join(root, 'smoke-x11.js')], {
       env: { ...process.env, PATH: `${root}:${process.env.PATH}`, DISPLAY: ':fixture', TRACE: trace, HOLD: hold, MODE: mode },
       stdout: 'pipe', stderr: 'pipe', signal: AbortSignal.timeout(15_000),
     });
@@ -91,4 +108,27 @@ test.skipIf(process.platform !== 'linux')('does not retry an unrelated Openbox f
   expect(result.status).toBe(1);
   expect(result.stderr).toContain('Other manager startup failure');
   expect(result.events).toEqual(['display refused', 'display ready', 'manager failed']);
+});
+
+test.skipIf(process.platform !== 'linux')('reports a signalled Openbox as an exit, not a timeout', async () => {
+  const result = await runSmoke('signalled', { startupMs: 350 });
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain('Openbox exited before becoming ready (SIGABRT)');
+  expect(result.stderr).not.toContain('Openbox did not become ready');
+  expect(result.events).toEqual(['display refused', 'display ready', 'manager signalled']);
+});
+
+test.skipIf(process.platform !== 'linux')('paces probes for a display that never becomes ready', async () => {
+  const result = await runSmoke('no display', { startupMs: 350 });
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain('The smoke display did not accept an X connection');
+  expect(result.events.every(event => event === 'display refused')).toBe(true);
+  expect(result.events.length).toBeLessThanOrEqual(8);
+});
+
+test.skipIf(process.platform !== 'linux')('does not launch Openbox if the ready display already has a manager', async () => {
+  const result = await runSmoke('existing manager');
+  expect(result.status).toBe(1);
+  expect(result.stderr).toContain('The smoke display must not already have a window manager');
+  expect(result.events).toEqual(['display refused', 'display ready']);
 });
