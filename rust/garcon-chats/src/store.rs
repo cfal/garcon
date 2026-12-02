@@ -143,7 +143,7 @@ pub enum RegistryError {
 }
 
 impl RegistryError {
-    pub(crate) fn into_original_error(self) -> Box<dyn Error> {
+    pub(crate) fn into_cause(self) -> Box<dyn Error> {
         match self {
             Self::Reference(error) | Self::Listener(error) => error,
             Self::Write(error) => error.cause,

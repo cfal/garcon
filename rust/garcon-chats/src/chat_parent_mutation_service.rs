@@ -88,7 +88,7 @@ fn registry_failure(error: RegistryError) -> Box<dyn Error> {
     if matches!(error, RegistryError::DurabilityUnknown(_)) {
         return save_unknown().into();
     }
-    let error = error.into_original_error();
+    let error = error.into_cause();
     if as_domain_error(error.as_ref()).is_some() {
         error
     } else {
