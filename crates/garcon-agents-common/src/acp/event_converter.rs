@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/acp/event-converter.ts`.
+//! Ports `legacy/server-agents/common/src/acp/event-converter.ts`.
 
 use std::borrow::Cow;
 use std::hash::BuildHasher;

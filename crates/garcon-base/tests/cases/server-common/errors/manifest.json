@@ -1,7 +1,7 @@
 {
-  "module": "server/common/errors.ts",
+  "module": "legacy/server/common/errors.ts",
   "tests": [
-    "server/common/__tests__/errors.test.js"
+    "legacy/server/common/__tests__/errors.test.js"
   ],
   "inputs": null,
   "guards": [],

@@ -1,4 +1,4 @@
-//! Ports `server-agents/opencode/src/agents/opencode/opencode-auth.ts`.
+//! Ports `legacy/server-agents/opencode/src/agents/opencode/opencode-auth.ts`.
 
 use garcon_contract::agent_execution::{AgentAuthSource, AgentAuthStatus};
 use garcon_js::number_to_string;

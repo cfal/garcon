@@ -1,4 +1,4 @@
-//! Ports `server/common/executor-disconnect.ts`.
+//! Ports `legacy/server/common/executor-disconnect.ts`.
 
 use std::error::Error;
 use std::fmt;

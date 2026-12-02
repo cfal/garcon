@@ -1,7 +1,7 @@
 import { strict as assert } from 'node:assert';
-import { transcriptViewId, type LedgerRowDraft } from '../../../server/controller/ledger/contracts.ts';
-import { TranscriptLedgerService } from '../../../server/controller/ledger/service.ts';
-import { TranscriptLedgerStore } from '../../../server/controller/ledger/store.ts';
+import { transcriptViewId, type LedgerRowDraft } from '../../../legacy/server/controller/ledger/contracts.ts';
+import { TranscriptLedgerService } from '../../../legacy/server/controller/ledger/service.ts';
+import { TranscriptLedgerStore } from '../../../legacy/server/controller/ledger/store.ts';
 
 assert.equal(Bun.version, '1.4.3');
 const [mode, root] = Bun.argv.slice(2) as [string, string];

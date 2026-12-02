@@ -1,7 +1,7 @@
 {
-  "module": "cli/args.ts",
+  "module": "legacy/cli/args.ts",
   "tests": [
-    "cli/__tests__/args.test.ts"
+    "legacy/cli/__tests__/args.test.ts"
   ],
   "inputs": null,
   "guards": [

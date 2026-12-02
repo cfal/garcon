@@ -1,4 +1,4 @@
-//! Ports `server/runtime/git/working-tree-comparison.ts`.
+//! Ports `legacy/server/runtime/git/working-tree-comparison.ts`.
 
 use garcon_contract::git::GIT_REVIEW_DOCUMENT_LIMITS;
 use garcon_interface::resources::ExecutorResult;

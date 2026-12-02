@@ -1,7 +1,7 @@
 import { Database } from 'bun:sqlite';
 import { join } from 'node:path';
-import { transcriptViewId, type LedgerRowDraft } from '../../../server/controller/ledger/contracts.ts';
-import { TranscriptLedgerStore } from '../../../server/controller/ledger/store.ts';
+import { transcriptViewId, type LedgerRowDraft } from '../../../legacy/server/controller/ledger/contracts.ts';
+import { TranscriptLedgerStore } from '../../../legacy/server/controller/ledger/store.ts';
 
 if (Bun.version !== '1.4.3') throw new Error(`Expected Bun 1.4.3, received ${Bun.version}`);
 

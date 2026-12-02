@@ -1,4 +1,4 @@
-//! Ports `server/controller/chats/token-fitting/budget.ts`.
+//! Ports `legacy/server/controller/chats/token-fitting/budget.ts`.
 
 pub use super::tokenx::{estimate_handoff_tokens, estimate_handoff_tokens_utf16};
 

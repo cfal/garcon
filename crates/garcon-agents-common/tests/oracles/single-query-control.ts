@@ -3,7 +3,7 @@ import { isThinkingMode } from "../../../../common/chat-modes.ts";
 import {
   singleQueryRuntimeOptions,
   withSingleQueryControl,
-} from "../../../../server-agents/common/src/shared/single-query-control.ts";
+} from "../../../../legacy/server-agents/common/src/shared/single-query-control.ts";
 
 // The guard of the typed request: its thinking mode must be one the request accepts.
 export function isSingleQueryRequest(value: unknown): boolean {

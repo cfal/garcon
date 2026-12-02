@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/acp/runtime-helpers.ts`.
+//! Ports `legacy/server-agents/common/src/acp/runtime-helpers.ts`.
 
 use std::collections::{BTreeMap, HashSet};
 use std::error::Error;

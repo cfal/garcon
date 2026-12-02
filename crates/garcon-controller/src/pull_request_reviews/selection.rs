@@ -1,4 +1,4 @@
-//! Ports `server/controller/pull-request-reviews/selection.ts`.
+//! Ports `legacy/server/controller/pull-request-reviews/selection.ts`.
 
 use garcon_contract::{
     gh::{PullRequestAuthorAssociation, PullRequestSummary},

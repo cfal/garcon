@@ -1,5 +1,5 @@
 {
-  "module": "server-agents/interface/src/errors.ts",
+  "module": "legacy/server-agents/interface/src/errors.ts",
   "tests": [],
   "inputs": "crates/garcon-interface/tests/inputs/interface/errors.jsonl",
   "guards": [],

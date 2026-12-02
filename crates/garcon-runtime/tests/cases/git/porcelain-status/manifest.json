@@ -1,7 +1,7 @@
 {
-  "module": "server/runtime/git/porcelain-status.ts",
+  "module": "legacy/server/runtime/git/porcelain-status.ts",
   "tests": [
-    "server/runtime/git/__tests__/porcelain-status.test.js",
+    "legacy/server/runtime/git/__tests__/porcelain-status.test.js",
     "parity/fixtures/git/pure.cases.ts"
   ],
   "inputs": null,

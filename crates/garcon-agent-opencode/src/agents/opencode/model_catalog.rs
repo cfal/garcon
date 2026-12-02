@@ -1,4 +1,4 @@
-//! Ports `server-agents/opencode/src/agents/opencode/model-catalog.ts`.
+//! Ports `legacy/server-agents/opencode/src/agents/opencode/model-catalog.ts`.
 
 use garcon_contract::chat_modes::ThinkingMode;
 use garcon_js::{json::is_truthy, sort_object_keys, utf16};

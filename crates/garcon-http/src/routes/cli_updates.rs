@@ -1,4 +1,4 @@
-//! Ports `server/controller/routes/agent-cli-updates.ts`.
+//! Ports `legacy/server/controller/routes/agent-cli-updates.ts`.
 
 use std::rc::Rc;
 

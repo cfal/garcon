@@ -1,12 +1,12 @@
 import crypto from 'node:crypto';
-import { AgentCallError, type AgentDeliveryOutcome } from '../../../../server-agents/interface/src/index.ts';
-import { ExecutorSessionLostError } from '../../../../server/common/executor-disconnect.ts';
-import { AgentDirectory } from '../../../../server/controller/agents/directory.ts';
-import { AgentEventBus } from '../../../../server/controller/agents/event-bus.ts';
-import { dispatchListenersSequentially } from '../../../../server/controller/agents/listener-dispatch.ts';
-import { retryAfterSessionLoss } from '../../../../server/controller/agents/session-loss-retry.ts';
-import { operationIdentity, operationMetadata } from '../../../../server/controller/agents/turn-operation.ts';
-import type { TurnCommandType } from '../../../../server/controller/lib/turn-identity.ts';
+import { AgentCallError, type AgentDeliveryOutcome } from '../../../../legacy/server-agents/interface/src/index.ts';
+import { ExecutorSessionLostError } from '../../../../legacy/server/common/executor-disconnect.ts';
+import { AgentDirectory } from '../../../../legacy/server/controller/agents/directory.ts';
+import { AgentEventBus } from '../../../../legacy/server/controller/agents/event-bus.ts';
+import { dispatchListenersSequentially } from '../../../../legacy/server/controller/agents/listener-dispatch.ts';
+import { retryAfterSessionLoss } from '../../../../legacy/server/controller/agents/session-loss-retry.ts';
+import { operationIdentity, operationMetadata } from '../../../../legacy/server/controller/agents/turn-operation.ts';
+import type { TurnCommandType } from '../../../../legacy/server/controller/lib/turn-identity.ts';
 
 function tryResult<T>(read: () => T) {
   try {

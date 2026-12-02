@@ -1,7 +1,7 @@
 {
-  "module": "server-agents/claude/src/agents/claude/permission-response.ts",
+  "module": "legacy/server-agents/claude/src/agents/claude/permission-response.ts",
   "tests": [
-    "server-agents/claude/src/agents/claude/__tests__/cli.test.js"
+    "legacy/server-agents/claude/src/agents/claude/__tests__/cli.test.js"
   ],
   "inputs": "crates/garcon-agent-claude/tests/inputs/permission-response.jsonl",
   "guards": [],

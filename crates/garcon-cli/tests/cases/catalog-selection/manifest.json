@@ -1,7 +1,7 @@
 {
-  "module": "cli/catalog-selection.ts",
+  "module": "legacy/cli/catalog-selection.ts",
   "tests": [
-    "cli/__tests__/catalog-selection.test.ts"
+    "legacy/cli/__tests__/catalog-selection.test.ts"
   ],
   "inputs": null,
   "guards": [

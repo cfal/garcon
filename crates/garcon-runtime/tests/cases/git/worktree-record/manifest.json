@@ -1,5 +1,5 @@
 {
-  "module": "server/runtime/git/worktree-record.ts",
+  "module": "legacy/server/runtime/git/worktree-record.ts",
   "tests": [
     "parity/fixtures/git/pure.cases.ts"
   ],

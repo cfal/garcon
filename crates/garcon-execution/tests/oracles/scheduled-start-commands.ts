@@ -1,5 +1,5 @@
-import { CommandSupport } from '../../../../server/controller/commands/command-support.ts';
-import { StartCommands } from '../../../../server/controller/commands/start-commands.ts';
+import { CommandSupport } from '../../../../legacy/server/controller/commands/command-support.ts';
+import { StartCommands } from '../../../../legacy/server/controller/commands/start-commands.ts';
 import { parseChatId } from '../../../../common/chat-id.ts';
 
 type Input = Parameters<StartCommands['submitScheduledStart']>[0];

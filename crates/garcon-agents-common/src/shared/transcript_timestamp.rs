@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/shared/transcript-timestamp.ts`.
+//! Ports `legacy/server-agents/common/src/shared/transcript-timestamp.ts`.
 
 use garcon_js::clock::{InvalidTimeValue, to_iso_string};
 

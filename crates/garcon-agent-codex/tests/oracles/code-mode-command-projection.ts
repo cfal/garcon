@@ -3,7 +3,7 @@ import {
   codexCodeModeResultToolId,
   createCodexCodeModeBashMessages,
   rewriteCodexCodeModeCommandPrefix,
-} from '../../../../server-agents/codex/src/agents/codex/code-mode-command-projection.ts';
+} from '../../../../legacy/server-agents/codex/src/agents/codex/code-mode-command-projection.ts';
 
 export { codexCodeModeBashToolId, rewriteCodexCodeModeCommandPrefix };
 

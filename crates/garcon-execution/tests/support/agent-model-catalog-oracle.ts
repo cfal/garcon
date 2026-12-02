@@ -1,8 +1,8 @@
-import { AgentCallError, AgentIntegrationError } from '../../../../server-agents/interface/src/index.ts';
-import { ExecutorSessionLostError } from '../../../../server/common/executor-disconnect.ts';
-import { AgentCatalogService } from '../../../../server/controller/agents/catalog-service.ts';
-import { createCatalogEtag, ModelCatalogResponseCache } from '../../../../server/controller/agents/model-catalog-cache.ts';
-import { DomainError } from '../../../../server/common/domain-error.ts';
+import { AgentCallError, AgentIntegrationError } from '../../../../legacy/server-agents/interface/src/index.ts';
+import { ExecutorSessionLostError } from '../../../../legacy/server/common/executor-disconnect.ts';
+import { AgentCatalogService } from '../../../../legacy/server/controller/agents/catalog-service.ts';
+import { createCatalogEtag, ModelCatalogResponseCache } from '../../../../legacy/server/controller/agents/model-catalog-cache.ts';
+import { DomainError } from '../../../../legacy/server/common/domain-error.ts';
 
 const REMOTE = '22222222-2222-4222-8222-222222222222';
 const model = (value: string) => ({ value, label: value });

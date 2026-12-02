@@ -1,9 +1,9 @@
 import {
   GitReviewDocumentRegistry,
   type RegisterGitReviewDocumentInput,
-} from '../../../../server/runtime/git/review-document-registry.js';
-import { createReviewDocumentOperations } from '../../../../server/runtime/git/review-document-service.js';
-import type { GitReviewDocumentFileBodiesOptions } from '../../../../server/runtime/git/types.js';
+} from '../../../../legacy/server/runtime/git/review-document-registry.js';
+import { createReviewDocumentOperations } from '../../../../legacy/server/runtime/git/review-document-service.js';
+import type { GitReviewDocumentFileBodiesOptions } from '../../../../legacy/server/runtime/git/types.js';
 
 if (Bun.version !== '1.4.3') throw new Error('The Git review oracle requires the pinned Bun 1.4.3');
 

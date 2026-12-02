@@ -158,8 +158,8 @@ pin existing behavior; they do not prescribe the shape of new Rust modules.
   original writes the same keys in another order (the Claude and opencode
   converters write `allowMultiple` before `header` in an ask-user-question
   prompt). Every reader re-parses a message with the shared parser
-  (`server/remote/client/remote-agent-integration.ts`,
-  `server/controller/ledger/codec.ts`, the web projection), so the
+  (`legacy/server/remote/client/remote-agent-integration.ts`,
+  `legacy/server/controller/ledger/codec.ts`, the web projection), so the
   converter's order is never read. The converter's replay names that subtree,
   and only it, in a `ResultOrderException` with the reason. The contract type
   does not change and gains no order switch.

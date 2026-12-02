@@ -1,7 +1,7 @@
 {
-  "module": "server-agents/factory/src/agents/factory/tool-use-converter.ts",
+  "module": "legacy/server-agents/factory/src/agents/factory/tool-use-converter.ts",
   "tests": [
-    "server-agents/factory/src/agents/factory/__tests__/tool-use-converter.test.js"
+    "legacy/server-agents/factory/src/agents/factory/__tests__/tool-use-converter.test.js"
   ],
   "inputs": "crates/garcon-agent-factory/tests/inputs/tool-use-converter.jsonl",
   "guards": [],

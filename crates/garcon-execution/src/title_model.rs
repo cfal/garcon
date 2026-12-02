@@ -1,4 +1,4 @@
-//! Ports `server/controller/settings/title-model.ts`.
+//! Ports `legacy/server/controller/settings/title-model.ts`.
 
 use std::rc::Rc;
 

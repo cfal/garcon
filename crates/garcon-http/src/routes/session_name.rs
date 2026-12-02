@@ -1,4 +1,4 @@
-//! Ports the chat session-name route of `server/controller/routes/workspace.ts`.
+//! Ports the chat session-name route of `legacy/server/controller/routes/workspace.ts`.
 
 use std::rc::Rc;
 

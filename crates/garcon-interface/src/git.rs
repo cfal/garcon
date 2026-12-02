@@ -1,4 +1,4 @@
-//! Ports `server-agents/interface/src/contracts/git.ts`.
+//! Ports `legacy/server-agents/interface/src/contracts/git.ts`.
 
 use async_trait::async_trait;
 use garcon_contract::gh::{self, GhStatusResponse};

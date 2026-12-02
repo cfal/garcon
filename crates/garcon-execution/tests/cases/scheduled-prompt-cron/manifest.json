@@ -1,5 +1,5 @@
 {
-  "module": "server/controller/scheduled-prompts/scheduler.ts",
+  "module": "legacy/server/controller/scheduled-prompts/scheduler.ts",
   "tests": [],
   "inputs": "crates/garcon-execution/tests/inputs/scheduled-prompt-cron.jsonl",
   "guards": [],

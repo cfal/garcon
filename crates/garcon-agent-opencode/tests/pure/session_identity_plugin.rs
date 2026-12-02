@@ -227,7 +227,7 @@ fn removes_the_private_plugin_directory_when_the_owner_exits() {
 #[test]
 fn includes_the_dependency_free_plugin_in_the_build() {
     let checked_in = std::fs::read_to_string(format!(
-        "{CRATE}/../../server-agents/opencode/src/agents/opencode/garcon-session-identity.mjs"
+        "{CRATE}/../../legacy/server-agents/opencode/src/agents/opencode/garcon-session-identity.mjs"
     ))
     .expect("the checked-in plugin");
 

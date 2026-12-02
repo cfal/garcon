@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { isDirectDelegatedChild } from '../../../../server/controller/chats/agent-delegation.ts';
+import { isDirectDelegatedChild } from '../../../../legacy/server/controller/chats/agent-delegation.ts';
 
 test('uses the current parent, not the previous delegation', () => {
   const child = '1000000000000001';

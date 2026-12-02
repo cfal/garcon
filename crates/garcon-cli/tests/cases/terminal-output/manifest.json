@@ -1,7 +1,7 @@
 {
-  "module": "cli/terminal-output.ts",
+  "module": "legacy/cli/terminal-output.ts",
   "tests": [
-    "cli/__tests__/terminal-output.test.ts"
+    "legacy/cli/__tests__/terminal-output.test.ts"
   ],
   "inputs": "crates/garcon-cli/tests/inputs/terminal-output.jsonl",
   "guards": [],

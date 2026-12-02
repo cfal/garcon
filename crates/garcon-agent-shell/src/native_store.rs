@@ -1,4 +1,4 @@
-//! Ports `server-agents/shell/src/native-store.ts`.
+//! Ports `legacy/server-agents/shell/src/native-store.ts`.
 
 use std::{io, rc::Rc, time::Duration};
 

@@ -1,5 +1,5 @@
 {
-  "module": "server/common/server-runtime.ts",
+  "module": "legacy/server/common/server-runtime.ts",
   "tests": [],
   "inputs": "crates/garcon-base/tests/inputs/server-common/server-runtime.jsonl",
   "guards": [],

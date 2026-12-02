@@ -1,4 +1,4 @@
-//! Ports `server/remote/transport/rpc-journal.ts`.
+//! Ports `legacy/server/remote/transport/rpc-journal.ts`.
 
 use std::cell::RefCell;
 use std::collections::HashSet;

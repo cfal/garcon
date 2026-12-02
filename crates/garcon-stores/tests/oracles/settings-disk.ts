@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { SettingsStore } from '../../../../server/controller/settings/store.ts';
+import { SettingsStore } from '../../../../legacy/server/controller/settings/store.ts';
 
 assert.equal(Bun.version, '1.4.3');
 const action = Bun.argv[2];

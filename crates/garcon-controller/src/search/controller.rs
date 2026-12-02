@@ -1,4 +1,4 @@
-//! Ports `server/controller/chats/search/controller.ts`.
+//! Ports `legacy/server/controller/chats/search/controller.ts`.
 
 use std::{
     cell::{Cell, RefCell},

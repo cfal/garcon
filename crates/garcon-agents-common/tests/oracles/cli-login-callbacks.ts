@@ -1,5 +1,5 @@
-import { CliLoginController } from '../../../../server-agents/common/src/auth/cli-login-controller.ts';
-import { readEnvironment } from '../../../../server-agents/common/src/environment/read-environment.ts';
+import { CliLoginController } from '../../../../legacy/server-agents/common/src/auth/cli-login-controller.ts';
+import { readEnvironment } from '../../../../legacy/server-agents/common/src/environment/read-environment.ts';
 
 const [mode, failedName] = process.argv.slice(2);
 if (mode !== 'browser-code' && mode !== 'device-code') throw new Error('Unknown mode');

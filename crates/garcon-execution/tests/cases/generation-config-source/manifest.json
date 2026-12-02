@@ -1,5 +1,5 @@
 {
-  "module": "server/controller/settings/generation-config-source.ts",
+  "module": "legacy/server/controller/settings/generation-config-source.ts",
   "tests": [],
   "inputs": "crates/garcon-execution/tests/inputs/generation-config-source.jsonl",
   "guards": [],

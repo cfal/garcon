@@ -1,4 +1,4 @@
-//! Ports `server-agents/factory/src/agents/factory/factory-auth.ts`.
+//! Ports `legacy/server-agents/factory/src/agents/factory/factory-auth.ts`.
 
 use garcon_interface::resources::ExecutorResult;
 

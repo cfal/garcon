@@ -1,10 +1,10 @@
 import type { ExecutionGitService } from '@garcon/server-agent-interface';
 import type { GitOperationDiagnostics } from '../../../../common/git-diagnostics.js';
 import type { GitMethod } from '../../../../common/git.js';
-import type { AgentRegistryServiceContract } from '../../../../server/controller/agents/registry.js';
-import { invokeRawRouteHandler } from '../../../../server/controller/lib/http-route.ts';
-import createGitRoutes from '../../../../server/controller/routes/git.ts';
-import type { SettingsStore } from '../../../../server/controller/settings/store.js';
+import type { AgentRegistryServiceContract } from '../../../../legacy/server/controller/agents/registry.js';
+import { invokeRawRouteHandler } from '../../../../legacy/server/controller/lib/http-route.ts';
+import createGitRoutes from '../../../../legacy/server/controller/routes/git.ts';
+import type { SettingsStore } from '../../../../legacy/server/controller/settings/store.js';
 
 const revision = { kind: 'revision', revision: 'HEAD' };
 const expected = { ...revision, hash: 'a'.repeat(40) };

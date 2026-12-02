@@ -1,4 +1,4 @@
-//! Ports `server/remote/transport/file-protocol.ts`.
+//! Ports `legacy/server/remote/transport/file-protocol.ts`.
 
 use base64::{Engine, engine::general_purpose::STANDARD};
 use garcon_base::domain_error::DomainError;

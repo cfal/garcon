@@ -1,6 +1,6 @@
 import { parseForkChatCommandRequest, parseForkRunCommandRequest } from '../../../../common/chat-command-contracts.ts';
-import { ForkCommands } from '../../../../server/controller/commands/fork-commands.ts';
-import type { CommandLedger } from '../../../../server/controller/commands/command-ledger.ts';
+import { ForkCommands } from '../../../../legacy/server/controller/commands/fork-commands.ts';
+import type { CommandLedger } from '../../../../legacy/server/controller/commands/command-ledger.ts';
 
 export async function forkCommandIdentity(kind: 'fork' | 'fork-run', input: unknown) {
   type Acceptance = Parameters<CommandLedger['accept']>[0];

@@ -59,16 +59,16 @@ test('counts declarations, not words inside titles, strings, regular expressions
 
 test('recognises only unit test files below the four original areas', () => {
   for (const file of [
-    'cli/__tests__/args.test.ts', 'common/__tests__/json.test.js', 'server/__tests__/server.test.ts',
-    'server/controller/ledger/__tests__/service.test.js', 'server-agents/codex/src/__tests__/index.test.ts',
+    'legacy/cli/__tests__/args.test.ts', 'common/__tests__/json.test.js', 'legacy/server/__tests__/server.test.ts',
+    'legacy/server/controller/ledger/__tests__/service.test.js', 'legacy/server-agents/codex/src/__tests__/index.test.ts',
     'integration-tests/none/spec.spec.tsx',
   ]) {
     expect(isOriginalTestFile(file)).toBe(!file.startsWith('integration-tests'));
   }
   for (const file of [
     'integration-tests/tests/server/tickets.test.ts', 'web/src/App.test.ts',
-    'server/controller/ledger/service.test.ts', 'server/controller/__tests__/support.ts',
-    'server-agents/codex/node_modules/@openai/codex/__tests__/x.test.ts', 'scripts/__tests__/x.test.js',
+    'legacy/server/controller/ledger/service.test.ts', 'legacy/server/controller/__tests__/support.ts',
+    'legacy/server-agents/codex/node_modules/@openai/codex/__tests__/x.test.ts', 'scripts/__tests__/x.test.js',
   ]) {
     expect(isOriginalTestFile(file)).toBe(false);
   }
@@ -79,49 +79,49 @@ test('reads the rows of a disposition table and names each malformed row', () =>
     '# Domain',
     '',
     header.trimEnd(),
-    '| cli/__tests__/args.test.ts | 12 | tests | `args.rs`: `parses_flags` |',
-    '| cli/__tests__/main.test.ts | 3 | suite | `garcon-cli` process cases |',
-    '| cli/__tests__/retired.test.ts | 1 | not applicable | Superseded by `args.test.ts`. |',
-    '| cli/__tests__/new.test.ts | 2 | unreviewed | |',
+    '| legacy/cli/__tests__/args.test.ts | 12 | tests | `args.rs`: `parses_flags` |',
+    '| legacy/cli/__tests__/main.test.ts | 3 | suite | `garcon-cli` process cases |',
+    '| legacy/cli/__tests__/retired.test.ts | 1 | not applicable | Superseded by `args.test.ts`. |',
+    '| legacy/cli/__tests__/new.test.ts | 2 | unreviewed | |',
     '',
     'A paragraph, then a row that a merge left without its header.',
-    '| cli/__tests__/ignored.test.ts | 1 | tests | outside the table |',
+    '| legacy/cli/__tests__/ignored.test.ts | 1 | tests | outside the table |',
   ].join('\n');
   expect(parseCoverageTable(table)).toEqual({
     rows: [
-      { file: 'cli/__tests__/args.test.ts', tests: 12, status: 'tests', coverage: '`args.rs`: `parses_flags`', line: 5 },
-      { file: 'cli/__tests__/main.test.ts', tests: 3, status: 'suite', coverage: '`garcon-cli` process cases', line: 6 },
-      { file: 'cli/__tests__/retired.test.ts', tests: 1, status: 'not applicable', coverage: 'Superseded by `args.test.ts`.', line: 7 },
-      { file: 'cli/__tests__/new.test.ts', tests: 2, status: 'unreviewed', coverage: '', line: 8 },
-      { file: 'cli/__tests__/ignored.test.ts', tests: 1, status: 'tests', coverage: 'outside the table', line: 11 },
+      { file: 'legacy/cli/__tests__/args.test.ts', tests: 12, status: 'tests', coverage: '`args.rs`: `parses_flags`', line: 5 },
+      { file: 'legacy/cli/__tests__/main.test.ts', tests: 3, status: 'suite', coverage: '`garcon-cli` process cases', line: 6 },
+      { file: 'legacy/cli/__tests__/retired.test.ts', tests: 1, status: 'not applicable', coverage: 'Superseded by `args.test.ts`.', line: 7 },
+      { file: 'legacy/cli/__tests__/new.test.ts', tests: 2, status: 'unreviewed', coverage: '', line: 8 },
+      { file: 'legacy/cli/__tests__/ignored.test.ts', tests: 1, status: 'tests', coverage: 'outside the table', line: 11 },
     ],
     problems: ['line 11: row outside a table with the columns "Original file | Tests | Status | Coverage"'],
   });
   const malformed = [
     header.trimEnd(),
-    '| cli/__tests__/a.test.ts | 1 | covered | no such status |',
-    '| cli/__tests__/b.test.ts | many | tests | not a number |',
-    '| cli/__tests__/c.test.ts | 1 | tests | |',
-    '| cli/__tests__/d.test.ts | 1 | not applicable | |',
+    '| legacy/cli/__tests__/a.test.ts | 1 | covered | no such status |',
+    '| legacy/cli/__tests__/b.test.ts | many | tests | not a number |',
+    '| legacy/cli/__tests__/c.test.ts | 1 | tests | |',
+    '| legacy/cli/__tests__/d.test.ts | 1 | not applicable | |',
     '| web/src/x.test.ts | 1 | tests | not an original file |',
-    '| cli/__tests__/e.test.ts | 1 | tests | one column too many | x |',
-    '| cli/__tests__/c.test.ts | 1 | tests |',
-    '| cli/__tests__/f.test.ts | 1 |',
+    '| legacy/cli/__tests__/e.test.ts | 1 | tests | one column too many | x |',
+    '| legacy/cli/__tests__/c.test.ts | 1 | tests |',
+    '| legacy/cli/__tests__/f.test.ts | 1 |',
   ].join('\n');
   const statuses = COVERAGE_STATUSES.join(', ');
   expect(parseCoverageTable(malformed).problems).toEqual([
-    `line 3: "cli/__tests__/a.test.ts" has status "covered", expected one of ${statuses}`,
-    'line 4: "cli/__tests__/b.test.ts" declares "many" tests, which is not a whole number',
-    'line 5: "cli/__tests__/c.test.ts" is "tests" without naming what covers it or why it does not apply',
-    'line 6: "cli/__tests__/d.test.ts" is "not applicable" without naming what covers it or why it does not apply',
+    `line 3: "legacy/cli/__tests__/a.test.ts" has status "covered", expected one of ${statuses}`,
+    'line 4: "legacy/cli/__tests__/b.test.ts" declares "many" tests, which is not a whole number',
+    'line 5: "legacy/cli/__tests__/c.test.ts" is "tests" without naming what covers it or why it does not apply',
+    'line 6: "legacy/cli/__tests__/d.test.ts" is "not applicable" without naming what covers it or why it does not apply',
     'line 7: "web/src/x.test.ts" is not an original unit test file',
     'line 8: expected 4 columns, found 5',
     'line 9: expected 4 columns, found 3',
     'line 10: expected 4 columns, found 2',
   ]);
-  const shortSeparator = ['| Original file | Tests | Status | Coverage |', '| --- | ---: | --- |', '| cli/__tests__/c.test.ts | 1 | tests | `c.rs` |'].join('\n');
+  const shortSeparator = ['| Original file | Tests | Status | Coverage |', '| --- | ---: | --- |', '| legacy/cli/__tests__/c.test.ts | 1 | tests | `c.rs` |'].join('\n');
   expect(parseCoverageTable(shortSeparator)).toEqual({
-    rows: [{ file: 'cli/__tests__/c.test.ts', tests: 1, status: 'tests', coverage: '`c.rs`', line: 3 }],
+    rows: [{ file: 'legacy/cli/__tests__/c.test.ts', tests: 1, status: 'tests', coverage: '`c.rs`', line: 3 }],
     problems: [
       'line 2: row outside a table with the columns "Original file | Tests | Status | Coverage"',
       'line 2: expected 4 columns, found 3',
@@ -136,28 +136,28 @@ test('fails on a missing, duplicated, stale or miscounted row and summarises eac
   const write = (path: string, content: string) => writeFixture(fixture, path, content);
   try {
     write('crates/garcon-cli/tests/args.rs', '#[test]\nfn a() {}\n#[test]\nfn b() {}\n');
-    write('cli/__tests__/args.test.ts', "test('a', () => {});\ntest('b', () => {});\n");
+    write('legacy/cli/__tests__/args.test.ts', "test('a', () => {});\ntest('b', () => {});\n");
     write('common/__tests__/json.test.js', "test('a', () => {});\n");
     write('common/__tests__/leftover.test.js', "test('a', () => {});\n");
     write('crates/garcon-cli/tests/unit-coverage.md', header
-      + row('cli/__tests__/args.test.ts', 2, 'tests', '`args.rs`: `a`, `b`')
+      + row('legacy/cli/__tests__/args.test.ts', 2, 'tests', '`args.rs`: `a`, `b`')
       + row('common/__tests__/json.test.js', 1, 'suite', '`json` cases'));
     write('crates/garcon-contract/tests/unit-coverage.md', header
       + row('common/__tests__/json.test.js', 3, 'unreviewed', '')
       + row('common/__tests__/retired.test.js', 1, 'not applicable', 'Removed upstream.'));
-    write('server/__tests__/unrowed.test.ts', "test('a', () => {});\n");
+    write('legacy/server/__tests__/unrowed.test.ts', "test('a', () => {});\n");
     expect(listOriginalTestFiles(fixture)).toEqual([
-      'cli/__tests__/args.test.ts',
       'common/__tests__/json.test.js',
       'common/__tests__/leftover.test.js',
-      'server/__tests__/unrowed.test.ts',
+      'legacy/cli/__tests__/args.test.ts',
+      'legacy/server/__tests__/unrowed.test.ts',
     ]);
     const review = reviewUnitCoverage(fixture);
     expect(review.problems).toEqual([
       'crates/garcon-contract/tests/unit-coverage.md:3: "common/__tests__/json.test.js" already has a row in crates/garcon-cli/tests/unit-coverage.md',
       'crates/garcon-contract/tests/unit-coverage.md:4: "common/__tests__/retired.test.js" does not exist',
       'no row for common/__tests__/leftover.test.js (1 test)',
-      'no row for server/__tests__/unrowed.test.ts (1 test)',
+      'no row for legacy/server/__tests__/unrowed.test.ts (1 test)',
     ]);
     expect(review.domains).toEqual([
       { table: 'crates/garcon-cli/tests/unit-coverage.md', files: 2, tests: 3, ...noPartial, unreviewed: 0, notApplicable: 0 },
@@ -166,15 +166,15 @@ test('fails on a missing, duplicated, stale or miscounted row and summarises eac
     expect([review.files, review.tests]).toEqual([4, 5]);
 
     write('crates/garcon-cli/tests/unit-coverage.md', header
-      + row('cli/__tests__/args.test.ts', 1, 'tests', '`args.rs`: `a`')
+      + row('legacy/cli/__tests__/args.test.ts', 1, 'tests', '`args.rs`: `a`')
       + row('common/__tests__/json.test.js', 1, 'unreviewed', '')
       + row('common/__tests__/leftover.test.js', 1, 'not applicable', 'Bun only.'));
     write('crates/garcon-contract/tests/unit-coverage.md', header
-      + row('server/__tests__/unrowed.test.ts', 1, 'recording', '`cases/unrowed`: 4 cases'));
+      + row('legacy/server/__tests__/unrowed.test.ts', 1, 'recording', '`cases/unrowed`: 4 cases'));
     const complete = reviewUnitCoverage(fixture);
-    expect(complete.problems).toEqual(['crates/garcon-cli/tests/unit-coverage.md:3: "cli/__tests__/args.test.ts" declares 2 tests, the row says 1']);
+    expect(complete.problems).toEqual(['crates/garcon-cli/tests/unit-coverage.md:3: "legacy/cli/__tests__/args.test.ts" declares 2 tests, the row says 1']);
     write('crates/garcon-cli/tests/unit-coverage.md', header
-      + row('cli/__tests__/args.test.ts', 2, 'tests', '`args.rs`: `a`, `b`')
+      + row('legacy/cli/__tests__/args.test.ts', 2, 'tests', '`args.rs`: `a`, `b`')
       + row('common/__tests__/json.test.js', 1, 'unreviewed', '')
       + row('common/__tests__/leftover.test.js', 1, 'not applicable', 'Bun only.'));
     const settled = reviewUnitCoverage(fixture);
@@ -191,17 +191,17 @@ test('fails on a missing, duplicated, stale or miscounted row and summarises eac
 test('fails when a merge leaves a file twice in one table, reviewed or not', () => {
   const fixture = mkdtempSync(join(tmpdir(), 'unit-coverage-'));
   const table = 'crates/garcon-cli/tests/unit-coverage.md';
-  const row = (status: string, coverage: string) => `| cli/__tests__/args.test.ts | 1 | ${status} | ${coverage} |\n`;
+  const row = (status: string, coverage: string) => `| legacy/cli/__tests__/args.test.ts | 1 | ${status} | ${coverage} |\n`;
   const write = (content: string) => {
-    for (const dir of ['cli/__tests__', 'crates/garcon-cli/tests']) mkdirSync(join(fixture, dir), { recursive: true });
-    writeFileSync(join(fixture, 'cli/__tests__/args.test.ts'), "test('a', () => {});\n");
+    for (const dir of ['legacy/cli/__tests__', 'crates/garcon-cli/tests']) mkdirSync(join(fixture, dir), { recursive: true });
+    writeFileSync(join(fixture, 'legacy/cli/__tests__/args.test.ts'), "test('a', () => {});\n");
     writeFileSync(join(fixture, table), content);
   };
   try {
     // A conflicting merge keeps the blank table above the reviewed one.
     write(header + row('unreviewed', '') + '\n' + header + row('tests', '`args.rs`: `a`'));
     expect(reviewUnitCoverage(fixture).problems).toEqual([
-      `${table}:7: "cli/__tests__/args.test.ts" already has a row in ${table}`,
+      `${table}:7: "legacy/cli/__tests__/args.test.ts" already has a row in ${table}`,
     ]);
     expect(reviewUnitCoverage(fixture).domains).toEqual([
       { table, files: 1, tests: 1, ...noPartial, unreviewed: 1, notApplicable: 0 },
@@ -210,7 +210,7 @@ test('fails when a merge leaves a file twice in one table, reviewed or not', () 
     write(header + row('unreviewed', '') + '\n' + row('tests', '`args.rs`: `a`'));
     expect(reviewUnitCoverage(fixture).problems).toEqual([
       `${table}: line 5: row outside a table with the columns "Original file | Tests | Status | Coverage"`,
-      `${table}:5: "cli/__tests__/args.test.ts" already has a row in ${table}`,
+      `${table}:5: "legacy/cli/__tests__/args.test.ts" already has a row in ${table}`,
     ]);
   } finally {
     rmSync(fixture, { recursive: true, force: true });
@@ -220,7 +220,7 @@ test('fails when a merge leaves a file twice in one table, reviewed or not', () 
 test('requires a partial status for a known coverage gap and tallies partial declarations', () => {
   const fixture = mkdtempSync(join(tmpdir(), 'unit-coverage-'));
   const table = 'crates/garcon-cli/tests/unit-coverage.md';
-  const file = 'cli/__tests__/args.test.ts';
+  const file = 'legacy/cli/__tests__/args.test.ts';
   try {
     writeFixture(fixture, file, "test('a', () => {});\ntest('b', () => {});");
     for (const coverage of [
@@ -255,7 +255,7 @@ test('requires a partial status for a known coverage gap and tallies partial dec
 test('resolves every Rust and suite citation, rejecting missing files, non-tests and unregistered drivers', () => {
   const fixture = mkdtempSync(join(tmpdir(), 'unit-coverage-'));
   const table = 'crates/garcon-cli/tests/unit-coverage.md';
-  const file = 'cli/__tests__/args.test.ts';
+  const file = 'legacy/cli/__tests__/args.test.ts';
   const write = (path: string, content: string) => writeFixture(fixture, path, content);
   try {
     write(file, "test('a', () => {});");
@@ -293,10 +293,10 @@ test('resolves every Rust and suite citation, rejecting missing files, non-tests
 });
 
 test('accepts only named, reasoned per-title exemptions and still reports other gaps', () => {
-  const file = 'cli/__tests__/args.test.ts';
+  const file = 'legacy/cli/__tests__/args.test.ts';
   const injection = 'Not applicable: injection-only `reads corrupt settings after startup` [reason: Missing files are rejected before startup].';
   const dead = 'Not applicable: no production caller `runs the legacy helper` [reason: All production callers were removed].';
-  const javascript = 'Not applicable: unit stays JavaScript `loads the shipped plugin` [reason: `cli/plugin.mjs`; `cli/__tests__/args.test.ts`].';
+  const javascript = 'Not applicable: unit stays JavaScript `loads the shipped plugin` [reason: `legacy/cli/plugin.mjs`; `legacy/cli/__tests__/args.test.ts`].';
   expect(parseCoverageTable(header + row(file, 3, 'tests', `${injection} ${dead} ${javascript}`)).problems).toEqual([]);
   expect(parseCoverageTable(header + row(file, 3, 'tests', `${injection} Missing: a different reachable title.`)).problems).toEqual([
     `line 3: "${file}" admits a coverage gap; use "partial" instead of "tests"`,
@@ -306,7 +306,7 @@ test('accepts only named, reasoned per-title exemptions and still reports other 
     'Not applicable: no production caller `title` [reason: ]',
     'Not applicable: injection-only ` ` [reason: verified]',
     'Not applicable: unit stays JavaScript `title` [reason: a file still tests it]',
-    'Not applicable: unit stays JavaScript `title` [reason: `cli/plugin.mjs`; `docs/plugin.md`]',
+    'Not applicable: unit stays JavaScript `title` [reason: `legacy/cli/plugin.mjs`; `docs/plugin.md`]',
     'Not applicable: unsupported kind `title` [reason: has no replacement]',
     'Not applicable: `title`; informal reason',
   ]) {
@@ -320,16 +320,16 @@ test('accepts only named, reasoned per-title exemptions and still reports other 
 test('checks the shipped JavaScript asset and the original test in a title exemption', () => {
   const fixture = mkdtempSync(join(tmpdir(), 'unit-coverage-'));
   const table = 'crates/garcon-cli/tests/unit-coverage.md';
-  const file = 'cli/__tests__/args.test.ts';
-  const asset = 'cli/plugin.mjs';
+  const file = 'legacy/cli/__tests__/args.test.ts';
+  const asset = 'legacy/cli/plugin.mjs';
   const exemption = (test: string) => row(file, 1, 'tests',
     `Not applicable: unit stays JavaScript \`runs the hook\` [reason: \`${asset}\`; \`${test}\`].`);
   try {
     writeFixture(fixture, file, "test('runs the hook', () => {});");
-    writeFixture(fixture, table, header + exemption('cli/__tests__/dead.test.ts'));
+    writeFixture(fixture, table, header + exemption('legacy/cli/__tests__/dead.test.ts'));
     expect(reviewUnitCoverage(fixture).problems).toEqual([
       `${table}:3: "${file}" cites a nonexistent shipped JavaScript asset: ${asset}`,
-      `${table}:3: "${file}" cites a nonexistent original JavaScript test file: cli/__tests__/dead.test.ts`,
+      `${table}:3: "${file}" cites a nonexistent original JavaScript test file: legacy/cli/__tests__/dead.test.ts`,
     ]);
     writeFixture(fixture, asset, 'export {};');
     writeFixture(fixture, table, header + exemption(file));
@@ -340,7 +340,7 @@ test('checks the shipped JavaScript asset and the original test in a title exemp
 });
 
 test('requires a Rust type and an untyped entry disposition for unrepresentable input', () => {
-  const file = 'cli/__tests__/args.test.ts';
+  const file = 'legacy/cli/__tests__/args.test.ts';
   const exemption = (evidence: string) => header + row(file, 1, 'tests',
     `Not applicable: input not representable \`handles a short identity\` [reason: ${evidence}].`);
   expect(parseCoverageTable(exemption('`fn accept_id(id: [u8; 16])`; no untyped entry')).problems).toEqual([]);
@@ -361,7 +361,7 @@ test('requires a Rust type and an untyped entry disposition for unrepresentable 
 test('resolves the untyped entry test for unrepresentable input', () => {
   const fixture = mkdtempSync(join(tmpdir(), 'unit-coverage-'));
   const table = 'crates/garcon-cli/tests/unit-coverage.md';
-  const file = 'cli/__tests__/args.test.ts';
+  const file = 'legacy/cli/__tests__/args.test.ts';
   const exemption = 'Not applicable: input not representable `handles a null ID` [reason: `ChatId`; `src/lib.rs::rejects_null_id`].';
   try {
     writeFixture(fixture, file, "test('handles a null ID', () => {});");
@@ -382,7 +382,7 @@ test('resolves the untyped entry test for unrepresentable input', () => {
 
 test('preserves local suffix priority and finds named macro tests and suite wildcards', () => {
   const fixture = mkdtempSync(join(tmpdir(), 'unit-coverage-'));
-  const original = 'cli/__tests__/args.test.ts';
+  const original = 'legacy/cli/__tests__/args.test.ts';
   const table = 'crates/garcon-cli/tests/unit-coverage.md';
   try {
     writeFixture(fixture, original, "test('a', () => {});");

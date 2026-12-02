@@ -1,5 +1,5 @@
 import type { Preamble } from '../../../../common/preambles.ts';
-import { preambleCatalogCompositionViolation } from '../../../../server/controller/preambles/catalog-budget.ts';
+import { preambleCatalogCompositionViolation } from '../../../../legacy/server/controller/preambles/catalog-budget.ts';
 
 interface Entry {
   readonly path?: string;

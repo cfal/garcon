@@ -1,4 +1,4 @@
-//! Ports `server/runtime/git/selected-file-commit.ts`.
+//! Ports `legacy/server/runtime/git/selected-file-commit.ts`.
 
 use garcon_base::log::{Logger, create_logger};
 use garcon_interface::resources::ExecutorResult;

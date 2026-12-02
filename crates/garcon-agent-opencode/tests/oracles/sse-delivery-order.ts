@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { OpenCodeGlobalEventListener } from '../../../../server-agents/opencode/src/agents/opencode/global-event-listener.ts';
+import { OpenCodeGlobalEventListener } from '../../../../legacy/server-agents/opencode/src/agents/opencode/global-event-listener.ts';
 
 const stop = Promise.withResolvers<void>();
 const handled = Promise.withResolvers<void>();

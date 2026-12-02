@@ -1,4 +1,4 @@
-import { executeShell } from '../../../../server-agents/shell/src/process.ts';
+import { executeShell } from '../../../../legacy/server-agents/shell/src/process.ts';
 
 // An optional executable is a shell that cannot be started; the failure is printed instead.
 const [root, source, executable] = Bun.argv.slice(2);

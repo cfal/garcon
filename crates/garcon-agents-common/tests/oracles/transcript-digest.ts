@@ -1,5 +1,5 @@
 import { parseChatMessages } from '../../../../common/chat-types.ts';
-import { OrderedTranscriptDigest } from '../../../../server-agents/common/src/forking/transcript-digest.ts';
+import { OrderedTranscriptDigest } from '../../../../legacy/server-agents/common/src/forking/transcript-digest.ts';
 
 export function orderedTranscriptDigest(input: unknown): string {
   const digest = new OrderedTranscriptDigest();

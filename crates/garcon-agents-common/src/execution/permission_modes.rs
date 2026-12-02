@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/execution/permission-modes.ts`.
+//! Ports `legacy/server-agents/common/src/execution/permission-modes.ts`.
 
 use garcon_contract::chat_modes::PermissionMode;
 

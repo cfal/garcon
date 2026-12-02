@@ -1,4 +1,4 @@
-//! Ports `server/controller/chats/last-selected-chat-state.ts`.
+//! Ports `legacy/server/controller/chats/last-selected-chat-state.ts`.
 
 use std::cell::RefCell;
 

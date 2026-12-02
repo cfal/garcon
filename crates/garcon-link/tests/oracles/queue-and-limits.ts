@@ -1,5 +1,5 @@
-import * as limits from "../../../../server/remote/transport/limits.js";
-import { MessageQueueBudget } from "../../../../server/remote/transport/message-queue-budget.js";
+import * as limits from "../../../../legacy/server/remote/transport/limits.js";
+import { MessageQueueBudget } from "../../../../legacy/server/remote/transport/message-queue-budget.js";
 
 export function transportLimits() {
   return { ...limits };

@@ -1,5 +1,5 @@
 {
-  "module": "server-agents/codex/src/agents/codex/subagent-lifecycle.ts",
+  "module": "legacy/server-agents/codex/src/agents/codex/subagent-lifecycle.ts",
   "tests": [],
   "inputs": "crates/garcon-agent-codex/tests/inputs/subagent-lifecycle.jsonl",
   "guards": [],

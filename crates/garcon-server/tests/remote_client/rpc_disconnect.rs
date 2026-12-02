@@ -1,4 +1,4 @@
-//! Native counterparts to server/remote/transport/__tests__/rpc-disconnect.test.ts.
+//! Native counterparts to legacy/server/remote/transport/__tests__/rpc-disconnect.test.ts.
 
 use crate::{remote_fault_test, support::remote_faults};
 
@@ -127,7 +127,7 @@ async fn a_malformed_error_retires_the_rpc_and_settles_its_pending_start() {
 }
 }
 
-// Mirrors server/remote/server/__tests__/executor-rpc-server.test.ts.
+// Mirrors legacy/server/remote/server/__tests__/executor-rpc-server.test.ts.
 remote_fault_test! {
 async fn producer_resume_requires_a_nonnegative_integer_acknowledgement() {
     let rpc = Rc::new(RefCell::new(None));

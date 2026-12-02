@@ -1,6 +1,6 @@
 import { basename } from 'node:path';
 import type { AgentAttachment } from '../../../../common/agent-execution.ts';
-import { materializeClaudeDiskAttachments } from '../../../../server-agents/claude/src/agents/claude/disk-attachments.ts';
+import { materializeClaudeDiskAttachments } from '../../../../legacy/server-agents/claude/src/agents/claude/disk-attachments.ts';
 
 const [filename] = process.argv.slice(2);
 const input = await Bun.file(filename).json() as { command: string; attachments: AgentAttachment[] };

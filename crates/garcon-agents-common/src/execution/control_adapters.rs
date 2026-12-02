@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/execution/control-adapters.ts`.
+//! Ports `legacy/server-agents/common/src/execution/control-adapters.ts`.
 
 use std::{cell::RefCell, rc::Rc, time::Duration};
 

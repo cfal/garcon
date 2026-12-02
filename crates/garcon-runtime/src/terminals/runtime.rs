@@ -1,4 +1,4 @@
-//! Ports `server/runtime/terminals/runtime.ts`.
+//! Ports `legacy/server/runtime/terminals/runtime.ts`.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;

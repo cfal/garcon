@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/shared/event-loop.ts`.
+//! Ports `legacy/server-agents/common/src/shared/event-loop.ts`.
 
 use std::{
     cell::RefCell,

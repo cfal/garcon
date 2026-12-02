@@ -1,6 +1,6 @@
 import {
   CommandLedger, commandLedgerKey, commandPayloadHash, compactCommandPayload,
-} from '../../../../server/controller/commands/command-ledger.ts';
+} from '../../../../legacy/server/controller/commands/command-ledger.ts';
 
 type Step = [string, ...any[]];
 

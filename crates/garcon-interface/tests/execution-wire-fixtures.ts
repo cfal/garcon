@@ -1,6 +1,6 @@
 import { createNativeSeedReceipt } from '../../../common/transcript-seed.ts';
-import type { AgentNativeSessionRef, AgentChatReference } from '../../../server-agents/interface/src/contracts/transcript.ts';
-import type { ExecutorRpcMethods, IntegrationManifest } from '../../../server/remote/transport/rpc-protocol.ts';
+import type { AgentNativeSessionRef, AgentChatReference } from '../../../legacy/server-agents/interface/src/contracts/transcript.ts';
+import type { ExecutorRpcMethods, IntegrationManifest } from '../../../legacy/server/remote/transport/rpc-protocol.ts';
 
 if (Bun.version !== '1.4.3') throw new Error(`expected Bun 1.4.3, got ${Bun.version}`);
 

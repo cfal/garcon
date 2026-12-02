@@ -2,10 +2,10 @@ import { Database } from 'bun:sqlite';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { AssistantMessage, UserMessage } from '../../../common/chat-types.ts';
-import { transcriptViewId, type LedgerRowDraft } from '../../../server/controller/ledger/contracts.ts';
-import { safeFenceDiagnostic } from '../../../server/controller/ledger/errors.ts';
-import { TranscriptLedgerService } from '../../../server/controller/ledger/service.ts';
-import { TranscriptLedgerStore } from '../../../server/controller/ledger/store.ts';
+import { transcriptViewId, type LedgerRowDraft } from '../../../legacy/server/controller/ledger/contracts.ts';
+import { safeFenceDiagnostic } from '../../../legacy/server/controller/ledger/errors.ts';
+import { TranscriptLedgerService } from '../../../legacy/server/controller/ledger/service.ts';
+import { TranscriptLedgerStore } from '../../../legacy/server/controller/ledger/store.ts';
 
 if (Bun.version !== '1.4.3') throw new Error('Expected Bun 1.4.3, received ' + Bun.version);
 const [mode, root] = Bun.argv.slice(2) as [string, string];

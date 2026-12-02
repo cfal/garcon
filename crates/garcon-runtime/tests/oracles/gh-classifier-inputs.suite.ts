@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { classifyGhError } from '../../../../server/runtime/gh/gh-error-classifier.js';
+import { classifyGhError } from '../../../../legacy/server/runtime/gh/gh-error-classifier.js';
 
 test('classifies raw diagnostic objects and keeps match precedence', () => {
   for (const [message, code] of [

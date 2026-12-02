@@ -6,14 +6,14 @@ import {
   parseSteerCommandRequest,
 } from '../../../../common/chat-command-contracts.ts';
 import { parseChatId } from '../../../../common/chat-id.ts';
-import { KeyedPromiseLock } from '../../../../server/common/keyed-lock.ts';
-import { ChatExecutionCoordinator } from '../../../../server/controller/chat-execution/chat-execution-coordinator.ts';
-import { InMemoryChatExecutionControlRepository } from '../../../../server/controller/chat-execution/chat-execution-control-repository.ts';
-import { toClientChatExecutionControlState, type StoredChatExecutionControlState } from '../../../../server/controller/chat-execution/control-state.ts';
-import { CommandLedger } from '../../../../server/controller/commands/command-ledger.ts';
-import { CommandSupport } from '../../../../server/controller/commands/command-support.ts';
-import { QueueCommands } from '../../../../server/controller/commands/queue-commands.ts';
-import { SteerCommands } from '../../../../server/controller/commands/steer-commands.ts';
+import { KeyedPromiseLock } from '../../../../legacy/server/common/keyed-lock.ts';
+import { ChatExecutionCoordinator } from '../../../../legacy/server/controller/chat-execution/chat-execution-coordinator.ts';
+import { InMemoryChatExecutionControlRepository } from '../../../../legacy/server/controller/chat-execution/chat-execution-control-repository.ts';
+import { toClientChatExecutionControlState, type StoredChatExecutionControlState } from '../../../../legacy/server/controller/chat-execution/control-state.ts';
+import { CommandLedger } from '../../../../legacy/server/controller/commands/command-ledger.ts';
+import { CommandSupport } from '../../../../legacy/server/controller/commands/command-support.ts';
+import { QueueCommands } from '../../../../legacy/server/controller/commands/queue-commands.ts';
+import { SteerCommands } from '../../../../legacy/server/controller/commands/steer-commands.ts';
 
 const CHAT = parseChatId('1783725900000000');
 

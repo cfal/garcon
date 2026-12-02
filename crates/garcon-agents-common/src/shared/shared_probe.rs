@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/shared/shared-probe.ts`.
+//! Ports `legacy/server-agents/common/src/shared/shared-probe.ts`.
 
 use std::cell::RefCell;
 use std::collections::HashMap;

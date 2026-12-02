@@ -1,4 +1,4 @@
-//! Ports `server/remote/transport/session-socket.ts`.
+//! Ports `legacy/server/remote/transport/session-socket.ts`.
 
 use std::cell::RefCell;
 use std::rc::Rc;

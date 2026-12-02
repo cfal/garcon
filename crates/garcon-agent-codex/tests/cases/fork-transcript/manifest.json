@@ -1,7 +1,7 @@
 {
-  "module": "server-agents/codex/src/agents/codex/fork-transcript.ts",
+  "module": "legacy/server-agents/codex/src/agents/codex/fork-transcript.ts",
   "tests": [
-    "server-agents/codex/src/agents/codex/__tests__/fork-transcript.test.js"
+    "legacy/server-agents/codex/src/agents/codex/__tests__/fork-transcript.test.js"
   ],
   "inputs": null,
   "guards": [
@@ -20,7 +20,7 @@
       "path": "$.result",
       "type": "a function",
       "where": "result",
-      "at": "server-agents/codex/src/agents/codex/__tests__/fork-transcript.test.js:109:21",
+      "at": "legacy/server-agents/codex/src/agents/codex/__tests__/fork-transcript.test.js:109:21",
       "fn": "createCodexForkTranscriptRewriter",
       "count": 1
     },
@@ -28,7 +28,7 @@
       "path": "$.result",
       "type": "a function",
       "where": "result",
-      "at": "server-agents/codex/src/agents/codex/__tests__/fork-transcript.test.js:124:29",
+      "at": "legacy/server-agents/codex/src/agents/codex/__tests__/fork-transcript.test.js:124:29",
       "fn": "createCodexForkTranscriptRewriter",
       "count": 1
     },
@@ -36,7 +36,7 @@
       "path": "$.result",
       "type": "a function",
       "where": "result",
-      "at": "server-agents/codex/src/agents/codex/__tests__/fork-transcript.test.js:130:21",
+      "at": "legacy/server-agents/codex/src/agents/codex/__tests__/fork-transcript.test.js:130:21",
       "fn": "createCodexForkTranscriptRewriter",
       "count": 1
     },
@@ -44,7 +44,7 @@
       "path": "$.result",
       "type": "a function",
       "where": "result",
-      "at": "server-agents/codex/src/agents/codex/__tests__/fork-transcript.test.js:159:27",
+      "at": "legacy/server-agents/codex/src/agents/codex/__tests__/fork-transcript.test.js:159:27",
       "fn": "createCodexForkTranscriptRewriter",
       "count": 1
     },
@@ -52,7 +52,7 @@
       "path": "$.result",
       "type": "a function",
       "where": "result",
-      "at": "server-agents/codex/src/agents/codex/__tests__/fork-transcript.test.js:180:12",
+      "at": "legacy/server-agents/codex/src/agents/codex/__tests__/fork-transcript.test.js:180:12",
       "fn": "createCodexForkTranscriptRewriter",
       "count": 1
     },
@@ -60,7 +60,7 @@
       "path": "$.result",
       "type": "a function",
       "where": "result",
-      "at": "server-agents/codex/src/agents/codex/__tests__/fork-transcript.test.js:196:12",
+      "at": "legacy/server-agents/codex/src/agents/codex/__tests__/fork-transcript.test.js:196:12",
       "fn": "createCodexForkTranscriptRewriter",
       "count": 1
     }

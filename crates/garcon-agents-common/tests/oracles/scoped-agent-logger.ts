@@ -1,5 +1,5 @@
 import type { AgentLogger, JsonObject } from "@garcon/server-agent-interface";
-import { createScopedAgentLogger } from "../../../../server-agents/common/src/logging/scoped-agent-logger.ts";
+import { createScopedAgentLogger } from "../../../../legacy/server-agents/common/src/logging/scoped-agent-logger.ts";
 
 // The fields the scoped logger hands its logger for one `info` call.
 function fieldsFor(scope: string, value: JsonObject | undefined): unknown {

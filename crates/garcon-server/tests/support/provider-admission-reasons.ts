@@ -1,11 +1,11 @@
 import { mkdir, mkdtemp } from 'node:fs/promises';
 import { join } from 'node:path';
-import { AmpCliRuntime } from '../../../../server-agents/amp/src/agents/amp/amp-cli.ts';
-import { FactoryCliRuntime } from '../../../../server-agents/factory/src/agents/factory/factory-cli.ts';
-import { createAgentResourceRef, type AgentHost, type AgentStartRequestV5 } from '../../../../server-agents/interface/src/index.ts';
-import ShellIntegration from '../../../../server-agents/shell/src/index.ts';
-import { ChatCommandSettlement } from '../../../../server/controller/commands/chat-command-settlement.ts';
-import { CommandLedger } from '../../../../server/controller/commands/command-ledger.ts';
+import { AmpCliRuntime } from '../../../../legacy/server-agents/amp/src/agents/amp/amp-cli.ts';
+import { FactoryCliRuntime } from '../../../../legacy/server-agents/factory/src/agents/factory/factory-cli.ts';
+import { createAgentResourceRef, type AgentHost, type AgentStartRequestV5 } from '../../../../legacy/server-agents/interface/src/index.ts';
+import ShellIntegration from '../../../../legacy/server-agents/shell/src/index.ts';
+import { ChatCommandSettlement } from '../../../../legacy/server/controller/commands/chat-command-settlement.ts';
+import { CommandLedger } from '../../../../legacy/server/controller/commands/command-ledger.ts';
 import { coordinatorTrace } from '../../../garcon-execution/tests/support/coordinator-oracle.ts';
 
 const [binary, directory] = Bun.argv.slice(2) as [string, string];

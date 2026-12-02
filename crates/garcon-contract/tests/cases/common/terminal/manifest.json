@@ -1,7 +1,7 @@
 {
   "module": "common/terminal.ts",
   "tests": [
-    "server/runtime/terminals/__tests__/terminal-contracts.test.js"
+    "legacy/server/runtime/terminals/__tests__/terminal-contracts.test.js"
   ],
   "inputs": "crates/garcon-contract/tests/inputs/common/terminal.jsonl",
   "guards": [

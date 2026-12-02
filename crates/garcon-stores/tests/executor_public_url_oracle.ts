@@ -1,4 +1,4 @@
-import { executorPublicUrl, parsePublicUrl, requestPublicUrl } from '../../../server/controller/executors/public-url.ts';
+import { executorPublicUrl, parsePublicUrl, requestPublicUrl } from '../../../legacy/server/controller/executors/public-url.ts';
 
 export { executorPublicUrl, parsePublicUrl };
 

@@ -1,6 +1,6 @@
 import { resolve } from 'node:path';
 import { homedir } from 'node:os';
-import { initializeServerConfig, resetServerConfigForTests } from '../../../../server/controller/config.ts';
+import { initializeServerConfig, resetServerConfigForTests } from '../../../../legacy/server/controller/config.ts';
 
 const originalWebBuild = resolve(import.meta.dir, '../../../../web/build');
 const originalHome = homedir();
@@ -38,7 +38,7 @@ export function configFor(args: readonly string[], variables: Record<string, str
   const cwd = process.cwd();
   const saved = environmentKeys.map(key => [key, process.env[key]] as const);
   try {
-    process.argv = ['bun', 'server/main.ts', ...args];
+    process.argv = ['bun', 'legacy/server/main.ts', ...args];
     process.chdir('/');
     for (const key of environmentKeys) {
       const value = variables[key] ?? (key === 'HOME' ? '/fixture/home' : undefined);

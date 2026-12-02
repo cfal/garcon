@@ -1,4 +1,4 @@
-import { runSingleQuery } from '../../../../server-agents/codex/src/agents/codex/app-server/run-single-query.ts';
+import { runSingleQuery } from '../../../../legacy/server-agents/codex/src/agents/codex/app-server/run-single-query.ts';
 
 const [binary, trace, mode] = process.argv.slice(2) as [string, string, string];
 let result: unknown;

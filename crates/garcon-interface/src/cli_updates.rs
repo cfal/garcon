@@ -1,4 +1,4 @@
-//! Ports `server-agents/interface/src/contracts/cli-updates.ts`.
+//! Ports `legacy/server-agents/interface/src/contracts/cli-updates.ts`.
 
 use async_trait::async_trait;
 use garcon_contract::agent_cli_update::AgentCliUpdateStatus;

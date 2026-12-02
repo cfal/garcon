@@ -1,4 +1,4 @@
-//! Ports `server/controller/cli-updates/cli-update-service.ts`.
+//! Ports `legacy/server/controller/cli-updates/cli-update-service.ts`.
 
 use std::rc::Rc;
 

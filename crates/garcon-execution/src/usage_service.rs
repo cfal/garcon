@@ -1,4 +1,4 @@
-//! Ports `server/controller/usage/usage-service.ts`.
+//! Ports `legacy/server/controller/usage/usage-service.ts`.
 
 use std::{error::Error, future::pending, rc::Rc, time::Duration};
 

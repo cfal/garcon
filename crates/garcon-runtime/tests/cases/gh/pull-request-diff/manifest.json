@@ -1,7 +1,7 @@
 {
-  "module": "server/runtime/gh/pull-request-diff.ts",
+  "module": "legacy/server/runtime/gh/pull-request-diff.ts",
   "tests": [
-    "server/runtime/gh/__tests__/pull-request-diff.test.js"
+    "legacy/server/runtime/gh/__tests__/pull-request-diff.test.js"
   ],
   "inputs": null,
   "guards": [],

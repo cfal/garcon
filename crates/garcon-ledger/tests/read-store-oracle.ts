@@ -1,9 +1,9 @@
 import { Database } from 'bun:sqlite';
 import { join } from 'node:path';
 import { AssistantMessage } from '../../../common/chat-types.ts';
-import { readAnchorBatch } from '../../../server/controller/ledger/anchor-page.ts';
-import { transcriptViewId, type LedgerRowDraft } from '../../../server/controller/ledger/contracts.ts';
-import { TranscriptLedgerStore } from '../../../server/controller/ledger/store.ts';
+import { readAnchorBatch } from '../../../legacy/server/controller/ledger/anchor-page.ts';
+import { transcriptViewId, type LedgerRowDraft } from '../../../legacy/server/controller/ledger/contracts.ts';
+import { TranscriptLedgerStore } from '../../../legacy/server/controller/ledger/store.ts';
 
 if (Bun.version !== '1.4.3') throw new Error(`Expected Bun 1.4.3, received ${Bun.version}`);
 

@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/lib/jsonl.ts`. The directory is not a
+//! Ports `legacy/server-agents/common/src/lib/jsonl.ts`. The directory is not a
 //! module of this crate, because `lib` names the crate root.
 
 use garcon_base::errors::NamedError;

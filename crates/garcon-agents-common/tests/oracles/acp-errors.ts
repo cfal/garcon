@@ -1,4 +1,4 @@
-// Oracle for server-agents/common/src/acp/errors.ts: its predicates on the
+// Oracle for legacy/server-agents/common/src/acp/errors.ts: its predicates on the
 // AcpRpcError the transport builds from an error reply, and on another error.
 import {
   AcpRpcError,
@@ -6,7 +6,7 @@ import {
   isMethodNotFoundError as methodNotFound,
   isRecoverableLoadFailure as recoverable,
   isSessionNotFoundError as sessionNotFound,
-} from "../../../../server-agents/common/src/acp/errors.ts";
+} from "../../../../legacy/server-agents/common/src/acp/errors.ts";
 
 function rpcError(message: unknown, code: unknown, data?: unknown): AcpRpcError {
   return new AcpRpcError(message as string, code as number, data);

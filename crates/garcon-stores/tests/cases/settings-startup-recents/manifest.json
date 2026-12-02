@@ -1,5 +1,5 @@
 {
-  "module": "server/controller/settings/startup-recents.ts",
+  "module": "legacy/server/controller/settings/startup-recents.ts",
   "tests": [],
   "inputs": "crates/garcon-stores/tests/inputs/settings-startup-recents.jsonl",
   "guards": [],

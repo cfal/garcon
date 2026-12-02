@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/shared/sse.ts`.
+//! Ports `legacy/server-agents/common/src/shared/sse.ts`.
 
 use futures::{Stream, StreamExt};
 use garcon_interface::resources::ExecutorResult;

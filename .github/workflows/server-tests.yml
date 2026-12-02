@@ -27,7 +27,7 @@ jobs:
           bun-version: 1.4.3
 
       - name: Install server dependencies
-        working-directory: server
+        working-directory: legacy/server
         run: bun install --frozen-lockfile
 
       - name: Install Shell test dependencies
@@ -66,7 +66,7 @@ jobs:
           bun-version: 1.4.3
 
       - name: Install server dependencies
-        working-directory: server
+        working-directory: legacy/server
         run: bun install --frozen-lockfile
 
       - name: Install web dependencies

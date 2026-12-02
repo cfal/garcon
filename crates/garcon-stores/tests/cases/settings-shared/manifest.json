@@ -1,5 +1,5 @@
 {
-  "module": "server/controller/settings/settings-shared.ts",
+  "module": "legacy/server/controller/settings/settings-shared.ts",
   "tests": [],
   "inputs": "crates/garcon-stores/tests/inputs/settings-shared.jsonl",
   "guards": [],

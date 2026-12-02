@@ -1,5 +1,5 @@
 import { mkdir, readFile, readdir, readlink, stat } from "node:fs/promises";
-import { diagnosticErrorCode, hasNodeErrorCode } from "../../../server/common/errors.ts";
+import { diagnosticErrorCode, hasNodeErrorCode } from "../../../legacy/server/common/errors.ts";
 
 if (Bun.version !== "1.4.3") throw new Error("Expected Bun 1.4.3, got " + Bun.version);
 const [, , missing, directory, file] = process.argv;

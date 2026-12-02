@@ -1,9 +1,9 @@
 {
   "module": "crates/garcon-execution/tests/support/runtime-router-control-oracle.ts",
   "tests": [
-    "server/controller/agents/__tests__/runtime-router-permissions.test.js",
-    "server/controller/agents/__tests__/runtime-router-permission-retry.test.js",
-    "server/controller/agents/__tests__/runtime-router-running-sessions.test.js"
+    "legacy/server/controller/agents/__tests__/runtime-router-permissions.test.js",
+    "legacy/server/controller/agents/__tests__/runtime-router-permission-retry.test.js",
+    "legacy/server/controller/agents/__tests__/runtime-router-running-sessions.test.js"
   ],
   "inputs": "crates/garcon-execution/tests/inputs/runtime-router-control.jsonl",
   "guards": [],

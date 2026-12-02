@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/environment/executable-override.ts`.
+//! Ports `legacy/server-agents/common/src/environment/executable-override.ts`.
 
 use garcon_js::path::{posix, win32};
 

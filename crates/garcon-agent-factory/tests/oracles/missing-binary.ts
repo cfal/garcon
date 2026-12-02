@@ -1,8 +1,8 @@
 // Computes what the original reports for a Factory CLI it cannot start: the
 // failure of a single query and of a start. Takes the binary and a directory,
 // and prints the failures as JSON.
-import { FactoryCliRuntime, runSingleQuery } from '../../../../server-agents/factory/src/agents/factory/factory-cli.ts';
-import type { FactoryConfig } from '../../../../server-agents/factory/src/config.ts';
+import { FactoryCliRuntime, runSingleQuery } from '../../../../legacy/server-agents/factory/src/agents/factory/factory-cli.ts';
+import type { FactoryConfig } from '../../../../legacy/server-agents/factory/src/config.ts';
 
 const config: FactoryConfig = {
   binary: () => Bun.argv[2]!,

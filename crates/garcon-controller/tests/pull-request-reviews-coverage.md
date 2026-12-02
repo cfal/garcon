@@ -1,7 +1,7 @@
 # Pull-request review test disposition
 
 One row per declaration of the test files under
-`server/controller/pull-request-reviews/__tests__`. Parameterized titles are
+`legacy/server/controller/pull-request-reviews/__tests__`. Parameterized titles are
 written as the original writes them. The rows of the files stand in the table of
 `garcon-stores`; the runtime tests and the recording named here are in
 `garcon-controller`.

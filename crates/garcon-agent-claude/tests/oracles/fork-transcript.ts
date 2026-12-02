@@ -1,4 +1,4 @@
-import { createClaudeForkTranscriptTransformer } from '../../../../server-agents/claude/src/agents/claude/fork-transcript.ts';
+import { createClaudeForkTranscriptTransformer } from '../../../../legacy/server-agents/claude/src/agents/claude/fork-transcript.ts';
 
 const filename = process.argv[2];
 let sequence = 0;

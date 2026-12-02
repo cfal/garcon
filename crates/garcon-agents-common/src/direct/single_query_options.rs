@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/direct/single-query-options.ts`.
+//! Ports `legacy/server-agents/common/src/direct/single-query-options.ts`.
 
 use std::{future::Future, time::Duration};
 

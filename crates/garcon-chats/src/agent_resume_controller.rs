@@ -1,4 +1,4 @@
-//! Ports `server/controller/chats/agent-resume-controller.ts`.
+//! Ports `legacy/server/controller/chats/agent-resume-controller.ts`.
 
 use std::{error::Error, rc::Rc};
 

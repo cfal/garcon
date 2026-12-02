@@ -1,7 +1,7 @@
-import { AcpRpcError } from '../../../../server-agents/common/src/acp/errors.ts';
-import { AcpTurnPrompts } from '../../../../server-agents/common/src/acp/turn-prompts.ts';
-import type { AcpSessionPromptResult } from '../../../../server-agents/common/src/acp/protocol.ts';
-import type { AcpReply } from '../../../../server-agents/common/src/acp/transport.ts';
+import { AcpRpcError } from '../../../../legacy/server-agents/common/src/acp/errors.ts';
+import { AcpTurnPrompts } from '../../../../legacy/server-agents/common/src/acp/turn-prompts.ts';
+import type { AcpSessionPromptResult } from '../../../../legacy/server-agents/common/src/acp/protocol.ts';
+import type { AcpReply } from '../../../../legacy/server-agents/common/src/acp/transport.ts';
 
 type Step =
   | ['run']

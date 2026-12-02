@@ -1,7 +1,7 @@
 # OpenCode test disposition
 
 One row per declaration of the test files under
-`server-agents/opencode/src/**/__tests__`, in the order of
+`legacy/server-agents/opencode/src/**/__tests__`, in the order of
 [unit-coverage.md](unit-coverage.md). Parameterized titles are written as the
 original writes them. Rust paths are relative to this crate; a suite is a file
 under `integration-tests/tests/server/`.

@@ -1,16 +1,16 @@
 import crypto from 'node:crypto';
-import { AgentCallError } from '../../../../server-agents/interface/src/index.ts';
-import { DomainError, ProjectUnavailableError } from '../../../../server/common/domain-error.ts';
-import { ExecutorSessionLostError } from '../../../../server/common/executor-disconnect.ts';
-import { KeyedPromiseLock } from '../../../../server/common/keyed-lock.ts';
-import { ChatExecutionControlOperations } from '../../../../server/controller/chat-execution/chat-execution-control-operations.ts';
-import { InMemoryChatExecutionControlRepository } from '../../../../server/controller/chat-execution/chat-execution-control-repository.ts';
-import { ControlInputDelivery } from '../../../../server/controller/chat-execution/control-input-delivery.ts';
-import { QueueExecutionAttempt } from '../../../../server/controller/chat-execution/execution-attempt.ts';
-import { QueueDrainer } from '../../../../server/controller/chat-execution/queue-drainer.ts';
-import { ExecutionOwnership } from '../../../../server/controller/chat-execution/execution-ownership.ts';
-import { QueuedSteerDelivery } from '../../../../server/controller/chat-execution/queued-steer-delivery.ts';
-import { SteerInputDelivery } from '../../../../server/controller/chat-execution/steer-input-delivery.ts';
+import { AgentCallError } from '../../../../legacy/server-agents/interface/src/index.ts';
+import { DomainError, ProjectUnavailableError } from '../../../../legacy/server/common/domain-error.ts';
+import { ExecutorSessionLostError } from '../../../../legacy/server/common/executor-disconnect.ts';
+import { KeyedPromiseLock } from '../../../../legacy/server/common/keyed-lock.ts';
+import { ChatExecutionControlOperations } from '../../../../legacy/server/controller/chat-execution/chat-execution-control-operations.ts';
+import { InMemoryChatExecutionControlRepository } from '../../../../legacy/server/controller/chat-execution/chat-execution-control-repository.ts';
+import { ControlInputDelivery } from '../../../../legacy/server/controller/chat-execution/control-input-delivery.ts';
+import { QueueExecutionAttempt } from '../../../../legacy/server/controller/chat-execution/execution-attempt.ts';
+import { QueueDrainer } from '../../../../legacy/server/controller/chat-execution/queue-drainer.ts';
+import { ExecutionOwnership } from '../../../../legacy/server/controller/chat-execution/execution-ownership.ts';
+import { QueuedSteerDelivery } from '../../../../legacy/server/controller/chat-execution/queued-steer-delivery.ts';
+import { SteerInputDelivery } from '../../../../legacy/server/controller/chat-execution/steer-input-delivery.ts';
 
 const CHAT = 'chat-1';
 const TURN = 'turn-1';

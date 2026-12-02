@@ -1,4 +1,4 @@
-//! Ports `server/remote/client/remote-files.ts`.
+//! Ports `legacy/server/remote/client/remote-files.ts`.
 
 use std::rc::Rc;
 

@@ -1,5 +1,5 @@
-import { OpenCodeRuntime } from '../../../../server-agents/opencode/src/agents/opencode/opencode.ts';
-import type { OpenCodeStartRequest } from '../../../../server-agents/opencode/src/agents/opencode/runtime-types.ts';
+import { OpenCodeRuntime } from '../../../../legacy/server-agents/opencode/src/agents/opencode/opencode.ts';
+import type { OpenCodeStartRequest } from '../../../../legacy/server-agents/opencode/src/agents/opencode/runtime-types.ts';
 import { coordinatorTrace } from '../../../garcon-execution/tests/support/coordinator-oracle.ts';
 
 const receipts = [];

@@ -1,11 +1,11 @@
-import { AgentCallError, AgentIntegrationError } from "../../../server-agents/interface/src/errors.ts";
-import { DomainError } from "../../../server/common/domain-error.ts";
-import { getTokenFromRequest, parseJsonBody } from "../../../server/common/http-body.ts";
-import { jsonError, jsonErrorFromUnknown } from "../../../server/common/http-error.ts";
-import { runtimeProofResponse } from "../../../server/common/runtime-proof.ts";
-import { expandTerminalMessageForDelivery, serializeTerminalMessage } from "../../../server/common/terminal-framing.ts";
+import { AgentCallError, AgentIntegrationError } from "../../../legacy/server-agents/interface/src/errors.ts";
+import { DomainError } from "../../../legacy/server/common/domain-error.ts";
+import { getTokenFromRequest, parseJsonBody } from "../../../legacy/server/common/http-body.ts";
+import { jsonError, jsonErrorFromUnknown } from "../../../legacy/server/common/http-error.ts";
+import { runtimeProofResponse } from "../../../legacy/server/common/runtime-proof.ts";
+import { expandTerminalMessageForDelivery, serializeTerminalMessage } from "../../../legacy/server/common/terminal-framing.ts";
 import type { TerminalStreamServerMessage } from "../../../common/terminal.ts";
-import type { ServerRuntimeState } from "../../../server/common/server-runtime.ts";
+import type { ServerRuntimeState } from "../../../legacy/server/common/server-runtime.ts";
 
 async function responseFields(response: Response) {
   return {

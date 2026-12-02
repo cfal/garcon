@@ -1,4 +1,4 @@
-//! Ports the Git service boundary in server/runtime/git/runtime.ts.
+//! Ports the Git service boundary in legacy/server/runtime/git/runtime.ts.
 
 use std::cell::{Cell, RefCell};
 use std::io::{self, ErrorKind};

@@ -1,6 +1,6 @@
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { afterEach } from 'bun:test';
-import { AntigravityAcpEventConverter } from '../../../../server-agents/antigravity/src/agents/antigravity/antigravity-acp-event-converter.ts';
+import { AntigravityAcpEventConverter } from '../../../../legacy/server-agents/antigravity/src/agents/antigravity/antigravity-acp-event-converter.ts';
 import type { EventStep } from './event-converter.ts';
 import { packLargeText } from './event-text-runs.ts';
 

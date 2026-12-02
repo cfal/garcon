@@ -1,4 +1,4 @@
-//! Ports `server/remote/transport/rpc.ts`.
+//! Ports `legacy/server/remote/transport/rpc.ts`.
 
 use garcon_base::subscription::Subscription;
 use std::cell::{Cell, RefCell};

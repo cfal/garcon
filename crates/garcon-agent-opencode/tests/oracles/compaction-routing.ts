@@ -5,8 +5,8 @@ import {
   adoptOpenCodeCompactionPartRoute,
   compactionBoundaryRow,
   compactionEventTrigger,
-} from "../../../../server-agents/opencode/src/agents/opencode/compaction-routing.ts";
-import { OpenCodeOperationRoutes } from "../../../../server-agents/opencode/src/agents/opencode/operation-routes.ts";
+} from "../../../../legacy/server-agents/opencode/src/agents/opencode/compaction-routing.ts";
+import { OpenCodeOperationRoutes } from "../../../../legacy/server-agents/opencode/src/agents/opencode/operation-routes.ts";
 
 import { buildSession, recordingLogger, snapshotTurn } from "./turn-state.ts";
 

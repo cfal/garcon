@@ -1,5 +1,5 @@
 {
-  "module": "server/runtime/files/directory-reader.ts",
+  "module": "legacy/server/runtime/files/directory-reader.ts",
   "tests": [],
   "inputs": "crates/garcon-runtime/tests/inputs/directory-reader.jsonl",
   "guards": [],

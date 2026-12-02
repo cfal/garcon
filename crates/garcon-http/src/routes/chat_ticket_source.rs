@@ -1,4 +1,4 @@
-//! Ports `server/controller/routes/chat-ticket-source.ts`.
+//! Ports `legacy/server/controller/routes/chat-ticket-source.ts`.
 
 use std::rc::Rc;
 

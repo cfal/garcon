@@ -1,4 +1,4 @@
-//! Ports `server/controller/routes/agent-turn-receipt.ts`.
+//! Ports `legacy/server/controller/routes/agent-turn-receipt.ts`.
 
 use std::rc::Rc;
 

@@ -1,7 +1,7 @@
 {
-  "module": "server/controller/settings/generation-effective.ts",
+  "module": "legacy/server/controller/settings/generation-effective.ts",
   "tests": [
-    "server/controller/settings/__tests__/generation-effective.test.js"
+    "legacy/server/controller/settings/__tests__/generation-effective.test.js"
   ],
   "inputs": "crates/garcon-execution/tests/inputs/generation-effective.jsonl",
   "guards": [],

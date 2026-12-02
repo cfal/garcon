@@ -1,7 +1,7 @@
 {
   "module": "crates/garcon-execution/tests/support/agent-start-selection-oracle.ts",
   "tests": [
-    "server/controller/agents/__tests__/agent-start-selection-service.test.js"
+    "legacy/server/controller/agents/__tests__/agent-start-selection-service.test.js"
   ],
   "inputs": "crates/garcon-execution/tests/inputs/agent-start-selection.jsonl",
   "guards": [],

@@ -1,6 +1,6 @@
 import { UserMessage } from '../../../common/chat-types.ts';
-import { TranscriptLedgerStore } from '../../../server/controller/ledger/store.ts';
-import { inputDetail } from '../../../server/controller/ledger/input-submission.ts';
+import { TranscriptLedgerStore } from '../../../legacy/server/controller/ledger/store.ts';
+import { inputDetail } from '../../../legacy/server/controller/ledger/input-submission.ts';
 
 if (Bun.version !== '1.4.3') throw new Error(`Expected Bun 1.4.3, received ${Bun.version}`);
 

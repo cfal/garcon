@@ -6,8 +6,8 @@ import { AssistantMessage } from '../../../../common/chat-types.ts';
 import { parseChatSearchResponse } from '../../../../common/chat-search.ts';
 import { GarconProcess } from '../../../../integration-tests/support/garcon-process.ts';
 import { readDerivedIndexSnapshot } from '../../../../integration-tests/support/search-corpus-fixture.ts';
-import { transcriptViewId } from '../../../../server/controller/ledger/contracts.ts';
-import { TranscriptLedgerStore } from '../../../../server/controller/ledger/store.ts';
+import { transcriptViewId } from '../../../../legacy/server/controller/ledger/contracts.ts';
+import { TranscriptLedgerStore } from '../../../../legacy/server/controller/ledger/store.ts';
 
 const chatId = '1000000000001000';
 const view = transcriptViewId('search-surface-view');

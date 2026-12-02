@@ -2,8 +2,8 @@
 //!
 //! The controller receives a started executor's service handle from the
 //! binary that composes them and never depends on this crate
-//! (ADR-022). Ports `server/remote/worker.ts`, `server/remote/worker-cli.ts`,
-//! and `server/remote/server/`.
+//! (ADR-022). Ports `legacy/server/remote/worker.ts`, `legacy/server/remote/worker-cli.ts`,
+//! and `legacy/server/remote/server/`.
 
 pub mod cli;
 mod cli_gateway;

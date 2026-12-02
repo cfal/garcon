@@ -1,9 +1,9 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { getAuthService } from '../../../../server/controller/auth/service.ts';
-import { authenticateHttpRequest } from '../../../../server/controller/lib/http-request.ts';
-import authRoutes from '../../../../server/controller/routes/auth.ts';
+import { getAuthService } from '../../../../legacy/server/controller/auth/service.ts';
+import { authenticateHttpRequest } from '../../../../legacy/server/controller/lib/http-request.ts';
+import authRoutes from '../../../../legacy/server/controller/routes/auth.ts';
 
 const root = await mkdtemp(join(tmpdir(), 'garcon-auth-credential-order-'));
 try {

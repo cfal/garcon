@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/acp/`: the runtime shared by the ACP integrations.
+//! Ports `legacy/server-agents/common/src/acp/`: the runtime shared by the ACP integrations.
 
 pub mod agent_runtime;
 pub mod client;

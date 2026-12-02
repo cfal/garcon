@@ -1,4 +1,4 @@
-//! Ports `server/controller/chats/chat-transient-feed.ts`.
+//! Ports `legacy/server/controller/chats/chat-transient-feed.ts`.
 
 use std::{
     cell::RefCell,

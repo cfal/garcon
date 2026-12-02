@@ -1,4 +1,4 @@
-//! Ports `server/controller/routes/preambles.ts`.
+//! Ports `legacy/server/controller/routes/preambles.ts`.
 
 use std::{error::Error, rc::Rc};
 

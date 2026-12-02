@@ -1,7 +1,7 @@
 import { AssistantMessage, BashToolUseMessage, ToolResultMessage, TranscriptNoticeMessage, UserMessage } from '../../../../common/chat-types.ts';
-import { TranscriptLedgerStore } from '../../../../server/controller/ledger/store.ts';
-import { transcriptViewId } from '../../../../server/controller/ledger/contracts.ts';
-import { TokenFittingWorker } from '../../../../server/controller/chats/token-fitting/client.ts';
+import { TranscriptLedgerStore } from '../../../../legacy/server/controller/ledger/store.ts';
+import { transcriptViewId } from '../../../../legacy/server/controller/ledger/contracts.ts';
+import { TokenFittingWorker } from '../../../../legacy/server/controller/chats/token-fitting/client.ts';
 
 if (Bun.version !== '1.4.3') throw new Error(`Expected Bun 1.4.3, got ${Bun.version}`);
 const [mode, root, size = '6'] = Bun.argv.slice(2) as [string, string, string?];

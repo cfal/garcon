@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import type { AgentCatalogEntry } from '../../../../common/agents.ts';
-import type { GenerationDiscoveryAgents } from '../../../../server/controller/settings/generation-config-source.ts';
-import { resolveTitleModelQuery, type TitleModelUse } from '../../../../server/controller/settings/title-model.ts';
+import type { GenerationDiscoveryAgents } from '../../../../legacy/server/controller/settings/generation-config-source.ts';
+import { resolveTitleModelQuery, type TitleModelUse } from '../../../../legacy/server/controller/settings/title-model.ts';
 
 const catalog: AgentCatalogEntry[] = JSON.parse(readFileSync(
   new URL('../fixtures/generation-discovery-catalog.json', import.meta.url),

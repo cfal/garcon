@@ -8,14 +8,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Database } from 'bun:sqlite';
 import { AssistantMessage } from '../../../../common/chat-types.ts';
-import { TranscriptSearchService } from '../../../../server-agents/common/src/search/transcript-search-service.ts';
-import { TranscriptSearchController } from '../../../../server/controller/chats/search/controller.ts';
+import { TranscriptSearchService } from '../../../../legacy/server-agents/common/src/search/transcript-search-service.ts';
+import { TranscriptSearchController } from '../../../../legacy/server/controller/chats/search/controller.ts';
 import {
   transcriptViewId,
   type LedgerRowDraft,
   type TranscriptCommitEvent,
-} from '../../../../server/controller/ledger/contracts.ts';
-import { TranscriptLedgerStore } from '../../../../server/controller/ledger/store.ts';
+} from '../../../../legacy/server/controller/ledger/contracts.ts';
+import { TranscriptLedgerStore } from '../../../../legacy/server/controller/ledger/store.ts';
 
 type Deps = ConstructorParameters<typeof TranscriptSearchController>[0];
 

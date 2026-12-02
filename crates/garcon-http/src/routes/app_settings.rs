@@ -1,4 +1,4 @@
-//! The controller's app settings routes in `server/controller/routes/workspace.ts`.
+//! The controller's app settings routes in `legacy/server/controller/routes/workspace.ts`.
 
 use std::rc::Rc;
 

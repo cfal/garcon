@@ -1,6 +1,6 @@
-import { ControllerCliDispatcher } from '../../../../server/controller/executors/cli-dispatcher.ts';
-import { CLI_EXECUTOR_ID, cliPair } from '../../../../server/remote/__tests__/cli-fixture.ts';
-import type { RpcLane } from '../../../../server/remote/transport/rpc-lane.ts';
+import { ControllerCliDispatcher } from '../../../../legacy/server/controller/executors/cli-dispatcher.ts';
+import { CLI_EXECUTOR_ID, cliPair } from '../../../../legacy/server/remote/__tests__/cli-fixture.ts';
+import type { RpcLane } from '../../../../legacy/server/remote/transport/rpc-lane.ts';
 
 export function acceptsLane(value: unknown): value is RpcLane { return value === 'primary' || value === 'bulk'; }
 export function acceptsBody(value: unknown): value is string { return typeof value === 'string'; }

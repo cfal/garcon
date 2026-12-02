@@ -1,4 +1,4 @@
-//! Ports `server/controller/snippets/short-name-coordinator.ts`.
+//! Ports `legacy/server/controller/snippets/short-name-coordinator.ts`.
 
 use std::{collections::HashSet, future::Future, rc::Rc};
 

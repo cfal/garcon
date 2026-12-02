@@ -1,4 +1,4 @@
-//! Ports `server/remote/server/cli-gateway.ts`.
+//! Ports `legacy/server/remote/server/cli-gateway.ts`.
 
 use std::cell::{Cell, RefCell};
 use std::convert::Infallible;

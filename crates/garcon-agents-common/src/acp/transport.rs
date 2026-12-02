@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/acp/transport.ts`.
+//! Ports `legacy/server-agents/common/src/acp/transport.ts`.
 //!
 //! The child process sits behind [`AcpProcess`], which reports a write to the
 //! child's stdin as Bun's `FileSink` does: the bytes it took at once, or a

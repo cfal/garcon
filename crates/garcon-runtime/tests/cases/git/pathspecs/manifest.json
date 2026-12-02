@@ -1,7 +1,7 @@
 {
-  "module": "server/runtime/git/pathspecs.ts",
+  "module": "legacy/server/runtime/git/pathspecs.ts",
   "tests": [
-    "server/runtime/git/__tests__/pathspecs.test.js"
+    "legacy/server/runtime/git/__tests__/pathspecs.test.js"
   ],
   "inputs": null,
   "guards": [],

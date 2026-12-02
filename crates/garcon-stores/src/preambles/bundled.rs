@@ -1,4 +1,4 @@
-//! The built-ins from `server/controller/preambles/bundled.ts`.
+//! The built-ins from `legacy/server/controller/preambles/bundled.ts`.
 
 use garcon_contract::preambles::PreambleDefinition;
 use serde::{Deserialize, Serialize};

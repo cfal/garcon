@@ -1,7 +1,7 @@
 {
-  "module": "cli/schedule-definition.ts",
+  "module": "legacy/cli/schedule-definition.ts",
   "tests": [
-    "cli/__tests__/schedule-args.test.ts"
+    "legacy/cli/__tests__/schedule-args.test.ts"
   ],
   "inputs": "crates/garcon-cli/tests/inputs/schedule-definition.jsonl",
   "guards": [],
@@ -20,7 +20,7 @@
       "path": "$.args[0]",
       "type": "a ReadableStream instance",
       "where": "args",
-      "at": "cli/__tests__/schedule-args.test.ts:82:63",
+      "at": "legacy/cli/__tests__/schedule-args.test.ts:82:63",
       "fn": "readScheduleDefinitionStdin",
       "count": 2
     },
@@ -28,7 +28,7 @@
       "path": "$.args[0]",
       "type": "a ReadableStream instance",
       "where": "args",
-      "at": "cli/__tests__/schedule-args.test.ts:89:33",
+      "at": "legacy/cli/__tests__/schedule-args.test.ts:89:33",
       "fn": "readScheduleDefinitionStdin",
       "count": 1
     }

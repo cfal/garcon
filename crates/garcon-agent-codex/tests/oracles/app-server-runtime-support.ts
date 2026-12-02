@@ -1,9 +1,9 @@
-import { CodexAppServerRpcError } from '../../../../server-agents/codex/src/agents/codex/app-server/client.ts';
+import { CodexAppServerRpcError } from '../../../../legacy/server-agents/codex/src/agents/codex/app-server/client.ts';
 import {
   hasTerminalPendingFinish as originalHasTerminalPendingFinish,
   humanizeCodexAppServerError as originalHumanize,
   isUtilityOverload as originalIsUtilityOverload,
-} from '../../../../server-agents/codex/src/agents/codex/app-server/runtime-support.ts';
+} from '../../../../legacy/server-agents/codex/src/agents/codex/app-server/runtime-support.ts';
 
 export {
   denialResponseForRequest,
@@ -11,7 +11,7 @@ export {
   isCapacityError,
   isTerminalSessionStatus,
   mergeFinishOptions,
-} from '../../../../server-agents/codex/src/agents/codex/app-server/runtime-support.ts';
+} from '../../../../legacy/server-agents/codex/src/agents/codex/app-server/runtime-support.ts';
 
 type NativeError = { message: string; rpcCode?: number; data?: unknown };
 

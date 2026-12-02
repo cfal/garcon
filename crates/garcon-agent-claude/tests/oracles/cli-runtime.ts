@@ -1,8 +1,8 @@
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import type { AgentRuntimeEvent } from '../../../../server-agents/common/src/execution/runtime-events.ts';
-import { ClaudeCliRuntime } from '../../../../server-agents/claude/src/agents/claude/claude-cli.ts';
-import { ClaudeCliVersionProbe } from '../../../../server-agents/claude/src/agents/claude/cli-version.ts';
+import type { AgentRuntimeEvent } from '../../../../legacy/server-agents/common/src/execution/runtime-events.ts';
+import { ClaudeCliRuntime } from '../../../../legacy/server-agents/claude/src/agents/claude/claude-cli.ts';
+import { ClaudeCliVersionProbe } from '../../../../legacy/server-agents/claude/src/agents/claude/cli-version.ts';
 
 const [binary, projectPath] = process.argv.slice(2);
 const noop = () => undefined;

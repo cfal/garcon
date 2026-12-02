@@ -1,4 +1,4 @@
-import { TelegramSettingsStore } from '../../../server/controller/notifications/telegram-settings-store.ts';
+import { TelegramSettingsStore } from '../../../legacy/server/controller/notifications/telegram-settings-store.ts';
 
 const [action, path] = Bun.argv.slice(2);
 const store = new TelegramSettingsStore(path);

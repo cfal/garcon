@@ -1,7 +1,7 @@
 {
   "module": "crates/garcon-execution/tests/support/attachment-admission-oracle.ts",
   "tests": [
-    "server/controller/attachments/__tests__/support.test.js"
+    "legacy/server/controller/attachments/__tests__/support.test.js"
   ],
   "inputs": "crates/garcon-execution/tests/inputs/attachment-admission.jsonl",
   "guards": [],

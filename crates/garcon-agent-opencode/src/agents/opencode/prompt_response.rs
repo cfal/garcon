@@ -1,4 +1,4 @@
-//! Ports `server-agents/opencode/src/agents/opencode/prompt-response.ts`.
+//! Ports `legacy/server-agents/opencode/src/agents/opencode/prompt-response.ts`.
 
 use std::error::Error;
 

@@ -1,8 +1,8 @@
-import { AgentCallError } from '../../../../server-agents/interface/src/index.ts';
-import { ExecutorSessionLostError } from '../../../../server/common/executor-disconnect.ts';
-import { AgentRuntimeRouter } from '../../../../server/controller/agents/runtime-router.ts';
-import { createRuntimeTranscriptFixture } from '../../../../server/controller/agents/__tests__/runtime-router-test-fixture.js';
-import { permissionResponse } from '../../../../server/controller/agents/__tests__/producer-fixture.ts';
+import { AgentCallError } from '../../../../legacy/server-agents/interface/src/index.ts';
+import { ExecutorSessionLostError } from '../../../../legacy/server/common/executor-disconnect.ts';
+import { AgentRuntimeRouter } from '../../../../legacy/server/controller/agents/runtime-router.ts';
+import { createRuntimeTranscriptFixture } from '../../../../legacy/server/controller/agents/__tests__/runtime-router-test-fixture.js';
+import { permissionResponse } from '../../../../legacy/server/controller/agents/__tests__/producer-fixture.ts';
 
 const CHAT = 'chat-1';
 const OCCURRENCE = 'incarnation-1';

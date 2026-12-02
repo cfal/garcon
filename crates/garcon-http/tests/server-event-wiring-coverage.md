@@ -1,6 +1,6 @@
 # Server event wiring test disposition
 
-Source: [server-event-wiring.test.js](../../../server/controller/__tests__/server-event-wiring.test.js).
+Source: [server-event-wiring.test.js](../../../legacy/server/controller/__tests__/server-event-wiring.test.js).
 All 63 source declarations have Rust counterparts, covering the 97 Bun test
 variants. Parameterized titles are shown as written.
 

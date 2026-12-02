@@ -1,7 +1,7 @@
 {
-  "module": "cli/terminal-receipt.ts",
+  "module": "legacy/cli/terminal-receipt.ts",
   "tests": [
-    "cli/__tests__/terminal-receipt.test.ts"
+    "legacy/cli/__tests__/terminal-receipt.test.ts"
   ],
   "inputs": null,
   "guards": [
@@ -20,7 +20,7 @@
       "path": "$.args[1].accepted",
       "type": "a function",
       "where": "args",
-      "at": "cli/__tests__/terminal-receipt.test.ts:14:5",
+      "at": "legacy/cli/__tests__/terminal-receipt.test.ts:14:5",
       "fn": "writeTerminalResult",
       "count": 1
     }

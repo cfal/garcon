@@ -1,4 +1,4 @@
-//! Ports `server/runtime/files/errors.ts`.
+//! Ports `legacy/server/runtime/files/errors.ts`.
 
 use std::error::Error;
 

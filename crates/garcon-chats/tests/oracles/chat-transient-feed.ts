@@ -1,5 +1,5 @@
 import { BashToolUseMessage } from '../../../../common/chat-types.ts';
-import { ChatTransientFeedStore } from '../../../../server/controller/chats/chat-transient-feed.ts';
+import { ChatTransientFeedStore } from '../../../../legacy/server/controller/chats/chat-transient-feed.ts';
 
 const chatId = '1000000000000001';
 const viewId = 'view-1';

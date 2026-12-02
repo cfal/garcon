@@ -1,4 +1,4 @@
-//! Ports `server/controller/pull-request-reviews/setup.ts`.
+//! Ports `legacy/server/controller/pull-request-reviews/setup.ts`.
 
 use garcon_base::{reference_retention::RetainReferences, tracked_tasks::TrackedTasks};
 use std::{cell::Cell, path::Path, rc::Rc};

@@ -145,7 +145,7 @@ impl ControllerResources {
             [executors.persistence()]
         ));
         // The original quiesces executors, drains background work, then disposes
-        // executors and flushes stores (server/controller/server.ts:903,930-957).
+        // executors and flushes stores (legacy/server/controller/server.ts:903,930-957).
         drain!("executor change cleanup", async {
             if let Some(chats) = &self.chats {
                 chats.execution.runtime.manager.drain_mutations().await;

@@ -1,7 +1,7 @@
 {
-  "module": "server-agents/cursor/src/agents/cursor/cursor-native-path.ts",
+  "module": "legacy/server-agents/cursor/src/agents/cursor/cursor-native-path.ts",
   "tests": [
-    "server-agents/cursor/src/agents/cursor/__tests__/native-path.test.js"
+    "legacy/server-agents/cursor/src/agents/cursor/__tests__/native-path.test.js"
   ],
   "inputs": "crates/garcon-agent-cursor/tests/inputs/native-path.jsonl",
   "guards": [],

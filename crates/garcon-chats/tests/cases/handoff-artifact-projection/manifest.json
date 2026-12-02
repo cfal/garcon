@@ -1,5 +1,5 @@
 {
-  "module": "server/controller/chats/handoff-artifact/projection.ts",
+  "module": "legacy/server/controller/chats/handoff-artifact/projection.ts",
   "tests": [
     "crates/garcon-chats/tests/oracles/handoff-artifact.cases.ts"
   ],
@@ -27,7 +27,7 @@
       "path": "$.args[0].cost",
       "type": "a function",
       "where": "args",
-      "at": "server/controller/chats/handoff-artifact/xml.ts:45:26",
+      "at": "legacy/server/controller/chats/handoff-artifact/xml.ts:45:26",
       "fn": "selectHandoffArtifactEntries",
       "count": 1
     },
@@ -35,7 +35,7 @@
       "path": "$.args[0].cost",
       "type": "a function",
       "where": "args",
-      "at": "server/controller/chats/handoff-artifact/xml.ts:64:25",
+      "at": "legacy/server/controller/chats/handoff-artifact/xml.ts:64:25",
       "fn": "selectHandoffArtifactEntries",
       "count": 1
     }

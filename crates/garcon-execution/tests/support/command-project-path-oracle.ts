@@ -3,8 +3,8 @@ import {
   resolveStartProjectPath,
   resolveUpdatedProjectPath,
   StartProjectUnavailableError,
-} from '../../../../server/controller/lib/command-project-path.ts';
-import { CommandValidationError } from '../../../../server/controller/lib/command-validation-error.ts';
+} from '../../../../legacy/server/controller/lib/command-project-path.ts';
+import { CommandValidationError } from '../../../../legacy/server/controller/lib/command-validation-error.ts';
 
 export async function projectPathCommandTrace(
   operation: 'start' | 'update',

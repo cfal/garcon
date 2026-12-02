@@ -1,4 +1,4 @@
-//! Ports `server/controller/settings/folder-store.ts` on the shared settings write lock.
+//! Ports `legacy/server/controller/settings/folder-store.ts` on the shared settings write lock.
 
 use std::{error::Error, rc::Rc};
 

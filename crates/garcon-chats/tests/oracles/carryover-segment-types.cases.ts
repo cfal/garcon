@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { isCarryOverSegmentId, parseCarryOverSegmentIndex } from '../../../../server/controller/chats/carryover/segment-types.ts';
+import { isCarryOverSegmentId, parseCarryOverSegmentIndex } from '../../../../legacy/server/controller/chats/carryover/segment-types.ts';
 
 const id = '12345678-1234-4123-8123-123456789abc';
 const other = '12345678-1234-4123-8123-123456789abd';

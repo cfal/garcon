@@ -1,4 +1,4 @@
-//! Ports `server/remote/transport/message-queue-budget.ts`.
+//! Ports `legacy/server/remote/transport/message-queue-budget.ts`.
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;

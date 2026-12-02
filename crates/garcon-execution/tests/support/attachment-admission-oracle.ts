@@ -1,5 +1,5 @@
-import { assertAttachmentsSupported, type AttachmentAgentCapabilities } from '../../../../server/controller/attachments/support.ts';
-import { CommandValidationError } from '../../../../server/controller/lib/command-validation-error.ts';
+import { assertAttachmentsSupported, type AttachmentAgentCapabilities } from '../../../../legacy/server/controller/attachments/support.ts';
+import { CommandValidationError } from '../../../../legacy/server/controller/lib/command-validation-error.ts';
 
 export function attachmentAdmissionTrace(scenario: string, fileData = 'data:text/csv;base64,YWJj') {
   const calls: unknown[] = [];

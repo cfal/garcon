@@ -1,7 +1,7 @@
 import { UserMessage } from '../../../common/chat-types.ts';
-import { transcriptViewId, type LedgerRowDraft } from '../../../server/controller/ledger/contracts.ts';
-import { inputDetail } from '../../../server/controller/ledger/input-submission.ts';
-import { encodeDrafts, materializeRows } from '../../../server/controller/ledger/staging-views.ts';
+import { transcriptViewId, type LedgerRowDraft } from '../../../legacy/server/controller/ledger/contracts.ts';
+import { inputDetail } from '../../../legacy/server/controller/ledger/input-submission.ts';
+import { encodeDrafts, materializeRows } from '../../../legacy/server/controller/ledger/staging-views.ts';
 
 type Row = { kind: 'notice'; content: string } | { kind: 'input'; content: string; id: string | null };
 const at = '2026-11-28T09:00:00.000Z';

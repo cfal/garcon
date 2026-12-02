@@ -1,9 +1,9 @@
 import { isRecord } from '../../../../common/json.ts';
-import { carryOverRevision } from '../../../../server/controller/chats/carryover/segments.ts';
-import { projectChatActivityStatus } from '../../../../server/controller/chats/chat-activity-status.ts';
-import { classifyOrderGroup } from '../../../../server/controller/chats/chat-list-projector.ts';
-import { resolveChatTitle } from '../../../../server/controller/chats/chat-title.ts';
-import { parseCarryOverSegmentRefs } from '../../../../server/controller/chats/registry-entry-codec.ts';
+import { carryOverRevision } from '../../../../legacy/server/controller/chats/carryover/segments.ts';
+import { projectChatActivityStatus } from '../../../../legacy/server/controller/chats/chat-activity-status.ts';
+import { classifyOrderGroup } from '../../../../legacy/server/controller/chats/chat-list-projector.ts';
+import { resolveChatTitle } from '../../../../legacy/server/controller/chats/chat-title.ts';
+import { parseCarryOverSegmentRefs } from '../../../../legacy/server/controller/chats/registry-entry-codec.ts';
 
 export { carryOverRevision, projectChatActivityStatus, resolveChatTitle };
 

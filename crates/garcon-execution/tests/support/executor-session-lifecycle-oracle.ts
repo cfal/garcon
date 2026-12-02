@@ -1,16 +1,16 @@
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { AgentDirectory, type ExecutionIntegrationDirectory } from '../../../../server/controller/agents/directory.ts';
-import { AgentEventBus } from '../../../../server/controller/agents/event-bus.ts';
-import { AgentRuntimeRouter } from '../../../../server/controller/agents/runtime-router.ts';
-import { ApiProviderEndpointResolver } from '../../../../server/controller/api-providers/endpoint-resolver.ts';
-import { ChatRegistry } from '../../../../server/controller/chats/store.ts';
-import { TranscriptAdoptionService } from '../../../../server/controller/ledger/adoption.ts';
-import { TranscriptLedgerService } from '../../../../server/controller/ledger/service.ts';
-import { TranscriptLedgerStore } from '../../../../server/controller/ledger/store.ts';
-import { integrationFixture } from '../../../../server/remote/__tests__/integration-fixture.ts';
-import { IntegrationRegistry } from '../../../../server/runtime/agents/integration-registry.ts';
+import { AgentDirectory, type ExecutionIntegrationDirectory } from '../../../../legacy/server/controller/agents/directory.ts';
+import { AgentEventBus } from '../../../../legacy/server/controller/agents/event-bus.ts';
+import { AgentRuntimeRouter } from '../../../../legacy/server/controller/agents/runtime-router.ts';
+import { ApiProviderEndpointResolver } from '../../../../legacy/server/controller/api-providers/endpoint-resolver.ts';
+import { ChatRegistry } from '../../../../legacy/server/controller/chats/store.ts';
+import { TranscriptAdoptionService } from '../../../../legacy/server/controller/ledger/adoption.ts';
+import { TranscriptLedgerService } from '../../../../legacy/server/controller/ledger/service.ts';
+import { TranscriptLedgerStore } from '../../../../legacy/server/controller/ledger/store.ts';
+import { integrationFixture } from '../../../../legacy/server/remote/__tests__/integration-fixture.ts';
+import { IntegrationRegistry } from '../../../../legacy/server/runtime/agents/integration-registry.ts';
 
 const REMOTE = '11111111-1111-4111-8111-111111111111';
 const OTHER = '22222222-2222-4222-8222-222222222222';

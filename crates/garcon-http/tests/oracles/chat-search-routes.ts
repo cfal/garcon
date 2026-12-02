@@ -1,7 +1,7 @@
 import { chatIdCreatedAt } from '../../../../common/chat-id.ts';
-import { TranscriptSearchUnavailableError } from '../../../../server/controller/chats/search/errors.ts';
-import { TranscriptSearchSettingsError } from '../../../../server/controller/chats/search/settings-coordinator.ts';
-import { createChatSearchRoutes } from '../../../../server/controller/routes/chat-search-routes.ts';
+import { TranscriptSearchUnavailableError } from '../../../../legacy/server/controller/chats/search/errors.ts';
+import { TranscriptSearchSettingsError } from '../../../../legacy/server/controller/chats/search/settings-coordinator.ts';
+import { createChatSearchRoutes } from '../../../../legacy/server/controller/routes/chat-search-routes.ts';
 
 type Deps = Parameters<typeof createChatSearchRoutes>[0];
 const ids = ['1000000000001000', '1000000000002000'];

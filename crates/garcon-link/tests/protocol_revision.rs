@@ -4,7 +4,7 @@ use garcon_link::rpc_protocol::EXECUTOR_PROTOCOL_REVISION;
 
 #[test]
 fn executor_protocol_revision_matches_the_typescript_source() {
-    let source = include_str!("../../../server/remote/transport/rpc-protocol.ts");
+    let source = include_str!("../../../legacy/server/remote/transport/rpc-protocol.ts");
     let mut declarations = source.lines().filter_map(|line| {
         line.trim()
             .strip_prefix("export const EXECUTOR_PROTOCOL_REVISION")

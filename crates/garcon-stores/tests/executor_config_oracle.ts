@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { ExecutorConfigStore } from '../../../server/controller/executors/config-store.ts';
+import { ExecutorConfigStore } from '../../../legacy/server/controller/executors/config-store.ts';
 
 const [mode, workspace] = Bun.argv.slice(2);
 const store = new ExecutorConfigStore(workspace);

@@ -2,9 +2,9 @@
 
 ## Original and front door
 
-`server/controller/lib/http-compression.ts:68-154,259-375` handles
+`legacy/server/controller/lib/http-compression.ts:68-154,259-375` handles
 range selection, eligibility, negotiation, streaming compression and
-headers. `server/controller/lib/http-route.ts:130-134` runs it after
+headers. `legacy/server/controller/lib/http-route.ts:130-134` runs it after
 the route. `crates/garcon-server/src/compression.rs` buffers the complete native
 response; range requests fall back to Bun under ADR-005.
 

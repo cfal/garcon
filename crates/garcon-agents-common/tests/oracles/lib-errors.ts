@@ -1,7 +1,7 @@
 import {
   errorMessage as originalErrorMessage,
   hasNodeErrorCode as originalHasNodeErrorCode,
-} from "../../../../server-agents/common/src/lib/errors.ts";
+} from "../../../../legacy/server-agents/common/src/lib/errors.ts";
 
 export const errorMessage = (error: unknown) => originalErrorMessage(error);
 

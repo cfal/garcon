@@ -1,7 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { AgentOwnershipJournal } from '../../../../server/controller/chats/agent-ownership-journal.ts';
-import { ChatRegistry } from '../../../../server/controller/chats/store.ts';
+import { AgentOwnershipJournal } from '../../../../legacy/server/controller/chats/agent-ownership-journal.ts';
+import { ChatRegistry } from '../../../../legacy/server/controller/chats/store.ts';
 
 if (Bun.version !== '1.4.3') throw new Error(`Expected Bun 1.4.3, got ${Bun.version}`);
 

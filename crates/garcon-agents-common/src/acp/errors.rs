@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/acp/errors.ts`.
+//! Ports `legacy/server-agents/common/src/acp/errors.ts`.
 
 use std::error::Error;
 use std::fmt;

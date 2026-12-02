@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import { chmod, readFile, writeFile } from 'node:fs/promises';
 import { delimiter, join } from 'node:path';
-import { RemoteExecutorClient } from '../../../../server/remote/client/executor-client.js';
-import { WebSocketLink } from '../../../../server/remote/transport/websocket-link.js';
+import { RemoteExecutorClient } from '../../../../legacy/server/remote/client/executor-client.js';
+import { WebSocketLink } from '../../../../legacy/server/remote/transport/websocket-link.js';
 
 const [binary, root] = process.argv.slice(2) as [string, string];
 const capture = join(root, 'children.jsonl');

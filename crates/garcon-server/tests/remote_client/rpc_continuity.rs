@@ -1,4 +1,4 @@
-//! Mirrors server/remote/transport/__tests__/rpc-continuity.test.ts.
+//! Mirrors legacy/server/remote/transport/__tests__/rpc-continuity.test.ts.
 
 use crate::{remote_fault_test, support::remote_faults};
 

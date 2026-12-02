@@ -1,4 +1,4 @@
-//! Ports `server/remote/transport/rpc-protocol.ts`.
+//! Ports `legacy/server/remote/transport/rpc-protocol.ts`.
 
 use garcon_contract::agent_integration::{
     AgentDescriptor, AgentSettingDescriptor, AgentSettingsEnvelope,

@@ -1,7 +1,7 @@
-import { DomainError } from "../../../../server/common/domain-error.js";
-import { ProjectBoundaryError } from "../../../../server/common/path-boundary.js";
-import { directoryCreationUnsupported } from "../../../../server/runtime/files/directory-creation.js";
-import { directoryCreationError, fileOperationError, fileRevisionConflict } from "../../../../server/runtime/files/errors.js";
+import { DomainError } from "../../../../legacy/server/common/domain-error.js";
+import { ProjectBoundaryError } from "../../../../legacy/server/common/path-boundary.js";
+import { directoryCreationUnsupported } from "../../../../legacy/server/runtime/files/directory-creation.js";
+import { directoryCreationError, fileOperationError, fileRevisionConflict } from "../../../../legacy/server/runtime/files/errors.js";
 
 function fields(error: unknown) {
   if (!(error instanceof DomainError)) throw new Error("Expected a mapped domain error");

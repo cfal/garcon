@@ -1,4 +1,4 @@
-//! Ports `server/controller/chats/agent-delegation.ts`.
+//! Ports `legacy/server/controller/chats/agent-delegation.ts`.
 
 pub fn is_direct_delegated_child(
     source_chat_id: &str,

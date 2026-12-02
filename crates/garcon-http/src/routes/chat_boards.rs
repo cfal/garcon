@@ -1,4 +1,4 @@
-//! Ports `server/controller/routes/chat-boards.ts`.
+//! Ports `legacy/server/controller/routes/chat-boards.ts`.
 
 use std::{error::Error, rc::Rc};
 

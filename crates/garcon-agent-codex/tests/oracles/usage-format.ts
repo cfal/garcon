@@ -3,7 +3,7 @@ import {
   createCodexUsageState,
   parseCodexUsageLine,
   type CodexUsageState,
-} from '../../../../server-agents/codex/src/agents/codex/usage-format.ts';
+} from '../../../../legacy/server-agents/codex/src/agents/codex/usage-format.ts';
 
 export function validUsageState(state: CodexUsageState): boolean {
   const speeds: readonly unknown[] = [null, 'standard', 'fast', 'ultrafast', 'flex', 'unknown'];

@@ -1,6 +1,6 @@
 import { join } from 'node:path';
-import { AgentIntegrationError } from '../../../../server-agents/interface/src/errors.ts';
-import { CliUpdateService } from '../../../../server-agents/common/src/cli-update/cli-update-service.ts';
+import { AgentIntegrationError } from '../../../../legacy/server-agents/interface/src/errors.ts';
+import { CliUpdateService } from '../../../../legacy/server-agents/common/src/cli-update/cli-update-service.ts';
 
 const root = process.argv[2]!;
 const environmentErrorMode = process.argv[3] === 'environment-error';

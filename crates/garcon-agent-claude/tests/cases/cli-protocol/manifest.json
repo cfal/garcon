@@ -1,5 +1,5 @@
 {
-  "module": "server-agents/claude/src/agents/claude/cli-protocol.ts",
+  "module": "legacy/server-agents/claude/src/agents/claude/cli-protocol.ts",
   "tests": [],
   "inputs": "crates/garcon-agent-claude/tests/inputs/cli-protocol.jsonl",
   "guards": [],

@@ -1,4 +1,4 @@
-//! Ports `server/remote/transport/cli-protocol.ts`.
+//! Ports `legacy/server/remote/transport/cli-protocol.ts`.
 
 use garcon_base::domain_error::DomainError;
 use garcon_contract::api_providers::is_api_provider_id;

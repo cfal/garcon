@@ -6,4 +6,4 @@
 export {
   buildOpenCodeServerEnv,
   mergeOpenCodeConfigContent,
-} from "../../../../server-agents/opencode/src/agents/opencode/server-instance.ts";
+} from "../../../../legacy/server-agents/opencode/src/agents/opencode/server-instance.ts";

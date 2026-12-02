@@ -3,7 +3,7 @@ import {
   connectNoiseWebSocket,
   createNoiseServer,
   type NoiseSocketData,
-} from "../../../../../../server/node_modules/@cfal/noise-ws/src/index.ts";
+} from "../../../../../../legacy/server/node_modules/@cfal/noise-ws/src/index.ts";
 
 assert.equal(Bun.version, "1.4.3");
 const psk = Buffer.alloc(32, 42);

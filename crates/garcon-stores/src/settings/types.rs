@@ -1,4 +1,4 @@
-//! Durable settings records from `server/controller/settings/types.ts`.
+//! Durable settings records from `legacy/server/controller/settings/types.ts`.
 
 use garcon_contract::settings::{
     RecentAgentSetting, RemoteExecutionDefaults, RemoteFeatureSettings,

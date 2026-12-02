@@ -1,7 +1,7 @@
 {
-  "module": "server-agents/codex/src/agents/codex/app-server/request-builders.ts",
+  "module": "legacy/server-agents/codex/src/agents/codex/app-server/request-builders.ts",
   "tests": [
-    "server-agents/codex/src/agents/codex/app-server/__tests__/build-user-input.test.js"
+    "legacy/server-agents/codex/src/agents/codex/app-server/__tests__/build-user-input.test.js"
   ],
   "inputs": "crates/garcon-agent-codex/tests/inputs/app-server-request-builders.jsonl",
   "guards": [],

@@ -1,5 +1,5 @@
-import { generateChatTitleFromMessage, maybeGenerateChatTitle } from '../../../../server/controller/chats/title-generator.ts';
-import type { TitleModelAgents } from '../../../../server/controller/settings/title-model.ts';
+import { generateChatTitleFromMessage, maybeGenerateChatTitle } from '../../../../legacy/server/controller/chats/title-generator.ts';
+import type { TitleModelAgents } from '../../../../legacy/server/controller/settings/title-model.ts';
 
 export async function titleGeneratorTrace(input: {
   readonly automatic: boolean;

@@ -1,4 +1,4 @@
-//! Ports `server/remote/listener-secret.ts`.
+//! Ports `legacy/server/remote/listener-secret.ts`.
 
 use garcon_base::executor_connection_url::create_executor_secret;
 use garcon_base::json_file_store::{JsonFileStore, JsonWriteOptions};

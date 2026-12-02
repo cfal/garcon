@@ -1,4 +1,4 @@
-//! Ports `server/runtime/files/directory-reader.ts`.
+//! Ports `legacy/server/runtime/files/directory-reader.ts`.
 
 use std::cmp::Ordering;
 use std::time::UNIX_EPOCH;

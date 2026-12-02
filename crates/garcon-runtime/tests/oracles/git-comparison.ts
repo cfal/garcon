@@ -1,11 +1,11 @@
-import { createGitOperations } from '../../../../server/runtime/git/git-service.js';
-import { assertRealWithinBase, ProjectBoundaryError } from '../../../../server/common/path-boundary.js';
-import { GitDomainError } from '../../../../server/runtime/git/git-domain-error.js';
+import { createGitOperations } from '../../../../legacy/server/runtime/git/git-service.js';
+import { assertRealWithinBase, ProjectBoundaryError } from '../../../../legacy/server/common/path-boundary.js';
+import { GitDomainError } from '../../../../legacy/server/runtime/git/git-domain-error.js';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type {
   GitComparisonFreshnessOptions, GitComparisonSnapshotOptions,
-} from '../../../../server/runtime/git/types.js';
+} from '../../../../legacy/server/runtime/git/types.js';
 
 if (Bun.version !== '1.4.3') throw new Error('The Git comparison oracle requires Bun 1.4.3');
 

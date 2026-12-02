@@ -1,4 +1,4 @@
-//! Ports `server/controller/preambles/catalog-budget.ts`.
+//! Ports `legacy/server/controller/preambles/catalog-budget.ts`.
 
 use std::collections::{HashMap, HashSet};
 

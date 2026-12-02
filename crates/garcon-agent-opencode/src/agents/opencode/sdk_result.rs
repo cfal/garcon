@@ -1,4 +1,4 @@
-//! Ports `server-agents/opencode/src/agents/opencode/sdk-result.ts`.
+//! Ports `legacy/server-agents/opencode/src/agents/opencode/sdk-result.ts`.
 
 use std::{fmt, ops::Deref};
 

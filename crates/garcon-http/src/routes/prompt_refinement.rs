@@ -1,4 +1,4 @@
-//! Ports `server/controller/routes/prompt-refinement.ts`.
+//! Ports `legacy/server/controller/routes/prompt-refinement.ts`.
 
 use std::rc::Rc;
 

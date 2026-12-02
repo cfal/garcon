@@ -8,22 +8,22 @@ regenerated on 1.4.3 is byte-identical.
 ## Where the original uses it
 
 - Compact output: 226 `JSON.stringify(x)` sites, for example
-  `server/controller/ws/utils.ts:14` (`sendWebSocketJson`), and 184 `Response.json(x)`
-  sites, for example `server/controller/routes/auth.ts:49`. `Response.json(x)` writes
+  `legacy/server/controller/ws/utils.ts:14` (`sendWebSocketJson`), and 184 `Response.json(x)`
+  sites, for example `legacy/server/controller/routes/auth.ts:49`. `Response.json(x)` writes
   the text `JSON.stringify(x)` writes (checked on numbers, escapes, key order,
   `undefined`, and `toJSON`).
-- Indented files: `server/common/json-file-store.ts:119` and
-  `server-agents/common/src/lib/json-file-store.ts:13` write
-  `JSON.stringify(value, null, 2) + "\n"`. `server/controller/app-title.ts:66` indents
-  with a tab. `cli/transcript-message-format.ts:20` passes a replacer function.
-- Input: `server/common/http-body.ts:20` (request bodies),
-  `server/common/stored-json.ts:12` (state files),
-  `server/controller/ws/server-sockets.ts:86` (socket messages). None passes a
+- Indented files: `legacy/server/common/json-file-store.ts:119` and
+  `legacy/server-agents/common/src/lib/json-file-store.ts:13` write
+  `JSON.stringify(value, null, 2) + "\n"`. `legacy/server/controller/app-title.ts:66` indents
+  with a tab. `legacy/cli/transcript-message-format.ts:20` passes a replacer function.
+- Input: `legacy/server/common/http-body.ts:20` (request bodies),
+  `legacy/server/common/stored-json.ts:12` (state files),
+  `legacy/server/controller/ws/server-sockets.ts:86` (socket messages). None passes a
   reviver. Each of the three replaces a parse error with a fixed message
   (`Malformed JSON`, or `<name> is not valid JSON`), so parse error text is not
   contract at those edges.
 - Strings: 31 `.sort()` calls without a comparator; code-unit limits such as
-  `server/controller/chats/title-generator.ts:88` (`.slice(0, 120)` on a title).
+  `legacy/server/controller/chats/title-generator.ts:88` (`.slice(0, 120)` on a title).
 
 ## Behavior the port must keep
 

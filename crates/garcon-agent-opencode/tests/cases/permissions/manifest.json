@@ -1,7 +1,7 @@
 {
-  "module": "server-agents/opencode/src/agents/opencode/permissions.ts",
+  "module": "legacy/server-agents/opencode/src/agents/opencode/permissions.ts",
   "tests": [
-    "server-agents/opencode/src/agents/opencode/__tests__/permissions.test.js"
+    "legacy/server-agents/opencode/src/agents/opencode/__tests__/permissions.test.js"
   ],
   "inputs": null,
   "guards": [],
@@ -12,7 +12,7 @@
       "path": "$.args[0].logger.debug",
       "type": "a function",
       "where": "args",
-      "at": "server-agents/opencode/src/agents/opencode/opencode.ts:155:27",
+      "at": "legacy/server-agents/opencode/src/agents/opencode/opencode.ts:155:27",
       "fn": "new OpenCodeDecisionController",
       "count": 5
     }

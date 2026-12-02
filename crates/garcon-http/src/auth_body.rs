@@ -1,4 +1,4 @@
-//! Ports `server/controller/auth/http.ts`.
+//! Ports `legacy/server/controller/auth/http.ts`.
 
 use std::cell::Cell;
 use std::error::Error;

@@ -4,8 +4,8 @@ import { dirname } from 'node:path';
 import { Database } from 'bun:sqlite';
 import {
   cursorAcpStoreDbPath, cursorStreamJsonStoreDbPath, loadImportableCursorChatMessagesBySessionId,
-} from '../../../../server-agents/cursor/src/agents/cursor/history-loader.ts';
-import { diagnosticErrorCode } from '../../../../server/common/errors.ts';
+} from '../../../../legacy/server-agents/cursor/src/agents/cursor/history-loader.ts';
+import { diagnosticErrorCode } from '../../../../legacy/server/common/errors.ts';
 
 const [home, project, scenario] = process.argv.slice(2);
 if (!home || !project || !scenario) throw new Error('Expected synthetic home, project and scenario');

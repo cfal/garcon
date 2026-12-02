@@ -1,13 +1,13 @@
 import crypto from 'node:crypto';
-import { assertExecutionOpen } from '../../../../server-agents/common/src/execution/admission.ts';
-import { createAgentProducerAdapter } from '../../../../server-agents/common/src/execution/producer-adapter.ts';
-import { createAgentResourceRef } from '../../../../server-agents/interface/src/contracts/resources.ts';
-import { DomainError } from '../../../../server/common/domain-error.ts';
-import { KeyedPromiseLock } from '../../../../server/common/keyed-lock.ts';
-import { ChatExecutionCoordinator } from '../../../../server/controller/chat-execution/chat-execution-coordinator.ts';
-import { InMemoryChatExecutionControlRepository } from '../../../../server/controller/chat-execution/chat-execution-control-repository.ts';
-import { ChatCommandSettlement } from '../../../../server/controller/commands/chat-command-settlement.ts';
-import { CommandLedger } from '../../../../server/controller/commands/command-ledger.ts';
+import { assertExecutionOpen } from '../../../../legacy/server-agents/common/src/execution/admission.ts';
+import { createAgentProducerAdapter } from '../../../../legacy/server-agents/common/src/execution/producer-adapter.ts';
+import { createAgentResourceRef } from '../../../../legacy/server-agents/interface/src/contracts/resources.ts';
+import { DomainError } from '../../../../legacy/server/common/domain-error.ts';
+import { KeyedPromiseLock } from '../../../../legacy/server/common/keyed-lock.ts';
+import { ChatExecutionCoordinator } from '../../../../legacy/server/controller/chat-execution/chat-execution-coordinator.ts';
+import { InMemoryChatExecutionControlRepository } from '../../../../legacy/server/controller/chat-execution/chat-execution-control-repository.ts';
+import { ChatCommandSettlement } from '../../../../legacy/server/controller/commands/chat-command-settlement.ts';
+import { CommandLedger } from '../../../../legacy/server/controller/commands/command-ledger.ts';
 
 const CHAT = 'chat-1';
 const VIEW = 'view-1';

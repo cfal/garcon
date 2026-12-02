@@ -1,7 +1,7 @@
 {
-  "module": "server/runtime/gh/gh-status.ts",
+  "module": "legacy/server/runtime/gh/gh-status.ts",
   "tests": [
-    "server/runtime/gh/__tests__/gh-status.test.js"
+    "legacy/server/runtime/gh/__tests__/gh-status.test.js"
   ],
   "inputs": null,
   "guards": [],

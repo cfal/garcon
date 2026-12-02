@@ -1,6 +1,6 @@
 import { afterAll, mock } from 'bun:test';
-import * as transitions from '../../../../server/controller/chat-execution/chat-execution-control-transitions.ts';
-import type { TransitionContext } from '../../../../server/controller/chat-execution/chat-execution-control-transitions.ts';
+import * as transitions from '../../../../legacy/server/controller/chat-execution/chat-execution-control-transitions.ts';
+import type { TransitionContext } from '../../../../legacy/server/controller/chat-execution/chat-execution-control-transitions.ts';
 
 const destination = process.env.GARCON_EXECUTION_CONTROL_INPUTS;
 if (!destination) throw new Error('Set GARCON_EXECUTION_CONTROL_INPUTS to the generated input path');
@@ -40,10 +40,10 @@ const wrapped = Object.fromEntries(Object.entries(transitions).map(([name, trans
   },
 ]));
 
-mock.module('../../../../server/controller/chat-execution/chat-execution-control-transitions.ts',
+mock.module('../../../../legacy/server/controller/chat-execution/chat-execution-control-transitions.ts',
   () => wrapped);
 
-await import('../../../../server/controller/chat-execution/__tests__/chat-execution-control-transitions.test.js');
+await import('../../../../legacy/server/controller/chat-execution/__tests__/chat-execution-control-transitions.test.js');
 
 afterAll(async () => {
   const extra = await Bun.file(new URL('../inputs/transition-boundaries.jsonl', import.meta.url)).text();

@@ -1,4 +1,4 @@
-//! Ports `server-agents/amp/src/config.ts`.
+//! Ports `legacy/server-agents/amp/src/config.ts`.
 
 use std::rc::Rc;
 

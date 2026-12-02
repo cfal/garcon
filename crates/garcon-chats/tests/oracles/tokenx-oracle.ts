@@ -1,7 +1,7 @@
-import { estimateHandoffTokens } from '../../../../server/controller/chats/token-fitting/budget.ts';
+import { estimateHandoffTokens } from '../../../../legacy/server/controller/chats/token-fitting/budget.ts';
 
 if (Bun.version !== '1.4.3') throw new Error(`Expected Bun 1.4.3, got ${Bun.version}`);
-const pkg = await Bun.file(new URL('../../../../server/node_modules/tokenx/package.json', import.meta.url)).json();
+const pkg = await Bun.file(new URL('../../../../legacy/server/node_modules/tokenx/package.json', import.meta.url)).json();
 if (pkg.version !== '2.1.1') throw new Error(`Expected tokenx 2.1.1, got ${pkg.version}`);
 
 const corpus = new Set([

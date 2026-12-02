@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { AssistantMessage } from '../../../../common/chat-types.ts';
-import { AcpAgentRuntime } from '../../../../server-agents/common/src/acp/agent-runtime.ts';
-import { runtimeOperation, type AgentRuntimeEvent } from '../../../../server-agents/common/src/execution/runtime-events.ts';
+import { AcpAgentRuntime } from '../../../../legacy/server-agents/common/src/acp/agent-runtime.ts';
+import { runtimeOperation, type AgentRuntimeEvent } from '../../../../legacy/server-agents/common/src/execution/runtime-events.ts';
 
 const peer = fileURLToPath(new URL('../fixtures/acp-agent-runtime-peer.ts', import.meta.url));
 const replies: unknown[] = [];

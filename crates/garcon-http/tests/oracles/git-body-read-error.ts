@@ -1,5 +1,5 @@
-import { invokeRawRouteHandler, unhandledRouteErrorResponse } from '../../../../server/controller/lib/http-route.ts';
-import { withJsonBody } from '../../../../server/controller/lib/json-route.ts';
+import { invokeRawRouteHandler, unhandledRouteErrorResponse } from '../../../../legacy/server/controller/lib/http-route.ts';
+import { withJsonBody } from '../../../../legacy/server/controller/lib/json-route.ts';
 
 const url = 'http://localhost/api/v1/git/commit-index';
 const failure = new Error('Stream aborted');

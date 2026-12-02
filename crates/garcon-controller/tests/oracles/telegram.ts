@@ -1,4 +1,4 @@
-import { TelegramNotifier } from '../../../../server/controller/notifications/telegram.ts';
+import { TelegramNotifier } from '../../../../legacy/server/controller/notifications/telegram.ts';
 
 type Input =
   | { kind: 'send'; token: string; chatId: string; text: string; html?: true }

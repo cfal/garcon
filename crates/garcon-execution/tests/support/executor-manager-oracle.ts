@@ -1,8 +1,8 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { DomainError } from '../../../../server/common/domain-error.ts';
-import { ExecutorManager } from '../../../../server/controller/executors/manager.ts';
+import { DomainError } from '../../../../legacy/server/common/domain-error.ts';
+import { ExecutorManager } from '../../../../legacy/server/controller/executors/manager.ts';
 
 const id = '11111111-1111-4111-8111-111111111111';
 const target = { executorId: id, agentId: 'test' };

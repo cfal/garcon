@@ -1,8 +1,8 @@
-import { ExecutionAborts } from '../../../../server/controller/agents/execution-aborts.ts';
+import { ExecutionAborts } from '../../../../legacy/server/controller/agents/execution-aborts.ts';
 import {
   assertExecutionAdmissionOpen,
   requireChatExecutionConfig,
-} from '../../../../server/controller/agents/session-types.ts';
+} from '../../../../legacy/server/controller/agents/session-types.ts';
 
 export function sessionConfigTrace(chat: string, input: Parameters<typeof requireChatExecutionConfig>[1]) {
   try { return { config: requireChatExecutionConfig(chat, input) }; }

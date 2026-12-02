@@ -1,5 +1,5 @@
 {
-  "module": "server-agents/common/src/cli-update/bounded-command.ts",
+  "module": "legacy/server-agents/common/src/cli-update/bounded-command.ts",
   "tests": [],
   "inputs": "crates/garcon-agents-common/tests/inputs/cli-output-lines.jsonl",
   "guards": [],

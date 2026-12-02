@@ -1,7 +1,7 @@
 {
-  "module": "server-agents/common/src/usage/usage-pricing.ts",
+  "module": "legacy/server-agents/common/src/usage/usage-pricing.ts",
   "tests": [
-    "server-agents/common/src/usage/__tests__/usage-pricing.test.ts"
+    "legacy/server-agents/common/src/usage/__tests__/usage-pricing.test.ts"
   ],
   "inputs": null,
   "guards": [

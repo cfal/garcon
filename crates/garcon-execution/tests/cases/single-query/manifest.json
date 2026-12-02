@@ -1,7 +1,7 @@
 {
   "module": "crates/garcon-execution/tests/support/single-query-oracle.ts",
   "tests": [
-    "server/controller/agents/__tests__/executor-routing.test.ts"
+    "legacy/server/controller/agents/__tests__/executor-routing.test.ts"
   ],
   "inputs": "crates/garcon-execution/tests/inputs/single-query.jsonl",
   "guards": [],

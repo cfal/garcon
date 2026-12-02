@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import type { ClaudeCLIMessage } from '../../../../server-agents/claude/src/agents/claude/cli-protocol.ts';
+import type { ClaudeCLIMessage } from '../../../../legacy/server-agents/claude/src/agents/claude/cli-protocol.ts';
 import { convertCliStreamFrame } from './cli-stream.ts';
 
 const capturedInputs = await Bun.file(new URL('../inputs/cli-stream.jsonl', import.meta.url)).text();

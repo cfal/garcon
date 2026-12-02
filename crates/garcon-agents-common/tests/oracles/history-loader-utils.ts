@@ -1,4 +1,4 @@
-import { readJsonlLineEntries } from '../../../../server-agents/common/src/shared/history-loader-utils.ts';
+import { readJsonlLineEntries } from '../../../../legacy/server-agents/common/src/shared/history-loader-utils.ts';
 
 const path = Bun.argv[2]!;
 const outcomes = [];

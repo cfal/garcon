@@ -1,4 +1,4 @@
-//! Ports `server-agents/opencode/src/agents/opencode/prompt.ts`.
+//! Ports `legacy/server-agents/opencode/src/agents/opencode/prompt.ts`.
 
 use garcon_js::json::is_truthy;
 use serde_json::{Map, Value};

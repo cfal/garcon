@@ -1,8 +1,8 @@
-import { KeyedPromiseLock } from '../../../../server/common/keyed-lock.ts';
-import type { TurnEventMetadata } from '../../../../server/controller/agents/event-bus.ts';
-import type { ChatRegistryEntry } from '../../../../server/controller/chats/registry-contracts.ts';
-import { transcriptViewId } from '../../../../server/controller/ledger/contracts.ts';
-import { WorkingDirectorySettler } from '../../../../server/controller/projects/working-directory-settlement.ts';
+import { KeyedPromiseLock } from '../../../../legacy/server/common/keyed-lock.ts';
+import type { TurnEventMetadata } from '../../../../legacy/server/controller/agents/event-bus.ts';
+import type { ChatRegistryEntry } from '../../../../legacy/server/controller/chats/registry-contracts.ts';
+import { transcriptViewId } from '../../../../legacy/server/controller/ledger/contracts.ts';
+import { WorkingDirectorySettler } from '../../../../legacy/server/controller/projects/working-directory-settlement.ts';
 
 const CHAT = '1767225600000000';
 const EXECUTOR = '11111111-1111-4111-8111-111111111111';

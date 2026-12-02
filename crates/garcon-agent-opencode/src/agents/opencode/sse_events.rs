@@ -1,4 +1,4 @@
-//! Ports `server-agents/opencode/src/agents/opencode/sse-events.ts`.
+//! Ports `legacy/server-agents/opencode/src/agents/opencode/sse-events.ts`.
 
 use std::{collections::VecDeque, error::Error};
 

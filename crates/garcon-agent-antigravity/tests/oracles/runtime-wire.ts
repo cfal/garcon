@@ -1,7 +1,7 @@
-import { AcpAgentRuntime } from '../../../../server-agents/common/src/acp/agent-runtime.ts';
-import { runtimeOperation, type AgentRuntimeEvent } from '../../../../server-agents/common/src/execution/runtime-events.ts';
-import { AntigravityAcpEventConverter } from '../../../../server-agents/antigravity/src/agents/antigravity/antigravity-acp-event-converter.ts';
-import { createAntigravityAcpPolicy } from '../../../../server-agents/antigravity/src/agents/antigravity/antigravity-acp-policy.ts';
+import { AcpAgentRuntime } from '../../../../legacy/server-agents/common/src/acp/agent-runtime.ts';
+import { runtimeOperation, type AgentRuntimeEvent } from '../../../../legacy/server-agents/common/src/execution/runtime-events.ts';
+import { AntigravityAcpEventConverter } from '../../../../legacy/server-agents/antigravity/src/agents/antigravity/antigravity-acp-event-converter.ts';
+import { createAntigravityAcpPolicy } from '../../../../legacy/server-agents/antigravity/src/agents/antigravity/antigravity-acp-policy.ts';
 
 const [binary, projectPath] = process.argv.slice(2);
 if (!binary || !projectPath) throw new Error('Expected the fake agy path and project path.');

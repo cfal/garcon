@@ -1,4 +1,4 @@
-//! Saved preamble selection and admission checks from `server/controller/preambles/selection.ts`.
+//! Saved preamble selection and admission checks from `legacy/server/controller/preambles/selection.ts`.
 
 use std::collections::HashMap;
 

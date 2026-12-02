@@ -1,4 +1,4 @@
-//! Ports `server/controller/routes/combined-messages.ts`.
+//! Ports `legacy/server/controller/routes/combined-messages.ts`.
 
 use std::rc::Rc;
 

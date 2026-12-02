@@ -1,5 +1,5 @@
-import type { ExecutorAvailability } from '../../../server-agents/interface/src/contracts/execution-runtime.ts';
-import type { ExecutorRpcMethods } from '../../../server/remote/transport/rpc-protocol.ts';
+import type { ExecutorAvailability } from '../../../legacy/server-agents/interface/src/contracts/execution-runtime.ts';
+import type { ExecutorRpcMethods } from '../../../legacy/server/remote/transport/rpc-protocol.ts';
 
 if (Bun.version !== '1.4.3') throw new Error(`Expected Bun 1.4.3, got ${Bun.version}`);
 

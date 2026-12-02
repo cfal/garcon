@@ -1,4 +1,4 @@
-//! Ports `server-agents/interface/src/contracts/native-fork.ts`.
+//! Ports `legacy/server-agents/interface/src/contracts/native-fork.ts`.
 
 use async_trait::async_trait;
 use garcon_contract::{

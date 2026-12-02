@@ -2,7 +2,7 @@ import { test } from 'bun:test';
 import { expect as browserExpect } from 'playwright/test';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ChatRegistrySnapshot } from '../../../server/controller/chats/registry-contracts.js';
+import type { ChatRegistrySnapshot } from '../../../legacy/server/controller/chats/registry-contracts.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { clickWorkspaceWindowAddAction } from '../../support/chromium-workspace.js';
 

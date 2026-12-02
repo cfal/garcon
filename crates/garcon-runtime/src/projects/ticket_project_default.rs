@@ -1,4 +1,4 @@
-//! Ports `server/runtime/projects/ticket-project-default.ts`.
+//! Ports `legacy/server/runtime/projects/ticket-project-default.ts`.
 
 use std::ffi::OsString;
 use std::ops::AsyncFn;

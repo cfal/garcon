@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/environment/read-environment.ts`.
+//! Ports `legacy/server-agents/common/src/environment/read-environment.ts`.
 
 use garcon_interface::{host::AgentEnvironmentReader, resources::ExecutorResult};
 use garcon_js::trim;

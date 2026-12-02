@@ -1,7 +1,7 @@
 {
-  "module": "server-agents/common/src/lib/jsonl.ts",
+  "module": "legacy/server-agents/common/src/lib/jsonl.ts",
   "tests": [
-    "server-agents/common/src/lib/__tests__/jsonl.test.js"
+    "legacy/server-agents/common/src/lib/__tests__/jsonl.test.js"
   ],
   "inputs": "crates/garcon-agents-common/tests/inputs/jsonl.jsonl",
   "guards": [],

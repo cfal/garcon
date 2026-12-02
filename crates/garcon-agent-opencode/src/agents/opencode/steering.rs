@@ -1,4 +1,4 @@
-//! Ports `server-agents/opencode/src/agents/opencode/steering.ts`.
+//! Ports `legacy/server-agents/opencode/src/agents/opencode/steering.ts`.
 
 use std::{cell::RefCell, rc::Rc};
 

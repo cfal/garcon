@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/native-session/jsonl-activity.ts`.
+//! Ports `legacy/server-agents/common/src/native-session/jsonl-activity.ts`.
 
 use std::io::{self, SeekFrom};
 use std::rc::Rc;

@@ -1,5 +1,5 @@
-import { runSingleQuery } from '../../../../server-agents/pi/src/agents/pi/pi-cli.ts';
-import type { PiConfig } from '../../../../server-agents/pi/src/config.ts';
+import { runSingleQuery } from '../../../../legacy/server-agents/pi/src/agents/pi/pi-cli.ts';
+import type { PiConfig } from '../../../../legacy/server-agents/pi/src/config.ts';
 
 const config: PiConfig = {
   binary: () => Bun.argv[2]!,

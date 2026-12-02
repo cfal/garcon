@@ -1,4 +1,4 @@
-//! Ports `server/controller/chat-execution/control-state.ts`.
+//! Ports `legacy/server/controller/chat-execution/control-state.ts`.
 
 use garcon_contract::attachments::MAX_CHAT_ATTACHMENT_TOTAL_BYTES;
 use garcon_contract::chat_execution_control::ChatExecutionControlState;

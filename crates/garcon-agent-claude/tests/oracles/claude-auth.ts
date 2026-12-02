@@ -1,4 +1,4 @@
-import { getClaudeAuthStatus } from '../../../../server-agents/claude/src/agents/claude/claude-auth.ts';
+import { getClaudeAuthStatus } from '../../../../legacy/server-agents/claude/src/agents/claude/claude-auth.ts';
 
 const [binary, baseUrl, apiKey] = process.argv.slice(2);
 const status = await getClaudeAuthStatus({

@@ -1,7 +1,7 @@
-import { AcpClient } from '../../../../server-agents/common/src/acp/client.ts';
-import { garconInitializeParams } from '../../../../server-agents/common/src/acp/protocol.ts';
-import { reconnectAcpSession } from '../../../../server-agents/common/src/acp/reconnect-policy.ts';
-import { AcpTransport } from '../../../../server-agents/common/src/acp/transport.ts';
+import { AcpClient } from '../../../../legacy/server-agents/common/src/acp/client.ts';
+import { garconInitializeParams } from '../../../../legacy/server-agents/common/src/acp/protocol.ts';
+import { reconnectAcpSession } from '../../../../legacy/server-agents/common/src/acp/reconnect-policy.ts';
+import { AcpTransport } from '../../../../legacy/server-agents/common/src/acp/transport.ts';
 
 const frames: string[] = [];
 const encoder = new TextEncoder();

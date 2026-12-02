@@ -7,13 +7,13 @@ controller, search, or browser diagnostics and waits have been audited here.
 
 | Site | Context and privacy check |
 | --- | --- |
-| [Native adoption](../src/adoption.rs#L374), [original adoption](../../../server/controller/ledger/adoption.ts#L153) | Source failure reports chat, provider, phase and diagnostic code/name, not the provider message or native source contents. A listener failure uses a fixed notification-failure code. [The adoption storage test](storage/adoption.rs#L444) injects a source failure and verifies the warning metadata. |
+| [Native adoption](../src/adoption.rs#L374), [original adoption](../../../legacy/server/controller/ledger/adoption.ts#L153) | Source failure reports chat, provider, phase and diagnostic code/name, not the provider message or native source contents. A listener failure uses a fixed notification-failure code. [The adoption storage test](storage/adoption.rs#L444) injects a source failure and verifies the warning metadata. |
 | [Native permission projection](../src/presentation.rs#L57) | The omitted-request warning includes only chat, view and ordinal. [The projection test](../src/presentation.rs#L246) asserts the exact warning for a malformed requested tool. |
-| [Native slow writes](../src/write_timings.rs#L137), [original slow writes](../../../server/controller/ledger/write-timings.ts#L40) | The staging context contains only chat, view, first ordinal, row count and UTF-16 payload length; promotions carry chat and view only. Neither logger gets rows from those callers. The native test feeds a private notice through the real staging context and compares the complete emitted diagnostic at the threshold. |
-| [Native storage](../src/store.rs#L686), [original storage](../../../server/controller/ledger/store.ts#L939) | Failed eviction and passive checkpoint warnings contain the chat and storage error. Neither warning echoes the seeded private row in the paired probe. It uses an actual open SQLite statement and authorizer refusal on Rust, and Bun method faults at the same operations; raw storage error text is not guaranteed code-only. |
-| [Native discard](../src/staging_views/state.rs#L284), [original discard](../../../server/controller/ledger/staging-views.ts#L139) | An actual SQLite trigger refuses staging-row deletion on both stacks. Both warn once and preserve the staged row without printing its body; Bun also logs the trigger's raw text from the fence cause, which Rust omits. An abandoned generation is not a cleanup warning. |
-| [Native deletion](../src/store/cleanup.rs#L123), [original deletion](../../../server/controller/ledger/store.ts#L884) | A deterministic overlong path at the filesystem boundary reaches the retry warning. Bun logs the path as well as the OS error; Rust logs only the OS error. The warning does not read transcript bodies and lacks a structured chat/error field set. |
-| [Native generic history error](../../garcon-http/src/routes/transcript_history_error.rs#L80), [original generic history error](../../../server/controller/routes/transcript-history-error.ts#L21) | A synthetic unexpected failure passed to the route error boundary is echoed by both the history and generic HTTP loggers. Both public 500 replies omit its text. This is a shared forwarding gap, not proof that ordinary fenced reads leak. |
+| [Native slow writes](../src/write_timings.rs#L137), [original slow writes](../../../legacy/server/controller/ledger/write-timings.ts#L40) | The staging context contains only chat, view, first ordinal, row count and UTF-16 payload length; promotions carry chat and view only. Neither logger gets rows from those callers. The native test feeds a private notice through the real staging context and compares the complete emitted diagnostic at the threshold. |
+| [Native storage](../src/store.rs#L686), [original storage](../../../legacy/server/controller/ledger/store.ts#L939) | Failed eviction and passive checkpoint warnings contain the chat and storage error. Neither warning echoes the seeded private row in the paired probe. It uses an actual open SQLite statement and authorizer refusal on Rust, and Bun method faults at the same operations; raw storage error text is not guaranteed code-only. |
+| [Native discard](../src/staging_views/state.rs#L284), [original discard](../../../legacy/server/controller/ledger/staging-views.ts#L139) | An actual SQLite trigger refuses staging-row deletion on both stacks. Both warn once and preserve the staged row without printing its body; Bun also logs the trigger's raw text from the fence cause, which Rust omits. An abandoned generation is not a cleanup warning. |
+| [Native deletion](../src/store/cleanup.rs#L123), [original deletion](../../../legacy/server/controller/ledger/store.ts#L884) | A deterministic overlong path at the filesystem boundary reaches the retry warning. Bun logs the path as well as the OS error; Rust logs only the OS error. The warning does not read transcript bodies and lacks a structured chat/error field set. |
+| [Native generic history error](../../garcon-http/src/routes/transcript_history_error.rs#L80), [original generic history error](../../../legacy/server/controller/routes/transcript-history-error.ts#L21) | A synthetic unexpected failure passed to the route error boundary is echoed by both the history and generic HTTP loggers. Both public 500 replies omit its text. This is a shared forwarding gap, not proof that ordinary fenced reads leak. |
 
 The fence projection separately uses [cause name and code](storage/error_diagnostics.rs#L17).
 The [paired storage probe](../src/store/close_tests/diagnostic_tests.rs)
@@ -40,10 +40,10 @@ an aliased import. It does not certify arbitrary custom wait implementations.
 ## Provider stream applicability (TLV5-L07.04)
 
 Interface audited the 12 providers in both the
-[Bun roster](../../../server/runtime/agents/default-agent-integrations.ts)
+[Bun roster](../../../legacy/server/runtime/agents/default-agent-integrations.ts)
 and [Rust roster](../../garcon-executor/src/default_agent_integrations.rs).
 Only OpenCode exposes one provider stream for multiple managed chats. Its
-[original](../../../server-agents/opencode/src/agents/opencode/global-event-listener.ts)
+[original](../../../legacy/server-agents/opencode/src/agents/opencode/global-event-listener.ts)
 and [native](../../garcon-agent-opencode/src/agents/opencode/sdk_client.rs)
 consumers read `/global/event` from the active OpenCode instance.
 

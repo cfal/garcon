@@ -1,5 +1,5 @@
-import { DomainError } from '../../../../server/common/domain-error.ts';
-import { ExecutorReferenceWrites } from '../../../../server/controller/executors/reference-writes.ts';
+import { DomainError } from '../../../../legacy/server/common/domain-error.ts';
+import { ExecutorReferenceWrites } from '../../../../legacy/server/controller/executors/reference-writes.ts';
 
 type Ids = Array<string | null>;
 type Step =

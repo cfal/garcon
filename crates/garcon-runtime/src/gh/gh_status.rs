@@ -1,4 +1,4 @@
-//! Ports `server/runtime/gh/gh-status.ts`.
+//! Ports `legacy/server/runtime/gh/gh-status.ts`.
 
 use garcon_base::errors::ErrorInput;
 use garcon_contract::gh::{GhAvailabilityReason as Reason, GhStatusResponse};

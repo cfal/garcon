@@ -1,4 +1,4 @@
-//! Ports `server-agents/opencode/src/agents/opencode/`.
+//! Ports `legacy/server-agents/opencode/src/agents/opencode/`.
 
 pub mod compaction_routing;
 pub mod endpoint_coordinator;

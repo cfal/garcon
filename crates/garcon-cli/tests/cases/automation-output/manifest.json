@@ -1,7 +1,7 @@
 {
-  "module": "cli/automation-output.ts",
+  "module": "legacy/cli/automation-output.ts",
   "tests": [
-    "cli/__tests__/automation-output.test.ts"
+    "legacy/cli/__tests__/automation-output.test.ts"
   ],
   "inputs": null,
   "guards": [

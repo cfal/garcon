@@ -1,5 +1,5 @@
 {
-  "module": "server/common/unavailable-service.ts",
+  "module": "legacy/server/common/unavailable-service.ts",
   "tests": [],
   "inputs": "crates/garcon-base/tests/inputs/server-common/unavailable-service.jsonl",
   "guards": [],

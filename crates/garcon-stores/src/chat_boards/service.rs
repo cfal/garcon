@@ -1,4 +1,4 @@
-//! Ports `server/controller/chat-boards/service.ts`.
+//! Ports `legacy/server/controller/chat-boards/service.ts`.
 
 use std::{collections::HashSet, future::Future, rc::Rc};
 

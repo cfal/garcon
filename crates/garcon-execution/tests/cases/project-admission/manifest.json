@@ -1,7 +1,7 @@
 {
   "module": "crates/garcon-execution/tests/support/project-admission-oracle.ts",
   "tests": [
-    "server/controller/projects/__tests__/project-admission.test.js"
+    "legacy/server/controller/projects/__tests__/project-admission.test.js"
   ],
   "inputs": "crates/garcon-execution/tests/inputs/project-admission.jsonl",
   "guards": [],

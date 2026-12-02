@@ -1,4 +1,4 @@
-//! Ports `server-agents/factory/src/config.ts`.
+//! Ports `legacy/server-agents/factory/src/config.ts`.
 
 use std::rc::Rc;
 

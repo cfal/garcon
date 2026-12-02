@@ -1,7 +1,7 @@
 import {
   convertPiMessage as convert,
   piFinalResponse,
-} from '../../../../server-agents/pi/src/agents/pi/message-converter.ts';
+} from '../../../../legacy/server-agents/pi/src/agents/pi/message-converter.ts';
 
 export { piFinalResponse };
 

@@ -1,7 +1,7 @@
 {
-  "module": "server/runtime/gh/gh-error-classifier.ts",
+  "module": "legacy/server/runtime/gh/gh-error-classifier.ts",
   "tests": [
-    "server/runtime/gh/__tests__/gh-error-classifier.test.js",
+    "legacy/server/runtime/gh/__tests__/gh-error-classifier.test.js",
     "crates/garcon-runtime/tests/oracles/gh-classifier-inputs.suite.ts"
   ],
   "inputs": null,

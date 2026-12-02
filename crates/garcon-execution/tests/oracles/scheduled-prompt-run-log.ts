@@ -1,4 +1,4 @@
-import { ScheduledPromptRunLog, type ScheduledPromptRunRecord } from '../../../../server/controller/scheduled-prompts/run-log.ts';
+import { ScheduledPromptRunLog, type ScheduledPromptRunRecord } from '../../../../legacy/server/controller/scheduled-prompts/run-log.ts';
 
 export function runLogEntries(count: number, tail: ScheduledPromptRunRecord[]) {
   const log = new ScheduledPromptRunLog();

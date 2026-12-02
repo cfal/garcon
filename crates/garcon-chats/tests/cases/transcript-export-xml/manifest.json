@@ -1,9 +1,9 @@
 {
-  "module": "server/controller/chats/transcript-export/xml.ts",
+  "module": "legacy/server/controller/chats/transcript-export/xml.ts",
   "tests": [
-    "server/controller/chats/transcript-export/__tests__/markdown.test.js",
-    "server/controller/chats/transcript-export/__tests__/xml.test.js",
-    "server/controller/chats/transcript-export/__tests__/tool-result-images.test.ts"
+    "legacy/server/controller/chats/transcript-export/__tests__/markdown.test.js",
+    "legacy/server/controller/chats/transcript-export/__tests__/xml.test.js",
+    "legacy/server/controller/chats/transcript-export/__tests__/tool-result-images.test.ts"
   ],
   "inputs": null,
   "guards": [

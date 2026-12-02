@@ -1,4 +1,4 @@
-//! Ports `server/controller/settings/saved-search-store.ts`.
+//! Ports `legacy/server/controller/settings/saved-search-store.ts`.
 
 use std::{collections::HashMap, error::Error, rc::Rc};
 

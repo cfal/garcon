@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/acp/turn-prompts.ts`.
+//! Ports `legacy/server-agents/common/src/acp/turn-prompts.ts`.
 
 use std::cell::{Cell, RefCell};
 use std::error::Error;

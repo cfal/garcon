@@ -2,12 +2,12 @@
 
 ## Where the original uses it
 
-- `server/runtime/terminals/terminal-manager.ts:115-127` loads
+- `legacy/server/runtime/terminals/terminal-manager.ts:115-127` loads
   `bun-pty@0.5.1`; lines 532 and 641-662 resize and translate output/exit to
   terminal stream state. Termination calls `pty.kill()` (lines 285, 388, 577).
-- `server-agents/codex/src/index.ts:446-472` spawns a PTY for interactive
+- `legacy/server-agents/codex/src/index.ts:446-472` spawns a PTY for interactive
   login with explicit 80 columns, 24 rows, cwd and color environment.
-  Claude declares `bun-pty` in `server-agents/claude/package.json` but
+  Claude declares `bun-pty` in `legacy/server-agents/claude/package.json` but
   no production import was found under that provider; its primary CLI
   transport is piped stdio, not a PTY.
 
@@ -53,7 +53,7 @@ Observed with installed bun-pty on Bun 1.4.3 on Linux.
 
 ## Sources
 
-- Installed `server/node_modules/bun-pty/src/{terminal.ts,env.ts,interfaces.ts}`
+- Installed `legacy/server/node_modules/bun-pty/src/{terminal.ts,env.ts,interfaces.ts}`
   (0.5.1), and original call sites above.
 - [portable-pty 0.9.0 source](https://docs.rs/portable-pty/0.9.0/src/portable_pty/lib.rs.html)
   and [API](https://docs.rs/portable-pty/0.9.0/portable_pty/).

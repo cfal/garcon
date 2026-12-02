@@ -1,4 +1,4 @@
-//! Ports `server/controller/chats/token-fitting/carryover.ts`.
+//! Ports `legacy/server/controller/chats/token-fitting/carryover.ts`.
 
 use std::borrow::Cow;
 

@@ -1,9 +1,9 @@
 import { join } from 'node:path';
-import { AcpClient } from '../../../../server-agents/common/src/acp/client.ts';
-import { garconInitializeParams } from '../../../../server-agents/common/src/acp/protocol.ts';
-import { AcpTransport } from '../../../../server-agents/common/src/acp/transport.ts';
-import { CliLoginController } from '../../../../server-agents/common/src/auth/cli-login-controller.ts';
-import { runBoundedCommand } from '../../../../server-agents/common/src/cli-update/bounded-command.ts';
+import { AcpClient } from '../../../../legacy/server-agents/common/src/acp/client.ts';
+import { garconInitializeParams } from '../../../../legacy/server-agents/common/src/acp/protocol.ts';
+import { AcpTransport } from '../../../../legacy/server-agents/common/src/acp/transport.ts';
+import { CliLoginController } from '../../../../legacy/server-agents/common/src/auth/cli-login-controller.ts';
+import { runBoundedCommand } from '../../../../legacy/server-agents/common/src/cli-update/bounded-command.ts';
 
 if (Bun.version !== '1.4.3') throw new Error(`Expected Bun 1.4.3, got ${Bun.version}`);
 const root = Bun.argv[2]!;

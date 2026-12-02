@@ -1,4 +1,4 @@
-//! Ports `server/controller/routes/transcript-history-error.ts`.
+//! Ports `legacy/server/controller/routes/transcript-history-error.ts`.
 
 use std::error::Error;
 

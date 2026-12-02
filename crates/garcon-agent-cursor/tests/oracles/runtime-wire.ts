@@ -1,7 +1,7 @@
-import { AcpAgentRuntime } from '../../../../server-agents/common/src/acp/agent-runtime.ts';
-import { runtimeOperation, type AgentRuntimeEvent } from '../../../../server-agents/common/src/execution/runtime-events.ts';
-import { CursorAcpEventConverter } from '../../../../server-agents/cursor/src/agents/cursor/cursor-acp-event-converter.ts';
-import { createCursorAcpPolicy } from '../../../../server-agents/cursor/src/agents/cursor/cursor-acp-policy.ts';
+import { AcpAgentRuntime } from '../../../../legacy/server-agents/common/src/acp/agent-runtime.ts';
+import { runtimeOperation, type AgentRuntimeEvent } from '../../../../legacy/server-agents/common/src/execution/runtime-events.ts';
+import { CursorAcpEventConverter } from '../../../../legacy/server-agents/cursor/src/agents/cursor/cursor-acp-event-converter.ts';
+import { createCursorAcpPolicy } from '../../../../legacy/server-agents/cursor/src/agents/cursor/cursor-acp-policy.ts';
 
 const [binary, projectPath] = process.argv.slice(2);
 if (!binary || !projectPath) throw new Error('Expected a synthetic CLI path and project');

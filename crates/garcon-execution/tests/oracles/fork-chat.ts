@@ -1,11 +1,11 @@
 import { join } from 'node:path';
 import { AssistantMessage } from '../../../../common/chat-types.ts';
-import { createForkedChat } from '../../../../server/controller/chats/fork-chat.ts';
-import { ChatRegistry } from '../../../../server/controller/chats/store.ts';
-import { transcriptViewId, type LedgerRowDraft } from '../../../../server/controller/ledger/contracts.ts';
-import { TranscriptLedgerService } from '../../../../server/controller/ledger/service.ts';
-import { TranscriptLedgerStore } from '../../../../server/controller/ledger/store.ts';
-import { SettingsStore } from '../../../../server/controller/settings/store.ts';
+import { createForkedChat } from '../../../../legacy/server/controller/chats/fork-chat.ts';
+import { ChatRegistry } from '../../../../legacy/server/controller/chats/store.ts';
+import { transcriptViewId, type LedgerRowDraft } from '../../../../legacy/server/controller/ledger/contracts.ts';
+import { TranscriptLedgerService } from '../../../../legacy/server/controller/ledger/service.ts';
+import { TranscriptLedgerStore } from '../../../../legacy/server/controller/ledger/store.ts';
+import { SettingsStore } from '../../../../legacy/server/controller/settings/store.ts';
 
 if (Bun.version !== '1.4.3') throw new Error('Expected Bun 1.4.3, received ' + Bun.version);
 const [mode, root, forkKind] = Bun.argv.slice(2) as [string, string, 'native' | 'handoff'];

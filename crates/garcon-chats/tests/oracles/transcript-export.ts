@@ -2,9 +2,9 @@ import {
   AssistantMessage, BashToolUseMessage, CommandOutputMessage, CommandResultMessage,
   ToolResultMessage, TranscriptNoticeMessage, UserMessage,
 } from '../../../../common/chat-types.ts';
-import { transcriptViewId, type LedgerRowDraft } from '../../../../server/controller/ledger/contracts.ts';
-import { TranscriptLedgerStore } from '../../../../server/controller/ledger/store.ts';
-import { TranscriptRenderingWorker } from '../../../../server/controller/chats/transcript-rendering/client.ts';
+import { transcriptViewId, type LedgerRowDraft } from '../../../../legacy/server/controller/ledger/contracts.ts';
+import { TranscriptLedgerStore } from '../../../../legacy/server/controller/ledger/store.ts';
+import { TranscriptRenderingWorker } from '../../../../legacy/server/controller/chats/transcript-rendering/client.ts';
 
 if (Bun.version !== '1.4.3') throw new Error(`Expected Bun 1.4.3, received ${Bun.version}`);
 

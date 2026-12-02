@@ -1,4 +1,4 @@
-//! Ports `server/remote/server/terminal-rpc-server.ts`.
+//! Ports `legacy/server/remote/server/terminal-rpc-server.ts`.
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};

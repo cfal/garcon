@@ -1,7 +1,7 @@
 {
-  "module": "server-agents/opencode/src/agents/opencode/model-catalog.ts",
+  "module": "legacy/server-agents/opencode/src/agents/opencode/model-catalog.ts",
   "tests": [
-    "server-agents/opencode/src/agents/opencode/__tests__/models.test.js"
+    "legacy/server-agents/opencode/src/agents/opencode/__tests__/models.test.js"
   ],
   "inputs": null,
   "guards": [],

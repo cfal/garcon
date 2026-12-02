@@ -1,7 +1,7 @@
 {
   "module": "crates/garcon-execution/tests/support/queue-commands-oracle.ts",
   "tests": [
-    "server/controller/commands/__tests__/chat-command-service.test.js"
+    "legacy/server/controller/commands/__tests__/chat-command-service.test.js"
   ],
   "inputs": "crates/garcon-execution/tests/inputs/queue-commands.jsonl",
   "guards": [],

@@ -30,7 +30,7 @@ Local medians are milliseconds from the first app-server assistant frame:
 | Delivery preparation returned | 0.541 | 5.228 |
 | `turn/steer` written | 0.768 | 5.263 |
 
-[Original target capture](../../../server/controller/agents/runtime-router.ts#L332)
+[Original target capture](../../../legacy/server/controller/agents/runtime-router.ts#L332)
 awaits the cached producer binding and resolution of the provider steer
 target. [Native target capture](../../../crates/garcon-execution/src/runtime_router/launch.rs#L565)
 can resolve both in the same poll. The timed region covered both operations

@@ -1,5 +1,5 @@
 {
-  "module": "server/controller/chats/agent-delegation.ts",
+  "module": "legacy/server/controller/chats/agent-delegation.ts",
   "tests": [
     "crates/garcon-chats/tests/oracles/agent-delegation.cases.ts"
   ],

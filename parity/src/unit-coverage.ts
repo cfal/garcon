@@ -13,7 +13,7 @@
 import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
 import { dirname, isAbsolute, join, normalize } from 'node:path';
 
-export const ORIGINAL_AREAS = ['server', 'server-agents', 'common', 'cli'] as const;
+export const ORIGINAL_AREAS = ['legacy/server', 'legacy/server-agents', 'common', 'legacy/cli'] as const;
 export const ORIGINAL_TEST_GLOB = '**/__tests__/*.{test,spec}.{js,jsx,mjs,cjs,ts,tsx}';
 const ORIGINAL_TEST_PATHS = ORIGINAL_AREAS.map((area) => new Bun.Glob(`${area}/${ORIGINAL_TEST_GLOB}`));
 export const COVERAGE_TABLE_GLOB = '*/tests/unit-coverage.md';

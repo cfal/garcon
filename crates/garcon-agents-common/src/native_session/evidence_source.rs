@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/native-session/evidence-source.ts`.
+//! Ports `legacy/server-agents/common/src/native-session/evidence-source.ts`.
 
 use async_trait::async_trait;
 use garcon_contract::chat_types::ChatMessage;

@@ -1,5 +1,5 @@
 {
-  "module": "server/controller/lib/turn-identity.ts",
+  "module": "legacy/server/controller/lib/turn-identity.ts",
   "tests": [],
   "inputs": "crates/garcon-execution/tests/inputs/turn-identity.jsonl",
   "guards": [],

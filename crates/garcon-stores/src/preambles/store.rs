@@ -1,4 +1,4 @@
-//! Ports `server/controller/preambles/store.ts`.
+//! Ports `legacy/server/controller/preambles/store.ts`.
 
 use garcon_base::persistence::Persistence;
 use garcon_base::reference_retention::RetainReferences;

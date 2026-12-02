@@ -1,7 +1,7 @@
 {
-  "module": "server-agents/cursor/src/agents/cursor/tool-result-converter.ts",
+  "module": "legacy/server-agents/cursor/src/agents/cursor/tool-result-converter.ts",
   "tests": [
-    "server-agents/cursor/src/agents/cursor/__tests__/tool-result-converter.test.js"
+    "legacy/server-agents/cursor/src/agents/cursor/__tests__/tool-result-converter.test.js"
   ],
   "inputs": "crates/garcon-agent-cursor/tests/inputs/tool-result.jsonl",
   "guards": [],

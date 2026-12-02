@@ -1,5 +1,5 @@
 {
-  "module": "server/controller/app-title.ts",
+  "module": "legacy/server/controller/app-title.ts",
   "tests": [],
   "inputs": "crates/garcon-http/tests/oracles/app-title-inputs.jsonl",
   "guards": [],

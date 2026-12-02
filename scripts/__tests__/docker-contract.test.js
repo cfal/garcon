@@ -62,7 +62,7 @@ beforeAll(async () => {
     readFile(path.join(repositoryRoot, '.github/workflows/docker-publish.yml'), 'utf8'),
     readFile(path.join(repositoryRoot, 'package.json'), 'utf8').then(JSON.parse),
     readFile(path.join(repositoryRoot, 'integration-tests/package.json'), 'utf8').then(JSON.parse),
-    readFile(path.join(repositoryRoot, 'server-agents/opencode/package.json'), 'utf8').then(JSON.parse),
+    readFile(path.join(repositoryRoot, 'legacy/server-agents/opencode/package.json'), 'utf8').then(JSON.parse),
     readFile(path.join(repositoryRoot, 'integration-tests/support/opencode-process-supervisor.ts'), 'utf8'),
   ]);
 });
@@ -147,7 +147,7 @@ describe('Docker contract', () => {
   });
 
   test('provisions every CLI-backed agent integration', async () => {
-    const directories = await readdir(path.join(repositoryRoot, 'server-agents'), { withFileTypes: true });
+    const directories = await readdir(path.join(repositoryRoot, 'legacy/server-agents'), { withFileTypes: true });
     const agentIds = directories
       .filter((entry) => entry.isDirectory())
       .map((entry) => entry.name)
@@ -299,7 +299,7 @@ describe('Docker contract', () => {
       expect(paths).toContain(path);
     }
     // The image carries only the web build and the native binaries.
-    for (const path of ['docker/**', 'cli/**', 'server/**', 'server-agents/**']) expect(paths).not.toContain(path);
+    for (const path of ['docker/**', 'legacy/cli/**', 'legacy/server/**', 'legacy/server-agents/**']) expect(paths).not.toContain(path);
     const verify = workflow.jobs.verify_pr;
     expect(verify['timeout-minutes']).toBe(60);
     expect(verify.if).toBe("github.event_name == 'pull_request'");

@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/shared/single-query-input.ts`.
+//! Ports `legacy/server-agents/common/src/shared/single-query-input.ts`.
 
 use std::error::Error;
 

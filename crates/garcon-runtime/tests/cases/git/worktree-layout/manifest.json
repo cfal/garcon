@@ -1,7 +1,7 @@
 {
-  "module": "server/runtime/git/worktree-layout.ts",
+  "module": "legacy/server/runtime/git/worktree-layout.ts",
   "tests": [
-    "server/runtime/git/__tests__/worktree-layout.test.js"
+    "legacy/server/runtime/git/__tests__/worktree-layout.test.js"
   ],
   "inputs": null,
   "guards": [],

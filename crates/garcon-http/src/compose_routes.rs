@@ -1,4 +1,4 @@
-//! Ports `server/controller/lib/compose-routes.ts`.
+//! Ports `legacy/server/controller/lib/compose-routes.ts`.
 
 use http::Method;
 use indexmap::{IndexMap, map::Entry};

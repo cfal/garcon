@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/lifecycle/process-exit-fence.ts`.
+//! Ports `legacy/server-agents/common/src/lifecycle/process-exit-fence.ts`.
 
 use std::cell::RefCell;
 use std::collections::HashMap;

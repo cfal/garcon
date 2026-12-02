@@ -1,8 +1,8 @@
 {
-  "module": "server-agents/claude/src/agents/claude/tool-result-converter.ts",
+  "module": "legacy/server-agents/claude/src/agents/claude/tool-result-converter.ts",
   "tests": [
-    "server-agents/claude/src/agents/claude/__tests__/tool-result-converter.test.js",
-    "server-agents/claude/src/agents/claude/__tests__/cli.test.js"
+    "legacy/server-agents/claude/src/agents/claude/__tests__/tool-result-converter.test.js",
+    "legacy/server-agents/claude/src/agents/claude/__tests__/cli.test.js"
   ],
   "inputs": null,
   "guards": [],

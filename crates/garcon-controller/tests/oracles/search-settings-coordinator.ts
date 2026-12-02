@@ -1,7 +1,7 @@
 import {
   TranscriptSearchSettingsCoordinator,
   TranscriptSearchSettingsError,
-} from '../../../../server/controller/chats/search/settings-coordinator.ts';
+} from '../../../../legacy/server/controller/chats/search/settings-coordinator.ts';
 
 type Step = {
   operation: 'enable';

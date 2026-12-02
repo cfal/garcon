@@ -1,4 +1,4 @@
-import { ProcessExitFence } from '../../../../server-agents/common/src/lifecycle/process-exit-fence.ts';
+import { ProcessExitFence } from '../../../../legacy/server-agents/common/src/lifecycle/process-exit-fence.ts';
 
 const child = Bun.spawn(['sh', '-c', Bun.argv[2]!], { stdout: 'pipe' });
 try {

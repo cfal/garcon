@@ -1,4 +1,4 @@
-//! Ports `server/controller/chats/agent-start-progress.ts`.
+//! Ports `legacy/server/controller/chats/agent-start-progress.ts`.
 
 use std::{
     cell::{Cell, RefCell},

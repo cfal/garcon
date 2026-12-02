@@ -1,7 +1,7 @@
 [package]
 name = "garcon-interface"
 version = "0.0.0"
-description = "The agent integration and execution runtime contracts; ports server-agents/interface."
+description = "The agent integration and execution runtime contracts; ports legacy/server-agents/interface."
 edition.workspace = true
 license.workspace = true
 publish.workspace = true

@@ -1,4 +1,4 @@
-//! Ports `server/controller/chats/agent-command-replies.ts`.
+//! Ports `legacy/server/controller/chats/agent-command-replies.ts`.
 
 use std::{
     cell::{Cell, RefCell},

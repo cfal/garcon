@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/direct/anthropic-compatible-chat-runtime.ts`.
+//! Ports `legacy/server-agents/common/src/direct/anthropic-compatible-chat-runtime.ts`.
 
 use std::time::Duration;
 

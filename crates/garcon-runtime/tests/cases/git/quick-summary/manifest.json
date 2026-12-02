@@ -1,5 +1,5 @@
 {
-  "module": "server/runtime/git/quick-summary.ts",
+  "module": "legacy/server/runtime/git/quick-summary.ts",
   "tests": [
     "parity/fixtures/git/pure.cases.ts"
   ],

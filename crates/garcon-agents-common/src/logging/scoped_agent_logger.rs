@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/logging/scoped-agent-logger.ts`.
+//! Ports `legacy/server-agents/common/src/logging/scoped-agent-logger.ts`.
 
 use std::rc::Rc;
 

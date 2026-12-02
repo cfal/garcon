@@ -1,5 +1,5 @@
 {
-  "module": "server-agents/pi/src/agents/pi/pi-rpc-protocol.ts",
+  "module": "legacy/server-agents/pi/src/agents/pi/pi-rpc-protocol.ts",
   "tests": [],
   "inputs": "crates/garcon-agent-pi/tests/inputs/pi-rpc-protocol.jsonl",
   "guards": [],

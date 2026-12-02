@@ -1,4 +1,4 @@
-import { GitRuntime } from '../../../../server/runtime/git/runtime.js';
+import { GitRuntime } from '../../../../legacy/server/runtime/git/runtime.js';
 import type { GhRequests } from '../../../../common/gh.js';
 import { GitServiceError } from '../../../../common/git-error.js';
 

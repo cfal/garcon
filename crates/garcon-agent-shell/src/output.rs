@@ -1,4 +1,4 @@
-//! Ports `server-agents/shell/src/output.ts`.
+//! Ports `legacy/server-agents/shell/src/output.ts`.
 
 use std::collections::VecDeque;
 

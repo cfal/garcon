@@ -1,11 +1,11 @@
-// Oracle for server-agents/common/src/acp/event-converter.ts: its functions on
+// Oracle for legacy/server-agents/common/src/acp/event-converter.ts: its functions on
 // plain JSON, and the eviction on a set or a map described by its entries.
 import {
   acpContentText,
   asObject,
   asString,
   evictOldestToolEntry,
-} from "../../../../server-agents/common/src/acp/event-converter.ts";
+} from "../../../../legacy/server-agents/common/src/acp/event-converter.ts";
 
 export { acpContentText, asObject, asString };
 

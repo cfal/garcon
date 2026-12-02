@@ -1,7 +1,7 @@
 {
-  "module": "server-agents/amp/src/agents/amp/tool-use-converter.ts",
+  "module": "legacy/server-agents/amp/src/agents/amp/tool-use-converter.ts",
   "tests": [
-    "server-agents/amp/src/agents/amp/__tests__/tool-use-converter.test.js"
+    "legacy/server-agents/amp/src/agents/amp/__tests__/tool-use-converter.test.js"
   ],
   "inputs": "crates/garcon-agent-amp/tests/inputs/tool-use-converter.jsonl",
   "guards": [],

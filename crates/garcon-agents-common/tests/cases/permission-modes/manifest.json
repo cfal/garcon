@@ -1,5 +1,5 @@
 {
-  "module": "server-agents/common/src/execution/permission-modes.ts",
+  "module": "legacy/server-agents/common/src/execution/permission-modes.ts",
   "tests": [],
   "inputs": "crates/garcon-agents-common/tests/inputs/permission-modes.jsonl",
   "guards": [],

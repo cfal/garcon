@@ -1,4 +1,4 @@
-import { ChatProcessingActivity } from '../../../../server/controller/chats/chat-processing-activity.js';
+import { ChatProcessingActivity } from '../../../../legacy/server/controller/chats/chat-processing-activity.js';
 
 type ProcessingFixture = {
   running: string[];

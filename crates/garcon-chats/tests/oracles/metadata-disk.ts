@@ -1,10 +1,10 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ChatMessage } from '../../../../common/chat-types.js';
-import { carryOverRevision } from '../../../../server/controller/chats/carryover/segments.ts';
-import { ChatListProjector } from '../../../../server/controller/chats/chat-list-projector.ts';
-import { MetadataIndex } from '../../../../server/controller/chats/metadata-store.ts';
-import { ChatRegistry } from '../../../../server/controller/chats/store.ts';
+import { carryOverRevision } from '../../../../legacy/server/controller/chats/carryover/segments.ts';
+import { ChatListProjector } from '../../../../legacy/server/controller/chats/chat-list-projector.ts';
+import { MetadataIndex } from '../../../../legacy/server/controller/chats/metadata-store.ts';
+import { ChatRegistry } from '../../../../legacy/server/controller/chats/store.ts';
 
 if (Bun.version !== '1.4.3') throw new Error(`Expected Bun 1.4.3, got ${Bun.version}`);
 

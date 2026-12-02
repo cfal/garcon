@@ -1,5 +1,5 @@
 {
-  "module": "server/runtime/projects/file-mentions.ts",
+  "module": "legacy/server/runtime/projects/file-mentions.ts",
   "tests": [],
   "inputs": "crates/garcon-runtime/tests/inputs/file-mentions.jsonl",
   "guards": [],

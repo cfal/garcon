@@ -1,9 +1,9 @@
-import { getNativeMessageRevisionSource } from '../../../../server-agents/common/src/shared/native-message-source.ts';
+import { getNativeMessageRevisionSource } from '../../../../legacy/server-agents/common/src/shared/native-message-source.ts';
 import {
   convertOpenCodeStoredMessages,
   latestOpenCodeStoredActivityAt,
   type OpenCodeMessage,
-} from '../../../../server-agents/opencode/src/agents/opencode/history-loader.ts';
+} from '../../../../legacy/server-agents/opencode/src/agents/opencode/history-loader.ts';
 
 export async function convertHistory(messages: OpenCodeMessage[]) {
   return {

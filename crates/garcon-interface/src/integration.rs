@@ -1,4 +1,4 @@
-//! Ports `server-agents/interface/src/contracts/integration.ts`.
+//! Ports `legacy/server-agents/interface/src/contracts/integration.ts`.
 
 use std::{collections::HashSet, hash::Hash, rc::Rc};
 

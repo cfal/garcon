@@ -1,4 +1,4 @@
-//! Ports `server/controller/chats/agent-child-turn-replies.ts`.
+//! Ports `legacy/server/controller/chats/agent-child-turn-replies.ts`.
 
 use std::{future::Future, rc::Rc};
 

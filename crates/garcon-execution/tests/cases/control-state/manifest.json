@@ -1,5 +1,5 @@
 {
-  "module": "server/controller/chat-execution/control-state.ts",
+  "module": "legacy/server/controller/chat-execution/control-state.ts",
   "tests": [],
   "inputs": "crates/garcon-execution/tests/inputs/control-state.jsonl",
   "guards": [],

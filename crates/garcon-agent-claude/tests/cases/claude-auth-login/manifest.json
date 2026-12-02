@@ -1,7 +1,7 @@
 {
-  "module": "server-agents/claude/src/agents/claude/claude-auth-login.ts",
+  "module": "legacy/server-agents/claude/src/agents/claude/claude-auth-login.ts",
   "tests": [
-    "server-agents/claude/src/agents/claude/__tests__/auth-login.test.ts"
+    "legacy/server-agents/claude/src/agents/claude/__tests__/auth-login.test.ts"
   ],
   "inputs": null,
   "guards": [],

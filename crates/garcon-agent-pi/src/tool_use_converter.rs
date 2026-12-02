@@ -1,4 +1,4 @@
-//! Ports `server-agents/pi/src/agents/pi/tool-use-converter.ts`.
+//! Ports `legacy/server-agents/pi/src/agents/pi/tool-use-converter.ts`.
 
 use garcon_agents_common::shared::normalize_util::normalize_tool_input;
 use garcon_contract::chat_types::ToolUseChatMessage as Row;

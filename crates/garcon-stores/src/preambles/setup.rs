@@ -1,4 +1,4 @@
-//! Ports the store initialization in `server/controller/preambles/setup.ts`.
+//! Ports the store initialization in `legacy/server/controller/preambles/setup.ts`.
 
 use garcon_base::reference_retention::RetainReferences;
 use std::rc::Rc;

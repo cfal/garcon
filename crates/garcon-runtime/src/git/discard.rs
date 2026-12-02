@@ -1,4 +1,4 @@
-//! Ports `server/runtime/git/discard.ts`.
+//! Ports `legacy/server/runtime/git/discard.ts`.
 
 use std::io::ErrorKind;
 

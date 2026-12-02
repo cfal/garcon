@@ -1,8 +1,8 @@
 import {
   closeConnection,
   openConnection,
-} from '../../../server/controller/ledger/connection-setup.ts';
-import { ensureLedgerRootDirectory } from '../../../server/controller/ledger/directories.ts';
+} from '../../../legacy/server/controller/ledger/connection-setup.ts';
+import { ensureLedgerRootDirectory } from '../../../legacy/server/controller/ledger/directories.ts';
 
 if (Bun.version !== '1.4.3') throw new Error(`Expected Bun 1.4.3, received ${Bun.version}`);
 

@@ -2,7 +2,7 @@ import { ReconnectStateMessage } from '../../../../common/ws-events.js';
 import {
   emptyStoredChatExecutionControl,
   toClientChatExecutionControlState,
-} from '../../../../server/controller/chat-execution/control-state.js';
+} from '../../../../legacy/server/controller/chat-execution/control-state.js';
 
 const server = 'fixture-instance';
 const at = '2001-09-09T01:46:40.000Z';

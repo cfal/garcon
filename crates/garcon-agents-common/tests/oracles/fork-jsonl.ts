@@ -1,4 +1,4 @@
-import { forkJsonlTranscript } from '../../../../server-agents/common/src/forking/fork-jsonl.ts';
+import { forkJsonlTranscript } from '../../../../legacy/server-agents/common/src/forking/fork-jsonl.ts';
 
 const [sourcePath, targetPath, mode] = process.argv.slice(2);
 if (mode === 'target-path-failure' || mode === 'unused-target-path') {

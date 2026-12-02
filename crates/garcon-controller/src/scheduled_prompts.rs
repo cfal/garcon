@@ -1,4 +1,4 @@
-//! Ports the scheduled-prompt composition of `server/controller/server.ts`.
+//! Ports the scheduled-prompt composition of `legacy/server/controller/server.ts`.
 
 use garcon_base::reference_retention::RetainReferences;
 use std::{cell::RefCell, path::Path, rc::Rc};

@@ -1,5 +1,5 @@
 {
-  "module": "server-agents/shell/src/source.ts",
+  "module": "legacy/server-agents/shell/src/source.ts",
   "tests": [],
   "inputs": "crates/garcon-agent-shell/tests/inputs/source.jsonl",
   "guards": [],

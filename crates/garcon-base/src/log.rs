@@ -1,4 +1,4 @@
-//! Ports `server/common/log.ts`.
+//! Ports `legacy/server/common/log.ts`.
 
 use std::{fmt, rc::Rc};
 

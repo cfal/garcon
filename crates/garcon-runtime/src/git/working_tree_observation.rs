@@ -1,4 +1,4 @@
-//! Ports `server/runtime/git/working-tree-observation.ts`.
+//! Ports `legacy/server/runtime/git/working-tree-observation.ts`.
 
 use std::cell::RefCell;
 use std::convert::Infallible;

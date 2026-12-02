@@ -2,7 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { readFile, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { shellQuote } from '../../../cli/shell-quote.js';
+import { shellQuote } from '../../../legacy/cli/shell-quote.js';
 import type { ChatProcessingUpdatedMessage, ChatSessionCreatedMessage } from '../../../common/ws-events.js';
 import { aliasTraceFixture, registerCodexReadlineMarker } from '../../../parity/src/trace-sink.js';
 import {

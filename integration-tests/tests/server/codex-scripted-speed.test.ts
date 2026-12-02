@@ -5,7 +5,7 @@ import type {
   AgentTurnCommandResponse, CommandAcceptedResponse, CompactCommandRequest, ExecutionSettingsPatchRequest,
 } from '../../../common/chat-command-contracts.js';
 import { generationModelTestConfigurationKey, type GenerationModelTestResponse } from '../../../common/generation-test-contracts.js';
-import { codexUsageFormat } from '../../../server-agents/codex/src/agents/codex/usage-format.js';
+import { codexUsageFormat } from '../../../legacy/server-agents/codex/src/agents/codex/usage-format.js';
 import { codexAssistantMessage } from '../../support/fake-codex-model.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';

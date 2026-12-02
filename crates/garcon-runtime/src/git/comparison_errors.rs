@@ -1,4 +1,4 @@
-//! Ports `server/runtime/git/comparison-errors.ts`.
+//! Ports `legacy/server/runtime/git/comparison-errors.ts`.
 
 use std::error::Error;
 

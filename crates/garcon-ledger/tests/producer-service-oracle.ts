@@ -1,8 +1,8 @@
 import { AssistantMessage, BashToolUseMessage } from '../../../common/chat-types.ts';
-import { transcriptViewId } from '../../../server/controller/ledger/contracts.ts';
-import { PermissionNotActionableError } from '../../../server/controller/ledger/errors.ts';
-import { TranscriptLedgerService } from '../../../server/controller/ledger/service.ts';
-import { TranscriptLedgerStore } from '../../../server/controller/ledger/store.ts';
+import { transcriptViewId } from '../../../legacy/server/controller/ledger/contracts.ts';
+import { PermissionNotActionableError } from '../../../legacy/server/controller/ledger/errors.ts';
+import { TranscriptLedgerService } from '../../../legacy/server/controller/ledger/service.ts';
+import { TranscriptLedgerStore } from '../../../legacy/server/controller/ledger/store.ts';
 
 if (Bun.version !== '1.4.3') throw new Error(`Expected Bun 1.4.3, received ${Bun.version}`);
 

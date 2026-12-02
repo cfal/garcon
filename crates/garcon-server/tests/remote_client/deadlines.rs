@@ -1,4 +1,4 @@
-//! Native counterparts to server/remote/__tests__/remote-deadlines.test.ts.
+//! Native counterparts to legacy/server/remote/__tests__/remote-deadlines.test.ts.
 
 use crate::{remote_fault_test, support::remote_faults};
 

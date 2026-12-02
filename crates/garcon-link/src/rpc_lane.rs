@@ -1,4 +1,4 @@
-//! Ports `server/remote/transport/rpc-lane.ts`.
+//! Ports `legacy/server/remote/transport/rpc-lane.ts`.
 
 use garcon_contract::executors::is_remote_executor_id;
 use garcon_js::json::Opaque;

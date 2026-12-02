@@ -3,10 +3,10 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { AssistantMessage } from '../../../../common/chat-types.ts';
 import { parseChatSearchResponse } from '../../../../common/chat-search.ts';
-import { TranscriptSearchService } from '../../../../server-agents/common/src/search/transcript-search-service.ts';
-import { TranscriptSearchController } from '../../../../server/controller/chats/search/controller.ts';
-import { TranscriptSearchUnavailableError } from '../../../../server/controller/chats/search/errors.ts';
-import { transcriptViewId } from '../../../../server/controller/ledger/contracts.ts';
+import { TranscriptSearchService } from '../../../../legacy/server-agents/common/src/search/transcript-search-service.ts';
+import { TranscriptSearchController } from '../../../../legacy/server/controller/chats/search/controller.ts';
+import { TranscriptSearchUnavailableError } from '../../../../legacy/server/controller/chats/search/errors.ts';
+import { transcriptViewId } from '../../../../legacy/server/controller/ledger/contracts.ts';
 
 type Deps = ConstructorParameters<typeof TranscriptSearchController>[0];
 type Search = Parameters<TranscriptSearchController['search']>[0];

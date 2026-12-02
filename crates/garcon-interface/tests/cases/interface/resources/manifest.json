@@ -1,5 +1,5 @@
 {
-  "module": "server-agents/interface/src/contracts/resources.ts",
+  "module": "legacy/server-agents/interface/src/contracts/resources.ts",
   "tests": [],
   "inputs": "crates/garcon-interface/tests/inputs/interface/resources.jsonl",
   "guards": [],

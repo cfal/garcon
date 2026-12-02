@@ -1,4 +1,4 @@
-//! Chat details from `server/controller/routes/chats.ts`.
+//! Chat details from `legacy/server/controller/routes/chats.ts`.
 
 use std::rc::Rc;
 

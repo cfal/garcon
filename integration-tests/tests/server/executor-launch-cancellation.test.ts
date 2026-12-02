@@ -1,11 +1,11 @@
 import { expect, test } from 'bun:test';
-import type { AgentEstablishedSession, AgentIntegration } from '../../../server-agents/interface/src/index.js';
-import { remoteFixture, requestFor } from '../../../server/remote/__tests__/integration-fixture.js';
-import type { ExecutorRpcMethods } from '../../../server/remote/transport/rpc-protocol.js';
-import type { WebSocketLink } from '../../../server/remote/transport/websocket-link.js';
-import { createAgentProjectPathUpdates } from '../../../server-agents/common/src/execution/project-path-adapter.js';
-import { createAgentProducerAdapter } from '../../../server-agents/common/src/execution/producer-adapter.js';
-import type { AgentRuntimeExecution } from '../../../server-agents/common/src/execution/runtime-events.js';
+import type { AgentEstablishedSession, AgentIntegration } from '../../../legacy/server-agents/interface/src/index.js';
+import { remoteFixture, requestFor } from '../../../legacy/server/remote/__tests__/integration-fixture.js';
+import type { ExecutorRpcMethods } from '../../../legacy/server/remote/transport/rpc-protocol.js';
+import type { WebSocketLink } from '../../../legacy/server/remote/transport/websocket-link.js';
+import { createAgentProjectPathUpdates } from '../../../legacy/server-agents/common/src/execution/project-path-adapter.js';
+import { createAgentProducerAdapter } from '../../../legacy/server-agents/common/src/execution/producer-adapter.js';
+import type { AgentRuntimeExecution } from '../../../legacy/server-agents/common/src/execution/runtime-events.js';
 import { withTimeout } from '../../support/deferred.js';
 
 function holdResult(worker: WebSocketLink, method: keyof ExecutorRpcMethods) {

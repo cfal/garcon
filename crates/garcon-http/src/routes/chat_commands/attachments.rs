@@ -1,4 +1,4 @@
-//! Ports `server/controller/attachments/validation.ts`.
+//! Ports `legacy/server/controller/attachments/validation.ts`.
 
 use std::sync::LazyLock;
 

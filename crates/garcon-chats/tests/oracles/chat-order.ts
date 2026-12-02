@@ -1,6 +1,6 @@
 import { isRecord } from '../../../../common/json.ts';
-import { buildChatOrderComparator } from '../../../../server/controller/chats/chat-order-ranking.ts';
-import type { ChatMetadata } from '../../../../server/controller/chats/metadata-store.ts';
+import { buildChatOrderComparator } from '../../../../legacy/server/controller/chats/chat-order-ranking.ts';
+import type { ChatMetadata } from '../../../../legacy/server/controller/chats/metadata-store.ts';
 
 export function sortChatIds(sortKey: 'created' | 'activity', ids: string[], metadata: Record<string, ChatMetadata>) {
   return [...ids].sort(buildChatOrderComparator(sortKey, new Map(Object.entries(metadata))));

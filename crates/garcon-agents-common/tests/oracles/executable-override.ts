@@ -1,4 +1,4 @@
-import { resolveExecutableOverride as originalResolveExecutableOverride } from "../../../../server-agents/common/src/environment/executable-override.ts";
+import { resolveExecutableOverride as originalResolveExecutableOverride } from "../../../../legacy/server-agents/common/src/environment/executable-override.ts";
 
 // A relative command resolves against the working directory, which is fixed
 // to the root so that a recording does not depend on the machine.

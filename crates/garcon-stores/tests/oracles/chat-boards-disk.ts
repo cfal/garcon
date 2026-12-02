@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { ChatBoardStore } from '../../../../server/controller/chat-boards/store.ts';
+import { ChatBoardStore } from '../../../../legacy/server/controller/chat-boards/store.ts';
 
 const [operation, workspace] = Bun.argv.slice(2);
 if (!workspace) throw new Error('A workspace directory is required');

@@ -1,5 +1,5 @@
 {
-  "module": "server-agents/codex/src/agents/codex/app-server/cli.ts",
+  "module": "legacy/server-agents/codex/src/agents/codex/app-server/cli.ts",
   "tests": [],
   "inputs": "crates/garcon-agent-codex/tests/inputs/app-server-version.jsonl",
   "guards": [],

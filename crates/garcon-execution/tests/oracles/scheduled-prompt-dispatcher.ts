@@ -1,4 +1,4 @@
-import { ScheduledPromptDispatcher } from '../../../../server/controller/scheduled-prompts/dispatcher.ts';
+import { ScheduledPromptDispatcher } from '../../../../legacy/server/controller/scheduled-prompts/dispatcher.ts';
 import type { ScheduledPrompt } from '../../../../common/scheduled-prompts.ts';
 
 interface DispatchScript {

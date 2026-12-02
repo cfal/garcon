@@ -1,4 +1,4 @@
-//! Ports `server/controller/preambles/chat-selection-service.ts`.
+//! Ports `legacy/server/controller/preambles/chat-selection-service.ts`.
 
 use std::rc::Rc;
 

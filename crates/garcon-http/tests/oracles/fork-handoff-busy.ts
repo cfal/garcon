@@ -1,8 +1,8 @@
-import { DomainError } from '../../../../server/common/domain-error.ts';
-import { emptyStoredChatExecutionControl } from '../../../../server/controller/chat-execution/control-state.ts';
-import { withCurrentExecutionControl } from '../../../../server/controller/lib/command-execution-control-error.ts';
-import { createRouteCommandLedger, createRouteCommandService } from '../../../../server/controller/routes/__tests__/chat-routes-test-utils.js';
-import { createChatCommandRoutes } from '../../../../server/controller/routes/chat-command-routes.ts';
+import { DomainError } from '../../../../legacy/server/common/domain-error.ts';
+import { emptyStoredChatExecutionControl } from '../../../../legacy/server/controller/chat-execution/control-state.ts';
+import { withCurrentExecutionControl } from '../../../../legacy/server/controller/lib/command-execution-control-error.ts';
+import { createRouteCommandLedger, createRouteCommandService } from '../../../../legacy/server/controller/routes/__tests__/chat-routes-test-utils.js';
+import { createChatCommandRoutes } from '../../../../legacy/server/controller/routes/chat-command-routes.ts';
 
 type Command = 'fork-run' | 'handoff-run' | 'agent-handoff';
 

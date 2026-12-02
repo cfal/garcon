@@ -1,7 +1,7 @@
 {
-  "module": "server-agents/opencode/src/agents/opencode/permission-tool-converter.ts",
+  "module": "legacy/server-agents/opencode/src/agents/opencode/permission-tool-converter.ts",
   "tests": [
-    "server-agents/opencode/src/agents/opencode/__tests__/permissions.test.js"
+    "legacy/server-agents/opencode/src/agents/opencode/__tests__/permissions.test.js"
   ],
   "inputs": null,
   "guards": [],

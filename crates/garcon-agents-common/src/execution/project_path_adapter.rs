@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/execution/project-path-adapter.ts`.
+//! Ports `legacy/server-agents/common/src/execution/project-path-adapter.ts`.
 
 use std::{cell::RefCell, error::Error, rc::Rc, time::Duration};
 

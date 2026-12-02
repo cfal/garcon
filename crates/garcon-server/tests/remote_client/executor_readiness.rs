@@ -1,4 +1,4 @@
-//! Native counterpart to server/controller/executors/__tests__/executor-readiness.test.ts.
+//! Native counterpart to legacy/server/controller/executors/__tests__/executor-readiness.test.ts.
 
 use crate::{
     remote_fault_test,

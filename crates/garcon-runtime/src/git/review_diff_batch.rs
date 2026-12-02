@@ -1,4 +1,4 @@
-//! Ports `server/runtime/git/review-diff-batch.ts`.
+//! Ports `legacy/server/runtime/git/review-diff-batch.ts`.
 
 use std::cell::RefCell;
 

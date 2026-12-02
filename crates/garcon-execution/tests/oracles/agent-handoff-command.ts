@@ -1,4 +1,4 @@
-import { agentHandoffReplayDisposition } from '../../../../server/controller/agents/agent-handoff-command.ts';
+import { agentHandoffReplayDisposition } from '../../../../legacy/server/controller/agents/agent-handoff-command.ts';
 import type { AgentHandoffRequest } from '../../../../common/chat-command-contracts.ts';
 
 export function replayDisposition(

@@ -1,4 +1,4 @@
-//! Ports `server/runtime/git/pathspecs.ts`.
+//! Ports `legacy/server/runtime/git/pathspecs.ts`.
 
 use std::collections::HashSet;
 

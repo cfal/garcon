@@ -1,4 +1,4 @@
-//! Ports `server/controller/pull-request-reviews/poster.ts`.
+//! Ports `legacy/server/controller/pull-request-reviews/poster.ts`.
 
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 

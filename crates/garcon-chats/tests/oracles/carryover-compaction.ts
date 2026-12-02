@@ -1,5 +1,5 @@
-import { CarryOverCompactionService } from '../../../../server/controller/chats/carryover/compaction.ts';
-import { resolveCarryOverOutcome } from '../../../../server/controller/chats/carryover/outcome.ts';
+import { CarryOverCompactionService } from '../../../../legacy/server/controller/chats/carryover/compaction.ts';
+import { resolveCarryOverOutcome } from '../../../../legacy/server/controller/chats/carryover/outcome.ts';
 
 if (Bun.version !== '1.4.3') throw new Error(`Expected Bun 1.4.3, got ${Bun.version}`);
 

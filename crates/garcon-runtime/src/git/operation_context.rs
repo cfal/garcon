@@ -1,4 +1,4 @@
-//! Ports `server/runtime/git/operation-context.ts`.
+//! Ports `legacy/server/runtime/git/operation-context.ts`.
 
 use std::cell::{Cell, RefCell};
 use std::future::Future;

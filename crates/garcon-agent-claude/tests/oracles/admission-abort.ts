@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
-import { AgentCallError, type AgentHost } from '../../../../server-agents/interface/src/index.ts';
-import { ClaudeCliRuntime } from '../../../../server-agents/claude/src/agents/claude/claude-cli.ts';
-import { ClaudeExecution } from '../../../../server-agents/claude/src/agents/claude/execution.ts';
-import { ClaudeCliVersionProbe } from '../../../../server-agents/claude/src/agents/claude/cli-version.ts';
-import { createClaudeConfig } from '../../../../server-agents/claude/src/config.ts';
-import type { AgentRuntimeStartRequest } from '../../../../server-agents/common/src/execution/runtime-events.ts';
-import { createPathNativeSessionCodec } from '../../../../server-agents/common/src/native-session/path-native-session.ts';
+import { AgentCallError, type AgentHost } from '../../../../legacy/server-agents/interface/src/index.ts';
+import { ClaudeCliRuntime } from '../../../../legacy/server-agents/claude/src/agents/claude/claude-cli.ts';
+import { ClaudeExecution } from '../../../../legacy/server-agents/claude/src/agents/claude/execution.ts';
+import { ClaudeCliVersionProbe } from '../../../../legacy/server-agents/claude/src/agents/claude/cli-version.ts';
+import { createClaudeConfig } from '../../../../legacy/server-agents/claude/src/config.ts';
+import type { AgentRuntimeStartRequest } from '../../../../legacy/server-agents/common/src/execution/runtime-events.ts';
+import { createPathNativeSessionCodec } from '../../../../legacy/server-agents/common/src/native-session/path-native-session.ts';
 import { coordinatorTrace } from '../../../garcon-execution/tests/support/coordinator-oracle.ts';
 
 function unexpected(): never {

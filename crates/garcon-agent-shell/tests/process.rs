@@ -1,4 +1,4 @@
-//! Ports `server-agents/shell/src/__tests__/process.test.ts`.
+//! Ports `legacy/server-agents/shell/src/__tests__/process.test.ts`.
 
 #![cfg(unix)]
 

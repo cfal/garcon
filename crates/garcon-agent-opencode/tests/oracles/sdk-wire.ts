@@ -1,6 +1,6 @@
 // Captures the installed SDK's request before fetching. No provider process or
 // network access is required to record these method, URL, and body bytes.
-import { createOpencodeClient } from '../../../../server-agents/opencode/node_modules/@opencode-ai/sdk/dist/v2/client.js';
+import { createOpencodeClient } from '../../../../legacy/server-agents/opencode/node_modules/@opencode-ai/sdk/dist/v2/client.js';
 
 export async function sdkRequest(operation: string, params: Record<string, unknown>) {
   let observed: { method: string; target: string; contentType: string | null; body: string | null } | undefined;

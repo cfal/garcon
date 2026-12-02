@@ -1,4 +1,4 @@
-//! Ports `server-agents/interface/src/errors.ts`.
+//! Ports `legacy/server-agents/interface/src/errors.ts`.
 
 use std::fmt;
 use std::ops::Deref;

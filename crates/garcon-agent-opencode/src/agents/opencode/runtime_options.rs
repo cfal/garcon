@@ -1,4 +1,4 @@
-//! Ports `server-agents/opencode/src/agents/opencode/runtime-options.ts`.
+//! Ports `legacy/server-agents/opencode/src/agents/opencode/runtime-options.ts`.
 
 use std::{ffi::OsStr, rc::Rc};
 

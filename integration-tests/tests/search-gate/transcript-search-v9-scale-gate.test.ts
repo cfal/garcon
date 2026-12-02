@@ -25,8 +25,8 @@ import {
 } from '../../support/search-prefix-performance-fixture.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { cpuSecondsOf, rssBytesOf, sampleDuty, trackPeakRss } from '../../support/process-probes.js';
-import { TranscriptSearchService } from '../../../server-agents/common/src/search/transcript-search-service.js';
-import { TRANSCRIPT_SEARCH_SCHEMA_VERSION } from '../../../server-agents/common/src/search/schema.js';
+import { TranscriptSearchService } from '../../../legacy/server-agents/common/src/search/transcript-search-service.js';
+import { TRANSCRIPT_SEARCH_SCHEMA_VERSION } from '../../../legacy/server-agents/common/src/search/schema.js';
 
 const LISTEN_BUDGET_MS = 60_000;
 const BUILD_BUDGET_MS = 180_000;

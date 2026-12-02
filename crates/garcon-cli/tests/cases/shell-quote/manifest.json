@@ -1,5 +1,5 @@
 {
-  "module": "cli/shell-quote.ts",
+  "module": "legacy/cli/shell-quote.ts",
   "tests": [],
   "inputs": "crates/garcon-cli/tests/inputs/shell-quote.jsonl",
   "guards": [],

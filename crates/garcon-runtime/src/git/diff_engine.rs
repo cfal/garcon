@@ -1,4 +1,4 @@
-//! Ports server/runtime/git/diff-engine.ts.
+//! Ports legacy/server/runtime/git/diff-engine.ts.
 
 use std::convert::Infallible;
 use std::rc::Rc;

@@ -1,4 +1,4 @@
-//! Native counterpart to server/remote/__tests__/permission-timeout.test.ts.
+//! Native counterpart to legacy/server/remote/__tests__/permission-timeout.test.ts.
 
 use crate::{remote_fault_test, support::remote_faults};
 

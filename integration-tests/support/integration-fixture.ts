@@ -10,7 +10,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { hasNodeErrorCode } from '../../server/common/errors.js';
+import { hasNodeErrorCode } from '../../legacy/server/common/errors.js';
 import {
   DIRECT_ANTHROPIC_COMPATIBLE_AGENT_ID,
   DIRECT_OPENAI_CHAT_COMPLETIONS_COMPATIBLE_AGENT_ID,
@@ -49,7 +49,7 @@ async function settleSearchStartup(garcon: GarconProcess, client: GarconTestClie
   if (status.phase !== 'disabled') return;
   // The disabled snapshot does not acknowledge publication. Wait out its 250 ms
   // coalescer plus margin from the startup banner (search/controller.ts initialize;
-  // server-agents/common/src/search/transcript-search-service.ts #scheduleEmit;
+  // legacy/server-agents/common/src/search/transcript-search-service.ts #scheduleEmit;
   // crates/garcon-search/src/transcript_search_service/status.rs schedule_emit).
   const remaining = garcon.startedAt + 300 - performance.now();
   if (remaining > 0) await Bun.sleep(remaining);

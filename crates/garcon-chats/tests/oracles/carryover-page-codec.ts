@@ -6,8 +6,8 @@ import { brotliCompressSync, brotliDecompressSync } from 'node:zlib';
 import { AssistantMessage, UnknownToolUseMessage, UserMessage } from '../../../../common/chat-types.js';
 import {
   decodeCarryOverPage, encodeCarryOverPages, writeEncodedCarryOverPage,
-} from '../../../../server/controller/chats/carryover/page-codec.ts';
-import type { CarryOverPageDescriptor } from '../../../../server/controller/chats/carryover/segment-types.ts';
+} from '../../../../legacy/server/controller/chats/carryover/page-codec.ts';
+import type { CarryOverPageDescriptor } from '../../../../legacy/server/controller/chats/carryover/segment-types.ts';
 
 if (Bun.version !== '1.4.3') throw new Error(`Expected Bun 1.4.3, got ${Bun.version}`);
 const [mode, root] = process.argv.slice(2);

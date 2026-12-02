@@ -1,4 +1,4 @@
-//! Ports `server-agents/factory/src/agents/factory/factory-models.ts`.
+//! Ports `legacy/server-agents/factory/src/agents/factory/factory-models.ts`.
 
 use std::{
     cell::{Cell, RefCell},

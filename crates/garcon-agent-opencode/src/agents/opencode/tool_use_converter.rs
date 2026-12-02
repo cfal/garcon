@@ -1,4 +1,4 @@
-//! Ports `server-agents/opencode/src/agents/opencode/tool-use-converter.ts`.
+//! Ports `legacy/server-agents/opencode/src/agents/opencode/tool-use-converter.ts`.
 
 use std::{collections::HashSet, sync::LazyLock};
 

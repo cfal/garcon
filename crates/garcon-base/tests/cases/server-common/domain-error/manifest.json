@@ -1,5 +1,5 @@
 {
-  "module": "server/common/domain-error.ts",
+  "module": "legacy/server/common/domain-error.ts",
   "tests": [],
   "inputs": "crates/garcon-base/tests/inputs/server-common/domain-error.jsonl",
   "guards": [],

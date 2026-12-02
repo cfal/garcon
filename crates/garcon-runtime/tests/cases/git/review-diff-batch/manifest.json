@@ -1,5 +1,5 @@
 {
-  "module": "server/runtime/git/review-diff-batch.ts",
+  "module": "legacy/server/runtime/git/review-diff-batch.ts",
   "tests": [
     "parity/fixtures/git/pure.cases.ts"
   ],

@@ -1,4 +1,4 @@
-//! Ports `server-agents/amp/src/index.ts`.
+//! Ports `legacy/server-agents/amp/src/index.ts`.
 
 pub mod amp_auth;
 pub mod amp_cli;

@@ -1,7 +1,7 @@
 {
-  "module": "server-agents/claude/src/agents/claude/usage-format.ts",
+  "module": "legacy/server-agents/claude/src/agents/claude/usage-format.ts",
   "tests": [
-    "server-agents/claude/src/agents/claude/__tests__/usage-format.test.ts"
+    "legacy/server-agents/claude/src/agents/claude/__tests__/usage-format.test.ts"
   ],
   "inputs": "crates/garcon-agent-claude/tests/inputs/usage-format.jsonl",
   "guards": [],

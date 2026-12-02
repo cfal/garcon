@@ -1,4 +1,4 @@
-//! Ports `server/remote/transport/rpc-routing.ts`.
+//! Ports `legacy/server/remote/transport/rpc-routing.ts`.
 
 use std::error::Error;
 

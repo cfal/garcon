@@ -1,4 +1,4 @@
-//! Ports `server-agents/antigravity/src/agents/antigravity/antigravity-acp-event-converter.ts`.
+//! Ports `legacy/server-agents/antigravity/src/agents/antigravity/antigravity-acp-event-converter.ts`.
 
 use std::cell::RefCell;
 use std::mem;

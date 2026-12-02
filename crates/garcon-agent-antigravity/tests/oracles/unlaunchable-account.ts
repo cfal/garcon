@@ -1,5 +1,5 @@
-import { createAntigravityConfig } from '../../../../server-agents/antigravity/src/config.ts';
-import { createAntigravityAccount } from '../../../../server-agents/antigravity/src/agents/antigravity/antigravity-account.ts';
+import { createAntigravityConfig } from '../../../../legacy/server-agents/antigravity/src/config.ts';
+import { createAntigravityAccount } from '../../../../legacy/server-agents/antigravity/src/agents/antigravity/antigravity-account.ts';
 
 const binary = Bun.argv[2]!;
 const logger = { debug() {}, info() {}, warn() {}, error() {} };

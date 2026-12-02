@@ -1,7 +1,7 @@
-import { KeyedPromiseLock } from '../../../../server/common/keyed-lock.ts';
-import { CommandLedger } from '../../../../server/controller/commands/command-ledger.ts';
-import { CommandSupport } from '../../../../server/controller/commands/command-support.ts';
-import { SessionCommands } from '../../../../server/controller/commands/session-commands.ts';
+import { KeyedPromiseLock } from '../../../../legacy/server/common/keyed-lock.ts';
+import { CommandLedger } from '../../../../legacy/server/controller/commands/command-ledger.ts';
+import { CommandSupport } from '../../../../legacy/server/controller/commands/command-support.ts';
+import { SessionCommands } from '../../../../legacy/server/controller/commands/session-commands.ts';
 
 const CHAT = '1783725900000000';
 

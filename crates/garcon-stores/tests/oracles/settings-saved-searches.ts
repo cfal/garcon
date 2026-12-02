@@ -1,6 +1,6 @@
 import { join } from 'node:path';
 import { readFile } from 'node:fs/promises';
-import { SettingsStore } from '../../../../server/controller/settings/store.ts';
+import { SettingsStore } from '../../../../legacy/server/controller/settings/store.ts';
 
 const [action, workspace] = Bun.argv.slice(2);
 if (!workspace) throw new Error('A workspace directory is required');

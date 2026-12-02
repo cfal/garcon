@@ -1,10 +1,10 @@
 import { AssistantMessage, UserMessage } from '../../../common/chat-types.ts';
-import { encodeLedgerDraft } from '../../../server/controller/ledger/codec.ts';
-import { transcriptViewId, type LedgerRowDraft } from '../../../server/controller/ledger/contracts.ts';
-import { filterTranscriptExportEntries, foldRowsForExport } from '../../../server/controller/ledger/export-fold.ts';
-import { ledgerRowsToTranscriptMessages } from '../../../server/controller/ledger/presentation.ts';
-import { frozenConversationDrafts, previewMessages } from '../../../server/controller/ledger/projection.ts';
-import { TranscriptLedgerStore } from '../../../server/controller/ledger/store.ts';
+import { encodeLedgerDraft } from '../../../legacy/server/controller/ledger/codec.ts';
+import { transcriptViewId, type LedgerRowDraft } from '../../../legacy/server/controller/ledger/contracts.ts';
+import { filterTranscriptExportEntries, foldRowsForExport } from '../../../legacy/server/controller/ledger/export-fold.ts';
+import { ledgerRowsToTranscriptMessages } from '../../../legacy/server/controller/ledger/presentation.ts';
+import { frozenConversationDrafts, previewMessages } from '../../../legacy/server/controller/ledger/projection.ts';
+import { TranscriptLedgerStore } from '../../../legacy/server/controller/ledger/store.ts';
 
 if (Bun.version !== '1.4.3') throw new Error(`Expected Bun 1.4.3, received ${Bun.version}`);
 

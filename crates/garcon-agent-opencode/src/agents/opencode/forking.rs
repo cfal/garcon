@@ -1,4 +1,4 @@
-//! Ports `server-agents/opencode/src/agents/opencode/forking.ts`.
+//! Ports `legacy/server-agents/opencode/src/agents/opencode/forking.ts`.
 
 use std::rc::Rc;
 

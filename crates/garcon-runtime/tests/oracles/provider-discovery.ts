@@ -1,5 +1,5 @@
 import type { ApiProviderDiscoveryRequest } from '@garcon/server-agent-interface';
-import { discoverApiProviderModels } from '../../../../server/runtime/providers/discovery.ts';
+import { discoverApiProviderModels } from '../../../../legacy/server/runtime/providers/discovery.ts';
 
 export { discoverApiProviderModels };
 

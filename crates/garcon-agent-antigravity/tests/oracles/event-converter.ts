@@ -1,8 +1,8 @@
-import { AntigravityAcpEventConverter } from '../../../../server-agents/antigravity/src/agents/antigravity/antigravity-acp-event-converter.ts';
-import type { AcpRuntimeBoundary, AcpSessionUpdateContext } from '../../../../server-agents/common/src/acp/event-converter.ts';
+import { AntigravityAcpEventConverter } from '../../../../legacy/server-agents/antigravity/src/agents/antigravity/antigravity-acp-event-converter.ts';
+import type { AcpRuntimeBoundary, AcpSessionUpdateContext } from '../../../../legacy/server-agents/common/src/acp/event-converter.ts';
 import { packLargeText, unpackLargeText } from './event-text-runs.ts';
 
-export { splitExecutorError } from '../../../../server-agents/antigravity/src/agents/antigravity/antigravity-acp-event-converter.ts';
+export { splitExecutorError } from '../../../../legacy/server-agents/antigravity/src/agents/antigravity/antigravity-acp-event-converter.ts';
 
 export type EventStep =
   | ['beginTurn', string]

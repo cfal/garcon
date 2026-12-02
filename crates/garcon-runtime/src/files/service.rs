@@ -1,4 +1,4 @@
-//! Ports `server/runtime/files/service.ts`.
+//! Ports `legacy/server/runtime/files/service.ts`.
 
 use std::cell::Cell;
 use std::future::Future;

@@ -1,4 +1,4 @@
-//! Ports `server/controller/notifications/attention-tracker.ts`.
+//! Ports `legacy/server/controller/notifications/attention-tracker.ts`.
 
 use crate::telegram::TelegramNotifier;
 use garcon_base::{

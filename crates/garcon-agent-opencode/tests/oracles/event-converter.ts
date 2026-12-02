@@ -1,6 +1,6 @@
-import { getNativeMessageRevisionSource } from '../../../../server-agents/common/src/shared/native-message-source.ts';
-import { convertOpenCodeEventToChatMessages } from '../../../../server-agents/opencode/src/agents/opencode/event-converter.ts';
-import type { SSEEvent } from '../../../../server-agents/opencode/src/agents/opencode/sse-events.ts';
+import { getNativeMessageRevisionSource } from '../../../../legacy/server-agents/common/src/shared/native-message-source.ts';
+import { convertOpenCodeEventToChatMessages } from '../../../../legacy/server-agents/opencode/src/agents/opencode/event-converter.ts';
+import type { SSEEvent } from '../../../../legacy/server-agents/opencode/src/agents/opencode/sse-events.ts';
 import { buildTurn, recordingLogger, snapshotTurn, withFixedWallClock } from './turn-state.ts';
 
 export function convertEvents(events: SSEEvent[]) {

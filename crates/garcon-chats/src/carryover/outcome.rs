@@ -1,4 +1,4 @@
-//! Ports `server/controller/chats/carryover/outcome.ts`.
+//! Ports `legacy/server/controller/chats/carryover/outcome.ts`.
 
 use garcon_contract::{
     transcript_notice_details::TranscriptNoticeDetail, transcript_seed::CarriedContext,

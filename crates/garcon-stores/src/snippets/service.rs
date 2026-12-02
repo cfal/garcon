@@ -1,4 +1,4 @@
-//! Ports `server/controller/snippets/service.ts`.
+//! Ports `legacy/server/controller/snippets/service.ts`.
 
 use std::{future::Future, pin::Pin, rc::Rc};
 

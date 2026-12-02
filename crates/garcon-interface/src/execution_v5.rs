@@ -1,4 +1,4 @@
-//! Ports `server-agents/interface/src/contracts/execution-v5.ts`.
+//! Ports `legacy/server-agents/interface/src/contracts/execution-v5.ts`.
 
 use std::rc::Rc;
 

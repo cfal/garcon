@@ -1,4 +1,4 @@
-//! Ports `server/controller/scheduled-prompts/dispatcher.ts`.
+//! Ports `legacy/server/controller/scheduled-prompts/dispatcher.ts`.
 
 use std::rc::Rc;
 

@@ -1,8 +1,8 @@
 import crypto from 'node:crypto';
-import { QueueExecutionAttempt } from '../../../../server/controller/chat-execution/execution-attempt.ts';
-import { ExecutionOwnership } from '../../../../server/controller/chat-execution/execution-ownership.ts';
-import { QueuedTurnFinalizationTracker } from '../../../../server/controller/chat-execution/turn-finalization-tracker.ts';
-import type { TurnIdentity } from '../../../../server/controller/lib/turn-identity.ts';
+import { QueueExecutionAttempt } from '../../../../legacy/server/controller/chat-execution/execution-attempt.ts';
+import { ExecutionOwnership } from '../../../../legacy/server/controller/chat-execution/execution-ownership.ts';
+import { QueuedTurnFinalizationTracker } from '../../../../legacy/server/controller/chat-execution/turn-finalization-tracker.ts';
+import type { TurnIdentity } from '../../../../legacy/server/controller/lib/turn-identity.ts';
 
 type Step = [string, ...any[]];
 

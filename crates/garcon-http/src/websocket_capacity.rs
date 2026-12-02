@@ -1,4 +1,4 @@
-//! Ports browser admission from `server/common/websocket-capacity.ts`.
+//! Ports browser admission from `legacy/server/common/websocket-capacity.ts`.
 
 use std::cell::RefCell;
 use std::collections::HashSet;

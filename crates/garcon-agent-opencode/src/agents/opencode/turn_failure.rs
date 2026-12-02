@@ -1,4 +1,4 @@
-//! Ports `server-agents/opencode/src/agents/opencode/turn-failure.ts`.
+//! Ports `legacy/server-agents/opencode/src/agents/opencode/turn-failure.ts`.
 
 use garcon_contract::chat_types::ErrorMessage;
 use garcon_interface::native_message_source::{

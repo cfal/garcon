@@ -1,5 +1,5 @@
 {
-  "module": "server-agents/common/src/search/message-projector.ts",
+  "module": "legacy/server-agents/common/src/search/message-projector.ts",
   "tests": [],
   "inputs": "crates/garcon-search/tests/inputs/agy-plan-projection.jsonl",
   "guards": [],

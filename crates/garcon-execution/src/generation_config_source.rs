@@ -1,4 +1,4 @@
-//! Ports `server/controller/settings/generation-config-source.ts`.
+//! Ports `legacy/server/controller/settings/generation-config-source.ts`.
 
 use std::{error::Error, rc::Rc};
 

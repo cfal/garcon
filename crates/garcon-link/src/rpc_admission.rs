@@ -1,4 +1,4 @@
-//! Ports `server/remote/transport/rpc-admission.ts`.
+//! Ports `legacy/server/remote/transport/rpc-admission.ts`.
 
 use std::cell::Cell;
 use std::rc::Rc;

@@ -1,9 +1,9 @@
 import { Database } from 'bun:sqlite';
 import { AssistantMessage } from '../../../common/chat-types.ts';
-import { readAnchorBatch, readAnchorPage, type AnchorScanInput } from '../../../server/controller/ledger/anchor-page.ts';
-import { createSchema } from '../../../server/controller/ledger/connection-setup.ts';
-import { transcriptViewId, type LedgerRowDraft } from '../../../server/controller/ledger/contracts.ts';
-import { encodeDrafts, insertEncodedRows } from '../../../server/controller/ledger/staging-views.ts';
+import { readAnchorBatch, readAnchorPage, type AnchorScanInput } from '../../../legacy/server/controller/ledger/anchor-page.ts';
+import { createSchema } from '../../../legacy/server/controller/ledger/connection-setup.ts';
+import { transcriptViewId, type LedgerRowDraft } from '../../../legacy/server/controller/ledger/contracts.ts';
+import { encodeDrafts, insertEncodedRows } from '../../../legacy/server/controller/ledger/staging-views.ts';
 
 type Fixture = Pick<AnchorScanInput, 'direction' | 'anchorsRemaining'> & {
   layout: string;

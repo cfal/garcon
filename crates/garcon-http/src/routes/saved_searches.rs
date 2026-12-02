@@ -1,4 +1,4 @@
-//! Ports `server/controller/routes/saved-searches.ts`.
+//! Ports `legacy/server/controller/routes/saved-searches.ts`.
 
 use std::rc::Rc;
 

@@ -1,10 +1,10 @@
 import {
   convertCLIMessageToChatMessages,
   type ClaudeCLIMessage,
-} from '../../../../server-agents/claude/src/agents/claude/cli-protocol.ts';
+} from '../../../../legacy/server-agents/claude/src/agents/claude/cli-protocol.ts';
 import {
   getNativeMessageRevisionSource,
-} from '../../../../server-agents/interface/src/native-message-source.ts';
+} from '../../../../legacy/server-agents/interface/src/native-message-source.ts';
 
 export function convertCliStreamFrame(frame: ClaudeCLIMessage) {
   const actual = globalThis.Date;

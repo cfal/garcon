@@ -1,4 +1,4 @@
-//! Ports `server/controller/lib/websocket-auth.ts`.
+//! Ports `legacy/server/controller/lib/websocket-auth.ts`.
 
 use std::rc::Rc;
 

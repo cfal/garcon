@@ -1,5 +1,5 @@
-import { runSingleQuery } from '../../../../server-agents/claude/src/agents/claude/cli-invocation.ts';
-import { ClaudeCliVersionProbe } from '../../../../server-agents/claude/src/agents/claude/cli-version.ts';
+import { runSingleQuery } from '../../../../legacy/server-agents/claude/src/agents/claude/cli-invocation.ts';
+import { ClaudeCliVersionProbe } from '../../../../legacy/server-agents/claude/src/agents/claude/cli-version.ts';
 
 const [binary, cwd] = process.argv.slice(2);
 const noop = () => undefined;

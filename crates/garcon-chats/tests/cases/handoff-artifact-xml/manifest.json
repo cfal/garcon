@@ -1,9 +1,9 @@
 {
-  "module": "server/controller/chats/handoff-artifact/xml.ts",
+  "module": "legacy/server/controller/chats/handoff-artifact/xml.ts",
   "tests": [
     "crates/garcon-chats/tests/oracles/handoff-artifact.cases.ts",
-    "server/controller/chats/handoff-artifact/__tests__/xml.test.js",
-    "server/controller/chats/handoff-artifact/__tests__/schedule-refit.test.ts"
+    "legacy/server/controller/chats/handoff-artifact/__tests__/xml.test.js",
+    "legacy/server/controller/chats/handoff-artifact/__tests__/schedule-refit.test.ts"
   ],
   "inputs": null,
   "guards": [

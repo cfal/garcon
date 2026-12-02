@@ -1,11 +1,11 @@
-// Oracle for server-agents/common/src/acp/in-band-failure.ts: the output type
+// Oracle for legacy/server-agents/common/src/acp/in-band-failure.ts: the output type
 // with the known call ids as a list, and the failure tracker driven by a list
 // of calls, each answered in turn.
 import {
   AcpInBandFailure,
   acpOutputUpdateType as outputUpdateType,
   type AcpFailureSplitter,
-} from "../../../../server-agents/common/src/acp/in-band-failure.ts";
+} from "../../../../legacy/server-agents/common/src/acp/in-band-failure.ts";
 
 export function acpOutputUpdateType(update: unknown, knownCalls: string[]) {
   return outputUpdateType(update as Record<string, unknown>, (id) => knownCalls.includes(id));

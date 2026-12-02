@@ -1,5 +1,5 @@
 {
-  "module": "server/remote/transport/connection-url.ts",
+  "module": "legacy/server/remote/transport/connection-url.ts",
   "tests": [
     "crates/garcon-link/tests/oracles/connection-url.cases.ts"
   ],

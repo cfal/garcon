@@ -1,7 +1,7 @@
-import { DomainError } from '../../../../server/common/domain-error.ts';
-import { toAgentEndpointSelection } from '../../../../server/controller/agents/execution-planning.ts';
-import { ApiProviderEndpointResolver } from '../../../../server/controller/api-providers/endpoint-resolver.ts';
-import type { StoredApiProvider } from '../../../../server/controller/api-providers/store.ts';
+import { DomainError } from '../../../../legacy/server/common/domain-error.ts';
+import { toAgentEndpointSelection } from '../../../../legacy/server/controller/agents/execution-planning.ts';
+import { ApiProviderEndpointResolver } from '../../../../legacy/server/controller/api-providers/endpoint-resolver.ts';
+import type { StoredApiProvider } from '../../../../legacy/server/controller/api-providers/store.ts';
 
 const { apiProviders } = await Bun.file(new URL('../../../garcon-stores/tests/fixtures/api-provider-endpoint-resolver.json', import.meta.url)).json() as {
   apiProviders: StoredApiProvider[];

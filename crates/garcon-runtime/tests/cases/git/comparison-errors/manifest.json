@@ -1,7 +1,7 @@
 {
-  "module": "server/runtime/git/comparison-errors.ts",
+  "module": "legacy/server/runtime/git/comparison-errors.ts",
   "tests": [
-    "server/runtime/git/__tests__/comparison-errors.test.js",
+    "legacy/server/runtime/git/__tests__/comparison-errors.test.js",
     "parity/fixtures/git/pure.cases.ts"
   ],
   "inputs": null,

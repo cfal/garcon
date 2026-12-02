@@ -1,4 +1,4 @@
-//! Ports `server/controller/chats/agent-command-rejections.ts`.
+//! Ports `legacy/server/controller/chats/agent-command-rejections.ts`.
 
 use std::rc::Rc;
 

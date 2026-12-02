@@ -1,8 +1,8 @@
 {
-  "module": "server/remote/transport/cli-protocol.ts",
+  "module": "legacy/server/remote/transport/cli-protocol.ts",
   "tests": [
-    "server/remote/transport/__tests__/cli-allowlist.test.ts",
-    "server/remote/transport/__tests__/rpc-routing.test.ts"
+    "legacy/server/remote/transport/__tests__/cli-allowlist.test.ts",
+    "legacy/server/remote/transport/__tests__/rpc-routing.test.ts"
   ],
   "inputs": "crates/garcon-link/tests/inputs/cli-protocol.jsonl",
   "guards": [

@@ -1,8 +1,8 @@
 {
-  "module": "server-agents/opencode/src/agents/opencode/tool-result-converter.ts",
+  "module": "legacy/server-agents/opencode/src/agents/opencode/tool-result-converter.ts",
   "tests": [
-    "server-agents/opencode/src/agents/opencode/__tests__/tool-result-converter.test.js",
-    "server-agents/opencode/src/agents/opencode/__tests__/history-loader.test.js"
+    "legacy/server-agents/opencode/src/agents/opencode/__tests__/tool-result-converter.test.js",
+    "legacy/server-agents/opencode/src/agents/opencode/__tests__/history-loader.test.js"
   ],
   "inputs": null,
   "guards": [],

@@ -1,6 +1,6 @@
 import { UserMessage } from '../../../common/chat-types.ts';
 import { preamblePrefixSha256 } from '../../../common/preamble-prefix.ts';
-import { sanitizeRecordedPreamblePrefixes } from '../../../server/controller/ledger/preamble-history.ts';
+import { sanitizeRecordedPreamblePrefixes } from '../../../legacy/server/controller/ledger/preamble-history.ts';
 
 export function sanitizePreambleFixture(
   rawMessages: readonly (readonly [string, boolean?])[],

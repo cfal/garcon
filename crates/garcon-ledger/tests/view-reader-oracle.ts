@@ -1,9 +1,9 @@
-import { ChatRegistry } from '../../../server/controller/chats/store.ts';
-import { TranscriptAdoptionService } from '../../../server/controller/ledger/adoption.ts';
-import { transcriptViewId, type LedgerRowDraft } from '../../../server/controller/ledger/contracts.ts';
-import { TranscriptLedgerService } from '../../../server/controller/ledger/service.ts';
-import { TranscriptLedgerStore } from '../../../server/controller/ledger/store.ts';
-import { TranscriptViewReader } from '../../../server/controller/ledger/view-reader.ts';
+import { ChatRegistry } from '../../../legacy/server/controller/chats/store.ts';
+import { TranscriptAdoptionService } from '../../../legacy/server/controller/ledger/adoption.ts';
+import { transcriptViewId, type LedgerRowDraft } from '../../../legacy/server/controller/ledger/contracts.ts';
+import { TranscriptLedgerService } from '../../../legacy/server/controller/ledger/service.ts';
+import { TranscriptLedgerStore } from '../../../legacy/server/controller/ledger/store.ts';
+import { TranscriptViewReader } from '../../../legacy/server/controller/ledger/view-reader.ts';
 
 if (Bun.version !== '1.4.3') throw new Error(`Expected Bun 1.4.3, received ${Bun.version}`);
 

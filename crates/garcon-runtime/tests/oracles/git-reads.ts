@@ -1,5 +1,5 @@
 import type { ExecutionGitRequests } from '../../../../common/git-execution.js';
-import { GitRuntime } from '../../../../server/runtime/git/runtime.js';
+import { GitRuntime } from '../../../../legacy/server/runtime/git/runtime.js';
 
 if (Bun.version !== '1.4.3') throw new Error('The Git runtime oracle requires the pinned Bun 1.4.3');
 

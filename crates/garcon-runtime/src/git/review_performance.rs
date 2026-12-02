@@ -1,4 +1,4 @@
-//! Ports `server/runtime/git/review-performance.ts`.
+//! Ports `legacy/server/runtime/git/review-performance.ts`.
 
 use std::cell::RefCell;
 use std::future::Future;

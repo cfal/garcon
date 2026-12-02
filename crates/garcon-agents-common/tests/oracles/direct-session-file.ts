@@ -1,6 +1,6 @@
 import { mkdir, readFile } from "node:fs/promises";
 import path from "node:path";
-import { DirectSessionStore } from "../../../../server-agents/common/src/direct/session-store.ts";
+import { DirectSessionStore } from "../../../../legacy/server-agents/common/src/direct/session-store.ts";
 
 const [workspace, command, sessionId] = Bun.argv.slice(2);
 const agentId = "synthetic-provider";

@@ -1,7 +1,7 @@
 {
   "module": "crates/garcon-execution/tests/support/executor-reference-writes-oracle.ts",
   "tests": [
-    "server/controller/executors/__tests__/reference-publication.test.ts"
+    "legacy/server/controller/executors/__tests__/reference-publication.test.ts"
   ],
   "inputs": "crates/garcon-execution/tests/inputs/executor-reference-writes.jsonl",
   "guards": [],

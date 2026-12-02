@@ -1,10 +1,10 @@
 import { join } from 'node:path';
-import { AgentHandoffService } from '../../../../server/controller/agents/agent-handoff-service.ts';
-import { AgentOwnershipJournal } from '../../../../server/controller/chats/agent-ownership-journal.ts';
-import { ChatRegistry } from '../../../../server/controller/chats/store.ts';
-import { transcriptViewId } from '../../../../server/controller/ledger/contracts.ts';
-import { TranscriptLedgerService } from '../../../../server/controller/ledger/service.ts';
-import { TranscriptLedgerStore } from '../../../../server/controller/ledger/store.ts';
+import { AgentHandoffService } from '../../../../legacy/server/controller/agents/agent-handoff-service.ts';
+import { AgentOwnershipJournal } from '../../../../legacy/server/controller/chats/agent-ownership-journal.ts';
+import { ChatRegistry } from '../../../../legacy/server/controller/chats/store.ts';
+import { transcriptViewId } from '../../../../legacy/server/controller/ledger/contracts.ts';
+import { TranscriptLedgerService } from '../../../../legacy/server/controller/ledger/service.ts';
+import { TranscriptLedgerStore } from '../../../../legacy/server/controller/ledger/store.ts';
 
 if (Bun.version !== '1.4.3') throw new Error('Expected Bun 1.4.3, received ' + Bun.version);
 const [mode, root] = Bun.argv.slice(2) as [string, string];

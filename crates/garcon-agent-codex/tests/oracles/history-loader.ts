@@ -1,6 +1,6 @@
 import { join } from 'node:path';
-import { loadCodexChatMessages } from '../../../../server-agents/codex/src/agents/codex/history-loader.ts';
-import { getNativeMessageRevisionSource } from '../../../../server-agents/interface/src/native-message-source.ts';
+import { loadCodexChatMessages } from '../../../../legacy/server-agents/codex/src/agents/codex/history-loader.ts';
+import { getNativeMessageRevisionSource } from '../../../../legacy/server-agents/interface/src/native-message-source.ts';
 
 const root = process.argv[2]!;
 const logger = { debug() {}, info() {}, warn() {}, error() {} };

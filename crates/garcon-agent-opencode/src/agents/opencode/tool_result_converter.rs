@@ -1,4 +1,4 @@
-//! Ports `server-agents/opencode/src/agents/opencode/tool-result-converter.ts`.
+//! Ports `legacy/server-agents/opencode/src/agents/opencode/tool-result-converter.ts`.
 
 use std::borrow::Cow;
 

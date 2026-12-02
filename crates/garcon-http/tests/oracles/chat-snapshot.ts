@@ -1,10 +1,10 @@
 import { AssistantMessage } from '../../../../common/chat-types.js';
-import { emptyStoredChatExecutionControl } from '../../../../server/controller/chat-execution/control-state.js';
-import { ChatListProjector } from '../../../../server/controller/chats/chat-list-projector.js';
-import { ChatTransientFeedStore } from '../../../../server/controller/chats/chat-transient-feed.js';
-import { TranscriptHistoryUnavailableError } from '../../../../server/controller/chats/errors.js';
-import { normalizeChatRegistryEntry } from '../../../../server/controller/chats/registry-entry-codec.js';
-import { createChatSnapshotRoutes } from '../../../../server/controller/routes/chat-snapshot.js';
+import { emptyStoredChatExecutionControl } from '../../../../legacy/server/controller/chat-execution/control-state.js';
+import { ChatListProjector } from '../../../../legacy/server/controller/chats/chat-list-projector.js';
+import { ChatTransientFeedStore } from '../../../../legacy/server/controller/chats/chat-transient-feed.js';
+import { TranscriptHistoryUnavailableError } from '../../../../legacy/server/controller/chats/errors.js';
+import { normalizeChatRegistryEntry } from '../../../../legacy/server/controller/chats/registry-entry-codec.js';
+import { createChatSnapshotRoutes } from '../../../../legacy/server/controller/routes/chat-snapshot.js';
 
 const chatId = '1000000000000002';
 let executorId: string | null | undefined;

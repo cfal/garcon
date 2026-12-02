@@ -1,4 +1,4 @@
-//! Ports `server/remote/transport/link-handshake.ts`.
+//! Ports `legacy/server/remote/transport/link-handshake.ts`.
 
 use garcon_js::utf16;
 use serde::Serialize;

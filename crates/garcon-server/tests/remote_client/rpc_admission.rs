@@ -1,4 +1,4 @@
-//! Native counterparts to server/remote/transport/__tests__/rpc-admission.test.ts.
+//! Native counterparts to legacy/server/remote/transport/__tests__/rpc-admission.test.ts.
 
 use crate::{remote_fault_test, support::remote_faults};
 

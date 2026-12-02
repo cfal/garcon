@@ -1,4 +1,4 @@
-//! Ports `server/controller/pull-request-reviews/service.ts`.
+//! Ports `legacy/server/controller/pull-request-reviews/service.ts`.
 
 use garcon_base::reference_retention::{ReferenceLease, RetainReferences};
 use std::{collections::HashMap, rc::Rc};

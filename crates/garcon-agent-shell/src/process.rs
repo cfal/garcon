@@ -1,4 +1,4 @@
-//! Ports `server-agents/shell/src/process.ts`.
+//! Ports `legacy/server-agents/shell/src/process.ts`.
 
 use std::path::Path;
 

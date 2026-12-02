@@ -1,4 +1,4 @@
-//! Ports `server/runtime/git/conflicts.ts`.
+//! Ports `legacy/server/runtime/git/conflicts.ts`.
 
 #[cfg(test)]
 mod tests;

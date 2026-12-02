@@ -1,6 +1,6 @@
 import { appendFileSync, readFileSync, writeFileSync } from 'node:fs';
 import { afterEach } from 'bun:test';
-import { CursorAcpEventConverter } from '../../../../server-agents/cursor/src/agents/cursor/cursor-acp-event-converter.ts';
+import { CursorAcpEventConverter } from '../../../../legacy/server-agents/cursor/src/agents/cursor/cursor-acp-event-converter.ts';
 import type { EventStep } from './event-converter.ts';
 
 const destination = process.env.GARCON_CURSOR_EVENT_INPUTS;

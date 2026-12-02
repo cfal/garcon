@@ -1,4 +1,4 @@
-//! Ports `server-agents/pi/src/agents/pi/pi-auth.ts`.
+//! Ports `legacy/server-agents/pi/src/agents/pi/pi-auth.ts`.
 
 use garcon_agents_common::execution::admission::check_signal;
 use garcon_base::errors::error_metadata;

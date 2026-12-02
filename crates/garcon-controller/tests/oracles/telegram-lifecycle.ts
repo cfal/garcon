@@ -12,9 +12,9 @@ import { promises as fs } from 'fs';
 import net from 'net';
 import os from 'node:os';
 import path from 'node:path';
-import { createTelegramRoutes } from '../../../../server/controller/routes/telegram.ts';
-import { TelegramNotifier } from '../../../../server/controller/notifications/telegram.ts';
-import { TelegramSettingsStore } from '../../../../server/controller/notifications/telegram-settings-store.js';
+import { createTelegramRoutes } from '../../../../legacy/server/controller/routes/telegram.ts';
+import { TelegramNotifier } from '../../../../legacy/server/controller/notifications/telegram.ts';
+import { TelegramSettingsStore } from '../../../../legacy/server/controller/notifications/telegram-settings-store.js';
 
 const SCENARIOS = ['resolve', 'token', 'tokenTest', 'test', 'recipient'] as const;
 type Scenario = (typeof SCENARIOS)[number];

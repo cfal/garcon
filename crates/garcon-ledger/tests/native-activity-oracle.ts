@@ -1,6 +1,6 @@
-import { decodeLedgerRow } from '../../../server/controller/ledger/codec.ts';
-import { transcriptViewId, type LedgerRowDraft } from '../../../server/controller/ledger/contracts.ts';
-import { TranscriptLedgerStore } from '../../../server/controller/ledger/store.ts';
+import { decodeLedgerRow } from '../../../legacy/server/controller/ledger/codec.ts';
+import { transcriptViewId, type LedgerRowDraft } from '../../../legacy/server/controller/ledger/contracts.ts';
+import { TranscriptLedgerStore } from '../../../legacy/server/controller/ledger/store.ts';
 
 if (Bun.version !== '1.4.3') throw new Error('Expected Bun 1.4.3, received ' + Bun.version);
 const [mode, root] = Bun.argv.slice(2) as [string, string];

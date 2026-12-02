@@ -70,7 +70,7 @@ describe('Rust packaging', () => {
     expect(result.stderr.toString()).toContain('cargo run --release -p garcon-server --');
     for (const name of ['server', 'help', 'cli', 'build-exe:rust']) expect(scripts[name]).toBeUndefined();
     expect(scripts['start:original']).toBe('bun scripts/start.js');
-    expect(scripts['server:original']).toBe('bun server/main.ts');
+    expect(scripts['server:original']).toBe('bun legacy/server/main.ts');
     expect(Object.entries(scripts).filter(([, command]) => /server\/main\.ts|scripts\/start\.js|--original/.test(command))
       .every(([name]) => name.includes(':original'))).toBe(true);
   });

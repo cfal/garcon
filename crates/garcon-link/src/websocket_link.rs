@@ -1,4 +1,4 @@
-//! Ports `server/remote/transport/websocket-link.ts`.
+//! Ports `legacy/server/remote/transport/websocket-link.ts`.
 
 use garcon_base::{listener_set::ListenerSet, subscription::Subscription};
 use std::cell::RefCell;

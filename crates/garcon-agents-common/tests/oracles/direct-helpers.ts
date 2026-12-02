@@ -1,14 +1,14 @@
 import {
   appendTextAttachmentContext, attachmentDocumentBlock, fitsInlineTextAttachment,
   parseAttachmentDataUrl, type AttachmentInput,
-} from "../../../../server-agents/common/src/shared/attachments.ts";
-import { classifyDirectIntegrationError } from "../../../../server-agents/common/src/direct/errors.ts";
-import { resolveDirectExplicitEffort } from "../../../../server-agents/common/src/direct/reasoning-effort.ts";
-import { isJsonResponse } from "../../../../server-agents/common/src/direct/response-media-type.ts";
-import { directEndpointFingerprint } from "../../../../server-agents/common/src/direct/router.ts";
-import { directSingleQueryTimeoutMs } from "../../../../server-agents/common/src/direct/single-query-options.ts";
-import { stripThinkBlocks } from "../../../../server-agents/common/src/direct/strip-think-blocks.ts";
-import type { DirectEndpointRuntime } from "../../../../server-agents/common/src/direct/runtime-types.ts";
+} from "../../../../legacy/server-agents/common/src/shared/attachments.ts";
+import { classifyDirectIntegrationError } from "../../../../legacy/server-agents/common/src/direct/errors.ts";
+import { resolveDirectExplicitEffort } from "../../../../legacy/server-agents/common/src/direct/reasoning-effort.ts";
+import { isJsonResponse } from "../../../../legacy/server-agents/common/src/direct/response-media-type.ts";
+import { directEndpointFingerprint } from "../../../../legacy/server-agents/common/src/direct/router.ts";
+import { directSingleQueryTimeoutMs } from "../../../../legacy/server-agents/common/src/direct/single-query-options.ts";
+import { stripThinkBlocks } from "../../../../legacy/server-agents/common/src/direct/strip-think-blocks.ts";
+import type { DirectEndpointRuntime } from "../../../../legacy/server-agents/common/src/direct/runtime-types.ts";
 
 export const stripReasoning = (text: string) => stripThinkBlocks(text);
 export const explicitEffort = (input: unknown) => resolveDirectExplicitEffort(input);

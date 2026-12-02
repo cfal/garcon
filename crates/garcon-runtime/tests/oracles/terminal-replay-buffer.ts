@@ -1,5 +1,5 @@
 import type { TerminalOutputChunk } from "../../../../common/terminal.js";
-import { TerminalReplayBuffer } from "../../../../server/runtime/terminals/terminal-replay-buffer.js";
+import { TerminalReplayBuffer } from "../../../../legacy/server/runtime/terminals/terminal-replay-buffer.js";
 
 export function replayTerminalOutput(limit: number, chunks: TerminalOutputChunk[], cursor: number) {
   const buffer = new TerminalReplayBuffer(limit);

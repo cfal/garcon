@@ -1,8 +1,8 @@
 {
-  "module": "server-agents/claude/src/agents/claude/permission-tool-converter.ts",
+  "module": "legacy/server-agents/claude/src/agents/claude/permission-tool-converter.ts",
   "tests": [
-    "server-agents/claude/src/agents/claude/__tests__/cli.test.js",
-    "server-agents/claude/src/agents/claude/__tests__/monitor-tools.test.js"
+    "legacy/server-agents/claude/src/agents/claude/__tests__/cli.test.js",
+    "legacy/server-agents/claude/src/agents/claude/__tests__/monitor-tools.test.js"
   ],
   "inputs": null,
   "guards": [],

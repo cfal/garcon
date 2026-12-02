@@ -1,9 +1,9 @@
 import { ChatExecutionControlUpdatedMessage } from '../../../../common/ws-events.ts';
-import { createQueueEntry } from '../../../../server/controller/chat-execution/chat-execution-control-transitions.ts';
+import { createQueueEntry } from '../../../../legacy/server/controller/chat-execution/chat-execution-control-transitions.ts';
 import {
   emptyStoredChatExecutionControl,
   toClientChatExecutionControlState,
-} from '../../../../server/controller/chat-execution/control-state.ts';
+} from '../../../../legacy/server/controller/chat-execution/control-state.ts';
 
 const { next } = createQueueEntry(
   emptyStoredChatExecutionControl('fixture-instance'),

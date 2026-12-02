@@ -1,4 +1,4 @@
-//! Ports server/runtime/git/comparison.ts.
+//! Ports legacy/server/runtime/git/comparison.ts.
 
 use std::rc::Rc;
 

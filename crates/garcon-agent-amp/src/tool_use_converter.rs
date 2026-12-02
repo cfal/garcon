@@ -1,4 +1,4 @@
-//! Ports `server-agents/amp/src/agents/amp/tool-use-converter.ts`.
+//! Ports `legacy/server-agents/amp/src/agents/amp/tool-use-converter.ts`.
 
 use garcon_contract::chat_types::ToolUseChatMessage as Row;
 use garcon_js::{json as js_json, trim};

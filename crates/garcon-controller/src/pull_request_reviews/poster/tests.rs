@@ -1,4 +1,4 @@
-//! Ports `server/controller/pull-request-reviews/__tests__/poster.test.ts`.
+//! Ports `legacy/server/controller/pull-request-reviews/__tests__/poster.test.ts`.
 
 use std::{fmt::Debug, rc::Rc, time::Duration};
 

@@ -1,4 +1,4 @@
-//! Ports `server/remote/client/remote-git.ts`.
+//! Ports `legacy/server/remote/client/remote-git.ts`.
 
 use std::{future::Future, pin::pin, rc::Rc, time::Duration};
 

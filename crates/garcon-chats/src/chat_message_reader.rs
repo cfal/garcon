@@ -1,4 +1,4 @@
-//! Ports the transcript read ports in `server/controller/chats/chat-message-reader.ts`.
+//! Ports the transcript read ports in `legacy/server/controller/chats/chat-message-reader.ts`.
 
 use async_trait::async_trait;
 use garcon_contract::{

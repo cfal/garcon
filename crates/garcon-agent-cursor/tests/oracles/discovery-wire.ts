@@ -1,5 +1,5 @@
-import { getCursorAuthStatus } from '../../../../server-agents/cursor/src/agents/cursor/cursor-auth.ts';
-import { getCursorModels } from '../../../../server-agents/cursor/src/agents/cursor/cursor-models.ts';
+import { getCursorAuthStatus } from '../../../../legacy/server-agents/cursor/src/agents/cursor/cursor-auth.ts';
+import { getCursorModels } from '../../../../legacy/server-agents/cursor/src/agents/cursor/cursor-models.ts';
 
 const [binary] = process.argv.slice(2);
 if (!binary) throw new Error('Expected a synthetic CLI path');

@@ -1,4 +1,4 @@
-//! Ports `server-agents/opencode/src/agents/opencode/request-control.ts`.
+//! Ports `legacy/server-agents/opencode/src/agents/opencode/request-control.ts`.
 
 use std::error::Error;
 use std::future::Future;

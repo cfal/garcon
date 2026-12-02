@@ -1,5 +1,5 @@
-import { runCatalogQuery } from '../../../../cli/catalog-query.ts';
-import type { ListCliCommand } from '../../../../cli/args.ts';
+import { runCatalogQuery } from '../../../../legacy/cli/catalog-query.ts';
+import type { ListCliCommand } from '../../../../legacy/cli/args.ts';
 import catalog from '../fixtures/catalog-query.json' with { type: 'json' };
 
 export async function listCatalog(command: Pick<ListCliCommand, 'resource' | 'agentId' | 'providerId' | 'endpointId' | 'json'>) {

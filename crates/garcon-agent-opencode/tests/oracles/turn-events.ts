@@ -10,7 +10,7 @@ import {
   openCodeTurnRequiresProviderQuiescence,
   relocateOpenCodeSession,
   shouldWarnForUnroutedOpenCodeEvent,
-} from "../../../../server-agents/opencode/src/agents/opencode/turn-events.ts";
+} from "../../../../legacy/server-agents/opencode/src/agents/opencode/turn-events.ts";
 
 import {
   FIXED_NOW,

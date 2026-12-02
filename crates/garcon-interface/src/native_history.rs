@@ -1,4 +1,4 @@
-//! Ports `server-agents/interface/src/contracts/native-history.ts`.
+//! Ports `legacy/server-agents/interface/src/contracts/native-history.ts`.
 
 use async_trait::async_trait;
 use futures::stream::LocalBoxStream;

@@ -1,4 +1,4 @@
-//! Ports `server/common/domain-error.ts`.
+//! Ports `legacy/server/common/domain-error.ts`.
 
 use std::error::Error;
 use std::fmt;

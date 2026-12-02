@@ -1,7 +1,7 @@
 {
   "module": "crates/garcon-cli/tests/oracles/discovery-url.ts",
   "tests": [
-    "cli/__tests__/discovery.test.ts"
+    "legacy/cli/__tests__/discovery.test.ts"
   ],
   "inputs": "crates/garcon-cli/tests/inputs/discovery.jsonl",
   "guards": [],

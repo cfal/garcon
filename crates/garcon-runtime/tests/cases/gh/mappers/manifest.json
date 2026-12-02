@@ -1,7 +1,7 @@
 {
-  "module": "server/runtime/gh/gh-mappers.ts",
+  "module": "legacy/server/runtime/gh/gh-mappers.ts",
   "tests": [
-    "server/runtime/gh/__tests__/gh-mappers.test.js",
+    "legacy/server/runtime/gh/__tests__/gh-mappers.test.js",
     "crates/garcon-runtime/tests/oracles/gh-mapper-inputs.suite.ts"
   ],
   "inputs": null,

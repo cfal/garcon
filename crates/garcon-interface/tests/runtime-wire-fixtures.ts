@@ -1,5 +1,5 @@
-import type { AgentMigrationStore } from '../../../server-agents/interface/src/contracts/host.ts';
-import type { ExecutorRpcMethods } from '../../../server/remote/transport/rpc-protocol.ts';
+import type { AgentMigrationStore } from '../../../legacy/server-agents/interface/src/contracts/host.ts';
+import type { ExecutorRpcMethods } from '../../../legacy/server/remote/transport/rpc-protocol.ts';
 
 if (Bun.version !== '1.4.3') throw new Error(`expected Bun 1.4.3, got ${Bun.version}`);
 

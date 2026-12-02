@@ -1,4 +1,4 @@
-import { SteerFileContext } from '../../../../server/controller/commands/steer-file-context.ts';
+import { SteerFileContext } from '../../../../legacy/server/controller/commands/steer-file-context.ts';
 
 export async function steerFileContextTrace(scenario: string) {
   const calls: unknown[] = [];

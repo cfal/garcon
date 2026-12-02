@@ -122,8 +122,8 @@ fn bun_output(source: &str) -> String {
 fn controller_projection_and_shared_parser_keep_distinct_bun_key_order() {
     let original = bun_output(
         r#"
-      import { emptyStoredChatExecutionControl, toClientChatExecutionControlState } from './server/controller/chat-execution/control-state.ts';
-      import { createQueueEntry } from './server/controller/chat-execution/chat-execution-control-transitions.ts';
+      import { emptyStoredChatExecutionControl, toClientChatExecutionControlState } from './legacy/server/controller/chat-execution/control-state.ts';
+      import { createQueueEntry } from './legacy/server/controller/chat-execution/chat-execution-control-transitions.ts';
       import { parseChatExecutionControlState } from './common/chat-execution-control.ts';
       const { next } = createQueueEntry(emptyStoredChatExecutionControl('s'), {
         content: 'prose', images: [{data: 'AAAA', mimeType: 'image/png'}],

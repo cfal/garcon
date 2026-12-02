@@ -1,5 +1,5 @@
 {
-  "module": "server-agents/codex/src/agents/codex/cli-updates.ts",
+  "module": "legacy/server-agents/codex/src/agents/codex/cli-updates.ts",
   "tests": [
     "crates/garcon-agent-codex/tests/oracles/cli-updates.suite.ts"
   ],

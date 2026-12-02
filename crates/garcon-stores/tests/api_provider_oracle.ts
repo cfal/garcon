@@ -1,7 +1,7 @@
 import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { ApiProviderStore } from '../../../server/controller/api-providers/store.ts';
-import { ApiProviderAssignmentStore } from '../../../server/controller/api-providers/assignments.ts';
+import { ApiProviderStore } from '../../../legacy/server/controller/api-providers/store.ts';
+import { ApiProviderAssignmentStore } from '../../../legacy/server/controller/api-providers/assignments.ts';
 
 const [mode, config, workspace] = Bun.argv.slice(2);
 const profilesPath = join(config, 'api-providers.json');

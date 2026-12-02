@@ -1,8 +1,8 @@
 {
   "module": "crates/garcon-execution/tests/support/agent-model-catalog-oracle.ts",
   "tests": [
-    "server/controller/agents/__tests__/model-catalog-cache.test.js",
-    "server/controller/agents/__tests__/catalog-service.test.js"
+    "legacy/server/controller/agents/__tests__/model-catalog-cache.test.js",
+    "legacy/server/controller/agents/__tests__/catalog-service.test.js"
   ],
   "inputs": "crates/garcon-execution/tests/inputs/agent-model-catalog.jsonl",
   "guards": [],

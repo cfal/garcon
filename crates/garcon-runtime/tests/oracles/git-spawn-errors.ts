@@ -1,5 +1,5 @@
-import { runGit } from '../../../../server/runtime/git/run.js';
-import { gitServiceError } from '../../../../server/runtime/git/service-errors.js';
+import { runGit } from '../../../../legacy/server/runtime/git/run.js';
+import { gitServiceError } from '../../../../legacy/server/runtime/git/service-errors.js';
 
 if (Bun.version !== '1.4.3') throw new Error('The Git spawn oracle requires the pinned Bun 1.4.3');
 

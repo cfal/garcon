@@ -1,4 +1,4 @@
-//! Ports `server-agents/antigravity/src/agents/antigravity/tool-use-converter.ts`.
+//! Ports `legacy/server-agents/antigravity/src/agents/antigravity/tool-use-converter.ts`.
 
 use std::borrow::Cow;
 

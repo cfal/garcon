@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/shared/history-loader-utils.ts`.
+//! Ports `legacy/server-agents/common/src/shared/history-loader-utils.ts`.
 
 use std::io;
 

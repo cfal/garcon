@@ -2,7 +2,7 @@
 
 ## Where the original uses it
 
-- `server-agents/opencode/src/agents/opencode/server-instance.ts:148,228`
+- `legacy/server-agents/opencode/src/agents/opencode/server-instance.ts:148,228`
   creates the v2 client from `@opencode-ai/sdk@1.19.6` for the spawned
   process's HTTP endpoint. `sse-events.ts:24-75` streams `/global/event`
   through the generated SSE client.
@@ -55,7 +55,7 @@ a synthetic streaming fetch response. Each case made exactly one request.
 
 ## Sources
 
-- Installed `server-agents/opencode/node_modules/@opencode-ai/sdk/dist/v2/gen/core/serverSentEvents.gen.js`
+- Installed `legacy/server-agents/opencode/node_modules/@opencode-ai/sdk/dist/v2/gen/core/serverSentEvents.gen.js`
   (1.19.6). See also the package's generated `dist/v2/gen/sdk.gen.js`.
 - Original modules above and [upstream global route](https://github.com/anomalyco/opencode/blob/49c69c5ed3ccf706b61b3febb43c8aaff7f8325e/packages/opencode/src/server/routes/instance/httpapi/handlers/global.ts#L33-L65).
 - [hyper body API](https://docs.rs/hyper/1.13.0/hyper/body/).

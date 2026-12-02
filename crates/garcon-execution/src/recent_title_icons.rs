@@ -1,4 +1,4 @@
-//! Ports `server/controller/chats/recent-title-icons.ts`.
+//! Ports `legacy/server/controller/chats/recent-title-icons.ts`.
 
 use std::{cell::RefCell, sync::LazyLock};
 

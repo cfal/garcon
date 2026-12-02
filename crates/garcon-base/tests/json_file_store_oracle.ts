@@ -4,9 +4,9 @@ import {
   CorruptStateFileError,
   readJsonStateFile,
   writeJsonFileAtomic,
-} from '../../../server/common/json-file-store.ts';
-import { assertPrivateFile } from '../../../server/common/private-file.ts';
-import { parseStoredJson } from '../../../server/common/stored-json.ts';
+} from '../../../legacy/server/common/json-file-store.ts';
+import { assertPrivateFile } from '../../../legacy/server/common/private-file.ts';
+import { parseStoredJson } from '../../../legacy/server/common/stored-json.ts';
 
 const [operation, filePath] = process.argv.slice(2);
 if (!filePath) throw new Error('Expected a state file path');

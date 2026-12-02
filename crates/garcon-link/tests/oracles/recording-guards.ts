@@ -1,4 +1,4 @@
-import { CLI_OPERATIONS } from "../../../../server/remote/transport/cli-protocol.js";
+import { CLI_OPERATIONS } from "../../../../legacy/server/remote/transport/cli-protocol.js";
 
 export function isRpcLane(value: unknown): boolean {
   return value === "primary" || value === "bulk";

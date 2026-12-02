@@ -1,4 +1,4 @@
-//! Ports `server/runtime/files/file-revision.ts`.
+//! Ports `legacy/server/runtime/files/file-revision.ts`.
 
 use std::io;
 

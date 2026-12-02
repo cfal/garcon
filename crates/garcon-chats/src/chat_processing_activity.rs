@@ -1,4 +1,4 @@
-//! Ports `server/controller/chats/chat-processing-activity.ts`.
+//! Ports `legacy/server/controller/chats/chat-processing-activity.ts`.
 
 use std::{collections::HashSet, rc::Rc};
 

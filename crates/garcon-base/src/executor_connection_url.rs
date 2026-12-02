@@ -1,4 +1,4 @@
-//! Ports `server/remote/transport/connection-url.ts`.
+//! Ports `legacy/server/remote/transport/connection-url.ts`.
 
 use std::io;
 

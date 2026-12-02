@@ -106,7 +106,7 @@ export interface ServerOptions {
 // The original is the TypeScript controller, started exactly as `bun run
 // start` does. Every build under test receives the same arguments.
 export function originalBuild(): ServerBuild {
-  return { label: 'original', command: [process.execPath, 'server/main.ts'], settleMs: DEFERRED_WRITE_SETTLE_MS };
+  return { label: 'original', command: [process.execPath, 'legacy/server/main.ts'], settleMs: DEFERRED_WRITE_SETTLE_MS };
 }
 
 export function commandBuild(command: string): ServerBuild {
@@ -183,8 +183,8 @@ async function seedFiles(dirs: ParityDirectories, files: Record<string, string>)
 // Seeds empty current views through the original store so artifacts can
 // compare token estimates derived from the same view ID in every run.
 async function seedTranscriptViews(dirs: ParityDirectories, views: Record<string, string>): Promise<void> {
-  const { TranscriptLedgerStore } = await import('../../server/controller/ledger/store.js');
-  const { transcriptViewId } = await import('../../server/controller/ledger/contracts.js');
+  const { TranscriptLedgerStore } = await import('../../legacy/server/controller/ledger/store.js');
+  const { transcriptViewId } = await import('../../legacy/server/controller/ledger/contracts.js');
   const store = new TranscriptLedgerStore(join(dirs.workspaceDir, 'transcript-ledgers'), {
     now: () => '2026-01-03T12:00:00.000Z',
   });
@@ -211,7 +211,7 @@ async function seedProjectFixture(repoRoot: string, dirs: ParityDirectories, bin
   if (fixture === 'gh') {
     await runFixtureGit(project, 'remote', 'add', 'origin', 'https://git.example.invalid/parity/repository.git');
     await writeFile(join(project, 'gh-fixture.json'), JSON.stringify({ label: 'parity' }));
-    await copyFile(join(repoRoot, 'server/remote/__tests__/fixtures/fake-gh.js'), join(bin, 'gh'));
+    await copyFile(join(repoRoot, 'legacy/server/remote/__tests__/fixtures/fake-gh.js'), join(bin, 'gh'));
     await chmod(join(bin, 'gh'), 0o700);
     await symlink(process.execPath, join(bin, 'bun'));
   }

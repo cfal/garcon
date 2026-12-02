@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/search/rows.ts`.
+//! Ports `legacy/server-agents/common/src/search/rows.ts`.
 
 use garcon_contract::chat_search::ChatSearchSnippetRole;
 use serde::{Deserialize, Serialize};

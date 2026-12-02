@@ -1,4 +1,4 @@
-//! Ports `server/controller/routes/commands.ts`.
+//! Ports `legacy/server/controller/routes/commands.ts`.
 
 use std::rc::Rc;
 

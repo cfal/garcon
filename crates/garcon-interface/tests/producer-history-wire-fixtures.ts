@@ -4,9 +4,9 @@ import type {
   AgentEstablishedSession,
   AgentPermissionLifecycle,
   AgentProducerNotification,
-} from '../../../server-agents/interface/src/contracts/producer.ts';
-import type { AgentChatReference } from '../../../server-agents/interface/src/contracts/transcript.ts';
-import type { ExecutorRpcMethods } from '../../../server/remote/transport/rpc-protocol.ts';
+} from '../../../legacy/server-agents/interface/src/contracts/producer.ts';
+import type { AgentChatReference } from '../../../legacy/server-agents/interface/src/contracts/transcript.ts';
+import type { ExecutorRpcMethods } from '../../../legacy/server/remote/transport/rpc-protocol.ts';
 
 if (Bun.version !== '1.4.3') throw new Error(`Expected Bun 1.4.3, got ${Bun.version}`);
 

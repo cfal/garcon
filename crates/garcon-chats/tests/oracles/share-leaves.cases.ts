@@ -1,8 +1,8 @@
 import { test } from 'bun:test';
-import { injectSharedChatContext, renderStandaloneSharedHtml } from '../../../../server/controller/chats/shares/page.ts';
-import { decodeLegacyShareSnapshot, decodeShareSnapshot, decodeShareSnapshotHeader, encodeShareSnapshot, isValidShareToken, normalizeShareIndexEntry } from '../../../../server/controller/chats/shares/snapshot-format.ts';
-import { renderSharedChatText } from '../../../../server/controller/chats/shares/transcript.ts';
-import { withholdExecutionContext } from '../../../../server/controller/chats/shares/public-messages.ts';
+import { injectSharedChatContext, renderStandaloneSharedHtml } from '../../../../legacy/server/controller/chats/shares/page.ts';
+import { decodeLegacyShareSnapshot, decodeShareSnapshot, decodeShareSnapshotHeader, encodeShareSnapshot, isValidShareToken, normalizeShareIndexEntry } from '../../../../legacy/server/controller/chats/shares/snapshot-format.ts';
+import { renderSharedChatText } from '../../../../legacy/server/controller/chats/shares/transcript.ts';
+import { withholdExecutionContext } from '../../../../legacy/server/controller/chats/shares/public-messages.ts';
 
 const header = { shareToken: 'synthetic', chatId: 'chat', title: 'Fixture <title> \u00a0', agentId: 'codex', model: 'fixture',
   projectPath: '/synthetic', sharedAt: 'now', origin: { transcriptViewId: 'view', lastOrdinal: 10 }, messageCount: 4 };

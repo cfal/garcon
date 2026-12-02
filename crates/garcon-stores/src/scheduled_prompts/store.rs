@@ -1,4 +1,4 @@
-//! Ports `server/controller/scheduled-prompts/store.ts`.
+//! Ports `legacy/server/controller/scheduled-prompts/store.ts`.
 
 use std::{
     cell::{Cell, RefCell},

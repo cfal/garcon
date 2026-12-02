@@ -1,7 +1,7 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { ScheduledPromptStore } from '../../../../server/controller/scheduled-prompts/store.ts';
+import { ScheduledPromptStore } from '../../../../legacy/server/controller/scheduled-prompts/store.ts';
 import type { ScheduledPrompt } from '../../../../common/scheduled-prompts.ts';
 
 const CLAIM_TIME = '2030-01-01T12:00:00.000Z';

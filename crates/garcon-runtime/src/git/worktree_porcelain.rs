@@ -1,4 +1,4 @@
-//! Ports `server/runtime/git/worktree-porcelain.ts`.
+//! Ports `legacy/server/runtime/git/worktree-porcelain.ts`.
 
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::path::native;

@@ -1,7 +1,7 @@
 {
-  "module": "server/common/portable-path.ts",
+  "module": "legacy/server/common/portable-path.ts",
   "tests": [
-    "server/common/__tests__/portable-path.test.ts"
+    "legacy/server/common/__tests__/portable-path.test.ts"
   ],
   "inputs": null,
   "guards": [],

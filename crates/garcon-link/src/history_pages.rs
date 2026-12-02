@@ -1,4 +1,4 @@
-//! Ports `server/remote/transport/history-pages.ts`.
+//! Ports `legacy/server/remote/transport/history-pages.ts`.
 
 use std::pin::Pin;
 use std::rc::Rc;

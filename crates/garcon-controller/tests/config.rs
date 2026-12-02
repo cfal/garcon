@@ -351,7 +351,7 @@ fn help_is_only_for_the_controller_and_names_the_native_binaries() {
     // Apart from the invocations, only the bind-address line differs: it no longer names a Bun server.
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let original = Command::new("bun")
-        .args(["server/main.ts", "--help"])
+        .args(["legacy/server/main.ts", "--help"])
         .current_dir(root)
         .output()
         .unwrap();

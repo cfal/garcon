@@ -1,4 +1,4 @@
-//! Ports `server/controller/prompt-refinement/refine-prompt.ts`.
+//! Ports `legacy/server/controller/prompt-refinement/refine-prompt.ts`.
 
 use std::{borrow::Cow, error::Error};
 

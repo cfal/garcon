@@ -1,4 +1,4 @@
-import { CodexAppServerClient } from '../../../../server-agents/codex/src/agents/codex/app-server/client.ts';
+import { CodexAppServerClient } from '../../../../legacy/server-agents/codex/src/agents/codex/app-server/client.ts';
 
 const command = process.argv[2]!;
 const trace = process.argv[3]!;

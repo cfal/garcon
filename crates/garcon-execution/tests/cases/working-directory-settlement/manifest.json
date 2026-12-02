@@ -1,7 +1,7 @@
 {
   "module": "crates/garcon-execution/tests/support/working-directory-settlement-oracle.ts",
   "tests": [
-    "server/controller/projects/__tests__/working-directory-settlement.test.js"
+    "legacy/server/controller/projects/__tests__/working-directory-settlement.test.js"
   ],
   "inputs": "crates/garcon-execution/tests/inputs/working-directory-settlement.jsonl",
   "guards": [],

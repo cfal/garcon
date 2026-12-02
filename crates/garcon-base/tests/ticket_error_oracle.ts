@@ -1,4 +1,4 @@
-import { TicketDomainError, validateTicketInput } from "../../../server/common/ticket-error.ts";
+import { TicketDomainError, validateTicketInput } from "../../../legacy/server/common/ticket-error.ts";
 import { ticketString } from "../../../common/ticket-validation.ts";
 import type { Ticket, TicketComment, TicketErrorCode } from "../../../common/tickets.ts";
 

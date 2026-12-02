@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/acp/execution.ts`.
+//! Ports `legacy/server-agents/common/src/acp/execution.ts`.
 
 use std::cell::RefCell;
 use std::rc::Rc;

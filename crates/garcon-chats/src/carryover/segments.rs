@@ -1,4 +1,4 @@
-//! Ports `server/controller/chats/carryover/segments.ts`.
+//! Ports `legacy/server/controller/chats/carryover/segments.ts`.
 
 use garcon_js::json::stringify;
 use serde_json::{Value, json};

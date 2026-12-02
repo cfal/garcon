@@ -1,4 +1,4 @@
-//! Ports `server-agents/amp/src/agents/amp/history-loader.ts`.
+//! Ports `legacy/server-agents/amp/src/agents/amp/history-loader.ts`.
 
 use std::collections::HashSet;
 

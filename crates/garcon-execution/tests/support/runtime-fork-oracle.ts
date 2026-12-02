@@ -1,7 +1,7 @@
-import { AgentIntegrationError } from '../../../../server-agents/interface/src/index.ts';
-import { AgentRuntimeRouter } from '../../../../server/controller/agents/runtime-router.ts';
-import { createRuntimeTranscriptFixture } from '../../../../server/controller/agents/__tests__/runtime-router-test-fixture.js';
-import { createProducerFixture } from '../../../../server/controller/agents/__tests__/producer-fixture.ts';
+import { AgentIntegrationError } from '../../../../legacy/server-agents/interface/src/index.ts';
+import { AgentRuntimeRouter } from '../../../../legacy/server/controller/agents/runtime-router.ts';
+import { createRuntimeTranscriptFixture } from '../../../../legacy/server/controller/agents/__tests__/runtime-router-test-fixture.js';
+import { createProducerFixture } from '../../../../legacy/server/controller/agents/__tests__/producer-fixture.ts';
 
 const SOURCE = '1783725900000200';
 const TARGET = '1783725900000201';

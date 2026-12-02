@@ -1,4 +1,4 @@
-import { acquireWorkspaceLease, WorkspaceInUseError } from '../../../server/common/workspace-lease.ts';
+import { acquireWorkspaceLease, WorkspaceInUseError } from '../../../legacy/server/common/workspace-lease.ts';
 
 const [operation, directory] = process.argv.slice(2);
 if (!directory) throw new Error('Expected a workspace directory');

@@ -1,4 +1,4 @@
-//! Ports `server/runtime/terminals/terminal-manager.ts`.
+//! Ports `legacy/server/runtime/terminals/terminal-manager.ts`.
 
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, VecDeque};

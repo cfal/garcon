@@ -146,7 +146,7 @@ impl RuntimePermissionResponse for Decision {
     }
 }
 
-// Mirrors server/remote/__tests__/resource-lifecycle.test.ts.
+// Mirrors legacy/server/remote/__tests__/resource-lifecycle.test.ts.
 remote_fault_test! {
 async fn a_lost_permission_reply_cannot_make_the_native_response_callable_twice() {
     in_both_directions_with_provider(NativeProvider::install, async |fixture, native| {

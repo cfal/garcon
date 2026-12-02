@@ -1,4 +1,4 @@
-//! Ports `server-agents/pi/src/agents/pi/history-loader.ts`.
+//! Ports `legacy/server-agents/pi/src/agents/pi/history-loader.ts`.
 
 use futures::TryStreamExt;
 use garcon_agents_common::shared::history_loader_utils::{

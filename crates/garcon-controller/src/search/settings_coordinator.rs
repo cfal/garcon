@@ -1,4 +1,4 @@
-//! Ports `server/controller/chats/search/settings-coordinator.ts`.
+//! Ports `legacy/server/controller/chats/search/settings-coordinator.ts`.
 
 use std::rc::Rc;
 

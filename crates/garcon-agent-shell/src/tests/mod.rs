@@ -1,4 +1,4 @@
-//! Ports `server-agents/shell/src/__tests__/integration.test.ts`.
+//! Ports `legacy/server-agents/shell/src/__tests__/integration.test.ts`.
 
 #[cfg(unix)]
 mod store_parity;

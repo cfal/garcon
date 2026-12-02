@@ -86,7 +86,7 @@ impl Fixture {
         let mut command = match worker {
             Worker::Bun => {
                 let mut command = Command::new("bun");
-                command.args(["server/main.ts", "executor"]);
+                command.args(["legacy/server/main.ts", "executor"]);
                 command
             }
             Worker::Rust(path) => Command::new(path),

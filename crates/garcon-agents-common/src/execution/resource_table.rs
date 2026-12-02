@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/execution/resource-table.ts`.
+//! Ports `legacy/server-agents/common/src/execution/resource-table.ts`.
 
 use std::cell::RefCell;
 

@@ -1,4 +1,4 @@
-//! Shared project resolution rules from `server/controller/routes/project-path-resolver.ts`.
+//! Shared project resolution rules from `legacy/server/controller/routes/project-path-resolver.ts`.
 
 use garcon_base::{
     domain_error::DomainError,

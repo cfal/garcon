@@ -1,5 +1,5 @@
-import { buildChatCatalogResult, formatChatCatalogResult } from '../../../../cli/chat-catalog.ts';
-import { chat, chatList, CHAT_ID, OTHER_CHAT_ID, TS } from '../../../../cli/__tests__/chat-research-fixtures.ts';
+import { buildChatCatalogResult, formatChatCatalogResult } from '../../../../legacy/cli/chat-catalog.ts';
+import { chat, chatList, CHAT_ID, OTHER_CHAT_ID, TS } from '../../../../legacy/cli/__tests__/chat-research-fixtures.ts';
 
 export function chatCatalogFixture() {
   const older = chat({ id: CHAT_ID, title: 'Older', activity: {

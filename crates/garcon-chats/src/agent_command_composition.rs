@@ -1,4 +1,4 @@
-//! Ports `server/controller/chats/agent-command-composition.ts`.
+//! Ports `legacy/server/controller/chats/agent-command-composition.ts`.
 
 use std::{cell::OnceCell, rc::Rc};
 

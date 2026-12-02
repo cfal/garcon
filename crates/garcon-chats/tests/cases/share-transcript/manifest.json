@@ -1,5 +1,5 @@
 {
-  "module": "server/controller/chats/shares/transcript.ts",
+  "module": "legacy/server/controller/chats/shares/transcript.ts",
   "tests": [
     "crates/garcon-chats/tests/oracles/share-leaves.cases.ts"
   ],

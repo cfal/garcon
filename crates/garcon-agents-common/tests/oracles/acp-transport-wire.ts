@@ -1,4 +1,4 @@
-import { AcpTransport } from '../../../../server-agents/common/src/acp/transport.ts';
+import { AcpTransport } from '../../../../legacy/server-agents/common/src/acp/transport.ts';
 
 const frames: string[] = [];
 const stderr: string[] = [];

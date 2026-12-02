@@ -1,7 +1,7 @@
 {
   "module": "crates/garcon-execution/tests/support/generation-selection-oracle.ts",
   "tests": [
-    "server/controller/settings/__tests__/executor-preferences.test.ts"
+    "legacy/server/controller/settings/__tests__/executor-preferences.test.ts"
   ],
   "inputs": "crates/garcon-execution/tests/inputs/generation-selection.jsonl",
   "guards": [],

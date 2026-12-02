@@ -1,10 +1,10 @@
-import { createTranscriptUsageHistory } from '../../../../server-agents/common/src/usage/transcript-usage-history.ts';
-import { AgentIntegrationError } from '../../../../server-agents/interface/src/errors.ts';
+import { createTranscriptUsageHistory } from '../../../../legacy/server-agents/common/src/usage/transcript-usage-history.ts';
+import { AgentIntegrationError } from '../../../../legacy/server-agents/interface/src/errors.ts';
 import {
   parseTimestampMs,
   tokenCount,
   type TranscriptUsageFormat,
-} from '../../../../server-agents/common/src/usage/usage-record.ts';
+} from '../../../../legacy/server-agents/common/src/usage/usage-record.ts';
 
 const rootsErrorMode = process.argv[3] === 'roots-error';
 let rootsReads = 0;

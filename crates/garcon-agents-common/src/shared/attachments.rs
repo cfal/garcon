@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/shared/attachments.ts`.
+//! Ports `legacy/server-agents/common/src/shared/attachments.ts`.
 
 use std::borrow::Cow;
 

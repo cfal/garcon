@@ -1,6 +1,6 @@
 import { test } from 'bun:test';
-import { foldHandoffArtifactEntries, renderHandoffArtifactEntry } from '../../../../server/controller/chats/handoff-artifact/projection.ts';
-import { renderFittedHandoffArtifact } from '../../../../server/controller/chats/handoff-artifact/xml.ts';
+import { foldHandoffArtifactEntries, renderHandoffArtifactEntry } from '../../../../legacy/server/controller/chats/handoff-artifact/projection.ts';
+import { renderFittedHandoffArtifact } from '../../../../legacy/server/controller/chats/handoff-artifact/xml.ts';
 
 test('records the fixed handoff fold and frame', () => {
   const message = (ordinal: number, category: import('../../../../common/transcript-entry-categories.ts').TranscriptEntryCategory, fields: Record<string, unknown>) =>

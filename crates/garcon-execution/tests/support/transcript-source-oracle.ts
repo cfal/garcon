@@ -2,17 +2,17 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AgentIntegration } from '@garcon/server-agent-interface';
-import { controllerSafetyDependencies } from '../../../../server/controller/__tests__/safety-dependencies.ts';
-import { createProducerFixture } from '../../../../server/controller/agents/__tests__/producer-fixture.ts';
-import { AgentDirectory } from '../../../../server/controller/agents/directory.ts';
-import { AgentRegistry } from '../../../../server/controller/agents/registry.ts';
-import type { AgentChatEntry } from '../../../../server/controller/agents/session-types.ts';
-import { ApiProviderEndpointResolver } from '../../../../server/controller/api-providers/endpoint-resolver.ts';
-import { ChatRegistry } from '../../../../server/controller/chats/store.ts';
-import { TranscriptAdoptionService } from '../../../../server/controller/ledger/adoption.ts';
-import { TranscriptLedgerService } from '../../../../server/controller/ledger/service.ts';
-import { TranscriptLedgerStore } from '../../../../server/controller/ledger/store.ts';
-import { IntegrationRegistry } from '../../../../server/runtime/agents/integration-registry.ts';
+import { controllerSafetyDependencies } from '../../../../legacy/server/controller/__tests__/safety-dependencies.ts';
+import { createProducerFixture } from '../../../../legacy/server/controller/agents/__tests__/producer-fixture.ts';
+import { AgentDirectory } from '../../../../legacy/server/controller/agents/directory.ts';
+import { AgentRegistry } from '../../../../legacy/server/controller/agents/registry.ts';
+import type { AgentChatEntry } from '../../../../legacy/server/controller/agents/session-types.ts';
+import { ApiProviderEndpointResolver } from '../../../../legacy/server/controller/api-providers/endpoint-resolver.ts';
+import { ChatRegistry } from '../../../../legacy/server/controller/chats/store.ts';
+import { TranscriptAdoptionService } from '../../../../legacy/server/controller/ledger/adoption.ts';
+import { TranscriptLedgerService } from '../../../../legacy/server/controller/ledger/service.ts';
+import { TranscriptLedgerStore } from '../../../../legacy/server/controller/ledger/store.ts';
+import { IntegrationRegistry } from '../../../../legacy/server/runtime/agents/integration-registry.ts';
 
 const remote = '11111111-1111-4111-8111-111111111111';
 

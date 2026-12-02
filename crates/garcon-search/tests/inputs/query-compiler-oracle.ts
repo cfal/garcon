@@ -1,6 +1,6 @@
 import { Database } from 'bun:sqlite';
 import type { ChatSearchQueryV1 } from '../../../../common/chat-search.ts';
-import { searchTranscriptIndexV1 } from '../../../../server-agents/common/src/search/query.ts';
+import { searchTranscriptIndexV1 } from '../../../../legacy/server-agents/common/src/search/query.ts';
 
 const record = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === 'object' && !Array.isArray(value);

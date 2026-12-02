@@ -1,13 +1,13 @@
 import type { AgentProducedRow } from '@garcon/server-agent-interface';
 import { AssistantMessage, parseChatMessage } from '../../../common/chat-types.ts';
-import { decodeLedgerRow, encodeLedgerDraft } from '../../../server/controller/ledger/codec.ts';
-import { transcriptViewId } from '../../../server/controller/ledger/contracts.ts';
+import { decodeLedgerRow, encodeLedgerDraft } from '../../../legacy/server/controller/ledger/codec.ts';
+import { transcriptViewId } from '../../../legacy/server/controller/ledger/contracts.ts';
 import {
   canonicalizeGarconProducerRows, dispatchGarconCommands,
   type AgentCommandSource,
-} from '../../../server/controller/ledger/garcon-command-publication.ts';
-import { ledgerRowsToTranscriptMessages } from '../../../server/controller/ledger/presentation.ts';
-import { TranscriptLedgerStore } from '../../../server/controller/ledger/store.ts';
+} from '../../../legacy/server/controller/ledger/garcon-command-publication.ts';
+import { ledgerRowsToTranscriptMessages } from '../../../legacy/server/controller/ledger/presentation.ts';
+import { TranscriptLedgerStore } from '../../../legacy/server/controller/ledger/store.ts';
 
 function publication(rows: readonly AgentProducedRow[]) {
   return canonicalizeGarconProducerRows(rows.map(row => {

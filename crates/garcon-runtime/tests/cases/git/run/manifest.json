@@ -1,5 +1,5 @@
 {
-  "module": "server/runtime/git/run.ts",
+  "module": "legacy/server/runtime/git/run.ts",
   "tests": [],
   "inputs": "crates/garcon-runtime/tests/inputs/git-run.jsonl",
   "guards": [],

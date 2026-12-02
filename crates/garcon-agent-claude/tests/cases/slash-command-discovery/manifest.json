@@ -1,7 +1,7 @@
 {
-  "module": "server-agents/claude/src/agents/claude/slash-command-discovery.ts",
+  "module": "legacy/server-agents/claude/src/agents/claude/slash-command-discovery.ts",
   "tests": [
-    "server-agents/claude/src/agents/claude/__tests__/slash-command-discovery.test.js"
+    "legacy/server-agents/claude/src/agents/claude/__tests__/slash-command-discovery.test.js"
   ],
   "inputs": "crates/garcon-agent-claude/tests/inputs/slash-command-discovery.jsonl",
   "guards": [],
@@ -12,7 +12,7 @@
       "path": "$.args[0]",
       "type": "a function",
       "where": "args",
-      "at": "server-agents/claude/src/agents/claude/__tests__/slash-command-discovery.test.js:115:29",
+      "at": "legacy/server-agents/claude/src/agents/claude/__tests__/slash-command-discovery.test.js:115:29",
       "fn": "new ClaudeSlashCommandDiscovery",
       "count": 1
     }

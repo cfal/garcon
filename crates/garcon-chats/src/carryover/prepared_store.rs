@@ -1,4 +1,4 @@
-//! Ports `server/controller/chats/carryover/prepared-store.ts`.
+//! Ports `legacy/server/controller/chats/carryover/prepared-store.ts`.
 
 use std::cell::RefCell;
 

@@ -1,6 +1,6 @@
 import { parseChatMessage } from '../../../../common/chat-types.ts';
-import { projectSearchMessage as project } from '../../../../server-agents/common/src/search/message-projector.ts';
-import { QueryLatencyStats } from '../../../../server-agents/common/src/search/query-latency-stats.ts';
+import { projectSearchMessage as project } from '../../../../legacy/server-agents/common/src/search/message-projector.ts';
+import { QueryLatencyStats } from '../../../../legacy/server-agents/common/src/search/query-latency-stats.ts';
 
 export function acceptsMessage(value: unknown): boolean {
   return parseChatMessage(value) !== null;

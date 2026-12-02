@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { parsePiModelListing } from '../../../../server-agents/pi/src/agents/pi/pi-models.ts';
+import { parsePiModelListing } from '../../../../legacy/server-agents/pi/src/agents/pi/pi-models.ts';
 
 // Records the pure listing cases without invoking the discovery process.
 test('parses the padded table and diagnoses incomplete output', () => {

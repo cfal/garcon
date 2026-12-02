@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
-import { buildDetail, buildPatchFileSet, buildReviewTarget, mapChecks, mapMergeable, mapPrState, mapReviewDecision } from '../../../../server/runtime/gh/gh-mappers.js';
-import { parseMultiFileDiffPatches } from '../../../../server/runtime/gh/pull-request-diff.js';
+import { buildDetail, buildPatchFileSet, buildReviewTarget, mapChecks, mapMergeable, mapPrState, mapReviewDecision } from '../../../../legacy/server/runtime/gh/gh-mappers.js';
+import { parseMultiFileDiffPatches } from '../../../../legacy/server/runtime/gh/pull-request-diff.js';
 
 test('maps the state, checks, draft detail, and missing fields from gh', () => {
   const checks = [

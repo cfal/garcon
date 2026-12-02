@@ -1,4 +1,4 @@
-//! Ports `server/controller/chats/carryover/compaction.ts`.
+//! Ports `legacy/server/controller/chats/carryover/compaction.ts`.
 
 use std::{error::Error, rc::Rc, sync::Arc};
 

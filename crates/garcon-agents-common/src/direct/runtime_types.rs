@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/direct/runtime-types.ts`.
+//! Ports `legacy/server-agents/common/src/direct/runtime-types.ts`.
 
 use std::rc::Rc;
 

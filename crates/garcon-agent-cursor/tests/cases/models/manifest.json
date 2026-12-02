@@ -1,7 +1,7 @@
 {
-  "module": "server-agents/cursor/src/agents/cursor/cursor-models.ts",
+  "module": "legacy/server-agents/cursor/src/agents/cursor/cursor-models.ts",
   "tests": [
-    "server-agents/cursor/src/agents/cursor/__tests__/models.test.js"
+    "legacy/server-agents/cursor/src/agents/cursor/__tests__/models.test.js"
   ],
   "inputs": "crates/garcon-agent-cursor/tests/inputs/models.jsonl",
   "guards": [],
@@ -12,7 +12,7 @@
       "path": "$.args[0].binary",
       "type": "a function",
       "where": "args",
-      "at": "server-agents/cursor/src/agents/cursor/__tests__/models.test.js:68:77",
+      "at": "legacy/server-agents/cursor/src/agents/cursor/__tests__/models.test.js:68:77",
       "fn": "getCursorModels",
       "count": 1
     },
@@ -20,7 +20,7 @@
       "path": "$.args[0].binary",
       "type": "a function",
       "where": "args",
-      "at": "server-agents/cursor/src/agents/cursor/__tests__/models.test.js:78:77",
+      "at": "legacy/server-agents/cursor/src/agents/cursor/__tests__/models.test.js:78:77",
       "fn": "getCursorModels",
       "count": 1
     }

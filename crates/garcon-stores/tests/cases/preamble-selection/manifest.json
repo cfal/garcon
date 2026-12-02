@@ -1,5 +1,5 @@
 {
-  "module": "server/controller/preambles/selection.ts",
+  "module": "legacy/server/controller/preambles/selection.ts",
   "tests": [],
   "inputs": "crates/garcon-stores/tests/inputs/preamble-selection.jsonl",
   "guards": [],

@@ -1,4 +1,4 @@
-//! Ports `server-agents/pi/src/agents/pi/pi-cli.ts`.
+//! Ports `legacy/server-agents/pi/src/agents/pi/pi-cli.ts`.
 
 use std::{ffi::OsStr, process::Stdio};
 

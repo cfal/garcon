@@ -1,4 +1,4 @@
-import { resolveEffectiveGenerationConfig } from '../../../../server/controller/settings/generation-effective.ts';
+import { resolveEffectiveGenerationConfig } from '../../../../legacy/server/controller/settings/generation-effective.ts';
 
 type Discovery = Omit<Parameters<typeof resolveEffectiveGenerationConfig>[0], 'persisted'>;
 

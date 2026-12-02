@@ -4,7 +4,7 @@
 // `printParseErrorCode` gives. The options are those of
 // `mergeOpenCodeConfigContent`.
 
-import { parse, printParseErrorCode } from "../../../../server-agents/opencode/node_modules/jsonc-parser/lib/esm/main.js";
+import { parse, printParseErrorCode } from "../../../../legacy/server-agents/opencode/node_modules/jsonc-parser/lib/esm/main.js";
 
 export function parseJsonc(text: string) {
   const errors: Array<{ error: number; offset: number; length: number }> = [];

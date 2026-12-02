@@ -1,8 +1,8 @@
 import { compileChatSearchQuery, type TranscriptSearchAllowedChat } from '../../../../common/chat-search.ts';
-import { searchTranscriptIndexV1, SEARCH_QUERY_MATCH_ROW_LIMIT } from '../../../../server-agents/common/src/search/query.ts';
-import type { HistoricalSearchMessageRow } from '../../../../server-agents/common/src/search/rows.ts';
-import { openSearchReadDatabase } from '../../../../server-agents/common/src/search/schema.ts';
-import { MAX_ROWS_PER_FRAME } from '../../../../server-agents/common/src/search/worker-protocol.ts';
+import { searchTranscriptIndexV1, SEARCH_QUERY_MATCH_ROW_LIMIT } from '../../../../legacy/server-agents/common/src/search/query.ts';
+import type { HistoricalSearchMessageRow } from '../../../../legacy/server-agents/common/src/search/rows.ts';
+import { openSearchReadDatabase } from '../../../../legacy/server-agents/common/src/search/schema.ts';
+import { MAX_ROWS_PER_FRAME } from '../../../../legacy/server-agents/common/src/search/worker-protocol.ts';
 
 const allowed = (chatId: string, transcriptViewId: string, throughOrdinal: number): TranscriptSearchAllowedChat => ({
   chatId, transcriptViewId, throughOrdinal,

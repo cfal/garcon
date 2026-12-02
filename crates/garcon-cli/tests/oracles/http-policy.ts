@@ -5,8 +5,8 @@ import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { cliRuntimeFile } from '../../../../common/cli-runtime-paths.ts';
 import { runtimeProofPayload } from '../../../../common/server-runtime.ts';
-import { GarconClient, GarconHttpError, GarconTransportError } from '../../../../cli/garcon-client.ts';
-import { newChatDefinition, scheduleDefinition, scheduleId, schedulePrompt, scheduleSnapshot } from '../../../../cli/__tests__/schedule-fixtures.ts';
+import { GarconClient, GarconHttpError, GarconTransportError } from '../../../../legacy/cli/garcon-client.ts';
+import { newChatDefinition, scheduleDefinition, scheduleId, schedulePrompt, scheduleSnapshot } from '../../../../legacy/cli/__tests__/schedule-fixtures.ts';
 import catalog from '../fixtures/catalog-query.json';
 import chatCatalog from '../fixtures/chat-catalog.json';
 import { searchCatalog, searchFixture } from './search-fixtures.ts';
@@ -660,7 +660,7 @@ try {
     };
     if (rustBinary) {
       const args = invocation[mode]!;
-      const expected = await run([process.execPath, 'cli/main.ts', ...args]);
+      const expected = await run([process.execPath, 'legacy/cli/main.ts', ...args]);
       const actual = await run([rustBinary, ...args]);
       if (['argv-local-file-cwd', 'argv-row-invalid-utf8', 'argv-resume-empty-stdin'].includes(mode)
         && (expected.status !== 2 || expected.targetRequests.length !== 0 || expected.stdout)) {
@@ -673,7 +673,7 @@ try {
   }
   if (rustBinary) {
     const args = ['--config-dir', root, '--runtime', 'controller', 'start', '--agent', 'codex', '--model', 'synthetic-model', '-'];
-    const expected = await interruptStdin([process.execPath, 'cli/main.ts', ...args]);
+    const expected = await interruptStdin([process.execPath, 'legacy/cli/main.ts', ...args]);
     const actual = await interruptStdin([rustBinary, ...args]);
     if (JSON.stringify(actual) !== JSON.stringify(expected)) {
       throw new Error(`CLI stdin interrupt mismatch: ${JSON.stringify({ expected, actual })}`);
@@ -681,7 +681,7 @@ try {
   }
   for (mode of ['proxy', 'no-proxy', 'stale-proof', 'redirect', 'redirect-without-location', 'controller-changed', 'outcome-unknown', 'unsupported-schema']) {
     if (mode === 'unsupported-schema') await writeFile(descriptorPath, JSON.stringify({ ...descriptor, schemaVersion: 2 }));
-    const original = [process.execPath, 'cli/main.ts', '--config-dir', root, '--runtime', 'controller', 'list', 'agents', '--json'];
+    const original = [process.execPath, 'legacy/cli/main.ts', '--config-dir', root, '--runtime', 'controller', 'list', 'agents', '--json'];
     const expected = await run(original);
     // A loopback controller is reached directly whatever the proxy variables say.
     if (mode === 'proxy' && (expected.proxyRequests !== 0 || expected.status !== 0)) {
@@ -696,13 +696,13 @@ try {
     }
   }
   await writeFile(descriptorPath, JSON.stringify(descriptor));
-  const base = [process.execPath, 'cli/main.ts', '--config-dir', root, '--runtime', 'controller'];
+  const base = [process.execPath, 'legacy/cli/main.ts', '--config-dir', root, '--runtime', 'controller'];
   for (mode of ['gateway-list', 'gateway-proxy', 'gateway-lookup', 'gateway-ticket-default', 'gateway-denied']) {
     const args = ['--config-dir', gatewayRoot, '--runtime', 'executor',
       ...(mode === 'gateway-lookup' ? ['lookup-native-session', 'synthetic-native']
         : mode === 'gateway-ticket-default' ? ['ticket', 'create', '--title', 'Synthetic task', '--cwd', root, '--json']
         : ['list', 'agents', '--json'])];
-    const expected = await run([process.execPath, 'cli/main.ts', ...args]);
+    const expected = await run([process.execPath, 'legacy/cli/main.ts', ...args]);
     output.push(expected);
     // The executor's loopback gateway is reached directly whatever the proxy variables say.
     if (mode === 'gateway-proxy' && expected.proxyRequests !== 0) {
@@ -728,7 +728,7 @@ try {
     'gateway-admission-CLI_CONTROLLER_CHANGED', 'gateway-admission-CLI_ACCESS_DENIED']) {
     const args = mode === 'gateway-restarted' ? ['wait', chatId, '--turn', turnId]
       : ['resume-async', chatId, '--allow-steer', 'Synthetic prompt'];
-    const original = await run([process.execPath, 'cli/main.ts', ...gatewayArgs, ...args]);
+    const original = await run([process.execPath, 'legacy/cli/main.ts', ...gatewayArgs, ...args]);
     output.push(original);
     if (mode === 'gateway-restarted') {
       if (!original.stderr.includes('restarted')) throw new Error(`Fixture did not reach the replacement controller: ${JSON.stringify(original)}`);
@@ -769,7 +769,7 @@ try {
     const alias = join(root, 'controller-alias');
     await symlink(root, alias, 'dir');
     const args = ['--config-dir', alias, 'list', 'agents', '--json'];
-    const original = await run([process.execPath, 'cli/main.ts', ...args]);
+    const original = await run([process.execPath, 'legacy/cli/main.ts', ...args]);
     if (original.status !== 0) throw new Error(`Config alias did not discover the controller: ${JSON.stringify(original)}`);
     if (rustBinary) {
       const actual = await run([rustBinary, ...args]);
@@ -819,7 +819,7 @@ try {
     }
     const assertion = mode === 'selection-assertion' ? ['--server', proxy.url.origin] : [];
     const args = ['--config-dir', autoRoot, '--runtime', selection, ...assertion, 'list', 'agents', '--json'];
-    const expected = await run([process.execPath, 'cli/main.ts', ...args]);
+    const expected = await run([process.execPath, 'legacy/cli/main.ts', ...args]);
     if (['selection-executor-refused', 'selection-executor-reset', 'selection-executor-timeout'].includes(mode)
       && (expected.status !== 3 || !expected.stderr.includes('No fallback was attempted')
         || expected.targetRequests.some(({ path }) => path === '/api/v1/cli/context'))) {
@@ -1304,7 +1304,7 @@ try {
       ...(mode === 'status-render-messages' ? ['--messages', '11']
         : mode.endsWith('status-permission') || mode === 'status-question' || templates ? ['--messages', '0'] : [])];
     const connection = ['--config-dir', executor ? gatewayRoot : root, '--runtime', executor ? 'executor' : 'controller'];
-    const original = await run([process.execPath, 'cli/main.ts', ...connection, ...args]);
+    const original = await run([process.execPath, 'legacy/cli/main.ts', ...connection, ...args]);
     const snapshotReads = original.targetRequests.filter(({ path }) => path === '/api/v1/chats/snapshot');
     const status = mode.endsWith('status-missing') ? 2 : ['status-invalid', 'status-wrong-instance'].includes(mode) ? 3 : 0;
     if (snapshotReads.length !== 1 || !snapshotReads[0]?.query.includes(`chatId=${chatId}`)
@@ -1503,7 +1503,7 @@ try {
     const executor = role === 'tool';
     const connection = ['--config-dir', executor ? gatewayRoot : root, '--runtime', executor ? 'executor' : 'controller'];
     const args = [...connection, 'search', 'synthetic'];
-    const original = await run([process.execPath, 'cli/main.ts', ...args]);
+    const original = await run([process.execPath, 'legacy/cli/main.ts', ...args]);
     const hint = original.stdout.split('\n').find((line) => line.startsWith('  read: '));
     const expectedRoot = executor ? '<root>/gateway' : '<root>';
     const expectedHint = `  read: garcon-cli --config-dir '${expectedRoot}' --runtime '${executor ? 'executor' : 'controller'}' read '${chatId}' '${executor ? '4' : '2'}' --transcript-view-id 'synthetic-view'`
@@ -1519,7 +1519,7 @@ try {
     if (role === 'assistant' || role === 'tool') {
       const readArgs = [...connection, 'read', chatId, executor ? '4' : '2', '--transcript-view-id', 'synthetic-view',
         '--include', categories, '--json'];
-      const original = await run([process.execPath, 'cli/main.ts', ...readArgs]);
+      const original = await run([process.execPath, 'legacy/cli/main.ts', ...readArgs]);
       if (original.status !== 0 || JSON.parse(original.stdout).anchorOrdinal !== (executor ? 4 : 2)) {
         throw new Error(`Search hint could not read the hidden anchor: ${JSON.stringify(original)}`);
       }

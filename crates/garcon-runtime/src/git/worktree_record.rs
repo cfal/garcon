@@ -1,4 +1,4 @@
-//! Ports `server/runtime/git/worktree-record.ts`.
+//! Ports `legacy/server/runtime/git/worktree-record.ts`.
 
 use std::cmp::Ordering;
 

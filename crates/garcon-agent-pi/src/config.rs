@@ -1,4 +1,4 @@
-//! Ports `server-agents/pi/src/config.ts`.
+//! Ports `legacy/server-agents/pi/src/config.ts`.
 
 use std::rc::Rc;
 

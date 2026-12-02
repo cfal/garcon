@@ -1,4 +1,4 @@
-//! Ports `server/remote/transport/failure-reason.ts`.
+//! Ports `legacy/server/remote/transport/failure-reason.ts`.
 
 use std::error::Error;
 

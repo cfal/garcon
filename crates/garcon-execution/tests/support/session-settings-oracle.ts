@@ -1,14 +1,14 @@
 import type { AgentIntegration } from '@garcon/server-agent-interface';
-import { DomainError } from '../../../../server/common/domain-error.ts';
-import { controllerSafetyDependencies } from '../../../../server/controller/__tests__/safety-dependencies.ts';
-import { createProducerFixture } from '../../../../server/controller/agents/__tests__/producer-fixture.ts';
-import { AgentDirectory } from '../../../../server/controller/agents/directory.ts';
-import { AgentSessionSettingsService, type SettingsExecutionPort } from '../../../../server/controller/agents/session-settings-service.ts';
-import { ApiProviderEndpointResolver, type ResolvedModelSelection } from '../../../../server/controller/api-providers/endpoint-resolver.ts';
-import { emptyStoredChatExecutionControl } from '../../../../server/controller/chat-execution/control-state.ts';
-import type { ChatRegistryEntry } from '../../../../server/controller/chats/registry-contracts.ts';
-import { ChatRegistry, type ChatRegistryPatch, type ChatRegistryResolvedEntry } from '../../../../server/controller/chats/store.ts';
-import { IntegrationRegistry } from '../../../../server/runtime/agents/integration-registry.ts';
+import { DomainError } from '../../../../legacy/server/common/domain-error.ts';
+import { controllerSafetyDependencies } from '../../../../legacy/server/controller/__tests__/safety-dependencies.ts';
+import { createProducerFixture } from '../../../../legacy/server/controller/agents/__tests__/producer-fixture.ts';
+import { AgentDirectory } from '../../../../legacy/server/controller/agents/directory.ts';
+import { AgentSessionSettingsService, type SettingsExecutionPort } from '../../../../legacy/server/controller/agents/session-settings-service.ts';
+import { ApiProviderEndpointResolver, type ResolvedModelSelection } from '../../../../legacy/server/controller/api-providers/endpoint-resolver.ts';
+import { emptyStoredChatExecutionControl } from '../../../../legacy/server/controller/chat-execution/control-state.ts';
+import type { ChatRegistryEntry } from '../../../../legacy/server/controller/chats/registry-contracts.ts';
+import { ChatRegistry, type ChatRegistryPatch, type ChatRegistryResolvedEntry } from '../../../../legacy/server/controller/chats/store.ts';
+import { IntegrationRegistry } from '../../../../legacy/server/runtime/agents/integration-registry.ts';
 
 export async function sessionSettingsTrace(scenario: string) {
   const effects: string[] = [];

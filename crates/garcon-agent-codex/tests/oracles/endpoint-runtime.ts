@@ -1,10 +1,10 @@
 import {
   buildCodexAppServerEndpointRuntime as originalBuildEndpoint,
   buildCodexHostProviderConfig as originalBuildHost,
-} from '../../../../server-agents/codex/src/agents/codex/app-server/endpoint-runtime.ts';
-import { resolveCodexModelCatalogPath } from '../../../../server-agents/codex/src/agents/codex/app-server/model-catalog.ts';
+} from '../../../../legacy/server-agents/codex/src/agents/codex/app-server/endpoint-runtime.ts';
+import { resolveCodexModelCatalogPath } from '../../../../legacy/server-agents/codex/src/agents/codex/app-server/model-catalog.ts';
 
-export { assertCodexSessionEndpoint } from '../../../../server-agents/codex/src/agents/codex/app-server/endpoint-runtime.ts';
+export { assertCodexSessionEndpoint } from '../../../../legacy/server-agents/codex/src/agents/codex/app-server/endpoint-runtime.ts';
 
 function portableCatalog(config: NonNullable<ReturnType<typeof originalBuildHost>>) {
   return { ...config, modelCatalogPath: config.modelCatalogPath === resolveCodexModelCatalogPath() };

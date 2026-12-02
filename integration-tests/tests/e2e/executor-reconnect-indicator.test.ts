@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { tcpLinkProxy } from '../../../server/remote/__tests__/tcp-link-proxy.js';
+import { tcpLinkProxy } from '../../../legacy/server/remote/__tests__/tcp-link-proxy.js';
 import { assistantContents } from '../../support/chat-assertions.js';
 import { withE2eFixture } from '../../support/e2e-fixture.js';
 import { waitForExecutorReconnect } from '../../support/executor-link.js';

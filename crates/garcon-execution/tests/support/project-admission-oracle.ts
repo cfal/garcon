@@ -1,7 +1,7 @@
 import { spyOn } from 'bun:test';
-import { DomainError, ProjectUnavailableError } from '../../../../server/common/domain-error.ts';
-import type { ChatRegistryEntry } from '../../../../server/controller/chats/registry-contracts.ts';
-import { ProjectAdmission } from '../../../../server/controller/projects/project-admission.ts';
+import { DomainError, ProjectUnavailableError } from '../../../../legacy/server/common/domain-error.ts';
+import type { ChatRegistryEntry } from '../../../../legacy/server/controller/chats/registry-contracts.ts';
+import { ProjectAdmission } from '../../../../legacy/server/controller/projects/project-admission.ts';
 
 const REMOTE = '11111111-1111-4111-8111-111111111111';
 

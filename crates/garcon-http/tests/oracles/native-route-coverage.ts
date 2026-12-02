@@ -2,7 +2,7 @@ if (Bun.version !== '1.4.3') throw new Error(`The route inventory uses Bun 1.4.3
 
 process.env.GARCON_LOG_LEVEL = 'silent';
 
-const { default: createAllRoutes } = await import('../../../../server/controller/routes/index.ts');
+const { default: createAllRoutes } = await import('../../../../legacy/server/controller/routes/index.ts');
 
 // Route construction does not call the services. Only the executor field is
 // read eagerly; no handler is invoked and no workspace needs to exist.

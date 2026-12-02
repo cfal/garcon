@@ -1,5 +1,5 @@
 {
-  "module": "server-agents/pi/src/agents/pi/pi-models.ts",
+  "module": "legacy/server-agents/pi/src/agents/pi/pi-models.ts",
   "tests": [
     "crates/garcon-agent-pi/tests/oracles/pi-models.suite.ts"
   ],

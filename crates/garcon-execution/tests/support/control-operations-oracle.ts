@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
-import { ChatExecutionControlOperations } from '../../../../server/controller/chat-execution/chat-execution-control-operations.ts';
-import { InMemoryChatExecutionControlRepository } from '../../../../server/controller/chat-execution/chat-execution-control-repository.ts';
-import { DomainError, ProjectUnavailableError } from '../../../../server/common/domain-error.ts';
+import { ChatExecutionControlOperations } from '../../../../legacy/server/controller/chat-execution/chat-execution-control-operations.ts';
+import { InMemoryChatExecutionControlRepository } from '../../../../legacy/server/controller/chat-execution/chat-execution-control-repository.ts';
+import { DomainError, ProjectUnavailableError } from '../../../../legacy/server/common/domain-error.ts';
 
 type Step = [string, ...any[]];
 

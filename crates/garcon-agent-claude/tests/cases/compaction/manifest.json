@@ -1,7 +1,7 @@
 {
-  "module": "server-agents/claude/src/agents/claude/compaction.ts",
+  "module": "legacy/server-agents/claude/src/agents/claude/compaction.ts",
   "tests": [
-    "server-agents/claude/src/agents/claude/__tests__/compaction.test.js"
+    "legacy/server-agents/claude/src/agents/claude/__tests__/compaction.test.js"
   ],
   "inputs": null,
   "guards": [],

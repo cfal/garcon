@@ -1,4 +1,4 @@
-//! The OpenCode integration (ADR-027). Ports `server-agents/opencode/src/`:
+//! The OpenCode integration (ADR-027). Ports `legacy/server-agents/opencode/src/`:
 //! one module per TypeScript file, under `agents::opencode`.
 
 pub mod agents;

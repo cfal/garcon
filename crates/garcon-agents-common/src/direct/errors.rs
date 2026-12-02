@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/direct/errors.ts`.
+//! Ports `legacy/server-agents/common/src/direct/errors.ts`.
 
 use std::error::Error;
 

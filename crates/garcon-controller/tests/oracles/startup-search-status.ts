@@ -8,15 +8,15 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { TranscriptSearchStatusMessage } from '../../../../common/ws-events.ts';
-import { TranscriptSearchService } from '../../../../server-agents/common/src/search/transcript-search-service.ts';
-import { WebSocketAdmissionController } from '../../../../server/common/websocket-capacity.ts';
-import { TranscriptSearchController } from '../../../../server/controller/chats/search/controller.ts';
-import { LOCAL_SERVER_PRINCIPAL } from '../../../../server/controller/lib/http-route-types.ts';
-import { ChatHandler } from '../../../../server/controller/ws/chat.ts';
-import { PrimarySocketDelivery } from '../../../../server/controller/ws/primary-delivery.ts';
-import { PrimaryWsHandler } from '../../../../server/controller/ws/primary.ts';
-import { createServerSocketHandlers, type WsConnectionData } from '../../../../server/controller/ws/server-sockets.ts';
-import { publishWebSocketPayload } from '../../../../server/controller/ws/transport.ts';
+import { TranscriptSearchService } from '../../../../legacy/server-agents/common/src/search/transcript-search-service.ts';
+import { WebSocketAdmissionController } from '../../../../legacy/server/common/websocket-capacity.ts';
+import { TranscriptSearchController } from '../../../../legacy/server/controller/chats/search/controller.ts';
+import { LOCAL_SERVER_PRINCIPAL } from '../../../../legacy/server/controller/lib/http-route-types.ts';
+import { ChatHandler } from '../../../../legacy/server/controller/ws/chat.ts';
+import { PrimarySocketDelivery } from '../../../../legacy/server/controller/ws/primary-delivery.ts';
+import { PrimaryWsHandler } from '../../../../legacy/server/controller/ws/primary.ts';
+import { createServerSocketHandlers, type WsConnectionData } from '../../../../legacy/server/controller/ws/server-sockets.ts';
+import { publishWebSocketPayload } from '../../../../legacy/server/controller/ws/transport.ts';
 
 assert.equal(Bun.version, '1.4.3');
 

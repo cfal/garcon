@@ -1,8 +1,8 @@
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ChatRegistry } from '../../../../server/controller/chats/store.ts';
-import { SettingsStore } from '../../../../server/controller/settings/store.ts';
+import { ChatRegistry } from '../../../../legacy/server/controller/chats/store.ts';
+import { SettingsStore } from '../../../../legacy/server/controller/settings/store.ts';
 
 interface Order {
   readonly pinnedChatIds: readonly string[];

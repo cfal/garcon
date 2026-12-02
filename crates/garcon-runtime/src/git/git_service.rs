@@ -1,4 +1,4 @@
-//! Composes executor-local Git operations, as in server/runtime/git/git-service.ts.
+//! Composes executor-local Git operations, as in legacy/server/runtime/git/git-service.ts.
 
 use std::rc::Rc;
 

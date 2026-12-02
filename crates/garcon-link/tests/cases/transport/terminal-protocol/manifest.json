@@ -1,7 +1,7 @@
 {
-  "module": "server/remote/transport/terminal-protocol.ts",
+  "module": "legacy/server/remote/transport/terminal-protocol.ts",
   "tests": [
-    "server/remote/transport/__tests__/terminal-protocol.test.js"
+    "legacy/server/remote/transport/__tests__/terminal-protocol.test.js"
   ],
   "inputs": "crates/garcon-link/tests/inputs/terminal-protocol.jsonl",
   "guards": [],

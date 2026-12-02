@@ -3,10 +3,10 @@
 // transport. Takes a missing name, a missing path and a directory, and prints
 // the failures as JSON.
 
-import { AcpClient } from '../../../../server-agents/common/src/acp/client.ts';
-import { garconInitializeParams } from '../../../../server-agents/common/src/acp/protocol.ts';
-import { AcpTransport } from '../../../../server-agents/common/src/acp/transport.ts';
-import { CliLoginController } from '../../../../server-agents/common/src/auth/cli-login-controller.ts';
+import { AcpClient } from '../../../../legacy/server-agents/common/src/acp/client.ts';
+import { garconInitializeParams } from '../../../../legacy/server-agents/common/src/acp/protocol.ts';
+import { AcpTransport } from '../../../../legacy/server-agents/common/src/acp/transport.ts';
+import { CliLoginController } from '../../../../legacy/server-agents/common/src/auth/cli-login-controller.ts';
 
 const [name, path, root] = Bun.argv.slice(2) as [string, string, string];
 const logger = { debug() {}, info() {}, warn() {}, error() {} };

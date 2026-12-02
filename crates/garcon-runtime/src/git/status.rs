@@ -1,4 +1,4 @@
-//! Ports `server/runtime/git/status.ts`.
+//! Ports `legacy/server/runtime/git/status.ts`.
 
 #[cfg(test)]
 mod tests;

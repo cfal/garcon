@@ -1,4 +1,4 @@
-//! Ports `server/runtime/git/quick-summary.ts`.
+//! Ports `legacy/server/runtime/git/quick-summary.ts`.
 
 use std::cell::RefCell;
 

@@ -1,5 +1,5 @@
-import { CodexAppServerClient } from '../../../../server-agents/codex/src/agents/codex/app-server/client.ts';
-import { CodexAppServerRuntime } from '../../../../server-agents/codex/src/agents/codex/app-server/runtime.ts';
+import { CodexAppServerClient } from '../../../../legacy/server-agents/codex/src/agents/codex/app-server/client.ts';
+import { CodexAppServerRuntime } from '../../../../legacy/server-agents/codex/src/agents/codex/app-server/runtime.ts';
 
 const [command, path, trace, mode = 'utility-overload'] = process.argv.slice(2);
 const runtime = new CodexAppServerRuntime({

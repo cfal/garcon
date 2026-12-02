@@ -1,8 +1,8 @@
 import {
   createAgentResourceRef, type AgentInstanceCallOptions, type AgentResourceScope,
-} from '../../../server-agents/interface/src/contracts/resources.ts';
-import type { FileRpcMethods } from '../../../server/remote/transport/file-protocol.ts';
-import type { TerminalRpcMethods } from '../../../server/remote/transport/terminal-protocol.ts';
+} from '../../../legacy/server-agents/interface/src/contracts/resources.ts';
+import type { FileRpcMethods } from '../../../legacy/server/remote/transport/file-protocol.ts';
+import type { TerminalRpcMethods } from '../../../legacy/server/remote/transport/terminal-protocol.ts';
 
 const scope: AgentResourceScope = { executorId: 'local', instanceId: 'fixture-instance', integrationId: 'claude' };
 const options: AgentInstanceCallOptions = { expectedScope: scope };

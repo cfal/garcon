@@ -1,4 +1,4 @@
-//! Ports `server-agents/pi/src/agents/pi/runtime-types.ts`.
+//! Ports `legacy/server-agents/pi/src/agents/pi/runtime-types.ts`.
 
 use std::rc::Rc;
 

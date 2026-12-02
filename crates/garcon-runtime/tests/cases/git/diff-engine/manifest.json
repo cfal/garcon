@@ -1,5 +1,5 @@
 {
-  "module": "server/runtime/git/diff-engine.ts",
+  "module": "legacy/server/runtime/git/diff-engine.ts",
   "tests": [
     "parity/fixtures/git/pure.cases.ts"
   ],

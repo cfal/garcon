@@ -1,7 +1,7 @@
 {
-  "module": "server-agents/common/src/auth/cli-login-controller.ts",
+  "module": "legacy/server-agents/common/src/auth/cli-login-controller.ts",
   "tests": [
-    "server-agents/common/src/auth/__tests__/cli-login-controller.test.ts"
+    "legacy/server-agents/common/src/auth/__tests__/cli-login-controller.test.ts"
   ],
   "inputs": "crates/garcon-agents-common/tests/inputs/cli-login-controller.jsonl",
   "guards": [],
@@ -12,7 +12,7 @@
       "path": "$.args[0].command",
       "type": "a function",
       "where": "args",
-      "at": "server-agents/common/src/auth/__tests__/cli-login-controller.test.ts:10:26",
+      "at": "legacy/server-agents/common/src/auth/__tests__/cli-login-controller.test.ts:10:26",
       "fn": "new CliLoginController",
       "count": 11
     }

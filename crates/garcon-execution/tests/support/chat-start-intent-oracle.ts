@@ -1,6 +1,6 @@
-import type { ChatStartInput, CommandSupport } from '../../../../server/controller/commands/command-support.ts';
-import { commandPayloadHash } from '../../../../server/controller/commands/command-ledger.ts';
-import { StartCommands } from '../../../../server/controller/commands/start-commands.ts';
+import type { ChatStartInput, CommandSupport } from '../../../../legacy/server/controller/commands/command-support.ts';
+import { commandPayloadHash } from '../../../../legacy/server/controller/commands/command-ledger.ts';
+import { StartCommands } from '../../../../legacy/server/controller/commands/start-commands.ts';
 
 export async function startIntentTrace(input: Partial<ChatStartInput>) {
   let payload: Record<string, unknown> | undefined;

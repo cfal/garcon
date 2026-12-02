@@ -1,4 +1,4 @@
-//! Ports `server-agents/factory/src/agents/factory/native-activity.ts`.
+//! Ports `legacy/server-agents/factory/src/agents/factory/native-activity.ts`.
 
 use std::rc::Rc;
 

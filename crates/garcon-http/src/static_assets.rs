@@ -1,5 +1,5 @@
 //! Native serving of the SPA's static assets: the `/_app/*`, `/icons/*`, and
-//! `/service-worker.js` routes of `server/controller/routes/static.ts`.
+//! `/service-worker.js` routes of `legacy/server/controller/routes/static.ts`.
 
 use std::path::{Path, PathBuf};
 use std::rc::Rc;

@@ -1,7 +1,7 @@
 {
-  "module": "server/runtime/git/git-error-classifier.ts",
+  "module": "legacy/server/runtime/git/git-error-classifier.ts",
   "tests": [
-    "server/runtime/git/__tests__/git-error-classifier.test.js",
+    "legacy/server/runtime/git/__tests__/git-error-classifier.test.js",
     "parity/fixtures/git/pure.cases.ts"
   ],
   "inputs": null,

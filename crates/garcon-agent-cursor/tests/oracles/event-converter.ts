@@ -1,5 +1,5 @@
-import { CursorAcpEventConverter } from '../../../../server-agents/cursor/src/agents/cursor/cursor-acp-event-converter.ts';
-import type { AcpEventConverter } from '../../../../server-agents/common/src/acp/event-converter.ts';
+import { CursorAcpEventConverter } from '../../../../legacy/server-agents/cursor/src/agents/cursor/cursor-acp-event-converter.ts';
+import type { AcpEventConverter } from '../../../../legacy/server-agents/common/src/acp/event-converter.ts';
 import type { PermissionDecisionPayload } from '../../../../common/chat-command-contracts.ts';
 
 export type EventStep =

@@ -1,4 +1,4 @@
-import type { StoredLedgerRow } from '../../../server/controller/ledger/codec.ts';
+import type { StoredLedgerRow } from '../../../legacy/server/controller/ledger/codec.ts';
 
 const at = '2026-11-28T09:00:00.000Z';
 const view = '00000000-0000-4000-8000-000000000001';

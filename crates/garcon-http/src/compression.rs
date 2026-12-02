@@ -1,5 +1,5 @@
 //! Response compression for controller routes. Ports the compression
-//! half of `server/controller/lib/http-compression.ts`; rules and their order
+//! half of `legacy/server/controller/lib/http-compression.ts`; rules and their order
 //! match the original so recorded headers replay exactly.
 
 use std::io::{Read, Write};

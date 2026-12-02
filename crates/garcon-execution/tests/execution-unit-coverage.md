@@ -6,7 +6,7 @@ refer to the JSONL recordings, exercised by the named Rust replay fixture.
 
 ## Queue drainer
 
-Source: [queue-drainer.test.js](../../../server/controller/chat-execution/__tests__/queue-drainer.test.js).
+Source: [queue-drainer.test.js](../../../legacy/server/controller/chat-execution/__tests__/queue-drainer.test.js).
 Rust: [execution_delivery_recordings](integration/execution_delivery.rs) and
 [`queueDrainerTrace`](cases/execution-delivery/cases.jsonl).
 
@@ -29,7 +29,7 @@ Rust: [execution_delivery_recordings](integration/execution_delivery.rs) and
 
 ## Queued steering delivery
 
-Source: [queued-steer-delivery.test.js](../../../server/controller/chat-execution/__tests__/queued-steer-delivery.test.js).
+Source: [queued-steer-delivery.test.js](../../../legacy/server/controller/chat-execution/__tests__/queued-steer-delivery.test.js).
 Rust: [execution_delivery_recordings](integration/execution_delivery.rs) and
 [`queuedDeliveryTrace`](cases/execution-delivery/cases.jsonl).
 
@@ -49,7 +49,7 @@ Rust: [execution_delivery_recordings](integration/execution_delivery.rs) and
 
 ## Inline steering delivery
 
-Source: [steer-input-delivery.test.js](../../../server/controller/chat-execution/__tests__/steer-input-delivery.test.js).
+Source: [steer-input-delivery.test.js](../../../legacy/server/controller/chat-execution/__tests__/steer-input-delivery.test.js).
 The table refers to [execution_delivery.rs](integration/execution_delivery.rs).
 
 | Original title | Rust counterpart or missing assertion |
@@ -61,7 +61,7 @@ The table refers to [execution_delivery.rs](integration/execution_delivery.rs).
 
 ## Accepted input
 
-Source: [accepted-input-handler.test.js](../../../server/controller/chat-execution/__tests__/accepted-input-handler.test.js).
+Source: [accepted-input-handler.test.js](../../../legacy/server/controller/chat-execution/__tests__/accepted-input-handler.test.js).
 Rust: [accepted input trace](support/accepted_input_handler_trace.rs) and
 [`acceptedInputHandlerTrace`](cases/execution-helpers/cases.jsonl).
 
@@ -98,7 +98,7 @@ Rust: [accepted input trace](support/accepted_input_handler_trace.rs) and
 
 ## Coordinator
 
-Source: [chat-execution-coordinator.test.js](../../../server/controller/chat-execution/__tests__/chat-execution-coordinator.test.js).
+Source: [chat-execution-coordinator.test.js](../../../legacy/server/controller/chat-execution/__tests__/chat-execution-coordinator.test.js).
 Rust: [execution_coordinator.rs](integration/execution_coordinator.rs),
 [coordinator recordings](cases/execution-coordinator/cases.jsonl), and the
 [execution delivery recordings](cases/execution-delivery/cases.jsonl)
@@ -168,7 +168,7 @@ where control dispatch or queue ownership is tested at its own boundary.
 
 ## Queue receipts and steering boundaries
 
-Files in the first column are relative to `server/controller/`. Counts
+Files in the first column are relative to `legacy/server/controller/`. Counts
 are source declarations, not expanded parameter sets.
 
 | Original file | Titles | Rust coverage and gaps |
@@ -192,7 +192,7 @@ fixture is not a disposition for unreviewed titles in those files.
 
 ## Queue and steering commands
 
-The queue and steering block from [chat-command-service.test.js](../../../server/controller/commands/__tests__/chat-command-service.test.js)
+The queue and steering block from [chat-command-service.test.js](../../../legacy/server/controller/commands/__tests__/chat-command-service.test.js)
 is audited below. The other command-service sections (start, delegation,
 handoff, settings, etc.) are not covered by this inventory. `queueCommandsTrace`
 refers to [the registry-backed command oracle](cases/queue-commands/cases.jsonl),

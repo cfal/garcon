@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/acp/single-query.ts`.
+//! Ports `legacy/server-agents/common/src/acp/single-query.ts`.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;

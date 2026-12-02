@@ -1,7 +1,7 @@
 {
   "module": "crates/garcon-execution/tests/support/chat-start-intent-oracle.ts",
   "tests": [
-    "server/controller/commands/__tests__/chat-command-service.test.js"
+    "legacy/server/controller/commands/__tests__/chat-command-service.test.js"
   ],
   "inputs": "crates/garcon-execution/tests/inputs/chat-start-intent.jsonl",
   "guards": [],

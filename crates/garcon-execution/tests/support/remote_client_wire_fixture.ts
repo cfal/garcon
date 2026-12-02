@@ -1,10 +1,10 @@
-import { AgentCallError, type ExecutionFileTarget, type ExecutionFilesService } from '../../../../server-agents/interface/src/index.ts';
-import { RemoteAgentIntegration } from '../../../../server/remote/client/remote-agent-integration.ts';
-import type { RemoteSessionBacking, RemoteSessions } from '../../../../server/remote/client/executor-client.ts';
-import { RemoteFilesService } from '../../../../server/remote/client/remote-files.ts';
-import { ExecutorRpc } from '../../../../server/remote/transport/rpc.ts';
-import type { ExecutorRpcRequest, IntegrationManifest } from '../../../../server/remote/transport/rpc-protocol.ts';
-import { SessionTransport } from '../../../../server/remote/transport/session-transport.ts';
+import { AgentCallError, type ExecutionFileTarget, type ExecutionFilesService } from '../../../../legacy/server-agents/interface/src/index.ts';
+import { RemoteAgentIntegration } from '../../../../legacy/server/remote/client/remote-agent-integration.ts';
+import type { RemoteSessionBacking, RemoteSessions } from '../../../../legacy/server/remote/client/executor-client.ts';
+import { RemoteFilesService } from '../../../../legacy/server/remote/client/remote-files.ts';
+import { ExecutorRpc } from '../../../../legacy/server/remote/transport/rpc.ts';
+import type { ExecutorRpcRequest, IntegrationManifest } from '../../../../legacy/server/remote/transport/rpc-protocol.ts';
+import { SessionTransport } from '../../../../legacy/server/remote/transport/session-transport.ts';
 
 const executorId = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
 const instanceId = 'worker';

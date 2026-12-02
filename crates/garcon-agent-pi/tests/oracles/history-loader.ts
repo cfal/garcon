@@ -1,5 +1,5 @@
-import { loadPiChatMessages } from '../../../../server-agents/pi/src/agents/pi/history-loader.ts';
-import { getNativeMessageRevisionSource } from '../../../../server-agents/common/src/shared/native-message-source.ts';
+import { loadPiChatMessages } from '../../../../legacy/server-agents/pi/src/agents/pi/history-loader.ts';
+import { getNativeMessageRevisionSource } from '../../../../legacy/server-agents/common/src/shared/native-message-source.ts';
 
 const outcomes = [];
 for (const file of Bun.argv.slice(2)) {

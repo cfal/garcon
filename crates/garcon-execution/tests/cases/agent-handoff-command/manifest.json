@@ -1,7 +1,7 @@
 {
   "module": "crates/garcon-execution/tests/oracles/agent-handoff-command.ts",
   "tests": [
-    "server/controller/agents/__tests__/agent-handoff-service.test.js"
+    "legacy/server/controller/agents/__tests__/agent-handoff-service.test.js"
   ],
   "inputs": "crates/garcon-execution/tests/inputs/agent-handoff-command.jsonl",
   "guards": [],

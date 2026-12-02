@@ -1,4 +1,4 @@
-//! Ports `server-agents/opencode/src/agents/opencode/turn-events.ts`.
+//! Ports `legacy/server-agents/opencode/src/agents/opencode/turn-events.ts`.
 
 use std::cmp::Ordering;
 use std::fmt;

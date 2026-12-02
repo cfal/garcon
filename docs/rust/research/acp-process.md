@@ -2,7 +2,7 @@
 
 ## Where the original uses it
 
-- `server-agents/common/src/acp/transport.ts:59-74` (`defaultSpawn`) starts the
+- `legacy/server-agents/common/src/acp/transport.ts:59-74` (`defaultSpawn`) starts the
   agent with `Bun.spawn([command, ...args], { cwd, env, stdin: 'pipe',
   stdout: 'pipe', stderr: 'pipe' })`, and `AcpProcess.kill(signal)` forwards
   `SIGTERM` or `SIGKILL`.

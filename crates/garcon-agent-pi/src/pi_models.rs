@@ -1,4 +1,4 @@
-//! Ports `server-agents/pi/src/agents/pi/pi-models.ts`.
+//! Ports `legacy/server-agents/pi/src/agents/pi/pi-models.ts`.
 
 use std::{
     cell::{Cell, RefCell},

@@ -1,10 +1,10 @@
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { ChatIdAllocator } from '../../../../server/controller/chats/chat-id-allocator.ts';
-import { isCarryOverSegmentId } from '../../../../server/controller/chats/carryover/segment-types.ts';
-import { normalizeChatRegistryEntry, parseCarryOverSegmentRefs } from '../../../../server/controller/chats/registry-entry-codec.ts';
-import { ChatRegistry, type NewChatRegistryEntry } from '../../../../server/controller/chats/store.ts';
+import { ChatIdAllocator } from '../../../../legacy/server/controller/chats/chat-id-allocator.ts';
+import { isCarryOverSegmentId } from '../../../../legacy/server/controller/chats/carryover/segment-types.ts';
+import { normalizeChatRegistryEntry, parseCarryOverSegmentRefs } from '../../../../legacy/server/controller/chats/registry-entry-codec.ts';
+import { ChatRegistry, type NewChatRegistryEntry } from '../../../../legacy/server/controller/chats/store.ts';
 
 export const CHAT_ID = '1783725900000200';
 export const OTHER_ID = '1783725900000201';

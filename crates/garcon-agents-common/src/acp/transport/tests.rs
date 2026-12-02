@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/acp/__tests__/transport.test.ts`.
+//! Ports `legacy/server-agents/common/src/acp/__tests__/transport.test.ts`.
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;

@@ -1,4 +1,4 @@
-//! Ports `server/runtime/projects/project-service.ts`.
+//! Ports `legacy/server/runtime/projects/project-service.ts`.
 
 use std::rc::Rc;
 

@@ -1,4 +1,4 @@
-//! Ports `server-agents/interface/src/contracts/usage-history.ts`.
+//! Ports `legacy/server-agents/interface/src/contracts/usage-history.ts`.
 
 use crate::{abort_signal::AbortSignal, resources::ExecutorResult};
 use async_trait::async_trait;

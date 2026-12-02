@@ -1,9 +1,9 @@
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { ScheduledPromptRunLog } from '../../../../server/controller/scheduled-prompts/run-log.ts';
-import { ScheduledPromptScheduler, type CronRuntime } from '../../../../server/controller/scheduled-prompts/scheduler.ts';
-import { ScheduledPromptStore } from '../../../../server/controller/scheduled-prompts/store.ts';
+import { ScheduledPromptRunLog } from '../../../../legacy/server/controller/scheduled-prompts/run-log.ts';
+import { ScheduledPromptScheduler, type CronRuntime } from '../../../../legacy/server/controller/scheduled-prompts/scheduler.ts';
+import { ScheduledPromptStore } from '../../../../legacy/server/controller/scheduled-prompts/store.ts';
 import type { ScheduledPrompt, ScheduledPromptsInvalidationReason } from '../../../../common/scheduled-prompts.ts';
 
 type Step =

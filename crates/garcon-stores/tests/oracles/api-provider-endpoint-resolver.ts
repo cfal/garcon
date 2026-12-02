@@ -1,9 +1,9 @@
 import {
   ApiProviderEndpointResolver,
   assertSameApiProviderBoundary as assertBoundary,
-} from '../../../../server/controller/api-providers/endpoint-resolver.ts';
-import { DomainError } from '../../../../server/common/domain-error.ts';
-import type { StoredApiProvider } from '../../../../server/controller/api-providers/store.ts';
+} from '../../../../legacy/server/controller/api-providers/endpoint-resolver.ts';
+import { DomainError } from '../../../../legacy/server/common/domain-error.ts';
+import type { StoredApiProvider } from '../../../../legacy/server/controller/api-providers/store.ts';
 
 const { apiProviders } = await Bun.file(new URL('../fixtures/api-provider-endpoint-resolver.json', import.meta.url)).json() as {
   apiProviders: StoredApiProvider[];

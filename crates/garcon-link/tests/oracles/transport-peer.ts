@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { createInterface } from "node:readline";
-import { createNoiseServer, type NoiseSocketData } from "../../../../server/node_modules/@cfal/noise-ws/src/index.ts";
-import { RpcAdmissionBudgets } from "../../../../server/remote/transport/rpc-admission.ts";
-import { ExecutorRpcConnection } from "../../../../server/remote/transport/rpc-connection.ts";
-import { RpcReplyJournal } from "../../../../server/remote/transport/rpc-journal.ts";
-import { ParkedRpcCalls } from "../../../../server/remote/transport/rpc.ts";
-import { EXECUTOR_PROTOCOL_REVISION } from "../../../../server/remote/transport/rpc-protocol.ts";
-import { WebSocketLink } from "../../../../server/remote/transport/websocket-link.ts";
+import { createNoiseServer, type NoiseSocketData } from "../../../../legacy/server/node_modules/@cfal/noise-ws/src/index.ts";
+import { RpcAdmissionBudgets } from "../../../../legacy/server/remote/transport/rpc-admission.ts";
+import { ExecutorRpcConnection } from "../../../../legacy/server/remote/transport/rpc-connection.ts";
+import { RpcReplyJournal } from "../../../../legacy/server/remote/transport/rpc-journal.ts";
+import { ParkedRpcCalls } from "../../../../legacy/server/remote/transport/rpc.ts";
+import { EXECUTOR_PROTOCOL_REVISION } from "../../../../legacy/server/remote/transport/rpc-protocol.ts";
+import { WebSocketLink } from "../../../../legacy/server/remote/transport/websocket-link.ts";
 import { version } from "../../../../package.json";
 
 assert.equal(Bun.version, "1.4.3");

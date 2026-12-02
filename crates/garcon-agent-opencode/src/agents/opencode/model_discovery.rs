@@ -1,4 +1,4 @@
-//! Ports `server-agents/opencode/src/agents/opencode/model-discovery.ts`.
+//! Ports `legacy/server-agents/opencode/src/agents/opencode/model-discovery.ts`.
 
 use std::{
     cell::{Cell, RefCell},

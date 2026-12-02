@@ -1,5 +1,5 @@
-import { createJsonlNativeActivityProbe } from '../../../../server-agents/common/src/native-session/jsonl-activity.ts';
-import { createPathNativeSessionCodec } from '../../../../server-agents/common/src/native-session/path-native-session.ts';
+import { createJsonlNativeActivityProbe } from '../../../../legacy/server-agents/common/src/native-session/jsonl-activity.ts';
+import { createPathNativeSessionCodec } from '../../../../legacy/server-agents/common/src/native-session/path-native-session.ts';
 
 const nativeSessions = createPathNativeSessionCodec('test');
 const ref = nativeSessions.encode({

@@ -1,5 +1,5 @@
 {
-  "module": "server-agents/codex/src/agents/codex/message-source-identity.ts",
+  "module": "legacy/server-agents/codex/src/agents/codex/message-source-identity.ts",
   "tests": [],
   "inputs": "crates/garcon-agent-codex/tests/inputs/message-source-identity.jsonl",
   "guards": [],

@@ -1,4 +1,4 @@
-//! Ports `server/remote/server/history-rpc-server.ts`.
+//! Ports `legacy/server/remote/server/history-rpc-server.ts`.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;

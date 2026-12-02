@@ -11,7 +11,7 @@ import { AmpOracleToolUseMessage, CompactionMessage } from '../../../common/chat
 import type { AddChatRowRequest, ChatRowTargetResponse } from '../../../common/chat-row-contracts.js';
 import type { ShareChatResponse } from '../../../common/share-types.js';
 import type { SnippetsSnapshot } from '../../../common/snippets.js';
-import { TranscriptLedgerStore } from '../../../server/controller/ledger/store.js';
+import { TranscriptLedgerStore } from '../../../legacy/server/controller/ledger/store.js';
 
 const ARTIFACT_DIRECTORY = join(import.meta.dirname, '../../artifacts/chromium');
 

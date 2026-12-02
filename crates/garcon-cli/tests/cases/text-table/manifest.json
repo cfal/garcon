@@ -1,7 +1,7 @@
 {
-  "module": "cli/text-table.ts",
+  "module": "legacy/cli/text-table.ts",
   "tests": [
-    "cli/__tests__/terminal-output.test.ts"
+    "legacy/cli/__tests__/terminal-output.test.ts"
   ],
   "inputs": "crates/garcon-cli/tests/inputs/text-table.jsonl",
   "guards": [

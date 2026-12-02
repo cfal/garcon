@@ -1,4 +1,4 @@
-//! Ports `server-agents/pi/src/agents/pi/pi-rpc-session-state.ts`.
+//! Ports `legacy/server-agents/pi/src/agents/pi/pi-rpc-session-state.ts`.
 
 use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};

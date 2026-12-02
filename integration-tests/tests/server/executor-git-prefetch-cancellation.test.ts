@@ -3,8 +3,8 @@ import { AsyncResource } from 'node:async_hooks';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ExecutionGitResults } from '../../../common/git-execution.js';
-import { gitRpcFixture } from '../../../server/remote/__tests__/git-rpc-fixture.js';
-import * as bodies from '../../../server/runtime/git/review-diff-batch.js';
+import { gitRpcFixture } from '../../../legacy/server/remote/__tests__/git-rpc-fixture.js';
+import * as bodies from '../../../legacy/server/runtime/git/review-diff-batch.js';
 import { withTimeout } from '../../support/deferred.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 

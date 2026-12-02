@@ -1,4 +1,4 @@
-//! Ports `server/controller/settings/order-helpers.ts`.
+//! Ports `legacy/server/controller/settings/order-helpers.ts`.
 
 use std::collections::HashSet;
 

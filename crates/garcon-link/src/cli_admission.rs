@@ -1,4 +1,4 @@
-//! Ports `server/remote/transport/cli-admission.ts`.
+//! Ports `legacy/server/remote/transport/cli-admission.ts`.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;

@@ -1,4 +1,4 @@
-//! Ports `server/controller/chats/inter-agent-message-controller.ts`.
+//! Ports `legacy/server/controller/chats/inter-agent-message-controller.ts`.
 
 use std::{cell::RefCell, error::Error, future::Future, rc::Rc};
 

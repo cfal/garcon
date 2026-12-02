@@ -1,4 +1,4 @@
-//! Ports `server/controller/config.ts`. The resolved configuration is retained
+//! Ports `legacy/server/controller/config.ts`. The resolved configuration is retained
 //! for the lifetime of the controller.
 
 use std::collections::BTreeMap;

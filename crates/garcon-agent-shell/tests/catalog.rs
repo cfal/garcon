@@ -1,4 +1,4 @@
-//! Ports `server-agents/shell/src/__tests__/catalog.test.ts`.
+//! Ports `legacy/server-agents/shell/src/__tests__/catalog.test.ts`.
 
 #![cfg(any(target_os = "linux", target_os = "macos"))]
 

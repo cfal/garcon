@@ -1,4 +1,4 @@
-//! Ports `server-agents/opencode/src/index.ts`.
+//! Ports `legacy/server-agents/opencode/src/index.ts`.
 
 use std::{cell::Cell, rc::Rc};
 

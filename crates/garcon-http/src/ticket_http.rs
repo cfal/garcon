@@ -1,4 +1,4 @@
-//! Ports `server/controller/tickets/http.ts`.
+//! Ports `legacy/server/controller/tickets/http.ts`.
 
 use std::error::Error;
 

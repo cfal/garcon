@@ -1,8 +1,8 @@
 import type { AgentIntegration } from '@garcon/server-agent-interface';
 import { createNativeSeedReceipt } from '../../../../common/transcript-seed.ts';
-import { createProducerFixture } from '../../../../server/controller/agents/__tests__/producer-fixture.ts';
-import { toAgentChatReference } from '../../../../server/controller/agents/integration-chat-reference.ts';
-import type { AgentChatEntry } from '../../../../server/controller/agents/session-types.ts';
+import { createProducerFixture } from '../../../../legacy/server/controller/agents/__tests__/producer-fixture.ts';
+import { toAgentChatReference } from '../../../../legacy/server/controller/agents/integration-chat-reference.ts';
+import type { AgentChatEntry } from '../../../../legacy/server/controller/agents/session-types.ts';
 
 export function integrationChatReferenceTrace(scenario: string) {
   const effects: string[] = [];

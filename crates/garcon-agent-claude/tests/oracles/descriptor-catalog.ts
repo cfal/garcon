@@ -1,5 +1,5 @@
-import ClaudeAgentIntegration from '../../../../server-agents/claude/src/index.ts';
-import type { AgentHost } from '../../../../server-agents/interface/src/contracts/host.ts';
+import ClaudeAgentIntegration from '../../../../legacy/server-agents/claude/src/index.ts';
+import type { AgentHost } from '../../../../legacy/server-agents/interface/src/contracts/host.ts';
 
 const unexpectedUse = () => { throw new Error('Unexpected host operation'); };
 const host = {

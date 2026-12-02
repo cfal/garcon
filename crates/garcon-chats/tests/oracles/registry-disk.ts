@@ -1,6 +1,6 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { ChatRegistry, type NewChatRegistryEntry } from '../../../../server/controller/chats/store.ts';
+import { ChatRegistry, type NewChatRegistryEntry } from '../../../../legacy/server/controller/chats/store.ts';
 
 if (Bun.version !== '1.4.3') throw new Error(`Expected Bun 1.4.3, got ${Bun.version}`);
 

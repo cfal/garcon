@@ -1,4 +1,4 @@
-//! Ports `server-agents/interface/src/contracts/services.ts`.
+//! Ports `legacy/server-agents/interface/src/contracts/services.ts`.
 
 use std::rc::Rc;
 

@@ -1,7 +1,7 @@
 {
-  "module": "server/remote/transport/rpc-routing.ts",
+  "module": "legacy/server/remote/transport/rpc-routing.ts",
   "tests": [
-    "server/remote/transport/__tests__/rpc-routing.test.ts"
+    "legacy/server/remote/transport/__tests__/rpc-routing.test.ts"
   ],
   "inputs": null,
   "guards": [

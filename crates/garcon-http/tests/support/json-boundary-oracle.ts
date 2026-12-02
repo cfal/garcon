@@ -1,14 +1,14 @@
 import { Buffer } from 'node:buffer';
 import { UserMessage } from '../../../../common/chat-types.ts';
 import { stableJsonStringify } from '../../../../common/json.ts';
-import { parseJsonBody } from '../../../../server/common/http-body.ts';
-import { decodeLedgerRow } from '../../../../server/controller/ledger/codec.ts';
-import { transcriptViewId } from '../../../../server/controller/ledger/contracts.ts';
-import { inputDetail } from '../../../../server/controller/ledger/input-submission.ts';
-import { encodeDrafts, materializeRows } from '../../../../server/controller/ledger/staging-views.ts';
-import { withJsonBody } from '../../../../server/controller/lib/json-route.ts';
-import { ExecutorRpc } from '../../../../server/remote/transport/rpc.ts';
-import { SessionTransport } from '../../../../server/remote/transport/session-transport.ts';
+import { parseJsonBody } from '../../../../legacy/server/common/http-body.ts';
+import { decodeLedgerRow } from '../../../../legacy/server/controller/ledger/codec.ts';
+import { transcriptViewId } from '../../../../legacy/server/controller/ledger/contracts.ts';
+import { inputDetail } from '../../../../legacy/server/controller/ledger/input-submission.ts';
+import { encodeDrafts, materializeRows } from '../../../../legacy/server/controller/ledger/staging-views.ts';
+import { withJsonBody } from '../../../../legacy/server/controller/lib/json-route.ts';
+import { ExecutorRpc } from '../../../../legacy/server/remote/transport/rpc.ts';
+import { SessionTransport } from '../../../../legacy/server/remote/transport/session-transport.ts';
 import type { Body } from './generate-json-boundary-cases.ts';
 
 const url = new URL('http://localhost/fixture');

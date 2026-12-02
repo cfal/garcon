@@ -1,4 +1,4 @@
-//! Ports `server/controller/preambles/matching.ts`.
+//! Ports `legacy/server/controller/preambles/matching.ts`.
 
 use garcon_contract::{
     executor_path::is_within_executor_path,

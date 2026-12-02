@@ -1,7 +1,7 @@
 {
-  "module": "server/common/stored-json.ts",
+  "module": "legacy/server/common/stored-json.ts",
   "tests": [
-    "server/common/__tests__/stored-json.test.ts"
+    "legacy/server/common/__tests__/stored-json.test.ts"
   ],
   "inputs": "crates/garcon-base/tests/inputs/server-common/stored-json.jsonl",
   "guards": [],

@@ -1,9 +1,9 @@
 {
-  "module": "server-agents/claude/src/agents/claude/tool-use-converter.ts",
+  "module": "legacy/server-agents/claude/src/agents/claude/tool-use-converter.ts",
   "tests": [
-    "server-agents/claude/src/agents/claude/__tests__/tool-use-converter.test.js",
-    "server-agents/claude/src/agents/claude/__tests__/schedule-tool-use.test.ts",
-    "server-agents/claude/src/agents/claude/__tests__/task-stop.test.ts"
+    "legacy/server-agents/claude/src/agents/claude/__tests__/tool-use-converter.test.js",
+    "legacy/server-agents/claude/src/agents/claude/__tests__/schedule-tool-use.test.ts",
+    "legacy/server-agents/claude/src/agents/claude/__tests__/task-stop.test.ts"
   ],
   "inputs": "crates/garcon-agent-claude/tests/inputs/tool-use-converter.jsonl",
   "guards": [],

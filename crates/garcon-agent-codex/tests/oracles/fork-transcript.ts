@@ -1,4 +1,4 @@
-import { createCodexForkTranscriptRewriter } from '../../../../server-agents/codex/src/agents/codex/fork-transcript.ts';
+import { createCodexForkTranscriptRewriter } from '../../../../legacy/server-agents/codex/src/agents/codex/fork-transcript.ts';
 
 export function rewriteCodexForkTranscriptSequence(
   entries: Parameters<ReturnType<typeof createCodexForkTranscriptRewriter>>[],

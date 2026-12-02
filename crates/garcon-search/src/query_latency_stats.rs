@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/search/query-latency-stats.ts`.
+//! Ports `legacy/server-agents/common/src/search/query-latency-stats.ts`.
 
 use std::collections::VecDeque;
 

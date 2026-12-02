@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/execution/resolve-endpoint.ts`.
+//! Ports `legacy/server-agents/common/src/execution/resolve-endpoint.ts`.
 
 use garcon_base::executor_disconnect::ExecutorSessionLostError;
 use garcon_contract::agent_execution::AgentEndpointSelection;

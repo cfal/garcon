@@ -1,4 +1,4 @@
-//! Ports `server/controller/chats/title-generator.ts`.
+//! Ports `legacy/server/controller/chats/title-generator.ts`.
 
 use std::rc::Rc;
 

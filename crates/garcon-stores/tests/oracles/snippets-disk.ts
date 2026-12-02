@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { SnippetStore } from '../../../../server/controller/snippets/store.ts';
+import { SnippetStore } from '../../../../legacy/server/controller/snippets/store.ts';
 
 const [operation, directory] = Bun.argv.slice(2);
 if (!directory) throw new Error('A workspace directory is required');

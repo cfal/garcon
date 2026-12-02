@@ -1,4 +1,4 @@
-//! Ports `server/controller/routes/telegram.ts`.
+//! Ports `legacy/server/controller/routes/telegram.ts`.
 
 use std::{future::Future, rc::Rc};
 

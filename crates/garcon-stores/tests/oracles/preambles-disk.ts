@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { BUNDLED_PREAMBLES } from '../../../../server/controller/preambles/bundled.ts';
-import { PreambleStore } from '../../../../server/controller/preambles/store.ts';
+import { BUNDLED_PREAMBLES } from '../../../../legacy/server/controller/preambles/bundled.ts';
+import { PreambleStore } from '../../../../legacy/server/controller/preambles/store.ts';
 
 const [operation, directory] = Bun.argv.slice(2);
 if (operation === 'bundles') {

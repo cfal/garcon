@@ -3,7 +3,7 @@ import { Database } from 'bun:sqlite';
 import assert from 'node:assert/strict';
 import * as fs from 'node:fs/promises';
 import { join } from 'node:path';
-import { transcriptViewId, type LedgerRowDraft } from '../../../../server/controller/ledger/contracts.js';
+import { transcriptViewId, type LedgerRowDraft } from '../../../../legacy/server/controller/ledger/contracts.js';
 
 const root = process.argv[2]!;
 const row = 'synthetic-private-transcript-row';
@@ -28,7 +28,7 @@ mock.module('node:fs/promises', () => ({
   },
 }));
 
-const { TranscriptLedgerStore } = await import('../../../../server/controller/ledger/store.js');
+const { TranscriptLedgerStore } = await import('../../../../legacy/server/controller/ledger/store.js');
 const draft: LedgerRowDraft = {
   at: '2026-01-01T00:00:00.000Z', kind: 'notice', message: row, detail: { type: 'diagnostic' },
 };
@@ -93,7 +93,7 @@ try {
   console.warn = warn;
 }
 
-const { transcriptHistoryError } = await import('../../../../server/controller/routes/transcript-history-error.js');
+const { transcriptHistoryError } = await import('../../../../legacy/server/controller/routes/transcript-history-error.js');
 const historyCause = 'synthetic-private-generic-history-error';
 const response = transcriptHistoryError(new Error(historyCause), 'diagnostic-chat', new AbortController().signal);
 assert.equal(response.status, 500);

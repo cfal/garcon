@@ -1,4 +1,4 @@
-//! Replays cases from `server-agents/common/src/environment/executable-override.ts`.
+//! Replays cases from `legacy/server-agents/common/src/environment/executable-override.ts`.
 
 use garcon_agents_common::environment::executable_override::resolve_executable_override;
 use garcon_cases::{CaseError, replay, round_tripped, text};

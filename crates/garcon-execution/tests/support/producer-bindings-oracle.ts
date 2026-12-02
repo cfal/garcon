@@ -1,9 +1,9 @@
 import type { AgentIntegration } from '@garcon/server-agent-interface';
-import { ExecutorSessionLostError } from '../../../../server/common/executor-disconnect.ts';
-import { ProducerBindings } from '../../../../server/controller/agents/producer-bindings.ts';
-import { createProducerFixture } from '../../../../server/controller/agents/__tests__/producer-fixture.ts';
-import { ProducerLease } from '../../../../server/controller/ledger/producer-lease.ts';
-import { LedgerFencedError } from '../../../../server/controller/ledger/errors.ts';
+import { ExecutorSessionLostError } from '../../../../legacy/server/common/executor-disconnect.ts';
+import { ProducerBindings } from '../../../../legacy/server/controller/agents/producer-bindings.ts';
+import { createProducerFixture } from '../../../../legacy/server/controller/agents/__tests__/producer-fixture.ts';
+import { ProducerLease } from '../../../../legacy/server/controller/ledger/producer-lease.ts';
+import { LedgerFencedError } from '../../../../legacy/server/controller/ledger/errors.ts';
 
 function errorResult(error: unknown) {
   const typed = error as Error & { outcome?: string };

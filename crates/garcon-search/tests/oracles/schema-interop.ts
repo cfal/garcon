@@ -1,7 +1,7 @@
-import { syntheticRows } from '../../../../server-agents/common/src/search/__tests__/fixtures.ts';
-import type { HistoricalSearchMessageRow } from '../../../../server-agents/common/src/search/rows.ts';
-import { openSearchReadDatabase } from '../../../../server-agents/common/src/search/schema.ts';
-import type { IndexerEvent, IndexerRequest } from '../../../../server-agents/common/src/search/worker-protocol.ts';
+import { syntheticRows } from '../../../../legacy/server-agents/common/src/search/__tests__/fixtures.ts';
+import type { HistoricalSearchMessageRow } from '../../../../legacy/server-agents/common/src/search/rows.ts';
+import { openSearchReadDatabase } from '../../../../legacy/server-agents/common/src/search/schema.ts';
+import type { IndexerEvent, IndexerRequest } from '../../../../legacy/server-agents/common/src/search/worker-protocol.ts';
 import { queries, queryActions, queryIndex } from './query-corpus.ts';
 
 if (Bun.version !== '1.4.3') throw new Error(`Expected Bun 1.4.3, got ${Bun.version}`);
@@ -39,7 +39,7 @@ type Request = IndexerRequest extends infer R ? R extends IndexerRequest
   ? Omit<R, 'requestId' | 'lifecycleEpoch'> : never : never;
 
 async function write(dbPath: string, workload: readonly Action[] = actions) {
-  const worker = new Worker(new URL('../../../../server-agents/common/src/search/indexer-main.ts', import.meta.url));
+  const worker = new Worker(new URL('../../../../legacy/server-agents/common/src/search/indexer-main.ts', import.meta.url));
   let nextId = 1;
   function send(request: Request, requestId = nextId++): Promise<IndexerEvent> {
     return new Promise((resolve, reject) => {

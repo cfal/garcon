@@ -1,4 +1,4 @@
-//! Ports `server-agents/opencode/src/agents/opencode/instance-lifecycle.ts`.
+//! Ports `legacy/server-agents/opencode/src/agents/opencode/instance-lifecycle.ts`.
 
 use std::{cell::RefCell, rc::Rc};
 

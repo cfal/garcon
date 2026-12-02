@@ -1,4 +1,4 @@
-//! Ports `server/remote/transport/bulk-connection.ts`.
+//! Ports `legacy/server/remote/transport/bulk-connection.ts`.
 
 use garcon_base::subscription::Subscription;
 use std::cell::{Cell, RefCell};

@@ -1,1 +1,1 @@
-export { parseLoopbackServerUrl } from '../../../../cli/discovery.ts';
+export { parseLoopbackServerUrl } from '../../../../legacy/cli/discovery.ts';

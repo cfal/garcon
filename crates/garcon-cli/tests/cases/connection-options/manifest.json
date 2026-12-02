@@ -1,7 +1,7 @@
 {
-  "module": "cli/connection-options.ts",
+  "module": "legacy/cli/connection-options.ts",
   "tests": [
-    "cli/__tests__/connection-options.test.ts"
+    "legacy/cli/__tests__/connection-options.test.ts"
   ],
   "inputs": "crates/garcon-cli/tests/inputs/connection-options.jsonl",
   "guards": [

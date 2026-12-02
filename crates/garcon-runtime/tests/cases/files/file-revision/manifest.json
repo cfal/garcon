@@ -1,5 +1,5 @@
 {
-  "module": "server/runtime/files/file-revision.ts",
+  "module": "legacy/server/runtime/files/file-revision.ts",
   "tests": [],
   "inputs": "crates/garcon-runtime/tests/inputs/file-revision.jsonl",
   "guards": [],

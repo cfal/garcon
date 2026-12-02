@@ -424,7 +424,7 @@ async fn gateway_startup_failure_clears_stale_metadata_and_keeps_children_on_the
                     .envs(worker.child_environment.iter().cloned())
                     .args(["--eval", r#"
                         import assert from 'node:assert/strict';
-                        import { discoverRuntime } from './cli/discovery.ts';
+                        import { discoverRuntime } from './legacy/cli/discovery.ts';
                         assert.equal(process.env.GARCON_RUNTIME, 'executor');
                         assert.equal(process.env.GARCON_CLI_RUNTIME, undefined);
                         await assert.rejects(discoverRuntime({

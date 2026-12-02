@@ -1,5 +1,5 @@
 {
-  "module": "server/controller/tickets/errors.ts",
+  "module": "legacy/server/controller/tickets/errors.ts",
   "tests": [],
   "inputs": "crates/garcon-stores/tests/inputs/ticket-counter.jsonl",
   "guards": [],

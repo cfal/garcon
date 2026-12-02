@@ -1,6 +1,6 @@
-import { EventLoopSteps } from '../../../../server-agents/common/src/shared/event-loop.ts';
-import { UsageAggregator } from '../../../../server-agents/common/src/usage/usage-aggregator.ts';
-import type { UsageRecord } from '../../../../server-agents/common/src/usage/usage-record.ts';
+import { EventLoopSteps } from '../../../../legacy/server-agents/common/src/shared/event-loop.ts';
+import { UsageAggregator } from '../../../../legacy/server-agents/common/src/usage/usage-aggregator.ts';
+import type { UsageRecord } from '../../../../legacy/server-agents/common/src/usage/usage-record.ts';
 
 export async function aggregateUsage(model: string, counts: [number, number][]) {
   const window = { sinceDay: '2026-10-01', untilDay: '2026-10-31', timeZone: 'UTC' };

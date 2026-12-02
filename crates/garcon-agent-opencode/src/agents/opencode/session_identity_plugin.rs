@@ -1,4 +1,4 @@
-//! Ports `server-agents/opencode/src/agents/opencode/session-identity-plugin.ts`
+//! Ports `legacy/server-agents/opencode/src/agents/opencode/session-identity-plugin.ts`
 //! and the pre-main module that prepares the plugin for a compiled build.
 
 use std::cell::RefCell;

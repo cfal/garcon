@@ -1,4 +1,4 @@
-//! Ports `server/controller/routes/snippets.ts`.
+//! Ports `legacy/server/controller/routes/snippets.ts`.
 
 use std::rc::Rc;
 

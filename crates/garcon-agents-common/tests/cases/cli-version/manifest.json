@@ -1,7 +1,7 @@
 {
-  "module": "server-agents/common/src/cli-update/cli-version.ts",
+  "module": "legacy/server-agents/common/src/cli-update/cli-version.ts",
   "tests": [
-    "server-agents/common/src/cli-update/__tests__/cli-version.test.ts"
+    "legacy/server-agents/common/src/cli-update/__tests__/cli-version.test.ts"
   ],
   "inputs": null,
   "guards": [],

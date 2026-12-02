@@ -2,11 +2,11 @@
 // and read the wall clock, so the oracle builds the turn from JSON state and
 // fixes the clock.
 
-import { getNativeMessageSource } from "../../../../server-agents/common/src/shared/native-message-source.ts";
+import { getNativeMessageSource } from "../../../../legacy/server-agents/common/src/shared/native-message-source.ts";
 import {
   latestOpenCodePromptTerminal,
   openCodeProviderFailureRow,
-} from "../../../../server-agents/opencode/src/agents/opencode/turn-failure.ts";
+} from "../../../../legacy/server-agents/opencode/src/agents/opencode/turn-failure.ts";
 
 import { buildTurn, snapshotTurn, withFixedWallClock } from "./turn-state.ts";
 

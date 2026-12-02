@@ -1,7 +1,7 @@
-import { assertRealWithinBase } from "../../../../server/common/path-boundary.js";
-import { FilesService } from "../../../../server/runtime/files/service.js";
-import { inspectProjectDirectory } from "../../../../server/runtime/projects/project-directory-service.js";
-import { ProjectService } from "../../../../server/runtime/projects/project-service.js";
+import { assertRealWithinBase } from "../../../../legacy/server/common/path-boundary.js";
+import { FilesService } from "../../../../legacy/server/runtime/files/service.js";
+import { inspectProjectDirectory } from "../../../../legacy/server/runtime/projects/project-directory-service.js";
+import { ProjectService } from "../../../../legacy/server/runtime/projects/project-service.js";
 import { readFile } from "node:fs/promises";
 
 if (Bun.version !== "1.4.3") throw new Error("Expected Bun 1.4.3");

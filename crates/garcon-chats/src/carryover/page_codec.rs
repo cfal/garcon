@@ -1,4 +1,4 @@
-//! Ports `server/controller/chats/carryover/page-codec.ts`.
+//! Ports `legacy/server/controller/chats/carryover/page-codec.ts`.
 
 use std::{
     fs::File,

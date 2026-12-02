@@ -4,7 +4,7 @@ import { GIT_REVIEW_DOCUMENT_LIMITS, GIT_WORKING_TREE_FINGERPRINT_VERSION, type 
 import {
   isGhMethod, isGitMethod, validateGhRequest, validateGitRequest,
 } from '../../../../common/git-request-validation.ts';
-import type { GitRpcRequest } from '../../../../server/remote/transport/git-protocol.ts';
+import type { GitRpcRequest } from '../../../../legacy/server/remote/transport/git-protocol.ts';
 
 const scope = { executorId: 'local', instanceId: 'fixture-instance' };
 const projectPath = '/work/app';

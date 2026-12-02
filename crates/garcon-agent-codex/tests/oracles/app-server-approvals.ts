@@ -1,9 +1,9 @@
 import {
   buildApprovalMessage as originalBuildApprovalMessage,
   createPendingApproval as originalCreatePendingApproval,
-} from '../../../../server-agents/codex/src/agents/codex/app-server/approvals.ts';
+} from '../../../../legacy/server-agents/codex/src/agents/codex/app-server/approvals.ts';
 
-export { buildApprovalResponse, isApprovalRequest } from '../../../../server-agents/codex/src/agents/codex/app-server/approvals.ts';
+export { buildApprovalResponse, isApprovalRequest } from '../../../../legacy/server-agents/codex/src/agents/codex/app-server/approvals.ts';
 
 const FIXTURE_TIME = '2026-11-02T00:00:00.000Z';
 

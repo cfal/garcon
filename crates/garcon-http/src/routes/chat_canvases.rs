@@ -1,4 +1,4 @@
-//! Ports `server/controller/routes/chat-canvases.ts`.
+//! Ports `legacy/server/controller/routes/chat-canvases.ts`.
 
 use std::{error::Error, rc::Rc};
 

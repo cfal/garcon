@@ -1,5 +1,5 @@
-import { createGitOperations } from '../../../../server/runtime/git/git-service.js';
-import type { GitWorkbenchSnapshotOptions } from '../../../../server/runtime/git/types.js';
+import { createGitOperations } from '../../../../legacy/server/runtime/git/git-service.js';
+import type { GitWorkbenchSnapshotOptions } from '../../../../legacy/server/runtime/git/types.js';
 
 if (Bun.version !== '1.4.3') throw new Error('The workbench oracle requires Bun 1.4.3');
 

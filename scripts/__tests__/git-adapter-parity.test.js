@@ -5,9 +5,9 @@ import ts from 'typescript';
 import { GIT_REQUEST_FIELDS } from '../../common/git-request-validation.js';
 
 test.each([
-  ['server/runtime/git/runtime.ts', 'this.#run'],
-  ['server/remote/client/remote-git.ts', 'this.#gitCall'],
-  ['server/controller/routes/git-executor-service.ts', 'invoke'],
+  ['legacy/server/runtime/git/runtime.ts', 'this.#run'],
+  ['legacy/server/remote/client/remote-git.ts', 'this.#gitCall'],
+  ['legacy/server/controller/routes/git-executor-service.ts', 'invoke'],
 ])('%s forwards every Git method with its original arguments', (file, dispatcher) => {
   const source = readFileSync(resolve(import.meta.dir, '../..', file), 'utf8');
   const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);

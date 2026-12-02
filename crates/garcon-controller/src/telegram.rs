@@ -1,4 +1,4 @@
-//! Ports `server/controller/notifications/telegram.ts`.
+//! Ports `legacy/server/controller/notifications/telegram.ts`.
 
 use std::{cell::RefCell, error::Error, future::Future, pin::Pin, rc::Rc, time::Duration};
 

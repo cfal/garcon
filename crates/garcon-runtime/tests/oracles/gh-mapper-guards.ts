@@ -1,4 +1,4 @@
-import type { GitDiffPatchFile } from '../../../../server/runtime/gh/pull-request-diff.js';
+import type { GitDiffPatchFile } from '../../../../legacy/server/runtime/gh/pull-request-diff.js';
 
 // These values enter the mapper from the typed patch parser, not gh JSON.
 export function isPatchList(value: GitDiffPatchFile[]): boolean {

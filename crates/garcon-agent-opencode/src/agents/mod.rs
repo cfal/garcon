@@ -1,3 +1,3 @@
-//! Ports `server-agents/opencode/src/agents/`.
+//! Ports `legacy/server-agents/opencode/src/agents/`.
 
 pub mod opencode;

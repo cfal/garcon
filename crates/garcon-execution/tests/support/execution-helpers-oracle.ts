@@ -1,20 +1,20 @@
 import crypto from 'node:crypto';
-import { AgentCallError, AgentIntegrationError } from '../../../../server-agents/interface/src/index.ts';
-import { AcceptedInputHandler } from '../../../../server/controller/chat-execution/accepted-input-handler.ts';
-import { AcceptedInputTranscript } from '../../../../server/controller/chat-execution/accepted-input-transcript.ts';
-import { emptyStoredChatExecutionControl } from '../../../../server/controller/chat-execution/control-state.ts';
-import { ExecutionOwnership } from '../../../../server/controller/chat-execution/execution-ownership.ts';
-import { QueueExecutionAttempt } from '../../../../server/controller/chat-execution/execution-attempt.ts';
-import { SteerDeliveryError } from '../../../../server/controller/chat-execution/steering-errors.ts';
-import { interruptAgentTurn, settleAgentTurn } from '../../../../server/controller/chat-execution/turn-terminal-settlement.ts';
-import { QueueEntryMutationError } from '../../../../server/controller/chat-execution/types.ts';
+import { AgentCallError, AgentIntegrationError } from '../../../../legacy/server-agents/interface/src/index.ts';
+import { AcceptedInputHandler } from '../../../../legacy/server/controller/chat-execution/accepted-input-handler.ts';
+import { AcceptedInputTranscript } from '../../../../legacy/server/controller/chat-execution/accepted-input-transcript.ts';
+import { emptyStoredChatExecutionControl } from '../../../../legacy/server/controller/chat-execution/control-state.ts';
+import { ExecutionOwnership } from '../../../../legacy/server/controller/chat-execution/execution-ownership.ts';
+import { QueueExecutionAttempt } from '../../../../legacy/server/controller/chat-execution/execution-attempt.ts';
+import { SteerDeliveryError } from '../../../../legacy/server/controller/chat-execution/steering-errors.ts';
+import { interruptAgentTurn, settleAgentTurn } from '../../../../legacy/server/controller/chat-execution/turn-terminal-settlement.ts';
+import { QueueEntryMutationError } from '../../../../legacy/server/controller/chat-execution/types.ts';
 import {
   dispatchFailureDetail, executionSetupFailure, isLostLaunchReply, publicDispatchFailure,
-} from '../../../../server/controller/agents/runtime-router-errors.ts';
-import { CommandLedger } from '../../../../server/controller/commands/command-ledger.ts';
-import { projectAgentTurnReceipt } from '../../../../server/controller/commands/agent-turn-receipt-projector.ts';
-import { ChatCommandSettlement } from '../../../../server/controller/commands/chat-command-settlement.ts';
-import { DomainError } from '../../../../server/common/domain-error.ts';
+} from '../../../../legacy/server/controller/agents/runtime-router-errors.ts';
+import { CommandLedger } from '../../../../legacy/server/controller/commands/command-ledger.ts';
+import { projectAgentTurnReceipt } from '../../../../legacy/server/controller/commands/agent-turn-receipt-projector.ts';
+import { ChatCommandSettlement } from '../../../../legacy/server/controller/commands/chat-command-settlement.ts';
+import { DomainError } from '../../../../legacy/server/common/domain-error.ts';
 
 type Step = [string, ...any[]];
 

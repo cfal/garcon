@@ -1,5 +1,5 @@
 {
-  "module": "server/remote/transport/git-protocol.ts",
+  "module": "legacy/server/remote/transport/git-protocol.ts",
   "tests": [],
   "inputs": "crates/garcon-link/tests/inputs/git-protocol.jsonl",
   "guards": [],

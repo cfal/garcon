@@ -1,11 +1,11 @@
-import { AgentCallError } from '../../../../server-agents/interface/src/index.ts';
+import { AgentCallError } from '../../../../legacy/server-agents/interface/src/index.ts';
 import { parsePermissionDecisionCommandRequest } from '../../../../common/chat-command-contracts.ts';
-import { ExecutorSessionLostError } from '../../../../server/common/executor-disconnect.ts';
-import { KeyedPromiseLock } from '../../../../server/common/keyed-lock.ts';
-import { TransientControlActionError } from '../../../../server/controller/chats/chat-transient-feed.ts';
-import { CommandLedger } from '../../../../server/controller/commands/command-ledger.ts';
-import { CommandSupport } from '../../../../server/controller/commands/command-support.ts';
-import { SessionCommands } from '../../../../server/controller/commands/session-commands.ts';
+import { ExecutorSessionLostError } from '../../../../legacy/server/common/executor-disconnect.ts';
+import { KeyedPromiseLock } from '../../../../legacy/server/common/keyed-lock.ts';
+import { TransientControlActionError } from '../../../../legacy/server/controller/chats/chat-transient-feed.ts';
+import { CommandLedger } from '../../../../legacy/server/controller/commands/command-ledger.ts';
+import { CommandSupport } from '../../../../legacy/server/controller/commands/command-support.ts';
+import { SessionCommands } from '../../../../legacy/server/controller/commands/session-commands.ts';
 
 const CHAT = '1783725900000000';
 

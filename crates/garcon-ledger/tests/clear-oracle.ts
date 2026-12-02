@@ -1,12 +1,12 @@
 import type { AgentIntegration } from '@garcon/server-agent-interface';
-import { KeyedPromiseLock } from '../../../server/common/keyed-lock.ts';
-import { emptyStoredChatExecutionControl } from '../../../server/controller/chat-execution/control-state.ts';
-import { ChatRegistry } from '../../../server/controller/chats/store.ts';
-import { TranscriptClearService } from '../../../server/controller/ledger/clear.ts';
-import { decodeLedgerRow } from '../../../server/controller/ledger/codec.ts';
-import { transcriptViewId, type LedgerRowDraft } from '../../../server/controller/ledger/contracts.ts';
-import { TranscriptLedgerService } from '../../../server/controller/ledger/service.ts';
-import { TranscriptLedgerStore } from '../../../server/controller/ledger/store.ts';
+import { KeyedPromiseLock } from '../../../legacy/server/common/keyed-lock.ts';
+import { emptyStoredChatExecutionControl } from '../../../legacy/server/controller/chat-execution/control-state.ts';
+import { ChatRegistry } from '../../../legacy/server/controller/chats/store.ts';
+import { TranscriptClearService } from '../../../legacy/server/controller/ledger/clear.ts';
+import { decodeLedgerRow } from '../../../legacy/server/controller/ledger/codec.ts';
+import { transcriptViewId, type LedgerRowDraft } from '../../../legacy/server/controller/ledger/contracts.ts';
+import { TranscriptLedgerService } from '../../../legacy/server/controller/ledger/service.ts';
+import { TranscriptLedgerStore } from '../../../legacy/server/controller/ledger/store.ts';
 
 if (Bun.version !== '1.4.3') throw new Error('Expected Bun 1.4.3, received ' + Bun.version);
 const [mode, root] = Bun.argv.slice(2) as [string, string];

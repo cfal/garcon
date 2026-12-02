@@ -1,11 +1,11 @@
 import { join } from 'node:path';
-import { AgentIntegrationError } from '../../../../server-agents/interface/src/errors.ts';
+import { AgentIntegrationError } from '../../../../legacy/server-agents/interface/src/errors.ts';
 import {
   inspectCodexHistoryProfile,
   inspectCodexSessionIdentity,
   inspectCodexSessionModelProvider,
-} from '../../../../server-agents/codex/src/agents/codex/history-profile.ts';
-import { resolveCodexNativePath } from '../../../../server-agents/codex/src/agents/codex/native-path.ts';
+} from '../../../../legacy/server-agents/codex/src/agents/codex/history-profile.ts';
+import { resolveCodexNativePath } from '../../../../legacy/server-agents/codex/src/agents/codex/native-path.ts';
 
 const root = process.argv[2]!;
 const signal = new AbortController().signal;

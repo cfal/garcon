@@ -1,4 +1,4 @@
-//! Ports `server/remote/client/executor-client.ts`.
+//! Ports `legacy/server/remote/client/executor-client.ts`.
 
 use garcon_base::{listener_set::ListenerSet, subscription::Subscription};
 use std::{

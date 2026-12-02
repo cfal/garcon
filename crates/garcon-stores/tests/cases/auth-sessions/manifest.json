@@ -1,5 +1,5 @@
 {
-  "module": "server/controller/auth/sessions.ts",
+  "module": "legacy/server/controller/auth/sessions.ts",
   "tests": [],
   "inputs": "crates/garcon-stores/tests/inputs/auth-sessions.jsonl",
   "guards": [],

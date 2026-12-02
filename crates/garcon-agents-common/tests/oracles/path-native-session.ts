@@ -1,6 +1,6 @@
-import type { AgentNativeSessionRef } from "../../../../server-agents/interface/src/index.ts";
-import { AgentIntegrationError } from "../../../../server-agents/interface/src/index.ts";
-import { createPathNativeSessionCodec, type PathNativeSessionValue } from "../../../../server-agents/common/src/native-session/path-native-session.ts";
+import type { AgentNativeSessionRef } from "../../../../legacy/server-agents/interface/src/index.ts";
+import { AgentIntegrationError } from "../../../../legacy/server-agents/interface/src/index.ts";
+import { createPathNativeSessionCodec, type PathNativeSessionValue } from "../../../../legacy/server-agents/common/src/native-session/path-native-session.ts";
 
 const codec = createPathNativeSessionCodec("synthetic-provider");
 

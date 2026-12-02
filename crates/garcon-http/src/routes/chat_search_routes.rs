@@ -1,4 +1,4 @@
-//! Ports `server/controller/routes/chat-search-routes.ts`.
+//! Ports `legacy/server/controller/routes/chat-search-routes.ts`.
 
 use std::{collections::HashSet, error::Error, rc::Rc, time::Instant};
 

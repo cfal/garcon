@@ -1,4 +1,4 @@
-//! Ports `server/remote/client/remote-terminals.ts`.
+//! Ports `legacy/server/remote/client/remote-terminals.ts`.
 
 use std::{cell::RefCell, rc::Rc};
 

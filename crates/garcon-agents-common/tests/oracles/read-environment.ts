@@ -1,5 +1,5 @@
 import type { AgentEnvironmentReader } from "@garcon/server-agent-interface";
-import { readEnvironment as originalReadEnvironment } from "../../../../server-agents/common/src/environment/read-environment.ts";
+import { readEnvironment as originalReadEnvironment } from "../../../../legacy/server-agents/common/src/environment/read-environment.ts";
 
 // Reads through a reader over a record, as an injected environment reader is.
 export function readEnvironment(values: unknown, name: string): string | null {

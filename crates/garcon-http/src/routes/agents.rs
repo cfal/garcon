@@ -1,4 +1,4 @@
-//! Ports `server/controller/routes/agents.ts`.
+//! Ports `legacy/server/controller/routes/agents.ts`.
 
 use std::{error::Error, future::Future, rc::Rc};
 

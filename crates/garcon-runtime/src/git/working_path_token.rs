@@ -1,4 +1,4 @@
-//! Ports `server/runtime/git/working-path-token.ts`.
+//! Ports `legacy/server/runtime/git/working-path-token.ts`.
 
 use futures::future::try_join_all;
 use garcon_interface::resources::ExecutorResult;

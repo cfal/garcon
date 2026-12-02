@@ -1,6 +1,6 @@
-import { deriveTicketCaller } from '../../../server/controller/tickets/contracts.ts';
-import { TicketService } from '../../../server/controller/tickets/service.ts';
-import { TicketStore } from '../../../server/controller/tickets/store.ts';
+import { deriveTicketCaller } from '../../../legacy/server/controller/tickets/contracts.ts';
+import { TicketService } from '../../../legacy/server/controller/tickets/service.ts';
+import { TicketStore } from '../../../legacy/server/controller/tickets/store.ts';
 
 const [mode, directory] = Bun.argv.slice(2);
 const store = new TicketStore(directory);

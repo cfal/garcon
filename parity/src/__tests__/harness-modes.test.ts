@@ -27,7 +27,7 @@ test('controller selection resolves the original and Rust commands', () => {
   }, () => {
     expect(controllerLaunch(root)).toMatchObject({
       controller: 'original',
-      command: [process.execPath, 'server/main.ts'],
+      command: [process.execPath, 'legacy/server/main.ts'],
     });
   });
   withEnvironment({
@@ -48,9 +48,9 @@ test('controller selection resolves the original and Rust commands', () => {
 
 test('worker selection resolves the binary for serving and revealing credentials', () => {
   withEnvironment({ GARCON_TEST_WORKER: undefined, GARCON_TEST_RUST_EXECUTOR_BINARY: '/disabled' }, () => {
-    expect(executorLaunch(root).command).toEqual([process.execPath, 'server/main.ts', 'executor']);
+    expect(executorLaunch(root).command).toEqual([process.execPath, 'legacy/server/main.ts', 'executor']);
     process.env.GARCON_TEST_WORKER = 'original';
-    expect(executorLaunch(root).command).toEqual([process.execPath, 'server/main.ts', 'executor']);
+    expect(executorLaunch(root).command).toEqual([process.execPath, 'legacy/server/main.ts', 'executor']);
   });
   withEnvironment({ GARCON_TEST_WORKER: 'rust', GARCON_TEST_RUST_EXECUTOR_BINARY: undefined, GARCON_TEST_RUST_COMBINED_BINARY: undefined }, () => {
     expect(executorLaunch(root).command).toEqual(['/checkout/target/release/garcon-executor']);

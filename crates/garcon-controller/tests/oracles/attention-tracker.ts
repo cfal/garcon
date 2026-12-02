@@ -1,6 +1,6 @@
 import { AssistantMessage, BashToolUseMessage, UserMessage } from '../../../../common/chat-types.ts';
-import { transcriptViewId, type TranscriptCommitEvent } from '../../../../server/controller/ledger/contracts.ts';
-import { AttentionTracker } from '../../../../server/controller/notifications/attention-tracker.ts';
+import { transcriptViewId, type TranscriptCommitEvent } from '../../../../legacy/server/controller/ledger/contracts.ts';
+import { AttentionTracker } from '../../../../legacy/server/controller/notifications/attention-tracker.ts';
 
 type Text = string | { repeat: string; count: number };
 type Settings = {

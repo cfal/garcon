@@ -1,4 +1,4 @@
-//! Ports `server-agents/interface/src/native-message-source.ts`.
+//! Ports `legacy/server-agents/interface/src/native-message-source.ts`.
 
 use garcon_js::{Number, is_integer, is_safe_integer, trim};
 use serde::{Deserialize, Serialize};

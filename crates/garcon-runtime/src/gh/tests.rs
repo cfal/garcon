@@ -63,7 +63,7 @@ impl Fixture {
             &gh,
             include_bytes!(concat!(
                 env!("CARGO_MANIFEST_DIR"),
-                "/../../server/remote/__tests__/fixtures/fake-gh.js"
+                "/../../legacy/server/remote/__tests__/fixtures/fake-gh.js"
             )),
             0o755,
         )

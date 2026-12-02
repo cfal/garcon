@@ -1,4 +1,4 @@
-//! Ports `server/controller/chats/carryover/garbage-collector.ts`.
+//! Ports `legacy/server/controller/chats/carryover/garbage-collector.ts`.
 
 use std::{cell::RefCell, rc::Rc, time::Duration};
 

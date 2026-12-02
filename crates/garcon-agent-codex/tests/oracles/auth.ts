@@ -1,4 +1,4 @@
-import { getCodexAuthStatus } from '../../../../server-agents/codex/src/agents/codex/codex-auth.ts';
+import { getCodexAuthStatus } from '../../../../legacy/server-agents/codex/src/agents/codex/codex-auth.ts';
 
 const home = process.argv[2]!;
 const result = await getCodexAuthStatus({

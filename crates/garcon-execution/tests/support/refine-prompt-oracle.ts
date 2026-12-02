@@ -1,4 +1,4 @@
-import { refinePrompt } from '../../../../server/controller/prompt-refinement/refine-prompt.ts';
+import { refinePrompt } from '../../../../legacy/server/controller/prompt-refinement/refine-prompt.ts';
 
 type Dependencies = Parameters<typeof refinePrompt>[1];
 

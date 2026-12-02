@@ -1,4 +1,4 @@
-//! Ports `server-agents/opencode/src/agents/opencode/runtime-types.ts`.
+//! Ports `legacy/server-agents/opencode/src/agents/opencode/runtime-types.ts`.
 
 use std::rc::Rc;
 

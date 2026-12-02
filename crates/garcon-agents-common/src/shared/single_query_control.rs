@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/shared/single-query-control.ts`.
+//! Ports `legacy/server-agents/common/src/shared/single-query-control.ts`.
 
 use std::error::Error;
 use std::future::Future;

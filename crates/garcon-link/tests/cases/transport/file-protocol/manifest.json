@@ -1,5 +1,5 @@
 {
-  "module": "server/remote/transport/file-protocol.ts",
+  "module": "legacy/server/remote/transport/file-protocol.ts",
   "tests": [],
   "inputs": "crates/garcon-link/tests/inputs/file-protocol.jsonl",
   "guards": [],

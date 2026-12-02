@@ -1,4 +1,4 @@
-//! Ports `server-agents/common/src/direct/openai-compatible-responses-protocol.ts`.
+//! Ports `legacy/server-agents/common/src/direct/openai-compatible-responses-protocol.ts`.
 
 use std::error::Error;
 

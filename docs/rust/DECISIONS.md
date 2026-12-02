@@ -299,7 +299,7 @@ crate in place of `acorn`.
 
 Status: accepted (2026-11-27)
 
-Context: `server/controller/migrations/` (3,300 lines), the legacy history
+Context: `legacy/server/controller/migrations/` (3,300 lines), the legacy history
 import facets, and the `migration.*` RPC methods exist to upgrade workspaces
 written by earlier releases.
 
@@ -517,22 +517,22 @@ unit is done the third binary is not built.
 
 Status: accepted (2026-11-27)
 
-Context: The plan put `server/common` in `garcon-base` below a
+Context: The plan put `legacy/server/common` in `garcon-base` below a
 `garcon-contract` that held both `common/` and the agent interface. In the
 original the dependency runs the other way: `common/` imports nothing,
-`server-agents/interface` imports `common/`, and ten of the 28 `server/common`
+`legacy/server-agents/interface` imports `common/`, and ten of the 28 `legacy/server/common`
 modules import one or both (`domain-error`, `http-error`,
 `executor-disconnect`, and others). The planned layering was a crate cycle.
 
 Decision: One shared crate per original package, depending in the original's
 direction: `garcon-js` (the JavaScript-semantics helpers of RULES.md, which
 have no original), `garcon-contract` (`common/`), `garcon-interface`
-(`server-agents/interface`), `garcon-base` (`server/common`), `garcon-link`.
+(`legacy/server-agents/interface`), `garcon-base` (`legacy/server/common`), `garcon-link`.
 A module's path is its package's crate plus its file name in snake case.
 
 Consequences: Supersedes the part of ADR-018 that placed the agent interface
 in `garcon-contract`; the CLI depends on `garcon-contract` and `garcon-js`,
-and may use `garcon-base`. No `server/common` module is split from its
+and may use `garcon-base`. No `legacy/server/common` module is split from its
 directory.
 
 ## ADR-025: Each session works in its own worktree
@@ -724,7 +724,7 @@ depend on each other.
 Decision: Each CLI-backed integration gets a session of its own, beside the
 six existing lanes and the reviewer: Claude, Codex, OpenCode, Pi with shell,
 and the shared ACP runtime with Antigravity and Cursor. The shared modules of
-`server-agents/common` are assigned to exactly one session each before
+`legacy/server-agents/common` are assigned to exactly one session each before
 anyone ports them, and the small leaves that every integration imports land
 first, from one session. The worker, the direct integrations, and the roster
 stay with the session that built them.

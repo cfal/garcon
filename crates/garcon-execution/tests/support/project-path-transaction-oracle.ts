@@ -1,5 +1,5 @@
-import { AgentIntegrationError, type AgentIntegrationErrorCode, type AgentNativeSessionRef } from '../../../../server-agents/interface/src/index.ts';
-import { runProjectPathUpdateTransaction } from '../../../../server/controller/agents/project-path-update-transaction.ts';
+import { AgentIntegrationError, type AgentIntegrationErrorCode, type AgentNativeSessionRef } from '../../../../legacy/server-agents/interface/src/index.ts';
+import { runProjectPathUpdateTransaction } from '../../../../legacy/server/controller/agents/project-path-update-transaction.ts';
 
 const native = (id: string) => ({ ownerId: 'test', schemaVersion: 1, value: { id } });
 

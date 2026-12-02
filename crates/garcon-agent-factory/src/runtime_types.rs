@@ -1,4 +1,4 @@
-//! Ports `server-agents/factory/src/agents/factory/runtime-types.ts`.
+//! Ports `legacy/server-agents/factory/src/agents/factory/runtime-types.ts`.
 
 use std::rc::Rc;
 

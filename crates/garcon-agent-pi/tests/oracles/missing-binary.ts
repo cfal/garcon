@@ -1,10 +1,10 @@
 // Computes what the original reports for a Pi CLI it cannot start: the auth
 // label and the failure of a single query, for the `spawn_failure` reporting
 // of the port. Takes the binary and a directory, and prints both as JSON.
-import { runSingleQuery } from '../../../../server-agents/pi/src/agents/pi/pi-cli.ts';
-import { getPiAuthStatus } from '../../../../server-agents/pi/src/agents/pi/pi-auth.ts';
-import { PiModelCatalogService } from '../../../../server-agents/pi/src/agents/pi/pi-models.ts';
-import type { PiConfig } from '../../../../server-agents/pi/src/config.ts';
+import { runSingleQuery } from '../../../../legacy/server-agents/pi/src/agents/pi/pi-cli.ts';
+import { getPiAuthStatus } from '../../../../legacy/server-agents/pi/src/agents/pi/pi-auth.ts';
+import { PiModelCatalogService } from '../../../../legacy/server-agents/pi/src/agents/pi/pi-models.ts';
+import type { PiConfig } from '../../../../legacy/server-agents/pi/src/config.ts';
 
 const config: PiConfig = {
   binary: () => Bun.argv[2]!,

@@ -2,12 +2,12 @@
 
 ## Original call sites
 
-`server/controller/server.ts:832-842,858` configures Bun.serve;
-`server/controller/config.ts:144-150` supplies 50 MiB request body,
+`legacy/server/controller/server.ts:832-842,858` configures Bun.serve;
+`legacy/server/controller/config.ts:144-150` supplies 50 MiB request body,
 1024 nominal connections, and 120 s HTTP idle by default
 (`GARCON_MAX_REQUEST_BODY_SIZE`, `GARCON_MAX_CONNECTIONS`,
 `GARCON_HTTP_IDLE_TIMEOUT_SECONDS`). URL construction errors use
-`server/controller/lib/http-route.ts:137-141`.
+`legacy/server/controller/lib/http-route.ts:137-141`.
 
 ## Observed on Bun 1.4.3
 

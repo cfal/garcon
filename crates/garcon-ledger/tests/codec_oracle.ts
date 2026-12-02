@@ -7,27 +7,27 @@ import {
   parseLedgerCliRowNoticeDetail,
   submissionFingerprint,
   type StoredLedgerRow,
-} from '../../../server/controller/ledger/codec.ts';
-import { LedgerFencedError, safeFenceDiagnostic } from '../../../server/controller/ledger/errors.ts';
+} from '../../../legacy/server/controller/ledger/codec.ts';
+import { LedgerFencedError, safeFenceDiagnostic } from '../../../legacy/server/controller/ledger/errors.ts';
 import {
   isConversationalLedgerRow,
   isLedgerCliRowNoticeRow,
   isLedgerPreambleSelectionChangedNoticeRow,
   isPresentationOnlyProviderRow,
-} from '../../../server/controller/ledger/contracts.ts';
+} from '../../../legacy/server/controller/ledger/contracts.ts';
 import type { JsonObject } from '../../../common/json.ts';
 
 export {
   parseLedgerCliRowNoticeDetail,
   parseLedgerPreambleSelectionChangedNoticeDetail,
-} from '../../../server/controller/ledger/codec.ts';
+} from '../../../legacy/server/controller/ledger/codec.ts';
 export {
   isLedgerCliRowNoticeDetail,
   isLedgerPreambleSelectionChangedNoticeDetail,
   projectLedgerAgentCommandOutcome,
   projectLedgerTicketCommandOutcome,
   transcriptViewId,
-} from '../../../server/controller/ledger/contracts.ts';
+} from '../../../legacy/server/controller/ledger/contracts.ts';
 
 export function decodeLedgerRow(row: StoredLedgerRow) {
   return JSON.parse(JSON.stringify(decode(row)));

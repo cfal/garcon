@@ -1,4 +1,4 @@
-//! Replays the unit cases recorded from `server-agents/common/src/acp/`.
+//! Replays the unit cases recorded from `legacy/server-agents/common/src/acp/`.
 
 use std::borrow::Cow;
 use std::error::Error;

@@ -1,4 +1,4 @@
-//! Ports `server/controller/settings/__tests__/derived-chat-name.test.js`. It
+//! Ports `legacy/server/controller/settings/__tests__/derived-chat-name.test.js`. It
 //! lives here because the store takes the title resolver as a parameter and
 //! `garcon-chats` owns the resolver the controller passes.
 

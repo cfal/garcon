@@ -1,5 +1,5 @@
 {
-  "module": "server-agents/common/src/shared/transcript-order.ts",
+  "module": "legacy/server-agents/common/src/shared/transcript-order.ts",
   "tests": [],
   "inputs": "crates/garcon-agents-common/tests/inputs/transcript-order.jsonl",
   "guards": [],

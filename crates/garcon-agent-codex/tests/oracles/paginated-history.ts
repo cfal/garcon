@@ -1,6 +1,6 @@
-import { CodexAppServerClient } from '../../../../server-agents/codex/src/agents/codex/app-server/client.ts';
-import { PaginatedCodexHistorySource } from '../../../../server-agents/codex/src/agents/codex/app-server/paginated-history-source.ts';
-import { getNativeMessageRevisionSource } from '../../../../server-agents/interface/src/native-message-source.ts';
+import { CodexAppServerClient } from '../../../../legacy/server-agents/codex/src/agents/codex/app-server/client.ts';
+import { PaginatedCodexHistorySource } from '../../../../legacy/server-agents/codex/src/agents/codex/app-server/paginated-history-source.ts';
+import { getNativeMessageRevisionSource } from '../../../../legacy/server-agents/interface/src/native-message-source.ts';
 
 const [command, trace, mode, nativePath] = process.argv.slice(2) as [string, string, string, string];
 const client = new CodexAppServerClient({

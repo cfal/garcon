@@ -1,5 +1,5 @@
 import { Database } from 'bun:sqlite';
-import { NativeLog } from '../../../../server-agents/shell/src/native-store.ts';
+import { NativeLog } from '../../../../legacy/server-agents/shell/src/native-store.ts';
 
 const log = new NativeLog(new Database(Bun.argv[2]!, { strict: true, readwrite: true }));
 try {

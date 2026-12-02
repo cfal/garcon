@@ -9,4 +9,4 @@ export {
   openCodeResultErrorMessage,
   throwOpenCodeResultError,
   withOpenCodeRequestScope,
-} from "../../../../server-agents/opencode/src/agents/opencode/sdk-result.ts";
+} from "../../../../legacy/server-agents/opencode/src/agents/opencode/sdk-result.ts";

@@ -1,7 +1,7 @@
 // Recorded inputs for `opencode-auth.ts`: its function takes a runtime with
 // optional methods, which the oracle builds from JSON.
 
-import { getOpenCodeAuthStatus } from "../../../../server-agents/opencode/src/agents/opencode/opencode-auth.ts";
+import { getOpenCodeAuthStatus } from "../../../../legacy/server-agents/opencode/src/agents/opencode/opencode-auth.ts";
 
 export function authStatus(state: Record<string, unknown> | null) {
   const runtime = state === null ? null : {

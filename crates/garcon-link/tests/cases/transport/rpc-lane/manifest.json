@@ -1,5 +1,5 @@
 {
-  "module": "server/remote/transport/rpc-lane.ts",
+  "module": "legacy/server/remote/transport/rpc-lane.ts",
   "tests": [],
   "inputs": "crates/garcon-link/tests/inputs/rpc-lane.jsonl",
   "guards": [],

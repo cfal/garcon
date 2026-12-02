@@ -1,4 +1,4 @@
-import { MODEL_PRICES } from '../../../../server-agents/common/src/usage/model-prices.ts';
+import { MODEL_PRICES } from '../../../../legacy/server-agents/common/src/usage/model-prices.ts';
 
 export function modelPrices() {
   return Object.fromEntries(MODEL_PRICES);

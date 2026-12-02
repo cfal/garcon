@@ -1,5 +1,5 @@
 {
-  "module": "cli/executor-path.ts",
+  "module": "legacy/cli/executor-path.ts",
   "tests": [],
   "inputs": "crates/garcon-cli/tests/inputs/executor-path.jsonl",
   "guards": [],

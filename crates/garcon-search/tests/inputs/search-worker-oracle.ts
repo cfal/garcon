@@ -1,7 +1,7 @@
 import { compileChatSearchQuery, type ChatSearchResultMode, type TranscriptSearchAllowedChat } from '../../../../common/chat-search.ts';
-import { searchFrames } from '../../../../server-agents/common/src/search/query-frames.ts';
-import type { HistoricalSearchMessageRow } from '../../../../server-agents/common/src/search/rows.ts';
-import { isIndexerRequest, isReaderRequest, type TranscriptSearchOrder } from '../../../../server-agents/common/src/search/worker-protocol.ts';
+import { searchFrames } from '../../../../legacy/server-agents/common/src/search/query-frames.ts';
+import type { HistoricalSearchMessageRow } from '../../../../legacy/server-agents/common/src/search/rows.ts';
+import { isIndexerRequest, isReaderRequest, type TranscriptSearchOrder } from '../../../../legacy/server-agents/common/src/search/worker-protocol.ts';
 
 const identity = { lifecycleEpoch: 'fixture-epoch', requestId: 9 };
 const record = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);

@@ -2,7 +2,7 @@ import { mkdtempDisposable, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { loadPiChatMessages } from '../../../../server-agents/pi/src/agents/pi/history-loader.js';
+import { loadPiChatMessages } from '../../../../legacy/server-agents/pi/src/agents/pi/history-loader.js';
 
 const integrationTests = fileURLToPath(new URL('../../../../integration-tests/', import.meta.url));
 const { buildSessionProjection } = await import(Bun.resolveSync('@earendil-works/pi-coding-agent', integrationTests)) as typeof import('../../../../integration-tests/node_modules/@earendil-works/pi-coding-agent');

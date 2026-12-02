@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { remoteFixture } from '../../../../server/remote/__tests__/integration-fixture.ts';
+import { remoteFixture } from '../../../../legacy/server/remote/__tests__/integration-fixture.ts';
 
 for (const dialer of ['controller', 'worker'] as const) {
   const fixture = await remoteFixture(dialer);

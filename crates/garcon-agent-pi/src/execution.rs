@@ -1,4 +1,4 @@
-//! Ports `server-agents/pi/src/agents/pi/execution.ts`.
+//! Ports `legacy/server-agents/pi/src/agents/pi/execution.ts`.
 
 use std::{cell::RefCell, rc::Rc};
 

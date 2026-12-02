@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { rename, writeFile } from 'node:fs/promises';
 import { request, type IncomingMessage } from 'node:http';
 import { join } from 'node:path';
-import { compressHttpResponse } from '../../../../server/controller/lib/http-compression.ts';
+import { compressHttpResponse } from '../../../../legacy/server/controller/lib/http-compression.ts';
 
 assert.equal(Bun.version, '1.4.3');
 const root = Bun.argv[2]!;

@@ -2,7 +2,7 @@
   "module": "common/snippets.ts",
   "tests": [
     "common/__tests__/snippets.test.js",
-    "server/controller/snippets/__tests__/contracts.test.js"
+    "legacy/server/controller/snippets/__tests__/contracts.test.js"
   ],
   "inputs": "crates/garcon-contract/tests/inputs/common/snippets.jsonl",
   "guards": [],
@@ -118,7 +118,7 @@
       "path": "$.args[0]",
       "type": "a Object instance",
       "where": "args",
-      "at": "server/controller/snippets/__tests__/contracts.test.js:61:12",
+      "at": "legacy/server/controller/snippets/__tests__/contracts.test.js:61:12",
       "fn": "normalizeSnippetDefinitionInput",
       "count": 1
     },
@@ -150,7 +150,7 @@
       "path": "$.args[0]",
       "type": "a Object instance",
       "where": "args",
-      "at": "server/controller/snippets/__tests__/contracts.test.js:176:12",
+      "at": "legacy/server/controller/snippets/__tests__/contracts.test.js:176:12",
       "fn": "normalizeSnippetsSnapshot",
       "count": 1
     },
@@ -174,7 +174,7 @@
       "path": "$.result",
       "type": "a Generator instance",
       "where": "result",
-      "at": "server/controller/snippets/__tests__/contracts.test.js:289:12",
+      "at": "legacy/server/controller/snippets/__tests__/contracts.test.js:289:12",
       "fn": "matchSnippetTemplateTokens",
       "count": 1
     },
@@ -182,7 +182,7 @@
       "path": "$.result",
       "type": "a Generator instance",
       "where": "result",
-      "at": "server/controller/snippets/__tests__/contracts.test.js:290:12",
+      "at": "legacy/server/controller/snippets/__tests__/contracts.test.js:290:12",
       "fn": "matchSnippetTemplateTokens",
       "count": 1
     },
@@ -190,7 +190,7 @@
       "path": "$.result",
       "type": "a Generator instance",
       "where": "result",
-      "at": "server/controller/snippets/__tests__/contracts.test.js:291:12",
+      "at": "legacy/server/controller/snippets/__tests__/contracts.test.js:291:12",
       "fn": "matchSnippetTemplateTokens",
       "count": 1
     },
@@ -198,7 +198,7 @@
       "path": "$.result",
       "type": "a Generator instance",
       "where": "result",
-      "at": "server/controller/snippets/__tests__/contracts.test.js:292:12",
+      "at": "legacy/server/controller/snippets/__tests__/contracts.test.js:292:12",
       "fn": "matchSnippetTemplateTokens",
       "count": 1
     },
@@ -206,7 +206,7 @@
       "path": "$.result",
       "type": "a Generator instance",
       "where": "result",
-      "at": "server/controller/snippets/__tests__/contracts.test.js:297:12",
+      "at": "legacy/server/controller/snippets/__tests__/contracts.test.js:297:12",
       "fn": "matchSnippetTemplateTokens",
       "count": 1
     }

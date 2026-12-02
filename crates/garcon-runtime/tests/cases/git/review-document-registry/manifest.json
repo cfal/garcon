@@ -1,5 +1,5 @@
 {
-  "module": "server/runtime/git/review-document-registry.ts",
+  "module": "legacy/server/runtime/git/review-document-registry.ts",
   "tests": [
     "parity/fixtures/git/pure.cases.ts"
   ],

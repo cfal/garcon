@@ -1,6 +1,6 @@
 import { stat } from 'node:fs/promises';
 import { dirname } from 'node:path';
-import { materializeAttachmentFiles } from '../../../../server-agents/common/src/shared/attachment-files.ts';
+import { materializeAttachmentFiles } from '../../../../legacy/server-agents/common/src/shared/attachment-files.ts';
 
 process.umask(0);
 const materialized = await materializeAttachmentFiles('garcon-attachment-mode-oracle', [

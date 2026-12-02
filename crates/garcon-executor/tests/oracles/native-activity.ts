@@ -1,6 +1,6 @@
-import { createPathNativeSessionCodec } from '../../../../server-agents/common/src/native-session/path-native-session.ts';
-import { createFactoryNativeActivityProbe } from '../../../../server-agents/factory/src/agents/factory/native-activity.ts';
-import { createPiNativeActivityProbe } from '../../../../server-agents/pi/src/agents/pi/native-activity.ts';
+import { createPathNativeSessionCodec } from '../../../../legacy/server-agents/common/src/native-session/path-native-session.ts';
+import { createFactoryNativeActivityProbe } from '../../../../legacy/server-agents/factory/src/agents/factory/native-activity.ts';
+import { createPiNativeActivityProbe } from '../../../../legacy/server-agents/pi/src/agents/pi/native-activity.ts';
 
 const [provider, path] = process.argv.slice(2);
 if ((provider !== 'factory' && provider !== 'pi') || !path) {

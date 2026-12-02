@@ -1,4 +1,4 @@
-//! Ports `server-agents/pi/src/agents/pi/pi-rpc-protocol.ts`.
+//! Ports `legacy/server-agents/pi/src/agents/pi/pi-rpc-protocol.ts`.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;

@@ -1,4 +1,4 @@
-import * as transitions from '../../../../server/controller/chat-execution/chat-execution-control-transitions.ts';
+import * as transitions from '../../../../legacy/server/controller/chat-execution/chat-execution-control-transitions.ts';
 
 type ControlTransitionName = keyof typeof transitions;
 type Transition = (...args: unknown[]) => unknown;

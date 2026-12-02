@@ -10,7 +10,7 @@ export type TraceExclusion = { suite: string; reason: string } & (
 export const traceGroup = (chat: string | null, type: string): string => JSON.stringify([chat, type]);
 
 // Repair completes with one refetch request, not a durable state transition.
-// See server/controller/server-event-wiring.ts:778 and
+// See legacy/server/controller/server-event-wiring.ts:778 and
 // crates/garcon-http/src/server_event_wiring.rs:287.
 export const RESTART_METADATA_REFRESH = {
   group: traceGroup(null, 'chat-list-refresh-requested'),

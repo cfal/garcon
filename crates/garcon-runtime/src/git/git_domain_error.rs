@@ -1,4 +1,4 @@
-//! Ports `server/runtime/git/git-domain-error.ts`.
+//! Ports `legacy/server/runtime/git/git-domain-error.ts`.
 
 use garcon_base::errors::{DiagnosticError, ErrorMetadata};
 

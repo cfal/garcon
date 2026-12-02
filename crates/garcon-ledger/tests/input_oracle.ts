@@ -1,9 +1,9 @@
 import { UserMessage } from '../../../common/chat-types.ts';
 import type { PendingPreambleBoundary, Preamble } from '../../../common/preambles.ts';
-import { encodeLedgerDraft } from '../../../server/controller/ledger/codec.ts';
-import { transcriptViewId } from '../../../server/controller/ledger/contracts.ts';
-import { inputDetail } from '../../../server/controller/ledger/input-submission.ts';
-import { preparePreambleInput } from '../../../server/controller/ledger/preamble-application.ts';
+import { encodeLedgerDraft } from '../../../legacy/server/controller/ledger/codec.ts';
+import { transcriptViewId } from '../../../legacy/server/controller/ledger/contracts.ts';
+import { inputDetail } from '../../../legacy/server/controller/ledger/input-submission.ts';
+import { preparePreambleInput } from '../../../legacy/server/controller/ledger/preamble-application.ts';
 
 export function inputDetailFixture(at: string, content: string, clientMessageId: string | null, steer: boolean) {
   return JSON.parse(JSON.stringify(inputDetail({

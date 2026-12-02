@@ -9,7 +9,7 @@ import {
   createOpenCodeTurnContext,
   type OpenCodeSession,
   type OpenCodeTurnContext,
-} from "../../../../server-agents/opencode/src/agents/opencode/turn-events.ts";
+} from "../../../../legacy/server-agents/opencode/src/agents/opencode/turn-events.ts";
 
 export const FIXED_NOW = 1_700_000_000_012;
 

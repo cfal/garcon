@@ -1,4 +1,4 @@
-//! Ports `server/controller/preambles/service.ts`.
+//! Ports `legacy/server/controller/preambles/service.ts`.
 
 use std::{collections::HashSet, future::Future, rc::Rc};
 

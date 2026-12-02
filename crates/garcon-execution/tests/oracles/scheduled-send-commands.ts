@@ -1,6 +1,6 @@
-import { CommandSupport, CommandValidationError } from '../../../../server/controller/commands/command-support.ts';
-import { QueueCommands } from '../../../../server/controller/commands/queue-commands.ts';
-import { KeyedPromiseLock } from '../../../../server/common/keyed-lock.ts';
+import { CommandSupport, CommandValidationError } from '../../../../legacy/server/controller/commands/command-support.ts';
+import { QueueCommands } from '../../../../legacy/server/controller/commands/queue-commands.ts';
+import { KeyedPromiseLock } from '../../../../legacy/server/common/keyed-lock.ts';
 
 type Deps = ConstructorParameters<typeof CommandSupport>[0];
 type Input = Parameters<QueueCommands['submitScheduledExistingChat']>[0];

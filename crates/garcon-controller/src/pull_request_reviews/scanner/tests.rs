@@ -1,4 +1,4 @@
-//! Ports `server/controller/pull-request-reviews/__tests__/scanner.test.ts`.
+//! Ports `legacy/server/controller/pull-request-reviews/__tests__/scanner.test.ts`.
 
 use std::{
     cell::{Cell, RefCell},

@@ -1,7 +1,7 @@
 {
-  "module": "cli/transcript-search.ts",
+  "module": "legacy/cli/transcript-search.ts",
   "tests": [
-    "cli/__tests__/transcript-search.test.ts"
+    "legacy/cli/__tests__/transcript-search.test.ts"
   ],
   "inputs": null,
   "guards": [

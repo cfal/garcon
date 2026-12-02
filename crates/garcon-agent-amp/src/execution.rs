@@ -1,4 +1,4 @@
-//! Ports `server-agents/amp/src/agents/amp/execution.ts`.
+//! Ports `legacy/server-agents/amp/src/agents/amp/execution.ts`.
 
 use std::{cell::RefCell, rc::Rc};
 

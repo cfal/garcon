@@ -1,4 +1,4 @@
-//! Ports `server/controller/chats/carryover/segment-types.ts`.
+//! Ports `legacy/server/controller/chats/carryover/segment-types.ts`.
 
 use garcon_js::{is_safe_integer, json::as_number};
 use serde::Serialize;

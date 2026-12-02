@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url';
-import { garconInitializeParams } from '../../../../server-agents/common/src/acp/protocol.ts';
-import { runAcpSingleQuery } from '../../../../server-agents/common/src/acp/single-query.ts';
+import { garconInitializeParams } from '../../../../legacy/server-agents/common/src/acp/protocol.ts';
+import { runAcpSingleQuery } from '../../../../legacy/server-agents/common/src/acp/single-query.ts';
 
 const [mode, capture] = process.argv.slice(2);
 if (!mode || !capture) throw new Error('expected mode and capture path');

@@ -1,9 +1,9 @@
 import { AssistantMessage, CommandOutputMessage, CommandResultMessage, UserMessage } from '../../../../common/chat-types.ts';
-import { TranscriptLedgerStore } from '../../../../server/controller/ledger/store.ts';
-import { transcriptViewId } from '../../../../server/controller/ledger/contracts.ts';
-import { TranscriptRenderingWorker } from '../../../../server/controller/chats/transcript-rendering/client.ts';
-import { ShareStore } from '../../../../server/controller/chats/shares/store.ts';
-import { injectSharedChatContext, renderStandaloneSharedHtml } from '../../../../server/controller/chats/shares/page.ts';
+import { TranscriptLedgerStore } from '../../../../legacy/server/controller/ledger/store.ts';
+import { transcriptViewId } from '../../../../legacy/server/controller/ledger/contracts.ts';
+import { TranscriptRenderingWorker } from '../../../../legacy/server/controller/chats/transcript-rendering/client.ts';
+import { ShareStore } from '../../../../legacy/server/controller/chats/shares/store.ts';
+import { injectSharedChatContext, renderStandaloneSharedHtml } from '../../../../legacy/server/controller/chats/shares/page.ts';
 import { readFile } from 'node:fs/promises';
 
 if (Bun.version !== '1.4.3') throw new Error(`Expected Bun 1.4.3, got ${Bun.version}`);

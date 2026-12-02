@@ -1,4 +1,4 @@
-import { getPiAvailableModels } from '../../../../server-agents/pi/src/agents/pi/pi-models.ts';
+import { getPiAvailableModels } from '../../../../legacy/server-agents/pi/src/agents/pi/pi-models.ts';
 
 try {
   await getPiAvailableModels(Bun.argv[2]!, AbortSignal.timeout(5000));

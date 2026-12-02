@@ -5,8 +5,8 @@ import { CHAT_MESSAGES_MAX_LIMIT } from '../../common/chat-view.js';
 import type { ParityDirectories } from './environment.js';
 
 export async function seedReplayPages({ workspaceDir }: ParityDirectories): Promise<void> {
-  const { TranscriptLedgerStore } = await import('../../server/controller/ledger/store.js');
-  const { transcriptViewId } = await import('../../server/controller/ledger/contracts.js');
+  const { TranscriptLedgerStore } = await import('../../legacy/server/controller/ledger/store.js');
+  const { transcriptViewId } = await import('../../legacy/server/controller/ledger/contracts.js');
   const chatId = '1000000000000001';
   const viewId = transcriptViewId('55555555-5555-4555-8555-555555555555');
   const at = '2026-01-03T12:00:00.000Z';
@@ -24,8 +24,8 @@ export async function seedReplayPages({ workspaceDir }: ParityDirectories): Prom
 }
 
 export async function seedClaudeDrift({ workspaceDir, projectDir }: ParityDirectories): Promise<void> {
-  const { TranscriptLedgerStore } = await import('../../server/controller/ledger/store.js');
-  const { transcriptViewId } = await import('../../server/controller/ledger/contracts.js');
+  const { TranscriptLedgerStore } = await import('../../legacy/server/controller/ledger/store.js');
+  const { transcriptViewId } = await import('../../legacy/server/controller/ledger/contracts.js');
   const chatId = '1000000000000001';
   const viewId = transcriptViewId('55555555-5555-4555-8555-555555555555');
   const agentSessionId = '11111111-1111-4111-8111-111111111111';

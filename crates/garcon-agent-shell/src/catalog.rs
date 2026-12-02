@@ -1,4 +1,4 @@
-//! Ports `server-agents/shell/src/catalog.ts`.
+//! Ports `legacy/server-agents/shell/src/catalog.ts`.
 
 use std::{ffi::OsStr, path::PathBuf, rc::Rc};
 

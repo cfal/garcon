@@ -3,10 +3,10 @@
 // and a turn launch, for the `spawn_failure` reporting of the port. Takes the
 // missing binary, a directory, and a thread-creating CLI, and prints the
 // failures as JSON.
-import type { AgentLogger } from '../../../../server-agents/interface/src/contracts/host.ts';
-import { getAmpAuthStatus } from '../../../../server-agents/amp/src/agents/amp/amp-auth.ts';
-import { AmpCliRuntime, createThread, exportThread, runSingleQuery } from '../../../../server-agents/amp/src/agents/amp/amp-cli.ts';
-import type { AmpConfig } from '../../../../server-agents/amp/src/config.ts';
+import type { AgentLogger } from '../../../../legacy/server-agents/interface/src/contracts/host.ts';
+import { getAmpAuthStatus } from '../../../../legacy/server-agents/amp/src/agents/amp/amp-auth.ts';
+import { AmpCliRuntime, createThread, exportThread, runSingleQuery } from '../../../../legacy/server-agents/amp/src/agents/amp/amp-cli.ts';
+import type { AmpConfig } from '../../../../legacy/server-agents/amp/src/config.ts';
 
 const [missing, root, threadCli] = Bun.argv.slice(2) as [string, string, string];
 const logger: AgentLogger = { debug() {}, info() {}, warn() {}, error() {} };

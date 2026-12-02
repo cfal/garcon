@@ -1,4 +1,4 @@
-//! Ports the facets of `server/remote/client/remote-agent-integration.ts`.
+//! Ports the facets of `legacy/server/remote/client/remote-agent-integration.ts`.
 
 use std::{cell::Cell, rc::Rc};
 

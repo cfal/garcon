@@ -6,7 +6,7 @@ import type { TranscriptSearchStatusResponse } from '../../../common/chat-search
 import type { ClearChatRequest } from '../../../common/chat-clear.js';
 import { isRecord } from '../../../common/json.js';
 import type { SettingsChangedMessage } from '../../../common/ws-events.js';
-import { TRANSCRIPT_SEARCH_SCHEMA_VERSION } from '../../../server-agents/common/src/search/schema.js';
+import { TRANSCRIPT_SEARCH_SCHEMA_VERSION } from '../../../legacy/server-agents/common/src/search/schema.js';
 import {
   SEARCH_CORPUS_TIER_S,
   bulkAppendCorpusRows,

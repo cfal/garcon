@@ -1,7 +1,7 @@
 import type { ExecutorSnapshot } from '../../../../common/executors.ts';
-import type { ChatRegistryEntry } from '../../../../server/controller/chats/registry-contracts.ts';
-import { emptyStoredChatExecutionControl } from '../../../../server/controller/chat-execution/control-state.ts';
-import { wireExecutorAvailability } from '../../../../server/controller/executors/availability-wiring.ts';
+import type { ChatRegistryEntry } from '../../../../legacy/server/controller/chats/registry-contracts.ts';
+import { emptyStoredChatExecutionControl } from '../../../../legacy/server/controller/chat-execution/control-state.ts';
+import { wireExecutorAvailability } from '../../../../legacy/server/controller/executors/availability-wiring.ts';
 
 const id = '11111111-1111-4111-8111-111111111111';
 const local: ExecutorSnapshot = {

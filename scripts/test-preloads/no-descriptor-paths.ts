@@ -4,6 +4,6 @@
 import { mock } from 'bun:test';
 import { fileURLToPath } from 'node:url';
 
-const modulePath = fileURLToPath(new URL('../../server/runtime/files/directory-creation.ts', import.meta.url));
+const modulePath = fileURLToPath(new URL('../../legacy/server/runtime/files/directory-creation.ts', import.meta.url));
 const actual = await import(modulePath);
 mock.module(modulePath, () => ({ ...actual, descriptorPathsDirectory: () => null }));

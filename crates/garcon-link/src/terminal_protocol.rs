@@ -1,4 +1,4 @@
-//! Ports `server/remote/transport/terminal-protocol.ts`.
+//! Ports `legacy/server/remote/transport/terminal-protocol.ts`.
 
 use garcon_contract::terminal::{
     TerminalErrorCode, TerminalStreamServerMessage, parse_terminal_create_request,

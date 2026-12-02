@@ -1,7 +1,7 @@
 {
-  "module": "server/controller/lib/http-compression.ts",
+  "module": "legacy/server/controller/lib/http-compression.ts",
   "tests": [
-    "server/controller/lib/__tests__/http-compression.test.js"
+    "legacy/server/controller/lib/__tests__/http-compression.test.js"
   ],
   "inputs": null,
   "guards": [],

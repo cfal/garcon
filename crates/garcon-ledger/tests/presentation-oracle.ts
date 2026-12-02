@@ -1,9 +1,9 @@
 import { stableJsonStringify } from '../../../common/json.ts';
 import type { TranscriptExportCategory } from '../../../common/chat-export-contracts.ts';
-import { decodeLedgerRow, encodeLedgerDraft, type StoredLedgerRow } from '../../../server/controller/ledger/codec.ts';
-import { filterTranscriptExportEntries, foldRowsForExport } from '../../../server/controller/ledger/export-fold.ts';
-import { ledgerRowToMessage, ledgerRowsToMessages, ledgerRowsToTranscriptMessages } from '../../../server/controller/ledger/presentation.ts';
-import { frozenConversationDrafts, previewMessages } from '../../../server/controller/ledger/projection.ts';
+import { decodeLedgerRow, encodeLedgerDraft, type StoredLedgerRow } from '../../../legacy/server/controller/ledger/codec.ts';
+import { filterTranscriptExportEntries, foldRowsForExport } from '../../../legacy/server/controller/ledger/export-fold.ts';
+import { ledgerRowToMessage, ledgerRowsToMessages, ledgerRowsToTranscriptMessages } from '../../../legacy/server/controller/ledger/presentation.ts';
+import { frozenConversationDrafts, previewMessages } from '../../../legacy/server/controller/ledger/projection.ts';
 
 type StoredInput = {
   kind: StoredLedgerRow['kind'];

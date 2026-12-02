@@ -1,10 +1,10 @@
 import { mkdir } from "node:fs/promises";
 import { brotliCompressSync, deflateSync, gzipSync } from "node:zlib";
 import path from "node:path";
-import { DirectSessionStore } from "../../../../server-agents/common/src/direct/session-store.ts";
-import { runAnthropicCompatibleSingleQuery } from "../../../../server-agents/common/src/direct/anthropic-compatible-chat-runtime.ts";
-import { runOpenAiCompatibleSingleQuery } from "../../../../server-agents/common/src/direct/openai-compatible-chat-runtime.ts";
-import { runOpenAiResponsesSingleQuery } from "../../../../server-agents/common/src/direct/openai-compatible-responses-runtime.ts";
+import { DirectSessionStore } from "../../../../legacy/server-agents/common/src/direct/session-store.ts";
+import { runAnthropicCompatibleSingleQuery } from "../../../../legacy/server-agents/common/src/direct/anthropic-compatible-chat-runtime.ts";
+import { runOpenAiCompatibleSingleQuery } from "../../../../legacy/server-agents/common/src/direct/openai-compatible-chat-runtime.ts";
+import { runOpenAiResponsesSingleQuery } from "../../../../legacy/server-agents/common/src/direct/openai-compatible-responses-runtime.ts";
 
 const [mode, encoding, workspace, certificate, key] = Bun.argv.slice(2);
 const crossOrigin = mode.startsWith("cross-") || mode.startsWith("chain-");

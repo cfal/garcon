@@ -16,4 +16,4 @@ afterAll(() => {
   globalThis.Date = RealDate;
 });
 
-await import('../../../../server-agents/codex/src/agents/codex/__tests__/user-input.test.ts');
+await import('../../../../legacy/server-agents/codex/src/agents/codex/__tests__/user-input.test.ts');

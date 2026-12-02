@@ -1,7 +1,7 @@
 {
-  "module": "cli/ticket-output.ts",
+  "module": "legacy/cli/ticket-output.ts",
   "tests": [
-    "cli/__tests__/ticket-output.test.ts"
+    "legacy/cli/__tests__/ticket-output.test.ts"
   ],
   "inputs": null,
   "guards": [

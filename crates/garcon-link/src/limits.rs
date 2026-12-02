@@ -1,4 +1,4 @@
-//! Ports `server/remote/transport/limits.ts`.
+//! Ports `legacy/server/remote/transport/limits.ts`.
 
 pub const EXECUTOR_RECONNECT_GRACE_MS: u64 = 3 * 60 * 60 * 1000;
 

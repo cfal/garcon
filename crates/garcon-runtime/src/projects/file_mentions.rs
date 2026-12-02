@@ -1,4 +1,4 @@
-//! Ports `server/runtime/projects/file-mentions.ts`.
+//! Ports `legacy/server/runtime/projects/file-mentions.ts`.
 
 use std::collections::HashSet;
 

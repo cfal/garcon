@@ -1,4 +1,4 @@
-//! Compiles and runs queries from `server-agents/common/src/search/query.ts`.
+//! Compiles and runs queries from `legacy/server-agents/common/src/search/query.ts`.
 
 mod allowlist;
 mod execution;

@@ -1,4 +1,4 @@
-//! Ports `server-agents/opencode/src/agents/opencode/project-path.ts`.
+//! Ports `legacy/server-agents/opencode/src/agents/opencode/project-path.ts`.
 
 use std::{error::Error, rc::Rc};
 

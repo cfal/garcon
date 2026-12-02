@@ -1,4 +1,4 @@
-//! Ports `server-agents/opencode/src/agents/opencode/thinking-variant.ts`.
+//! Ports `legacy/server-agents/opencode/src/agents/opencode/thinking-variant.ts`.
 
 use garcon_contract::chat_modes::ThinkingMode;
 use serde_json::Value;

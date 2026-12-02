@@ -1,4 +1,4 @@
-//! Ports `server-agents/interface/src/testing/conformance.ts`.
+//! Ports `legacy/server-agents/interface/src/testing/conformance.ts`.
 
 use std::collections::HashSet;
 

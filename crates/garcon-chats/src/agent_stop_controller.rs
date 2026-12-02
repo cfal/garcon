@@ -1,4 +1,4 @@
-//! Ports `server/controller/chats/agent-stop-controller.ts`.
+//! Ports `legacy/server/controller/chats/agent-stop-controller.ts`.
 
 use std::rc::Rc;
 

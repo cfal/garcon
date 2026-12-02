@@ -1,7 +1,7 @@
 import {
   convertCodexAppServerLiveItem as live,
   convertCodexRawCodeModeItem as raw,
-} from '../../../../server-agents/codex/src/agents/codex/app-server/converter.ts';
+} from '../../../../legacy/server-agents/codex/src/agents/codex/app-server/converter.ts';
 
 const timestamp = '2026-02-21T10:00:00.000Z';
 

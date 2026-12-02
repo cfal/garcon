@@ -1,32 +1,32 @@
 import { expect, test } from 'bun:test';
 import {
   isUnresolvedRevision, needsRevisionFailureDiagnostics,
-} from '../../../server/runtime/git/comparison-errors.js';
+} from '../../../legacy/server/runtime/git/comparison-errors.js';
 import {
   parseNameStatusZ, parseNumstatZ, parseUnmergedPaths,
-} from '../../../server/runtime/git/diff-file-list.js';
-import { notRepositorySnapshot } from '../../../server/runtime/git/diff-engine.js';
-import { classifyGitError } from '../../../server/runtime/git/git-error-classifier.js';
-import { nulRecords } from '../../../server/runtime/git/log-records.js';
+} from '../../../legacy/server/runtime/git/diff-file-list.js';
+import { notRepositorySnapshot } from '../../../legacy/server/runtime/git/diff-engine.js';
+import { classifyGitError } from '../../../legacy/server/runtime/git/git-error-classifier.js';
+import { nulRecords } from '../../../legacy/server/runtime/git/log-records.js';
 import {
   changeKindForStatus, hasIndexChange, hasWorkTreeChange, parsePorcelainV1Z,
-} from '../../../server/runtime/git/porcelain-status.js';
-import { notRepositoryQuickSummary } from '../../../server/runtime/git/quick-summary.js';
-import { assertSafeRef, assertSafeRemoteName } from '../../../server/runtime/git/ref-validation.js';
+} from '../../../legacy/server/runtime/git/porcelain-status.js';
+import { notRepositoryQuickSummary } from '../../../legacy/server/runtime/git/quick-summary.js';
+import { assertSafeRef, assertSafeRemoteName } from '../../../legacy/server/runtime/git/ref-validation.js';
 import {
   isGitReviewCollectionLimitBody, limitGitReviewResponseBodies, loadedGitReviewBodyTotals, planReviewDiffBatches,
-} from '../../../server/runtime/git/review-diff-batch.js';
+} from '../../../legacy/server/runtime/git/review-diff-batch.js';
 import {
   registeredTreeDiffFile, registeredWorkbenchFile,
-} from '../../../server/runtime/git/review-document-registry.js';
+} from '../../../legacy/server/runtime/git/review-document-registry.js';
 import {
   categoryForPath, createReviewPatchBody, errorPatchFileBody, limitedPatchFileBody,
-} from '../../../server/runtime/git/review-patch.js';
+} from '../../../legacy/server/runtime/git/review-patch.js';
 import type { GitCommitFileSummary, GitReviewFilePatchBody, GitReviewFileSummary, GitReviewLimitReason } from '../../../common/git.js';
-import { changedWorkingPathTokens, type GitWorkingPathToken } from '../../../server/runtime/git/working-path-token.js';
-import { notRepositoryFingerprint, parseLsFilesStageZ } from '../../../server/runtime/git/working-tree-observation.js';
-import { compareWorktreePaths, type WorktreeRecord } from '../../../server/runtime/git/worktree-record.js';
-import { serializeWorktreeMtime } from '../../../server/runtime/git/worktrees.js';
+import { changedWorkingPathTokens, type GitWorkingPathToken } from '../../../legacy/server/runtime/git/working-path-token.js';
+import { notRepositoryFingerprint, parseLsFilesStageZ } from '../../../legacy/server/runtime/git/working-tree-observation.js';
+import { compareWorktreePaths, type WorktreeRecord } from '../../../legacy/server/runtime/git/worktree-record.js';
+import { serializeWorktreeMtime } from '../../../legacy/server/runtime/git/worktrees.js';
 
 test('reads numstat, rename, copy, and stage records with literal tab and newline names', () => {
   const stats = parseNumstatZ('1\t2\ta\tb\0-\t-\tbin\0+3abc\t-2\t\0before\0after\nname\0bad\0');

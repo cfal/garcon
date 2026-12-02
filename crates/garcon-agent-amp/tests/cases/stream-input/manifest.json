@@ -1,5 +1,5 @@
 {
-  "module": "server-agents/amp/src/agents/amp/amp-stream-input.ts",
+  "module": "legacy/server-agents/amp/src/agents/amp/amp-stream-input.ts",
   "tests": [],
   "inputs": "crates/garcon-agent-amp/tests/inputs/stream-input.jsonl",
   "guards": [],

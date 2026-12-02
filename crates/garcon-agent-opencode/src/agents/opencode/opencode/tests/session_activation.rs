@@ -1,4 +1,4 @@
-//! Ports `server-agents/opencode/src/agents/opencode/__tests__/session-activation.test.js`.
+//! Ports `legacy/server-agents/opencode/src/agents/opencode/__tests__/session-activation.test.js`.
 
 use std::{
     cell::{Cell, RefCell},

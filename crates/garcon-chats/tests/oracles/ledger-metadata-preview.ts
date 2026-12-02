@@ -2,13 +2,13 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { AssistantMessage, BashToolUseMessage, ThinkingMessage } from '../../../../common/chat-types.ts';
-import { KeyedPromiseLock } from '../../../../server/common/keyed-lock.ts';
-import { AgentRegistry } from '../../../../server/controller/agents/registry.ts';
-import { ApiProviderEndpointResolver } from '../../../../server/controller/api-providers/endpoint-resolver.ts';
-import { ChatRegistry } from '../../../../server/controller/chats/store.ts';
-import { TranscriptAdoptionService } from '../../../../server/controller/ledger/adoption.ts';
-import { TranscriptLedgerService } from '../../../../server/controller/ledger/service.ts';
-import { TranscriptLedgerStore } from '../../../../server/controller/ledger/store.ts';
+import { KeyedPromiseLock } from '../../../../legacy/server/common/keyed-lock.ts';
+import { AgentRegistry } from '../../../../legacy/server/controller/agents/registry.ts';
+import { ApiProviderEndpointResolver } from '../../../../legacy/server/controller/api-providers/endpoint-resolver.ts';
+import { ChatRegistry } from '../../../../legacy/server/controller/chats/store.ts';
+import { TranscriptAdoptionService } from '../../../../legacy/server/controller/ledger/adoption.ts';
+import { TranscriptLedgerService } from '../../../../legacy/server/controller/ledger/service.ts';
+import { TranscriptLedgerStore } from '../../../../legacy/server/controller/ledger/store.ts';
 
 const root = process.argv[2]!;
 const chatId = '1783725900000200';

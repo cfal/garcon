@@ -7,8 +7,8 @@ import {
   type AgentHost,
   type AgentNativeSessionRef,
   type AgentStartRequestV5,
-} from '../../../../server-agents/interface/src/index.js';
-import ShellIntegration from '../../../../server-agents/shell/src/index.js';
+} from '../../../../legacy/server-agents/interface/src/index.js';
+import ShellIntegration from '../../../../legacy/server-agents/shell/src/index.js';
 import turns from '../inputs/native-store-session.json';
 
 const destination = Bun.argv[2];

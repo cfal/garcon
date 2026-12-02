@@ -1,4 +1,4 @@
-//! Ports `server-agents/opencode/src/agents/opencode/__tests__/steering.test.js`
+//! Ports `legacy/server-agents/opencode/src/agents/opencode/__tests__/steering.test.js`
 //! (`OpenCodeRuntime steering`). The controller's own two titles are in
 //! `steering/tests.rs`.
 

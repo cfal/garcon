@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import jwt from '../../../../server/node_modules/jsonwebtoken/index.js';
-import { AuthAccountStore } from '../../../../server/controller/auth/store.ts';
+import jwt from '../../../../legacy/server/node_modules/jsonwebtoken/index.js';
+import { AuthAccountStore } from '../../../../legacy/server/controller/auth/store.ts';
 
 if (Bun.version !== '1.4.3') throw new Error(`Authentication fixture expects Bun 1.4.3, got ${Bun.version}`);
 const [stage, dir] = Bun.argv.slice(2);

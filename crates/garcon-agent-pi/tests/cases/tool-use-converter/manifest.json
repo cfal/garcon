@@ -1,7 +1,7 @@
 {
-  "module": "server-agents/pi/src/agents/pi/tool-use-converter.ts",
+  "module": "legacy/server-agents/pi/src/agents/pi/tool-use-converter.ts",
   "tests": [
-    "server-agents/pi/src/agents/pi/__tests__/tool-use-converter.test.js"
+    "legacy/server-agents/pi/src/agents/pi/__tests__/tool-use-converter.test.js"
   ],
   "inputs": "crates/garcon-agent-pi/tests/inputs/tool-use-converter.jsonl",
   "guards": [],

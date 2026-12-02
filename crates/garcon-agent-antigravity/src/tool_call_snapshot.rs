@@ -1,4 +1,4 @@
-//! Ports `server-agents/antigravity/src/agents/antigravity/tool-call-snapshot.ts`.
+//! Ports `legacy/server-agents/antigravity/src/agents/antigravity/tool-call-snapshot.ts`.
 
 use std::ops::{Deref, DerefMut};
 use std::rc::Rc;

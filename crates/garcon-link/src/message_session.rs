@@ -1,4 +1,4 @@
-//! Ports `server/remote/transport/message-session.ts`.
+//! Ports `legacy/server/remote/transport/message-session.ts`.
 
 use std::cell::RefCell;
 use std::collections::VecDeque;
