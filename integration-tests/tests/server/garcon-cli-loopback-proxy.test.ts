@@ -7,9 +7,9 @@ test('garcon-cli reaches its loopback controller directly despite proxy variable
     const proxy = startRecordingProxy();
     try {
       const result = await runCli(fixture, ['list', 'agents', '--json'], 'controller', proxyEnvironment(proxy.url));
-      expect(result, result.stderr).toMatchObject({ exitCode: 0, stderr: '' });
+      expect({ ...result, proxied: proxy.connections() }, result.stderr)
+        .toMatchObject({ exitCode: 0, stderr: '', proxied: 0 });
       expect(JSON.parse(result.stdout)).toBeTruthy();
-      expect(proxy.connections()).toBe(0);
     } finally {
       proxy.stop();
     }

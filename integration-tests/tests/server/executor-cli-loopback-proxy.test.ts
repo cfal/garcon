@@ -9,9 +9,9 @@ for (const executionBackend of remoteBackendsForTrace()) {
       const proxy = startRecordingProxy();
       try {
         const result = await runCli(fixture, ['list', 'agents', '--json'], 'executor', proxyEnvironment(proxy.url));
-        expect(result, result.stderr).toMatchObject({ exitCode: 0, stderr: '' });
+        expect({ ...result, proxied: proxy.connections() }, result.stderr)
+          .toMatchObject({ exitCode: 0, stderr: '', proxied: 0 });
         expect(JSON.parse(result.stdout)).toBeTruthy();
-        expect(proxy.connections()).toBe(0);
       } finally {
         proxy.stop();
       }
