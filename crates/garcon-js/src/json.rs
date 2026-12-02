@@ -33,7 +33,7 @@ use serde_json::de::{SliceRead, StrRead};
 use serde_json::ser::{CompactFormatter, Formatter};
 use serde_json::{Map, Number, Value};
 
-use crate::js::{Number as JsNumber, array_index, sort_object_keys};
+use crate::js::{Number as JsNumber, array_index, enumeration_order, sort_object_keys};
 
 /// Counts open containers, including the root. The limit leaves room for
 /// recursive `Value` destruction on the smallest production thread stacks.
@@ -586,26 +586,23 @@ impl AsJavaScript<'_> {
             }
             Value::Object(map) => {
                 let mut object = serializer.serialize_map(Some(map.len()))?;
-                let keys = if self.1 {
-                    let mut keys: Vec<String> = map.keys().cloned().collect();
-                    keys.sort_by(|left, right| crate::utf16::cmp(left, right));
-                    sort_object_keys(&mut keys);
-                    Some(keys)
-                } else {
-                    javascript_key_order(map)
-                };
-                match keys {
-                    None => {
-                        for (key, item) in map {
-                            object.serialize_entry(key, &AsJavaScript(item, self.1))?;
-                        }
+                if self.1 || !enumerates_in_storage_order(map) {
+                    // Sorting borrowed entries avoids copying keys and looking each up again.
+                    let mut entries: Vec<_> = map.iter().collect();
+                    if self.1 {
+                        entries.sort_by(|(left, _), (right, _)| {
+                            enumeration_order(left, right)
+                                .then_with(|| crate::utf16::cmp(left, right))
+                        });
+                    } else {
+                        entries.sort_by(|(left, _), (right, _)| enumeration_order(left, right));
                     }
-                    Some(keys) => {
-                        for key in keys {
-                            // INFALLIBLE: every key comes from this map.
-                            let item = map.get(&key).expect("the key comes from this map");
-                            object.serialize_entry(&key, &AsJavaScript(item, self.1))?;
-                        }
+                    for (key, item) in entries {
+                        object.serialize_entry(key, &AsJavaScript(item, self.1))?;
+                    }
+                } else {
+                    for (key, item) in map {
+                        object.serialize_entry(key, &AsJavaScript(item, self.1))?;
                     }
                 }
                 object.end()
@@ -864,22 +861,30 @@ fn normalize_leaf_or_defer<'a>(value: &'a mut Value, pending: &mut Vec<&'a mut V
 /// is not the order they are stored in: array indexes ascending first, then
 /// every other key where it was.
 fn javascript_key_order(map: &Map<String, Value>) -> Option<Vec<String>> {
+    if enumerates_in_storage_order(map) {
+        return None;
+    }
+    let mut keys: Vec<String> = map.keys().cloned().collect();
+    sort_object_keys(&mut keys);
+    Some(keys)
+}
+
+/// Whether JavaScript enumerates an object's keys in the order they are stored.
+fn enumerates_in_storage_order(map: &Map<String, Value>) -> bool {
     let mut last_index: Option<u64> = None;
     let mut seen_other = false;
     for key in map.keys() {
         match array_index(key) {
             Some(index) => {
                 if seen_other || last_index.is_some_and(|previous| previous > index) {
-                    let mut keys: Vec<String> = map.keys().cloned().collect();
-                    sort_object_keys(&mut keys);
-                    return Some(keys);
+                    return false;
                 }
                 last_index = Some(index);
             }
             None => seen_other = true,
         }
     }
-    None
+    true
 }
 
 /// The number a JSON value holds, as JavaScript reads a `number`.
@@ -1291,6 +1296,15 @@ mod tests {
         assert_eq!(
             stringify(&json!({"b": 1, "1": 2, "a": 3, "0": 4})),
             r#"{"0":4,"1":2,"b":1,"a":3}"#
+        );
+    }
+
+    #[test]
+    fn stable_order_puts_indexes_first_then_sorts_by_code_unit() {
+        let text = "{\"b\":1,\"10\":2,\"\u{E000}\":3,\"2\":4,\"01\":5,\"\u{1F600}\":6,\"a\":{\"z\":0,\"0\":[{\"y\":1,\"x\":2}]}}";
+        assert_eq!(
+            stable_stringify(&parse(text).unwrap()),
+            "{\"2\":4,\"10\":2,\"01\":5,\"a\":{\"0\":[{\"x\":2,\"y\":1}],\"z\":0},\"b\":1,\"\u{1F600}\":6,\"\u{E000}\":3}"
         );
     }
 }
