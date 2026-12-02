@@ -130,49 +130,75 @@ if (import.meta.main) {
   const base = process.argv[2];
   const head = process.argv[3] ?? 'HEAD';
   if (!base) throw new Error('Usage: bun scripts/protocol-review-gate.ts <base> [head]');
-  const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
-  // The path a file has in a commit, in either layout, or undefined when it is absent.
-  const pathAt = (commit: string, file: string) => {
-    const found = git('ls-tree', '--name-only', commit, '--', ...layoutPaths(file)).split('\n').filter(Boolean);
-    if (found.length > 1) throw new Error(`${commit}: ${file} exists at more than one layout path: ${found.join(', ')}`);
-    return found[0];
-  };
-  const readAt = (commit: string, file: string) => {
-    const path = pathAt(commit, file);
-    if (!path) throw new Error(`${commit}: ${file} is missing at every layout path`);
-    return git('show', `${commit}:${path}`);
-  };
+  // A wide tree change, such as the layout move itself, overflows the default output buffer.
+  const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 1 << 30 }).trim();
   const commonBase = git('merge-base', base, head);
   // Each wire-changing commit must explain itself; a trailer on unrelated work is insufficient.
-  const commits = git('rev-list', '--reverse', '--no-merges', `${commonBase}..${head}`).split('\n').filter(Boolean);
-  for (const commit of [commonBase, ...commits, head]) {
-    const problem = layoutProblem(commit, git('ls-tree', '--name-only', commit, '--', ...layoutRootPaths).split('\n').filter(Boolean));
-    if (problem) throw new Error(problem);
-  }
+  const commits = git('rev-list', '--reverse', '--no-merges', '--parents', `${commonBase}..${head}`).split('\n').filter(Boolean)
+    .map((line) => {
+      const [commit, parent] = line.split(' ');
+      return { commit: commit!, parent: parent! };
+    });
+  const messages = new Map(git('log', '-z', '--no-merges', '--format=%H%n%B', `${commonBase}..${head}`).split('\0')
+    .filter(Boolean).map((entry) => {
+      const split = entry.indexOf('\n');
+      return [entry.slice(0, split), entry.slice(split + 1)] as const;
+    }));
+  // One listing per commit names its layout roots and its protocol sources, by blob.
+  const watched = [...layoutRootPaths, ...layoutPaths(rustProtocol), ...layoutPaths(typescriptProtocol)];
+  const listings = new Map<string, Map<string, string>>();
+  const listing = (commit: string) => {
+    let entries = listings.get(commit);
+    if (!entries) {
+      entries = new Map(git('ls-tree', '-z', commit, '--', ...watched).split('\0').filter(Boolean).map((entry) => {
+        const [meta, path] = entry.split('\t');
+        return [path!, meta!.split(' ')[2]!] as const;
+      }));
+      listings.set(commit, entries);
+      // A deeper path in the listing lists a root's children in place of the root itself.
+      const paths = [...entries.keys()];
+      const problem = layoutProblem(commit, layoutRootPaths.filter(root => paths.some(path => path === root || path.startsWith(`${root}/`))));
+      if (problem) throw new Error(problem);
+    }
+    return entries;
+  };
+  // The listing has refused a tree holding both layouts, so a file has at most one blob.
+  const blobAt = (commit: string, file: string) => {
+    const entries = listing(commit);
+    return layoutPaths(file).map(path => entries.get(path)).find(Boolean);
+  };
+  const revisions = new Map<string, number>();
+  const blobRevision = (blob: string) => {
+    let value = revisions.get(blob);
+    if (value === undefined) revisions.set(blob, value = protocolRevision(git('cat-file', 'blob', blob)));
+    return value;
+  };
   const revision = (commit: string, rust: boolean) => {
-    if (!rust) return protocolRevision(readAt(commit, typescriptProtocol));
-    const value = protocolRevision(readAt(commit, rustProtocol));
-    const typescriptPath = pathAt(commit, typescriptProtocol);
-    if (typescriptPath) {
-      const original = protocolRevision(git('show', `${commit}:${typescriptPath}`));
-      if (original !== value) throw new Error(`${commit}: Rust protocol revision ${value} differs from TypeScript revision ${original}`);
+    const file = rust ? rustProtocol : typescriptProtocol;
+    const blob = blobAt(commit, file);
+    if (!blob) throw new Error(`${commit}: ${file} is missing at every layout path`);
+    const value = blobRevision(blob);
+    const original = rust ? blobAt(commit, typescriptProtocol) : undefined;
+    if (original && blobRevision(original) !== value) {
+      throw new Error(`${commit}: Rust protocol revision ${value} differs from TypeScript revision ${blobRevision(original)}`);
     }
     return value;
   };
+  for (const commit of [commonBase, head]) listing(commit);
   // The port's existing history predates Rust wire review; new commits opt in
   // through the gate in their own history, not the checked-out PR head.
   const rustReview = 'export const rustWireFiles =';
   const activation = git('log', '--reverse', '--format=%H', '--no-merges', '-S', rustReview, head, '--', gateFile).split('\n')[0];
   const rustReviewDescendants = new Set(activation ? git('rev-list', '--ancestry-path', `${activation}..${head}`).split('\n') : []);
-  for (const commit of commits) {
+  for (const { commit, parent } of commits) {
     const rust = commit === activation || rustReviewDescendants.has(commit);
     const problem = protocolReviewProblem({
       files: changedFiles(parseTreeChanges(git('diff-tree', '--no-commit-id', '-r', '-z', '--no-renames', commit))),
-      before: revision(`${commit}^`, rust),
+      before: revision(parent, rust),
       after: revision(commit, rust),
       // A recorded declaration stands in for the missing trailer only; the
       // other checks, such as a decreasing revision, still apply to the commit.
-      message: [git('show', '-s', '--format=%B', commit), recordedDeclaration(commit)].join('\n'),
+      message: [messages.get(commit)!, recordedDeclaration(commit)].join('\n'),
       rust,
     });
     if (problem) throw new Error(`${commit}: ${problem}`);

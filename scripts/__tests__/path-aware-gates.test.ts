@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { canonicalPath, layoutConflicts, layoutPaths, layoutRoot } from '../layout-paths.ts';
@@ -124,9 +124,10 @@ describe('gates over a history that moves the layout', () => {
     git('commit', '-q', '--allow-empty', '-m', message);
     return git('rev-parse', 'HEAD');
   };
-  const gate = (script: string, base: string, head: string) => {
+  // Without a base the test-debt gate checks the uncommitted checkout of head.
+  const gate = (script: string, base: string | null, head: string) => {
     git('checkout', '-q', head);
-    const result = Bun.spawnSync([process.execPath, join(scriptsDir, script), base, head], { cwd: repo });
+    const result = Bun.spawnSync([process.execPath, join(scriptsDir, script), ...base ? [base, head] : []], { cwd: repo });
     return { ok: result.exitCode === 0, output: `${result.stdout}${result.stderr}` };
   };
   const tsconfig = (prefix: string) => JSON.stringify({
@@ -237,6 +238,30 @@ describe('gates over a history that moves the layout', () => {
       const result = gate('test-debt-gate.ts', from, commit('Point the test typecheck at the absent layout'));
       expect(result.ok).toBe(false);
       expect(result.output).toContain(`names a moved tree at its absent layout: ${prefix}server/**/__tests__/**/*.ts`);
+    }
+  });
+
+  test('the test-debt gate requires a committed tree, not a symlink or a leftover directory, at the configured layout', () => {
+    git('checkout', '-q', base);
+    write('decoy/server/.keep', '');
+    symlinkSync('decoy', join(repo, 'legacy'));
+    write('tsconfig.tests.json', JSON.stringify({ ...JSON.parse(tsconfig('')), include: ['legacy/server/**/__tests__/**/*.ts'] }));
+    const linked = commit('Point the test typecheck through a symlink to a decoy tree');
+    for (const result of [gate('test-debt-gate.ts', base, linked), gate('test-debt-gate.ts', null, linked)]) {
+      expect(result.ok).toBe(false);
+      expect(result.output).toContain('names a moved tree at its absent layout: legacy/server/**/__tests__/**/*.ts');
+    }
+
+    git('checkout', '-q', moved);
+    write('tsconfig.tests.json', JSON.stringify({ ...JSON.parse(tsconfig('legacy/')), include: ['server/**/__tests__/**/*.ts'] }));
+    const stale = commit('Point the test typecheck at the layout the move removed');
+    write('server/node_modules/.keep', '');
+    try {
+      const result = gate('test-debt-gate.ts', base, stale);
+      expect(result.ok).toBe(false);
+      expect(result.output).toContain('names a moved tree at its absent layout: server/**/__tests__/**/*.ts');
+    } finally {
+      rmSync(join(repo, 'server'), { recursive: true, force: true });
     }
   });
 

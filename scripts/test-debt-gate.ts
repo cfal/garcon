@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
 import { canonicalPath, layoutConflicts, layoutPaths, layoutRoot, layoutRootPaths } from './layout-paths.ts';
 
@@ -64,6 +64,12 @@ export function absentLayoutRoots(config: Record<string, unknown>, exists: (path
     .filter(path => { const root = layoutRoot(path); return root !== undefined && !exists(root); });
 }
 
+/** Whether every prefix of a path is a directory on disk rather than a symlink to one. */
+export function realDirectory(path: string): boolean {
+  const parts = path.split('/');
+  return parts.every((_, index) => lstatSync(parts.slice(0, index + 1).join('/'), { throwIfNoEntry: false })?.isDirectory() === true);
+}
+
 /** The moved trees a tree holds at both layouts. */
 export function layoutProblems(tree: string, present: readonly string[]): string[] {
   return layoutConflicts(present).map(pair => `${tree} holds a moved tree at both layouts: ${pair}`);
@@ -72,18 +78,23 @@ export function layoutProblems(tree: string, present: readonly string[]): string
 if (import.meta.main) {
   const file = 'tsconfig.tests.json';
   const current = JSON.parse(readFileSync(file, 'utf8')) as { exclude: string[] };
-  const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
+  const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8', maxBuffer: 1 << 30 }).trim();
   const base = process.argv[2];
   const head = process.argv[3] ?? 'HEAD';
   let before: string[] | null = null;
   let previous: Record<string, unknown> | null = null;
   let added: string[] = [];
   const problems: string[] = [];
-  const layout = (tree: string) => layoutProblems(tree, git('ls-tree', '--name-only', tree, '--', ...layoutRootPaths).split('\n').filter(Boolean));
-  problems.push(...layout(head));
+  const roots = (tree: string) => git('ls-tree', '-z', tree, '--', ...layoutRootPaths).split('\0').filter(Boolean)
+    .map((entry) => {
+      const [meta, path] = entry.split('\t');
+      return { mode: meta!.split(' ')[0]!, path: path! };
+    });
+  const headRoots = roots(head);
+  problems.push(...layoutProblems(head, headRoots.map(root => root.path)));
   if (base) {
     const commonBase = git('merge-base', base, head);
-    problems.push(...layout(commonBase));
+    problems.push(...layoutProblems(commonBase, roots(commonBase).map(root => root.path)));
     if (git('ls-tree', '--name-only', commonBase, '--', file)) {
       previous = JSON.parse(git('show', `${commonBase}:${file}`));
       before = previous!.exclude as string[];
@@ -94,7 +105,10 @@ if (import.meta.main) {
     added = addedFiles(files(commonBase), files(head));
   }
   problems.push(...testDebtProblems(before, current.exclude, added));
-  for (const path of absentLayoutRoots(current, existsSync)) {
+  // A committed tree holds a configured layout; a symlink or a leftover untracked
+  // directory at that path does not. A local run without a base checks the disk.
+  const directories = new Set(headRoots.filter(root => root.mode === '040000').map(root => root.path));
+  for (const path of absentLayoutRoots(current, base ? root => directories.has(root) : realDirectory)) {
     problems.push(`Test typecheck configuration names a moved tree at its absent layout: ${path}`);
   }
   if (previous) problems.push(...testConfigurationProblems(previous, current));
