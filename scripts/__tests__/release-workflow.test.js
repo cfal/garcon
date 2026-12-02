@@ -40,6 +40,11 @@ test('the release job smokes and uploads exactly the Linux Rust release inputs',
   expect(commands).toContain('bun run build-exe:smoke');
   expect(commands).toContain('bun scripts/build-exe.js --static-executor');
   expect(commands.join('\n')).not.toMatch(/--original|smoke-exe|windows/i);
+  const cache = steps.find(step => step.uses?.startsWith('Swatinem/rust-cache@'));
+  expect(cache.if).toBe("${{ !startsWith(github.ref, 'refs/tags/') }}");
+  expect(cache.with.workspaces).toBe('rust -> target');
+  expect(steps.indexOf(cache)).toBeGreaterThan(steps.findIndex(step => step.run?.includes('rustup toolchain install')));
+  expect(steps.indexOf(cache)).toBeLessThan(steps.findIndex(step => step.run === 'bun run build-exe:compile'));
 });
 
 test('only the final publisher can mutate releases and attestations', () => {
