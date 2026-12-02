@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
 import { chmod, copyFile, lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
-import { basename, join, resolve } from 'node:path';
+import { basename, dirname, join, relative, resolve, sep } from 'node:path';
 import { inspectArtifact, targets } from '../native/scripts/distribution.js';
 import { readReleaseVersion, releaseTag } from './release-version.js';
+import { rustBundleBinaries, sha256File, staticExecutorName } from './rust-packaging.js';
 
 const root = resolve(import.meta.dir, '..');
 const nativePlatforms = {
@@ -18,8 +19,12 @@ const nativePlatforms = {
 export function releaseInputs(version) {
   const tag = releaseTag(version);
   return [
-    ...[`garcon-${tag}-linux-x64`, `garcon-${tag}-windows-x64.exe`, `garcon-cli-${tag}-linux-x64`]
-      .map(name => ({ artifact: name, archive: `${name}.zip`, kind: name.startsWith('garcon-cli-') ? 'cli' : 'server' })),
+    { artifact: `garcon-${tag}-linux-x64`, archive: `garcon-${tag}-linux-x64.tar.gz`, kind: 'server-bundle' },
+    {
+      artifact: `garcon-executor-${tag}-linux-x86_64-musl`,
+      archive: `garcon-executor-${tag}-linux-x86_64-musl.tar.gz`,
+      kind: 'static-executor',
+    },
     ...Object.entries(nativePlatforms).map(([target, platform]) => ({
       artifact: target === 'android' ? 'garcon-native-android-build-only-debug' : `garcon-native-${target}`,
       archive: `garcon-native-preview-${tag}-${platform}.zip`, kind: 'native-preview', target,
@@ -68,6 +73,47 @@ function checksumText(files) {
     .sort((a, b) => a.file.localeCompare(b.file))
     .map(file => `${file.sha256}  ${file.file}\n`)
     .join('');
+}
+
+function relativeFiles(directory, files) {
+  return files.map(path => relative(directory, path).split(sep).join('/'));
+}
+
+// Returns the bundle's files relative to its root after checking them against its SHA256SUMS.
+async function bundleFiles(directory) {
+  const files = relativeFiles(directory, await filesUnder(directory));
+  const text = await readFile(join(directory, 'SHA256SUMS'), 'utf8').catch(() => '');
+  if (!text.endsWith('\n')) throw new Error('Malformed Rust bundle SHA256SUMS');
+  const listed = new Map();
+  for (const line of text.slice(0, -1).split('\n')) {
+    const match = /^([0-9a-f]{64}) {2}(.+)$/.exec(line);
+    if (!match) throw new Error('Malformed Rust bundle SHA256SUMS');
+    if (listed.has(match[2])) throw new Error(`Duplicate Rust bundle SHA256SUMS entry: ${match[2]}`);
+    listed.set(match[2], match[1]);
+  }
+  if (!sameNames(files, [...listed.keys(), 'SHA256SUMS'])) throw new Error('Rust bundle files differ from its SHA256SUMS');
+  for (const [file, digest] of listed) {
+    if (await sha256File(join(directory, file)) !== digest) throw new Error(`Rust bundle checksum mismatch: ${file}`);
+  }
+  const binaries = rustBundleBinaries.map(name => `bin/${name}`);
+  if (!sameNames(files.filter(file => file.startsWith('bin/')), binaries) || !files.includes('web/build/index.html')) {
+    throw new Error('Invalid Rust bundle layout');
+  }
+  for (const binary of binaries) await regularFileInfo(join(directory, binary));
+  return files;
+}
+
+async function staticExecutorFiles(directory) {
+  const files = relativeFiles(directory, await filesUnder(directory));
+  if (!sameNames(files, [staticExecutorName, `${staticExecutorName}.sha256`])) {
+    throw new Error('Invalid static executor artifact');
+  }
+  const binary = join(directory, staticExecutorName);
+  await regularFileInfo(binary);
+  if (await readFile(`${binary}.sha256`, 'utf8') !== `${await sha256File(binary)}  ${staticExecutorName}\n`) {
+    throw new Error('Static executor checksum mismatch');
+  }
+  return files;
 }
 
 async function nativeFiles(input, files, version) {
@@ -124,7 +170,7 @@ export async function assembleRelease({ input, output, version, sourceCommit, re
   if (sourcePackage.version !== version) throw new Error('Source archive version differs from release version');
   const inputs = releaseInputs(version);
   if (!sameNames(await readdir(input), inputs.map(value => value.artifact))) {
-    throw new Error('Release inputs do not match the expected nine CI artifacts');
+    throw new Error(`Release inputs do not match the expected ${inputs.length} CI artifacts`);
   }
   await mkdir(output, { recursive: true });
   if ((await readdir(output)).length !== 0) throw new Error('Release output directory must be empty');
@@ -132,23 +178,29 @@ export async function assembleRelease({ input, output, version, sourceCommit, re
   const artifacts = [];
   try {
     for (const entry of inputs) {
-      const files = await filesUnder(join(input, entry.artifact));
-      const selected = entry.target ? await nativeFiles(entry, files, version) : files;
-      if (!entry.target && (files.length !== 1 || basename(files[0]) !== entry.artifact)) {
-        throw new Error(`Invalid executable artifact: ${entry.artifact}`);
-      }
+      const source = join(input, entry.artifact);
       const work = join(staging, entry.artifact);
-      await mkdir(work);
-      for (const path of selected) {
-        const destination = join(work, basename(path));
-        await regularFileInfo(path);
-        await copyFile(path, destination);
-        if (!entry.target) await chmod(destination, 0o755);
-      }
-      await copyFile(join(directory, 'LICENSE'), join(work, 'LICENSE'));
       const archive = join(output, entry.archive);
-      command(['zip', '-q', '-X', ...(entry.target ? ['-0'] : []), archive,
-        ...selected.map(path => basename(path)).sort(), 'LICENSE'], work);
+      await mkdir(work);
+      if (entry.target) {
+        const selected = await nativeFiles(entry, await filesUnder(source), version);
+        for (const path of selected) {
+          await regularFileInfo(path);
+          await copyFile(path, join(work, basename(path)));
+        }
+        await copyFile(join(directory, 'LICENSE'), join(work, 'LICENSE'));
+        command(['zip', '-q', '-X', '-0', archive, ...selected.map(path => basename(path)).sort(), 'LICENSE'], work);
+      } else {
+        const files = entry.kind === 'server-bundle' ? await bundleFiles(source) : await staticExecutorFiles(source);
+        for (const file of files) {
+          const destination = join(work, file);
+          await mkdir(dirname(destination), { recursive: true });
+          await copyFile(join(source, file), destination);
+          if (file.startsWith('bin/') || file === staticExecutorName) await chmod(destination, 0o755);
+        }
+        await copyFile(join(directory, 'LICENSE'), join(work, 'LICENSE'));
+        command(['tar', '--sort=name', '--owner=0', '--group=0', '--numeric-owner', '-czf', archive, entry.artifact], staging);
+      }
       artifacts.push({ ...await record(archive), kind: entry.kind, ...(entry.target ? { target: entry.target } : {}) });
     }
     const sourceArchive = join(output, `garcon-${tag}-source.tar.gz`);

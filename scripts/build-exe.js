@@ -208,21 +208,14 @@ async function buildCliExecutable(targetId) {
 
 async function run() {
   const args = Bun.argv.slice(2);
-  if (args.includes('--static-executor')) {
-    if (args.length !== 2 || !args.includes('--rust')) {
-      throw new Error('Use --rust --static-executor without other build options.');
-    }
-    const { packageRustStaticExecutor } = await import('./rust-packaging.js');
-    await packageRustStaticExecutor();
+  if (args[0] !== '--original') {
+    const { packageRust, packageRustStaticExecutor } = await import('./rust-packaging.js');
+    if (args.length === 0) await packageRust();
+    else if (args.length === 1 && args[0] === '--static-executor') await packageRustStaticExecutor();
+    else throw new Error('Use no options for the Rust bundle, --static-executor for the static executor, or --original [--target=...] for the TypeScript reference executables.');
     return;
   }
-  if (args.includes('--rust')) {
-    if (args.length !== 1) throw new Error('--rust builds for the Cargo host; do not combine it with --target.');
-    const { packageRust } = await import('./rust-packaging.js');
-    await packageRust();
-    return;
-  }
-  const targetIds = parseRequestedTargets(args);
+  const targetIds = parseRequestedTargets(args.slice(1));
   const embeddedFiles = await collectEmbeddedAssetInputs();
   const contributions = await collectAgentBuildContributions({ repoRoot });
   const embeddedWorkers = await bundleEmbeddedWorkers();

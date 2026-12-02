@@ -364,7 +364,7 @@ Required scenarios:
 
 Use disposable repositories and bare local remotes for real Git mutation tests. Use deterministic hooks/fake runners or held transport delivery to place failures after side effects; do not depend on live network timing. Keep fixtures synthetic and tests resource-bounded. No paid model calls, external push, live GitHub account, or new provider SACS tier is needed for this boundary.
 
-For implementation changes, run `bun run check`, `bun run test`, the focused integration/browser suites above, and a timed fresh `bun run start --port 0` startup check. Use the configured integration runners and isolated servers; do not disrupt a user's running controller.
+For implementation changes, run `bun run check`, `bun run test`, the focused integration/browser suites above, and a timed fresh `cargo run --release --manifest-path rust/Cargo.toml -p garcon-server -- --port 0` startup check. Use the configured integration runners and isolated servers; do not disrupt a user's running controller.
 
 ## Deferred Work
 

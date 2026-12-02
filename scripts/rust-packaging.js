@@ -1,33 +1,38 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
-import { repoRoot, webBuildDir } from './web-build-cache.js';
+import { repoRoot, webBuildDir, webBuildMarker } from './web-build-cache.js';
 
-const roles = new Map([
-  ['executor', 'garcon-executor'],
-  ['controller', 'garcon-controller'],
-  ['cli', 'garcon-cli'],
-]);
-const server = 'garcon-server';
+export const rustBundleBinaries = ['garcon-server', 'garcon-controller', 'garcon-executor', 'garcon-cli'];
+const executor = 'garcon-executor';
 const staticExecutorTarget = 'x86_64-unknown-linux-musl';
-const staticExecutorName = 'garcon-executor-linux-x86_64-musl';
+export const staticExecutorName = 'garcon-executor-linux-x86_64-musl';
 export const shippedRustProfile = 'dist';
 
-export function rustLaunch(args, environment = process.env) {
-  const standalone = roles.get(args[0]);
-  return {
-    binary: standalone ?? server,
-    args: standalone ? args.slice(1) : args,
-    env: environment,
-  };
+export function requireRustBinaries(packages, names) {
+  for (const name of names) {
+    if (!packages.some((pkg) => pkg.name === name
+      && pkg.targets.some((target) => target.name === name && target.kind.includes('bin')))) {
+      throw new Error(`This checkout has no ${name} binary target.`);
+    }
+  }
+  return names;
 }
 
-export function selectRustBinaries(packages, required, optional = []) {
-  const hasBinary = (name) => packages.some((pkg) => pkg.name === name
-    && pkg.targets.some((target) => target.name === name && target.kind.includes('bin')));
-  for (const name of required) {
-    if (!hasBinary(name)) throw new Error(`This checkout has no ${name} binary target.`);
-  }
-  return [...required, ...optional.filter(hasBinary)];
+export async function sha256File(file) {
+  const hash = new Bun.CryptoHasher('sha256');
+  for await (const chunk of Bun.file(file).stream()) hash.update(chunk);
+  return hash.digest('hex');
+}
+
+// Lists every file under the bundle root in `sha256sum --check` format.
+export async function writeBundleChecksums(root) {
+  const files = (await fs.readdir(root, { recursive: true, withFileTypes: true }))
+    .filter((entry) => entry.isFile())
+    .map((entry) => path.relative(root, path.join(entry.parentPath, entry.name)).split(path.sep).join('/'))
+    .sort();
+  const lines = [];
+  for (const file of files) lines.push(`${await sha256File(path.join(root, file))}  ${file}\n`);
+  await fs.writeFile(path.join(root, 'SHA256SUMS'), lines.join(''));
 }
 
 async function runCargo(args, env = process.env) {
@@ -41,10 +46,10 @@ async function runCargo(args, env = process.env) {
   return { output, exitCode: await child.exited };
 }
 
-async function buildRustBinaries(required, optional, { profile, cargoArgs = [], env }) {
+async function buildRustBinaries(required, { profile, cargoArgs = [], env }) {
   const metadata = await runCargo(['metadata', '--locked', '--no-deps', '--format-version=1']);
   if (metadata.exitCode !== 0) throw new Error('Could not read Rust workspace targets.');
-  const names = selectRustBinaries(JSON.parse(metadata.output).packages, required, optional);
+  const names = requireRustBinaries(JSON.parse(metadata.output).packages, required);
   const { output, exitCode } = await runCargo([
     'build', '--locked', '--profile', profile, '--message-format=json-render-diagnostics',
     ...cargoArgs,
@@ -67,15 +72,11 @@ async function buildRustBinaries(required, optional, { profile, cargoArgs = [], 
   }));
 }
 
-export async function packageRust() {
-  if (!(await fs.stat(path.join(webBuildDir, 'index.html')).catch(() => null))?.isFile()) {
+async function stageBundle({ withWebBuild }) {
+  if (withWebBuild && !(await fs.stat(path.join(webBuildDir, 'index.html')).catch(() => null))?.isFile()) {
     throw new Error('Missing web/build/index.html. Run "bun run build" first.');
   }
-  const executables = await buildRustBinaries(
-    [server, roles.get('executor'), roles.get('controller')],
-    [roles.get('cli')],
-    { profile: shippedRustProfile },
-  );
+  const executables = await buildRustBinaries(rustBundleBinaries, { profile: shippedRustProfile });
   const dist = path.join(repoRoot, 'dist');
   await fs.mkdir(dist, { recursive: true });
   const staging = await fs.mkdtemp(path.join(dist, '.rust-'));
@@ -86,7 +87,11 @@ export async function packageRust() {
     for (const executable of executables.values()) {
       await fs.copyFile(executable, path.join(bin, path.basename(executable)));
     }
-    await fs.cp(webBuildDir, path.join(staging, 'web', 'build'), { recursive: true });
+    if (withWebBuild) {
+      await fs.cp(webBuildDir, path.join(staging, 'web', 'build'),
+        { recursive: true, filter: (source) => source !== webBuildMarker });
+      await writeBundleChecksums(staging);
+    }
     await fs.rm(bundle, { recursive: true, force: true });
     await fs.rename(staging, bundle);
   } finally {
@@ -95,12 +100,20 @@ export async function packageRust() {
   console.log(`Packaged ${[...executables.keys()].join(', ')} in ${bundle}.`);
 }
 
+export function packageRust() {
+  return stageBundle({ withWebBuild: true });
+}
+
+// Packages only dist/rust/bin, for an image that takes its web build from another stage.
+export function packageRustBinaries() {
+  return stageBundle({ withWebBuild: false });
+}
+
 export async function packageRustStaticExecutor() {
   if (process.platform !== 'linux' || process.arch !== 'x64') {
     throw new Error('The static executor build requires an x86-64 Linux build host.');
   }
-  const executor = roles.get('executor');
-  const executables = await buildRustBinaries([executor], [], {
+  const executables = await buildRustBinaries([executor], {
     profile: shippedRustProfile,
     cargoArgs: ['--package', executor, '--target', staticExecutorTarget],
     env: {
@@ -117,9 +130,7 @@ export async function packageRustStaticExecutor() {
     const binary = path.join(staging, staticExecutorName);
     await fs.copyFile(executables.get(executor), binary);
     await fs.chmod(binary, 0o755);
-    const hash = new Bun.CryptoHasher('sha256');
-    for await (const chunk of Bun.file(binary).stream()) hash.update(chunk);
-    await fs.writeFile(`${binary}.sha256`, `${hash.digest('hex')}  ${staticExecutorName}\n`);
+    await fs.writeFile(`${binary}.sha256`, `${await sha256File(binary)}  ${staticExecutorName}\n`);
     await fs.rm(bundle, { recursive: true, force: true });
     await fs.rename(staging, bundle);
   } finally {
@@ -128,26 +139,10 @@ export async function packageRustStaticExecutor() {
   console.log(`Packaged ${staticExecutorName} and its SHA-256 in ${bundle}.`);
 }
 
-export async function startRust({ binary, args, env }) {
-  // A source launch rebuilds after every change, so it keeps the faster-linking release profile.
-  const executables = await buildRustBinaries([binary], [], { profile: 'release' });
-  const child = Bun.spawn([executables.get(binary), ...args], {
-    env,
-    stdin: 'inherit',
-    stdout: 'inherit',
-    stderr: 'inherit',
-  });
-  const forward = (signal) => {
-    if (child.exitCode === null && child.signalCode === null) child.kill(signal);
-  };
-  process.on('SIGINT', forward);
-  process.on('SIGTERM', forward);
-  try {
-    return await child.exited;
-  } finally {
-    process.off('SIGINT', forward);
-    process.off('SIGTERM', forward);
+if (import.meta.main) {
+  const [mode, ...extra] = Bun.argv.slice(2);
+  if (extra.length || (mode !== undefined && mode !== '--binaries-only')) {
+    throw new Error('Usage: bun scripts/rust-packaging.js [--binaries-only]');
   }
+  await (mode ? packageRustBinaries() : packageRust());
 }
-
-if (import.meta.main) await packageRust();

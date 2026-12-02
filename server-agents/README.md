@@ -257,4 +257,4 @@ bun run test:integration:server
 ```
 
 Also run the applicable browser suites, build, and a bounded
-`bun run start --port 0` startup check before release.
+`cargo run --release --manifest-path rust/Cargo.toml -p garcon-server -- --port 0` startup check before release.

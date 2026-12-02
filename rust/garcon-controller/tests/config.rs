@@ -6,7 +6,8 @@ use std::process::Command;
 
 use garcon_cases::{CaseError, replay, round_tripped};
 use garcon_controller::config::{
-    ConfigEnvironment, ConfigError, HELP_TEXT, ServerConfig, is_help_requested, parse_server_config,
+    ConfigEnvironment, ConfigError, HELP_OPTIONS, ServerBinary, ServerConfig, help_text,
+    is_help_requested, parse_server_config,
 };
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -332,11 +333,22 @@ fn http_compression_defaults_to_enabled_and_accepts_false_like_values() {
 }
 
 #[test]
-fn help_is_only_for_the_controller_and_matches_the_original() {
+fn help_is_only_for_the_controller_and_names_the_native_binaries() {
     assert!(is_help_requested(&owned_args(&["--port", "0", "--help"])));
     assert!(is_help_requested(&owned_args(&["-h"])));
     assert!(!is_help_requested(&owned_args(&["executor", "--help"])));
     assert!(!is_help_requested(&owned_args(&["--help=true"])));
+    assert_eq!(
+        help_text(ServerBinary::Combined),
+        format!(
+            "Garcon Server\n\nUsage:\n  garcon-server [options]\n  garcon-server executor --help\n\n{HELP_OPTIONS}"
+        )
+    );
+    assert_eq!(
+        help_text(ServerBinary::ControllerOnly),
+        format!("Garcon Server\n\nUsage:\n  garcon-controller [options]\n\n{HELP_OPTIONS}")
+    );
+    // Apart from the invocations, only the bind-address line differs: it no longer names a Bun server.
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let original = Command::new("bun")
         .args(["server/main.ts", "--help"])
@@ -344,6 +356,16 @@ fn help_is_only_for_the_controller_and_matches_the_original() {
         .output()
         .unwrap();
     assert!(original.status.success());
-    assert_eq!(original.stdout, HELP_TEXT.as_bytes());
     assert!(original.stderr.is_empty());
+    let original = String::from_utf8(original.stdout).unwrap();
+    let (_, options) = original.split_once("\n\nOptions:\n").unwrap();
+    let original_options = format!("Options:\n{options}");
+    let original_bind = "  --bind-address <host-or-ip>    Bind hostname/address for Bun server.\n";
+    let native_bind = "  --bind-address <host-or-ip>    Bind hostname/address.\n";
+    assert_eq!(original_options.matches(original_bind).count(), 1);
+    assert_eq!(HELP_OPTIONS.matches(native_bind).count(), 1);
+    assert_eq!(
+        original_options.replace(original_bind, native_bind),
+        HELP_OPTIONS
+    );
 }

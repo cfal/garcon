@@ -189,7 +189,7 @@ garcon executor --listen 19781 --allow-insecure-development \
 
 `0.0.0.0` is an editable placeholder, not a remotely reachable destination. The app prompts the user to replace an unspecified address before saving. An optional `--advertise-url wss://worker.example.com/executor` lets a deployment behind TLS print a usable address; it is not certificate automation. Restarting with the same worker state directory reuses the listener secret and provider state. A dialing worker gets its credential from `--connect`; it need not save a second copy of that secret.
 
-Use one public worker mode in the existing Garcon executable, dispatched before normal controller initialization in [server/main.ts](../../server/main.ts). The equivalent source invocation is `bun server/main.ts executor ...`. Keep the existing provider build contributions in [build-exe.js](../../scripts/build-exe.js); do not invent a second distribution solely for this mode. `--connect` and `--listen` are mutually exclusive. Default worker storage to a dedicated `executor` directory under the Garcon config directory, not the controller's default workspace. Default its project base to the worker account's home directory, matching existing local path policy. Explicit worker flags override these defaults; do not accidentally inherit the controller's workspace environment. A worker state directory must not be shared with a running controller or another worker.
+Use one public worker mode in the existing Garcon executable, dispatched before normal controller initialization in [server/main.ts](../../server/main.ts). The native server runs that mode as `garcon-server executor ...` or the standalone `garcon-executor ...`; the TypeScript reference still accepts `bun server/main.ts executor ...`. Keep the existing provider build contributions in [build-exe.js](../../scripts/build-exe.js); do not invent a second distribution solely for this mode. `--connect` and `--listen` are mutually exclusive. Default worker storage to a dedicated `executor` directory under the Garcon config directory, not the controller's default workspace. Default its project base to the worker account's home directory, matching existing local path policy. Explicit worker flags override these defaults; do not accidentally inherit the controller's workspace environment. A worker state directory must not be shared with a running controller or another worker.
 
 ### Secret-Bearing Descriptor, Secret-Free Network URL
 
@@ -679,8 +679,9 @@ GARCON_TEST_EXECUTION_BACKEND=remote-controller-dials bun run --cwd integration-
 GARCON_TEST_EXECUTION_BACKEND=remote-executor-dials bun run --cwd integration-tests test:sacs
 bun run build
 bun run build-exe:compile
-bun run build-exe:smoke:linux-x64
-timeout 30s bun run start --port 0 --bind-address 0.0.0.0
+bun run build-exe:smoke
+cargo build --release --manifest-path rust/Cargo.toml -p garcon-server
+timeout 30s rust/target/release/garcon-server --port 0 --bind-address 0.0.0.0
 ```
 
 Verify the final bounded startup reaches readiness; a timeout after healthy startup is expected, a compile/startup failure is not. Use a separate workspace/port, never the user's running server. Extend executable smoke coverage to worker mode and its full-URL argument. The existing scripted roster remains Claude, Codex, OpenCode on Linux, Pi, and the three Direct integrations; conformance covers all shipped integrations, not equal live behavioral evidence. Cursor remains unit-only. No paid/live gate is claimed by passing these checks.

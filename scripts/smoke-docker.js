@@ -5,12 +5,9 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
-const [image, ...flags] = process.argv.slice(2);
-const useRustWorker = flags.length === 1 && flags[0] === '--rust';
-if (!image || (flags.length && !useRustWorker)) {
-  throw new Error('Usage: bun scripts/smoke-docker.js <image> [--rust]');
-}
-const workerCommand = useRustWorker ? ['garcon-executor'] : ['bun', '/app/server/main.ts', 'executor'];
+const [image, ...extra] = process.argv.slice(2);
+if (!image || extra.length) throw new Error('Usage: bun scripts/smoke-docker.js <image>');
+const workerCommand = ['garcon-executor'];
 
 const prefix = `garcon-smoke-${crypto.randomUUID()}`;
 const network = `${prefix}-network`;
@@ -110,17 +107,19 @@ async function verifyControllerStartup() {
   `]);
   const local = await jsonCli(controller, ['--runtime', 'controller', 'executor', 'show', 'local']);
   assert.equal(local.projectBasePath, '/projects');
-  await docker(['exec', controller, 'bun', '-e', String.raw`
-    const root = await fetch('http://127.0.0.1:8080/');
-    const html = await root.text();
-    const asset = html.match(/\/_app\/[^"'\s>]+/);
-    if (!root.ok || !asset) throw new Error('Missing packaged web app');
-    if (!(await fetch('http://127.0.0.1:8080' + asset[0])).ok) throw new Error('Missing web asset');
-    if ((await fetch('http://127.0.0.1:8080/api/v1/preambles')).status !== 401) {
-      throw new Error('Controller authentication must remain enabled');
-    }
+  await docker(['exec', controller, 'sh', '-euc', String.raw`
+    asset=$(curl -fsS http://127.0.0.1:8080/ | grep -oE '/_app/[^"'"'"'[:space:]>]+' | head -n 1)
+    test -n "$asset"
+    curl -fsS -o /dev/null "http://127.0.0.1:8080$asset"
+    test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/v1/preambles)" = 401
   `]);
-  console.log('Controller: default startup, web assets, authentication, and CLI passed.');
+  // The packaged server runs without Bun, and the image carries no TypeScript server.
+  await docker(['exec', controller, 'sh', '-euc', String.raw`
+    if command -v bun || command -v bunx; then exit 1; fi
+    for path in /app/node_modules /app/server /app/server-agents /app/cli /usr/local/bin/bun; do test ! -e "$path"; done
+    ps -o args= -p 1 | grep -q 'garcon-server'
+  `]);
+  console.log('Controller: default startup without Bun, web assets, authentication, and CLI passed.');
 }
 
 async function verifyExecutorConnects() {

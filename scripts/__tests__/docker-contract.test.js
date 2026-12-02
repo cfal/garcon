@@ -1,6 +1,5 @@
 import { beforeAll, describe, expect, test } from 'bun:test';
-import { chmod, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
-import os from 'node:os';
+import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 
 const repositoryRoot = path.resolve(import.meta.dir, '../..');
@@ -83,31 +82,42 @@ describe('Docker contract', () => {
     expect(dockerfile).toContain("RUN bun install --frozen-lockfile --filter '!garcon-native'");
   });
 
-  test('installs the HTTP CLI independently of container working directory', async () => {
-    expect(dockerfile).toContain('COPY cli/ cli/');
-    expect(dockerfile).toContain('COPY --from=build /app/cli/ cli/');
-    expect(dockerfile).toContain('COPY --chmod=755 docker/garcon-cli /usr/local/bin/garcon-cli');
-    expect(dockerfile).toContain('RUN garcon-cli --help > /dev/null');
+  test('ships the native binaries and web build without Bun or the TypeScript server', () => {
+    const stages = dockerfile.split(/^FROM /m);
+    const copies = stage => [...stage.matchAll(/^COPY .+$/gm)].map(match => match[0]);
+    const base = stages.find(stage => stage.startsWith('${NODE_IMAGE} AS base\n')) ?? '';
+    const runtime = stages.at(-1) ?? '';
+    expect(runtime.startsWith('base AS runtime\n')).toBe(true);
+    expect(copies(base)).toEqual([]);
+    expect(copies(runtime)).toEqual([
+      'COPY --from=build /app/web/build/ web/build/',
+      'COPY --from=rust-build /app/dist/rust/bin/ /usr/local/bin/',
+    ]);
+    expect(runtime).toContain('RUN garcon-cli --help > /dev/null');
+    expect(runtime).toMatch(/^ENV GARCON_WEB_BUILD_DIR=\/app\/web\/build$/m);
+    const build = stages.find(stage => stage.startsWith('base AS build\n')) ?? '';
+    expect(copies(build.slice(build.indexOf('RUN bun install')))).toEqual([
+      'COPY common/ common/', 'COPY scripts/ scripts/', 'COPY web/ web/',
+    ]);
+    expect(build).toContain('RUN bun run build && rm -f web/build/.garcon-build-input-hash');
     expect(dockerfile).not.toContain('ENTRYPOINT');
-    const directory = await mkdtemp(path.join(os.tmpdir(), 'garcon-docker-cli-'));
-    try {
-      const fakeBun = path.join(directory, 'bun');
-      await writeFile(fakeBun, '#!/bin/sh\nprintf \'%s\\n\' "$PWD" "$GARCON_CONFIG_DIR" "$GARCON_RUNTIME" "$@"\nexit 23\n');
-      await chmod(fakeBun, 0o755);
-      const result = Bun.spawnSync(['sh', path.join(repositoryRoot, 'docker/garcon-cli'),
-        '--cwd', '/projects/with spaces', 'literal $value'], {
-        cwd: directory,
-        env: { PATH: `${directory}:/usr/bin:/bin`, GARCON_CONFIG_DIR: '/private config', GARCON_RUNTIME: 'executor' },
-      });
-      expect(result.exitCode).toBe(23);
-      expect(result.stderr.toString()).toBe('');
-      expect(result.stdout.toString().trimEnd().split('\n')).toEqual([
-        directory, '/private config', 'executor', '/app/cli/main.ts',
-        '--cwd', '/projects/with spaces', 'literal $value',
-      ]);
-    } finally {
-      await rm(directory, { recursive: true, force: true });
-    }
+    expect(dockerfile).not.toContain('docker/garcon-cli');
+  });
+
+  test('builds the Rust stage on the build platform from Rust inputs only', () => {
+    const stages = dockerfile.split(/^FROM /m);
+    const rustBuild = stages.find(stage => stage.startsWith('--platform=$BUILDPLATFORM ${RUST_IMAGE} AS rust-build\n')) ?? '';
+    expect([...rustBuild.matchAll(/^COPY .+$/gm)].map(match => match[0])).toEqual([
+      'COPY --from=build-bun /usr/local/bin/bun /usr/local/bin/bun',
+      'COPY package.json ./',
+      'COPY rust/ rust/',
+      'COPY scripts/rust-packaging.js scripts/web-build-cache.js scripts/',
+    ]);
+    expect(stages.some(stage => stage.startsWith('--platform=$BUILDPLATFORM ${BUN_IMAGE} AS build-bun'))).toBe(true);
+    expect(rustBuild).toMatch(/^ARG CARGO_BUILD_JOBS$/m);
+    expect(rustBuild).toContain('CARGO_BUILD_TARGET=aarch64-unknown-linux-gnu');
+    expect(rustBuild).toContain('CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc');
+    expect(rustBuild).toContain('bun scripts/rust-packaging.js --binaries-only; \\\n    rm -rf rust/target');
   });
 
   test('provides a standalone worker with independent persistent state and no public listener', () => {
@@ -115,7 +125,7 @@ describe('Docker contract', () => {
     const worker = Bun.YAML.parse(executorComposeFile);
     expect(Object.keys(worker.services)).toEqual(['executor']);
     const service = worker.services.executor;
-    expect(service.command).toEqual(['bun', 'server/main.ts', 'executor', '--project-base-dir', '/projects']);
+    expect(service.command).toEqual(['garcon-executor', '--project-base-dir', '/projects']);
     expect(service.image).toBe(controller.services.garcon.image);
     expect(service.build).toEqual(controller.services.garcon.build);
     expect(service.init).toBe(true);
@@ -199,14 +209,10 @@ describe('Docker contract', () => {
     expect(dockerfile).toContain('ARG GARCON_GID=1000');
     expect(dockerfile).toContain('GARCON_UID must identify a non-root user');
     expect(dockerfile).toContain('GARCON_GID must identify a non-root group');
-    const stages = dockerfile.split(/^FROM /m);
-    const runtime = stages.find(stage => stage.startsWith('base AS runtime\n')) ?? '';
-    const rustRuntime = stages.find(stage => stage.startsWith('runtime AS rust-runtime\n')) ?? '';
+    const runtime = dockerfile.split(/^FROM /m).at(-1) ?? '';
+    expect(runtime.startsWith('base AS runtime\n')).toBe(true);
     expect([...runtime.matchAll(/^USER (.+)$/gm)].at(-1)?.[1]).toBe('garcon');
-    expect([...rustRuntime.matchAll(/^USER (.+)$/gm)].at(-1)?.[1]).toBe('garcon');
-    expect(runtime.trimEnd()).toEndWith('CMD ["bun", "server/main.ts"]');
-    expect(rustRuntime.trimEnd()).toEndWith('CMD ["garcon-server"]');
-    expect(stages.at(-1)?.trim()).toBe('runtime AS default');
+    expect(runtime.trimEnd()).toEndWith('CMD ["garcon-server"]');
   });
 
   test('persists state without overlaying agent binaries or OpenCode cache', () => {
@@ -286,9 +292,15 @@ describe('Docker contract', () => {
 
   test('smokes the candidate Docker image before merging packaging changes', () => {
     const workflow = Bun.YAML.parse(dockerPublishWorkflow);
-    expect(workflow.on.pull_request.paths).toContain('Dockerfile');
-    expect(workflow.on.pull_request.paths).toContain('cli/**');
+    const paths = workflow.on.pull_request.paths;
+    for (const path of ['Dockerfile', 'common/**', 'web/**', '**/package.json', 'bun.lock', 'rust/**',
+      'scripts/build-web.js', 'scripts/runtime-shell.ts', 'scripts/rust-packaging.js', 'scripts/web-build-cache.js']) {
+      expect(paths).toContain(path);
+    }
+    // The image carries only the web build and the native binaries.
+    for (const path of ['docker/**', 'cli/**', 'server/**', 'server-agents/**']) expect(paths).not.toContain(path);
     const verify = workflow.jobs.verify_pr;
+    expect(verify['timeout-minutes']).toBe(60);
     expect(verify.if).toBe("github.event_name == 'pull_request'");
     expect(verify.permissions).toEqual({ contents: 'read' });
     const build = verify.steps.find(step => step.name === 'Build candidate image');

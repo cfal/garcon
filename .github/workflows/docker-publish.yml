@@ -5,16 +5,18 @@ on:
     paths:
       - Dockerfile
       - .dockerignore
-      - docker/**
       - docker-compose*.yml
-      - cli/**
       - common/**
-      - server/**
-      - server-agents/**
-      - package.json
+      - web/**
+      - '**/package.json'
       - bun.lock
       - bunfig.toml
       - patches/**
+      - rust/**
+      - scripts/build-web.js
+      - scripts/runtime-shell.ts
+      - scripts/rust-packaging.js
+      - scripts/web-build-cache.js
       - scripts/smoke-docker.js
       - scripts/*release*.js
       - scripts/__tests__/*release*.test.js
@@ -74,7 +76,7 @@ jobs:
     name: Docker Controller And Executor Smoke
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 60
     permissions:
       contents: read
     concurrency:

@@ -65,7 +65,7 @@ In order. An item is done only when its check is recorded here.
 | 11 | Windows test stability | done | `tlv5_obs_01_test_09` child-process watchdog merged (test only); Rust Windows Smoke green on the push and pull-request runs that followed |
 | 12 | Refresh `BENCHMARKS.md` and the PR description from the re-run at the candidate | done | Both stacks measured in one session at `5310f858e`; a second collector confirmed the turn rows and isolated the streaming gap |
 | 13 | Make the Rust server the default | in progress | Owner's direction: the Rust server is started by running its binary (`cargo run -p garcon-server` from source, or the packaged binary), with no Bun at run time; Bun remains a build-time tool for the web app and for the legacy server and comparison tooling. The TypeScript scripts stay only under explicit legacy names; the Docker image is the Rust image, without Bun or `node_modules`, and the TypeScript image is dropped; a smoke starts the packaged controller and executor with no `bun` on `PATH` |
-| 13a | Platform coverage of the Rust default | in progress | Decided by the owner: Linux x64 release assets are the Rust bundle (binaries, web build, checksums) plus the static executor; no Windows asset ships until the Rust Windows build exists; macOS out of scope as before. The arm64 Docker image is cross-compiled and smoke-tested under emulation only |
+| 13a | Platform coverage of the Rust default | in progress | Decided by the owner: Linux x64 release assets are the Rust bundle (binaries, web build, checksums) plus the static executor; no Windows asset ships until the Rust Windows build exists; macOS out of scope as before. The arm64 Docker image's binaries are cross-compiled, and the image is smoke-tested on a native arm64 runner; the suites, replays and evidence runs are x86-64 only. Windows artifacts are the first item under After merge, Platforms |
 | 14 | Restructure the repository | open | Plan reviewed (below); gate, both replays, the smoke stage, the unit replays and the native app build pass after each step; `git diff -M` shows no change to production Rust logic across the moves |
 | 14a | Remove compile-time dependencies of Rust on TypeScript directories | done | `codex-model-catalog.json` lives in `garcon-agent-codex` and the TypeScript side reads it from there; no other production include, build input or runtime path reaches `server/`, `server-agents/` or `cli/`. The Rust binaries need neither Bun nor Node at run time |
 | 14b | Make the history-walking checks path-aware | done | `scripts/protocol-review-gate.ts` and `scripts/test-debt-gate.ts` resolve a file at whichever layout path it has in each commit, treat a pure move as unchanged, and refuse a tree that holds a moved root at both layouts. Three review rounds closed four ways to slip a wire change or an untyped test past them; per-commit decisions match the previous gate on all 2,445 commits against main, and the protocol gate is about three times faster |
@@ -99,6 +99,21 @@ Measured against the original at the candidate; see [`BENCHMARKS.md`](BENCHMARKS
 | Streaming turn of 3,000 deltas sent in one unpaced burst | 12% lower turns/s on a fresh chat, 26% on an existing one (4.6 ms median per turn); the published benchmark row shows 2% because its samples follow many chat starts | Server-sent-event decoding on the main thread | Coalesce reads and decode in batches. A real provider paces its deltas, so this is a few milliseconds on a turn that lasts seconds |
 | Transcript page at 16 clients; chat list of 1,000 chats at one client; fan-out to 1 and 16 subscribers | 10 to 16% lower throughput, with lower p99 on native for paging | Not profiled | Profile after the larger items |
 | Link-time optimization moves single rows by 6 to 9% in either direction | Thin: one-chat turns 6% slower, 1,000-chat list 7% faster. Fat: streaming 9% slower | Not known. Candidates: little to gain where time is in syscalls, SQLite and the allocator; code layout; over-inlining of the event decoder | Compare instructions and cycles per turn across the three binaries with hardware counters, then a symbol-level diff |
+
+### Platforms
+
+- Windows x64 release artifacts (item 13a), about one day. A `windows-latest`
+  job in `build-exe.yml` builds `garcon-controller`, `garcon-executor` and
+  `garcon-cli` with `--profile dist` through rustup, and `garcon-server` if it
+  builds there (unproven: the Windows smoke builds only the controller and
+  executor). It packages them with `web/build` and `SHA256SUMS` as
+  `garcon-v<version>-windows-x64.zip` and runs the bundle smoke made
+  `.exe`-aware: checksums are already computed in JavaScript, `bun.exe`
+  directories are dropped from `PATH`, and the PTY smoke already runs on
+  Windows. `release-assets.js` and its tests gain the input, and the README's
+  Windows recipe points at the bundle. The time goes into CI iterations of a
+  cold Windows `dist` LTO build, likely 30 to 45 minutes each. Risks: the
+  combined server on Windows, and LTO link memory on a 16 GB runner.
 
 ### Code
 
