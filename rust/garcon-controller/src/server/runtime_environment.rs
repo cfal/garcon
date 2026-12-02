@@ -36,7 +36,10 @@ fn prepare(args: &[String]) -> Result<Option<ServerConfig>, Box<dyn Error>> {
         return Ok(None);
     }
     if args.first().is_some_and(|argument| argument == "executor") {
-        return Err("The native controller does not run the executor subcommand".into());
+        return Err(
+            "garcon-controller does not run the executor subcommand; run garcon-server executor or garcon-executor instead"
+                .into(),
+        );
     }
     let server_root = install_root()?;
     Ok(Some(initialize_server_config(
