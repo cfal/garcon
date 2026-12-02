@@ -117,10 +117,11 @@ for (const executionBackend of remoteBackendsForTrace()) {
         expect(stopped.outcome).toBe('interrupt-requested');
 
         // The Stop reaches the native turn once the executor reconnects, which can
-        // wait for the dialer's next attempt.
+        // wait for the dialer's next attempt. An attempt already sent into the silent
+        // link is left to time out like the ones before it, so the published failure
+        // does not depend on where the restore falls in the redial cycle.
         const reconnectCursor = client.markEvents();
         proxy!.restore();
-        proxy!.disconnect();
         await client.waitForEvent(
           (event): event is ExecutorsChangedMessage => event.type === 'executors-changed'
             && event.executors.some(executor => executor.id === client.executorId && executor.availability === 'ready'),
