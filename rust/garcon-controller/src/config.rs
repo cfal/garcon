@@ -12,7 +12,24 @@ use garcon_stores::executors::public_url::parse_public_url;
 use serde::Serialize;
 use url::Url;
 
-pub const HELP_TEXT: &str = include_str!("help.txt");
+pub const HELP_OPTIONS: &str = include_str!("help.txt");
+
+/// The binary whose invocations the help screen names.
+#[derive(Clone, Copy, Debug)]
+pub enum ServerBinary {
+    /// `garcon-server`, which also runs the worker as its `executor` subcommand.
+    Combined,
+    /// `garcon-controller`, which has neither a Local executor nor a worker subcommand.
+    ControllerOnly,
+}
+
+pub fn help_text(binary: ServerBinary) -> String {
+    let usage = match binary {
+        ServerBinary::Combined => "  garcon-server [options]\n  garcon-server executor --help\n",
+        ServerBinary::ControllerOnly => "  garcon-controller [options]\n",
+    };
+    format!("Garcon Server\n\nUsage:\n{usage}\n{HELP_OPTIONS}")
+}
 
 /// The executor subcommand owns its help before the controller looks for flags.
 pub fn is_help_requested(args: &[String]) -> bool {

@@ -1,10 +1,3 @@
-Garcon Server
-
-Usage:
-  bun server/main.ts [options]
-  bun run start -- [options]
-  garcon executor --help
-
 Options:
   --help, -h                     Show this help screen and exit.
   --port <number>                Listen port (0..65535). Use 0 for a random port.

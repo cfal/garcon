@@ -82,7 +82,7 @@ use tokio_util::sync::CancellationToken;
 use self::catalog_configuration::CatalogConfiguration;
 use self::cleanup::{ControllerResources, RunningListener};
 use super::chat_surface::{ChatSurfaceOptions, start_chat_surface};
-use super::config::{HELP_TEXT, ServerConfig};
+use super::config::{ServerBinary, ServerConfig, help_text};
 use super::provider_configuration::{ProviderConfiguration, ProviderProfiles};
 use super::pull_request_reviews::setup::PullRequestReviewsRuntime;
 use super::scheduled_prompts::{ScheduledPromptDeps, ScheduledPrompts};
@@ -120,20 +120,29 @@ pub struct Controller {
 }
 
 /// Runs the native controller in the calling process.
-pub fn run_native(startup: NativeStartup, local: Rc<dyn ExecutionRuntimeApi>) -> ExitCode {
-    run_native_with_local(startup, async move |_| Ok(local))
+pub fn run_native(
+    binary: ServerBinary,
+    startup: NativeStartup,
+    local: Rc<dyn ExecutionRuntimeApi>,
+) -> ExitCode {
+    run_native_with_local(binary, startup, async move |_| Ok(local))
 }
 
 /// Runs the controller-only binary on its server thread, without a Local executor.
 pub fn run_controller_only(startup: NativeStartup) -> ExitCode {
     run_on_server_thread("garcon-controller", move || {
-        run_native(startup, Rc::new(UnavailableLocalExecutor))
+        run_native(
+            ServerBinary::ControllerOnly,
+            startup,
+            Rc::new(UnavailableLocalExecutor),
+        )
     })
 }
 
 /// Builds Local on the controller's LocalSet after the workspace and provider
 /// policy are open and before the listener is bound.
 pub fn run_native_with_local(
+    binary: ServerBinary,
     startup: NativeStartup,
     start_local: impl AsyncFnOnce(
         LocalExecutorContext<'_>,
@@ -146,7 +155,7 @@ pub fn run_native_with_local(
             if let Some(config) = config {
                 run_process(config, start_local)
             } else {
-                print!("{HELP_TEXT}");
+                print!("{}", help_text(binary));
                 Ok(())
             }
         });

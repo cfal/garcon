@@ -27,9 +27,10 @@ use crate::worker::{Executor, ExecutorWorkerOptions, WorkerConnection};
 const HELP: &str = "Garcon executor
 
 Usage:
-  garcon executor [options]       Dials GARCON_CONTROLLER_URL.
-  garcon executor --listen <port> [options]
-  garcon executor connection-url --advertise-url <url> [--config-dir <directory>] [--no-tls]
+  garcon-executor [options]       Dials GARCON_CONTROLLER_URL.
+  garcon-executor --listen <port> [options]
+  garcon-executor connection-url --advertise-url <url> [--config-dir <directory>] [--no-tls]
+  garcon-server executor ...      Runs the same worker with the same arguments.
 
 Options:
   --config-dir <directory>     Config root (overrides GARCON_CONFIG_DIR; default: ~/.garcon).
@@ -453,6 +454,16 @@ mod tests {
                 .map(|(key, value)| ((*key).into(), (*value).into()))
                 .collect(),
         )
+    }
+
+    #[test]
+    fn help_names_the_native_worker_binaries() {
+        let usage = HELP.split("\n\nOptions:").next().unwrap();
+        assert!(
+            usage.contains("\n  garcon-executor [options]       Dials GARCON_CONTROLLER_URL.\n")
+        );
+        assert!(usage.contains("\n  garcon-server executor ...      Runs the same worker"));
+        assert!(!HELP.contains("garcon executor") && !HELP.contains("bun "));
     }
 
     #[test]
