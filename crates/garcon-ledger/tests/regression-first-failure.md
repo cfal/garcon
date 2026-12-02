@@ -1,7 +1,7 @@
 # Ledger Regression First-Failure Index
 
 Scope at `82fc3e5be`: named regressions owned by `garcon-ledger`, the two
-warden ledger samples, and the ledger repair candidates listed below. This
+ledger mutation samples, and the ledger repair candidates listed below. This
 does not inventory all passing conformance tests or claim provider, mounted
 controller, transport, or browser first-failure coverage. An entry groups
 tests or variants only when they protect the same named behavior.
@@ -12,7 +12,7 @@ snapshot mutant is separate. A passing restored test does not establish the
 failure side. An archived failure without the precise patch or pre-fix SHA is
 case-level evidence, not a reproducible pre-fix verdict.
 
-## Warden Ledger Cases
+## Ledger Mutation Cases
 
 The first sample (`90669c3ff`) had 17 grouped findings, one equivalent.
 The second sample added the replay-progress and staging row-count failures.
@@ -57,7 +57,7 @@ Only case-level records are credited below.
 | --- | --- | --- |
 | H01: publish after synchronous lease close | [`decides_publish_and_close_by_synchronous_call_order_in_both_writers`](storage/producer_lease.rs#L128) | **Archived failure:** `ledger-producer-lease-plant.log` shows post-close publish returned `Ok(())` instead of rejection. The edited source and exact pre-fix SHA are not in the log. |
 | H02: stale control after view replacement | [`stale_capabilities_and_prepared_input_cannot_cross_view_replacement`](storage/producer_service.rs#L231) | **Archived failure:** `ledger-producer-service-plant.log` shows a stale resolution written at ordinal 4 instead of rejection. The synchronous publication control case still passed; the exact edited source is not retained. |
-| H03: empty append on both ledger writers | [`public_page_and_replay_match_bun_on_ledgers_from_both_writers`](storage/view_reader.rs#L334) | **Archived failure:** `ledger-view-reader-plant.log` shows a caught-up replay failed with `Transcript replay page did not advance its cursor`. This is the separately retained interop result, not a second warden defect. |
+| H03: empty append on both ledger writers | [`public_page_and_replay_match_bun_on_ledgers_from_both_writers`](storage/view_reader.rs#L334) | **Archived failure:** `ledger-view-reader-plant.log` shows a caught-up replay failed with `Transcript replay page did not advance its cursor`. This is the separately retained interop result, not a second mutation finding. |
 | H04: degraded history error identity | [`tlv5_l11_01_view_reader_unit_01_presents_fenced_reads_as_non_retryable_degraded_history`](storage/view_reader.rs#L350) | **Archived failure:** `ledger-view-error-before.log` on the unfixed mapping returned generic HTTP 500 where the typed helper requires 422. The fix is `70320d0da`; this is the error-mapping helper, not a claim that mounted page requests return 422. |
 | H05: private command publication address | [`producer_publication_matches_committed_command_evidence_and_dispatch`](cases/producer_publication_cases.rs#L187) | **Archived failure:** `ledger-publication-plant.log`, 6/11 matched. `canonicalizeRowsFixture#3` got request draft index 0 instead of 1; `dispatchRowsFixture#0` got ordinal 12 instead of 13. The mutation patch itself is not retained. |
 | H06: deletion during genesis after ownership check | [`does_not_recreate_a_ledger_deleted_just_after_the_final_ownership_check`](storage/adoption.rs#L626) | **Recorded inverse:** `297a92580` reports that omitting the post-yield generation check made the held seed recreate the deleted ledger. Restored ledger suite passed. |

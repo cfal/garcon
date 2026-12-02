@@ -1,4 +1,4 @@
-// Deep-input regression tests from the test warden's independent robustness check at fce0b96f3.
+// Deep-input regression tests from the independent robustness check at fce0b96f3.
 // Each case runs on a thread with an explicit stack size, so a stack overflow aborts only that
 // test's process and names the case.
 use super::*;
