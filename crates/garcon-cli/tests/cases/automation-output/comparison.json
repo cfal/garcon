@@ -1,0 +1,7 @@
+{
+  "orderedResults": ["*"],
+  "unorderedResultFields": {
+    "startJsonEnvelope": ["turnReceipt"],
+    "resumeJsonEnvelope": ["turnReceipt"]
+  }
+}

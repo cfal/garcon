@@ -240,64 +240,61 @@ pub fn first_difference(expected: &Value, actual: &Value) -> Option<Difference> 
     difference(expected, actual, "$", Comparison::RecordedResult)
 }
 
+pub(crate) fn is_unconstrained(value: &Value) -> bool {
+    value.as_str() == Some(WILDCARD)
+}
+
 pub fn first_difference_exact(expected: &Value, actual: &Value) -> Option<Difference> {
     difference(expected, actual, "$", Comparison::Exact)
 }
 
 /// Compares the serialized object order after structural comparison passed.
-pub(crate) fn first_key_order_difference(
+pub(crate) fn first_key_order_difference(expected: &Value, actual: &Value) -> Option<Difference> {
+    ordered_result_difference(expected, actual, |_| true)
+}
+
+pub(crate) fn ordered_result_difference(
     expected: &Value,
     actual: &Value,
-    mut except: impl FnMut(&str) -> bool,
+    orders_fields_below: impl Fn(&str) -> bool,
 ) -> Option<Difference> {
-    let mut first = None;
-    compare_key_order(expected, actual, "$", false, &mut except, &mut first);
-    first
+    compare_key_order(expected, actual, "$", &orders_fields_below)
 }
 
 fn compare_key_order(
     expected: &Value,
     actual: &Value,
     path: &str,
-    excepted_ancestor: bool,
-    except: &mut impl FnMut(&str) -> bool,
-    first: &mut Option<Difference>,
-) {
+    orders_fields_below: &impl Fn(&str) -> bool,
+) -> Option<Difference> {
     match (expected, actual) {
         (Value::Object(entries), Value::Object(others)) => {
-            let ignored = except(path) || excepted_ancestor;
             // A recorded undefined property can be absent at the JSON boundary.
             let keys = || entries.keys().filter(|key| others.contains_key(*key));
-            if !ignored && first.is_none() && keys().ne(others.keys()) {
+            if keys().ne(others.keys()) {
                 let expected = Value::Array(keys().cloned().map(Value::String).collect());
                 let actual = Value::Array(others.keys().cloned().map(Value::String).collect());
-                *first = Some(Difference::new(path, "key-order", &expected, &actual));
+                return Some(Difference::new(path, "key-order", &expected, &actual));
             }
-            for key in keys() {
-                compare_key_order(
-                    &entries[key],
-                    &others[key],
-                    &child_path(path, key),
-                    ignored,
-                    except,
-                    first,
-                );
-            }
+            keys()
+                .filter(|key| path != "$" || orders_fields_below(key))
+                .find_map(|key| {
+                    compare_key_order(
+                        &entries[key],
+                        &others[key],
+                        &child_path(path, key),
+                        orders_fields_below,
+                    )
+                })
         }
-        (Value::Array(items), Value::Array(others)) => {
-            let ignored = except(path) || excepted_ancestor;
-            for (index, (item, other)) in items.iter().zip(others).enumerate() {
-                compare_key_order(
-                    item,
-                    other,
-                    &array_path(path, index),
-                    ignored,
-                    except,
-                    first,
-                );
-            }
-        }
-        _ => {}
+        (Value::Array(items), Value::Array(others)) => items
+            .iter()
+            .zip(others)
+            .enumerate()
+            .find_map(|(index, (item, other))| {
+                compare_key_order(item, other, &array_path(path, index), orders_fields_below)
+            }),
+        _ => None,
     }
 }
 
@@ -314,7 +311,7 @@ fn difference(
     comparison: Comparison,
 ) -> Option<Difference> {
     let recorded = comparison == Comparison::RecordedResult;
-    if recorded && expected.as_str() == Some(WILDCARD) {
+    if recorded && is_unconstrained(expected) {
         return None;
     }
     if recorded
@@ -438,7 +435,7 @@ mod tests {
         let expected = json!({"rows":[{"1":1,"2":2,"z":0,"a":1}]});
         let actual = json!({"rows":[{"2":2,"1":1,"a":1,"z":0}]});
         assert!(first_difference(&expected, &actual).is_none());
-        let order = first_key_order_difference(&expected, &actual, |_| false).unwrap();
+        let order = first_key_order_difference(&expected, &actual).unwrap();
         assert_eq!(order.kind, "key-order");
         assert_eq!(order.path, "$.rows[0]");
         assert_eq!(order.expected, r#"["1","2","z","a"]"#);
@@ -451,7 +448,7 @@ mod tests {
             json!({"z": "[..]", "discarded": markers::undefined(), "a": [markers::undefined()]});
         let actual = json!({"z": {"any": 1, "order": 2}, "a": [null]});
         assert!(first_difference(&expected, &actual).is_none());
-        assert!(first_key_order_difference(&expected, &actual, |_| false).is_none());
+        assert!(first_key_order_difference(&expected, &actual).is_none());
     }
 
     #[test]

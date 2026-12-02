@@ -117,7 +117,7 @@ fn recorded_login_parsers_match() {
                     let error = CliLoginSessionError::new(raw);
                     let metadata = error.diagnostic_metadata();
                     return Ok(serde_json::json!({
-                        "$": "error", "name": metadata.name, "message": error.0.message,
+                        "$": "returned-error", "name": metadata.name, "message": error.0.message,
                         "properties": { "code": metadata.code, "retryable": error.0.retryable },
                     }));
                 }

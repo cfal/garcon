@@ -35,15 +35,12 @@
 mod arguments;
 pub mod child_test;
 mod compare;
+mod comparison_policy;
 #[cfg(unix)]
 pub mod fixtures;
 mod manifest;
 pub mod markers;
 mod replay;
-mod result_order;
 
 pub use arguments::{bigint, javascript_number, round_tripped, text, unknown};
-pub use replay::{
-    CaseError, ReplayOptions, Stats, replay, replay_with_expected_wildcards, replay_with_options,
-};
-pub use result_order::ResultOrderException;
+pub use replay::{CaseError, Stats, replay, replay_with_expected_wildcards};

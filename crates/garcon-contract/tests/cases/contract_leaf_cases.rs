@@ -153,7 +153,7 @@ fn native_session_lookup_cases_match() {
                 let error =
                     NativeSessionLookupValidationError::new(required_text(function, args.first())?);
                 Ok(
-                    json!({"$":"error", "name":"NativeSessionLookupValidationError", "message":error.to_string(), "properties":{}}),
+                    json!({"$":"returned-error", "name":"NativeSessionLookupValidationError", "message":error.to_string(), "properties":{}}),
                 )
             }
             _ => Err(CaseError::unhandled(function)),
@@ -178,7 +178,7 @@ fn agent_turn_receipt_cases_match() {
                 let error =
                     AgentTurnReceiptContractError::new(required_text(function, args.first())?);
                 Ok(
-                    json!({"$":"error", "name":"AgentTurnReceiptContractError", "message":error.to_string(), "properties":{}}),
+                    json!({"$":"returned-error", "name":"AgentTurnReceiptContractError", "message":error.to_string(), "properties":{}}),
                 )
             }
             _ => Err(CaseError::unhandled(function)),

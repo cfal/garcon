@@ -1835,7 +1835,7 @@ fn start_selection_recordings() {
             "new StartSelectionError" => {
                 let code = typed_argument(function, args.first())?;
                 let error = StartSelectionError::new(code, text_argument(1)?);
-                json!({"$": "error", "name": "StartSelectionError", "message": error.message, "properties": {"code": error.code}})
+                json!({"$": "returned-error", "name": "StartSelectionError", "message": error.message, "properties": {"code": error.code}})
             }
             "requireCatalogAgent" => serialized_record(
                 require_catalog_agent(argument(0)?.as_ref(), text_argument(1)?).map_err(error)?,
@@ -2016,7 +2016,7 @@ fn auth_recordings() {
             "isAuthSessionId" => json!(is_auth_session_id(&value)),
             "new AuthValidationError" => {
                 let value = AuthValidationError::new(required_text(function, args.first())?);
-                json!({"$": "error", "name": "Error", "message": value.to_string(), "properties": {}})
+                json!({"$": "returned-error", "name": "Error", "message": value.to_string(), "properties": {}})
             }
             _ => return Err(CaseError::unhandled(function)),
         })

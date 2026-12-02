@@ -59,9 +59,15 @@ fn snippet_template_cases_match() {
                         &input.project_path,
                     )
                 }
-                "new SnippetExpansionError" => return Ok(expansion_error(SnippetExpansionError)),
+                "new SnippetExpansionError" => {
+                    let mut returned = expansion_error(SnippetExpansionError);
+                    returned["$"] = json!("returned-error");
+                    return Ok(returned);
+                }
                 "new ScheduledSnippetBoundaryError" => {
-                    return Ok(boundary_error(ScheduledSnippetBoundaryError));
+                    let mut returned = boundary_error(ScheduledSnippetBoundaryError);
+                    returned["$"] = json!("returned-error");
+                    return Ok(returned);
                 }
                 _ => return Err(CaseError::unhandled(function)),
             };

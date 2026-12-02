@@ -2,6 +2,7 @@ import { resolve } from 'node:path';
 import { bunCheck, pinnedBunVersion } from '../bun-version.js';
 import { replaySummary } from '../report.js';
 import { recordedBunVersion, writeCases, type GuardSpec, type JsonArgument } from './cases.js';
+import { readComparisonPolicy } from './comparison.js';
 import { recordUnit } from './record.js';
 import { replayCases, replayUnit, renderUnitReport } from './replay.js';
 
@@ -113,7 +114,8 @@ export async function unitCli(args: string[], repoRoot: string): Promise<number>
       const options = parseRecord(operands);
       const recording = await recordUnit({ ...options, repoRoot });
       for (const line of recording.review) console.log(line);
-      const result = await replayCases(recording.modulePath, recording.cases, recording.manifest.module, recording.manifest.instances);
+      const policy = await readComparisonPolicy(resolve(options.out), recording.cases);
+      const result = await replayCases(recording.modulePath, recording.cases, recording.manifest.module, recording.manifest.instances, policy);
       console.log(replaySummary([result], renderUnitReport(result)));
       if (!passed(result)) {
         console.error(`The original does not replay this recording; nothing was written to ${options.out}.`);

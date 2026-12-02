@@ -31,7 +31,7 @@ fn chat_list_cases_match() {
                 text(function, args.first())?.ok_or_else(|| CaseError::unhandled(function))?;
             let error = chat_list::ChatListContractError::new(field);
             Ok(
-                json!({"$": "error", "name": error.name(), "message": error.to_string(), "properties": {}}),
+                json!({"$": "returned-error", "name": error.name(), "message": error.to_string(), "properties": {}}),
             )
         }
         _ => Err(CaseError::unhandled(function)),

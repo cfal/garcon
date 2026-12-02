@@ -27,9 +27,10 @@ fn dispatch_terminal_error(function: &str, args: &[Value]) -> Result<Value, Case
                         .map_err(|_| unhandled())?,
                 ),
             };
-            Err(CaseError::new("TerminalError", error.message)
+            Ok(CaseError::new("TerminalError", error.message)
                 .with_property("code", error.code.as_str())
-                .with_property("status", error.status))
+                .with_property("status", error.status)
+                .into_returned())
         }
         _ => Err(CaseError::unhandled(function)),
     }

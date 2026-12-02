@@ -7,8 +7,7 @@
 use std::borrow::Cow;
 
 use garcon_cases::{
-    CaseError, ReplayOptions, ResultOrderException, Stats, bigint, javascript_number, markers,
-    replay, replay_with_options, round_tripped, text, unknown,
+    CaseError, Stats, bigint, javascript_number, markers, replay, round_tripped, text, unknown,
 };
 use garcon_contract::agent_integration::{
     is_agent_setting_label_key, is_agent_setting_option_description_key,
@@ -184,10 +183,9 @@ fn server_runtime_contract_cases_match() {
             use server_runtime::*;
             if function == "new ServerRuntimeContractError" {
                 let error = ServerRuntimeContractError::new(required_text(function, args.first())?);
-                return Err(CaseError::new(
-                    "ServerRuntimeContractError",
-                    error.to_string(),
-                ));
+                return Ok(
+                    CaseError::new("ServerRuntimeContractError", error.to_string()).into_returned(),
+                );
             }
             if function == "runtimeProofPayload" {
                 return Ok(json!(runtime_proof_payload(
@@ -391,9 +389,12 @@ fn dispatch_chat_id(function: &str, args: &[Value]) -> Result<Value, CaseError> 
     match function {
         "new InvalidChatIdError" => {
             let value = round_tripped(function, args.first())?;
-            Err(invalid_chat_id(InvalidChatIdError::new(
-                InvalidChatIdValue::from_json(value.as_deref()),
-            )))
+            Ok(
+                invalid_chat_id(InvalidChatIdError::new(InvalidChatIdValue::from_json(
+                    value.as_deref(),
+                )))
+                .into_returned(),
+            )
         }
         "parseChatId" => {
             let value = round_tripped(function, args.first())?;
@@ -506,29 +507,8 @@ fn dispatch_executors(function: &str, args: &[Value]) -> Result<Value, CaseError
 
 #[test]
 fn executors_cases_match() {
-    const CALLER_ORDER: &str = "pass-through of the request's object; key order is the caller's";
-    let stats = replay_with_options(
+    let stats = replay(
         concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cases/common/executors"),
-        ReplayOptions {
-            result_order_exceptions: &[
-                ResultOrderException {
-                    function: "parseUpdateExecutorRequest",
-                    path: "$.result.connection",
-                    reason: CALLER_ORDER,
-                },
-                ResultOrderException {
-                    function: "parseExecutorSnapshot",
-                    path: "$.result",
-                    reason: CALLER_ORDER,
-                },
-                ResultOrderException {
-                    function: "parseExecutors",
-                    path: "$.result[*]",
-                    reason: CALLER_ORDER,
-                },
-            ],
-            ..Default::default()
-        },
         dispatch_executors,
     );
     assert_all_match("common/executors.ts", stats);

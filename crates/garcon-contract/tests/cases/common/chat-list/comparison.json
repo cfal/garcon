@@ -1,0 +1,4 @@
+{
+  "exactErrorText": ["parseChatListResponse"],
+  "legacyReturnedErrors": ["new ChatListContractError"]
+}

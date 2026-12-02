@@ -31,10 +31,11 @@ fn string<'a>(function: &str, value: Option<&'a Value>) -> Result<&'a str, CaseE
 fn main_dispatch(function: &str, args: &[Value]) -> Result<Value, CaseError> {
     match function {
         "new CommandRequestValidationError" => {
-            return Err(thrown(CommandRequestValidationError::new(string(
+            return Ok(thrown(CommandRequestValidationError::new(string(
                 function,
                 args.first(),
-            )?)));
+            )?))
+            .into_returned());
         }
         "isCommandCorrelationIdWithinLimit" => {
             return Ok(json!(is_command_correlation_id_within_limit(string(

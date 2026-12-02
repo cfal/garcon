@@ -1,0 +1,4 @@
+{
+  "exactErrorText": ["expandTemplate"],
+  "legacyReturnedErrors": ["new TemplateExpansionTooLongError"]
+}

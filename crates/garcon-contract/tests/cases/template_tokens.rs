@@ -50,9 +50,11 @@ fn template_tokens_cases_match() {
                 )
             }
             "new TemplateExpansionTooLongError" => {
-                Ok(out_of_space(TemplateExpansionTooLongError {
+                let mut returned = out_of_space(TemplateExpansionTooLongError {
                     max_length: javascript_number(function, args.first())?,
-                }))
+                });
+                returned["$"] = json!("returned-error");
+                Ok(returned)
             }
             _ => Err(CaseError::unhandled(function)),
         },

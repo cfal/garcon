@@ -1,10 +1,7 @@
 //! Replays the original's GitHub CLI mappers, classifier, and diff parser.
 
 use garcon_base::errors::{ErrorInput, NamedError};
-use garcon_cases::{
-    CaseError, ReplayOptions, ResultOrderException, javascript_number, markers, replay,
-    replay_with_options, text, unknown,
-};
+use garcon_cases::{CaseError, javascript_number, markers, replay, text, unknown};
 use garcon_contract::git_error::GitServiceError;
 use garcon_interface::resources::ExecutorResult;
 use garcon_runtime::gh::gh_error_classifier::classify_gh_error;
@@ -129,27 +126,7 @@ fn dispatch(function: &str, args: &[Value]) -> Result<Value, CaseError> {
 
 #[test]
 fn recorded_gh_mappers_match() {
-    const REASON: &str =
-        "pass-through of the upstream response's own object; key order is the upstream's";
-    replay_with_options(
-        format!("{CASES}/mappers"),
-        ReplayOptions {
-            result_order_exceptions: &[
-                ResultOrderException {
-                    function: "buildReviewTarget",
-                    path: "$.result.viewer",
-                    reason: REASON,
-                },
-                ResultOrderException {
-                    function: "buildReviewTarget",
-                    path: "$.result.markedComments[*].author",
-                    reason: REASON,
-                },
-            ],
-            ..Default::default()
-        },
-        dispatch,
-    );
+    replay(format!("{CASES}/mappers"), dispatch);
 }
 
 #[test]

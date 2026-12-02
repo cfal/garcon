@@ -1,13 +1,14 @@
 //! Replaying a recording against a port through a dispatcher.
 
+use std::borrow::Cow;
 use std::path::Path;
 
 use serde_json::{Map, Value, json};
 
 use crate::compare::{self, Difference};
+use crate::comparison_policy::ComparisonPolicy;
 use crate::manifest::{self, RecordedCase};
 use crate::markers;
-use crate::result_order::{OrderExceptions, ResultOrderException};
 
 /// How many failing cases are listed before the grouped differences.
 const LISTED_FAILURES: usize = 50;
@@ -33,8 +34,8 @@ enum Outcome {
 }
 
 impl CaseError {
-    /// An `Error` the original threw, with its `name`, its `message`, and its
-    /// own enumerable properties such as `code` and `status`.
+    /// A rejection with a diagnostic name, message, and domain properties
+    /// such as `code` and `status`.
     pub fn new(name: impl Into<String>, message: impl Into<String>) -> Self {
         Self {
             outcome: Outcome::Error {
@@ -95,6 +96,14 @@ impl CaseError {
             Outcome::Unhandled | Outcome::Undeliverable(_) => Value::Null,
         }
     }
+
+    /// Encodes an Error value returned by a function, rather than a rejection.
+    pub fn into_returned(self) -> Value {
+        assert!(matches!(self.outcome, Outcome::Error { .. }));
+        let mut value = self.recorded();
+        value["$"] = json!("returned-error");
+        value
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -129,12 +138,15 @@ fn in_case(difference: Difference) -> Difference {
 fn check_result(
     case: &RecordedCase,
     actual: &Value,
+    rejected: bool,
+    policy: &ComparisonPolicy,
     known_differences: &mut usize,
-    exceptions: &mut OrderExceptions<'_>,
 ) -> Option<Difference> {
-    let original = compare::first_difference(&case.result, actual);
-    let expected = if let Some(known) = &case.known {
-        if original.is_none() {
+    let legacy_return = policy.legacy_returns_error(&case.function);
+    let (expected, expected_rejected) = recorded_outcome(&case.result, legacy_return);
+    let original_kind = outcome_difference(&expected, expected_rejected, rejected, true);
+    if let Some(known) = &case.known {
+        if original_kind.is_none() && compare::first_difference(&expected, actual).is_none() {
             return Some(Difference {
                 path: "$.result".to_owned(),
                 kind: "stale-known-difference",
@@ -142,25 +154,80 @@ fn check_result(
                 actual: "matches the original recording".to_owned(),
             });
         }
-        if let Some(difference) = compare::first_difference_exact(&known.result, actual) {
+        let (approved, approved_rejected) = recorded_outcome(&known.result, legacy_return);
+        if let Some(difference) = outcome_difference(&approved, approved_rejected, rejected, false)
+            .or_else(|| compare::first_difference_exact(&approved, actual))
+            .or_else(|| compare::first_key_order_difference(&approved, actual))
+        {
             return Some(in_case(difference));
         }
-        &known.result
-    } else {
-        if let Some(difference) = original {
-            return Some(in_case(difference));
-        }
-        &case.result
-    };
-    if let Some(difference) = compare::first_key_order_difference(expected, actual, |path| {
-        exceptions.visit(&case.function, path)
-    }) {
+        *known_differences += 1;
+        return None;
+    }
+    if let Some(difference) = original_kind {
         return Some(in_case(difference));
     }
-    if case.known.is_some() {
-        *known_differences += 1;
+    let keep_text = policy.keeps_error_text(&case.function);
+    let expected = rejection_fields(&expected, expected_rejected, keep_text);
+    let actual = rejection_fields(actual, rejected, keep_text);
+    compare::first_difference(&expected, &actual)
+        .or_else(|| {
+            if policy.orders_result(&case.function) {
+                compare::ordered_result_difference(&expected, &actual, |field| {
+                    policy.orders_fields_below(&case.function, field)
+                })
+            } else {
+                None
+            }
+        })
+        .map(in_case)
+}
+
+fn recorded_outcome(result: &Value, legacy_return: bool) -> (Cow<'_, Value>, bool) {
+    match markers::kind(result) {
+        Some(kind @ ("returned-error" | "rejection")) => {
+            let mut value = result.clone();
+            value["$"] = json!("error");
+            (Cow::Owned(value), kind == "rejection")
+        }
+        Some("error") => (Cow::Borrowed(result), !legacy_return),
+        Some("throw") => (Cow::Borrowed(result), true),
+        _ => (Cow::Borrowed(result), false),
     }
-    None
+}
+
+fn outcome_difference(
+    expected: &Value,
+    expected_rejected: bool,
+    rejected: bool,
+    allow_wildcard: bool,
+) -> Option<Difference> {
+    if expected_rejected == rejected || (allow_wildcard && compare::is_unconstrained(expected)) {
+        return None;
+    }
+    let describe = |rejected| if rejected { "rejected" } else { "accepted" }.to_owned();
+    Some(Difference {
+        path: "$".to_owned(),
+        kind: "type",
+        expected: describe(expected_rejected),
+        actual: describe(rejected),
+    })
+}
+
+fn rejection_fields(result: &Value, rejected: bool, keep_text: bool) -> Cow<'_, Value> {
+    if rejected && markers::kind(result) == Some("error") {
+        let mut fields = result
+            .as_object()
+            .expect("error marker is an object")
+            .clone();
+        fields.shift_remove("name");
+        if !keep_text {
+            fields.shift_remove("message");
+        }
+        Cow::Owned(Value::Object(fields))
+    } else {
+        Cow::Borrowed(result)
+    }
 }
 
 fn wildcard_cases(recording: &manifest::Recording) -> impl Iterator<Item = (&str, Vec<String>)> {
@@ -174,7 +241,6 @@ fn check<'a, F>(
     recording: &'a manifest::Recording,
     dispatch: &mut F,
     with_wildcards: usize,
-    exceptions: &mut OrderExceptions<'_>,
 ) -> Report<'a>
 where
     F: FnMut(&str, &[Value]) -> Result<Value, CaseError>,
@@ -183,11 +249,25 @@ where
     let mut known_differences = 0;
     for case in &recording.cases {
         let difference = match dispatch(&case.function, &case.args) {
-            Ok(value) => check_result(case, &value, &mut known_differences, exceptions),
+            Ok(value) => {
+                // Some dispatchers build the legacy rejection marker directly.
+                let (value, rejected) = recorded_outcome(&value, false);
+                check_result(
+                    case,
+                    &value,
+                    rejected,
+                    &recording.policy,
+                    &mut known_differences,
+                )
+            }
             Err(error) => match &error.outcome {
-                Outcome::Error { .. } | Outcome::Thrown(_) => {
-                    check_result(case, &error.recorded(), &mut known_differences, exceptions)
-                }
+                Outcome::Error { .. } | Outcome::Thrown(_) => check_result(
+                    case,
+                    &error.recorded(),
+                    true,
+                    &recording.policy,
+                    &mut known_differences,
+                ),
                 Outcome::Unhandled => Some(Difference {
                     path: "$".to_owned(),
                     kind: "unhandled",
@@ -298,10 +378,13 @@ fn render(report: &Report<'_>) -> String {
 
 /// Calls `dispatch` for every recorded case of `cases_dir` with the case's
 /// function name and arguments, and compares what it returns with the
-/// recorded result, including object key order. Prints the first difference
-/// of each failing case and groups differences by path and kind, then panics
-/// unless every case matches. An approved `known-differences.jsonl` entry must
-/// match the port's result exactly and fails if the result matches the original again.
+/// recorded result. Objects are unordered by default; rejection diagnostics
+/// compare domain fields, not engine names or messages. A corpus can opt into
+/// result key order or exact error text in `comparison.json`. Prints the first
+/// difference of each failing case and groups differences by path and kind,
+/// then panics unless every case matches. An approved `known-differences.jsonl`
+/// entry must match the port's result exactly and fails if the result matches
+/// the original again.
 /// An edited case file, an unhandled function, or a wildcard result fails.
 pub fn replay<F>(cases_dir: impl AsRef<Path>, dispatch: F) -> Stats
 where
@@ -315,38 +398,11 @@ where
 pub fn replay_with_expected_wildcards<F>(
     cases_dir: impl AsRef<Path>,
     expected_wildcards: usize,
-    dispatch: F,
-) -> Stats
-where
-    F: FnMut(&str, &[Value]) -> Result<Value, CaseError>,
-{
-    replay_with_options(
-        cases_dir,
-        ReplayOptions {
-            expected_wildcards,
-            ..Default::default()
-        },
-        dispatch,
-    )
-}
-
-#[derive(Debug, Clone, Copy, Default)]
-pub struct ReplayOptions<'a> {
-    pub expected_wildcards: usize,
-    pub result_order_exceptions: &'a [ResultOrderException<'a>],
-}
-
-/// Replays with explicitly scoped result order exceptions. Each exception
-/// must match at least one structurally comparable result subtree.
-pub fn replay_with_options<F>(
-    cases_dir: impl AsRef<Path>,
-    options: ReplayOptions<'_>,
     mut dispatch: F,
 ) -> Stats
 where
     F: FnMut(&str, &[Value]) -> Result<Value, CaseError>,
 {
-    let mut exceptions = OrderExceptions::new(options.result_order_exceptions);
     let recording =
         manifest::read(cases_dir.as_ref()).unwrap_or_else(|message| panic!("{message}"));
     let mut count = 0;
@@ -354,20 +410,12 @@ where
         println!("  WILDCARD {case} at {}", paths.join(", "));
         count += 1;
     }
-    let expected_wildcards = options.expected_wildcards;
     assert!(
         count == expected_wildcards,
         "{}: expected {expected_wildcards} wildcard cases, found {count}",
         recording.module,
     );
-    let report = check(&recording, &mut dispatch, count, &mut exceptions);
-    let unused = exceptions.report();
-    assert!(
-        unused.is_empty(),
-        "{}\nUnused result key-order exceptions: {}",
-        render(&report),
-        unused.join("; ")
-    );
+    let report = check(&recording, &mut dispatch, count);
     if report.failures.is_empty() {
         println!("{}", summary(&report));
         return report.stats;
@@ -385,27 +433,101 @@ mod tests {
     where
         F: FnMut(&str, &[Value]) -> Result<Value, CaseError>,
     {
-        super::check(
-            recording,
-            dispatch,
-            wildcard_cases(recording).count(),
-            &mut OrderExceptions::new(&[]),
-        )
+        super::check(recording, dispatch, wildcard_cases(recording).count())
     }
 
     #[test]
-    fn replay_reports_key_order_after_checking_values() {
-        let (_dir, recording) = recording(&[
+    fn replay_compares_objects_structurally_and_arrays_in_order() {
+        let (_dir, recording) = recording(
+            &["reordered", "missing", "extra", "changed", "array"]
+                .map(|function| (function, json!([]), json!({"z": [1, 2], "a": 3}))),
+        );
+        let report = check(&recording, &mut |function, _| {
+            Ok(match function {
+                "reordered" => json!({"a": 3, "z": [1, 2]}),
+                "missing" => json!({"z": [1, 2]}),
+                "extra" => json!({"a": 3, "b": false, "z": [1, 2]}),
+                "changed" => json!({"a": 4, "z": [1, 2]}),
+                _ => json!({"a": 3, "z": [2, 1]}),
+            })
+        });
+        assert_eq!(
+            report
+                .failures
+                .iter()
+                .map(|failure| (
+                    failure.case.function.as_str(),
+                    failure.difference.path.as_str(),
+                    failure.difference.kind
+                ))
+                .collect::<Vec<_>>(),
+            [
+                ("missing", "$.result.a", "missing"),
+                ("extra", "$.result.b", "extra"),
+                ("changed", "$.result.a", "value"),
+                ("array", "$.result.z[0]", "value"),
+            ]
+        );
+    }
+
+    #[test]
+    fn rejection_compares_domain_fields_but_not_the_engine_diagnostic() {
+        let original = json!({
+            "$": "error", "name": "TypeError", "message": "Bun parser diagnostic",
+            "properties": {"code": "INVALID", "status": 400},
+        });
+        let (_dir, recording) = recording(
+            &["equivalent", "code", "status", "returned"]
+                .map(|function| (function, json!([]), original.clone())),
+        );
+        let report = check(&recording, &mut |function, _| {
+            if function == "returned" {
+                return Ok(CaseError::new("TypeError", "Bun parser diagnostic")
+                    .with_property("code", "INVALID")
+                    .with_property("status", 400)
+                    .into_returned());
+            }
+            Err(CaseError::new("ValidationError", "Rust parser diagnostic")
+                .with_property(
+                    "code",
+                    if function == "code" {
+                        "WRONG"
+                    } else {
+                        "INVALID"
+                    },
+                )
+                .with_property("status", if function == "status" { 500 } else { 400 }))
+        });
+        assert_eq!(
+            report
+                .failures
+                .iter()
+                .map(|failure| (
+                    failure.case.function.as_str(),
+                    failure.difference.path.as_str()
+                ))
+                .collect::<Vec<_>>(),
+            [
+                ("code", "$.result.properties.code"),
+                ("status", "$.result.properties.status"),
+                ("returned", "$.result"),
+            ]
+        );
+    }
+
+    #[test]
+    fn replay_reports_marked_key_order_after_checking_values() {
+        let (dir, _) = recording(&[
             ("orderOnly", json!([]), json!({"z": 1, "a": 2})),
             ("valueAndOrder", json!([]), json!({"z": 1, "a": 2})),
         ]);
+        let recording = policy(dir.path(), &json!({"orderedResults": ["*"]}));
         let report = super::check(
             &recording,
             &mut |function, _| {
                 Ok(json!({"a": 2, "z": if function == "orderOnly" { 1 } else { 7 }}))
             },
             0,
-            &mut OrderExceptions::new(&[]),
         );
         assert_eq!(report.stats.passed, 0);
         assert_eq!(report.failures[0].case.function, "orderOnly");
@@ -416,100 +538,110 @@ mod tests {
 
     #[test]
     #[should_panic(expected = "FAIL parse#0 at $.result.items[0] (key-order)")]
-    fn plain_replay_rejects_out_of_order_integer_keys_in_nested_serialized_results() {
+    fn marked_replay_rejects_out_of_order_integer_keys_in_nested_serialized_results() {
         let (dir, _) = recording(&[(
             "parse",
             json!([]),
             json!({"items": [{"2": 2, "11": 11, "a": 0}]}),
         )]);
+        policy(dir.path(), &json!({"orderedResults": ["parse"]}));
         replay(dir.path(), |_, _| {
             Ok(json!({"items": [{"11": 11, "2": 2, "a": 0}]}))
         });
     }
 
     #[test]
-    fn exceptions_only_cover_the_function_and_result_subtree_they_name() {
-        let snapshot = json!({"z": 1, "a": {"z": 2, "a": 3}});
-        let reordered = json!({"a": {"a": 3, "z": 2}, "z": 1});
-        let stable_outer = json!({"connection": snapshot, "outer": true});
-        let (_dir, recording) = recording(&[
-            ("parseUpdate", json!([]), stable_outer.clone()),
-            (
-                "parseUpdate",
-                json!(["reorder outer"]),
-                json!({"outer": true, "connection": snapshot}),
-            ),
-            ("other", json!([]), stable_outer),
-            ("parseSnapshot", json!([]), snapshot.clone()),
-            ("parseAll", json!([]), json!([snapshot, snapshot])),
-            (
-                "parseSnapshot",
-                json!(["wrong value"]),
-                json!({"stays": true}),
-            ),
+    fn an_order_marker_only_applies_to_its_function() {
+        let (dir, _) = recording(&[
+            ("ordered", json!([]), json!({"rows": [{"z": 1, "a": 2}]})),
+            ("unordered", json!([]), json!({"rows": [{"z": 1, "a": 2}]})),
         ]);
-        let entries = [
-            ResultOrderException {
-                function: "parseUpdate",
-                path: "$.result.connection",
-                reason: "Caller-owned connection.",
-            },
-            ResultOrderException {
-                function: "parseSnapshot",
-                path: "$.result",
-                reason: "Caller-owned snapshot.",
-            },
-            ResultOrderException {
-                function: "parseAll",
-                path: "$.result[*]",
-                reason: "Caller-owned elements.",
-            },
-        ];
-        let mut exceptions = OrderExceptions::new(&entries);
-        let report = super::check(
-            &recording,
-            &mut |function, args| {
-                Ok(match function {
-                    "parseUpdate" | "other" => json!({"connection": reordered, "outer": true}),
-                    "parseSnapshot" if args.is_empty() => reordered.clone(),
-                    "parseAll" => json!([reordered, reordered]),
-                    _ => json!({"stays": false}),
-                })
-            },
-            0,
-            &mut exceptions,
-        );
-        assert_eq!(report.failures.len(), 3);
-        assert_eq!(report.failures[2].difference.path, "$.result.stays");
-        assert_eq!(
-            report
-                .failures
-                .iter()
-                .filter(|issue| issue.difference.kind == "key-order")
-                .map(|issue| issue.difference.path.as_str())
-                .collect::<Vec<_>>(),
-            ["$.result", "$.result.connection",]
-        );
-        assert!(exceptions.report().is_empty());
+        let recording = policy(dir.path(), &json!({"orderedResults": ["ordered"]}));
+        let report = check(&recording, &mut |_, _| {
+            Ok(json!({"rows": [{"a": 2, "z": 1}]}))
+        });
+        assert_eq!(report.stats.passed, 1);
+        assert_eq!(report.failures[0].case.function, "ordered");
+        assert_eq!(report.failures[0].difference.path, "$.result.rows[0]");
     }
 
     #[test]
-    #[should_panic(
-        expected = "Unused result key-order exceptions: parse at $.result.removed (Passed through.)"
-    )]
-    fn fails_an_unused_order_exception() {
-        let (dir, _) = recording(&[("parse", json!([]), json!({"renamed": {"x": 1}}))]);
-        replay_with_options(
+    fn an_ordered_envelope_can_embed_an_unordered_caller_owned_field() {
+        let (dir, _) = recording(&[
+            (
+                "envelope",
+                json!(["receipt"]),
+                json!({"id": 5, "receipt": {"z": 1, "a": 2}}),
+            ),
+            (
+                "envelope",
+                json!(["outer"]),
+                json!({"id": 5, "receipt": {"z": 1, "a": 2}}),
+            ),
+            (
+                "envelope",
+                json!(["value"]),
+                json!({"id": 5, "receipt": {"z": 1, "a": 2}}),
+            ),
+        ]);
+        let recording = policy(
             dir.path(),
-            ReplayOptions {
-                result_order_exceptions: &[ResultOrderException {
-                    function: "parse",
-                    path: "$.result.removed",
-                    reason: "Passed through.",
-                }],
-                ..Default::default()
-            },
-            |_, _| Ok(json!({"renamed": {"x": 1}})),
+            &json!({
+                "orderedResults": ["envelope"],
+                "unorderedResultFields": {"envelope": ["receipt"]}
+            }),
+        );
+        let report = check(&recording, &mut |_, args| {
+            Ok(match args[0].as_str() {
+                Some("receipt") => json!({"id": 5, "receipt": {"a": 2, "z": 1}}),
+                Some("outer") => json!({"receipt": {"z": 1, "a": 2}, "id": 5}),
+                _ => json!({"id": 5, "receipt": {"a": 3, "z": 1}}),
+            })
+        });
+        assert_eq!(report.stats.passed, 1);
+        assert_eq!(report.failures[0].difference.kind, "key-order");
+        assert_eq!(report.failures[1].difference.path, "$.result.receipt.a");
+    }
+
+    #[test]
+    fn rejects_a_marker_that_selects_no_applicable_case() {
+        let (dir, _) = recording(&[("parse", json!([]), json!("serialized text"))]);
+        std::fs::write(
+            dir.path().join("comparison.json"),
+            r#"{"orderedResults":["parse"]}"#,
+        )
+        .unwrap();
+        assert!(matches!(manifest::read(dir.path()), Err(error)
+            if error.contains("orderedResults: no applicable result for parse")));
+    }
+
+    #[test]
+    fn serialized_json_and_nested_error_values_do_not_get_relaxed() {
+        let (_dir, recording) = recording(&[
+            ("bytes", json!([]), json!(r#"{"z":1,"a":2}"#)),
+            (
+                "nested",
+                json!([]),
+                json!({"$":"error", "name":"Outer", "message":"ignored", "properties":{
+                    "cause":{"$":"error", "name":"Inner", "message":"caller-read", "properties":{}}
+                }}),
+            ),
+        ]);
+        let report = check(&recording, &mut |function, _| {
+            if function == "bytes" {
+                return Ok(json!(r#"{"a":2,"z":1}"#));
+            }
+            Err(
+                CaseError::new("Outer", "different outer text").with_property(
+                    "cause",
+                    json!({"$":"error", "name":"Inner", "message":"changed", "properties":{}}),
+                ),
+            )
+        });
+        assert_eq!(report.failures[0].difference.path, "$.result");
+        assert_eq!(
+            report.failures[1].difference.path,
+            "$.result.properties.cause.message"
         );
     }
 
@@ -541,6 +673,12 @@ mod tests {
 
     fn echo(_function: &str, args: &[Value]) -> Result<Value, CaseError> {
         Ok(args.to_vec().into())
+    }
+
+    fn policy(directory: &Path, policy: &Value) -> manifest::Recording {
+        std::fs::write(directory.join("comparison.json"), policy.to_string())
+            .expect("the comparison policy file");
+        manifest::read(directory).expect("the comparison policy applies to the recording")
     }
 
     #[test]
@@ -680,6 +818,14 @@ mod tests {
             Err(CaseError::unhandled(fn_name))
         });
         assert_eq!(absent.failures[0].difference.kind, "unhandled");
+        let changed = check(&recording, &mut |_, _| {
+            Err(CaseError::new("Other", "approved").with_property("status", 409))
+        });
+        assert_eq!(changed.failures[0].difference.path, "$.result.name");
+        let changed = check(&recording, &mut |_, _| {
+            Err(CaseError::new("Error", "different").with_property("status", 409))
+        });
+        assert_eq!(changed.failures[0].difference.path, "$.result.message");
     }
 
     #[test]
@@ -758,14 +904,15 @@ mod tests {
     }
 
     #[test]
-    fn an_error_matches_only_the_same_error() {
+    fn marked_error_text_is_compared_without_the_javascript_class() {
         let thrown = json!({
             "$": "error",
             "name": "DomainError",
             "message": "nope",
             "properties": { "code": "E_X", "status": 404 },
         });
-        let (_directory, recording) = recording(&[("f", json!([1]), thrown.clone())]);
+        let (directory, _) = recording(&[("f", json!([1]), thrown)]);
+        let recording = policy(directory.path(), &json!({"exactErrorText": ["f"]}));
         let same = || {
             CaseError::new("DomainError", "nope")
                 .with_property("code", "E_X")
@@ -791,10 +938,10 @@ mod tests {
                 .with_property("status", 404)
         };
         assert_eq!(
-            check(&recording, &mut |_, _| Err(other_name())).failures[0]
-                .difference
-                .path,
-            "$.result.name"
+            check(&recording, &mut |_, _| Err(other_name()))
+                .stats
+                .passed,
+            1
         );
 
         let no_status = || CaseError::new("DomainError", "nope").with_property("code", "E_X");
@@ -834,18 +981,22 @@ mod tests {
             (
                 "g",
                 json!([]),
-                json!({ "$": "error", "name": "Error", "message": "returned", "properties": {} }),
+                json!({ "$": "returned-error", "name": "Error", "message": "returned", "properties": {} }),
             ),
         ]);
         let report = check(&recording, &mut |function, _| match function {
             "f" => Err(CaseError::thrown("boom")),
-            _ => Ok(
-                json!({ "$": "error", "name": "Error", "message": "returned", "properties": {} }),
-            ),
+            _ => Ok(CaseError::new("Error", "returned").into_returned()),
         });
         assert_eq!(report.failures.len(), 0);
         let report = check(&recording, &mut echo);
         assert_eq!(report.failures.len(), 2);
+        let report = check(&recording, &mut |function, _| match function {
+            "f" => Err(CaseError::thrown("changed")),
+            _ => Err(CaseError::new("Error", "returned")),
+        });
+        assert_eq!(report.failures[0].difference.path, "$.result.value");
+        assert_eq!(report.failures[1].difference.path, "$.result");
     }
 
     #[test]

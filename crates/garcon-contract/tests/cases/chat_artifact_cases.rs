@@ -86,7 +86,7 @@ fn chat_export_contract_cases_match() {
                     text(function, args.first())?.ok_or_else(|| CaseError::unhandled(function))?;
                 let error = TranscriptExportContractError::new(message);
                 Ok(
-                    json!({"$": "error", "name": TranscriptExportContractError::NAME, "message": error.to_string(), "properties": {}}),
+                    json!({"$": "returned-error", "name": TranscriptExportContractError::NAME, "message": error.to_string(), "properties": {}}),
                 )
             }
             "isTranscriptExportFormat" => Ok(json!(is_transcript_export_format(&input).is_some())),
@@ -123,7 +123,7 @@ fn chat_handoff_artifact_cases_match() {
                     text(function, args.first())?.ok_or_else(|| CaseError::unhandled(function))?;
                 let error = ChatHandoffArtifactContractError::new(message);
                 Ok(
-                    json!({"$": "error", "name": ChatHandoffArtifactContractError::NAME, "message": error.to_string(), "properties": {}}),
+                    json!({"$": "returned-error", "name": ChatHandoffArtifactContractError::NAME, "message": error.to_string(), "properties": {}}),
                 )
             }
             _ => Err(CaseError::unhandled(function)),

@@ -1,0 +1,4 @@
+{
+  "exactErrorText": ["expandScheduledSnippetTemplate", "expandSnippetTemplate"],
+  "legacyReturnedErrors": ["new SnippetExpansionError", "new ScheduledSnippetBoundaryError"]
+}

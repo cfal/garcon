@@ -137,16 +137,19 @@ describe('encodeCall', () => {
     });
   });
 
-  test('encodes a thrown Error as an error marker and any other thrown value as itself', () => {
+  test('distinguishes returned Errors, rejected Errors, and other thrown values', () => {
     const error = Object.assign(new RangeError('too long'), { limit: 10 });
     expect(encodeCall([], { kind: 'throw', value: error })).toEqual({
       ok: true,
       args: [],
-      result: { $: 'error', name: 'RangeError', message: 'too long', properties: { limit: 10 } },
+      result: { $: 'rejection', name: 'RangeError', message: 'too long', properties: { limit: 10 } },
     });
     expect(encodeCall([], { kind: 'throw', value: 'plain' })).toEqual({ ok: true, args: [], result: { $: 'throw', value: 'plain' } });
-    // Returned, the same Error is a value like any other.
-    expect(encodeCall([], { kind: 'return', value: error })).toEqual(encodeCall([], { kind: 'throw', value: error }));
+    expect(encodeCall([], { kind: 'return', value: error })).toEqual({
+      ok: true,
+      args: [],
+      result: { $: 'returned-error', name: 'RangeError', message: 'too long', properties: { limit: 10 } },
+    });
   });
 
   test('says whether the arguments or the outcome could not be encoded', () => {

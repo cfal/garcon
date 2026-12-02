@@ -2,9 +2,7 @@ use garcon_agent_codex::user_input::{
     CodexUserInputError, codex_historical_question_result, codex_historical_user_input,
     codex_user_input_message, codex_user_input_response,
 };
-use garcon_cases::{
-    CaseError, ReplayOptions, ResultOrderException, markers, replay_with_options, text, unknown,
-};
+use garcon_cases::{CaseError, markers, replay, text, unknown};
 use garcon_contract::chat_types::{
     AskUserQuestionPrompt, ToolUseChatMessage, parse_tool_use_message,
 };
@@ -23,23 +21,8 @@ fn tool_value(tool: ToolUseChatMessage) -> Value {
 
 #[test]
 fn synchronous_questions_and_historical_answers_match_recorded_cases() {
-    let stats = replay_with_options(
+    let stats = replay(
         concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cases/user-input"),
-        ReplayOptions {
-            result_order_exceptions: &[
-                ResultOrderException {
-                    function: "codexUserInputMessage",
-                    path: "$.result.fields.questions[*]",
-                    reason: "Codex creates its options last; the shared parser writes them before header",
-                },
-                ResultOrderException {
-                    function: "codexHistoricalUserInput",
-                    path: "$.result.fields.questions[*]",
-                    reason: "Codex creates its options last; the shared parser writes them before header",
-                },
-            ],
-            ..Default::default()
-        },
         |function, args| {
             Ok(match function {
                 "codexUserInputMessage" => {

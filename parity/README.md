@@ -13,6 +13,42 @@ bun run parity:replay:native
 For a release binary outside the default target directory, use
 `bun parity/cli.ts replay --build "$CARGO_TARGET_DIR/release/garcon-server" --report parity/replay-report-native.md`.
 CI replays the shipped binary the same way from `target/dist`.
+
+## Recorded Unit Cases
+
+Unit replay compares results structurally. JSON object members are unordered;
+array elements, serialized strings, digests, and encoded byte values are not.
+It distinguishes acceptance from rejection, compares all recorded properties
+of a thrown Error (including domain code, status, and details), and ignores its
+top-level JavaScript name and diagnostic text by default. Returned Errors,
+nested Error values, and non-Error thrown payloads are still compared as
+values. Scenario and suite-trace comparisons are unchanged.
+
+A corpus can place `comparison.json` next to `manifest.json` and
+`cases.jsonl`:
+
+```json
+{
+  "orderedResults": ["serializeEnvelope"],
+  "exactErrorText": ["validateRequest"]
+}
+```
+
+Use `orderedResults` when an object stands in for bytes whose property order
+is part of the contract; prefer recording the actual serialized string when
+available. Use `exactErrorText` when an Error's message is displayed or
+published, rather than just describing an internal rejection. A sole `"*"`
+selects the whole corpus for either rule. `legacyReturnedErrors` names
+functions whose old top-level Error marker represents a successful return;
+new recordings distinguish returned and thrown Errors directly.
+
+For an ordered result that embeds a caller-owned object, use
+`unorderedResultFields` to map the function name to top-level fields whose
+contents still compare structurally. The envelope's own keys stay ordered.
+
+The recorder retains comparison metadata and raw diagnostics. The case
+checksum, wildcard controls, and exact native known-difference approvals
+continue to apply.
 `--build` always selects the native approvals; without it, the original
 must match its recording without approvals. Rust is launched directly with
 no controller selector. The TypeScript original remains the reference,

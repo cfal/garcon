@@ -19,9 +19,10 @@ fn dispatch_git_error(function: &str, args: &[Value]) -> Result<Value, CaseError
             let message =
                 text(function, args.get(1))?.ok_or_else(|| CaseError::unhandled(function))?;
             let error = GitServiceError::new(code, message);
-            Err(CaseError::new("GitServiceError", error.message)
+            Ok(CaseError::new("GitServiceError", error.message)
                 .with_property("code", error.code.as_str())
-                .with_property("status", error.status))
+                .with_property("status", error.status)
+                .into_returned())
         }
         _ => Err(CaseError::unhandled(function)),
     }

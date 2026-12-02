@@ -103,7 +103,9 @@ function encodeFields(
   return encodedProperties(keys.map((key) => [key, encodeInto(record[key], childPath(path, key), seen, instances)]));
 }
 
-export function encodeError(error: Error, path: string, seen: Set<object>, instances = false): Json {
+type ErrorMarker = { $: string; name: Json; message: Json; properties: Json };
+
+export function encodeError(error: Error, path: string, seen: Set<object>, instances = false): ErrorMarker {
   const keys = Object.getOwnPropertyNames(error).filter((key) => !ERROR_KEYS_APART.has(key));
   const properties = encodeFields(error, keys, `${path}.properties`, seen, instances);
   return { [MARKER]: 'error', name: encodeString(String(error.name)), message: encodeString(String(error.message)), properties };
@@ -113,7 +115,7 @@ export function encodeError(error: Error, path: string, seen: Set<object>, insta
 // properties; anything else as the value itself.
 function encodeThrown(value: unknown, path: string, seen: Set<object>, instances: boolean): Json {
   return value instanceof Error
-    ? encodeError(value, path, seen, instances)
+    ? { ...encodeError(value, path, seen, instances), [MARKER]: 'rejection' }
     : { [MARKER]: 'throw', value: encodeInto(value, path, seen, instances) };
 }
 
@@ -226,7 +228,9 @@ export function decode(value: Json): unknown {
     }
     case 'map': return new Map((value.value as Json[]).map((entry) => (entry as Json[]).map(decode) as [unknown, unknown]));
     case 'set': return new Set((value.value as Json[]).map(decode));
-    case 'error': return decodeError(value);
+    case 'error':
+    case 'rejection':
+    case 'returned-error': return decodeError(value);
     // The wrapped object has a `$` property of its own, which is data here.
     case 'object': return Object.fromEntries(
       Object.entries(value.value as Record<string, Json>).map(([key, item]) => [key, decode(item)]),
@@ -264,7 +268,9 @@ export function encodeOutcome(outcome: Outcome, instances = false): EncodedValue
   try {
     const result = outcome.kind === 'throw'
       ? encodeThrown(outcome.value, '$.result', seen, instances)
-      : encodeInto(outcome.value, '$.result', seen, instances);
+      : outcome.value instanceof Error
+        ? { ...encodeError(outcome.value, '$.result', seen, instances), [MARKER]: 'returned-error' }
+        : encodeInto(outcome.value, '$.result', seen, instances);
     return { ok: true, value: result };
   } catch (error) {
     const failure = error instanceof NotEncodable

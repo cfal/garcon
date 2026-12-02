@@ -82,7 +82,7 @@ test('records thrown instances and Error properties with the opt-in, including t
   const thrown = recording.cases.filter((entry) => entry.fn === 'throwWithInstance');
   const instance = { $: 'instance', name: 'Reply' };
   expect(thrown.filter((entry) => entry.origin === 'test').map((entry) => entry.result)).toMatchObject([
-    { $: 'error', name: 'TypeError', message: 'invalid reply', properties: { reply: instance } },
+    { $: 'rejection', name: 'TypeError', message: 'invalid reply', properties: { reply: instance } },
     { $: 'throw', value: instance },
   ]);
   expect(thrown.some((entry) => entry.origin.startsWith('trap:'))).toBe(true);
@@ -139,7 +139,7 @@ describe('captureTests', () => {
         { $: 'date', value: '2026-11-27T10:11:12.000Z' }, { $: 'map', value: [['a', 1]] }, { $: 'set', value: [1, 2] },
         { $: 'bytes', value: 'AQID' }, { $: 'bytes', value: 'aGk=', buffer: true }, { $: 'bigint', value: '10' },
       ])}`,
-      'reject ["E_X"] => {"$":"error","name":"Error","message":"rejected E_X","properties":{"code":"E_X","status":418}}',
+      'reject ["E_X"] => {"$":"rejection","name":"Error","message":"rejected E_X","properties":{"code":"E_X","status":418}}',
       'refuse ["plain"] => {"$":"throw","value":"plain"}',
       'later ["z"] => "later z"',
       'wrap! result $.result: a Thing instance at parity/src/__tests__/fixtures/unit/functions.calls.ts:16:10',
@@ -165,10 +165,10 @@ describe('captureTests', () => {
       'Ticket.parse [""] => null',
       'new Ticket! result $.result: a Ticket instance at parity/src/__tests__/fixtures/unit/classes.calls.ts:9:14',
       'new Ticket! result $.result: a Ticket instance at parity/src/__tests__/fixtures/unit/classes.calls.ts:10:14',
-      'new Ticket ["throws"] => {"$":"error","name":"RangeError","message":"bad text","properties":{}}',
-      'Ticket.fail ["E_X"] => {"$":"error","name":"DomainError","message":"failed E_X","properties":{"code":"E_X","status":400}}',
+      'new Ticket ["throws"] => {"$":"rejection","name":"RangeError","message":"bad text","properties":{}}',
+      'Ticket.fail ["E_X"] => {"$":"rejection","name":"DomainError","message":"failed E_X","properties":{"code":"E_X","status":400}}',
       // `Ticket.fail` constructs the other export through the module's binding.
-      'new DomainError ["failed E_X","E_X"] => {"$":"error","name":"DomainError","message":"failed E_X","properties":{"code":"E_X","status":400}}',
+      'new DomainError ["failed E_X","E_X"] => {"$":"returned-error","name":"DomainError","message":"failed E_X","properties":{"code":"E_X","status":400}}',
       'Ticket.parse ["u"] => {"text":"u","kind":"ticket"}',
     ]);
   });
@@ -466,6 +466,65 @@ describe('a guard', () => {
 });
 
 describe('replayUnit', () => {
+  test('compares rejections by their domain fields, not their engine text or name', async () => {
+    const directory = await temporary();
+    const original = { $: 'error', name: 'TypeError', message: 'engine text', properties: { code: 'E_X', status: 418 } };
+    await writeCases(directory, [
+      { id: 'reject#0', fn: 'reject', args: ['E_X'], result: original, origin: 'test' },
+      { id: 'reject#1', fn: 'reject', args: ['E_X'], result: { ...original, properties: { ...original.properties, code: 'E_WRONG' } }, origin: 'test' },
+      { id: 'reject#2', fn: 'reject', args: ['E_X'], result: 'accepted', origin: 'test' },
+    ], { module: fixture('functions.ts'), tests: [], inputs: null, guards: [], jsonArguments: [], bunVersion, notCaptured: [] });
+    expect((await replayUnit(repoRoot, directory)).cases.map((entry) => entry.difference?.path ?? null))
+      .toEqual([null, '$.properties.code', '$']);
+    await writeFile(join(directory, 'comparison.json'), '{"exactErrorText":["reject"]}');
+    expect((await replayUnit(repoRoot, directory)).cases[0]?.difference?.path).toBe('$.message');
+  });
+
+  test('compares values and array order, and checks object order for marked results only', async () => {
+    const directory = await temporary();
+    const original = { z: [1, 2], a: 3 };
+    await writeCases(directory, [
+      { id: 'echo#0', fn: 'echo', args: [{ a: 3, z: [1, 2] }], result: original, origin: 'test' },
+      { id: 'echo#1', fn: 'echo', args: [{ z: [1, 2] }], result: original, origin: 'test' },
+      { id: 'echo#2', fn: 'echo', args: [{ a: 3, b: false, z: [1, 2] }], result: original, origin: 'test' },
+      { id: 'echo#3', fn: 'echo', args: [{ a: 4, z: [1, 2] }], result: original, origin: 'test' },
+      { id: 'echo#4', fn: 'echo', args: [{ a: 3, z: [2, 1] }], result: original, origin: 'test' },
+    ], { module: fixture('functions.ts'), tests: [], inputs: null, guards: [], jsonArguments: [], bunVersion, notCaptured: [] });
+    expect((await replayUnit(repoRoot, directory)).cases.map((entry) => entry.difference?.path ?? null))
+      .toEqual([null, '$.a', '$.b', '$.a', '$.z[0]']);
+    await writeFile(join(directory, 'comparison.json'), '{"orderedResults":["echo"]}');
+    expect((await replayUnit(repoRoot, directory)).cases[0]?.difference?.kind).toBe('order');
+    await writeFile(join(directory, 'comparison.json'), '{"orderedResults":["gone"]}');
+    await expect(replayUnit(repoRoot, directory)).rejects.toThrow('orderedResults: no applicable result for gone');
+  });
+
+  test('does not treat a returned Error as a rejection with the same fields', async () => {
+    const directory = await temporary();
+    const original = { $: 'error', name: 'DomainError', message: 'failed E_X', properties: { code: 'E_X', status: 400 } };
+    await writeCases(directory, [
+      { id: 'legacy#0', fn: 'new DomainError', args: ['failed E_X', 'E_X'], result: original, origin: 'test' },
+      { id: 'explicit#0', fn: 'new DomainError', args: ['failed E_X', 'E_X'], result: { ...original, $: 'rejection' }, origin: 'test' },
+      { id: 'throw#0', fn: 'Ticket.fail', args: ['E_X'], result: { ...original, $: 'returned-error' }, origin: 'test' },
+      { id: 'gone#0', fn: 'gone', args: [], result: '[..]', origin: 'test' },
+    ], { module: fixture('classes.ts'), tests: [], inputs: null, guards: [], jsonArguments: [], bunVersion, notCaptured: [] });
+    await writeFile(join(directory, 'comparison.json'), '{"legacyReturnedErrors":["new DomainError"]}');
+    expect((await replayUnit(repoRoot, directory)).cases.map((entry) => entry.difference?.actual ?? null))
+      .toEqual([null, 'accepted', 'rejected', 'no longer exported']);
+  });
+
+  test('checks ordered envelope keys without enforcing order inside caller-owned fields', async () => {
+    const directory = await temporary();
+    const result = { id: 5, receipt: { z: 1, a: 2 } };
+    await writeCases(directory, [
+      { id: 'echo#0', fn: 'echo', args: [{ id: 5, receipt: { a: 2, z: 1 } }], result, origin: 'test' },
+      { id: 'echo#1', fn: 'echo', args: [{ receipt: { z: 1, a: 2 }, id: 5 }], result, origin: 'test' },
+      { id: 'echo#2', fn: 'echo', args: [{ id: 5, receipt: { a: 3, z: 1 } }], result, origin: 'test' },
+    ], { module: fixture('functions.ts'), tests: [], inputs: null, guards: [], jsonArguments: [], bunVersion, notCaptured: [] });
+    await writeFile(join(directory, 'comparison.json'), '{"orderedResults":["echo"],"unorderedResultFields":{"echo":["receipt"]}}');
+    expect((await replayUnit(repoRoot, directory)).cases.map((entry) => entry.difference?.path ?? null))
+      .toEqual([null, '$', '$.receipt.a']);
+  });
+
   test('the original ignores Rust known differences beside its cases', async () => {
     const directory = await temporary();
     await writeCases(directory, [

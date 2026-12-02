@@ -493,7 +493,11 @@ fn recorded_cli_protocol_cases_match() {
                 }
                 "cliRequestBytes" => json!(cli_request_bytes(read_lane()?)),
                 "cliReplyBytes" => json!(cli_reply_bytes(read_lane()?)),
-                "cliRequestTooLarge" => domain_failure(&cli_request_too_large(read_lane()?)),
+                "cliRequestTooLarge" => {
+                    let mut returned = domain_failure(&cli_request_too_large(read_lane()?));
+                    returned["$"] = json!("returned-error");
+                    returned
+                }
                 "parseControllerCliRequest" => validation(parse_controller_cli_request(&value)),
                 "parseCliHttpResponse" => validation(parse_cli_http_response(&value)),
                 _ => return Err(CaseError::unhandled(function)),

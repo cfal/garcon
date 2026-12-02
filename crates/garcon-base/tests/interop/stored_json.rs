@@ -25,7 +25,7 @@ fn stored_json_cases_match() {
                         subject: required_text(0)?.into(),
                     };
                     Ok(json!({
-                        "$": "error",
+                        "$": "returned-error",
                         "name": "MalformedStoredJsonError",
                         "message": error.to_string(),
                         "properties": {"subject": error.subject},

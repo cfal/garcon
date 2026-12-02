@@ -8,6 +8,7 @@ use serde_json::Value;
 use sha2::{Digest, Sha256};
 
 use crate::compare::first_difference_exact;
+use crate::comparison_policy::ComparisonPolicy;
 
 pub struct KnownDifference {
     pub result: Value,
@@ -22,9 +23,10 @@ pub struct RecordedCase {
     pub known: Option<KnownDifference>,
 }
 
-pub struct Recording {
+pub(crate) struct Recording {
     pub module: String,
     pub cases: Vec<RecordedCase>,
+    pub policy: ComparisonPolicy,
 }
 
 fn read_file(path: &Path) -> Result<Vec<u8>, String> {
@@ -148,7 +150,7 @@ fn read_known(directory: &Path, cases: &mut [RecordedCase]) -> Result<(), String
     clippy::disallowed_methods,
     reason = "the manifest is written by the recorder, and this crate depends on no workspace crate"
 )]
-pub fn read(directory: &Path) -> Result<Recording, String> {
+pub(crate) fn read(directory: &Path) -> Result<Recording, String> {
     let cases_path = directory.join("cases.jsonl");
     let cases = read_file(&cases_path)?;
     let manifest: Value = serde_json::from_slice(&read_file(&directory.join("manifest.json"))?)
@@ -196,8 +198,10 @@ pub fn read(directory: &Path) -> Result<Recording, String> {
         ));
     }
     read_known(directory, &mut parsed)?;
+    let policy = ComparisonPolicy::read(directory, &parsed)?;
     Ok(Recording {
         module,
         cases: parsed,
+        policy,
     })
 }

@@ -1,0 +1,4 @@
+{
+  "exactErrorText": ["throwOpenCodeResultError"],
+  "legacyReturnedErrors": ["new OpenCodeSdkResultError"]
+}

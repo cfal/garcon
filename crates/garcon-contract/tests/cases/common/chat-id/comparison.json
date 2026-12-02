@@ -1,0 +1,4 @@
+{
+  "exactErrorText": ["*"],
+  "legacyReturnedErrors": ["new InvalidChatIdError"]
+}

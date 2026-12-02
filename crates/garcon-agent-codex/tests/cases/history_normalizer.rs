@@ -2,27 +2,17 @@ use garcon_agent_codex::history_normalizer::{
     CodexJsonlNormalizationContext, extract_text_content, normalize_codex_jsonl_entry,
     parse_apply_patch,
 };
-use garcon_cases::{
-    CaseError, ReplayOptions, ResultOrderException, markers, replay_with_options, text, unknown,
-};
+use garcon_cases::{CaseError, markers, replay, text, unknown};
 use garcon_js::json::{as_number, from_slice};
 use serde_json::{Value, json};
 
 #[test]
 fn recorded_history_normalizer_matches() {
-    replay_with_options(
+    replay(
         concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/tests/cases/history-normalizer"
         ),
-        ReplayOptions {
-            result_order_exceptions: &[ResultOrderException {
-                function: "normalizeCodexJsonlEntry",
-                path: "$.result.canonical[*].fields.questions[*]",
-                reason: "Codex creates question options last; the shared parser writes them before header",
-            }],
-            ..Default::default()
-        },
         |function, args| match function {
             "extractTextContent" => Ok(json!(extract_text_content(
                 unknown(function, args.first())?.as_ref()

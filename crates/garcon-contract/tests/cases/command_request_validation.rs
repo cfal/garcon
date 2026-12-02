@@ -19,10 +19,11 @@ fn optional(value: Option<impl serde::Serialize>) -> Value {
 fn dispatch(function: &str, args: &[Value]) -> Result<Value, CaseError> {
     match function {
         "new CommandRequestValidationError" => {
-            return Err(outcome(CommandRequestValidationError::new(field(
+            return Ok(outcome(CommandRequestValidationError::new(field(
                 function,
                 args.first(),
-            )?)));
+            )?))
+            .into_returned());
         }
         "isCommandCorrelationIdWithinLimit" => {
             return Ok(json!(is_command_correlation_id_within_limit(field(
