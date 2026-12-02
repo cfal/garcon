@@ -183,7 +183,7 @@ Windows runs a source build of the native server; CI builds and tests the standa
 $repo = 'D:\repos\garcon'
 $projects = 'D:\repos'
 $config = "$env:USERPROFILE\.garcon"
-$server = Join-Path $repo 'rust\target\release\garcon-server.exe'
+$server = Join-Path $repo 'target\release\garcon-server.exe'
 $powershell = (Get-Command powershell.exe -CommandType Application -ErrorAction Stop).Source
 $hostDir = "$env:LOCALAPPDATA\garcon-host"
 foreach ($folder in @($repo, $projects)) {

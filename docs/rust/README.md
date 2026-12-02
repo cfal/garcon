@@ -32,10 +32,9 @@ web assets and native binaries:
 ```sh
 bun install --frozen-lockfile
 bun run build
-workspace=rust
-(cd "$workspace" && cargo build --locked --release \
-  -p garcon-server -p garcon-controller -p garcon-executor -p garcon-cli)
-bin="${CARGO_TARGET_DIR:-$workspace/target}/release"
+cargo build --locked --release \
+  -p garcon-server -p garcon-controller -p garcon-executor -p garcon-cli
+bin="${CARGO_TARGET_DIR:-target}/release"
 ```
 
 If you configure `CARGO_TARGET_DIR` for the build, use an absolute path so

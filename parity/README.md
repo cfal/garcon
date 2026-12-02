@@ -16,8 +16,7 @@ CI replays the shipped binary the same way from `target/dist`.
 `--build` always selects the native approvals; without it, the original
 must match its recording without approvals. Rust is launched directly with
 no controller selector. The TypeScript original remains the reference,
-launched directly from its current location and from `legacy/` after the
-final restructuring.
+launched directly from `legacy/`.
 
 The benchmark driver now compares the original and the shipped `dist` build
 of native Rust directly.
