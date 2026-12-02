@@ -8,7 +8,7 @@
           {
             "attachmentId": "{{attachmentId1}}",
             "output": {
-              "data": "$ printf 'child-env:%s:%s:%s:%s:%s:%s:%s:end\\n' \"$GARCON_CONFIG_DIR\" \"$GARCON_RUNTIME\" \"${GARCON_CLI_RUNTIME-unset}\" \"${GARCON_WORKSPACE-unset}\" \"${GARCON_WORKSPACE_DIR-unset}\" \"${GARCON_CONTROLLER_URL:+present}\" \"${GARCON_AGENT_EXECUTOR_CONFIG:+present}\"; printf '\\n%s\\n' '{{terminalFence1}}'\r\nchild-env:/tmp/garcon-child-env-{{token1}}/config:controller:unset:unset:unset:::end\r\n\r\n{{terminalFence1}}\r\n$ ",
+              "data": "$ printf 'child-env:%s:%s:%s:%s:%s:%s:%s:end\\n' \"$GARCON_CONFIG_DIR\" \"$GARCON_RUNTIME\" \"${GARCON_CLI_RUNTIME-unset}\" \"${GARCON_WORKSPACE-unset}\" \"${GARCON_WORKSPACE_DIR-unset}\" \"${GARCON_CONTROLLER_URL:+present}\" \"${GARCON_AGENT_EXECUTOR_CONFIG:+present}\"; printf '\\n%s\\n' '{{terminalFence1}}'\r\nchild-env:{{fixtureRoot1}}/config:controller:unset:unset:unset:::end\r\n\r\n{{terminalFence1}}\r\n$ ",
               "sequenceBreaks": []
             },
             "terminal": {
@@ -16,7 +16,7 @@
               "createdAt": "{{timestamp}}",
               "displaySequence": 1,
               "exitCode": null,
-              "initialWorkingDirectory": "{{fixture1}}/project",
+              "initialWorkingDirectory": "{{fixtureRoot1}}/project",
               "processStatus": "running",
               "terminalId": "{{terminalId1}}",
               "title": null
@@ -39,11 +39,6 @@
               "type": "terminal-output",
               "chat": null,
               "detail": 1
-            },
-            {
-              "type": "terminal-output",
-              "chat": null,
-              "detail": 2
             }
           ]
         }
@@ -63,29 +58,9 @@
           "terminal-output",
           "{{terminalId1}}",
           1
-        ],
-        [
-          null,
-          "terminal-output",
-          "{{terminalId1}}",
-          2
         ]
       ]
     },
-    "replyPayloads": {},
-    "tokenAnchors": [
-      {
-        "path": [
-          "broadcasts",
-          "[null,\"terminal-attached\"]",
-          "1",
-          0,
-          "output",
-          "data"
-        ],
-        "slot": 0,
-        "kind": "temp:6"
-      }
-    ]
+    "replyPayloads": {}
   }
 }
