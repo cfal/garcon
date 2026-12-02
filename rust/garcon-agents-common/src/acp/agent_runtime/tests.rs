@@ -22,7 +22,18 @@ use crate::execution::runtime_events::{AgentRuntimeEvent, ProviderRunOutcome, ru
 use crate::which::which;
 
 #[derive(Default)]
-struct Converter(RefCell<IndexMap<String, String>>);
+struct Converter {
+    buffered: RefCell<IndexMap<String, String>>,
+    release_fault: Cell<ReleaseFault>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum ReleaseFault {
+    #[default]
+    Disarmed,
+    Armed,
+    Fired,
+}
 
 impl AcpEventConverter for Converter {
     fn from_session_update(
@@ -31,7 +42,7 @@ impl AcpEventConverter for Converter {
         context: &AcpSessionUpdateContext,
     ) -> Vec<ChatMessage> {
         if let Some(text) = notification["update"]["content"].as_str() {
-            self.0
+            self.buffered
                 .borrow_mut()
                 .entry(context.session_id.clone())
                 .or_default()
@@ -41,7 +52,7 @@ impl AcpEventConverter for Converter {
     }
 
     fn end_turn(&self, id: &str, context: &AcpSessionUpdateContext) -> Vec<ChatMessage> {
-        self.0
+        self.buffered
             .borrow_mut()
             .shift_remove(id)
             .map(|content| {
@@ -56,13 +67,29 @@ impl AcpEventConverter for Converter {
     }
 
     fn release_session(&self, id: &str) {
-        self.0.borrow_mut().shift_remove(id);
+        self.buffered.borrow_mut().shift_remove(id);
+        if self.release_fault.get() == ReleaseFault::Armed {
+            self.release_fault.set(ReleaseFault::Fired);
+            panic!("synthetic converter release failure");
+        }
     }
 }
 
 fn setup(
     strategy: AcpAbortStrategy,
     session_reply: Option<&str>,
+) -> (
+    AcpAgentRuntime,
+    UnboundedSender<AgentRuntimeEvent>,
+    UnboundedReceiver<AgentRuntimeEvent>,
+) {
+    setup_with_converter(strategy, session_reply, Rc::new(Converter::default()))
+}
+
+fn setup_with_converter(
+    strategy: AcpAbortStrategy,
+    session_reply: Option<&str>,
+    converter: Rc<Converter>,
 ) -> (
     AcpAgentRuntime,
     UnboundedSender<AgentRuntimeEvent>,
@@ -83,7 +110,7 @@ fn setup(
     let runtime = AcpAgentRuntime::new(
         policy,
         AcpAgentRuntimeOptions {
-            converter: Rc::new(Converter::default()),
+            converter,
             create_transport: Some(Rc::new(|| {
                 AcpTransport::new(AcpTransportOptions {
                     request_timeout_ms: Some(2000.0),
@@ -910,6 +937,75 @@ async fn a_turn_dropped_by_an_outer_boundary_after_a_sibling_panic_frees_its_ses
         assert!(matches!(outcome, ProviderRunOutcome::Failed { .. }));
         assert!(!runtime.is_running(&id));
         assert!(runtime.session(&id).is_none());
+
+        runtime
+            .run_turn(resume(&session, "third", "third", &sender))
+            .await
+            .unwrap();
+        let (rows, run_id, outcome) = through_terminal(&mut events).await;
+        assert_eq!(run_id, "third");
+        answered(&rows, "third:1");
+        assert!(matches!(outcome, ProviderRunOutcome::Finished { .. }));
+        runtime.shutdown().await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_converter_release_panic_during_abandoned_turn_cleanup_closes_its_process() {
+    bounded(async {
+        let converter = Rc::new(Converter::default());
+        let (runtime, sender, mut events) =
+            setup_with_converter(AcpAbortStrategy::Cancel, None, converter.clone());
+        let session = runtime
+            .start_session(AcpStartRequest {
+                execution: request("first", "first", &sender),
+                on_session_activated: None,
+            })
+            .await
+            .unwrap();
+        let (_, _, outcome) = through_terminal(&mut events).await;
+        assert!(matches!(outcome, ProviderRunOutcome::Finished { .. }));
+
+        let id = &session.agent_session_id;
+        let client = Rc::clone(&runtime.session(id).unwrap().borrow().client);
+        let received_update = Rc::new(Deferred::new());
+        let _rpc = client.on_rpc_message({
+            let received_update = received_update.clone();
+            move |message| {
+                if message.method() == Some("session/update") {
+                    received_update.resolve(());
+                }
+                Ok(())
+            }
+        });
+        let exited = Rc::new(Deferred::new());
+        let _exit = client.on_exit({
+            let exited = exited.clone();
+            move |code| exited.resolve(code)
+        });
+        let mut abandoned = Box::pin(runtime.run_turn(resume(&session, "second", "hold", &sender)));
+        tokio::select! {
+            result = &mut abandoned => panic!("held turn unexpectedly settled: {result:?}"),
+            update = received_update.shared() => update.unwrap(),
+        }
+        assert!(client.is_connected());
+        converter.release_fault.set(ReleaseFault::Armed);
+        drop(abandoned);
+        let (_, run_id, outcome) = through_terminal(&mut events).await;
+        assert_eq!(run_id, "second");
+        let ProviderRunOutcome::Failed { error: Some(error) } = outcome else {
+            panic!("expected the abandoned run to fail");
+        };
+        assert_eq!(error.code, "PROVIDER_FAILURE");
+        assert_eq!(error.message.as_deref(), Some("ACP turn failed"));
+        assert_eq!(converter.release_fault.get(), ReleaseFault::Fired);
+        assert!(runtime.session(id).is_none());
+        assert!(
+            !client.is_connected(),
+            "abandoned turn left its process connected"
+        );
+        exited.shared().await.unwrap();
 
         runtime
             .run_turn(resume(&session, "third", "third", &sender))
