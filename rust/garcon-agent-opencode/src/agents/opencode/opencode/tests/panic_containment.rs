@@ -516,3 +516,66 @@ async fn a_terminal_deferred_during_a_failed_abort_is_delivered() {
         })
         .await;
 }
+
+struct PanicsOnAbortFailureLog;
+
+impl AgentLogger for PanicsOnAbortFailureLog {
+    fn debug(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
+    fn info(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
+    fn warn(&self, message: &str, _: Option<&IndexMap<String, Opaque>>) {
+        assert_ne!(
+            message, "OpenCode session abort failed",
+            "synthetic logger panic"
+        );
+    }
+    fn error(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_logger_panic_on_a_rejected_abort_still_delivers_the_deferred_terminal_once() {
+    LocalSet::new()
+        .run_until(async {
+            let mut instance = InstanceFixture::new(true);
+            let runtime = runtime_with_options(
+                &[&instance],
+                OpenCodeRuntimeOptions {
+                    logger: Some(Rc::new(PanicsOnAbortFailureLog)),
+                    ..Default::default()
+                },
+            );
+            let provider = stream_for(&instance);
+            connect(&provider);
+            let prompt = HeldReply::install(&instance.client.prompt_reply);
+            let abort = HeldReply::install(&instance.client.abort_reply);
+            let events = Events::default();
+            let outcome = resume(&runtime, SESSION, "run-a", &events, false);
+            let parameters = next_prompt(&mut instance).await;
+            provider.send(prompt_part(&parameters, "user-a")).unwrap();
+            flush_events(&runtime, &provider).await;
+
+            let stopping = runtime.abort(SESSION);
+            next_request(&mut instance, OpenCodeRequest::SessionAbort).await;
+            let info = completion("assistant-a", "user-a", None);
+            provider.send(assistant_event(&info)).unwrap();
+            flush_events(&runtime, &provider).await;
+            prompt.success(response(&info)).await;
+            assert!(
+                terminals(&events).is_empty(),
+                "the abort defers the terminal"
+            );
+
+            abort
+                .send(Ok(OpenCodeSdkResult::failure(
+                    json!({"message":"abort rejected"}),
+                    500,
+                )))
+                .await;
+            assert!(!timeout(LIMIT, stopping).await.unwrap());
+            assert_eq!(terminals(&events), [None::<String>]);
+            assert!(!runtime.is_running(SESSION));
+            timeout(LIMIT, outcome).await.unwrap().unwrap().unwrap();
+            assert_eq!(terminals(&events).len(), 1);
+            runtime.shutdown().await;
+        })
+        .await;
+}

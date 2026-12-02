@@ -484,13 +484,15 @@ impl OpenCodeRuntime {
         test_fault::maybe_panic("opencode.session_abort.settle");
         session.borrow_mut().aborting = Some(false);
         if let Err(failure) = result {
-            runtime.logger.warn(
-                "OpenCode session abort failed",
-                Some(&log_fields([
-                    ("agentSessionId", json!(id)),
-                    ("error", json!(failure.to_string())),
-                ])),
-            );
+            let message = "OpenCode session abort failed";
+            let fields = log_fields([
+                ("agentSessionId", json!(id)),
+                ("error", json!(failure.to_string())),
+            ]);
+            // The release must not sit behind a logger that can unwind.
+            log_contained(runtime.logger.as_ref(), message, || {
+                runtime.logger.warn(message, Some(&fields));
+            });
             runtime.release_deferred_terminal(id, session);
             return false;
         }
