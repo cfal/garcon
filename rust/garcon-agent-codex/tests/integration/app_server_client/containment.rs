@@ -50,7 +50,21 @@ async fn a_panicking_exit_listener_still_fails_pending_calls_and_the_client_rest
             let fixture = Fixture::new(FIXTURE);
             let client = CodexAppServerClient::new(fixture.options("utility-exit"));
             client.connect().await.unwrap();
+            let exits = Rc::new(Cell::new(0));
+            let _listeners = [
+                client.on_event(Rc::new(|_| Ok(()))),
+                client.on_event(Rc::new({
+                    let exits = exits.clone();
+                    move |event| {
+                        if matches!(event, CodexAppServerEvent::Exit(_)) {
+                            exits.set(exits.get() + 1);
+                        }
+                        Ok(())
+                    }
+                })),
+            ];
             {
+                // Planted in the first Exit listener's emission.
                 let _fault = test_fault::arm_once("codex.app_server.exit");
                 let error = client
                     .request("thread/list", Some(&json!({})), None)
@@ -58,6 +72,7 @@ async fn a_panicking_exit_listener_still_fails_pending_calls_and_the_client_rest
                     .unwrap_err();
                 assert_eq!(error.to_string(), "Codex app-server exited with code 8");
             }
+            assert_eq!(exits.get(), 1);
             client.request("ping", None::<&()>, None).await.unwrap();
             client.shutdown().await.unwrap();
         })
@@ -212,13 +227,15 @@ async fn a_panicking_interrupt_attempt_settles_false_and_the_next_attempt_runs()
             let client = CodexAppServerClient::new(fixture.options(""));
             client.connect().await.unwrap();
             let interrupt = Rc::new(CodexInterrupt::default());
+            let rejections = Rc::new(Cell::new(0));
             let begin = || {
+                let rejections = rejections.clone();
                 interrupt.begin(
                     client.clone(),
                     "thread".into(),
                     "turn".into(),
                     Rc::new(NoopLogger),
-                    || {},
+                    move || rejections.set(rejections.get() + 1),
                 )
             };
             {
@@ -226,8 +243,10 @@ async fn a_panicking_interrupt_attempt_settles_false_and_the_next_attempt_runs()
                 let (first, second) = tokio::join!(begin(), begin());
                 assert_eq!((first, second), (false, false));
             }
+            assert_eq!(rejections.get(), 1);
             assert!(interrupt.current().is_none());
             assert!(begin().await);
+            assert_eq!(rejections.get(), 1);
             client.shutdown().await.unwrap();
         })
         .await;

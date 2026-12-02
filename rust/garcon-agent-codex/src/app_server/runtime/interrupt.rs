@@ -7,7 +7,7 @@ use futures::{
     FutureExt,
     future::{LocalBoxFuture, Shared},
 };
-use garcon_base::panic_containment::{contain_future, defer, test_fault};
+use garcon_base::panic_containment::{contain_future, contain_sync, defer, test_fault};
 use garcon_interface::host::AgentLogger;
 use garcon_js::json::Opaque;
 use indexmap::IndexMap;
@@ -50,19 +50,33 @@ impl CodexInterrupt {
         }
         let generation = self.next_generation.get();
         self.next_generation.set(generation + 1);
-        let owner = Rc::downgrade(self);
-        // Armed before the spawn: an attempt that panics or is dropped before
-        // it settles is cleared, so the next interrupt can try again.
-        let mut forget = defer({
-            let owner = owner.clone();
+        // Armed before the spawn: an attempt that fails, panics or is dropped
+        // before it settles is cleared and rejected, so the caller can restore
+        // its turn state and the next interrupt sends again. An acknowledged
+        // attempt disarms it and stays current.
+        let mut reject = defer({
+            let owner = Rc::downgrade(self);
+            let logger = logger.clone();
+            let mut on_rejection = Some(on_rejection);
             move || {
-                if let Some(owner) = owner.upgrade()
-                    && let Ok(mut attempt) = owner.attempt.try_borrow_mut()
-                    && attempt
-                        .as_ref()
-                        .is_some_and(|(current, _)| *current == generation)
+                let Some(owner) = owner.upgrade() else {
+                    return;
+                };
+                let cleared = match owner.attempt.try_borrow_mut() {
+                    Ok(mut attempt)
+                        if attempt
+                            .as_ref()
+                            .is_some_and(|(current, _)| *current == generation) =>
+                    {
+                        attempt.take().is_some()
+                    }
+                    _ => false,
+                };
+                if cleared
+                    && let Some(on_rejection) = on_rejection.take()
+                    && let Err(report) = contain_sync(INTERRUPT_SITE, on_rejection)
                 {
-                    attempt.take();
+                    report.log_agent(logger.as_ref(), "Codex interrupt rejection panicked", &[]);
                 }
             }
         });
@@ -78,20 +92,13 @@ impl CodexInterrupt {
                 )
                 .await;
             test_fault::maybe_panic(INTERRUPT_SITE);
-            let acknowledged = match result {
-                Ok(_) => true,
+            match result {
+                Ok(_) => {
+                    reject.disarm();
+                    true
+                }
                 Err(error) => {
-                    if let Some(owner) = owner.upgrade() {
-                        let is_current = owner
-                            .attempt
-                            .borrow()
-                            .as_ref()
-                            .is_some_and(|(current, _)| *current == generation);
-                        if is_current {
-                            owner.clear();
-                            on_rejection();
-                        }
-                    }
+                    drop(reject);
                     logger.warn(
                         "Codex turn interruption failed",
                         Some(&IndexMap::from([
@@ -101,9 +108,7 @@ impl CodexInterrupt {
                     );
                     false
                 }
-            };
-            forget.disarm();
-            acknowledged
+            }
         })
         .map(move |contained| {
             contained.unwrap_or_else(|report| {
