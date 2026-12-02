@@ -588,6 +588,7 @@ async fn rejects_an_invalid_preferred_store_before_using_the_fallback_and_retrie
 }
 
 /// A store holding one user prompt and one reply, as Cursor leaves one.
+#[cfg(unix)]
 fn filled_store(path: &str, prompt: &str, reply: &str) -> rusqlite::Connection {
     let db = store(path);
     blob(
@@ -604,6 +605,7 @@ fn filled_store(path: &str, prompt: &str, reply: &str) -> rusqlite::Connection {
 }
 
 /// The `type` and `content` of what an importer returns for a request.
+#[cfg(unix)]
 async fn texts(
     importer: &dyn AgentHistoryImport,
     request: AgentHistoryImportRequest,

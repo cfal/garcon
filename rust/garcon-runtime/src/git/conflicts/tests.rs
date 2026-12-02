@@ -3,22 +3,26 @@ use std::io::Write;
 use std::rc::Rc;
 
 use garcon_base::errors::{NamedError, SharedDiagnosticError};
+#[cfg(unix)]
 use garcon_contract::git::{
-    GitCommitFileStatus, GitComparisonMode, GitComparisonRevisionEndpoint,
-    GitComparisonRevisionKind, GitComparisonSnapshotOptions, GitComparisonSnapshotReady,
-    GitComparisonSnapshotResponse, GitComparisonToEndpoint, GitReviewBodyPurpose,
-    GitReviewBodyState, GitReviewDocumentFileBodiesOptions, GitReviewDocumentFileBodiesResponse,
-    GitReviewLimitReason,
+    GitCommitFileStatus, GitReviewBodyPurpose, GitReviewDocumentFileBodiesOptions,
+    GitReviewDocumentFileBodiesResponse,
+};
+use garcon_contract::git::{
+    GitComparisonMode, GitComparisonRevisionEndpoint, GitComparisonRevisionKind,
+    GitComparisonSnapshotOptions, GitComparisonSnapshotReady, GitComparisonSnapshotResponse,
+    GitComparisonToEndpoint, GitReviewBodyState, GitReviewLimitReason,
 };
 use garcon_interface::abort_signal::AbortSignal;
 use tokio::{fs, task::LocalSet};
 
 use super::*;
+#[cfg(unix)]
+use crate::git::review_document_service::GitReviewDocumentOperations;
 use crate::git::{
     comparison::ComparisonOperations, git_fixture::GitFixture,
     operation_context::with_git_operation, review_diff_batch::GitReviewDiffBatchContext,
     review_document_registry::GitReviewDocumentRegistry,
-    review_document_service::GitReviewDocumentOperations,
     temporary_index::TemporaryGitIndexEnvironment,
 };
 
