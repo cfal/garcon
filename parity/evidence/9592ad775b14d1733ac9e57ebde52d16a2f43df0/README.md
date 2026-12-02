@@ -328,7 +328,8 @@ reviewed, and each is test support or parity tooling only, with no Rust source c
 the differences of the two runs. They were validated by targeted evidence, not by a third full run, and they
 do not turn any first-report mismatch at T into a pass.
 
-- Final code head: `e3d5fed17be6262164b10d96ff4a52d9956629e2`. The commit that adds this file and updates `docs/rust/TODO.md` sits directly on top of it and changes nothing else.
+- Code head of the fixes: `e3d5fed17be6262164b10d96ff4a52d9956629e2`. The commit that added this file and updated `docs/rust/TODO.md` sits directly on top of it.
+- Later commits, up to `f89b69ec6fb531f507991e1a77ab94db7c81c52d`, remove descriptions of how the work was organised from documents, evidence and recorded metadata, change the smoke stage script's default binary directory, and move ten tests' scratch directories to the standard temporary directory. They change no shipping code: in Rust sources only comments and test code differ. The commit that records this sits directly on top of `f89b69ec6` and changes only this file and `docs/rust/TODO.md`.
 - Commits after T in the final code head, seven merges, 37 files against T, none of them Rust, web or shared source:
   - `d1515f905`: the scoped search rebuild progress allowance (`10080b5c6`, `4c71f8c51`, `4add37c03`, `10767255f`);
   - `96d22ff13`: the settled sampling of the Git virtual viewport test (`fdfd864957`, `d9de0beb7`);
@@ -337,8 +338,9 @@ do not turn any first-report mismatch at T into a pass.
   - `969a1645c`: the Antigravity startup-settings barrier and probe supervision (`24a071256`, `2d4e79c11`);
   - `569229dba`: the delegated child interruption barrier (`07e69c47c`, `e31058937`); its one conflict, two adjacent rows of `parity/known-differences.md`, was resolved by taking each side's changed row;
   - `e3d5fed17`: the settings-change reconnect test's restore without a second link reset (`79899347a`).
-- Gate on the final code head: passed on exactly `e3d5fed17` at 17:25 UTC in 2,808 s: every stage, both replays 0 of 13,414 mismatching, the native smoke stage and the unit replays, with no PARALLEL or RELEASE LOAD-SENSITIVE marker. Log `gate-e3d5fed17.log`, 113 lines, sha256 `ba504fc626ead59ab271e5cf48ed5fdd6739504e56b9be6550c619e1bd0c5fe4`.
-- CI runs on the pushed head that contains this file, so its results follow this commit and are on the pull request, not here.
+- Gate on `f89b69ec6`: passed at 19:40 UTC in 3,475 s: every stage, both replays 0 of 13,414 mismatching, the native smoke stage and the unit replays, with no PARALLEL or RELEASE LOAD-SENSITIVE marker. Log `gate-f89b69ec6.log`, 139 lines, sha256 `17493c3b3a056988e593e479c2447f90a2c20c80a8492fff7cb2126809f9fd2b`.
+- Gate on the code head of the fixes: passed on exactly `e3d5fed17` at 17:25 UTC in 2,808 s: every stage, both replays 0 of 13,414 mismatching, the native smoke stage and the unit replays, with no PARALLEL or RELEASE LOAD-SENSITIVE marker. Log `gate-e3d5fed17.log`, 113 lines, sha256 `ba504fc626ead59ab271e5cf48ed5fdd6739504e56b9be6550c619e1bd0c5fe4`.
+- CI passed on `19f18f625575c3a120c8227ed41a11c3d6d6e6c0`, the first published head that contained this file: 43 checks passed, 8 release-only jobs skipped, none failed. CI on later heads follows their commits and is on the pull request, not here.
 
 The startup-preferences class remains open. A third run cannot be clean until the traced client's observer
 is in place.
