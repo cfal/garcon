@@ -1,10 +1,32 @@
 import { readdirSync, readFileSync } from 'node:fs';
+import { appendFile, mkdir } from 'node:fs/promises';
+import { join } from 'node:path';
 
 /** A process that still carries a fixture's configuration root after the fixture stopped. */
 export interface FixtureStray {
   pid: number;
   startTimeTicks: number;
   command: string;
+  /** The configuration-root marker the process carries. */
+  marker: string;
+}
+
+export type StraySide = 'controller' | 'worker' | 'shared';
+
+/** Which side exported each marker, which sides run Rust, and the latest crash. */
+export interface StrayAttribution {
+  controllerMarker: string;
+  workerMarker: string;
+  inProcess: boolean;
+  controllerRust: boolean;
+  workerRust: boolean;
+  crashBoundaryTicks: number | null;
+}
+
+export interface ClassifiedStray extends FixtureStray {
+  side: StraySide;
+  rust: boolean;
+  beforeCrash: boolean;
 }
 
 // Linux reports process start times in USER_HZ, which is 100 on every supported architecture.
@@ -54,7 +76,8 @@ export function findFixtureStrays(markers: readonly string[]): FixtureStray[] {
       // Exited between the listing and the read, or owned by another user.
       continue;
     }
-    if (!markers.some((marker) => environment.includes(marker))) continue;
+    const marker = markers.find((candidate) => environment.includes(candidate));
+    if (marker === undefined) continue;
     const stat = processStartTicks(pid);
     if (!stat || stat.zombie) continue;
     let command = '';
@@ -63,7 +86,7 @@ export function findFixtureStrays(markers: readonly string[]): FixtureStray[] {
     } catch {
       // Keeps the PID when the command line is no longer readable.
     }
-    strays.push({ pid, startTimeTicks: stat.startTimeTicks, command });
+    strays.push({ pid, startTimeTicks: stat.startTimeTicks, command, marker });
   }
   return strays;
 }
@@ -92,4 +115,60 @@ export async function reapFixtureStrays(
     }
   }
   return strays;
+}
+
+/**
+ * Attributes each stray to the side whose marker it carries. A shared marker,
+ * an in-process runtime or a shared configuration root, is Rust only when
+ * every side that exports it runs Rust. A stray that started no later than
+ * the latest crash may belong to the crashed generation.
+ */
+export function classifyStrays(
+  strays: readonly FixtureStray[],
+  attribution: StrayAttribution,
+): ClassifiedStray[] {
+  const shared = attribution.controllerMarker === attribution.workerMarker;
+  return strays.map((stray) => {
+    const side: StraySide = shared
+      ? attribution.inProcess ? 'controller' : 'shared'
+      : stray.marker === attribution.controllerMarker ? 'controller' : 'worker';
+    const rust = side === 'controller'
+      ? attribution.controllerRust
+      : side === 'worker'
+        ? attribution.workerRust
+        : attribution.controllerRust && attribution.workerRust;
+    const beforeCrash = attribution.crashBoundaryTicks !== null
+      && stray.startTimeTicks <= attribution.crashBoundaryTicks;
+    return { ...stray, side, rust, beforeCrash };
+  });
+}
+
+/**
+ * The strays that fail a test when failing is enabled: those on a Rust side
+ * that cannot belong to a crashed generation.
+ */
+export function failingStrays(
+  strays: readonly ClassifiedStray[],
+  failOnStrays: boolean,
+): ClassifiedStray[] {
+  return failOnStrays ? strays.filter(({ rust, beforeCrash }) => rust && !beforeCrash) : [];
+}
+
+export function strayLine(stray: ClassifiedStray): string {
+  const crash = stray.beforeCrash ? ' before-crash' : '';
+  return `pid=${stray.pid} side=${stray.side} stack=${stray.rust ? 'rust' : 'original'}${crash} command=${stray.command}`;
+}
+
+/**
+ * Appends stray lines under the suite's trace directory, which the parity
+ * runner copies when it keeps raw captures; trace reading ignores this file.
+ */
+export async function recordStrays(
+  lines: readonly string[],
+  traceDir = process.env.GARCON_TEST_TRACE_DIR,
+): Promise<void> {
+  if (!traceDir || lines.length === 0) return;
+  const directory = join(traceDir, 'diagnostics');
+  await mkdir(directory, { recursive: true });
+  await appendFile(join(directory, 'strays.log'), `${lines.join('\n')}\n`);
 }

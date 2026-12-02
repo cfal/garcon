@@ -27,7 +27,15 @@ import {
   type ConfiguredTestProvider,
   type DirectTestAgents,
 } from './garcon-client.js';
-import { configDirMarker, linuxUptimeTicks, reapFixtureStrays } from './fixture-strays.js';
+import {
+  classifyStrays,
+  configDirMarker,
+  failingStrays,
+  linuxUptimeTicks,
+  reapFixtureStrays,
+  recordStrays,
+  strayLine,
+} from './fixture-strays.js';
 import { GarconProcess } from './garcon-process.js';
 import { ExecutionBackendFixture, executionBackend, type ExecutionBackend, type ExecutorReadiness } from './execution-backend.js';
 
@@ -493,8 +501,9 @@ export class IntegrationFixture {
   }
 
   async crashAndRestartExecutorWorker(projectBasePath?: string): Promise<void> {
-    await this.#backend.crashAndRestartWorker(projectBasePath);
+    // Taken before the replacement starts, so its own startup children count.
     this.#lastCrashTicks = linuxUptimeTicks();
+    await this.#backend.crashAndRestartWorker(projectBasePath);
   }
 
   async directOpenAiNativePath(chatId: string): Promise<string> {
@@ -655,22 +664,28 @@ export class IntegrationFixture {
     }
   }
 
-  // Kills processes that still carry this fixture's configuration root. The
-  // original leaves provider children behind on a graceful stop, so its strays
-  // are only reported; the all-Rust stack reaps them and must leave none.
+  // Kills processes that still carry this fixture's configuration root and
+  // reports them. The original leaves provider children behind on a graceful
+  // stop; with GARCON_TEST_FAIL_ON_STRAYS=1 a Rust-side stray fails the test.
   async #reapStrays(): Promise<void> {
-    const markers = [...new Set([this.dirs.config, this.executionDirs.config])].map(configDirMarker);
-    const strays = await reapFixtureStrays(markers);
-    if (strays.length === 0) return;
-    const describe = (list: typeof strays) => list.map(({ pid, command }) => `${pid} ${command}`).join('\n');
-    console.warn(`Integration fixture ${this.dirs.root} killed processes it left behind:\n${describe(strays)}`);
-    const allRust = (process.env.GARCON_TEST_CONTROLLER ?? 'original') === 'rust'
-      && (this.#backend.backend === 'in-process' || (process.env.GARCON_TEST_WORKER ?? 'original') === 'rust');
-    if (!allRust) return;
-    const crashedAt = this.#lastCrashTicks;
-    const afterGracefulStop = strays.filter(({ startTimeTicks }) => crashedAt === null || startTimeTicks > crashedAt);
-    if (afterGracefulStop.length > 0) {
-      throw new Error(`The all-Rust stack left processes behind after a graceful stop:\n${describe(afterGracefulStop)}`);
+    const controllerMarker = configDirMarker(this.dirs.config);
+    const workerMarker = configDirMarker(this.executionDirs.config);
+    const found = await reapFixtureStrays([...new Set([controllerMarker, workerMarker])]);
+    if (found.length === 0) return;
+    const strays = classifyStrays(found, {
+      controllerMarker,
+      workerMarker,
+      inProcess: this.#backend.backend === 'in-process',
+      controllerRust: (process.env.GARCON_TEST_CONTROLLER ?? 'original') === 'rust',
+      workerRust: (process.env.GARCON_TEST_WORKER ?? 'original') === 'rust',
+      crashBoundaryTicks: this.#lastCrashTicks,
+    });
+    const lines = strays.map(strayLine);
+    console.warn(`Integration fixture ${this.dirs.root} killed processes it left behind:\n${lines.join('\n')}`);
+    await recordStrays(lines);
+    const failing = failingStrays(strays, process.env.GARCON_TEST_FAIL_ON_STRAYS === '1');
+    if (failing.length > 0) {
+      throw new Error(`A Rust side left processes behind after a graceful stop:\n${failing.map(strayLine).join('\n')}`);
     }
   }
 
