@@ -1,12 +1,12 @@
 # Server Agent Integrations
 
-`server-agents/` is the ownership boundary between Garcon core and the coding
+`legacy/server-agents/` is the ownership boundary between Garcon core and the coding
 agents it hosts. Each shipped provider is an isolated workspace package that
 exports one aggregate integration class. Core constructs that class and uses it
 only through `@garcon/server-agent-interface`.
 
 ```text
-Garcon core -> AgentIntegration v5 -> server-agents/<id>
+Garcon core -> AgentIntegration v5 -> legacy/server-agents/<id>
 provider operation -> captured publisher -> core sink -> per-chat ledger
 ledger suffix -> shared indexer Worker -> derived search database
 ```
@@ -18,8 +18,8 @@ code remain private behind its facets.
 ## Boundary Rules
 
 - Agent-specific runtime code, dependencies, storage formats, native-history
-  parsing, and protocol translation belong in `server-agents/<id>/`.
-- Provider packages do not import from `server/`. Core imports provider
+  parsing, and protocol translation belong in `legacy/server-agents/<id>/`.
+- Provider packages do not import from `legacy/server/`. Core imports provider
   packages only from `legacy/server/runtime/agents/default-agent-integrations.ts`.
 - A provider package exports only its default integration class from `.`.
   Runtime handles and implementation helpers remain private.
@@ -43,9 +43,9 @@ not install it dynamically at runtime.
 | --- | --- |
 | `legacy/server-agents/interface` | Pure server-side contracts, typed errors, native-session references, and conformance helpers. |
 | `legacy/server-agents/common` | Reusable adapters plus the fixed transcript indexer/reader Worker pair, schema, and query implementation. |
-| `server-agents/<id>` | One provider's dependencies, entrypoint, protocol code, private storage, tests, and build contributions. |
+| `legacy/server-agents/<id>` | One provider's dependencies, entrypoint, protocol code, private storage, tests, and build contributions. |
 | `legacy/server/runtime/agents/default-agent-integrations.ts` | The single core composition point for distributed integrations. |
-| `server/ledger` | The provider-neutral, append-only transcript serving authority. |
+| `legacy/server/controller/ledger` | The provider-neutral, append-only transcript serving authority. |
 
 ## Integration Contract
 

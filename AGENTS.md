@@ -8,7 +8,8 @@ This is the operating model for how engineers design, implement, review, and evo
 - `docs/transcript-ledger-v5-design.md` is the governing transcript design; re-read it before changing transcript, ledger, history migration, provider publication, paging, replay, or transcript UX behavior.
 - Before changing execution, executor services, provider configuration, or their UI, read `docs/executor/transport.md`, `docs/file-structure.md`, and the relevant contract under `docs/executor/` or `docs/providers.md`. Current contracts supersede historical executor proposals.
 - Before changing `garcon-cli`, runtime discovery, or HTTP APIs used by the CLI, read `docs/cli.md` and `docs/executor/cli.md`. Executor CLI forwarding is part of the CLI contract, not optional follow-up work.
-- Before changing `rust/` or a controller route the Rust server serves, read `docs/rust/README.md`, `docs/rust/DECISIONS.md`, and `docs/rust/MAP.md`. A native unit is done only when `bun run parity:replay` and `bun run parity:replay:native` both pass every recorded case and a planted bug in the unit fails the replay; re-record with `bun run parity:record` when the original's recorded behavior changes intentionally.
+- Before changing `crates/` or a controller route the Rust server serves, read `docs/rust/README.md`, `docs/rust/DECISIONS.md`, and `docs/rust/MAP.md`. A native unit is done only when `bun run parity:replay` and `bun run parity:replay:native` both pass every recorded case and a planted bug in the unit fails the replay; re-record with `bun run parity:record` when the original's recorded behavior changes intentionally.
+- The TypeScript server, provider packages and CLI under `legacy/` are the reference implementation that `parity/` records and replays against. Start them only through the `:original` scripts (`bun run server:original`, `bun run start:original`, `bun run cli:original`).
 - Always git clone dependencies into /tmp to inspect if necessary
 - ALWAYS refer to Svelte 5, either docs or by cloning the repo, to make sure we're following best practices and canonical patterns
 - DO NOT add to tech debt. It is CRITICAL that we keep the architecture clean and rational, even if that means taking longer to fix or refactor what we're working on.
@@ -25,7 +26,7 @@ This is the operating model for how engineers design, implement, review, and evo
 - DO NOT consider backwards compatibility, as the server and client are always distributed together.
 - DO NOT use emojis
 - Never commit real transcripts or excerpts; durable transcript fixtures must replace all content and identifying values with deterministic generic content and synthetic identities while preserving only the required structure.
-- Keep Garcon core lean and agent agnostic. All agent-specific runtime, dependencies, storage, native-history parsing, and translation code must stay behind `@garcon/server-agent-interface` in `server-agents/<id>/`; `legacy/server/runtime/agents/default-agent-integrations.ts` is the only core provider import point. The authoritative provider-neutral transcript ledger lives in `legacy/server/controller/ledger/` as one SQLite database per chat. Provider-neutral transcript search, its separate derived workspace database, and its fixed Worker pair live in `legacy/server-agents/common`.
+- Keep Garcon core lean and agent agnostic. All agent-specific runtime, dependencies, storage, native-history parsing, and translation code must stay behind `@garcon/server-agent-interface` in `legacy/server-agents/<id>/`; `legacy/server/runtime/agents/default-agent-integrations.ts` is the only core provider import point. The authoritative provider-neutral transcript ledger lives in `legacy/server/controller/ledger/` as one SQLite database per chat. Provider-neutral transcript search, its separate derived workspace database, and its fixed Worker pair live in `legacy/server-agents/common`.
 - `chats.json` owns chat existence, enumeration-required configuration and current bindings, and fixed-size cross-chat relations. Each per-chat ledger owns only that chat's ordered transcript. `chat-metadata.json` is derived preview/list cache; cold or growing per-chat detail may use separate metadata only when workspace enumeration does not require it.
 - New provider capabilities are expressed as nullable facets on `AgentIntegration` (like `forking`), not as optional methods on an existing facet; optional methods force per-call guards in core and hide capability differences from the conformance kit.
 - cursor is a best-effort provider: unit coverage only, no scripted-model tier. Do not assume scripted or live parity when changing it; Claude and Codex are the reference integrations.
@@ -75,7 +76,7 @@ Required for every WS/API contract change:
 - Do not ship known tool behavior through `UnknownToolUseMessage`.
 - Do not add or preserve client parsing or rendering paths that depend on `unknown-tool-use` for known tool families.
 - Do not key frontend display behavior off `UnknownToolUseMessage.rawName`.
-- Keep agent-specific translation logic inside the owning `server-agents/<id>/` package.
+- Keep agent-specific translation logic inside the owning `legacy/server-agents/<id>/` package.
 - Keep `common/chat-types.ts` as the single shared contract for all rendered tool-use messages, including provider-specific explicit variants.
 - Keep tool display action labels in `web/src/lib/chat/tools/tool-display-registry.ts` as canonical English provider vocabulary unless a dedicated localization project changes the registry and its tests.
 
@@ -92,14 +93,14 @@ Required for every known tool-use addition or change:
 
 ### Server Ownership
 
-See `docs/file-structure.md` for the full layout. Former top-level server application domains now live under `legacy/server/controller/`. Former `server/lib/` helpers are split between shared primitives in `legacy/server/common/` and controller-only helpers in `legacy/server/controller/lib/`; do not recreate the retired paths.
+The shipped server is the Rust workspace under `crates/`, whose crates follow the same ownership boundaries; `docs/rust/MAP.md` maps each original module to its crate. The paths in this section name the TypeScript reference. See `docs/file-structure.md` for the full layout. Former top-level server application domains now live under `legacy/server/controller/`. Former `legacy/server/lib/` helpers are split between shared primitives in `legacy/server/common/` and controller-only helpers in `legacy/server/controller/lib/`; do not recreate the retired paths.
 
 - `legacy/server/controller/` owns application policy, durable controller state, HTTP APIs, and browser WebSocket delivery.
 - `legacy/server/runtime/` owns executor services and provider hosting. Local and remote workers instantiate the same `ExecutionRuntime`.
-- `legacy/server/controller/agents/` owns chat-facing orchestration; `legacy/server/runtime/agents/` hosts integrations. Provider implementations remain in `server-agents/<id>/`, not either core `agents/` directory.
+- `legacy/server/controller/agents/` owns chat-facing orchestration; `legacy/server/runtime/agents/` hosts integrations. Provider implementations remain in `legacy/server-agents/<id>/`, not either core `agents/` directory.
 - `legacy/server/remote/client/` implements `ExecutionRuntimeApi` over RPC; `legacy/server/remote/server/` dispatches onto an injected runtime. `legacy/server/remote/transport/` owns the shared encrypted channel and wire protocol.
 - `legacy/server/common/` contains backend primitives. Runtime and remoting must not import controller modules; common must not import any of those owners. Only `legacy/server/remote/worker.ts` composes concrete runtime services into remoting.
-- Keep browser/server DTOs in top-level `common/` and provider-specific code behind `@garcon/server-agent-interface` in `server-agents/`.
+- Keep browser/server DTOs in top-level `common/` and provider-specific code behind `@garcon/server-agent-interface` in `legacy/server-agents/`.
 - Use executor terminology for execution targets and `executorId` for their identities. Graph nodes, DOM nodes, and linked carryover nodes are unrelated concepts.
 
 ### Remote Executor Contract

@@ -440,9 +440,11 @@ bun run test       # Run server, CLI, and web tests
 ```
 
 - `web/`: SvelteKit and Svelte 5 frontend.
-- `rust/`: the native server, executor, and CLI. See [rust/README.md](docs/rust/README.md).
-- `server/`: the TypeScript reference server, kept for comparison tooling until it is retired; `bun run start:original` starts it explicitly.
-- `server-agents/`: agent-specific runtimes and translation behind the integration boundary.
+- `crates/`: the native server, executor, and CLI, with the Cargo workspace manifest at the root. See [docs/rust/README.md](docs/rust/README.md).
+- `parity/`: the record and replay harness that compares the native build with the reference.
+- `legacy/server/`: the TypeScript reference server, kept for comparison tooling until it is retired; `bun run start:original` starts it explicitly.
+- `legacy/server-agents/`: the reference agent-specific runtimes and translation behind the integration boundary.
+- `legacy/cli/`: the TypeScript reference CLI; `bun run cli:original` runs it.
 - `common/`: shared chat, transport, agent, provider, and API contracts.
 - `integration-tests/`: black-box server, provider, and browser workflows.
 

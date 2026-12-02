@@ -40,7 +40,7 @@ declarations). The Rust storage service file has four test functions, or 14
 with the producer service, lease, publication, input cases, and carryover
 companions. A test function may run a recording or both writer directions.
 Literal `TLV5-` references occur in 128 original test files and 12 files under
-`rust/` (11 Rust sources and the original-only suite inventory); snake-case
+`crates/` and `parity/` (11 Rust sources and the original-only suite inventory); snake-case
 IDs in Rust names are not counted by that search.
 
 Outside the ledger, browser evidence (`UX`, client `PAGE`/`REPLAY`, activation,

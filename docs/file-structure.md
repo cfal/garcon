@@ -5,10 +5,32 @@ refactor that introduced both was a clean cut: there are no compatibility
 aliases for the former execution-node names, and persisted `nodeId` fields or
 execution-node configuration are neither upgraded nor supported.
 
-## Structure
+## Repository
 
 ```text
-server/
+Cargo.toml, Cargo.lock     Rust workspace manifest and lock file
+crates/                    Native server, controller, executor and CLI, and their libraries
+parity/                    Record and replay harness: the native build against the reference
+legacy/
+  server/                  TypeScript reference server (bun run server:original)
+  server-agents/           TypeScript reference provider integrations
+  cli/                     TypeScript reference CLI (bun run cli:original)
+common/                    Browser/server contracts shared by the web app and the reference
+web/                       SvelteKit and Svelte 5 frontend
+integration-tests/         Black-box server, provider and browser workflows
+native/                    Desktop app; native/src-tauri is its own Cargo workspace
+docs/rust/                 Port decisions, map, rules, benchmarks and research
+```
+
+The native crates follow the boundaries below; [docs/rust/MAP.md](rust/MAP.md) maps
+each original module to its crate.
+
+## Structure
+
+The TypeScript reference server, under `legacy/`:
+
+```text
+legacy/server/
   main.ts                    Public executable entrypoint and mode selection
   controller/                Application orchestration and controller-owned state
     executors/               Configured targets, admission, references, reverse CLI dispatch
@@ -32,7 +54,7 @@ server/
   common/                    Shared backend primitives, not application domains
 ```
 
-Agent-specific integrations remain in `server-agents/<id>/`. Browser/server contracts remain in top-level `common/`; integration/runtime contracts remain behind the `@garcon/server-agent-interface` package. Do not move executor service implementations into common merely because Local and a worker both instantiate them.
+Agent-specific integrations remain in `legacy/server-agents/<id>/`. Browser/server contracts remain in top-level `common/`; integration/runtime contracts remain behind the `@garcon/server-agent-interface` package. Do not move executor service implementations into common merely because Local and a worker both instantiate them.
 
 ## Names And Boundaries
 
@@ -61,6 +83,8 @@ Runtime and transport/client/server adapters must not import controller modules.
 The controller owns chats, ledgers, queues, schedules, provider configuration/credential policy, executor configuration, HTTP authentication, browser delivery, and reverse CLI command admission. The runtime owns integrations, filesystem/Git operations, PTYs, and executor-local discovery.
 
 ## Domain Navigation
+
+Paths are relative to `legacy/server/`.
 
 - `controller/chats/carryover/` owns carried-context planning, prepared context,
   segment readers/codecs, and artifact collection. Conversion and rollback stay

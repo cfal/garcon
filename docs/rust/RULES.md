@@ -336,7 +336,7 @@ pin existing behavior; they do not prescribe the shape of new Rust modules.
   worker in both dial directions on the same machine. Local is not evidence
   for a standalone worker. Keep credential-backed live tests out of parity runs.
 - Only a test that a lane runs is named `*.test.ts` or `*.spec.ts`. A fixture
-  suite, a recorder input, or an oracle script under `rust/` gets another
+  suite, a recorder input, or an oracle script under `crates/` or `parity/` gets another
   suffix: `scripts/__tests__/test-inventory.test.js` fails the server lane
   on any test-named file that no lane discovers, and it is part of the gate.
 
