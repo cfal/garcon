@@ -85,6 +85,8 @@ jobs:
           GARCON_TEST_EXECUTION_BACKEND: ${{ matrix.execution_backend }}
           # Only the remote server legs capture: capture narrows backend loops to the leg's own lane,
           # and the in-process leg is the only one that runs the remote variants of single-run suites.
+          # On a remote leg it drops only the other dial direction's copies, which the other remote
+          # leg and the in-process leg still run.
           GARCON_TEST_TRACE_DIR: ${{ matrix.execution_backend != 'in-process' && matrix.suite.script && format('{0}/traces', runner.temp) || '' }}
         run: |
           junit=()

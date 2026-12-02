@@ -14,26 +14,28 @@ const untraced = 'integration-tests/tests/server/untraced.test.ts';
 const idle = 'integration-tests/tests/server/idle.test.ts';
 const golden = { projection: PROJECTION_VERSION, broadcasts: {}, chatOrder: {}, receiveOrder: {}, replyPayloads: {} };
 
-async function withRepository(run: (root: string, capture: (suite: string, titles: string[]) => Promise<void>) => Promise<void>) {
+const pi = 'integration-tests/tests/server/pi-scripted-model.test.ts';
+const staleGolden = { ...golden, projection: PROJECTION_VERSION - 1 };
+const defaultGoldens: Traces = new Map<string, Record<string, Json>>([
+  [traced, { 'golden and captured': golden, 'golden not captured': golden }],
+  [idle, { 'golden in a suite that did not run': golden }],
+]);
+type Capture = (suite: string, titles: string[], value?: Json, group?: string) => Promise<void>;
+
+async function withRepository(run: (root: string, capture: Capture) => Promise<void>, goldens = defaultGoldens) {
   const root = await mkdtemp(join(tmpdir(), 'garcon-trace-coverage-'));
   try {
-    const goldens: Traces = new Map<string, Record<string, Json>>([
-      [traced, { 'golden and captured': golden, 'golden not captured': golden }],
-      [idle, { 'golden in a suite that did not run': golden }],
-    ]);
     await writeTraces(join(root, 'rust/parity/suite-traces/local'), goldens);
     await writeFile(join(root, 'rust/parity/known-differences.json'), '[]');
     await writeFile(join(root, 'rust/parity/suite-trace-regressions.json'), '{"lanes":{}}');
     await writeFile(join(root, 'rust/parity/trace-unstable.json'), JSON.stringify([
       { lane: 'local', suite: traced, test: 'declared unstable', path: '$.broadcasts', reason: 'Synthetic original race.' },
     ]));
-    const capture = async (suite: string, titles: string[]) => {
+    const capture: Capture = async (suite, titles, value = { type: 'settings-changed' }, group = '[null,"settings-changed"]') => {
       const file = join(root, 'capture', `${suite}.jsonl`);
       await mkdir(dirname(file), { recursive: true });
-      await writeFile(file, titles.map((name, order) => JSON.stringify({
-        test: name, order, stream: 'broadcasts', group: '[null,"settings-changed"]', socket: 1,
-        value: { type: 'settings-changed' },
-      })).join('\n') + '\n');
+      await writeFile(file, titles.map((name, order) => JSON.stringify({ test: name, order, stream: 'broadcasts', group, socket: 1, value }))
+        .join('\n') + '\n');
     };
     await run(root, capture);
   } finally {
@@ -87,4 +89,26 @@ test('a suite ran only if JUnit reports at least one test that was not skipped',
     <testcase name="skipped" classname="" file="tests/server/idle.test.ts"><skipped /></testcase>
   </testsuites>`);
   expect([...suitesThatRan(report)].sort()).toEqual([traced, untraced]);
+});
+
+const readCapture = (root: string) => readTraces(join(root, 'capture'), 'jsonl', true, { restartMetadataRefresh: 0 }, 'original');
+
+test('a stale golden still requires its title to be captured', async () => {
+  const goldens: Traces = new Map<string, Record<string, Json>>([[traced, { 'stale and captured': staleGolden, 'stale and absent': staleGolden }]]);
+  await withRepository(async (root, capture) => {
+    await capture(traced, ['stale and captured']);
+    const gaps = traceCoverageGaps(await loadSuiteTraces(root, 'local'), await readCapture(root), new Set([traced]));
+    expect(gaps).toEqual([{ suite: traced, test: 'stale and absent', gap: 'golden not captured' }]);
+  }, goldens);
+});
+
+test('an unmatched Pi title is a gap even when its compaction estimate is malformed', async () => {
+  const goldens: Traces = new Map<string, Record<string, Json>>([[pi, { 'recorded Pi title': golden }]]);
+  await withRepository(async (root, capture) => {
+    await capture(pi, ['recorded Pi title', 'new Pi title'], {
+      type: 'chat-messages', chatId: '{{chatId1}}', messages: [{ message: { type: 'compaction' } }],
+    }, '["{{chatId1}}","chat-messages"]');
+    const gaps = traceCoverageGaps(await loadSuiteTraces(root, 'local'), await readCapture(root), new Set([pi]));
+    expect(gaps).toEqual([{ suite: pi, test: 'new Pi title', gap: 'captured without a golden or declaration' }]);
+  }, goldens);
 });

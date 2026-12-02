@@ -1,6 +1,6 @@
 import { junitTestIdentity, type JunitReport } from '../compare-junit.js';
 import type { OriginalOnlyTest } from './suite-outcomes.js';
-import { compareSuiteTrace, hasSuiteTrace, type SuiteTraces } from './suite-trace-check.js';
+import { hasSuiteTrace, suiteTraceTitles, type SuiteTraces } from './suite-trace-check.js';
 import type { Traces } from './traces.js';
 
 export interface TraceCoverageGap {
@@ -18,9 +18,10 @@ export function suitesThatRan(report: JunitReport): Set<string> {
   return ran;
 }
 
-// Compares only which titles an original run captured, so order and payload variance cannot fail it.
-// The suites runner decides what is declared and captures only suites with a golden or declaration on
-// the lane, so a suite it does not trace is skipped here too.
+// Checks only which titles an original run captured, from the suites runner's own title classification, so
+// order and payload variance cannot fail it and no content problem can hide a missing title. The runner
+// captures only suites with a golden or declaration on the lane, so a suite it does not trace is skipped too.
+// A stale golden still counts as a golden here: its title must be captured.
 export function traceCoverageGaps(
   fixtures: SuiteTraces | undefined, captured: Traces, ran: ReadonlySet<string>,
   originalOnly: ReadonlyMap<string, readonly OriginalOnlyTest[]> = new Map(),
@@ -28,13 +29,12 @@ export function traceCoverageGaps(
   const gaps: TraceCoverageGap[] = [];
   for (const suite of [...new Set([...ran, ...captured.keys()])].sort()) {
     if (!hasSuiteTrace(fixtures, suite)) continue;
-    const file = suite.slice('integration-tests/'.length);
     const own: Traces = new Map(captured.has(suite) ? [[suite, captured.get(suite)!]] : []);
-    const { problems } = compareSuiteTrace(suite, fixtures, own, 'original', originalOnly.get(file) ?? []);
-    for (const { test, difference } of problems) {
-      if (difference.path !== '$') continue;
-      if (difference.kind === 'extra') gaps.push({ suite, test, gap: 'captured without a golden or declaration' });
-      if (difference.kind === 'missing') gaps.push({ suite, test, gap: 'golden not captured' });
+    const file = suite.slice('integration-tests/'.length);
+    for (const { test, declared, recorded, received } of suiteTraceTitles(suite, fixtures, own, 'original', originalOnly.get(file) ?? [])) {
+      if (declared) continue;
+      if (recorded !== undefined && received === undefined) gaps.push({ suite, test, gap: 'golden not captured' });
+      if (recorded === undefined && received !== undefined) gaps.push({ suite, test, gap: 'captured without a golden or declaration' });
     }
   }
   return gaps;
