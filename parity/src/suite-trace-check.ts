@@ -35,13 +35,14 @@ export async function loadSuiteTraces(repoRoot: string, lane: Lane): Promise<Sui
     }
     keys.add(key);
   }
-  if (!goldens.size && !exclusions.some(isUnstableOriginal)) return;
+  // The allowance edits chatOrder and receiveOrder, so it needs a strict golden even on a lane with none.
   const rebuildProgress = await readSearchRebuildProgress(repoRoot, lane);
   for (const entry of rebuildProgress) {
-    if (!Object.hasOwn(goldens.get(entry.suite) ?? {}, entry.test)) {
-      throw new Error(`Search rebuild progress allowance without a golden: ${entry.suite} > ${entry.test}`);
+    if (!isStrictGolden(goldens.get(entry.suite)?.[entry.test])) {
+      throw new Error(`Search rebuild progress allowance without a strict golden: ${entry.suite} > ${entry.test}`);
     }
   }
+  if (!goldens.size && !exclusions.some(isUnstableOriginal)) return;
   const known = suiteKnownDifferencesForLane(await readKnownDifferences(repoRoot), lane);
   return { goldens, known: known.filter(entry => isSuiteTracePath(entry.path)), exclusions,
     regressions: entries, rebuildProgress };

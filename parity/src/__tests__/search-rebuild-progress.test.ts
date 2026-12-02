@@ -1,9 +1,12 @@
 import { describe, expect, test } from 'bun:test';
-import { join, resolve } from 'node:path';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { dirname, join, resolve } from 'node:path';
 import {
   intermediateRebuildSnapshots, readSearchRebuildProgress, withoutIntermediateRebuildProgress, type SearchRebuildProgress,
 } from '../search-rebuild-progress.js';
-import { decodeTraceTests } from '../trace-storage.js';
+import { loadSuiteTraces } from '../suite-trace-check.js';
+import { decodeTraceTests, serializeTraceTests } from '../trace-storage.js';
 import { compareTraces } from '../traces.js';
 import { isObject, type Json } from '../wildcard.js';
 
@@ -169,6 +172,8 @@ describe('search rebuild progress allowance', () => {
       trace => { trace.chatOrder[type]['1'].global.push({ type, chat: null, detail: 'ready' }); },
       trace => { trace.receiveOrder['1'].push([null, type, 'ready']); },
       trace => { delete trace.chatOrder[type]['1'].global; },
+      trace => { trace.chatOrder[type]['1'].global = null; },
+      trace => { trace.chatOrder[type]['1'].chat = [{ type, chat: 'chat', detail: 'rebuilding' }]; },
       trace => { trace.receiveOrder['1'] = trace.receiveOrder['1'].filter((entry: Json[]) => entry[2] !== 'opening'); },
       trace => { trace.chatOrder[type]['1'].global[READY_INDEX].detail = 'failed'; },
       trace => { trace.chatOrder[type]['1'].global[READY_INDEX].chat = 'chat'; },
@@ -209,6 +214,7 @@ describe('intermediate rebuild snapshots', () => {
     ['counts beyond the total', [EDGE, progress({ indexed: 22, pending: 0, failed: 1 }), READY]],
     ['counts beyond the total through ready', [EDGE, progress({ indexed: 22, pending: 0, failed: 1 }),
       variant(READY, status => Object.assign(status.chats, { failed: 1 }))]],
+    ['pending beyond the total', [EDGE, progress({ pending: 99 }), READY]],
     ['another resync total', [EDGE, progress({}, { completedChats: 19, totalChats: 23 }), READY]],
     ['a snapshot without a resync', [EDGE, progress({}, null), READY]],
     ['neither the edge nor the snapshot naming a resync', [variant(EDGE, status => { status.resync = null; }), progress({}, null), READY]],
@@ -224,5 +230,63 @@ describe('intermediate rebuild snapshots', () => {
     ['a frame of another type', [EDGE, { ...KEPT, type: 'transcript-search-progress' }, READY]],
   ])('selects nothing for %s', (_name, frames) => {
     expect(intermediateRebuildSnapshots(frames as Json[])).toEqual([]);
+  });
+});
+
+describe('search rebuild progress registry', () => {
+  const entry = { lane: 'local', suite, test: title, socket: '1', reason: 'Declared for the test.' };
+
+  async function withRoot(run: (root: string) => Promise<void>): Promise<void> {
+    const root = await mkdtemp(join(tmpdir(), 'garcon-rebuild-progress-'));
+    try {
+      await mkdir(join(root, 'parity'), { recursive: true });
+      await writeFile(join(root, 'parity/trace-unstable.json'), '[]');
+      await writeFile(join(root, 'parity/suite-trace-regressions.json'), '{"lanes":{}}');
+      await run(root);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  }
+
+  const { reason: _reason, ...withoutReason } = entry;
+  const invalid = (index: number) => `Invalid search rebuild progress allowance at index ${index}`;
+  test.each([
+    ['a registry that is not an array', { ...entry }, 'Search rebuild progress allowances must be an array'],
+    ['an entry with another key', [{ ...entry, extra: true }], invalid(0)],
+    ['an entry without a reason', [withoutReason], invalid(0)],
+    ['an unknown lane', [{ ...entry, lane: 'remote' }], 'Unknown lane "remote"'],
+    ['socket "0"', [{ ...entry, socket: '0' }], invalid(0)],
+    ['socket "01"', [{ ...entry, socket: '01' }], invalid(0)],
+    ['socket "abc"', [{ ...entry, socket: 'abc' }], invalid(0)],
+    ['a numeric socket', [{ ...entry, socket: 1 }], invalid(0)],
+    ['a blank reason', [{ ...entry, reason: '  ' }], invalid(0)],
+    ['a second entry for the same lane and title', [entry, { ...entry, socket: '2', reason: 'Again.' }],
+      'Duplicate search rebuild progress allowance at index 1'],
+    ['a second entry for the same title on another lane', [{ ...entry, lane: 'worker-dials' }, { ...entry, lane: 'worker-dials' }],
+      'Duplicate search rebuild progress allowance at index 1'],
+  ])('rejects %s', (_name, registry, message) => withRoot(async root => {
+    await writeFile(join(root, 'parity/search-rebuild-progress.json'), JSON.stringify(registry));
+    await expect(readSearchRebuildProgress(root, 'local')).rejects.toThrow(message);
+  }));
+
+  test('keeps one entry per lane for the same title', () => withRoot(async root => {
+    await writeFile(join(root, 'parity/search-rebuild-progress.json'), JSON.stringify([entry, { ...entry, lane: 'worker-dials' }]));
+    expect(await readSearchRebuildProgress(root, 'local')).toHaveLength(1);
+    expect(await readSearchRebuildProgress(root, 'worker-dials')).toHaveLength(1);
+  }));
+
+  test('requires a strict golden for each entry, even on a lane with no goldens', async () => {
+    await withRoot(async root => {
+      await writeFile(join(root, 'parity/search-rebuild-progress.json'), JSON.stringify([entry]));
+      await expect(loadSuiteTraces(root, 'local')).rejects.toThrow('without a strict golden');
+    });
+    await withRoot(async root => {
+      await writeFile(join(root, 'parity/search-rebuild-progress.json'), JSON.stringify([entry]));
+      const file = join(root, 'parity/suite-traces/local', `${suite}.json`);
+      await mkdir(dirname(file), { recursive: true });
+      await writeFile(file, serializeTraceTests({ [title]: { broadcasts: {} } }));
+      await expect(loadSuiteTraces(root, 'local')).rejects.toThrow('without a strict golden');
+    });
+    expect((await loadSuiteTraces(repoRoot, 'local'))?.rebuildProgress).toHaveLength(1);
   });
 });

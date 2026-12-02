@@ -25,9 +25,13 @@ export interface AcceptedRebuildProgress {
 const TYPE = 'transcript-search-status';
 const GROUP = JSON.stringify([null, TYPE]);
 
+// An entry fits a search title only when, on its lane, the received side may gain snapshots of its
+// first rebuilding run alone, that run ends in ready with a non-null resync and counts within the
+// total, and one socket carries them; the title keeps a strict golden. One entry per lane and title.
 export async function readSearchRebuildProgress(repoRoot: string, lane: Lane): Promise<SearchRebuildProgress[]> {
   const entries = JSON.parse(await readFile(join(repoRoot, 'parity/search-rebuild-progress.json'), 'utf8')) as Json;
   if (!Array.isArray(entries)) throw new Error('Search rebuild progress allowances must be an array');
+  const keys = new Set<string>();
   return entries.flatMap((entry, index) => {
     if (!isObject(entry) || Object.keys(entry).length !== 5 || typeof entry.lane !== 'string'
       || typeof entry.suite !== 'string' || !entry.suite || typeof entry.test !== 'string' || !entry.test
@@ -35,8 +39,11 @@ export async function readSearchRebuildProgress(repoRoot: string, lane: Lane): P
       || typeof entry.reason !== 'string' || !entry.reason.trim()) {
       throw new Error(`Invalid search rebuild progress allowance at index ${index}`);
     }
-    return parseLane(entry.lane) === lane
-      ? [{ suite: entry.suite, test: entry.test, socket: entry.socket, reason: entry.reason }] : [];
+    const entryLane = parseLane(entry.lane);
+    const key = JSON.stringify([entryLane, entry.suite, entry.test]);
+    if (keys.has(key)) throw new Error(`Duplicate search rebuild progress allowance at index ${index}`);
+    keys.add(key);
+    return entryLane === lane ? [{ suite: entry.suite, test: entry.test, socket: entry.socket, reason: entry.reason }] : [];
   });
 }
 
@@ -71,7 +78,7 @@ export function intermediateRebuildSnapshots(frames: readonly Json[]): number[] 
     const current = statuses[index]!;
     const { chats } = current;
     if (chats.total !== first.chats.total || chats.indexed < previous.chats.indexed
-      || chats.failed < previous.chats.failed || chats.indexed + chats.failed > first.chats.total) return [];
+      || chats.failed < previous.chats.failed || chats.indexed + chats.pending + chats.failed > first.chats.total) return [];
     if (index === end) break;
     // The edge and every earlier snapshot name this resync once the first snapshot matched it.
     const { resync } = current;
@@ -101,8 +108,8 @@ export function withoutIntermediateRebuildProgress(trace: Json | undefined, sock
   const scopes = isObject(track) ? track[socket] : undefined;
   const events = isObject(scopes) ? scopes.global : undefined;
   const received = trace.receiveOrder[socket];
-  if (!isObject(group) || !Array.isArray(frames) || !isObject(track) || !isObject(scopes) || !Array.isArray(events)
-    || !Array.isArray(received)) return unchanged;
+  if (!isObject(group) || !Array.isArray(frames) || !isObject(track) || !isObject(scopes) || Object.keys(scopes).length !== 1
+    || !Array.isArray(events) || !Array.isArray(received)) return unchanged;
   const searchEntries = received.filter(entry => Array.isArray(entry) && entry[1] === TYPE);
   if (events.length !== frames.length || searchEntries.length !== frames.length
     || frames.some((frame, index) => !isTrackEvent(events[index]!, phaseOf(frame)) || !isReceivedEvent(searchEntries[index]!, phaseOf(frame)))) {
