@@ -1,7 +1,7 @@
 //! JavaScript number semantics and the string rules the ported code shares:
-//! `Number(text)`, `Number::toString`, `parseInt`, `Math.round`, `toFixed`, `String.prototype
-//! .trim`, `encodeURIComponent`, the delay a timer holds, and the order in which JavaScript
-//! enumerates object keys.
+//! `Number(text)`, `Number::toString`, `parseInt`, `Math.round`, `String.prototype.trim`,
+//! `encodeURIComponent`, the delay a timer holds, and the order in which JavaScript enumerates
+//! object keys.
 
 use std::cmp::Ordering;
 use std::fmt;
@@ -244,28 +244,6 @@ pub fn is_safe_integer(value: f64) -> bool {
 /// `Number.isFinite(value)` for a value that is known to be a `number`.
 pub fn is_finite_number(value: f64) -> bool {
     value.is_finite()
-}
-
-/// `toFixed()` was called with a digit count outside 0 to 100.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FractionDigitsOutOfRange;
-
-impl fmt::Display for FractionDigitsOutOfRange {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str("toFixed() argument must be between 0 and 100")
-    }
-}
-
-impl std::error::Error for FractionDigitsOutOfRange {}
-
-/// `Number.prototype.toFixed(fraction_digits)`.
-pub fn to_fixed(value: f64, fraction_digits: u32) -> Result<String, FractionDigitsOutOfRange> {
-    match u8::try_from(fraction_digits) {
-        Ok(fraction_digits) if fraction_digits <= 100 => Ok(ryu_js::Buffer::new()
-            .format_to_fixed(value, fraction_digits)
-            .to_owned()),
-        _ => Err(FractionDigitsOutOfRange),
-    }
 }
 
 /// `String.prototype.trim()`.
@@ -593,42 +571,6 @@ mod tests {
         }
         assert!(math_round(f64::NAN).is_nan());
         assert_eq!(math_round(f64::INFINITY), f64::INFINITY);
-    }
-
-    #[test]
-    fn rounds_and_formats_fixed_fractions() {
-        for (value, digits, expected) in [
-            (-0.04, 1, "-0.0"),
-            (-0.0001, 2, "-0.00"),
-            (-0.0, 1, "0.0"),
-            (-1.25, 1, "-1.3"),
-            (1.25, 1, "1.3"),
-            (1.005, 2, "1.00"),
-            (0.5, 0, "1"),
-            (-0.5, 0, "-1"),
-            (-1.5, 0, "-2"),
-            (1e21, 2, "1e+21"),
-            (-1e21, 2, "-1e+21"),
-            (1e20, 0, "100000000000000000000"),
-            (123.456, 8, "123.45600000"),
-            (0.0, 3, "0.000"),
-            (4.35, 1, "4.3"),
-            (8.345, 2, "8.35"),
-            (5e-324, 2, "0.00"),
-            (-5e-324, 2, "-0.00"),
-            (123456789012345670000.0, 2, "123456789012345667584.00"),
-            (0.1, 30, "0.100000000000000005551115123126"),
-            (f64::NAN, 2, "NaN"),
-            (f64::INFINITY, 2, "Infinity"),
-            (f64::NEG_INFINITY, 2, "-Infinity"),
-        ] {
-            assert_eq!(to_fixed(value, digits), Ok(expected.to_owned()), "{value}");
-        }
-        assert_eq!(to_fixed(1.0, 101), Err(FractionDigitsOutOfRange));
-        assert_eq!(
-            to_fixed(1.0, 101).unwrap_err().to_string(),
-            "toFixed() argument must be between 0 and 100"
-        );
     }
 
     #[test]

@@ -18,8 +18,8 @@ pub use clock::{
     performance_time_origin_ms, to_iso_string,
 };
 pub use js::{
-    FractionDigitsOutOfRange, Number, array_index, encode_uri_component, is_finite_number,
-    is_integer, is_safe_integer, math_round, number_to_string, parse_int, sort_object_keys,
-    string_to_number, timer_delay, to_fixed, trim, trim_end, trim_start,
+    Number, array_index, encode_uri_component, is_finite_number, is_integer, is_safe_integer,
+    math_round, number_to_string, parse_int, sort_object_keys, string_to_number, timer_delay, trim,
+    trim_end, trim_start,
 };
 pub use optional_nullable::OptionalNullable;
