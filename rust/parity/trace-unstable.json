@@ -1379,20 +1379,6 @@
   },
   {
     "lane": "controller-dials",
-    "suite": "integration-tests/tests/server/executor-shutdown.test.ts",
-    "test": "shutdown closes browser sockets and aborts remote work without waiting for its reply",
-    "path": "$.broadcasts",
-    "reason": "2 orders in three original samples (runs 1/2 vs 3). Run 1 vs 3, socket 1 index 11: executors-changed vs api-providers-invalidated (changed span [11,13) vs [11,13); 22/22 total)."
-  },
-  {
-    "lane": "worker-dials",
-    "suite": "integration-tests/tests/server/executor-shutdown.test.ts",
-    "test": "shutdown closes browser sockets and aborts remote work without waiting for its reply",
-    "path": "$.broadcasts",
-    "reason": "2 orders in three original samples (runs 1 vs 2/3). Run 1 vs 2/3, socket 1 index 11: api-providers-invalidated vs executors-changed (changed span [11,13) vs [11,13); 22/22 total)."
-  },
-  {
-    "lane": "controller-dials",
     "suite": "integration-tests/tests/server/codex-scripted-questions.test.ts",
     "test": "scripted Codex synchronous questions > returns skip through the original tool request, including manual bypass",
     "path": "$.broadcasts",
