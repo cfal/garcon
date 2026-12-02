@@ -15,6 +15,7 @@ use garcon_base::{
     errors::{ErrorMetadata, SharedDiagnosticError, error_metadata},
     event_loop::{microtask_hop, spawn_started},
     keyed_lock::LockAborted,
+    panic_containment::{PanicReport, contain_future, contain_sync, defer, test_fault},
 };
 use garcon_contract::agent_cli_update::{
     AGENT_CLI_UPDATE_MESSAGE_MAX_CHARS, AGENT_CLI_UPDATE_OUTPUT_MAX_CHARS,
@@ -95,6 +96,12 @@ struct InstalledStatus {
 const UPDATE_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 const VERSION_PROBE_TIMEOUT: Duration = Duration::from_secs(20);
 const PROGRESS_INTERVAL_MS: i64 = 1_000;
+
+const INSPECT_SITE: &str = "cli_update.inspect";
+const BEGIN_SITE: &str = "cli_update.begin";
+const STARTED_SITE: &str = "cli_update.started";
+const EXECUTE_SITE: &str = "cli_update.execute";
+const STOPPED_SITE: &str = "cli_update.stopped";
 
 type SharedResult<T> = Result<T, Rc<dyn Error>>;
 type Pending<T> = Shared<LocalBoxFuture<'static, SharedResult<T>>>;
@@ -183,17 +190,34 @@ impl CliUpdateService {
         let identity = Rc::new(());
         let (sender, pending) = pending_result();
         self.0.state.borrow_mut().inspection = Some((identity.clone(), pending.clone()));
+        // Armed before the spawn: an inspection that settles, panics or is
+        // dropped is forgotten, so the next status call inspects again.
+        let forget = defer({
+            let service = self.clone();
+            move || {
+                if let Ok(mut state) = service.0.state.try_borrow_mut()
+                    && state
+                        .inspection
+                        .as_ref()
+                        .is_some_and(|(current, _)| Rc::ptr_eq(current, &identity))
+                {
+                    state.inspection = None;
+                }
+            }
+        });
         let service = self.clone();
         spawn_started(async move {
-            let result = service.inspect(refresh).await.map_err(Rc::from);
-            let mut state = service.0.state.borrow_mut();
-            if state
-                .inspection
-                .as_ref()
-                .is_some_and(|(current, _)| Rc::ptr_eq(current, &identity))
-            {
-                state.inspection = None;
-            }
+            let result = contain_future(INSPECT_SITE, async {
+                let result = service.inspect(refresh).await;
+                test_fault::maybe_panic(INSPECT_SITE);
+                result
+            })
+            .await
+            .unwrap_or_else(|report| {
+                Err(service.contained_failure(&report, "CLI inspection panicked"))
+            })
+            .map_err(Rc::from);
+            forget.run_now();
             let _ = sender.send(result);
         });
         pending
@@ -210,6 +234,7 @@ impl CliUpdateService {
                 None,
             )));
         };
+        test_fault::maybe_panic(BEGIN_SITE);
         // INFALLIBLE: The resolver supplies paths for every update action.
         let paths = installation
             .paths
@@ -233,14 +258,22 @@ impl CliUpdateService {
                 output: None,
             };
         }
+        // Armed once the run is Running and handed to its task: a start or a
+        // run that panics before it settles, or a run task dropped first,
+        // fails the run, so the next update can start.
+        let unsettled = defer({
+            let service = self.clone();
+            move || service.fail_stopped_run()
+        });
         self.0.options.logger.info(
             "CLI update started.",
             Some(&fields([("command", &action.command)])),
         );
+        test_fault::maybe_panic(STARTED_SITE);
         if let (Some(before), Some(latest)) = (&snapshot.current_version, &snapshot.latest_version)
             && compare_cli_versions(before, latest).is_some_and(|order| order >= 0.0)
         {
-            return self.finish(
+            let finished = self.finish(
                 State::Succeeded,
                 &format!(
                     "{} {before} is already the latest version.",
@@ -248,13 +281,25 @@ impl CliUpdateService {
                 ),
                 None,
             );
+            unsettled.disarm();
+            return finished;
         }
         let service = self.clone();
         let resolved = paths.resolved.clone();
         spawn_started(async move {
-            if let Err(error) = service.execute(&resolved, action, env, snapshot).await {
+            // A contained panic fails the run as a thrown error does.
+            let result = contain_future(
+                EXECUTE_SITE,
+                service.execute(&resolved, action, env, snapshot),
+            )
+            .await
+            .unwrap_or_else(|report| {
+                Err(service.contained_failure(&report, "CLI update panicked"))
+            });
+            if let Err(error) = result {
                 let _ = service.finish(State::Failed, &error.to_string(), None);
             }
+            unsettled.disarm();
         });
         Ok(())
     }
@@ -304,6 +349,7 @@ impl CliUpdateService {
             work
         };
         let result = result?;
+        test_fault::maybe_panic(EXECUTE_SITE);
         self.0.latest_versions.clear();
         if let Some(on_updated) = &self.0.options.on_updated {
             on_updated();
@@ -525,21 +571,7 @@ impl CliUpdateService {
     }
 
     fn finish(&self, status: State, message: &str, output: Option<String>) -> ExecutorResult<()> {
-        let message = truncate(message);
-        let finished_at = self.timestamp()?;
-        {
-            let mut state = self.0.state.borrow_mut();
-            state.run = AgentCliUpdateRun {
-                state: status,
-                started_at: state.run.started_at.clone(),
-                finished_at: Some(finished_at),
-                message: Some(message.clone()),
-                output: output.map(|output| tail_utf16(&output, AGENT_CLI_UPDATE_OUTPUT_MAX_CHARS)),
-            };
-            state.run_snapshot = None;
-            state.inspection = None;
-            state.run_generation += 1;
-        }
+        let message = self.settle_run(status, message, output)?;
         let status_label = match status {
             State::Succeeded => "succeeded",
             State::Failed => "failed",
@@ -560,6 +592,56 @@ impl CliUpdateService {
                 .info("CLI update finished.", Some(&fields));
         }
         Ok(())
+    }
+
+    /// Records the end of the run and returns its message as recorded.
+    fn settle_run(
+        &self,
+        status: State,
+        message: &str,
+        output: Option<String>,
+    ) -> ExecutorResult<String> {
+        let message = truncate(message);
+        let finished_at = self.timestamp()?;
+        let mut state = self.0.state.borrow_mut();
+        state.run = AgentCliUpdateRun {
+            state: status,
+            started_at: state.run.started_at.clone(),
+            finished_at: Some(finished_at),
+            message: Some(message.clone()),
+            output: output.map(|output| tail_utf16(&output, AGENT_CLI_UPDATE_OUTPUT_MAX_CHARS)),
+        };
+        state.run_snapshot = None;
+        state.inspection = None;
+        state.run_generation += 1;
+        Ok(message)
+    }
+
+    /// Fails a run whose start panicked, or whose task was dropped, before it
+    /// settled. Runs from a guard, so it records the run without logging, and
+    /// its clock call is contained; a task dropped at runtime teardown leaves
+    /// nothing to report.
+    fn fail_stopped_run(&self) {
+        if let Err(report) = contain_sync(STOPPED_SITE, || {
+            self.settle_run(
+                State::Failed,
+                "The update stopped before it finished.",
+                None,
+            )
+        }) {
+            report.log_agent(
+                self.0.options.logger.as_ref(),
+                "CLI update could not record a stopped run",
+                &[],
+            );
+        }
+    }
+
+    /// Logs a contained panic once and returns it as the error a thrown
+    /// exception would have been.
+    fn contained_failure(&self, report: &PanicReport, message: &str) -> Box<dyn Error> {
+        report.log_agent(self.0.options.logger.as_ref(), message, &[]);
+        report.summary().into()
     }
 
     fn clock(&self) -> &dyn Clock {
@@ -616,10 +698,30 @@ impl AgentCliUpdates for CliUpdateService {
             let pending = existing.1.unwrap_or_else(|| {
                 let (sender, pending) = pending_result();
                 self.0.state.borrow_mut().starting = Some(pending.clone());
+                // Armed before the spawn: a start that settles, panics or is
+                // dropped is forgotten, so the next request starts again.
+                let forget = defer({
+                    let (service, pending) = (self.clone(), pending.clone());
+                    move || {
+                        if let Ok(mut state) = service.0.state.try_borrow_mut()
+                            && state
+                                .starting
+                                .as_ref()
+                                .is_some_and(|current| current.ptr_eq(&pending))
+                        {
+                            state.starting = None;
+                        }
+                    }
+                });
                 let service = self.clone();
                 spawn_started(async move {
-                    let result = service.begin().await.map_err(Rc::from);
-                    service.0.state.borrow_mut().starting = None;
+                    let result = contain_future(BEGIN_SITE, service.begin())
+                        .await
+                        .unwrap_or_else(|report| {
+                            Err(service.contained_failure(&report, "CLI update start panicked"))
+                        })
+                        .map_err(Rc::from);
+                    forget.run_now();
                     let _ = sender.send(result);
                 });
                 pending

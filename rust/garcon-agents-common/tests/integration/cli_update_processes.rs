@@ -23,6 +23,7 @@ use garcon_agents_common::cli_update::{
     },
     installer_environment::Environment,
 };
+use garcon_base::panic_containment::test_fault;
 use garcon_cases::fixtures::write_executable;
 use garcon_contract::agent_cli_update::{
     AgentCliInstallMethod as Method, AgentCliUpdateRunState as State, AgentCliUpdateStatus,
@@ -1296,6 +1297,119 @@ async fn reports_an_installer_that_cannot_be_started_as_the_original_reports_it(
                     .as_str()
                 )
             );
+        })
+        .await;
+}
+
+fn status_request() -> AgentCliUpdateStatusRequest {
+    AgentCliUpdateStatusRequest {
+        refresh: false,
+        signal: None,
+    }
+}
+
+fn contained(result: ExecutorResult<AgentCliUpdateStatus>, site: &str) -> String {
+    let message = result.unwrap_err().to_string();
+    assert!(
+        message.starts_with(&format!("{site} panicked: test fault at")),
+        "{message}"
+    );
+    message
+}
+
+#[tokio::test]
+async fn a_panicking_inspection_fails_every_sharing_reader_and_the_next_status_inspects_again() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new();
+            fixture.npm(AFTER, &fixture.install(AFTER));
+            let service = fixture.service();
+            let fault = test_fault::arm_once("cli_update.inspect");
+            let (first, second) = tokio::join!(
+                service.status(status_request()),
+                service.status(status_request())
+            );
+            drop(fault);
+            let first = contained(first, "cli_update.inspect");
+            assert_eq!(contained(second, "cli_update.inspect"), first);
+            let recovered = status(&service, false).await;
+            assert_eq!(recovered.current_version.as_deref(), Some(BEFORE));
+            assert_eq!(recovered.run.state, State::Idle);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_panicking_start_fails_every_concurrent_request_and_the_next_update_starts() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new();
+            fixture.npm(AFTER, &fixture.install(AFTER));
+            let service = fixture.service();
+            let fault = test_fault::arm_once("cli_update.begin");
+            let (first, second) = tokio::join!(service.start_update(), service.start_update());
+            drop(fault);
+            let first = contained(first, "cli_update.begin");
+            assert_eq!(contained(second, "cli_update.begin"), first);
+            assert_eq!(status(&service, false).await.run.state, State::Idle);
+            let started = service.start_update().await.unwrap();
+            assert_eq!(started.run.state, State::Running);
+            assert_eq!(settled(&service).await.run.state, State::Succeeded);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_start_that_panics_after_the_run_began_fails_the_run_and_the_next_update_starts() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new();
+            fixture.npm(AFTER, &fixture.install(AFTER));
+            let service = fixture.service();
+            let fault = test_fault::arm_once("cli_update.started");
+            let failed = service.start_update().await;
+            drop(fault);
+            contained(failed, "cli_update.begin");
+            let stopped = status(&service, false).await;
+            assert_eq!(stopped.run.state, State::Failed);
+            assert_eq!(
+                stopped.run.message.as_deref(),
+                Some("The update stopped before it finished.")
+            );
+            assert_eq!(stopped.run.finished_at.as_deref(), Some(TIMESTAMP));
+            let started = service.start_update().await.unwrap();
+            assert_eq!(started.run.state, State::Running);
+            assert_eq!(settled(&service).await.run.state, State::Succeeded);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_panicking_run_finishes_failed_and_the_next_update_starts() {
+    const NEWER: &str = "2.1.301";
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new();
+            fixture.npm(AFTER, &fixture.install(AFTER));
+            let service = fixture.service();
+            let fault = test_fault::arm_once("cli_update.execute");
+            let started = service.start_update().await.unwrap();
+            assert_eq!(started.run.state, State::Running);
+            let failed = settled(&service).await;
+            drop(fault);
+            assert_eq!(failed.run.state, State::Failed);
+            assert_eq!(
+                failed.run.message.as_deref(),
+                Some("cli_update.execute panicked: test fault at cli_update.execute")
+            );
+            assert_eq!(failed.run.output, None);
+            assert_eq!(failed.run.finished_at.as_deref(), Some(TIMESTAMP));
+            fixture.npm(NEWER, &fixture.install(NEWER));
+            let restarted = service.start_update().await.unwrap();
+            assert_eq!(restarted.run.state, State::Running);
+            let updated = settled(&service).await;
+            assert_eq!(updated.run.state, State::Succeeded);
+            assert_eq!(updated.current_version.as_deref(), Some(NEWER));
         })
         .await;
 }

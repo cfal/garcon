@@ -9,7 +9,11 @@ use futures::{
     FutureExt,
     future::{LocalBoxFuture, Shared},
 };
-use garcon_base::event_loop::{microtask_hop, spawn_started};
+use garcon_base::{
+    event_loop::{microtask_hop, spawn_started},
+    log::create_logger,
+    panic_containment::{contain_future, defer},
+};
 use garcon_js::{
     clock::{Clock, SystemClock},
     encode_uri_component, json,
@@ -38,6 +42,7 @@ const LOOKUP_TIMEOUT: Duration = Duration::from_secs(4);
 const TOOL_LOOKUP_TIMEOUT: Duration = Duration::from_secs(10);
 const TOOL_LOOKUP_MAX_BYTES: usize = 256 * 1024;
 const NPM_REGISTRY_URL: &str = "https://registry.npmjs.org";
+const LOOKUP_SITE: &str = "latest_version.lookup";
 
 struct CacheEntry {
     value: LookupResult,
@@ -77,7 +82,24 @@ impl LatestVersionCache {
         let lookup_expiry = expires_at.clone();
         let lookup_key = key.clone();
         let lookup = lookup();
-        let value = async move {
+        // Armed before the spawn: a lookup that fails, panics or is dropped
+        // before it settles is forgotten, so the next caller starts a fresh one.
+        let forget = defer({
+            let lookup_expiry = lookup_expiry.clone();
+            move || {
+                if let Some(entries) = entries.upgrade()
+                    && let Ok(mut entries) = entries.try_borrow_mut()
+                    && entries
+                        .get(&lookup_key)
+                        .is_some_and(|entry| Rc::ptr_eq(&entry.expires_at, &lookup_expiry))
+                {
+                    entries.remove(&lookup_key);
+                }
+            }
+        });
+        // The whole lookup is contained before it is shared, so a panic in it
+        // gives every caller no version instead of poisoning the cached entry.
+        let value = contain_future(LOOKUP_SITE, async move {
             let result = lookup.await;
             microtask_hop().await;
             match result {
@@ -89,22 +111,24 @@ impl LatestVersionCache {
                         MISSING_TTL_MS
                     };
                     lookup_expiry.set(clock.now_ms().saturating_add(ttl));
+                    forget.disarm();
                     version
                 }
                 Err(_) => {
-                    if let Some(entries) = entries.upgrade() {
-                        let mut entries = entries.borrow_mut();
-                        if entries
-                            .get(&lookup_key)
-                            .is_some_and(|entry| Rc::ptr_eq(&entry.expires_at, &lookup_expiry))
-                        {
-                            entries.remove(&lookup_key);
-                        }
-                    }
+                    forget.run_now();
                     None
                 }
             }
-        }
+        })
+        .map(|contained| {
+            contained.unwrap_or_else(|report| {
+                report.log(
+                    &create_logger("latest-version-cache"),
+                    "Latest version lookup panicked",
+                );
+                None
+            })
+        })
         .boxed_local()
         .shared();
         self.entries.borrow_mut().insert(

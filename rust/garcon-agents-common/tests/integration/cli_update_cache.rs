@@ -424,3 +424,29 @@ async fn read_headers(stream: &mut tokio::net::TcpStream) -> String {
     }
     String::from_utf8(data).unwrap()
 }
+
+#[tokio::test]
+async fn a_panicking_lookup_gives_every_sharing_caller_no_version_and_is_forgotten() {
+    LocalSet::new()
+        .run_until(async {
+            let cache = LatestVersionCache::default();
+            let (release, gate) = oneshot::channel::<()>();
+            let first = cache.get(
+                "panicking".into(),
+                Box::new(move || {
+                    async move {
+                        gate.await.unwrap();
+                        panic!("synthetic lookup failure");
+                    }
+                    .boxed_local()
+                }),
+                false,
+            );
+            let second = cache.get("panicking".into(), version(Some("2.0.0")), false);
+            release.send(()).unwrap();
+            assert_eq!(tokio::join!(first, second), (None, None));
+            let next = cache.get("panicking".into(), version(Some("1.2.3")), false);
+            assert_eq!(next.await, Some("1.2.3".into()));
+        })
+        .await;
+}
