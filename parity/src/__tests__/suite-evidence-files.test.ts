@@ -29,6 +29,7 @@ test('binding evidence adds strict golden files for the selected lane to its ord
     await writeTraces(join(dir, 'suite-traces/worker-dials'), new Map([[suite('shell-notes'), { title: current }]]));
     await writeFile(join(dir, 'known-differences.json'), '[]');
     await writeFile(join(dir, 'trace-unstable.json'), '[]');
+    await writeFile(join(dir, 'search-rebuild-progress.json'), '[]');
     await writeFile(join(dir, 'suite-trace-regressions.json'), '{"lanes":{}}');
 
     const run = (lane: string) => tracesCli(['evidence-files', '--lane', lane], root);

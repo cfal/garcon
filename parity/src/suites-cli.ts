@@ -281,6 +281,9 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
             for (const count of comparison.republications) {
               details.push(`TRACE RE-PUBLICATION ${lane} ${count.suite} :: ${count.test} (${side}): ${count.path}, expected ${count.expected}, got ${count.actual}`);
             }
+            for (const count of comparison.acceptedRebuildProgress) {
+              details.push(`TRACE SEARCH PROGRESS ${lane} ${count.suite} :: ${count.test} (${side}): accepted ${count.accepted} intermediate rebuilding snapshot(s) on socket ${count.socket}`);
+            }
             for (const entry of comparison.stale) {
               details.push(`TRACE STALE GOLDEN ${lane} ${entry.suite} :: ${entry.test} (${side}): golden recorded with projection ${entry.found ?? 'none'}, re-record with ${PROJECTION_VERSION}`);
             }

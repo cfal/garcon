@@ -13,6 +13,7 @@ import { laneBackends, parseLane, type Lane } from './suite-lanes.js';
 import { assertSuiteShell } from './suite-shell.js';
 import { originalTraceCensus } from './suite-evidence-census.js';
 import { capturedOriginalController, originalLaunchRejection } from './suite-outcomes.js';
+import { readSearchRebuildProgress } from './search-rebuild-progress.js';
 import { compareNamedTrace, loadSuiteTraces, originalOnlyTraceStatus, originalOnlyTraceTitles, traceContext } from './suite-trace-check.js';
 import { originalOnlyByFile, parseStack, runSuite, selectSuites, suiteEnvironment } from './suites-cli.js';
 import { suitesThatRan, traceCoverageGaps } from './trace-coverage.js';
@@ -330,6 +331,9 @@ async function replay(repoRoot: string, args: string[]): Promise<number> {
     for (const observation of comparison.receiveOrder) console.log(formatReceiveOrderObservation(observation));
     for (const count of comparison.freeFrameCounts) console.log(`${count.group} on socket ${count.socket}: expected ${count.expected} frames, got ${count.actual}`);
     for (const count of comparison.republications) console.log(`TRACE RE-PUBLICATION ${count.path}, expected ${count.expected}, got ${count.actual}`);
+    for (const count of comparison.acceptedRebuildProgress) {
+      console.log(`TRACE SEARCH PROGRESS accepted ${count.accepted} intermediate rebuilding snapshot(s) on socket ${count.socket}`);
+    }
     const problem = comparison.problems[0];
     if (!problem) { console.log(`Matched ${suite} > ${name}.`); return 0; }
     console.log(formatTraceDifferences([problem]));
@@ -381,9 +385,9 @@ export async function tracesCli(args: string[], repoRoot: string): Promise<numbe
       if (expected.size === 0 && !exclusions.some(entry => isUnstableOriginal(entry) && actual.has(entry.suite))) {
         throw new Error('No golden traces found');
       }
-      const { total, problems, receiveOrder, freeFrameCounts, republications, stale, excludedBroadcasts, excludedTests, excludedPaths, unstableOriginal } = compareTraces(expected, actual,
+      const { total, problems, receiveOrder, freeFrameCounts, republications, acceptedRebuildProgress, stale, excludedBroadcasts, excludedTests, excludedPaths, unstableOriginal } = compareTraces(expected, actual,
         broadcastsOnly ? known.filter(entry => isSuiteTracePath(entry.path)) : known,
-        exclusions);
+        exclusions, await readSearchRebuildProgress(repoRoot, lane));
       for (const entry of stale) {
         console.log(`STALE GOLDEN ${lane} ${entry.suite} > ${entry.test}: recorded with projection ${entry.found ?? 'none'}; re-record with ${PROJECTION_VERSION}`);
       }
@@ -402,6 +406,9 @@ export async function tracesCli(args: string[], repoRoot: string): Promise<numbe
       }
       for (const count of republications) {
         console.log(`TRACE RE-PUBLICATION ${count.suite} :: ${count.test}: ${count.path}, expected ${count.expected}, got ${count.actual}`);
+      }
+      for (const count of acceptedRebuildProgress) {
+        console.log(`TRACE SEARCH PROGRESS ${count.suite} :: ${count.test}: accepted ${count.accepted} intermediate rebuilding snapshot(s) on socket ${count.socket}`);
       }
       if (problems.length) console.log(formatTraceDifferences(problems));
       return problems.length || stale.length ? 1 : 0;
