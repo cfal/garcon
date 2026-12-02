@@ -2,6 +2,7 @@ import { expect, test } from 'bun:test';
 import type { RemoteSettingsSnapshot } from '../../../common/settings.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { throwingRejectionOf } from '../../support/promise-assertions.js';
+import { matchesStartupSelection, startupSelection } from '../../support/startup-preferences-observer.js';
 
 test.each(['remote-controller-dials', 'remote-executor-dials'] as const)(
   'executor pin mutations preserve concurrent recents and unrelated preferences (%s)', async executionBackend => {
@@ -12,8 +13,10 @@ test.each(['remote-controller-dials', 'remote-executor-dials'] as const)(
     const initial = await client.get<RemoteSettingsSnapshot>('/api/v1/app/settings');
     expect(initial.paths.byExecutor?.[client.executorId]).toBeUndefined();
     const chatId = fixture.newChatId();
+    const request = client.directStartRequest({ chatId, content: 'Synthetic preference update', projectPath: dirs.project, agent: directAgents.openAi });
+    const selection = startupSelection(request, client.executorId);
     const [started] = await client.observeStartupPreferencesBatch('concurrentPathPreferences', start => Promise.all([
-      start(client.directStartRequest({ chatId, content: 'Synthetic preference update', projectPath: dirs.project, agent: directAgents.openAi })),
+      start(request),
       client.put('/api/v1/app/settings', patch(otherExecutor, ['/other/pin'])),
       client.put('/api/v1/app/settings', patch(client.executorId, ['/remote/pin'])),
     ]), {
@@ -24,7 +27,7 @@ test.each(['remote-controller-dials', 'remote-executor-dials'] as const)(
           const paths = snapshot.paths.byExecutor;
           return [
             paths?.[client.executorId]?.recentPaths[0] === dirs.project
-              && snapshot.recentAgentSettings[0]?.agentId === directAgents.openAi.agentId,
+              && matchesStartupSelection(snapshot, selection),
             paths?.[client.executorId]?.pinnedPaths.includes('/remote/pin') === true,
             paths?.[otherExecutor]?.pinnedPaths.includes('/other/pin') === true,
           ];
@@ -40,6 +43,7 @@ test.each(['remote-controller-dials', 'remote-executor-dials'] as const)(
         return previous.every(Boolean);
       },
     });
+    expect(started.status).toBe('accepted');
     await client.waitForTurnTerminal(chatId, started.turnId);
     const expected = {
       [client.executorId]: { recentPaths: [dirs.project], pinnedPaths: ['/remote/pin'] },

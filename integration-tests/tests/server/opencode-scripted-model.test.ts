@@ -36,6 +36,7 @@ import {
   startScriptedOpenCodeTestEnvironment,
   type ScriptedOpenCodeTestEnvironment,
 } from '../../support/scripted-opencode.js';
+import { matchesStartupSelection, startupSelection } from '../../support/startup-preferences-observer.js';
 
 // The real pinned OpenCode binary runs the whole turn -- server, global SSE stream, prompt
 // loop, local tool execution, SQLite persistence -- while the model behind it is a
@@ -819,17 +820,12 @@ describe.skipIf(process.platform !== 'linux')('OpenCode against a scripted model
       const chatA = fixture.newChatId();
       const chatB = fixture.newChatId();
       const cursor = fixture.client.markEvents();
+      const requestA = scriptedOpenCodeStartRequest({ chatId: chatA, projectPath: projectA, command: promptA });
+      const requestB = scriptedOpenCodeStartRequest({ chatId: chatB, projectPath: projectB, command: promptB });
+      const selection = startupSelection(requestA, fixture.client.executorId);
       const [turnA, turnB] = await fixture.client.observeStartupPreferencesBatch('concurrentOpenCodeStarts', start => Promise.all([
-        start(scriptedOpenCodeStartRequest({
-          chatId: chatA,
-          projectPath: projectA,
-          command: promptA,
-        })),
-        start(scriptedOpenCodeStartRequest({
-          chatId: chatB,
-          projectPath: projectB,
-          command: promptB,
-        })),
+        start(requestA),
+        start(requestB),
       ]), {
         count: 2,
         detail: 'two OpenCode starts in distinct project directories',
@@ -838,13 +834,14 @@ describe.skipIf(process.platform !== 'linux')('OpenCode against a scripted model
             ?? snapshot?.paths.recentProjectPaths ?? [];
           const firstProject = recent(first)[0];
           const secondPaths = recent(second);
-          return first?.recentAgentSettings[0]?.agentId === 'opencode'
-            && second?.recentAgentSettings[0]?.agentId === 'opencode'
+          return first !== undefined && second !== undefined
+            && matchesStartupSelection(first, selection) && matchesStartupSelection(second, selection)
             && (firstProject === projectA || firstProject === projectB)
             && secondPaths[0] === (firstProject === projectA ? projectB : projectA)
             && secondPaths[1] === firstProject;
         },
       });
+      expect([turnA.status, turnB.status]).toEqual(['accepted', 'accepted']);
       await Promise.all([
         waitForVisibleResponse({
           fixture,

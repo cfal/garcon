@@ -117,7 +117,7 @@ import {
 import { Deferred, withTimeout } from './deferred.js';
 import { assertStartupPreferencesException, type StartupPreferencesException } from './startup-preferences-inventory.js';
 import {
-  matchesStartupSelection, observeExclusiveSettingsWriter, StartupPreferencesObserver, startupSelection, type SettingsPublication,
+  matchesStartupSelection, StartupPreferencesObserver, startupPreferencesRevisions, startupSelection, type SettingsPublication,
 } from './startup-preferences-observer.js';
 import { INTEGRATION_ANTHROPIC_API_KEY } from './anthropic-test-contract.js';
 import { INTEGRATION_OPENAI_API_KEY } from './openai-test-contract.js';
@@ -274,6 +274,11 @@ export class GarconApiError extends Error {
   }
 }
 
+export function isDefiniteStartRefusal(error: unknown): boolean {
+  return error instanceof GarconApiError && error.path === '/api/v1/chats/start'
+    && [400, 401, 403, 404, 409, 413, 422, 429].includes(error.status);
+}
+
 export class GarconWsRequestError extends Error {
   constructor(readonly response: ClientRequestErrorMessage) {
     super(`${response.requestType} failed with ${response.code}: ${response.message}`);
@@ -356,6 +361,7 @@ export class GarconTestClient {
   #closingSocket: GarconWebSocket | null = null;
   #socketGeneration = 0;
   #startupPreferences: StartupPreferencesObserver | undefined;
+  #startupPreferencesTest: object | undefined;
   #protocolError: Error | null = null;
 
   private constructor(baseUrl: string, options: GarconTestClientOptions) {
@@ -443,6 +449,7 @@ export class GarconTestClient {
     this.#closingSocket = null;
     this.#socketGeneration++;
     this.#startupPreferences = undefined;
+    this.#startupPreferencesTest = undefined;
     const opened = new Deferred<void>();
     socket.addEventListener('open', () => opened.resolve());
     socket.addEventListener('error', () => opened.reject(new Error(`WebSocket failed to connect: ${wsUrl}`)));
@@ -470,6 +477,7 @@ export class GarconTestClient {
         this.#socket = null;
         this.#closingSocket = null;
         this.#startupPreferences = undefined;
+        this.#startupPreferencesTest = undefined;
       }
     }
   }
@@ -653,37 +661,49 @@ export class GarconTestClient {
     });
   }
 
-  startChat(request: StartChatCommandRequest, exception?: StartupPreferencesException<'raw'>): Promise<StartChatCommandResponse> {
+  startChat(request: StartChatCommandRequest, exception?: StartupPreferencesException<'raw' | 'verified-refusal'>): Promise<StartChatCommandResponse> {
     const test = traceTools?.currentTraceTest();
-    if (exception && test) assertStartupPreferencesException(exception, test);
-    if (exception || !test || request.origin !== 'interactive') return this.#sendStart(request);
-    return this.observeInteractiveStart(request, async () => {
+    const entry = exception && test ? assertStartupPreferencesException(exception, test) : undefined;
+    if (!test || request.origin !== 'interactive' || entry?.kind === 'raw') return this.#sendStart(request);
+    return this.#observeInteractiveStart(request, async () => {
       const accepted = await this.#sendStart(request);
       return { accepted, value: accepted };
-    });
+    }, entry?.kind === 'verified-refusal' ? entry.status : undefined);
   }
 
-  startDirectChat(input: DirectStartInput, exception?: StartupPreferencesException<'raw'>): Promise<StartChatCommandResponse> {
+  startDirectChat(input: DirectStartInput, exception?: StartupPreferencesException<'raw' | 'verified-refusal'>): Promise<StartChatCommandResponse> {
     return this.startChat(this.directStartRequest(input), exception);
   }
 
-  async observeInteractiveStart<T>(
+  observeInteractiveStart<T>(
     request: StartChatCommandRequest,
     send: () => Promise<{ accepted: StartChatCommandResponse | null; value: T }>,
+  ): Promise<T> {
+    return this.#observeInteractiveStart(request, send);
+  }
+
+  async #observeInteractiveStart<T>(
+    request: StartChatCommandRequest,
+    send: () => Promise<{ accepted: StartChatCommandResponse | null; value: T }>,
+    expectedRefusalStatus?: number,
   ): Promise<T> {
     const test = traceTools?.currentTraceTest();
     if (request.origin !== 'interactive' || !test) return (await send()).value;
     const observer = this.#startupObserver(test);
-    const result = await observeExclusiveSettingsWriter(test, this.#baseUrl, () =>
-      observer.observe(`start request ${request.clientRequestId}`, send, ({ accepted }) => {
-        if (!accepted || accepted.status === 'duplicate') return null;
-        const selection = startupSelection(request, this.executorId, accepted);
-        return {
-          count: 1,
-          detail: { turnId: accepted.turnId, selection },
-          matches: ([snapshot]) => matchesStartupSelection(snapshot!, selection),
-        };
-      }, error => error instanceof GarconApiError));
+    const result = await observer.observe(`start request ${request.clientRequestId}`, 1, send, ({ accepted }) => {
+      if (!accepted || accepted.status === 'duplicate') return null;
+      const selection = startupSelection(request, this.executorId, accepted);
+      return {
+        count: 1,
+        detail: { turnId: accepted.turnId, selection },
+        matches: ([snapshot]) => matchesStartupSelection(snapshot!, selection),
+      };
+    }, async (error, before) => {
+      if (isDefiniteStartRefusal(error)) return true;
+      if (expectedRefusalStatus === undefined || !(error instanceof GarconApiError) || error.status !== expectedRefusalStatus) return false;
+      const after = await withTimeout(this.#startupSettings(), 2_000, () => 'Settings refusal check timed out').catch(() => null);
+      return after?.version === before.version;
+    });
     return result.value;
   }
 
@@ -697,7 +717,14 @@ export class GarconTestClient {
     if (!test) return send();
     assertStartupPreferencesException(exception, test);
     const observer = this.#startupObserver(test);
-    return observeExclusiveSettingsWriter(test, this.#baseUrl, () => observer.observe(exception, send, () => publication, () => false));
+    return observer.observe(exception, publication.count, send, () => publication, () => false);
+  }
+
+  async #startupSettings(): Promise<RemoteSettingsSnapshot> {
+    const value = await this.request<unknown>('GET', '/api/v1/app/settings', undefined, { trace: 'omit' });
+    const snapshot = normalizeRemoteSettingsSnapshot(value);
+    if (!snapshot) throw new Error('Cannot read startup preferences baseline: invalid settings snapshot');
+    return snapshot;
   }
 
   #startupObserver(test: { suite: string; name: string }): StartupPreferencesObserver {
@@ -705,16 +732,17 @@ export class GarconTestClient {
     if (socket?.readyState !== WEB_SOCKET_OPEN || this.#closingSocket === socket) {
       throw new Error(`${test.suite}: ${test.name}: traced interactive start requires an open observing socket`);
     }
+    if (this.#startupPreferencesTest && this.#startupPreferencesTest !== test) {
+      throw new Error('A traced startup preferences observer cannot be shared between titles');
+    }
     if (this.#startupPreferences) return this.#startupPreferences;
+    this.#startupPreferencesTest = test;
+    const traceSocket = this.#trace?.currentSocketId();
     const observer = this.#startupPreferences = new StartupPreferencesObserver(
       this.#socketGeneration,
-      async () => {
-        const value = await this.request<unknown>('GET', '/api/v1/app/settings', undefined, { trace: 'omit' });
-        const snapshot = normalizeRemoteSettingsSnapshot(value);
-        if (!snapshot) throw new Error('Cannot read startup preferences baseline: invalid settings snapshot');
-        return snapshot;
-      },
-      value => `${test.suite}: ${test.name}: ${JSON.stringify(redact(value, this.#redactSensitiveDiagnostics))}`,
+      () => this.#startupSettings(),
+      value => `${test.suite}: ${test.name}: trace socket ${traceSocket}: ${JSON.stringify(redact(value, this.#redactSensitiveDiagnostics))}`,
+      startupPreferencesRevisions(test, this.#baseUrl),
     );
     socket.addEventListener('close', () => {
       void this.#waitForReceives().then(() => observer.closed());

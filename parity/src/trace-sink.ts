@@ -202,6 +202,11 @@ export class ClientTrace {
     if (this.#socketTest) this.#socketId(this.#socketTest);
   }
 
+  currentSocketId(): number | undefined {
+    const test = currentTraceTest();
+    return test && !test.finished ? this.#socketId(test) : undefined;
+  }
+
   #socketId(test: TraceTest): number {
     const id = test.sockets.get(this.#socket) ?? test.sockets.size + 1;
     test.sockets.set(this.#socket, id);

@@ -17,6 +17,41 @@ export const STARTUP_PREFERENCES_EXCEPTIONS = {
     title: /^a new chat start into a silent link fails in time without creating the chat \(remote-(controller|executor)-dials\)$/,
     reason: 'The timed refusal has no publication; do not add a settings GET to the timed request.',
   },
+  unreachableExecutor: {
+    kind: 'verified-refusal',
+    suite: 'executor-unknown-agent',
+    title: /^starts on never-connected or unknown executors report executor unavailability$/,
+    status: 503,
+    reason: 'An unknown or never-connected executor cannot dispatch the start; verify no settings write.',
+  },
+  refusedAntigravityStart: {
+    kind: 'verified-refusal',
+    suite: 'antigravity-scripted-ledger',
+    title: /^scripted Antigravity ledger > keeps the established Antigravity source after another ACP start fails$/,
+    status: 500,
+    reason: 'The scripted ACP launch fails before startup preferences are saved; verify no settings write.',
+  },
+  refusedCodexStart: {
+    kind: 'verified-refusal',
+    suite: 'codex-scripted-ledger',
+    title: /keeps the established Codex source when another native start fails$/,
+    status: 500,
+    reason: 'The deliberately invalid native configuration refuses dispatch; verify no settings write.',
+  },
+  refusedOpenCodeStart: {
+    kind: 'verified-refusal',
+    suite: 'opencode-scripted-ledger',
+    title: /preserves an established worker source after a second create is refused \(remote-(controller|executor)-dials\)$/,
+    status: 500,
+    reason: 'The transport probe independently observes session refusal; verify no settings write.',
+  },
+  refusedPiStart: {
+    kind: 'verified-refusal',
+    suite: 'pi-scripted-ledger',
+    title: /^keeps an established Pi source after a fresh start fails$/,
+    status: 500,
+    reason: 'The scripted native start fails before preferences are saved; verify no settings write.',
+  },
   beforeSettingsObserver: {
     kind: 'early',
     suite: 'chat-settings-publication',
@@ -45,9 +80,10 @@ export type StartupPreferencesException<Kind extends Inventory[keyof Inventory][
 export function assertStartupPreferencesException(
   key: keyof Inventory,
   test: { suite: string; name: string },
-): void {
+): Inventory[keyof Inventory] {
   const entry = STARTUP_PREFERENCES_EXCEPTIONS[key];
   if (test.suite !== `integration-tests/tests/server/${entry.suite}.test.ts` || !entry.title.test(test.name)) {
     throw new Error(`Startup preferences exception ${key} is not listed for ${test.suite}: ${test.name}`);
   }
+  return entry;
 }

@@ -38,38 +38,71 @@ export interface SettingsPublication {
   detail: unknown;
 }
 
-const activeWriters = new WeakMap<object, Set<string>>();
+interface RevisionClaim {
+  first: number;
+  last: number;
+  owner: string;
+}
 
-export async function observeExclusiveSettingsWriter<T>(
-  test: object,
-  controller: string,
-  observe: () => Promise<T>,
-): Promise<T> {
-  const writers = activeWriters.get(test) ?? new Set<string>();
-  activeWriters.set(test, writers);
-  if (writers.has(controller)) throw new Error('Concurrent startup preferences writers must be observed as a batch');
-  writers.add(controller);
-  try {
-    return await observe();
-  } finally {
-    writers.delete(controller);
+export class StartupPreferencesRevisions {
+  readonly #claims = new Set<RevisionClaim>();
+  #dispatching = false;
+
+  async dispatch<T>(run: () => Promise<T>): Promise<T> {
+    if (this.#dispatching) throw new Error('Concurrent startup preferences writers must be observed as a batch');
+    this.#dispatching = true;
+    try {
+      return await run();
+    } finally {
+      this.#dispatching = false;
+    }
   }
+
+  reserve(first: number, count: number, owner: string): () => void {
+    const last = first + count - 1;
+    const conflict = [...this.#claims].find(claim => first <= claim.last && claim.first <= last);
+    if (conflict) {
+      throw new Error(`Startup preferences revisions ${first}..${last} for ${owner} overlap outstanding revisions ${conflict.first}..${conflict.last} for ${conflict.owner}; the later request was not sent`);
+    }
+    const claim = { first, last, owner };
+    this.#claims.add(claim);
+    return () => { this.#claims.delete(claim); };
+  }
+}
+
+const revisionsByTest = new WeakMap<object, Map<string, StartupPreferencesRevisions>>();
+
+export function startupPreferencesRevisions(test: object, controller: string): StartupPreferencesRevisions {
+  const controllers = revisionsByTest.get(test) ?? new Map<string, StartupPreferencesRevisions>();
+  if (!revisionsByTest.has(test)) revisionsByTest.set(test, controllers);
+  let revisions = controllers.get(controller);
+  if (!revisions) controllers.set(controller, revisions = new StartupPreferencesRevisions());
+  return revisions;
 }
 
 interface PendingPublication {
   label: string;
+  count: number;
   done: Deferred<void>;
   before?: RemoteSettingsSnapshot;
   publication?: SettingsPublication;
   snapshots: Map<number, RemoteSettingsSnapshot>;
   latestSeen?: number;
   unknown?: true;
+  releaseClaim?: () => void;
+}
+
+class StartupPreferencesObservationError extends Error {}
+
+export function startupPreferencesFailureMessages(error: unknown): string[] {
+  if (error instanceof StartupPreferencesObservationError) return [error.message];
+  if (error instanceof AggregateError) return error.errors.flatMap(startupPreferencesFailureMessages);
+  return [];
 }
 
 export class StartupPreferencesObserver {
   readonly #pending = new Set<PendingPublication>();
   readonly #closed = new Deferred<void>();
-  #dispatching = false;
   #closing = false;
   #drained: Promise<void> | undefined;
 
@@ -77,34 +110,49 @@ export class StartupPreferencesObserver {
     private readonly generation: number,
     private readonly readSettings: () => Promise<RemoteSettingsSnapshot>,
     private readonly describe: (value: unknown) => string,
+    private readonly revisions: StartupPreferencesRevisions,
   ) {}
 
   async observe<T>(
     label: string,
+    count: number,
     send: () => Promise<T>,
     expected: (result: T, before: RemoteSettingsSnapshot) => SettingsPublication | null,
-    isRefusal: (error: unknown) => boolean,
+    isRefusal: (error: unknown, before: RemoteSettingsSnapshot) => boolean | Promise<boolean>,
   ): Promise<T> {
     if (this.#closing || this.#closed.settled) throw new Error('Cannot observe startup preferences on a closing socket');
-    if (this.#dispatching) throw new Error('Concurrent startup preferences writers must be observed as a batch');
-    const item: PendingPublication = { label, done: new Deferred<void>(), snapshots: new Map() };
-    this.#dispatching = true;
+    if (!Number.isSafeInteger(count) || count < 1) throw new Error('Expected a positive settings revision count');
+    return this.revisions.dispatch(() => this.#observe(label, count, send, expected, isRefusal));
+  }
+
+  async #observe<T>(
+    label: string,
+    count: number,
+    send: () => Promise<T>,
+    expected: (result: T, before: RemoteSettingsSnapshot) => SettingsPublication | null,
+    isRefusal: (error: unknown, before: RemoteSettingsSnapshot) => boolean | Promise<boolean>,
+  ): Promise<T> {
+    const item: PendingPublication = { label, count, done: new Deferred<void>(), snapshots: new Map() };
     this.#pending.add(item);
     try {
       item.before = await this.readSettings();
       if (this.#closed.settled) throw new Error('Socket closed before interactive start dispatch');
+      item.releaseClaim = this.revisions.reserve(item.before.version + 1, count, `socket generation ${this.generation}, ${label}`);
       let result: T;
       try {
         result = await send();
       } catch (error) {
-        if (!isRefusal(error)) item.unknown = true;
+        item.unknown = true;
+        if (await isRefusal(error, item.before)) item.unknown = undefined;
         throw error;
       }
       item.publication = expected(result, item.before) ?? undefined;
-      if (item.publication) this.#match(item);
+      if (item.publication) {
+        if (item.publication.count !== count) throw new Error('Observed settings count differs from its reservation');
+        this.#match(item);
+      }
       return result;
     } finally {
-      this.#dispatching = false;
       if (!item.publication && !item.unknown) this.#finish(item);
     }
   }
@@ -113,7 +161,7 @@ export class StartupPreferencesObserver {
     for (const item of this.#pending) {
       if (!item.before || snapshot.version <= item.before.version) continue;
       item.latestSeen = Math.max(item.latestSeen ?? 0, snapshot.version);
-      if (item.publication && snapshot.version > item.before.version + item.publication.count) continue;
+      if (snapshot.version > item.before.version + item.count) continue;
       item.snapshots.set(snapshot.version, snapshot);
       this.#match(item);
     }
@@ -143,13 +191,13 @@ export class StartupPreferencesObserver {
     } catch (error) {
       const missing = pending.filter(item => !item.done.settled);
       const persisted = await withTimeout(this.readSettings(), 2_000, () => 'settings diagnostic timed out').catch(() => null);
-      throw new Error(`Startup preferences on socket generation ${this.generation}: ${String(error)}; ${this.describe({
+      throw new StartupPreferencesObservationError(`Startup preferences on socket generation ${this.generation}: ${String(error)}; ${this.describe({
         persistedVersion: persisted?.version,
         persistedRecent: persisted?.recentAgentSettings[0],
         pending: missing.map(item => ({
           operation: item.label,
           baseline: item.before?.version,
-          expectedCount: item.publication?.count,
+          expectedCount: item.count,
           expected: item.publication?.detail,
           seenRevisions: [...item.snapshots.keys()],
           latestSeen: item.latestSeen,
@@ -177,6 +225,7 @@ export class StartupPreferencesObserver {
 
   #finish(item: PendingPublication): void {
     this.#pending.delete(item);
+    item.releaseClaim?.();
     item.done.resolve();
   }
 }

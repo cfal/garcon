@@ -184,7 +184,7 @@ describe.skipIf(process.platform !== 'linux')('OpenCode scripted ledger', () => 
           const before = await client.getMessages(chatId);
 
           await transport.refuseNextSessionCreation(refusal);
-          const failed = await rejectionOf(client.startChat(request(refusedChat, 'Synthetic refused input')));
+          const failed = await rejectionOf(client.startChat(request(refusedChat, 'Synthetic refused input'), 'refusedOpenCodeStart'));
           expect(failed).toBeInstanceOf(GarconApiError);
           expect(failed).toMatchObject({ status: 500, body: { errorCode: 'INTERNAL_ERROR' } });
           expect(await transport.waitForRefusedSessionCreation()).toMatchObject({ method: 'POST', path: '/session' });
