@@ -1697,6 +1697,7 @@ dependencies = [
  "hyper-util",
  "indexmap",
  "libc",
+ "proc-macro2",
  "serde_json",
  "syn 2.0.119",
  "tempfile",
