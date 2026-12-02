@@ -41,7 +41,7 @@ not attribute it to a specific await.
 Codex can consume queued steer input before dispatching an outstanding
 model tool call. No client contract orders the delivery of a chat-ID
 steer against an unstarted provider tool. The
-[scripted steer fixture](../../../integration-tests/tests/server/codex-scripted-steer.test.ts)
+[scripted steer fixture](../../../../integration-tests/tests/server/codex-scripted-steer.test.ts)
 now waits for both command-start notifications before allowing their
 respective chat-ID requests to trigger a steer. Neither production stack
 delays delivery.

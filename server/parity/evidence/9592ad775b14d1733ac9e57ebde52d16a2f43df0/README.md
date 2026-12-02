@@ -4,7 +4,7 @@ Tested revision T: `9592ad775b14d1733ac9e57ebde52d16a2f43df0`. It is `c277a2084`
 fix (`13647492e`, `bb03cf92d`) and the original worker's PTY startup fix (`35cbd3352`). Against `c277a2084`
 it changes five files and no Rust source. Bun 1.4.3 throughout. Every host ran a clean checkout at exactly
 T. Each driver checked, before every stage, that HEAD is T, that T is an ancestor of the integration
-branch, that the tree is clean and that no untracked file exists outside `parity/evidence/**`.
+branch, that the tree is clean and that no untracked file exists outside `server/parity/evidence/**`.
 
 The left stack is original/original/original (controller, worker, CLI). Hybrid means
 rust/original/original and all-Rust means rust/rust/rust.
@@ -140,7 +140,7 @@ first-report mismatch at T into a pass.
 | 6 | `antigravity-scripted-steer` :: attributes a delayed steer: success without usage | Rust | 2 `settings-changed`, golden 1 | Startup-preferences snapshot race; one of the nine titles whose golden froze the missed outcome. |
 | 5 | `transcript-corruption-isolation` :: bounds failed-chat search details while preserving the complete failure count | **original** and hybrid | global `transcript-search-status` 5, golden 4 | Search-status cadence on both stacks. This is the original-side sample of the same intermediate behavior (report `bcf67f49d092c62407203649c7ac3909ca39d072791a7086b5a738db9e9704c3`). |
 | 2 | `transcript-corruption-isolation` :: (same title); `garcon-cli-search` :: preserves identifier punctuation through HTTP paging and CLI forwarding | Rust | global `transcript-search-status` 5, golden 4 | Search-status cadence (see below) |
-| 5 | `scripted-agent-commands` :: claude accepts a child start with explicit selection / inherited selection ... through its real binary | original | `chat-activity-updated` for chat 1: 5, golden 2 | The control disposition race recorded in `parity/known-differences.md:456` (see below) |
+| 5 | `scripted-agent-commands` :: claude accepts a child start with explicit selection / inherited selection ... through its real binary | original | `chat-activity-updated` for chat 1: 5, golden 2 | The control disposition race recorded in `server/parity/known-differences.md:456` (see below) |
 | 2 | `executor-rpc-continuity` :: a settings change stops waiting for a reconnecting executor in time for a Stop queued behind it (remote-controller-dials) | original | global `executors-changed` 7, golden 6 | Fixture race on either stack, forced on both (see below) |
 | 1 | `garcon-child-results` :: reports chat-deleted for the exact delegated child turn | hybrid | the parent's interrupted agent-start-outcome notice stored at ordinal 7, golden 8 | Unordered notice against the acknowledgment turn, on either stack (see below) |
 | 2 | `codex-scripted-ledger` :: [TLV5-L07.07-CODEX-SCRIPTED-01] keeps the established Codex source when another native start fails | Rust (stray gate) | `git`, `git`, `git-remote-https` reaped after the stop | The original left the identical three processes in the same run. Captured on both stacks: `git ls-remote https://github.com/openai/plugins.git HEAD`, the plugin-marketplace startup sync of the deliberately failed Codex start, already orphaned (ppid 1, its own session) before the stop. Unkilled lifetimes after the stop: original 279 ms to 27,990 ms, Rust 3 ms to 2,063 ms. Neither worker owns it; the stray gate fails Rust strays only |
@@ -167,7 +167,7 @@ idle re-entry or an identical pulse. Over the 14 retained captures per stack of 
 extra frame in 4 and the original in 1, which is not distinguishable. On the 22-chat title, progress at the
 timer is 19 to 20 of 22 on both stacks, so there is no evidence that the Rust rebuild is slower.
 
-**Control disposition race** (`parity/known-differences.md:456`). The child-start acceptance is steered into
+**Control disposition race** (`server/parity/known-differences.md:456`). The child-start acceptance is steered into
 the running parent turn or, when that turn ends before the steering target is captured, queued as a new turn:
 two parent turns and five collapsed activity items (legacy `chat-execution-coordinator.ts:464-472`, Rust
 `chat_execution_coordinator.rs:990-1045`). It was declared for these titles on the dial lanes and sampled on
@@ -210,7 +210,7 @@ original sample at 7 exists in this title at T. On the Local lane the executor i
 sample does not involve the link reader: the notice and the acknowledgment turn's terminal are unordered in
 the controller itself, as the forced-order runs show, and neither sample is a basis for estimating a rate.
 The barrier in `e31058937` removes the race from the test on every lane; the reader's yield between producer
-frames is recorded separately under the ADR-033 entry of `parity/known-differences.md`.
+frames is recorded separately under the ADR-033 entry of `server/parity/known-differences.md`.
 
 **Lightpanda forced order.** The source classification: the first rendered virtual row is the visible start
 minus an overscan of 3, from estimated heights, since Lightpanda does not measure rows. When file-000's first
@@ -245,7 +245,7 @@ a third full run, so none of them changes a result at T.
 | Search-status cadence | `4add37c03`, then `10767255f` | Scoped allowance, now three entries: Local for `transcript-corruption-isolation`; controller-dials for both titles. Socket 1, same-rebuild progress only | Re-comparing the 2,732 kept sides of both runs changes exactly the two newly declared verdicts |
 | `scripted-agent-commands` (control disposition race) | `4da715fa6` | Fixture barrier: the fake model holds the stream's final events until the acceptance row and the delivery are observed | 9 of 9 strict Local replays on each stack and 9 of 9 on each dial lane, goldens unchanged; queued branch forced on both stacks, 54 of 54 |
 | `executor-rpc-continuity` | `79899347a` | Drops the redundant `proxy.disconnect()` after `proxy.restore()` | The witness (restore plus disconnect while the proxy's own state shows a dial attempt open and silent) gives 7 frames with `TRANSPORT_ERROR`, 3 of 3 per stack; the fixed test gives the golden's 6 with an attempt held at the restore, 3 of 3 per stack, and with none in flight, 3 of 3 per stack; identical consecutive dial failures stay unpublished on both stacks; worker-dials is not exposed (the listener publishes no dial failure); the committed test matched 8 of 8 unforced |
-| `garcon-child-results` | `e31058937` (`07e69c47c` plus the abort-timer correction and the ADR-033 note) | Both interruption titles wait for the acknowledgment turn to finish; a note under the ADR-033 entry in `parity/known-differences.md` | All six lane and title pairs store the notice at 8; three unstable-original declarations retired |
+| `garcon-child-results` | `e31058937` (`07e69c47c` plus the abort-timer correction and the ADR-033 note) | Both interruption titles wait for the acknowledgment turn to finish; a note under the ADR-033 entry in `server/parity/known-differences.md` | All six lane and title pairs store the notice at 8; three unstable-original declarations retired |
 | `codex-scripted-ledger` stray | `790f12d0d` | Git transport file-only, with a Trace2 audit that fails teardown; plugins off on the malformed-config probe | The negative control fails on both stacks, naming the URL; the 24-file Codex scripted matrix matched 376 titles on both stacks and all three lanes, no golden changed |
 | `antigravity-scripted-ledger` stray | `2d4e79c11` | Probe pipeline supervision | 98 of 98 strict ledger results, no strays |
 | `git-virtual-demand-lifecycle` | `fdfd864957`, `d9de0beb7` | Settled-body barrier after the second scroll and after the restore; the second commit also settles file-000's body before the first scroll | Forced order 3 of 3 per stack; 20 of 20 unforced |
@@ -304,11 +304,11 @@ forced order on both stacks, and then challenged with the same schedule:
 - T: `9592ad775b14d1733ac9e57ebde52d16a2f43df0`. The gate passed on exactly T; its log hash is above.
 - M at the time of the check: freshly fetched `origin/rust-server` = `9592ad775b14d1733ac9e57ebde52d16a2f43df0`.
 - Allowlist (sha256 `4f42ccac57e2d71d1000ed2d693b06aee3bce8feb56fe309d2586fc7ac02b39a`):
-  - `parity/evidence/9592ad775b14d1733ac9e57ebde52d16a2f43df0/README.md`, which may only be added;
+  - `server/parity/evidence/9592ad775b14d1733ac9e57ebde52d16a2f43df0/README.md`, which may only be added;
   - `docs/rust/TODO.md`;
-  - `parity/replay-report.md`;
-  - `parity/replay-report-native.md`;
-  - `parity/load-sensitive-tests.md`, which may gain only one appended row naming T.
+  - `server/parity/replay-report.md`;
+  - `server/parity/replay-report-native.md`;
+  - `server/parity/load-sensitive-tests.md`, which may gain only one appended row naming T.
 - Result of the check at that M: M was T itself, so it passed trivially.
 - The branch's final head does NOT satisfy this binding. Commits made after T change paths outside the
   allowlist; see [After this run](#after-this-run).
@@ -336,7 +336,7 @@ do not turn any first-report mismatch at T into a pass.
   - `664275d44`: the Claude child-start disposition barrier (`9ceee9b26`, `4da715fa6`);
   - `bafec2651`: the scripted Codex Git transport isolation (`790f12d0d`);
   - `969a1645c`: the Antigravity startup-settings barrier and probe supervision (`24a071256`, `2d4e79c11`);
-  - `569229dba`: the delegated child interruption barrier (`07e69c47c`, `e31058937`); its one conflict, two adjacent rows of `parity/known-differences.md`, was resolved by taking each side's changed row;
+  - `569229dba`: the delegated child interruption barrier (`07e69c47c`, `e31058937`); its one conflict, two adjacent rows of `server/parity/known-differences.md`, was resolved by taking each side's changed row;
   - `e3d5fed17`: the settings-change reconnect test's restore without a second link reset (`79899347a`).
 - Two test-only corrections followed (`0b75e36df`, `61422b43f`), for a search status test and a controller shutdown test that rejected correct behavior in CI; the gate and CI were repeated on the head that carries them.
 - Gate on `f89b69ec6`: passed at 19:40 UTC in 3,475 s: every stage, both replays 0 of 13,414 mismatching, the native smoke stage and the unit replays, with no PARALLEL or RELEASE LOAD-SENSITIVE marker. Log `gate-f89b69ec6.log`, 139 lines, sha256 `17493c3b3a056988e593e479c2447f90a2c20c80a8492fff7cb2126809f9fd2b`.

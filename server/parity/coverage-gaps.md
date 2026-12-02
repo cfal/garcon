@@ -113,8 +113,8 @@ delivery still relies on the scripted permission suites.
 ## Recorded runtime behavior
 
 These are observations, except for the native differences below. See
-[ADR-015](../docs/rust/DECISIONS.md#adr-015-accidental-behavior-becomes-a-listed-difference) and the
-[HTTP listener note](../docs/rust/research/http-listener.md).
+[ADR-015](../../docs/rust/DECISIONS.md#adr-015-accidental-behavior-becomes-a-listed-difference) and the
+[HTTP listener note](../../docs/rust/research/http-listener.md).
 
 - Bun's request-head cap: `runtime/request-target-over-listener-limit` and
   `runtime/header-over-listener-limit`, with eight traps each, return 18

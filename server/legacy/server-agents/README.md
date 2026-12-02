@@ -1,12 +1,12 @@
 # Server Agent Integrations
 
-`legacy/server-agents/` is the ownership boundary between Garcon core and the coding
+`server/legacy/server-agents/` is the ownership boundary between Garcon core and the coding
 agents it hosts. Each shipped provider is an isolated workspace package that
 exports one aggregate integration class. Core constructs that class and uses it
 only through `@garcon/server-agent-interface`.
 
 ```text
-Garcon core -> AgentIntegration v5 -> legacy/server-agents/<id>
+Garcon core -> AgentIntegration v5 -> server/legacy/server-agents/<id>
 provider operation -> captured publisher -> core sink -> per-chat ledger
 ledger suffix -> shared indexer Worker -> derived search database
 ```
@@ -18,14 +18,14 @@ code remain private behind its facets.
 ## Boundary Rules
 
 - Agent-specific runtime code, dependencies, storage formats, native-history
-  parsing, and protocol translation belong in `legacy/server-agents/<id>/`.
-- Provider packages do not import from `legacy/server/`. Core imports provider
-  packages only from `legacy/server/runtime/agents/default-agent-integrations.ts`.
+  parsing, and protocol translation belong in `server/legacy/server-agents/<id>/`.
+- Provider packages do not import from `server/legacy/server/`. Core imports provider
+  packages only from `server/legacy/server/runtime/agents/default-agent-integrations.ts`.
 - A provider package exports only its default integration class from `.`.
   Runtime handles and implementation helpers remain private.
 - Core does not branch on provider IDs, inspect provider error strings, or add
   provider-named fields. Provider-neutral capabilities are explicit facets.
-- `legacy/server-agents/common` contains provider-neutral adapters and the shared
+- `server/legacy/server-agents/common` contains provider-neutral adapters and the shared
   transcript-search implementation. It is not a provider registry.
 - The core-owned per-chat ledger is the only serving authority. Complete
   integration-owned history is read only through the adoption-only legacy
@@ -41,11 +41,11 @@ not install it dynamically at runtime.
 
 | Path | Responsibility |
 | --- | --- |
-| `legacy/server-agents/interface` | Pure server-side contracts, typed errors, native-session references, and conformance helpers. |
-| `legacy/server-agents/common` | Reusable adapters plus the fixed transcript indexer/reader Worker pair, schema, and query implementation. |
-| `legacy/server-agents/<id>` | One provider's dependencies, entrypoint, protocol code, private storage, tests, and build contributions. |
-| `legacy/server/runtime/agents/default-agent-integrations.ts` | The single core composition point for distributed integrations. |
-| `legacy/server/controller/ledger` | The provider-neutral, append-only transcript serving authority. |
+| `server/legacy/server-agents/interface` | Pure server-side contracts, typed errors, native-session references, and conformance helpers. |
+| `server/legacy/server-agents/common` | Reusable adapters plus the fixed transcript indexer/reader Worker pair, schema, and query implementation. |
+| `server/legacy/server-agents/<id>` | One provider's dependencies, entrypoint, protocol code, private storage, tests, and build contributions. |
+| `server/legacy/server/runtime/agents/default-agent-integrations.ts` | The single core composition point for distributed integrations. |
+| `server/legacy/server/controller/ledger` | The provider-neutral, append-only transcript serving authority. |
 
 ## Integration Contract
 
@@ -232,8 +232,8 @@ provider package. Run `bun install` after changing workspace dependencies.
 
 To distribute an integration:
 
-- Add its workspace dependency to `legacy/server/package.json`.
-- Register its default class in `legacy/server/runtime/agents/default-agent-integrations.ts`.
+- Add its workspace dependency to `server/legacy/server/package.json`.
+- Register its default class in `server/legacy/server/runtime/agents/default-agent-integrations.ts`.
 - Update the expected ordered IDs in the default-integration test.
 - Add unit coverage beside the provider and black-box coverage whenever
   correctness crosses process, persistence, HTTP, WebSocket, permission,
@@ -246,7 +246,7 @@ metadata and runtime behavior comes through the registered aggregate.
 Run the provider's strongest non-live tier. Claude, Codex, OpenCode, Pi, and
 Antigravity have scripted real-binary coverage; Cursor remains unit-only by
 policy. Cursor and Antigravity share the ACP client and runtime in
-`legacy/server-agents/common/src/acp`. The
+`server/legacy/server-agents/common/src/acp`. The
 repository gate is:
 
 ```sh

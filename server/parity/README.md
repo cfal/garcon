@@ -11,12 +11,12 @@ bun run parity:replay:native
 ```
 
 For a release binary outside the default target directory, use
-`bun parity/cli.ts replay --build "$CARGO_TARGET_DIR/release/garcon-server" --report parity/replay-report-native.md`.
-CI replays the shipped binary the same way from `target/dist`.
+`bun server/parity/cli.ts replay --build "$CARGO_TARGET_DIR/release/garcon-server" --report server/parity/replay-report-native.md`.
+CI replays the shipped binary the same way from `server/target/dist`.
 `--build` always selects the native approvals; without it, the original
 must match its recording without approvals. Rust is launched directly with
 no controller selector. The TypeScript original remains the reference,
-launched directly from `legacy/`.
+launched directly from `server/legacy/`.
 
 The benchmark driver now compares the original and the shipped `dist` build
 of native Rust directly.
@@ -58,9 +58,9 @@ other lanes. For example, `executor-restart` goldens on a dial lane belong in
 that lane's server report, not the Local restart report.
 
 ```bash
-bun parity/cli.ts traces evidence-files --lane "$lane" > "$manifest"
+bun server/parity/cli.ts traces evidence-files --lane "$lane" > "$manifest"
 grep -vxFf "$restart_manifest" "$manifest" > "$server_manifest"
-bun parity/cli.ts suites --evidence "$CANDIDATE_SHA" --lanes "$lane" \
+bun server/parity/cli.ts suites --evidence "$CANDIDATE_SHA" --lanes "$lane" \
   --left original,original,original --right rust,rust,rust \
   --report "server-${lane}-all-rust.md" --files-from "$server_manifest"
 ```
@@ -78,9 +78,9 @@ Run the census on the first evidence reports from the final candidate, using
 the candidate's golden tree:
 
 ```bash
-bun parity/cli.ts traces evidence-census --commit "$CANDIDATE_SHA" \
-  parity/evidence/"$CANDIDATE_SHA"/server-*-all-rust.md \
-  parity/evidence/"$CANDIDATE_SHA"/restart-crash-*-all-rust.md
+bun server/parity/cli.ts traces evidence-census --commit "$CANDIDATE_SHA" \
+  server/parity/evidence/"$CANDIDATE_SHA"/server-*-all-rust.md \
+  server/parity/evidence/"$CANDIDATE_SHA"/restart-crash-*-all-rust.md
 ```
 
 Pass only suite outcome reports, including any separate restart or crash

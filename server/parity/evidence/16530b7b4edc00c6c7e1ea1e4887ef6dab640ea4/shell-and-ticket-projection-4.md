@@ -11,7 +11,7 @@ Source `16530b7b4` merges integration `01c4a3998`, including the producer-notifi
 
 Each ticket suite ran once on Local against its regenerated golden and three times per dial lane against the existing stamp-4 goldens. All twelve registered ticket title/lane pairs matched in all three samples (36/36). The `working` activity values now match Bun instead of becoming `null`. No dial-lane ticket expectation changed. The Shell authoring agent-command title remains declared unstable in all three lanes; its assertions passed, but it is not included in the trace counts.
 
-All 71 native test assertions passed. Eleven comparisons had accepted interleavings under [ADR-033](../../../docs/rust/DECISIONS.md#adr-033-match-contract-order-not-scheduler-order). No payload, gated order, or stateless frame count differed.
+All 71 native test assertions passed. Eleven comparisons had accepted interleavings under [ADR-033](../../../../docs/rust/DECISIONS.md#adr-033-match-contract-order-not-scheduler-order). No payload, gated order, or stateless frame count differed.
 
 The run saved 24 original and 20 native JSONL/JUnit pairs under source tag
 `16530b7b4`. The archive `stamp4-16530b7b4.tar.gz` preserved the recorder's

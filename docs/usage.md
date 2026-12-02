@@ -14,7 +14,7 @@ command palette.
 Usage surface -> GET /api/v1/usage?executorId&sinceDay&untilDay&timeZone
   -> UsageService (controller): one usageHistory.read per integration, merged
     -> AgentIntegration.usageHistory on the executor (Local or remote)
-      -> TranscriptUsageScanner + UsageAggregator (legacy/server-agents/common/src/usage)
+      -> TranscriptUsageScanner + UsageAggregator (server/legacy/server-agents/common/src/usage)
 ```
 
 - `usageHistory` is a nullable `AgentIntegration` facet. Claude reads
@@ -94,7 +94,7 @@ Usage surface -> GET /api/v1/usage?executorId&sinceDay&untilDay&timeZone
 ## Pricing
 
 Costs are API list-price estimates from the built-in table in
-`legacy/server-agents/common/src/usage/model-prices.ts`, dated by
+`server/legacy/server-agents/common/src/usage/model-prices.ts`, dated by
 `USAGE_PRICING_AS_OF`; they are not a bill and do not reflect subscription
 plans. Anthropic rates follow the official pricing page, including per-model
 cache-read rates, one-hour cache writes, fast mode, and Haiku 5.5's long-prompt
