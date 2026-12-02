@@ -78,21 +78,25 @@ impl AuthenticateHttpRequest for HttpAuthentication {
 }
 
 #[derive(Debug, thiserror::Error)]
-#[error("Invalid URL")]
-pub struct InvalidRequestUrl;
+pub enum InvalidRequestUrl {
+    #[error("Invalid URL")]
+    Host,
+    #[error("Invalid absolute request target")]
+    AbsoluteTarget,
+}
 
 /// Constructs the handler URL only after route selection and authentication.
 pub fn request_url<B>(request: &Request<B>) -> Result<Url, InvalidRequestUrl> {
     let uri = request.uri();
     if let Some(scheme) = uri.scheme_str() {
-        if !matches!(scheme, "http" | "https")
+        if !(scheme.eq_ignore_ascii_case("http") || scheme.eq_ignore_ascii_case("https"))
             || !uri
                 .authority()
                 .is_some_and(|authority| !authority.as_str().contains('@'))
         {
-            return Err(InvalidRequestUrl);
+            return Err(InvalidRequestUrl::AbsoluteTarget);
         }
-        return Url::parse(&uri.to_string()).map_err(|_| InvalidRequestUrl);
+        return Url::parse(&uri.to_string()).map_err(|_| InvalidRequestUrl::AbsoluteTarget);
     }
     let host = request
         .headers()
@@ -104,9 +108,9 @@ pub fn request_url<B>(request: &Request<B>) -> Result<Url, InvalidRequestUrl> {
                     .bytes()
                     .any(|byte| byte <= b' ' || matches!(byte, b'@' | b'/' | b'\\' | b'?' | b'#'))
         })
-        .ok_or(InvalidRequestUrl)?;
+        .ok_or(InvalidRequestUrl::Host)?;
     let target = uri.path_and_query().map_or("/", |target| target.as_str());
-    Url::parse(&format!("http://{host}{target}")).map_err(|_| InvalidRequestUrl)
+    Url::parse(&format!("http://{host}{target}")).map_err(|_| InvalidRequestUrl::Host)
 }
 
 #[cfg(test)]
@@ -350,6 +354,43 @@ mod tests {
             assert_eq!(
                 request_url(&request.body(()).unwrap()).unwrap().as_str(),
                 "https://target.example:8443/wild//abc?q=%20"
+            );
+        }
+    }
+
+    #[test]
+    fn accepts_an_absolute_ipv6_target_and_a_mixed_case_scheme() {
+        let uri = http::Uri::builder()
+            .scheme("HtTpS")
+            .authority("[2001:db8::1]:8443")
+            .path_and_query("/p?q=1")
+            .build()
+            .unwrap();
+        let request = Request::get(uri).body(()).unwrap();
+        assert_eq!(
+            request_url(&request).unwrap().as_str(),
+            "https://[2001:db8::1]:8443/p?q=1"
+        );
+    }
+
+    #[test]
+    fn absolute_form_rejects_invalid_targets_instead_of_using_host() {
+        for target in [
+            "ftp://target.example/p",
+            "https://user@target.example/p",
+            "https://target.example:65536/p",
+            "https://:8443/p",
+        ] {
+            let request = Request::get(target)
+                .header(HOST, "header.example")
+                .body(())
+                .unwrap();
+            assert!(
+                matches!(
+                    request_url(&request),
+                    Err(InvalidRequestUrl::AbsoluteTarget)
+                ),
+                "{target}"
             );
         }
     }
