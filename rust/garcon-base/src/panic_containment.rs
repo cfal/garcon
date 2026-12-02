@@ -381,9 +381,6 @@ pub enum LoopPolicy {
         max_consecutive: u32,
         on_exhausted: Option<CancellationToken>,
     },
-    FatalShutdown {
-        shutdown: CancellationToken,
-    },
 }
 
 pub enum LoopStep {
@@ -429,10 +426,6 @@ where
 
             consecutive = consecutive.saturating_add(1);
             let delay = match &policy {
-                LoopPolicy::FatalShutdown { shutdown } => {
-                    shutdown.cancel();
-                    return;
-                }
                 LoopPolicy::ContinueNextTick {
                     max_consecutive,
                     cooldown,
@@ -1106,8 +1099,11 @@ mod tests {
                     "test.logger",
                     Rc::new(PanicsOnError),
                     CancellationToken::new(),
-                    LoopPolicy::FatalShutdown {
-                        shutdown: shutdown.clone(),
+                    LoopPolicy::RestartWithBackoff {
+                        base_backoff: Duration::ZERO,
+                        max_backoff: Duration::ZERO,
+                        max_consecutive: 1,
+                        on_exhausted: Some(shutdown.clone()),
                     },
                     || -> std::future::Ready<LoopStep> { panic!("synthetic tick") },
                 );
