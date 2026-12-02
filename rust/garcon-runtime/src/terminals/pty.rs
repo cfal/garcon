@@ -642,6 +642,85 @@ mod thread_refusal_tests {
         .expect("the child is reaped and no output thread remains");
     }
 
+    // A stalled consumer bounds what the reader takes from the terminal: the channel fills, the
+    // reader stops reading, and the producer cannot write past one pipe's capacity.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_stalled_consumer_back_pressures_the_terminal_producer() {
+        use rustix::fs::{OFlags, fcntl_getfl, fcntl_setfl};
+        use std::os::fd::{AsFd, AsRawFd, OwnedFd};
+
+        let _real = REAL_PTY.acquire().await.unwrap();
+        let (reader, mut writer) = io::pipe().unwrap();
+        for end in [reader.as_fd(), writer.as_fd()] {
+            fcntl_setfl(end, fcntl_getfl(end).unwrap() | OFlags::NONBLOCK).unwrap();
+        }
+        // SAFETY: F_GETPIPE_SZ only reads the pipe's capacity.
+        let capacity = unsafe { libc::fcntl(writer.as_raw_fd(), libc::F_GETPIPE_SZ) };
+        let capacity = usize::try_from(capacity).unwrap();
+        let handles = Arc::new(Handles {
+            master: Mutex::new(None),
+            writer: Mutex::new(Box::new(io::sink())),
+            stopped: CancellationToken::new(),
+            failed: AtomicBool::new(false),
+        });
+        let child = ReapChild(Box::new(RunningChild {
+            killed: false,
+            reaped: Arc::new(Notify::new()),
+        }));
+        let (sender, mut receiver) = mpsc::channel(OUTPUT_QUEUE);
+        let reader = std::fs::File::from(OwnedFd::from(reader));
+        let instructions = start(Arc::clone(&handles), reader, child, sender).unwrap();
+
+        let chunk = [b'x'; READ_BYTES];
+        let mut written = 0;
+        loop {
+            match writer.write(&chunk) {
+                Ok(count) => written += count,
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    if receiver.len() == OUTPUT_QUEUE {
+                        break;
+                    }
+                    tokio::task::yield_now().await;
+                }
+                Err(error) => panic!("{error}"),
+            }
+        }
+        // The reader may still take the chunk it holds for the full channel; beyond that, the
+        // full channel, that chunk, and the pipe are all the producer can hand over.
+        loop {
+            match writer.write(&chunk) {
+                Ok(count) => written += count,
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => break,
+                Err(error) => panic!("{error}"),
+            }
+        }
+        assert!(
+            written <= (OUTPUT_QUEUE + 1) * READ_BYTES + capacity,
+            "{written} bytes written past the bound"
+        );
+
+        let mut drained = 0;
+        while drained < 2 * READ_BYTES {
+            let Some(PtyEvent::Output(text)) = receiver.recv().await else {
+                panic!("the reader stopped before its output was drained");
+            };
+            drained += text.len();
+        }
+        loop {
+            match writer.write(&chunk) {
+                Ok(_) => break,
+                Err(error) if error.kind() == io::ErrorKind::WouldBlock => {
+                    let _ = receiver.recv().await;
+                }
+                Err(error) => panic!("{error}"),
+            }
+        }
+        handles.stopped.cancel();
+        drop(receiver);
+        drop(instructions);
+    }
+
     /// A second panic is planted after the terminal is ended, as a failing logger would be.
     async fn assert_failed_thread(site: &'static str, panics: usize) {
         let reaped = Arc::new(Notify::new());
