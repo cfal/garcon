@@ -1,10 +1,11 @@
 # Discovery baseline
 
-The first reports below are unchanged from the Bun 1.4.3 run at
+The first reports below preserve the results of the Bun 1.4.3 run at
 `fc6f03f4a5d8b3b433fb47be9dae07a6b2ddac40`. Left is the original stack;
 right is the all-Rust stack. This run found differences. It is not the lift
 gate: its runner required launch evidence for unused roles and reported many
-controller-only files as partial. The baseline counts have not been reclassified.
+controller-only files as partial. Machine-specific path prefixes are redacted;
+the baseline counts have not been reclassified.
 
 | Phase | Comparisons | Equal | Differing | Failed in both | Partial stack | No compared launch | Original-only files |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -43,10 +44,9 @@ duplicate replay, nested names, and gap reuse ran on both stacks before the
 v7 restart. The Shell assertion stopped at the unexpected accepted command;
 it did not establish whether a chat row or command effect followed.
 
-The original per-stack JUnit and diagnostics are kept untracked under `raw/`.
-The dial-lane launch snapshots are in `raw/launch-snapshots/`: 310 of 312
-stack runs per lane, with the paired roles for all 156 file comparisons still
-in each report. Follow-up observations belong to the revision actually
+Raw per-stack JUnit and diagnostics are not committed. The dial-lane launch
+snapshots covered 310 of 312 stack runs per lane, with the paired roles for all
+156 file comparisons still in each report. Follow-up observations belong to the revision actually
 tested and do not replace any first outcome above.
 
 [Targeted follow-ups at `9a06b8020`](https://github.com/cfal/garcon/blob/b9ea70abaa8c01681516c82483f000c102835d38/rust/parity/evidence/9a06b80203f2ea925b6426689d45c8fa9dd8c8ab/discovery-followups.md)

@@ -33,7 +33,8 @@ A stale golden is not evidence of equality. Original Compared and Original
 Golden Not Reproduced count all comparator cases / strict titles on the left
 only. The restart comparator cases include original-only captures with no golden;
 they are not failed reproductions.
-The first reports remain unchanged, and raw diagnostics stay untracked.
+The first reports preserve the original results with machine-specific path prefixes
+redacted. Raw diagnostics are not committed.
 
 ## Cell Notes
 

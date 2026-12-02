@@ -169,7 +169,7 @@ native replay, which selects its approval label implicitly.
 Bun upgrades an HTTP/1.0 GET to `/ws` with a valid key and version. The
 native listener answers plain 400 `WebSocket upgrade failed`: Hyper
 cannot hand off HTTP/1.0, and RFC 6455 requires HTTP/1.1 or higher.
-Approved by the manager on 2026-11-28 under ADR-028. This has a transport
+Accepted on 2026-11-28 under ADR-028. This has a transport
 test but no edge recording; list only the native label if a case is
 recorded. Missing or non-Upgrade `Connection` fields on HTTP/1.1 still
 upgrade in both.

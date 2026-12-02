@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Native smoke stage: nine provider-free Local suites, original against Rust/Rust, strict traces required.
 #
-# Run from the repository root on the build machine, after the release or dist build:
+# Run from the repository root after the release or dist build:
 #   bash parity/native-smoke-stage.sh
-# Binaries are read from the profile directory $GARCON_SMOKE_RELEASE_DIR (default /work/target/manager/release).
+# Binaries are read from $GARCON_SMOKE_RELEASE_DIR (default: target/release under the repository root).
 # The stage fails on any assertion failure, trace difference, stale golden, partial stack, missing golden
 # or incomplete run. The runner's full output is kept in a log whose path is printed.
 set -uo pipefail
 
-smoke_release=${GARCON_SMOKE_RELEASE_DIR:-/work/target/manager/release}
+smoke_release=${GARCON_SMOKE_RELEASE_DIR:-$PWD/target/release}
 smoke_suites=(
   tests/server/shell-command-surrogate.test.ts
   tests/server/shell-review-regressions.test.ts
