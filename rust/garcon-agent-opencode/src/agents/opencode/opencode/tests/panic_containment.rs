@@ -230,7 +230,8 @@ async fn a_reader_panic_retires_the_instance_fails_its_turn_once_and_respawns_on
         .await;
 }
 
-struct PanicsOnRetirementLog;
+#[derive(Default)]
+struct PanicsOnRetirementLog(RefCell<Vec<String>>);
 
 impl AgentLogger for PanicsOnRetirementLog {
     fn debug(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
@@ -241,19 +242,22 @@ impl AgentLogger for PanicsOnRetirementLog {
             "synthetic logger panic"
         );
     }
-    fn error(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
+    fn error(&self, message: &str, _: Option<&IndexMap<String, Opaque>>) {
+        self.0.borrow_mut().push(message.to_owned());
+    }
 }
 
 #[tokio::test(start_paused = true)]
-async fn a_logger_panic_on_termination_still_retires_the_instance_and_respawns() {
+async fn a_logger_panic_on_termination_is_contained_after_the_instance_retires() {
     LocalSet::new()
         .run_until(async {
             let mut first = InstanceFixture::new(true);
             let mut replacement = InstanceFixture::new(true);
+            let log = Rc::new(PanicsOnRetirementLog::default());
             let runtime = runtime_with_options(
                 &[&first, &replacement],
                 OpenCodeRuntimeOptions {
-                    logger: Some(Rc::new(PanicsOnRetirementLog)),
+                    logger: Some(log.clone()),
                     ..Default::default()
                 },
             );
@@ -278,6 +282,13 @@ async fn a_logger_panic_on_termination_still_retires_the_instance_and_respawns()
             assert_eq!(terminals(&events), [Some(failure)]);
             assert_eq!(closed.get(), 1);
             assert!(runtime.get_client_if_initialized().is_none());
+            assert!(
+                log.0
+                    .borrow()
+                    .iter()
+                    .any(|message| message == "OpenCode logger panicked"),
+                "the logger's panic is contained and reported"
+            );
 
             let replacement_provider = stream_for(&replacement);
             connect(&replacement_provider);
@@ -472,12 +483,22 @@ async fn after_a_panicking_abort_task_the_turn_finishes_steers_and_retires() {
         .await;
 }
 
+// With containment on, the error branch recovers the turn itself, so the
+// recover guard only matters when the task unwinds or is dropped: turning
+// that guard off alone leaves this test passing by design.
 #[tokio::test(start_paused = true)]
 async fn a_terminal_deferred_during_a_failed_abort_is_delivered() {
     LocalSet::new()
         .run_until(async {
             let mut instance = InstanceFixture::new(true);
-            let runtime = runtime(&[&instance]);
+            let log = Rc::new(Log::default());
+            let runtime = runtime_with_options(
+                &[&instance],
+                OpenCodeRuntimeOptions {
+                    logger: Some(log.clone()),
+                    ..Default::default()
+                },
+            );
             let provider = stream_for(&instance);
             connect(&provider);
             let prompt = HeldReply::install(&instance.client.prompt_reply);
@@ -509,6 +530,17 @@ async fn a_terminal_deferred_during_a_failed_abort_is_delivered() {
                 .await;
             assert!(!timeout(LIMIT, stopping).await.unwrap());
             drop(fault);
+            // Only the contained panic at the plant logs the warning with the
+            // plant's message and a backtrace; the plain rejection logs neither.
+            let failures = log.entries("OpenCode session abort failed");
+            let [fields] = failures.as_slice() else {
+                panic!("expected one contained abort panic, got {}", failures.len());
+            };
+            assert_eq!(
+                field(fields, "error"),
+                "test fault at opencode.session_abort.settle"
+            );
+            assert!(field(fields, "backtrace").is_string());
             assert_eq!(terminals(&events), [None::<String>]);
             assert!(!runtime.is_running(SESSION));
             timeout(LIMIT, outcome).await.unwrap().unwrap().unwrap();
