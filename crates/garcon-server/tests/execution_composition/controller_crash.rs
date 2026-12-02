@@ -139,7 +139,10 @@ impl Workspace {
             .env("HOME", self.path("home"))
             .env(
                 "GARCON_WEB_BUILD_DIR",
-                concat!(env!("CARGO_MANIFEST_DIR"), "/../../parity/fixtures/web-build"),
+                concat!(
+                    env!("CARGO_MANIFEST_DIR"),
+                    "/../../parity/fixtures/web-build"
+                ),
             )
             .arg("--port")
             .arg(port.to_string())

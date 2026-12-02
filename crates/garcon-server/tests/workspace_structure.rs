@@ -310,11 +310,7 @@ fn moves_every_provider_implementation_into_an_isolated_package() {
         }
     }
     assert!(!crates_root().join("garcon-runtime/src/acp").exists());
-    assert!(
-        !crates_root()
-            .join("garcon-execution/src/direct")
-            .exists()
-    );
+    assert!(!crates_root().join("garcon-execution/src/direct").exists());
 }
 
 #[test]
