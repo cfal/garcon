@@ -3,7 +3,7 @@ import { expect as browserExpect } from 'playwright/test';
 import { mkdir, readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
-import { descriptorPathsDirectory } from '../../../legacy/server/runtime/files/directory-creation.js';
+import { descriptorPathsDirectory } from '../../../server/legacy/server/runtime/files/directory-creation.js';
 
 for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   // Creating needs executors that name open descriptors by path; elsewhere the picker hides the controls.
