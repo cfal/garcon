@@ -1,4 +1,11 @@
-use std::{collections::HashSet, process::Command, time::Instant};
+use std::{
+    collections::HashSet,
+    path::Path,
+    process::Command,
+    sync::mpsc,
+    thread,
+    time::{Duration, Instant},
+};
 
 use garcon_js::json::from_slice;
 use garcon_ledger::{
@@ -6,6 +13,7 @@ use garcon_ledger::{
     connection_setup::{LedgerSynchronous, close_connection, open_connection},
     directories::ensure_ledger_root_directory,
 };
+use rusqlite::Connection;
 use serde_json::{Value, json};
 
 fn original(root: &str, chat: &str, operation: &str) -> Value {
@@ -189,4 +197,43 @@ fn reopen_cascades_abandoned_staging_and_keeps_owned_staging() {
         .unwrap();
     assert_eq!(remaining, [("current".into(), 1), ("retained".into(), 1)]);
     assert_eq!(snapshot(&opened), expected);
+}
+
+// An exclusive hold, such as a closing last connection takes to checkpoint and
+// remove the log, blocks setup's journal-mode pragma; WAL readers and writers do not.
+#[test]
+fn an_open_waits_for_a_connection_that_holds_the_database_exclusively() {
+    const HELD: Duration = Duration::from_millis(500);
+    let root = tempfile::tempdir().unwrap();
+    let root_path = ensure_ledger_root_directory(root.path().to_str().unwrap()).unwrap();
+    native(&root_path, "chat").db.close().unwrap();
+    let holder = Connection::open(Path::new(&root_path).join("chat/ledger.sqlite")).unwrap();
+    holder
+        .execute_batch("PRAGMA locking_mode = EXCLUSIVE")
+        .unwrap();
+    holder
+        .query_row("SELECT count(*) FROM transcript_views", [], |row| {
+            row.get::<_, i64>(0)
+        })
+        .unwrap();
+
+    let (started, starting) = mpsc::channel();
+    let (opened, opening) = mpsc::channel();
+    let opener = thread::spawn(move || {
+        started.send(()).unwrap();
+        let result = open_connection(&root_path, "chat", LedgerSynchronous::Full, &HashSet::new());
+        opened
+            .send(result.map_err(|error| error.to_string()))
+            .unwrap();
+    });
+    starting.recv().unwrap();
+    if let Ok(early) = opening.recv_timeout(HELD) {
+        panic!(
+            "the open settled while the database was held: {:?}",
+            early.err()
+        );
+    }
+    holder.close().unwrap();
+    opening.recv().unwrap().unwrap();
+    opener.join().unwrap();
 }

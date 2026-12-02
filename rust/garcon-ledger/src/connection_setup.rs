@@ -1,4 +1,4 @@
-use std::{collections::HashSet, time::Duration};
+use std::collections::HashSet;
 
 use garcon_js::path::native;
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -64,9 +64,6 @@ pub fn open_connection(
     let database_path = native::join(&[&directory, "ledger.sqlite"]);
     let existed = stat_size_if_exists(&database_path)?.unwrap_or(0) > 0;
     let db = Connection::open(&database_path).map_err(as_error)?;
-    // Bun configures the busy timeout last, and an otherwise fresh connection
-    // does not wait for locks while applying the earlier pragmas.
-    db.busy_timeout(Duration::ZERO).map_err(as_error)?;
     configure_connection(&db, synchronous)?;
     if existed {
         validate_schema(&db)?;
@@ -89,6 +86,11 @@ pub fn open_connection(
 }
 
 pub fn configure_connection(db: &Connection, synchronous: LedgerSynchronous) -> LedgerResult<()> {
+    // Setting the timeout before the journal mode lets setup wait for a
+    // connection that holds the database exclusively; the original sets it
+    // last and fails at once.
+    db.execute_batch("PRAGMA busy_timeout = 5000")
+        .map_err(as_error)?;
     db.execute_batch("PRAGMA journal_mode = WAL")
         .map_err(as_error)?;
     db.execute_batch(match synchronous {
@@ -97,8 +99,6 @@ pub fn configure_connection(db: &Connection, synchronous: LedgerSynchronous) -> 
     })
     .map_err(as_error)?;
     db.execute_batch("PRAGMA foreign_keys = ON")
-        .map_err(as_error)?;
-    db.execute_batch("PRAGMA busy_timeout = 5000")
         .map_err(as_error)
 }
 
