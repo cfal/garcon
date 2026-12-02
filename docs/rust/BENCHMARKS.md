@@ -62,6 +62,62 @@ Each run compares Bun, base and the build at that step, 3 rounds each, without t
 - The page gap is not closed. In an instrumented build, reading the 100 stored rows (the SQLite query and parsing each row into a JSON tree before typed validation) took about 230 of the route's 354 us per request.
 - `deflates_a_broadcast_once_for_every_subscriber_that_negotiated_compression` fails if publication returns to one compression per socket.
 
+## Long-chat and Bulk-read Lift (2026-12-02, 8 vCPUs)
+
+Targets the rows of the lift candidate where native trailed Bun: Reload and Fork of a 10,000-row chat, and the 2 MiB bulk file read through a remote worker. Before and after are `dist` builds of `4399d3633` and of this change, measured in the same session on a different host from the lift candidate, so the absolute numbers are not comparable with the sections below.
+
+### Method
+
+- Host: Intel Xeon E3-1270 v6 (4 cores, 8 threads), Linux 6.8.0-142-generic, overlay root filesystem, Bun 1.4.3, rustc 1.99.1 (58cf8f9c3 2026-10-13), `dist` profile for both native builds.
+- The workloads are those of `rust/parity/src/benchmark-workloads.ts`, run by a focused copy of that driver so only these rows run: the same 10,000-row Direct fixture with 12 sequential Reload and Fork operations after one warm-up, and 24 sequential 2 MiB identity-encoded `files/text` reads through a controller-dials worker after one warm-up. Base, after and the Bun original rotate in each of three rounds. CPU per operation is user plus system time of the process trees over the measured operations, from `/proc` ticks; for the bulk read it is reported for the controller and the worker separately.
+- The host was shared: every build and benchmark ran under a machine-wide lock, but unrelated work outside the lock kept the load high. 1-minute load averages are given with each table. Medians are of the three per-round p50s; the range is the lowest and highest round.
+- On this host SQLite inserts and deletes are disk-bound: a long-chat operation took 0.5 to 3.7 s of wall time against 0.2 s on the lift host, with large run-to-run spread. bun:sqlite 3.53.4 and the bundled SQLite 3.54.1 took the same time for the 10,000-row staging inserts and bounded deletes when run alone (inserts 225 to 360 ms and 255 to 400 ms, deletes 190 to 690 ms on both), so the native gap is not in SQLite. CPU per operation is the primary measure for the long-chat rows here; wall time is listed but mostly measures the disk.
+
+### Where the Time Went
+
+A temporary instrumented `release` build (removed before commit) split the native work by phase over one round. Reload, main-thread CPU per operation: reading and decoding the current 10,000 rows 41 ms, loading the Direct native session 31 ms of a 43 ms import, staging the replacement 100 ms (of 448 ms wall), and the chat-list preview fold over the new view 77 ms (of 310 ms wall, interleaved with the bounded deletion of the replaced view, which the reply waits behind). Fork: reading and decoding 45 ms, seeding the target 109 ms. Per 10,000 staged rows, re-parsing every stored payload to validate it cost 22 to 27 ms.
+
+For the bulk read, controller CPU per 2 MiB file was spread over AES-256-GCM decryption of the 86 Noise records (2.14 to 2.24 ms with the RustCrypto `aes-gcm` crate), counting the UTF-16 length of the 2.8 MB base64 field one character at a time (1.41 to 1.45 ms), a lossy UTF-8 copy of the file (1.27 ms), base64 decoding (1.65 ms), parsing the reply frame (0.84 ms), copying the reply value out of the parsed frame (0.20 to 0.23 ms), and serializing the HTTP reply (0.79 ms).
+
+### Changes
+
+- `garcon_js::utf16::len` counts UTF-8 lead bytes in vectorizable chunks: 1.43 to 0.30 ms for 2.8 MB, 1.63 to 0.26 ms for 10,000 strings of 280 bytes. `utf16::cmp` compares bytes and corrects only a four-byte lead against EE or EF. Both are checked against `encode_utf16` on every pair of a boundary corpus.
+- Staging (Reload, Fork, seeding) validates each batch from the payload tree it just encoded instead of parsing the stored text again; appends still return rows decoded from the text. 10,000 rows: 22 to 27 ms to 7.5 to 9.1 ms. A test checks that both accept and refuse the same drafts with the same error.
+- The replacement preview fold consumes the rows instead of cloning each message and builds the last-message preview once: 4.3 to 4.6 ms to 1.5 to 2.4 ms per 10,000 messages. Stable JSON sorts borrowed entries instead of copying keys and looking them up again: 11.8 to 12.3 ms to 9.1 to 11.0 ms per 10,000 rows.
+- The Noise cipher uses ring's AES-256-GCM, expanded once per cipher state and wiped on drop, instead of the `aes-gcm` crate: 2.14 to 0.70 ms to decrypt the 86 records. The wire format is unchanged; the link's recorded vectors and interop tests pass.
+- The RPC reply value moves out of the parsed frame instead of being copied, and `files/text` takes valid UTF-8 without a lossy copy (in process: 1.92 to 0.00 ms).
+
+### Results
+
+Long-chat operations, start 1-minute load 10.19, end 2.51:
+
+| Row | Base | After | Bun original |
+| --- | ---: | ---: | ---: |
+| Reload 10,000 rows, CPU per operation (ms) | 335.83 (335.00 to 349.17) | 311.67 (300.83 to 312.50) | 376.67 (371.67 to 384.17) |
+| Reload 10,000 rows, p50 (ms) | 753.46 (750.16 to 2,624.40) | 801.57 (720.63 to 822.19) | 851.33 (786.27 to 897.33) |
+| Fork 10,000 rows, CPU per operation (ms) | 202.50 (177.50 to 210.00) | 192.50 (190.00 to 194.17) | 253.33 (250.00 to 262.50) |
+| Fork 10,000 rows, p50 (ms) | 634.26 (587.95 to 663.60) | 538.74 (496.72 to 545.21) | 557.95 (546.41 to 566.60) |
+
+Reload CPU fell 7.2%, below the base in every round; its wall time is within the disk noise (one base round ran at load 10.6 and is the 2,624 ms outlier). Fork CPU fell 4.9% at the median but the rounds overlap; its wall p50 was lower in every round. Bun's CPU includes its JIT and garbage collector threads, so CPU is not a like-for-like latency comparison between the stacks. Whether the lift candidate's wall-time gap closes needs a host with fast storage.
+
+2 MiB bulk read, controller dials, start 1-minute load 25.10, end 13.92:
+
+| Configuration | Base p50 (ms) | After p50 (ms) | Base MB/s | After MB/s | Controller CPU per read (ms), base / after | Worker CPU per read (ms), base / after |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Rust controller + Rust worker | 28.27 (27.88 to 31.31) | 22.60 (19.10 to 22.93) | 71.2 (66.4 to 71.7) | 90.5 (90.4 to 105.4) | 19.17 / 12.92 | 13.33 / 11.25 |
+| Rust controller + Bun worker | 26.11 (22.41 to 27.41) | 21.85 (21.66 to 23.58) | 78.6 (73.7 to 90.6) | 92.7 (87.5 to 94.3) | 18.75 / 13.75 | 14.17 / 14.17 |
+| Bun controller + Rust worker (after) | 20.23 (19.28 to 21.91) | | 99.0 (95.2 to 100.6) | | 15.00 | 11.25 |
+| Bun controller + Bun worker | 20.83 (20.10 to 21.55) | | 97.2 (91.1 to 102.7) | | 15.83 | 13.75 |
+
+Every after round of the all-Rust pairing was faster than every base round: p50 20% lower, throughput 27% higher at the median, controller CPU 33% lower and worker CPU 16% lower. With the Bun worker the median p50 fell 16%, though the fastest base round overlaps the after rounds. The native controller now uses less CPU per read than the Bun controller, but its p50 still trails it by 2.4 ms (12%) with the Rust worker and 1.0 ms (5%) with the Bun worker on this host.
+
+### Tried Without Effect
+
+- Dropping shallow JSON trees in place instead of through the iterative work list: 5.5 to 8.4 ms against 3.0 to 8.1 ms per 10,000 payloads, no difference; reverted.
+- Not changed after measuring: base64 decoding (1.65 ms per read), the Direct session's date round-trip check (4.8 to 5.1 ms per 10,000 records), and SQLite itself (same as bun:sqlite above).
+
+`staging_validation_is_cheaper_than_decoding_the_stored_text` (ignored; run with `--ignored`) fails if staging validation goes back to parsing the stored text.
+
 ## Release Profiles (2026-12-01, 8 vCPUs)
 
 Native controller only. Three release builds of the lift candidate's source were measured on its host with its harness. No profile setting was committed: each build overrode the release profile through Cargo environment variables.
