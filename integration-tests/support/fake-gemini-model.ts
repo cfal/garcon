@@ -142,6 +142,7 @@ export class FakeGeminiModel {
   readonly #violations: string[] = [];
   readonly #auxiliaryRequests: string[] = [];
   readonly #pendingReleases = new Set<() => void>();
+  readonly #requestWaiters: Array<{ readonly index: number; resolve(request: RecordedGeminiRequest): void }> = [];
   #requestId = 0;
   #stopped = false;
 
@@ -199,6 +200,26 @@ export class FakeGeminiModel {
     return this.#requests.slice(index);
   }
 
+  // Resolves with the scripted request recorded at `index`, once it arrives.
+  // Auxiliary traffic does not count.
+  requestAt(index: number): Promise<RecordedGeminiRequest> {
+    const recorded = this.#requests[index];
+    if (recorded) return Promise.resolve(recorded);
+    const { promise, resolve } = Promise.withResolvers<RecordedGeminiRequest>();
+    this.#requestWaiters.push({ index, resolve });
+    return promise;
+  }
+
+  // Releases a held turn only after the next scripted request arrives. agy can
+  // still relay a held reply that reaches it before it processes a best-effort
+  // Stop's cancel; once agy asks for its next turn, it has settled the stopped
+  // prompt, so the released reply can no longer land in it.
+  async releaseAfterNextRequest(held: Pick<HeldGeminiTurn, 'release'>): Promise<RecordedGeminiRequest> {
+    const request = await this.requestAt(this.#requests.length);
+    held.release();
+    return request;
+  }
+
   // Drops unrequested turns and releases held ones, for drivers shared across fixtures.
   reset(): void {
     this.#turns.length = 0;
@@ -250,6 +271,10 @@ export class FakeGeminiModel {
     }
     const recorded = recordRequest(++this.#requestId, path[1]!, body, request.signal);
     this.#requests.push(recorded);
+    for (const waiter of this.#requestWaiters.splice(0)) {
+      if (waiter.index < this.#requests.length) waiter.resolve(this.#requests[waiter.index]!);
+      else this.#requestWaiters.push(waiter);
+    }
     const turn = this.#turns.shift();
     if (!turn) {
       this.#violations.push(
