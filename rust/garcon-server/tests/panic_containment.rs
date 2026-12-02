@@ -93,7 +93,9 @@ impl Server {
     /// Stops the server with SIGTERM and returns what it wrote to stderr.
     async fn stop(mut self) -> String {
         let pid = i32::try_from(self.child.id().unwrap()).unwrap();
-        assert_eq!(unsafe { libc::kill(pid, libc::SIGTERM) }, 0);
+        // SAFETY: kill takes no pointers, and the unreaped child keeps pid from being reused.
+        let status = unsafe { libc::kill(pid, libc::SIGTERM) };
+        assert_eq!(status, 0);
         let exit = tokio::time::timeout(Duration::from_secs(10), self.child.wait())
             .await
             .expect("SIGTERM shuts the server down")

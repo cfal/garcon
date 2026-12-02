@@ -1166,6 +1166,419 @@ fn codex_groups_integration_tests_except_process_isolated_fixtures() {
     );
 }
 
+/// Integration-test binaries in each workspace crate. Each links its crate and
+/// dev-dependencies once more, so a crate gains or loses one only on purpose,
+/// in the commit that updates this table.
+const TEST_BINARIES: [(&str, usize); 33] = [
+    ("garcon-agent-amp", 5),
+    ("garcon-agent-antigravity", 3),
+    ("garcon-agent-claude", 5),
+    ("garcon-agent-codex", 4),
+    ("garcon-agent-cursor", 3),
+    ("garcon-agent-direct-anthropic-compatible", 0),
+    ("garcon-agent-direct-openai-compatible", 0),
+    ("garcon-agent-direct-openai-responses-compatible", 0),
+    ("garcon-agent-factory", 6),
+    ("garcon-agent-opencode", 1),
+    ("garcon-agent-pi", 2),
+    ("garcon-agent-shell", 4),
+    ("garcon-agents-common", 4),
+    ("garcon-base", 3),
+    ("garcon-bench", 0),
+    ("garcon-cases", 2),
+    ("garcon-chats", 3),
+    ("garcon-cli", 4),
+    ("garcon-contract", 2),
+    ("garcon-controller", 3),
+    ("garcon-execution", 4),
+    ("garcon-executor", 2),
+    ("garcon-http", 4),
+    ("garcon-interface", 2),
+    ("garcon-js", 3),
+    ("garcon-ledger", 3),
+    ("garcon-link", 5),
+    ("garcon-outbound", 0),
+    ("garcon-runtime", 3),
+    ("garcon-search", 2),
+    ("garcon-server", 4),
+    ("garcon-stores", 4),
+    ("garcon-tls", 0),
+];
+
+#[test]
+fn every_crate_records_its_integration_test_binaries_in_the_table() {
+    let metadata = metadata();
+    let members = strings(&metadata["workspace_members"]);
+    let actual: BTreeMap<&str, usize> = metadata["packages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|package| members.contains(&package["id"].as_str().unwrap()))
+        .map(|package| {
+            let binaries = package["targets"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|target| strings(&target["kind"]).contains(&"test"))
+                .count();
+            (package["name"].as_str().unwrap(), binaries)
+        })
+        .collect();
+    let recorded: BTreeMap<&str, usize> = TEST_BINARIES.into_iter().collect();
+    let count = |binaries: Option<&usize>| binaries.map_or("no entry".to_owned(), usize::to_string);
+    let differences: Vec<String> = actual
+        .keys()
+        .chain(recorded.keys())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .filter(|krate| actual.get(*krate) != recorded.get(*krate))
+        .map(|krate| {
+            format!(
+                "{krate}: recorded {}, found {}",
+                count(recorded.get(krate)),
+                count(actual.get(krate))
+            )
+        })
+        .collect();
+    let table: Vec<String> = actual
+        .iter()
+        .map(|(krate, binaries)| format!("    (\"{krate}\", {binaries}),"))
+        .collect();
+    assert!(
+        differences.is_empty(),
+        "The integration-test binary table does not match the workspace.\n\n{}\n\n\
+         A new test file joins an existing binary as a module unless it needs a \
+         process of its own; a new or removed binary is recorded by updating \
+         TEST_BINARIES in the same commit, where the reviewer sees it.\n\n\
+         The table for the current workspace:\n\n\
+         const TEST_BINARIES: [(&str, usize); {}] = [\n{}\n];",
+        differences.join("\n"),
+        actual.len(),
+        table.join("\n")
+    );
+}
+
+/// Unit-test modules that a crate's `src/` loads from its `tests/` through
+/// `#[path]`, as (declaring file, module file). Moving one beside the source
+/// it tests removes its entry; nothing else crosses between a crate's source
+/// and its tests that way, and `tests/` never loads `src/` modules.
+const SOURCE_MODULES_FROM_TESTS: [(&str, &str); 5] = [
+    (
+        "garcon-execution/src/remote_client/mod.rs",
+        "garcon-execution/tests/support/remote_client_cleanup_tests.rs",
+    ),
+    (
+        "garcon-execution/src/remote_client/mod.rs",
+        "garcon-execution/tests/support/remote_client_producer_tests.rs",
+    ),
+    (
+        "garcon-execution/src/remote_client/mod.rs",
+        "garcon-execution/tests/support/remote_client_sessions_tests.rs",
+    ),
+    (
+        "garcon-execution/src/remote_client/mod.rs",
+        "garcon-execution/tests/support/remote_client_wire_cases.rs",
+    ),
+    (
+        "garcon-runtime/src/git/mod.rs",
+        "garcon-runtime/tests/support/git_fixture.rs",
+    ),
+];
+
+const NESTED_PATH_REJECTION: &str = "declares a #[path] module inside or as an inline module, \
+     which the boundary check does not resolve; declare it at file level";
+const COMPUTED_PATH_REJECTION: &str = "gives #[path] a value other than a string literal, which \
+     the boundary check cannot read; write the path as a literal";
+const MACRO_PATH_REJECTION: &str = "declares a module or a #[path] attribute inside a macro, \
+     which the boundary check does not read; declare the module outside the macro";
+const INCLUDE_PATH_REJECTION: &str = "uses include!, which pulls in a file the boundary check \
+     does not follow; declare a module for the file instead";
+
+/// The values of an item's `#[path]` attributes, written directly or through
+/// `cfg_attr` at any depth; `None` for a value that is not a string literal.
+fn declared_paths(attrs: &[syn::Attribute]) -> Vec<Option<String>> {
+    fn collect(meta: &syn::Meta, paths: &mut Vec<Option<String>>) {
+        match meta {
+            syn::Meta::NameValue(pair) if pair.path.is_ident("path") => {
+                paths.push(match &pair.value {
+                    syn::Expr::Lit(syn::ExprLit {
+                        lit: syn::Lit::Str(path),
+                        ..
+                    }) => Some(path.value()),
+                    _ => None,
+                });
+            }
+            syn::Meta::List(list) if list.path.is_ident("cfg_attr") => {
+                match list.parse_args_with(
+                    syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+                ) {
+                    Ok(metas) => {
+                        for meta in metas.iter().skip(1) {
+                            collect(meta, paths);
+                        }
+                    }
+                    Err(_) => paths.push(None),
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut paths = Vec::new();
+    for attr in attrs {
+        collect(&attr.meta, &mut paths);
+    }
+    paths
+}
+
+/// Whether an attribute's tokens set `path`, directly or inside `cfg_attr`.
+fn sets_a_path(attribute: proc_macro2::TokenStream) -> bool {
+    use proc_macro2::TokenTree;
+    let tokens: Vec<TokenTree> = attribute.into_iter().collect();
+    tokens.iter().enumerate().any(|(index, token)| match token {
+        TokenTree::Ident(ident) => {
+            ident == "path"
+                && matches!(tokens.get(index + 1), Some(TokenTree::Punct(punct)) if punct.as_char() == '=')
+        }
+        TokenTree::Group(group) => sets_a_path(group.stream()),
+        TokenTree::Punct(_) | TokenTree::Literal(_) => false,
+    })
+}
+
+/// The file-level `#[path]` modules of one source file, test code included,
+/// and the constructs that would load a module the scan cannot see.
+#[derive(Default)]
+struct PathModules {
+    paths: Vec<String>,
+    within: usize,
+    rejected: Vec<&'static str>,
+}
+
+impl PathModules {
+    fn scan_macro_tokens(&mut self, tokens: proc_macro2::TokenStream) {
+        use proc_macro2::{Delimiter, TokenTree};
+        let tokens: Vec<TokenTree> = tokens.into_iter().collect();
+        let punct = |index: usize, char: char| matches!(tokens.get(index), Some(TokenTree::Punct(punct)) if punct.as_char() == char);
+        for (index, token) in tokens.iter().enumerate() {
+            match token {
+                TokenTree::Group(group) => {
+                    if group.delimiter() == Delimiter::Bracket
+                        && index > 0
+                        && (punct(index - 1, '#') || punct(index - 1, '!'))
+                        && sets_a_path(group.stream())
+                    {
+                        self.rejected.push(MACRO_PATH_REJECTION);
+                    }
+                    self.scan_macro_tokens(group.stream());
+                }
+                TokenTree::Ident(ident) => {
+                    if ident == "include" && punct(index + 1, '!') {
+                        self.rejected.push(INCLUDE_PATH_REJECTION);
+                    }
+                    if ident == "mod"
+                        && matches!(tokens.get(index + 1), Some(TokenTree::Ident(_)))
+                        && punct(index + 2, ';')
+                    {
+                        self.rejected.push(MACRO_PATH_REJECTION);
+                    }
+                }
+                TokenTree::Punct(_) | TokenTree::Literal(_) => {}
+            }
+        }
+    }
+}
+
+impl<'ast> Visit<'ast> for PathModules {
+    fn visit_item_mod(&mut self, module: &'ast syn::ItemMod) {
+        for path in declared_paths(&module.attrs) {
+            match path {
+                None => self.rejected.push(COMPUTED_PATH_REJECTION),
+                Some(_) if self.within > 0 || module.content.is_some() => {
+                    self.rejected.push(NESTED_PATH_REJECTION);
+                }
+                Some(path) => self.paths.push(path),
+            }
+        }
+        if module.content.is_some() {
+            self.within += 1;
+            syn::visit::visit_item_mod(self, module);
+            self.within -= 1;
+        }
+    }
+
+    fn visit_macro(&mut self, item: &'ast syn::Macro) {
+        if item
+            .path
+            .segments
+            .last()
+            .is_some_and(|segment| segment.ident == "include")
+        {
+            self.rejected.push(INCLUDE_PATH_REJECTION);
+        }
+        self.scan_macro_tokens(item.tokens.clone());
+    }
+}
+
+fn scan_path_modules(source: &str) -> syn::Result<PathModules> {
+    let mut modules = PathModules::default();
+    modules.visit_file(&syn::parse_file(source)?);
+    Ok(modules)
+}
+
+/// The Rust files under a crate, skipping a build directory left inside it.
+fn all_rust_files(directory: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for entry in directory.read_dir().unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            if path.file_name().is_none_or(|name| name != "target") {
+                files.extend(all_rust_files(&path));
+            }
+        } else if path.extension().is_some_and(|extension| extension == "rs") {
+            files.push(path);
+        }
+    }
+    files
+}
+
+#[test]
+fn path_modules_stay_on_their_side_of_the_crate() {
+    let metadata = metadata();
+    let members = strings(&metadata["workspace_members"]);
+    let root = workspace_root().canonicalize().unwrap();
+    // Joined with "/" on every platform, as SOURCE_MODULES_FROM_TESTS is written.
+    let relative = |path: &Path| {
+        path.strip_prefix(&root)
+            .unwrap_or(path)
+            .components()
+            .map(|component| component.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/")
+    };
+    let mut violations = Vec::new();
+    let mut crossings = BTreeSet::new();
+    for package in metadata["packages"].as_array().unwrap() {
+        if !members.contains(&package["id"].as_str().unwrap()) {
+            continue;
+        }
+        let crate_root = Path::new(package["manifest_path"].as_str().unwrap())
+            .parent()
+            .unwrap()
+            .canonicalize()
+            .unwrap();
+        // The top-level entry of the crate a path lies under: src, tests,
+        // benches, examples or a root file such as build.rs.
+        let side = |path: &Path| {
+            path.strip_prefix(&crate_root)
+                .ok()
+                .and_then(|path| path.components().next())
+                .map(|component| component.as_os_str().to_string_lossy().into_owned())
+        };
+        for file in all_rust_files(&crate_root) {
+            let source = std::fs::read_to_string(&file)
+                .unwrap_or_else(|error| panic!("{}: {error}", file.display()));
+            let modules = scan_path_modules(&source)
+                .unwrap_or_else(|error| panic!("{}: {error}", file.display()));
+            for reason in modules.rejected {
+                violations.push(format!("{}: {reason}", relative(&file)));
+            }
+            for path in modules.paths {
+                let Ok(module) = file.parent().unwrap().join(&path).canonicalize() else {
+                    violations.push(format!(
+                        "{}: #[path = {path:?}] names no file",
+                        relative(&file)
+                    ));
+                    continue;
+                };
+                let (from, to) = (side(&file), side(&module));
+                if from == to {
+                    continue;
+                }
+                let (file, module) = (relative(&file), relative(&module));
+                match (from.as_deref(), to.as_deref()) {
+                    (_, None) | (None, _) => {
+                        violations.push(format!("{file} loads {module} from outside its crate"));
+                    }
+                    (Some("src"), Some("tests")) => {
+                        crossings.insert((file, module));
+                    }
+                    (Some(from), Some(to)) => violations.push(format!(
+                        "{file} loads {module} from the crate's {to} into its {from}"
+                    )),
+                }
+            }
+        }
+    }
+    let recorded: BTreeSet<(String, String)> = SOURCE_MODULES_FROM_TESTS
+        .iter()
+        .map(|(file, module)| ((*file).to_owned(), (*module).to_owned()))
+        .collect();
+    for (file, module) in crossings.difference(&recorded) {
+        violations.push(format!(
+            "{file} loads {module} from the crate's tests; a unit-test module lives beside \
+             the source it tests"
+        ));
+    }
+    for (file, module) in recorded.difference(&crossings) {
+        violations.push(format!(
+            "SOURCE_MODULES_FROM_TESTS lists {file} loading {module}, which it no longer does; \
+             remove the entry"
+        ));
+    }
+    assert!(violations.is_empty(), "{}", violations.join("\n"));
+}
+
+#[test]
+fn the_path_module_scan_reads_file_level_paths_and_rejects_what_it_cannot_follow() {
+    let scan = |source: &str| scan_path_modules(source).unwrap();
+    let modules = scan(
+        "#[path = \"a.rs\"] mod a;\n\
+         #[cfg(test)] #[path = \"b.rs\"] mod b;\n\
+         #[cfg_attr(unix, path = \"c.rs\")] mod c;\n\
+         #[cfg_attr(windows, allow(dead_code))] mod d;\n\
+         #[cfg_attr(unix, cfg_attr(test, path = \"e.rs\"))] mod e;\n\
+         #[cfg_attr(unix, allow(dead_code), path = \"f.rs\")] mod f;\n\
+         #[doc = include_str!(\"g.md\")] mod g { fn h() {} }",
+    );
+    assert_eq!(modules.paths, ["a.rs", "b.rs", "c.rs", "e.rs", "f.rs"]);
+    assert_eq!(modules.rejected, Vec::<&str>::new());
+    for (source, reason) in [
+        ("mod a { #[path = \"b.rs\"] mod b; }", NESTED_PATH_REJECTION),
+        ("#[path = \"a\"] mod a { mod b; }", NESTED_PATH_REJECTION),
+        (
+            "fn f() { mod a { #[cfg_attr(unix, path = \"b.rs\")] mod b; } }",
+            NESTED_PATH_REJECTION,
+        ),
+        (
+            "#[path = concat!(\"../src/\", \"lib.rs\")] mod a;",
+            COMPUTED_PATH_REJECTION,
+        ),
+        (
+            "#[cfg_attr(unix, path = concat!(\"a\", \".rs\"))] mod a;",
+            COMPUTED_PATH_REJECTION,
+        ),
+        ("macro_rules! m { () => { mod a; } }", MACRO_PATH_REJECTION),
+        (
+            "m! { #[path = \"../src/lib.rs\"] mod a {} }",
+            MACRO_PATH_REJECTION,
+        ),
+        (
+            "m!(#[cfg_attr(unix, path = \"a.rs\")] struct A;);",
+            MACRO_PATH_REJECTION,
+        ),
+        ("include!(\"../src/lib.rs\");", INCLUDE_PATH_REJECTION),
+        (
+            "fn f() -> u8 { std::include!(\"value.rs\") }",
+            INCLUDE_PATH_REJECTION,
+        ),
+        (
+            "fn f() { let _ = vec![include!(\"a.rs\")]; }",
+            INCLUDE_PATH_REJECTION,
+        ),
+    ] {
+        assert_eq!(scan(source).rejected, [reason], "{source}");
+    }
+}
+
 /// Crates whose source never ships, so the panic-site table leaves them out.
 const NOT_SHIPPING: [(&str, &str); 2] = [
     (

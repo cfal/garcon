@@ -624,10 +624,13 @@ fn cancelled_single_query_does_not_create_a_working_directory() {
     };
 
     // Observes creation even if the cancelled operation has already cleaned up.
+    // SAFETY: inotify_init1 takes only flags.
     let fd = unsafe { libc::inotify_init1(libc::IN_NONBLOCK | libc::IN_CLOEXEC) };
     assert!(fd >= 0, "{}", io::Error::last_os_error());
+    // SAFETY: fd is a valid descriptor that nothing else owns.
     let mut watch = unsafe { File::from_raw_fd(fd) };
     let tmp = CString::new(std::env::temp_dir().as_os_str().as_bytes()).unwrap();
+    // SAFETY: watch stays open and tmp stays a NUL-terminated path for the call.
     let id = unsafe { libc::inotify_add_watch(watch.as_raw_fd(), tmp.as_ptr(), libc::IN_CREATE) };
     assert!(id >= 0, "{}", io::Error::last_os_error());
 

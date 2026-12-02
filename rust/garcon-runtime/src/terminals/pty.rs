@@ -674,11 +674,10 @@ mod thread_refusal_tests {
         let probe = reader.try_clone().unwrap();
         let unread = || {
             let mut bytes: libc::c_int = 0;
-            // SAFETY: FIONREAD only reports how many bytes the pipe holds.
-            assert_eq!(
-                unsafe { libc::ioctl(probe.as_raw_fd(), libc::FIONREAD, &mut bytes) },
-                0
-            );
+            // SAFETY: probe is a live open pipe descriptor, and FIONREAD writes
+            // one c_int through the valid, aligned pointer to bytes.
+            let status = unsafe { libc::ioctl(probe.as_raw_fd(), libc::FIONREAD, &mut bytes) };
+            assert_eq!(status, 0);
             usize::try_from(bytes).unwrap()
         };
         let handles = Arc::new(Handles {

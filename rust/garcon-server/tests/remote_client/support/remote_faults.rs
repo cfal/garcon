@@ -1,4 +1,7 @@
-#![allow(dead_code)] // Each counterpart uses a different subset of the fixture.
+#![expect(
+    dead_code,
+    reason = "each counterpart uses a different subset of the fixture"
+)]
 
 pub mod cli;
 mod native_provider;
@@ -42,9 +45,7 @@ use tokio::{
     task::LocalSet,
 };
 
-#[allow(unused_imports)]
 pub use native_provider::{NativeProvider, ResumePause, StartPause, assistant_row};
-#[allow(unused_imports)]
 pub use provider::{
     AGENT, Provider, assert_unknown, cancelled, chat, context, context_for_chat, resume, session,
     start,
