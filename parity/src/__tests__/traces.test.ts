@@ -52,6 +52,7 @@ test('records and compares both remote lanes without falling back to Local', asy
     await writeFile(join(root, PIN), `bun-version: ${Bun.version}\n`);
     await writeFile(join(root, 'parity/known-differences.json'), '[]');
     await writeFile(join(root, 'parity/trace-unstable.json'), '[]');
+    await writeFile(join(root, 'parity/search-rebuild-progress.json'), '[]');
     await writeFile(join(root, 'parity/suite-trace-regressions.json'), '{"lanes":{}}');
     await writeFile(join(root, suite), `
 import { expect, test } from 'bun:test';
@@ -106,6 +107,7 @@ test('strict suites report a trace with no stable original and still reject a re
     await writeFile(join(root, 'parity/trace-unstable.json'), JSON.stringify([
       { lane: 'local', suite, test: name, path: '$.broadcasts', reason },
     ]));
+    await writeFile(join(root, 'parity/search-rebuild-progress.json'), '[]');
     await writeFile(join(root, 'parity/suite-trace-regressions.json'), '{"lanes":{}}');
     await writeFile(join(root, suite), `
 import { test } from 'bun:test';
@@ -163,6 +165,7 @@ test('suite and named replay report original-only trace titles without accepting
     await writeFile(join(root, PIN), `bun-version: ${Bun.version}\n`);
     await writeFile(join(root, 'parity/known-differences.json'), '[]');
     await writeFile(join(root, 'parity/trace-unstable.json'), '[]');
+    await writeFile(join(root, 'parity/search-rebuild-progress.json'), '[]');
     await writeFile(join(root, 'parity/suite-trace-regressions.json'), '{"lanes":{}}');
     await writeFile(binary, '', { mode: 0o700 });
     for (const path of new Set(entries.map(entry => entry.nativeCounterpart))) {
@@ -575,7 +578,7 @@ test('matches stable values and wildcards but reports order and shape difference
   expect(unstableBroadcasts).toHaveLength(1);
   expect(unstableBroadcasts[0]?.difference).toMatchObject({ path: '$.broadcasts.group[0]', kind: 'order' });
   const candidate = reports('def456', ['second', 'first']);
-  expect(compareTraces(golden, candidate)).toEqual({ total: 2, problems: [], receiveOrder: [], freeFrameCounts: [], republications: [], stale: [], excludedBroadcasts: 1, excludedTests: 0, excludedPaths: 0, unstableOriginal: [] });
+  expect(compareTraces(golden, candidate)).toEqual({ total: 2, problems: [], receiveOrder: [], freeFrameCounts: [], republications: [], acceptedRebuildProgress: [], stale: [], excludedBroadcasts: 1, excludedTests: 0, excludedPaths: 0, unstableOriginal: [] });
   const bad: Traces = new Map([['scenario.test.ts', {
     'variable payload': { http: [], replies: [] },
     'ordered broadcasts': { broadcasts: { group: ['second'], unexpected: ['new'] } },
@@ -608,7 +611,7 @@ test('uses later recordings to detect rare groups and applies only declared excl
   expect(problems).toEqual([]);
   expect(unstableBroadcasts[0]?.difference.kind).toBe('extra');
   expect(compareTraces(golden, run(200, { [rareGroup]: ['different'], [declaredGroup]: ['different'] }), [], excluded))
-    .toEqual({ total: 1, problems: [], receiveOrder: [], freeFrameCounts: [], republications: [], stale: [], excludedTests: 1, excludedBroadcasts: 2, excludedPaths: 0, unstableOriginal: [] });
+    .toEqual({ total: 1, problems: [], receiveOrder: [], freeFrameCounts: [], republications: [], acceptedRebuildProgress: [], stale: [], excludedTests: 1, excludedBroadcasts: 2, excludedPaths: 0, unstableOriginal: [] });
   expect(compareTraces(golden, run(201, {}), [], excluded).problems[0]?.difference.path).toBe('$.http[0].status');
 });
 

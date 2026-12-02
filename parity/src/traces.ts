@@ -8,6 +8,7 @@ import { compareWithKnown, missingKnownCase, type KnownDifference } from './know
 import { NoticeRows } from './notice-order.js';
 import { alignPiCompactionEstimates } from './pi-compaction-estimates.js';
 import { receiveEvent, replyTypes, type ReceiveEvent } from './receive-order.js';
+import { withoutIntermediateRebuildProgress, type AcceptedRebuildProgress, type SearchRebuildProgress } from './search-rebuild-progress.js';
 import type { Lane } from './suite-lanes.js';
 import { comparableTerminalOrder, terminalStreamProjections } from './terminal-trace.js';
 import { aliasRetainedOpenCodeTurnMarkers, CLAUDE_BACKGROUND_SETTLE_SUITE, CLAUDE_SCRIPTED_MODEL_SUITE,
@@ -1219,12 +1220,14 @@ export function traceTitles(expected: Traces, actual: Traces, exclusions: readon
     suiteTitles(suite, expected.get(suite) ?? {}, actual.get(suite) ?? {}, suiteExclusions(exclusions, suite)));
 }
 
-export function compareTraces(expected: Traces, actual: Traces, known: readonly KnownDifference[] = [], exclusions: readonly TraceExclusion[] = []): {
+export function compareTraces(expected: Traces, actual: Traces, known: readonly KnownDifference[] = [], exclusions: readonly TraceExclusion[] = [],
+  rebuildProgress: readonly SearchRebuildProgress[] = []): {
   total: number;
   problems: TraceDifference[];
   receiveOrder: ReceiveOrderObservation[];
   freeFrameCounts: FreeFrameCount[];
   republications: RepublicationCount[];
+  acceptedRebuildProgress: AcceptedRebuildProgress[];
   stale: StaleGolden[];
   excludedBroadcasts: number;
   excludedTests: number;
@@ -1236,6 +1239,7 @@ export function compareTraces(expected: Traces, actual: Traces, known: readonly 
   const receiveOrder: ReceiveOrderObservation[] = [];
   const freeFrameCounts: FreeFrameCount[] = [];
   const republications: RepublicationCount[] = [];
+  const acceptedRebuildProgress: AcceptedRebuildProgress[] = [];
   const stale: StaleGolden[] = [];
   const unstableOriginal: { suite: string; test: string; reason: string }[] = [];
   let total = 0;
@@ -1276,6 +1280,12 @@ export function compareTraces(expected: Traces, actual: Traces, known: readonly 
       const paths = declarations.paths.get(test);
       let projectedExpected = normalizeFixtureToolPaths(suite, withoutPaths(withoutGroups(expectedTest, groups), paths));
       let projectedActual = normalizeFixtureToolPaths(suite, withoutPaths(withoutGroups(received, groups), paths));
+      const progress = rebuildProgress.find(entry => entry.suite === suite && entry.test === test);
+      if (progress) {
+        const allowed = withoutIntermediateRebuildProgress(projectedActual, progress.socket);
+        projectedActual = allowed.trace;
+        if (allowed.accepted) acceptedRebuildProgress.push({ suite, test, socket: progress.socket, accepted: allowed.accepted });
+      }
       const contract = isObject(projectedExpected) && Object.hasOwn(projectedExpected, 'chatOrder');
       const replies = isObject(projectedExpected) && Object.hasOwn(projectedExpected, 'replyPayloads');
       let testApprovals: readonly KnownDifference[] = approvals.filter(entry => entry.case === test);
@@ -1348,8 +1358,8 @@ export function compareTraces(expected: Traces, actual: Traces, known: readonly 
       problems.push({ suite, test: entry.case, difference: missingKnownCase(entry) });
     }
   }
-  return { total, problems, receiveOrder, freeFrameCounts, republications, stale, excludedBroadcasts, excludedTests,
-    excludedPaths, unstableOriginal };
+  return { total, problems, receiveOrder, freeFrameCounts, republications, acceptedRebuildProgress, stale, excludedBroadcasts,
+    excludedTests, excludedPaths, unstableOriginal };
 }
 
 export function formatReceiveOrderObservation({ kind, difference }: ReceiveOrderObservation): string {

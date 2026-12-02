@@ -525,6 +525,7 @@ test('a golden recorded by an older projection is re-recorded instead of compare
     await mkdir(join(root, 'parity/suite-traces/local', suite), { recursive: true });
     await writeFile(join(root, 'parity/known-differences.json'), '[]');
     await writeFile(join(root, 'parity/trace-unstable.json'), '[]');
+    await writeFile(join(root, 'parity/search-rebuild-progress.json'), '[]');
     await writeFile(join(root, 'parity/suite-trace-regressions.json'), JSON.stringify({ lanes: { local: [
       { suite, test: title, path: '$.chatOrder.lifetime', expected: 'a', actual: 'b' },
     ] } }));
@@ -698,6 +699,7 @@ test('the recorder writes a stamped strict golden and the runner lists a golden 
     await writeFile(join(root, PIN), `bun-version: ${Bun.version}\n`);
     await writeFile(join(root, 'parity/known-differences.json'), '[]');
     await writeFile(join(root, 'parity/trace-unstable.json'), '[]');
+    await writeFile(join(root, 'parity/search-rebuild-progress.json'), '[]');
     await writeFile(join(root, 'parity/suite-trace-regressions.json'), '{"lanes":{}}');
     await writeFile(join(root, suite), `
 import { test } from 'bun:test';

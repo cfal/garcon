@@ -27,6 +27,7 @@ test('loads lane goldens and detects omitted or reordered browser broadcasts', a
     await writeFile(join(root, 'parity/trace-unstable.json'), JSON.stringify([
       localExclusion, { ...remoteExclusion, lane: 'controller-dials' },
     ]));
+    await writeFile(join(root, 'parity/search-rebuild-progress.json'), '[]');
     await writeFile(join(root, 'parity/suite-trace-regressions.json'), '{"lanes":{}}');
     const traces = await loadSuiteTraces(root, 'local');
     const controllerDials = await loadSuiteTraces(root, 'controller-dials');
@@ -64,6 +65,7 @@ test('a suite approval is neither required nor applied outside its declared lane
       { ...approval, case: local }, { ...approval, case: remote },
     ]));
     await writeFile(join(root, 'parity/trace-unstable.json'), '[]');
+    await writeFile(join(root, 'parity/search-rebuild-progress.json'), '[]');
     await writeFile(join(root, 'parity/suite-trace-regressions.json'), '{"lanes":{}}');
     const localFixtures = (await loadSuiteTraces(root, 'local'))!;
     expect(compareSuiteTrace(suite, localFixtures, original, 'rust').problems).toEqual([]);
@@ -123,6 +125,7 @@ test.each(['local', 'controller-dials'] as const)('classifies whole original tra
       { suite, lane, test: frozen, path: '$.broadcasts.omitted', reason: 'Only this path varies.' },
     ]));
     await writeFile(join(root, 'parity/known-differences.json'), '[]');
+    await writeFile(join(root, 'parity/search-rebuild-progress.json'), '[]');
     await writeFile(join(root, 'parity/suite-trace-regressions.json'), '{"lanes":{}}');
     expect(await readTraceExclusions(root, otherLane)).toEqual([]);
     await expect(loadSuiteTraces(root, lane)).rejects.toThrow('Unstable original trace still has a golden');
@@ -138,7 +141,7 @@ test.each(['local', 'controller-dials'] as const)('classifies whole original tra
       const result = compareSuiteTrace(suite, fixtures!, after, role);
       expect(result).toEqual({
         total: 1, problems: [], excludedBroadcasts: 0, excludedTests: 0, excludedPaths: 1,
-        unstableOriginal: [excluded], notCompared: [], receiveOrder: [], freeFrameCounts: [], republications: [], stale: [],
+        unstableOriginal: [excluded], notCompared: [], receiveOrder: [], freeFrameCounts: [], republications: [], acceptedRebuildProgress: [], stale: [],
       });
       expect(trackTraceRegressions(result, suite, fixtures!, role).open).toEqual([]);
     }
@@ -275,6 +278,7 @@ test('loads exclusions and exact known differences for receive-order paths', asy
     await writeFile(join(root, 'parity/known-differences.json'), JSON.stringify([
       { suite, case: testName, path: approved, result: 'working', reason: 'Exact known native status.' },
     ]));
+    await writeFile(join(root, 'parity/search-rebuild-progress.json'), '[]');
     await writeFile(join(root, 'parity/suite-trace-regressions.json'), '{"lanes":{}}');
     const fixtures = await loadSuiteTraces(root, 'local');
     expect(fixtures?.exclusions.map(entry => 'path' in entry && entry.path)).toEqual([omitted]);

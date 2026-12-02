@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path';
 import legacyLaunchCohorts from '../../legacy-launch-cohorts.json';
 import nativeCounterparts from '../../suite-native-counterparts.json';
 import originalOnly from '../../suite-original-only.json';
+import searchRebuildProgress from '../../search-rebuild-progress.json';
 import regressions from '../../suite-trace-regressions.json';
 import traceExclusions from '../../trace-unstable.json';
 import { readKnownDifferences } from '../known-differences.js';
@@ -17,6 +18,7 @@ test('parity registries reference existing repository files', async () => {
     'suite-native-counterparts.json': Object.entries(nativeCounterparts).flatMap(([suite, native]) => [suitePath(suite), native]),
     'suite-original-only.json': originalOnly.flatMap(({ file, nativeCounterpart }) => [suitePath(file), nativeCounterpart]),
     'trace-unstable.json': traceExclusions.map(({ suite }) => suite),
+    'search-rebuild-progress.json': searchRebuildProgress.map(({ suite }) => suite),
     'suite-trace-regressions.json': Object.values(regressions.lanes).flatMap(entries => entries.map(({ suite }) => suite)),
     'known-differences.json': known.filter(({ scope }) => scope === 'suite').map(({ name }) => name),
     'legacy-launch-cohorts.json': legacyLaunchCohorts.map(({ suite }) => suite),

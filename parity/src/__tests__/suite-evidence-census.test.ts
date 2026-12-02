@@ -26,6 +26,7 @@ test('the census requires all original matches across same-SHA shards, including
     await writeFile(join(dir, 'trace-unstable.json'), JSON.stringify([{
       suite: second, test: 'unstable without golden', lane: 'local', path: '$.broadcasts', reason: 'fixture variation',
     }]));
+    await writeFile(join(dir, 'search-rebuild-progress.json'), '[]');
     await writeFile(join(dir, 'suite-trace-regressions.json'), '{"lanes":{}}');
     const report = (file: string, details: string[], sha = commit, leftStack = left) => writeFile(join(root, file),
       [`# Suite parity at ${sha}`, '', `Stacks (controller, worker, CLI): left=${leftStack}; right=${right}. Bun 1.4.3.`, ...details].join('\n'));
@@ -73,6 +74,7 @@ test('stale strict goldens prevent a complete census even when every current gol
     await writeTraces(join(dir, 'suite-traces/local'), new Map<string, Record<string, Json>>([[first, current], [second, stale]]));
     await writeFile(join(dir, 'known-differences.json'), '[]');
     await writeFile(join(dir, 'trace-unstable.json'), '[]');
+    await writeFile(join(dir, 'search-rebuild-progress.json'), '[]');
     await writeFile(join(dir, 'suite-trace-regressions.json'), '{"lanes":{}}');
     const row = originalTraceEvidence('local', first, 'left', current, current, [], true);
     await writeFile(join(root, 'report.md'), [

@@ -27,6 +27,7 @@ async function withRepository(run: (root: string, capture: Capture) => Promise<v
   try {
     await writeTraces(join(root, 'parity/suite-traces/local'), goldens);
     await writeFile(join(root, 'parity/known-differences.json'), '[]');
+    await writeFile(join(root, 'parity/search-rebuild-progress.json'), '[]');
     await writeFile(join(root, 'parity/suite-trace-regressions.json'), '{"lanes":{}}');
     await writeFile(join(root, 'parity/trace-unstable.json'), JSON.stringify([
       { lane: 'local', suite: traced, test: 'declared unstable', path: '$.broadcasts', reason: 'Synthetic original race.' },

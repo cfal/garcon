@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { readKnownDifferences, suiteKnownDifferencesForLane, type KnownDifference } from './known-differences.js';
 import type { Lane } from './suite-lanes.js';
+import { readSearchRebuildProgress, type SearchRebuildProgress } from './search-rebuild-progress.js';
 import { originalOnlyTitle, type OriginalOnlyTest } from './suite-outcomes.js';
 import { broadcastExclusions, isReceiveOrderPath, isSuiteTracePath, isUnstableOriginal, readTraceExclusions, type TraceExclusion } from './trace-unstable.js';
 import { compareTraces, isStrictGolden, readTraces, traceTitles, type TraceDifference, type TraceTitle, type Traces } from './traces.js';
@@ -16,6 +17,7 @@ export interface SuiteTraces {
   known: readonly KnownDifference[];
   exclusions: readonly TraceExclusion[];
   regressions?: readonly TraceRegression[];
+  rebuildProgress?: readonly SearchRebuildProgress[];
 }
 
 export async function loadSuiteTraces(repoRoot: string, lane: Lane): Promise<SuiteTraces | undefined> {
@@ -34,9 +36,15 @@ export async function loadSuiteTraces(repoRoot: string, lane: Lane): Promise<Sui
     keys.add(key);
   }
   if (!goldens.size && !exclusions.some(isUnstableOriginal)) return;
+  const rebuildProgress = await readSearchRebuildProgress(repoRoot, lane);
+  for (const entry of rebuildProgress) {
+    if (!Object.hasOwn(goldens.get(entry.suite) ?? {}, entry.test)) {
+      throw new Error(`Search rebuild progress allowance without a golden: ${entry.suite} > ${entry.test}`);
+    }
+  }
   const known = suiteKnownDifferencesForLane(await readKnownDifferences(repoRoot), lane);
   return { goldens, known: known.filter(entry => isSuiteTracePath(entry.path)), exclusions,
-    regressions: entries };
+    regressions: entries, rebuildProgress };
 }
 
 export function hasSuiteTrace(fixtures: SuiteTraces | undefined, suite: string): fixtures is SuiteTraces {
@@ -105,7 +113,7 @@ export function compareSuiteTrace(
 ) {
   const { expected, skipped, retainedGoldens, retainedActual, known } = suiteComparison(suite, goldens, actual, controller, originalOnly);
   return {
-    ...compareTraces(retainedGoldens, retainedActual, known, goldens.exclusions),
+    ...compareTraces(retainedGoldens, retainedActual, known, goldens.exclusions, goldens.rebuildProgress),
     notCompared: [...skipped].map(([test, nativeCounterpart]) => ({ test, nativeCounterpart, bothSides: !isStrictGolden(expected[test]) })),
   };
 }
