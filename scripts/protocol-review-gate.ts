@@ -49,6 +49,8 @@ export const reviewedAfterPublication: Readonly<Record<string, string>> = {
     'Adds one unit test to rust/garcon-contract/src/git.rs; no wire type, method or encoding changes.',
   '82cb9bb90e143bfd5bd12314dec41865fb93bfd8':
     'Adds a test module to rust/garcon-contract/src/user_message_presentation.rs; no wire type or encoding changes.',
+  'a4402f5fa73c10ec3655c65536f48a9a6ceb1de3':
+    'Drops mut from one guard binding in rust/garcon-link/src/rpc.rs; no wire type, method or encoding changes.',
 };
 
 export function recordedDeclaration(commit: string): string {
