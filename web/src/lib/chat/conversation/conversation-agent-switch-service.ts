@@ -14,7 +14,7 @@ import type { AgentHandoffRequest } from '$shared/chat-command-contracts';
 import { ApiError } from '$lib/api/client.js';
 import { isSameAgentOwner } from '$shared/agent-owner';
 import type { AgentOwnerLocation } from './effective-agent-owner.js';
-import type { PendingAgentHandoff, PendingAgentHandoffs } from './pending-agent-handoffs.svelte.js';
+import type { PendingAgentHandoff, PendingAgentHandoffStore } from './pending-agent-handoff-store.svelte.js';
 
 interface AgentSwitchSessions {
 	selectedChat: ChatSessionRecord | null;
@@ -64,7 +64,7 @@ export interface ConversationAgentSwitchDeps {
 		model: ExecutorHandoffModel,
 	): Promise<ExecutorHandoffDestination | null>;
 	commitHandoff(chatId: string, handoff: AgentHandoffRequest): Promise<void>;
-	pendingHandoffs: Pick<PendingAgentHandoffs, 'set' | 'discard'>;
+	pendingHandoffs: Pick<PendingAgentHandoffStore, 'set' | 'discard'>;
 	currentPendingHandoff(chatId: string): PendingAgentHandoff | null;
 	// The owner once the queue drains: the last queued switch target, else the durable owner.
 	effectiveOwner(chatId: string): AgentOwnerLocation;

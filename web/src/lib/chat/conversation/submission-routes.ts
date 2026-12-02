@@ -361,11 +361,16 @@ function refreshUnavailableProject(
 	error: unknown,
 ): void {
 	if (!(error instanceof ApiError) || error.errorCode !== 'PROJECT_UNAVAILABLE') return;
-	const executorId = effectiveExecutorId(context.chat.executorId);
+	// A carried handoff runs in its target's folder, which may sit on another executor.
+	const handoffTarget = context.handoff?.target;
+	const chatExecutorId = effectiveExecutorId(context.chat.executorId);
+	const executorId = effectiveExecutorId(handoffTarget?.executorId ?? chatExecutorId);
+	const projectPath = handoffTarget?.projectPath ?? context.chat.projectPath;
+	const chatLocation = executorId === chatExecutorId && projectPath === context.chat.projectPath;
 	const target: ProjectTarget =
-		context.chat.status === 'draft'
-			? { kind: 'path', executorId, projectPath: context.chat.projectPath }
-			: { kind: 'chat', executorId, chatId: context.chatId, projectPath: context.chat.projectPath };
+		context.chat.status === 'draft' || !chatLocation
+			? { kind: 'path', executorId, projectPath }
+			: { kind: 'chat', executorId, chatId: context.chatId, projectPath };
 	try {
 		void Promise.resolve(deps.onProjectUnavailable?.(target)).catch(() => undefined);
 	} catch {

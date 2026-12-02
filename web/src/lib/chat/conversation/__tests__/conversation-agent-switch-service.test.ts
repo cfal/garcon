@@ -6,7 +6,7 @@ import {
 } from '../conversation-agent-switch-service.js';
 import type { ExecutorHandoffDestination } from '../executor-handoff-project.svelte.js';
 import type { AgentOwnerLocation } from '../effective-agent-owner.js';
-import { PendingAgentHandoffs } from '../pending-agent-handoffs.svelte.js';
+import { PendingAgentHandoffStore } from '../pending-agent-handoff-store.svelte.js';
 
 const remote = '22222222-2222-4222-8222-222222222222';
 const model = {
@@ -62,7 +62,7 @@ function harness() {
 		selectionFor: (_agentId, value) => ({ ...model, model: value }),
 		selectionValueFor: (_agentId, value) => value,
 	};
-	const pendingHandoffs = new PendingAgentHandoffs();
+	const pendingHandoffs = new PendingAgentHandoffStore();
 	const owner: { queued: AgentOwnerLocation | null } = { queued: null };
 	const deps = {
 		sessions: {

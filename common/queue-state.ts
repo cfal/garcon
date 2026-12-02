@@ -1,3 +1,4 @@
+import { parseAgentSettingsEnvelope, type AgentSettingsEnvelope } from './agent-integration.js';
 import { isPermissionMode, isThinkingMode, type PermissionMode, type ThinkingMode } from './chat-modes.js';
 
 // A turn entry waits to start the next turn. A steer entry is guidance for the active turn,
@@ -18,8 +19,11 @@ export interface QueueEntryOwner {
   executorId: string;
   projectPath?: string;
   model: string;
+  apiProviderId?: string | null;
+  modelEndpointId?: string | null;
   permissionMode?: PermissionMode;
   thinkingMode?: ThinkingMode;
+  agentSettings?: AgentSettingsEnvelope;
 }
 
 export interface QueueEntry {
@@ -88,6 +92,11 @@ function parseQueueEntryOwner(value: unknown): QueueEntryOwner | null {
   if (item.projectPath !== undefined && typeof item.projectPath !== 'string') return null;
   if (item.permissionMode !== undefined && !isPermissionMode(item.permissionMode)) return null;
   if (item.thinkingMode !== undefined && !isThinkingMode(item.thinkingMode)) return null;
+  for (const field of ['apiProviderId', 'modelEndpointId'] as const) {
+    if (item[field] !== undefined && item[field] !== null && typeof item[field] !== 'string') return null;
+  }
+  const agentSettings = item.agentSettings === undefined ? undefined : parseAgentSettingsEnvelope(item.agentSettings);
+  if (agentSettings === null) return null;
   return {
     agentId: item.agentId,
     executorId: item.executorId,
@@ -95,6 +104,9 @@ function parseQueueEntryOwner(value: unknown): QueueEntryOwner | null {
     model: item.model,
     ...(item.permissionMode === undefined ? {} : { permissionMode: item.permissionMode }),
     ...(item.thinkingMode === undefined ? {} : { thinkingMode: item.thinkingMode }),
+    ...(item.apiProviderId === undefined ? {} : { apiProviderId: item.apiProviderId as string | null }),
+    ...(item.modelEndpointId === undefined ? {} : { modelEndpointId: item.modelEndpointId as string | null }),
+    ...(agentSettings ? { agentSettings } : {}),
   };
 }
 

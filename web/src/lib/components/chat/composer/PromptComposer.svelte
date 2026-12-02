@@ -743,7 +743,7 @@
 			{#if pendingAgentSwitchLabel}
 				<PendingAgentSwitchNotice
 					agentLabel={pendingAgentSwitchLabel}
-					disabled={directAdmissionPending}
+					disabled={directAdmissionPending || executionSettingsLocked}
 					onCancel={() => onCancelPendingAgentSwitch?.()}
 				/>
 			{/if}

@@ -35,7 +35,7 @@ import { AcceptedInputSubmissionService } from '$lib/chat/conversation/accepted-
 import type { ConversationSubmissionOutcome } from '$lib/chat/conversation/conversation-submission-outcome.js';
 import { classifySubmission } from '$lib/chat/conversation/submission-classifier.js';
 import { ConversationAgentTarget } from './conversation-agent-target.js';
-import type { PendingAgentHandoff } from './pending-agent-handoffs.svelte.js';
+import type { PendingAgentHandoff } from './pending-agent-handoff-store.svelte.js';
 import {
 	errorDetail,
 	prepareChatImages,
@@ -679,6 +679,8 @@ export class ConversationSessionController {
 			composerRevisionAfterClear = deps.composerState.clearAfterSubmit(chatId);
 		}
 
+		// Freezes the pick from here, so edits during preflight or delivery cannot miss the request.
+		const carried = handoff ? this.#agentTarget.carry(chatId) : null;
 		try {
 			const pendingSettings = deps.sessions.settingsMutations.pendingFor(chatId);
 			if (pendingSettings && !(await pendingSettings)) {
@@ -739,26 +741,23 @@ export class ConversationSessionController {
 				previousImages,
 				ownsComposer,
 				composerRevisionAfterClear,
-				...(handoff ? { handoff: this.#agentTarget.submittedRequest(chatId, handoff) } : {}),
+				...(carried ? { handoff: carried.request } : {}),
 			};
 			if (route === 'queue') {
-				return submitQueueRoute(deps, this.#acceptedInputs, this.#queue, context).then(
-					(outcome) => this.#agentTarget.settle(chatId, handoff, outcome),
-				);
+				const outcome = await submitQueueRoute(deps, this.#acceptedInputs, this.#queue, context);
+				return carried?.settle(outcome) ?? outcome;
 			}
 			if (route === 'draft') {
 				if (!startup) return 'rejected';
 				return await submitDraftRoute(deps, this.#acceptedInputs, { ...context, startup });
 			}
 			this.#reconcileExecutionSelection(chatId);
-			const outcome = this.#agentTarget.settle(
-				chatId,
-				handoff,
-				await submitRunRoute(deps, this.#acceptedInputs, this.#queue, context),
-			);
+			const ran = await submitRunRoute(deps, this.#acceptedInputs, this.#queue, context);
+			const outcome = carried?.settle(ran) ?? ran;
 			await deps.requestProcessingSnapshot('admission').catch(() => undefined);
 			return outcome;
 		} finally {
+			carried?.release();
 			if (directAdmission) this.#releaseDirectAdmission(chatId, directAdmission);
 		}
 	}

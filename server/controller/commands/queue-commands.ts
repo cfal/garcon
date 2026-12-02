@@ -1,6 +1,5 @@
 import crypto from 'crypto';
 import { isSameAgentOwner } from '../../../common/agent-owner.js';
-import { currentQueuedTurnOwner } from '../agents/queued-agent-handoff.js';
 import { hasLeadingSlashCommand, scheduledPromptSelectionMatches } from '../../../common/scheduled-prompts.js';
 import type {
   QueueEntryCommandResponse,
@@ -253,13 +252,20 @@ export class QueueCommands {
         return { type: 'skipped-busy', chatId };
       }
       if (busy || queueBlocksDirectRun) {
+        // A captured selection names the current owner, which a queued handoff ahead replaces.
+        const { owner } = await this.deps.queuedHandoffs.ownerFor({
+          chatId, chat: session, clientMessageId: input.clientMessageId, deadline,
+        });
+        if (input.expectedSelection && !isSameAgentOwner(owner, session)) {
+          throw new CommandValidationError('VALIDATION_FAILED', 'Scheduled input was not sent because the chat execution mode or owner changed. Recreate the schedule for the intended mode.', 409);
+        }
         const result = await this.submitQueueEntryCreateLocked({
           chatId,
           content: command,
           clientRequestId: input.clientRequestId,
           clientMessageId: input.clientMessageId,
           transcriptViewId,
-        }, deadline, 'current-owner');
+        }, deadline);
         return { type: 'queued', chatId, entryId: result.entryId };
       }
       await this.support.submitHttpRun({
@@ -282,7 +288,6 @@ export class QueueCommands {
   private async submitQueueEntryCreateLocked(
     input: QueueEntryCreateCommandRequest,
     deadline: number,
-    follows: 'queue-tail' | 'current-owner' = 'queue-tail',
   ): Promise<QueueEntryCommandResponse> {
     const content = input.content;
     const preparedEntryId = crypto.randomUUID();
@@ -308,7 +313,7 @@ export class QueueCommands {
     let owner: QueuedTurnOwner | undefined;
     if (!observed || (observed.kind === 'duplicate' && observed.record.status === 'accepted')) {
       this.assertQueueSelection(input);
-      owner = await this.queuedTurnOwner(input, deadline, follows);
+      owner = await this.queuedTurnOwner(input, deadline);
     }
     const ledger = observed ?? await this.deps.ledger.accept(acceptance);
     this.support.throwOnConflict(ledger, 'clientRequestId was reused with different payload');
@@ -383,16 +388,12 @@ export class QueueCommands {
     }
   }
 
-  // Composed input runs on the owner shown at the tail of the queue; server input such as a
-  // scheduled prompt was validated against the current owner and runs on it.
   private async queuedTurnOwner(
     input: QueueEntryCreateCommandRequest,
     deadline: number,
-    follows: 'queue-tail' | 'current-owner',
   ): Promise<QueuedTurnOwner> {
     const chat = this.deps.chats.getChat(input.chatId);
     if (!chat) throw new CommandValidationError('SESSION_NOT_FOUND', 'Session not found', 404);
-    if (follows === 'current-owner') return currentQueuedTurnOwner(chat);
     const { owner, resolved } = await this.deps.queuedHandoffs.ownerFor({
       chatId: input.chatId, chat, handoff: input.handoff, clientMessageId: input.clientMessageId, deadline,
     });

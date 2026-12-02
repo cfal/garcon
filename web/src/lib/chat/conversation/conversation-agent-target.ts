@@ -17,11 +17,17 @@ import {
 	type AgentOwnerLocation,
 } from './effective-agent-owner.js';
 import {
-	PendingAgentHandoffs,
+	PendingAgentHandoffStore,
 	type PendingAgentHandoff,
 	type PendingAgentHandoffPatch,
-} from './pending-agent-handoffs.svelte.js';
+} from './pending-agent-handoff-store.svelte.js';
 import { requiresQueuedSubmission } from './submission-classifier.js';
+
+export interface CarriedAgentHandoff {
+	readonly request: AgentHandoffRequest;
+	release(): void;
+	settle(outcome: ConversationSubmissionOutcome): ConversationSubmissionOutcome;
+}
 
 type ModelSelectionCatalog = Parameters<typeof resolveConversationModelSelection>[1];
 
@@ -42,7 +48,7 @@ export interface ConversationAgentTargetDeps {
 export class ConversationAgentTarget {
 	// Lives with the conversation runtime rather than a chat view so a pick survives chat
 	// switches; it is never persisted.
-	readonly pendingHandoffs = new PendingAgentHandoffs();
+	readonly pendingHandoffs = new PendingAgentHandoffStore();
 
 	constructor(private readonly deps: ConversationAgentTargetDeps) {}
 
@@ -62,31 +68,36 @@ export class ConversationAgentTarget {
 		return this.pending(chatId) !== null && this.pendingHandoffs.patch(chatId, patch);
 	}
 
-	// Clears only the pick an accepted submission carried; a rejected or unconfirmed one stays
-	// for retry, and one that did land is dropped once the queue or owner reflects it.
-	settle(
-		chatId: string,
-		carried: PendingAgentHandoff | null,
-		outcome: ConversationSubmissionOutcome,
-	): ConversationSubmissionOutcome {
-		if (carried && outcome === 'accepted') this.pendingHandoffs.discard(chatId, carried);
-		return outcome;
+	// Attaches the current pick to a submission and freezes it until the submission settles.
+	// Settling clears only the pick an accepted submission carried; a rejected or unconfirmed
+	// one stays for retry, and one that did land is dropped once the queue or owner reflects it.
+	carry(chatId: string): CarriedAgentHandoff | null {
+		const pending = this.pending(chatId);
+		if (!pending) return null;
+		const release = this.pendingHandoffs.beginSubmission(pending);
+		const epoch = this.deps.sessions.byId[chatId]?.agentOwnershipEpoch;
+		return {
+			// Binds the pick to the ownership the composer showed it against when sent.
+			request: epoch ? { ...pending.request, expectedAgentOwnershipEpoch: epoch } : pending.request,
+			release,
+			settle: (outcome) => {
+				release();
+				if (outcome === 'accepted') this.pendingHandoffs.discard(chatId, pending);
+				return outcome;
+			},
+		};
 	}
 
 	prune(): void {
 		this.pendingHandoffs.prune((chatId, pending) => this.#isCurrent(chatId, pending));
 	}
 
-	// Binds the carried pick to the ownership the composer showed it against when sent.
-	submittedRequest(chatId: string, pending: PendingAgentHandoff): AgentHandoffRequest {
-		const epoch = this.deps.sessions.byId[chatId]?.agentOwnershipEpoch;
-		return epoch ? { ...pending.request, expectedAgentOwnershipEpoch: epoch } : pending.request;
-	}
-
-	// A queued switch without a newer pick shows its target, whose settings cannot be edited
-	// until it runs: changes would otherwise land on the owner it replaces.
+	// A pick being sent, or a queued switch shown without a newer pick, cannot be edited: the
+	// edit would miss the sent request or land on the owner the switch replaces.
 	executionSettingsLocked(chatId: string | null): boolean {
-		return chatId !== null && !this.pending(chatId) && this.#ownerSwitchQueued(chatId);
+		if (!chatId) return false;
+		const pending = this.pending(chatId);
+		return pending ? this.pendingHandoffs.isSubmitting(pending) : this.#ownerSwitchQueued(chatId);
 	}
 
 	// The next composer message is meant for another owner than the one running now, so it
@@ -135,8 +146,8 @@ export class ConversationAgentTarget {
 		return !isSameAgentOwner(pending.selection, this.effectiveOwner(chatId));
 	}
 
-	// Shows the modes the queued owner will actually run with; the queue omits agent settings
-	// and modes the handoff left unset, which then show as the target's defaults.
+	// Shows the endpoint and settings the queued owner will actually run with; fields the
+	// queue omits show as the target's defaults.
 	#queuedSwitchSelection(
 		queued: QueueEntryOwner,
 		durable: ConversationExecutionSelection,
@@ -146,8 +157,8 @@ export class ConversationAgentTarget {
 			{
 				agentId: queued.agentId,
 				model: queued.model,
-				apiProviderId: null,
-				modelEndpointId: null,
+				apiProviderId: queued.apiProviderId ?? null,
+				modelEndpointId: queued.modelEndpointId ?? null,
 				modelProtocol: null,
 			},
 			this.deps.modelCatalogForExecutor(executorId),
@@ -161,6 +172,7 @@ export class ConversationAgentTarget {
 			...defaults,
 			permissionMode: queued.permissionMode ?? defaults.permissionMode,
 			thinkingMode: queued.thinkingMode ?? defaults.thinkingMode,
+			agentSettings: queued.agentSettings ?? defaults.agentSettings,
 		};
 	}
 }

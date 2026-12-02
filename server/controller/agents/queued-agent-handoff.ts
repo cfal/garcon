@@ -14,6 +14,7 @@ import {
 import { DomainError } from '../../common/domain-error.js';
 import type {
   ChatExecutionCommands,
+  ChatExecutionService,
   QueuedAgentHandoffOutcome,
   QueuedAgentHandoffPort,
 } from '../chat-execution/types.js';
@@ -93,17 +94,20 @@ export function currentQueuedTurnOwner(chat: ChatRegistryEntry): QueuedTurnOwner
 // model selection. When an entry heads the queue on another owner, the chat is handed off to
 // that owner first, so deleting or reordering entries never retargets the ones left.
 export class QueuedAgentHandoffs {
+  // Chats whose queued handoff decision is waiting on ownership recovery.
+  readonly #awaitingRecovery = new Set<string>();
+
   constructor(private readonly deps: ReservedHandoffDeps & {
     readonly handoffs: Pick<AgentHandoffService, 'resolveTarget' | 'createPreparation' | 'validateQueuedTarget'>;
-    readonly execution: HandoffExecution;
+    readonly execution: HandoffExecution & Pick<ChatExecutionService, 'triggerDrain'>;
     readonly chats: { getChat(chatId: string): ChatRegistryEntry | null };
     readonly chatMutationLock: KeyedPromiseLock;
   }) {}
 
   // Without a handoff the entry keeps the owner of the entry before it, whose destination was
   // validated when that entry was queued, or else the current owner. A handoff target must
-  // differ from that owner; its omitted executor and folder follow that owner, so a handoff
-  // committed later cannot move them.
+  // differ from that owner. Its omitted executor follows that owner and is fixed now, so a
+  // handoff committed later cannot move it; a folder is required when the executor changes.
   async ownerFor(input: {
     readonly chatId: string;
     readonly chat: ChatRegistryEntry;
@@ -119,9 +123,13 @@ export class QueuedAgentHandoffs {
     if (handoff.expectedAgentOwnershipEpoch !== chat.agentOwnershipEpoch) {
       throw new CommandValidationError('STALE_CHAT_OWNERSHIP', 'Chat ownership changed before the message was queued.', 409);
     }
+    const executorId = effectiveExecutorId(handoff.target.executorId === undefined ? source.executorId : handoff.target.executorId);
+    if (handoff.target.projectPath === undefined && executorId !== effectiveExecutorId(source.executorId)) {
+      throw new CommandValidationError('VALIDATION_FAILED', 'A queued handoff to another executor must name its folder.', 400);
+    }
     const owner: QueuedTurnOwner = {
       ...handoff.target,
-      executorId: effectiveExecutorId(handoff.target.executorId === undefined ? source.executorId : handoff.target.executorId),
+      executorId,
       projectPath: handoff.target.projectPath ?? source.projectPath,
     };
     if (isSameAgentOwner(owner, source)) {
@@ -136,7 +144,7 @@ export class QueuedAgentHandoffs {
 
   // Anything that changed the head or took execution since the drain stopped supersedes the
   // handoff; the next drain looks again. A decision whose roll-forward was left to recovery is
-  // deferred rather than failed: the recovery's commit drains the queue.
+  // deferred rather than failed: resumeAfterRecovery drains the queue once it commits.
   commit(input: Parameters<QueuedAgentHandoffPort['commit']>[0]): Promise<QueuedAgentHandoffOutcome> {
     return this.deps.chatMutationLock.runExclusive(`chat:${input.chatId}`, async () => {
       const { execution } = this.deps;
@@ -162,7 +170,10 @@ export class QueuedAgentHandoffs {
           return 'committed';
         } catch (error) {
           if (error instanceof QueuedHandoffSupersededError) return 'superseded';
-          if (error instanceof DomainError && error.code === 'OWNERSHIP_TRANSFER_PENDING') return 'deferred';
+          if (error instanceof DomainError && error.code === 'OWNERSHIP_TRANSFER_PENDING') {
+            this.#awaitingRecovery.add(input.chatId);
+            return 'deferred';
+          }
           logger.warn('Queued agent handoff failed', {
             chatId: input.chatId,
             entryId: input.entryId,
@@ -174,6 +185,16 @@ export class QueuedAgentHandoffs {
       } finally {
         await execution.releaseTranscriptSnapshot(reservation);
       }
+    });
+  }
+
+  resumeAfterRecovery(chatId: string): void {
+    if (!this.#awaitingRecovery.delete(chatId)) return;
+    void this.deps.execution.triggerDrain(chatId).catch((error: unknown) => {
+      logger.warn('Queue drain after handoff recovery failed', {
+        chatId,
+        message: error instanceof Error ? error.message : String(error),
+      });
     });
   }
 }

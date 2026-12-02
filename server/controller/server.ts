@@ -107,7 +107,6 @@ import {
 } from './migrations/carryover/chat-carryover-rollback.js';
 import { AgentHandoffService } from './agents/agent-handoff-service.js';
 import { QueuedAgentHandoffs } from './agents/queued-agent-handoff.js';
-import { nextQueuedTurn } from './chat-execution/control-state.js';
 import { initializeSnippetAndPreambleServices } from './snippets/setup.js';
 import { ChatPreambleSelectionService } from './preambles/chat-selection-service.js';
 import { createCarriedContext } from './chats/carryover/context.js';
@@ -505,6 +504,8 @@ export async function startServer(): Promise<void> {
       transcriptReader,
       nativeTranscriptActivity,
     );
+    // Assigned once the execution coordinator exists; handoff recovery may commit before then.
+    let queuedAgentHandoffs: QueuedAgentHandoffs | null = null;
     const handoffs = new AgentHandoffService({
       inspectProject,
       registry: chatRegistry,
@@ -518,10 +519,7 @@ export async function startServer(): Promise<void> {
       reopenProducer: (chatId) => agentRegistry.reopenTranscriptProducer(chatId),
       onCommitted(chatId) {
         eventWiring?.notifyAgentHandoff(chatId);
-        // Resumes a queue whose next entry waited on this handoff's recovery.
-        void queue?.readChatExecutionControl(chatId).then((control) => (
-          queue && nextQueuedTurn(control) ? queue.triggerDrain(chatId) : undefined
-        )).catch(() => undefined);
+        queuedAgentHandoffs?.resumeAfterRecovery(chatId);
       },
     });
     void handoffs.recoverPendingHandoffs().catch((error) => {
@@ -541,7 +539,7 @@ export async function startServer(): Promise<void> {
       new InMemoryChatExecutionControlRepository(runtimeState.identity.instanceId),
       {
         // Only drains reach the commit, and nothing is queued before the command service below exists.
-        queuedAgentHandoff: { currentOwner: (chatId) => chatRegistry.getChat(chatId), commit: (input) => queuedAgentHandoffs.commit(input) },
+        queuedAgentHandoff: { currentOwner: (chatId) => chatRegistry.getChat(chatId), commit: (input) => queuedAgentHandoffs!.commit(input) },
         projectAdmission,
         executionPolicy: (chatId) => agentRegistry.chatExecutionPolicy(chatId),
         workingDirectorySettlement: new WorkingDirectorySettler({ registry: chatRegistry, ledger: transcriptLedger, inspect: inspectProject, lock: chatMutationLock }),
@@ -556,7 +554,7 @@ export async function startServer(): Promise<void> {
       },
     );
     transcriptLedger.subscribeRunEndedCommitted((chatId, runId) => queue.markRunTerminalCommitted(chatId, runId));
-    const queuedAgentHandoffs: QueuedAgentHandoffs = new QueuedAgentHandoffs({ chats: chatRegistry, execution: queue, handoffs, chatMutationLock,
+    queuedAgentHandoffs = new QueuedAgentHandoffs({ chats: chatRegistry, execution: queue, handoffs, chatMutationLock,
       currentTranscriptViewId: (chatId, signal) => agentRegistry.currentTranscriptViewId(chatId, signal) });
     executionQueries = queue;
     const transcriptReload = new TranscriptReloadService({

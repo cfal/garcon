@@ -15,7 +15,7 @@ import type {
 } from './conversation-agent-switch-service.js';
 import type { SessionControllerDeps } from './conversation-session-controller.svelte.js';
 import { errorDetail } from './conversation-submission-helpers.js';
-import type { PendingAgentHandoffPatch } from './pending-agent-handoffs.svelte.js';
+import type { PendingAgentHandoffPatch } from './pending-agent-handoff-store.svelte.js';
 import * as m from '$lib/paraglide/messages.js';
 
 // Settings for a started chat target a pending pick when one exists, and nothing while a

@@ -3,6 +3,7 @@ import type { ChatExecutionControlState } from '../../../common/chat-execution-c
 import type {
   QueueEntry,
   QueueEntryAttachment,
+  QueueEntryOwner,
   QueuePause,
   RecentlyDispatchedQueueEntry,
 } from '../../../common/queue-state.ts';
@@ -66,17 +67,12 @@ export function toClientQueueEntry(entry: StoredQueueEntry): QueueEntry {
   return {
     ...clientEntry,
     attachments: queueEntryAttachments(images),
-    ...(owner ? {
-      owner: {
-        agentId: owner.agentId,
-        executorId: owner.executorId,
-        ...(owner.projectPath === undefined ? {} : { projectPath: owner.projectPath }),
-        model: owner.model,
-        ...(owner.permissionMode === undefined ? {} : { permissionMode: owner.permissionMode }),
-        ...(owner.thinkingMode === undefined ? {} : { thinkingMode: owner.thinkingMode }),
-      },
-    } : {}),
+    ...(owner ? { owner: clientQueueEntryOwner(owner) } : {}),
   };
+}
+
+function clientQueueEntryOwner({ modelProtocol: _protocol, ...owner }: QueuedTurnOwner): QueueEntryOwner {
+  return structuredClone(owner);
 }
 
 export function cloneStoredQueueEntry(entry: StoredQueueEntry): StoredQueueEntry {

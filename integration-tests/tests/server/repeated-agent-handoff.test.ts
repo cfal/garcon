@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { TranscriptMessage } from '../../../common/chat-view.js';
+import { effectiveExecutorId } from '../../../common/executors.js';
 import { isRecord } from '../../../common/json.js';
 import type { AgentRunFinishedMessage } from '../../../common/ws-events.js';
 import {
@@ -226,17 +227,20 @@ describe('repeated agent handoff lifecycle', () => {
     });
   });
 
+  // Remote lanes start the chat on Local and queue the switch onto the worker executor.
   test('runs a queued agent handoff after the turn ahead of it and later entries on its target', async () => {
     await withIntegrationFixture('queued-agent-handoff', async (fixture) => {
       const chatId = fixture.newChatId();
       const source = fixture.directAgents.openAi;
       const target = fixture.directAgents.anthropic;
+      const { executorId } = fixture.client;
+      if (executorId !== 'local') {
+        await fixture.client.put(`/api/v1/api-provider-assignments?executorId=local&apiProviderId=${source.provider.providerId}`, {});
+      }
       const held = fixture.fakeProviders.openAi.holdNext({ model: source.provider.model });
-      await fixture.client.startDirectChat({
-        chatId,
-        content: 'running-turn',
-        projectPath: fixture.dirs.project,
-        agent: source,
+      await fixture.client.startChat({
+        ...fixture.client.directStartRequest({ chatId, content: 'running-turn', projectPath: fixture.dirs.project, agent: source }),
+        executorId: 'local',
       });
       await held.received;
       const sourceChat = (await fixture.client.listChats()).sessions.find((chat) => chat.id === chatId);
@@ -249,6 +253,8 @@ describe('repeated agent handoff lifecycle', () => {
         content: 'queued-switch',
         handoff: fixture.client.directHandoffRequest({
           agent: target,
+          executorId,
+          projectPath: fixture.executionDirs.project,
           expectedAgentOwnershipEpoch: sourceChat.agentOwnershipEpoch,
         }),
       });
@@ -275,13 +281,14 @@ describe('repeated agent handoff lifecycle', () => {
       );
       expect(fixture.fakeProviders.anthropic.requests().map((request) => request.lastUserText))
         .toEqual([carriedSwitch, 'queued-after-switch']);
-      expect((await fixture.client.listChats()).sessions.find((chat) => chat.id === chatId))
-        .toMatchObject({ agentId: target.agentId });
+      const switched = (await fixture.client.getChatSnapshot(chatId)).chat;
+      expect(switched).toMatchObject({ agentId: target.agentId, projectPath: fixture.executionDirs.project });
+      expect(effectiveExecutorId(switched.executorId)).toBe(executorId);
       await expectHistory(fixture, chatId, {
         users: ['running-turn', 'queued-on-source', 'queued-switch', 'queued-after-switch'],
         assistants: ['running-answer', 'echo:queued-on-source', `echo:${carriedSwitch}`, 'echo:queued-after-switch'],
       });
-    });
+    }, { projectRoots: 'separate' });
   });
 
   test('keeps a queued entry on its agent when the switching entry ahead of it is removed', async () => {
