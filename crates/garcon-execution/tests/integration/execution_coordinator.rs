@@ -115,6 +115,7 @@ struct Ports {
     capture_released: Notify,
     capture_deadlines: RefCell<Vec<Option<f64>>>,
     steer_entered: Notify,
+    steer_released: Notify,
     steer_deadlines: RefCell<Vec<Option<f64>>>,
     discarded_inputs: Cell<usize>,
     policy_override: Cell<Option<AgentExecutionPolicy>>,
@@ -236,13 +237,17 @@ impl AgentTurnRunnerPort for Ports {
     async fn steer_input(
         &self,
         _: &str,
-        _: &str,
+        content: &str,
         _: &AgentSteerOptions,
         _: Option<&AgentSteerTarget>,
         prepare: PrepareSteerDelivery<'_>,
         deadline: Option<f64>,
     ) -> ExecutionOperationResult<AgentSteerResult> {
-        self.effect(json!(["steer"]));
+        if self.scenario == "held-queued-steer" {
+            self.effect(json!(["steer", content]));
+        } else {
+            self.effect(json!(["steer"]));
+        }
         self.steer_entered.notify_one();
         self.steer_deadlines.borrow_mut().push(deadline);
         if self.scenario == "dispatch-unavailable" {
@@ -259,9 +264,16 @@ impl AgentTurnRunnerPort for Ports {
         }
         if matches!(
             self.scenario.as_str(),
-            "queued-steer-ready" | "manual-steer-refused" | "prepared-control-steer"
+            "queued-steer-ready"
+                | "manual-steer-refused"
+                | "prepared-control-steer"
+                | "held-queued-steer"
         ) {
             prepare().await?;
+        }
+        if self.scenario == "held-queued-steer" {
+            self.steer_released.notified().await;
+            self.effect(json!(["acknowledged"]));
         }
         if self.scenario == "manual-steer-refused" {
             return Ok(AgentSteerResult::Rejected {
@@ -502,6 +514,7 @@ fn fixture_with_settlement(
         capture_released: Notify::new(),
         capture_deadlines: RefCell::default(),
         steer_entered: Notify::new(),
+        steer_released: Notify::new(),
         steer_deadlines: RefCell::default(),
         discarded_inputs: Cell::new(0),
         policy_override: Cell::new(None),

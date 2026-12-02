@@ -210,10 +210,10 @@ not to the lower-level control operation traces.
 | replays a settled move without reapplying it and rejects changed move payloads | `queueCommandsTrace#12` repeats the identical move and attempts to reuse its identity with a changed placement. |
 | replays semantic queue mutation failures without applying them after state changes | `queueCommandsTrace#4`. |
 | delivers strict steering once under the captured active turn identity | `acceptedInputHandlerTrace#14` exercises the accepted handler. Missing: command replay of the captured delivery. |
-| steers the authoritative queue head once and replays its terminal result | `acceptedInputHandlerTrace#15` exercises reservation and consumption. Missing: command retry of a delivered steer. |
-| identifies a queued-steer replay after chat deletion without returning control | Missing. |
-| serializes Stop behind queued steering acknowledgement without deadlocking | Missing. |
-| rejects a changed queued-steer identity without another native delivery | `queueCommandsTrace#9` checks changed revision on replay; missing prior native delivery. |
+| steers the authoritative queue head once and replays its terminal result | `acceptedInputHandlerTrace#15` covers reservation and consumption; `delivered_queue_entry_replays_after_chat_removal_without_delivering_again` counts provider calls across the command retries. |
+| identifies a queued-steer replay after chat deletion without returning control | `delivered_queue_entry_replays_after_chat_removal_without_delivering_again` checks the duplicate receipt, including server identity and absence of control. |
+| serializes Stop behind queued steering acknowledgement without deadlocking | `stop_waits_for_the_held_queue_entry_acknowledgment` observes Stop admission and provider order. |
+| rejects a changed queued-steer identity without another native delivery | `queueCommandsTrace#9` and the changed revision after actual delivery in `delivered_queue_entry_replays_after_chat_removal_without_delivering_again`. |
 | rejects a missing queued-steer source before provider delivery with current control | `queueCommandsTrace#10`. |
 | rejects steering a queued entry with attachments before provider delivery | `queueCommandsTrace#11`. |
 | does not mask a queued-steer observation rejection when ledger settlement fails | `acceptedInputHandlerTrace#20`. |
