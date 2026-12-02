@@ -1,8 +1,7 @@
 use std::{future::ready, path::Path, process::Command, time::Duration};
 
 use garcon_chats::{
-    handoff_artifact::{HandoffFitting, HandoffRenderRequest},
-    token_fitting::client::TokenFittingWorker,
+    handoff_artifact::HandoffRenderRequest, token_fitting::client::TokenFittingWorker,
 };
 use garcon_contract::chat_types::parse_chat_message;
 use garcon_ledger::{

@@ -3,7 +3,7 @@ use std::{future::ready, path::Path, process::Command, time::Duration};
 use garcon_base::errors::error_metadata;
 use garcon_chats::{
     transcript_export::TranscriptExportDocumentRequest,
-    transcript_rendering::{TranscriptRendering, TranscriptRenderingWorker},
+    transcript_rendering::TranscriptRenderingWorker,
 };
 use garcon_contract::{
     chat_export_contracts::{TranscriptExportFormat, parse_transcript_export_response},
