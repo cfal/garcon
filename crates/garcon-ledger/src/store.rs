@@ -45,7 +45,9 @@ use crate::{
     raw_page::read_raw_page,
     session_query::find_current_session,
     sqlite_operations::{LedgerResult, as_error, bind_ordinal, run_query, run_transaction},
-    staging_views::{StagingViews, encode_drafts, insert_encoded_rows, materialize_rows},
+    staging_views::{
+        StagingViews, encode_drafts, insert_encoded_rows, materialize_rows, validate_rows,
+    },
 };
 
 mod activity;
@@ -177,7 +179,7 @@ impl TranscriptLedgerStore {
             None => (self.create_view_id)()?,
         };
         let encoded = encode_drafts(input.rows)?;
-        materialize_rows(&view_id, &encoded, 1)?;
+        validate_rows(&view_id, &encoded, 1)?;
         self.write(chat_id, |entry| {
             if let Some(current) = &entry.current {
                 return Ok(current.clone());

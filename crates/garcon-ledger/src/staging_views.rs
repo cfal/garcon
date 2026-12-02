@@ -1,13 +1,12 @@
 use std::collections::HashSet;
 
-use garcon_js::utf16;
+use garcon_js::{json::Opaque, utf16};
 use rusqlite::{Connection, params};
-use serde_json::Value;
 
 use crate::{
     codec::{
         EncodedLedgerDraft, StoredLedgerRow, decode_stored_ledger_row, encode_draft_for_staging,
-        materialize_staged_row,
+        materialize_staged_row, validate_staged_row,
     },
     contracts::{LedgerRow, LedgerRowDraft, TranscriptViewId},
     errors::LedgerError,
@@ -23,7 +22,7 @@ const BULK_READ_BYTES: usize = 4 * 1024 * 1024;
 pub struct EncodedDraft<'a> {
     pub draft: &'a LedgerRowDraft,
     pub encoded: EncodedLedgerDraft,
-    user_input: Option<Value>,
+    payload: Opaque,
 }
 
 pub fn encode_drafts(drafts: &[LedgerRowDraft]) -> LedgerResult<Vec<EncodedDraft<'_>>> {
@@ -38,8 +37,13 @@ fn encode_draft<'a>(
     draft: &'a LedgerRowDraft,
     client_message_ids: &mut HashSet<String>,
 ) -> LedgerResult<EncodedDraft<'a>> {
-    let (encoded, user_input) = encode_draft_for_staging(draft)?;
-    if let Some(id) = &encoded.client_message_id
+    let (encoded, payload) = encode_draft_for_staging(draft)?;
+    let row = EncodedDraft {
+        draft,
+        encoded,
+        payload,
+    };
+    if let Some(id) = &row.encoded.client_message_id
         && !id.is_empty()
         && !client_message_ids.insert(id.clone())
     {
@@ -48,11 +52,7 @@ fn encode_draft<'a>(
         )
         .into());
     }
-    Ok(EncodedDraft {
-        draft,
-        encoded,
-        user_input,
-    })
+    Ok(row)
 }
 
 pub fn materialize_rows(
@@ -68,11 +68,31 @@ pub fn materialize_rows(
                 first_ordinal + index as u64,
                 row.draft,
                 &row.encoded,
-                row.user_input.as_ref(),
+                &row.payload,
             )
             .map_err(as_error)
         })
         .collect()
+}
+
+/// Checks that every row decodes as [`materialize_rows`] would, without
+/// building rows that a bulk write discards.
+pub fn validate_rows(
+    view_id: &TranscriptViewId,
+    rows: &[EncodedDraft<'_>],
+    first_ordinal: u64,
+) -> LedgerResult<()> {
+    for (index, row) in rows.iter().enumerate() {
+        validate_staged_row(
+            view_id,
+            first_ordinal + index as u64,
+            row.draft,
+            &row.encoded,
+            &row.payload,
+        )
+        .map_err(as_error)?;
+    }
+    Ok(())
 }
 
 pub fn insert_encoded_rows(
@@ -247,7 +267,6 @@ mod tests {
                 data: LedgerRowData::UserInput { detail },
             }];
             let encoded = encode_drafts(&drafts).unwrap();
-            assert!(encoded[0].user_input.is_some());
             assert_eq!(encoded[0].encoded.payload_json, expected_payload);
             let persisted = decode_ledger_row(&StoredLedgerRow {
                 view_id: view.as_str().into(),
@@ -269,5 +288,158 @@ mod tests {
                 ),
             }
         }
+    }
+
+    #[test]
+    fn validating_the_payload_tree_accepts_and_refuses_as_decoding_the_stored_text() {
+        use crate::contracts::{
+            LedgerAgentSwitchDetail, LedgerNoticeDetail, RunOrigin, RunOutcome,
+        };
+        use garcon_contract::chat_types::parse_chat_message;
+        use garcon_interface::producer::AgentEstablishedSession;
+        use serde_json::json;
+
+        let at = "2026-01-01T00:00:00.000Z";
+        let message = |value| parse_chat_message(&value).unwrap().unwrap();
+        let provider = |at: &str, meta: Option<serde_json::Value>, value| LedgerRowDraft {
+            at: at.into(),
+            provider_meta: meta.map(Into::into),
+            data: LedgerRowData::ProviderRow {
+                message: message(value),
+            },
+        };
+        let notice = |text: &str, detail: serde_json::Value| LedgerRowDraft {
+            at: at.into(),
+            provider_meta: None,
+            data: LedgerRowData::Notice {
+                message: text.into(),
+                detail: LedgerNoticeDetail::Other(detail.into()),
+            },
+        };
+        let switch = |executor: &str| LedgerRowDraft {
+            at: at.into(),
+            provider_meta: None,
+            data: LedgerRowData::AgentSwitch {
+                detail: LedgerAgentSwitchDetail {
+                    from_executor_id: Some(executor.into()),
+                    to_executor_id: None,
+                    from_agent_id: "synthetic-a".into(),
+                    to_agent_id: "synthetic-b".into(),
+                    from_model: None,
+                    to_model: Some("synthetic-model".into()),
+                },
+            },
+        };
+        let user = json!({"type": "user-message", "timestamp": at, "content": "Synthetic \u{1F600} request."});
+        let tool = json!({
+            "type": "bash-tool-use", "timestamp": at, "toolId": "tool-1", "command": "true",
+        });
+        let drafts = [
+            provider(at, None, user.clone()),
+            provider("", None, user.clone()),
+            provider(
+                at,
+                Some(json!({"2": 1.5, "1": [1e21, -0.0], "turn": "t"})),
+                tool.clone(),
+            ),
+            provider(at, Some(json!(["not", "an", "object"])), user.clone()),
+            provider(at, Some(json!("text")), tool),
+            notice(
+                "Synthetic notice",
+                json!({"type": "synthetic", "10": true, "9": null}),
+            ),
+            notice("", json!({"type": "synthetic"})),
+            notice("Synthetic notice", json!("not an object")),
+            switch("local"),
+            switch("not a valid executor id \u{0}"),
+            LedgerRowDraft {
+                at: at.into(),
+                provider_meta: None,
+                data: LedgerRowData::Session {
+                    detail: AgentEstablishedSession {
+                        agent_session_id: "synthetic-session".into(),
+                        native_session: None,
+                        native_seed_receipt: None,
+                    },
+                },
+            },
+            LedgerRowDraft {
+                at: at.into(),
+                provider_meta: None,
+                data: LedgerRowData::Session {
+                    detail: AgentEstablishedSession {
+                        agent_session_id: String::new(),
+                        native_session: None,
+                        native_seed_receipt: None,
+                    },
+                },
+            },
+            LedgerRowDraft {
+                at: at.into(),
+                provider_meta: None,
+                data: LedgerRowData::RunEnded {
+                    outcome: RunOutcome::Failed,
+                    origin: RunOrigin::Provider,
+                    error: None,
+                },
+            },
+        ];
+        let view = TranscriptViewId("view".into());
+        let mut refused = 0;
+        for draft in &drafts {
+            let encoded = encode_drafts(std::slice::from_ref(draft)).unwrap();
+            let decoded = materialize_rows(&view, &encoded, 7)
+                .map(drop)
+                .map_err(|error| error.to_string());
+            let validated = validate_rows(&view, &encoded, 7).map_err(|error| error.to_string());
+            assert_eq!(validated, decoded, "{draft:?}");
+            refused += usize::from(decoded.is_err());
+        }
+        assert!(refused >= 5, "the cases include refusals: {refused}");
+    }
+
+    /// Guards the bulk staging cost: validation must not parse each stored row
+    /// again. Timing-based, so it runs on request:
+    /// `cargo test --release -p garcon-ledger --lib staging_validation_is_cheaper -- --ignored`.
+    #[test]
+    #[ignore = "timing benchmark"]
+    fn staging_validation_is_cheaper_than_decoding_the_stored_text() {
+        use garcon_contract::chat_types::parse_chat_message;
+        use std::time::{Duration, Instant};
+
+        let body = "Synthetic staged history. ".repeat(8);
+        let drafts: Vec<_> = (0..5_000)
+            .map(|index| LedgerRowDraft {
+                at: "2026-01-01T00:00:00.000Z".into(),
+                provider_meta: None,
+                data: LedgerRowData::ProviderRow {
+                    message: parse_chat_message(&serde_json::json!({
+                        "type": "assistant-message",
+                        "timestamp": "2026-01-01T00:00:00.000Z",
+                        "content": format!("Reply {index}. {body}"),
+                    }))
+                    .unwrap()
+                    .unwrap(),
+                },
+            })
+            .collect();
+        let encoded = encode_drafts(&drafts).unwrap();
+        let view = TranscriptViewId("view".into());
+        let fastest = |run: &dyn Fn()| {
+            (0..5)
+                .map(|_| {
+                    let started = Instant::now();
+                    run();
+                    started.elapsed()
+                })
+                .min()
+                .unwrap_or(Duration::MAX)
+        };
+        let decoding = fastest(&|| drop(materialize_rows(&view, &encoded, 1).unwrap()));
+        let validating = fastest(&|| validate_rows(&view, &encoded, 1).unwrap());
+        assert!(
+            validating * 3 < decoding * 2,
+            "validation {validating:?} is not clearly cheaper than decoding {decoding:?}"
+        );
     }
 }

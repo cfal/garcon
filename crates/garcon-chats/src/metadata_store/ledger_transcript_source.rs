@@ -5,7 +5,7 @@ use std::rc::Rc;
 use futures::TryStreamExt;
 use garcon_contract::{chat_id::ChatId, chat_types::*};
 use garcon_ledger::{
-    projection::{message_for_conversation_row, preview_messages},
+    projection::{into_message_for_conversation_row, preview_messages},
     store::TranscriptLedgerStore,
 };
 
@@ -36,8 +36,8 @@ impl LedgerMetadataSource {
             .store
             .row_pages_through(chat_id, &watermark, 1, None)
             .map_ok(|rows| {
-                rows.iter()
-                    .filter_map(message_for_conversation_row)
+                rows.into_iter()
+                    .filter_map(into_message_for_conversation_row)
                     .collect()
             });
         metadata
