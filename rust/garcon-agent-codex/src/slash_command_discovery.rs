@@ -140,6 +140,7 @@ impl CodexSkillDiscovery {
                     }
                 });
                 let logger = self.0.logger.clone();
+                let (owner, probe_client) = (Rc::downgrade(&self.0), client.clone());
                 let task = contain_future(PROBE_SITE, async move {
                     let result = discovery
                         .probe(probe, &path, &client)
@@ -155,15 +156,27 @@ impl CodexSkillDiscovery {
                     drop(forget);
                     result.map_err(Rc::from)
                 })
-                .map(move |contained| {
-                    contained.unwrap_or_else(|report| {
-                        report.log_agent(logger.as_ref(), "Codex skills discovery panicked", &[]);
-                        Err(Rc::new(NamedError {
-                            name: "Error".to_owned(),
-                            message: report.summary(),
-                            code: None,
-                        }) as Rc<dyn Error>)
-                    })
+                .then(move |contained| async move {
+                    match contained {
+                        Ok(result) => result,
+                        Err(report) => {
+                            report.log_agent(
+                                logger.as_ref(),
+                                "Codex skills discovery panicked",
+                                &[],
+                            );
+                            // A probe that panicked may have left its app-server running.
+                            if let Some(owner) = owner.upgrade() {
+                                owner.state.borrow_mut().active_clients.shift_remove(&probe);
+                            }
+                            let _ = probe_client.shutdown().await;
+                            Err(Rc::new(NamedError {
+                                name: "Error".to_owned(),
+                                message: report.summary(),
+                                code: None,
+                            }) as Rc<dyn Error>)
+                        }
+                    }
                 })
                 .boxed_local()
                 .shared();
