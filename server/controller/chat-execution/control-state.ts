@@ -20,8 +20,9 @@ export interface StoredQueueSubmissionIdentity {
   excludedResendOrdinals?: readonly number[];
 }
 
-// The owner a queued turn runs on, with the full selection a handoff to it needs. It always
-// names its executor and folder, so it never follows whichever owner is current at dispatch.
+// The owner a queued turn runs on, with the full selection a handoff to it needs. Its agent and
+// executor are fixed at enqueue; a turn whose owner matches the chat's runs with the chat's
+// current model, settings, and folder.
 export type QueuedTurnOwner = AgentHandoffTarget & { executorId: string };
 
 // Payloads are immutable for an entry's lifetime: replacement edits only text.

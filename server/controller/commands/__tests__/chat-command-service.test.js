@@ -746,7 +746,7 @@ function makeService(overrides = {}) {
     handoffs,
     queuedHandoffs: new QueuedAgentHandoffs({
       chats, execution: queue, handoffs, chatMutationLock: new KeyedPromiseLock(),
-      currentTranscriptViewId: async () => 'view-1',
+      currentTranscriptViewId: async () => 'view-1', isExecutorReady: () => true,
     }),
     transientFeeds: overrides.transientFeeds ?? {
       validateAction: mock(() => ({

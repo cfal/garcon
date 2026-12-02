@@ -252,11 +252,8 @@ export class QueueCommands {
         return { type: 'skipped-busy', chatId };
       }
       if (busy || queueBlocksDirectRun) {
-        // A captured selection names the current owner, which a queued handoff ahead replaces.
-        const { owner } = await this.deps.queuedHandoffs.ownerFor({
-          chatId, chat: session, clientMessageId: input.clientMessageId, deadline,
-        });
-        if (input.expectedSelection && !isSameAgentOwner(owner, session)) {
+        // A captured selection names the current owner, which any queued handoff ahead replaces.
+        if (input.expectedSelection && control.entries.some((entry) => entry.owner && !isSameAgentOwner(entry.owner, session))) {
           throw new CommandValidationError('VALIDATION_FAILED', 'Scheduled input was not sent because the chat execution mode or owner changed. Recreate the schedule for the intended mode.', 409);
         }
         const result = await this.submitQueueEntryCreateLocked({

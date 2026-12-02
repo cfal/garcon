@@ -400,8 +400,9 @@ describe('ChatExecutionCoordinator', () => {
     const fixture = createFixture({
       queuedAgentHandoff: {
         currentOwner: () => ({ agentId: 'claude', executorId: null }),
-        commit: async ({ pauseOnFailure }) => {
-          await pauseOnFailure(new Error('Unsupported agent: codex'));
+        commit: async ({ chatId, pauseOnFailure }) => {
+          const [entry] = (await coordinator.readChatExecutionControl(chatId)).entries;
+          await pauseOnFailure(new Error('Unsupported agent: codex'), entry);
           return 'failed';
         },
       },

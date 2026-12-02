@@ -109,9 +109,10 @@ export class QueueDrainer {
     const task = this.deps.queuedAgentHandoff.commit({
       chatId,
       entryId,
-      pauseOnFailure: async (error) => {
+      pauseOnFailure: async (error, entry) => {
         await this.deps.controls.pauseAfterFailure(chatId, { kind: 'queued-turn-failed', entryId });
-        callbacks.publishTurnFailed(chatId, error instanceof Error ? error.message : String(error), this.deps.getDrainOptions(chatId));
+        const options = optionsForTurn(this.deps.getDrainOptions(chatId), { kind: 'user', entry });
+        callbacks.publishTurnFailed(chatId, error instanceof Error ? error.message : String(error), options);
       },
     }).then(async (outcome) => {
       if (outcome === 'committed' || outcome === 'superseded') await callbacks.triggerDrain(chatId);

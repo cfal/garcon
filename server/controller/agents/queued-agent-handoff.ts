@@ -102,6 +102,7 @@ export class QueuedAgentHandoffs {
     readonly execution: HandoffExecution & Pick<ChatExecutionService, 'triggerDrain'>;
     readonly chats: { getChat(chatId: string): ChatRegistryEntry | null };
     readonly chatMutationLock: KeyedPromiseLock;
+    isExecutorReady(executorId: string): boolean;
   }) {}
 
   // Without a handoff the entry keeps the owner of the entry before it, whose destination was
@@ -144,7 +145,10 @@ export class QueuedAgentHandoffs {
 
   // Anything that changed the head or took execution since the drain stopped supersedes the
   // handoff; the next drain looks again. A decision whose roll-forward was left to recovery is
-  // deferred rather than failed: resumeAfterRecovery drains the queue once it commits.
+  // deferred rather than failed: resumeAfterRecovery drains the queue once it commits. So is a
+  // retryable failure while the target executor is not ready, whose readiness drains the chats
+  // queued onto it. The commit holds the chat lock, so its executor reads keep the interactive
+  // bound that lets a Stop or Delete queued behind the lock complete.
   commit(input: Parameters<QueuedAgentHandoffPort['commit']>[0]): Promise<QueuedAgentHandoffOutcome> {
     return this.deps.chatMutationLock.runExclusive(`chat:${input.chatId}`, async () => {
       const { execution } = this.deps;
@@ -174,12 +178,15 @@ export class QueuedAgentHandoffs {
             this.#awaitingRecovery.add(input.chatId);
             return 'deferred';
           }
+          if (error instanceof DomainError && error.retryable && !this.deps.isExecutorReady(entry.owner.executorId)) {
+            return 'deferred';
+          }
           logger.warn('Queued agent handoff failed', {
             chatId: input.chatId,
             entryId: input.entryId,
             message: error instanceof Error ? error.message : String(error),
           });
-          await input.pauseOnFailure(error);
+          await input.pauseOnFailure(error, entry);
           return 'failed';
         }
       } finally {

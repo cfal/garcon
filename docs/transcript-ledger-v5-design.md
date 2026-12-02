@@ -2471,11 +2471,13 @@ entry still heading the queue as its admission guard, and the entry then
 dispatches as an ordinary queued turn. Removing or reordering entries therefore
 never moves the others to another agent or executor. A failed commit pauses the queue at that entry
 (`queued-turn-failed`) and keeps it queued; a decision left to ownership recovery
-waits for that recovery, whose commit resumes the queue; a changed head or another
+waits for that recovery, whose commit resumes the queue, and a retryable failure
+while the entry's executor is not ready waits for that executor, whose readiness
+drains the chats queued onto it; a changed head or another
 execution owner supersedes the attempt, and the next drain checks again. Only the
 agent and executor are pinned: an entry for the current owner runs with its
-current model, settings, and folder. Input the server queues itself, such as a
-scheduled prompt, is validated against and pinned to the current owner. An entry for another owner cannot steer the active turn.
+current model, settings, and folder. A scheduled prompt that captured its
+selection is refused when a queued handoff ahead of it changes the owner. An entry for another owner cannot steer the active turn.
 
 ### 12.2 Continuation to a new chat (`/handoff`)
 

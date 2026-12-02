@@ -69,7 +69,7 @@ export function createRouteCommandService({
     chatMutationLock,
     queuedHandoffs: new QueuedAgentHandoffs({
       chats: registry, execution: queue, handoffs: handoffs ?? {}, chatMutationLock,
-      currentTranscriptViewId: async () => 'view-1',
+      currentTranscriptViewId: async () => 'view-1', isExecutorReady: () => true,
     }),
     inspectProject: inspectProjectDirectory,
     chats: registry,

@@ -26,6 +26,7 @@ import {
   type StoredChatExecutionControlState,
   type StoredControlInputEntry,
   type QueuedTurnOwner,
+  type StoredQueueEntry,
 } from './control-state.ts';
 import type { AgentOwnerIdentity } from '../../../common/agent-owner.ts';
 import { DomainError } from '../../common/domain-error.ts';
@@ -52,7 +53,7 @@ export interface QueuedAgentHandoffPort {
   commit(input: {
     chatId: string;
     entryId: string;
-    pauseOnFailure(error: unknown): Promise<void>;
+    pauseOnFailure(error: unknown, entry: StoredQueueEntry): Promise<void>;
   }): Promise<QueuedAgentHandoffOutcome>;
 }
 
