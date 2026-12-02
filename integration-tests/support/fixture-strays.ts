@@ -12,6 +12,24 @@ export interface FixtureStray {
   marker: string;
 }
 
+/** SIGKILL was delivered, or a process that still matched refused it with this error code. */
+export type StrayOutcome = { kind: 'killed' } | { kind: 'unsignalled'; error: string };
+
+/** A stray that reaping signalled, or tried to signal after confirming it is the same process. */
+export interface ReapedStray extends FixtureStray {
+  outcome: StrayOutcome;
+}
+
+/** The process operations reaping uses; tests substitute a double. */
+export interface StrayProcessTable {
+  find(markers: readonly string[]): FixtureStray[];
+  /** The PID's current start time, or null when no such process exists. */
+  startTimeTicks(pid: number): number | null;
+  carriesMarker(pid: number, marker: string): boolean;
+  /** Sends SIGKILL, throwing the platform error when it is refused. */
+  kill(pid: number): void;
+}
+
 export type StraySide = 'controller' | 'worker' | 'shared';
 
 /** Which side exported each marker, which sides run Rust, and the latest crash. */
@@ -26,7 +44,7 @@ export interface StrayAttribution {
   workerCrashTicks: number | null;
 }
 
-export interface ClassifiedStray extends FixtureStray {
+export interface ClassifiedStray extends ReapedStray {
   side: StraySide;
   rust: boolean;
   beforeCrash: boolean;
@@ -118,33 +136,48 @@ export function findFixtureStrays(markers: readonly string[]): FixtureStray[] {
   return strays;
 }
 
+const linuxProcessTable: StrayProcessTable = {
+  find: findFixtureStrays,
+  startTimeTicks: (pid) => processStartTicks(pid)?.startTimeTicks ?? null,
+  carriesMarker,
+  kill: (pid) => process.kill(pid, 'SIGKILL'),
+};
+
 /**
  * Waits briefly for marked processes to exit on their own, then SIGKILLs the
- * ones that remain and returns them. Each PID's start time and marker are read
- * again just before its signal, and a mismatch means a new process that is
- * left alone. A PID can still be reused between that check and the signal;
- * closing the window needs a process handle, which this cleanup does not use.
+ * ones that remain and returns those it signalled. Each PID's start time and
+ * marker are read again just before its signal, and a mismatch means a new
+ * process that is left alone and not reported. A still-matching process that
+ * refuses the signal is reported with the refusal. A PID can still be reused
+ * between that check and the signal; closing the window needs a process
+ * handle, which this cleanup does not use.
  */
 export async function reapFixtureStrays(
   markers: readonly string[],
   graceMs = REAP_GRACE_MS,
-): Promise<FixtureStray[]> {
-  let strays = findFixtureStrays(markers);
+  processes: StrayProcessTable = linuxProcessTable,
+): Promise<ReapedStray[]> {
+  let strays = processes.find(markers);
   const deadline = Date.now() + graceMs;
   while (strays.length > 0 && Date.now() < deadline) {
     await Bun.sleep(REAP_POLL_MS);
-    strays = findFixtureStrays(markers);
+    strays = processes.find(markers);
   }
+  const reaped: ReapedStray[] = [];
   for (const stray of strays) {
-    if (processStartTicks(stray.pid)?.startTimeTicks !== stray.startTimeTicks) continue;
-    if (!carriesMarker(stray.pid, stray.marker)) continue;
+    if (processes.startTimeTicks(stray.pid) !== stray.startTimeTicks) continue;
+    if (!processes.carriesMarker(stray.pid, stray.marker)) continue;
     try {
-      process.kill(stray.pid, 'SIGKILL');
-    } catch {
+      processes.kill(stray.pid);
+      reaped.push({ ...stray, outcome: { kind: 'killed' } });
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
       // Exited between the check and the signal.
+      if (code === 'ESRCH') continue;
+      reaped.push({ ...stray, outcome: { kind: 'unsignalled', error: code ?? 'unknown' } });
     }
   }
-  return strays;
+  return reaped;
 }
 
 /**
@@ -155,7 +188,7 @@ export async function reapFixtureStrays(
  * takes the later of the two crashes.
  */
 export function classifyStrays(
-  strays: readonly FixtureStray[],
+  strays: readonly ReapedStray[],
   attribution: StrayAttribution,
 ): ClassifiedStray[] {
   const shared = attribution.controllerMarker === attribution.workerMarker;
@@ -200,10 +233,15 @@ function encodeControl(text: string): string {
   }).join('');
 }
 
+function outcomeFields(outcome: StrayOutcome): string {
+  return outcome.kind === 'killed' ? 'outcome=killed' : `outcome=unsignalled error=${outcome.error}`;
+}
+
 export function strayLine(stray: ClassifiedStray): string {
   const crash = stray.beforeCrash ? ' before-crash' : '';
   const stack = stray.rust ? 'rust' : 'original';
-  return `pid=${stray.pid} side=${stray.side} stack=${stack}${crash} executable=${encodeControl(stray.executable)}`;
+  const executable = encodeControl(stray.executable);
+  return `pid=${stray.pid} side=${stray.side} stack=${stack}${crash} ${outcomeFields(stray.outcome)} executable=${executable}`;
 }
 
 /** Where stray lines go; an empty or absent sink is disabled. */

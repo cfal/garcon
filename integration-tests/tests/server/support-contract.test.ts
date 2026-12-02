@@ -78,7 +78,9 @@ import {
   recordStrays,
   strayLine,
   type FixtureStray,
+  type ReapedStray,
   type StrayAttribution,
+  type StrayProcessTable,
 } from '../../support/fixture-strays.js';
 
 class ControlledWebSocket extends EventTarget {
@@ -1906,7 +1908,8 @@ describe('fixture strays', () => {
       const configDir = `/tmp/garcon-stray-${crypto.randomUUID()}`;
       const child = marked(configDir, ['sleep', '30']);
       const strays = await reapFixtureStrays([configDirMarker(configDir)], 100);
-      expect(strays.map(({ pid, executable }) => [pid, executable])).toEqual([[child.pid, 'sleep']]);
+      expect(strays.map(({ pid, executable, outcome }) => [pid, executable, outcome]))
+        .toEqual([[child.pid, 'sleep', { kind: 'killed' }]]);
       expect(await child.exited).not.toBe(0);
       expect(child.signalCode).toBe('SIGKILL');
       expect(findFixtureStrays([configDirMarker(configDir)])).toEqual([]);
@@ -1914,19 +1917,23 @@ describe('fixture strays', () => {
 
     test('records the executable of a process whose arguments span lines, never the arguments', async () => {
       const configDir = `/tmp/garcon-stray-${crypto.randomUUID()}`;
-      const child = marked(configDir, ['/bin/sh', '-c', 'sleep 30', 'secret=first\nsecond line']);
+      const marker = configDirMarker(configDir);
+      // Stops itself with a shell builtin, so it has no descendants left to carry the marker.
+      const child = marked(configDir, ['/bin/sh', '-c', 'kill -STOP $$', 'secret=first\nsecond line']);
       try {
-        const [stray] = findFixtureStrays([configDirMarker(configDir)]);
+        const [stray] = findFixtureStrays([marker]);
         expect(stray!.executable).toBe('sh');
-        const [classified] = classifyStrays([stray!], attribution({
-          controllerMarker: configDirMarker(configDir), workerMarker: configDirMarker(configDir),
-        }));
+        const [classified] = classifyStrays(
+          [{ ...stray!, outcome: { kind: 'killed' } }],
+          attribution({ controllerMarker: marker, workerMarker: marker }),
+        );
         const line = strayLine(classified!);
-        expect(line).toBe(`pid=${child.pid} side=shared stack=original executable=sh`);
+        expect(line).toBe(`pid=${child.pid} side=shared stack=original outcome=killed executable=sh`);
         expect(line).not.toContain('secret');
       } finally {
         child.kill('SIGKILL');
         await child.exited;
+        expect(findFixtureStrays([marker])).toEqual([]);
       }
     });
 
@@ -1938,9 +1945,32 @@ describe('fixture strays', () => {
     });
   });
 
+  test('reports only processes it signalled, and a refused signal apart from a kill', async () => {
+    const found: FixtureStray[] = [4242, 4243, 4244, 4245, 4246, 4247].map((pid) => ({
+      pid, startTimeTicks: 500, executable: 'opencode', marker: workerMarker,
+    }));
+    const signalled: number[] = [];
+    const processes: StrayProcessTable = {
+      find: () => found,
+      startTimeTicks: (pid) => (pid === 4243 ? 501 : pid === 4244 ? null : 500),
+      carriesMarker: (pid) => pid !== 4245,
+      kill: (pid) => {
+        signalled.push(pid);
+        if (pid === 4246) throw Object.assign(new Error('kill() failed: ESRCH'), { code: 'ESRCH' });
+        if (pid === 4247) throw Object.assign(new Error('kill() failed: EPERM'), { code: 'EPERM' });
+      },
+    };
+    const reaped = await reapFixtureStrays([workerMarker], 0, processes);
+    expect(signalled).toEqual([4242, 4246, 4247]);
+    expect(classifyStrays(reaped, attribution({ workerRust: true })).map(strayLine)).toEqual([
+      'pid=4242 side=worker stack=rust outcome=killed executable=opencode',
+      'pid=4247 side=worker stack=rust outcome=unsignalled error=EPERM executable=opencode',
+    ]);
+  });
+
   describe('classification', () => {
-    const stray = (marker: string, startTimeTicks = 500, executable = 'opencode'): FixtureStray => ({
-      pid: 4242, startTimeTicks, executable, marker,
+    const stray = (marker: string, startTimeTicks = 500, executable = 'opencode'): ReapedStray => ({
+      pid: 4242, startTimeTicks, executable, marker, outcome: { kind: 'killed' },
     });
 
     test('attributes a stray to the side whose marker it carries', () => {
@@ -2004,9 +2034,9 @@ describe('fixture strays', () => {
         [stray(workerMarker, 400), stray(workerMarker, 600, 'two\nlines\\tab\t')],
         attribution({ workerRust: true, workerCrashTicks: 500 }),
       );
-      expect(strayLine(classified!)).toBe('pid=4242 side=worker stack=rust before-crash executable=opencode');
+      expect(strayLine(classified!)).toBe('pid=4242 side=worker stack=rust before-crash outcome=killed executable=opencode');
       const line = strayLine(multiline!);
-      expect(line).toBe('pid=4242 side=worker stack=rust executable=two\\x0alines\\\\tab\\x09');
+      expect(line).toBe('pid=4242 side=worker stack=rust outcome=killed executable=two\\x0alines\\\\tab\\x09');
       expect(line).not.toContain('\n');
     });
 

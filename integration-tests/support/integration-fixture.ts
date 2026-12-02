@@ -504,7 +504,8 @@ export class IntegrationFixture {
   }
 
   async crashAndRestartExecutorWorker(projectBasePath?: string): Promise<void> {
-    // Taken before the replacement starts, so its own startup children count.
+    // Taken before the replacement starts, so its own startup children count. It is
+    // taken on the crash request, before the backend confirms it has a worker.
     this.#workerCrashTicks = linuxUptimeTicks();
     await this.#backend.crashAndRestartWorker(projectBasePath);
   }
@@ -672,9 +673,9 @@ export class IntegrationFixture {
   async #reapStrays(): Promise<void> {
     const controllerMarker = configDirMarker(this.dirs.config);
     const workerMarker = configDirMarker(this.executionDirs.config);
-    const found = await reapFixtureStrays([...new Set([controllerMarker, workerMarker])]);
-    if (found.length === 0) return;
-    const strays = classifyStrays(found, {
+    const reaped = await reapFixtureStrays([...new Set([controllerMarker, workerMarker])]);
+    if (reaped.length === 0) return;
+    const strays = classifyStrays(reaped, {
       controllerMarker,
       workerMarker,
       inProcess: this.#backend.backend === 'in-process',
@@ -684,7 +685,7 @@ export class IntegrationFixture {
       workerCrashTicks: this.#workerCrashTicks,
     });
     const lines = strays.map(strayLine);
-    console.warn(`Integration fixture ${this.dirs.root} killed processes it left behind:\n${lines.join('\n')}`);
+    console.warn(`Integration fixture ${this.dirs.root} left processes behind:\n${lines.join('\n')}`);
     await recordStrays(lines, suiteStraySinks());
     const failing = failingStrays(strays, process.env.GARCON_TEST_FAIL_ON_STRAYS === '1');
     if (failing.length > 0) {
