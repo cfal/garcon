@@ -51,7 +51,7 @@ flowchart LR
 
 ## Inventory And Verification
 
-The draft contains exactly 12 assets:
+The draft contains exactly 11 assets:
 
 - `garcon-v<version>-linux-x64.tar.gz`: the native Linux x64 server bundle,
   with `bin/garcon-server`, `bin/garcon-controller`, `bin/garcon-executor`,
@@ -71,10 +71,10 @@ The draft contains exactly 12 assets:
   tracked lockfiles, scripts, and license, not from a dirty working directory.
 - `release-manifest.json`, recording source repository, commit, version, tag,
   payload sizes/hashes, and preview target identities.
-- `SHA256SUMS`, covering the other 11 assets after final packaging.
+- `SHA256SUMS`, covering the other 10 assets after final packaging.
 
-All 12 final files receive GitHub build provenance attestations. Attestations
-are stored by GitHub, not added as a thirteenth asset. Download all assets into
+All 11 final files receive GitHub build provenance attestations. Attestations
+are stored by GitHub, not added as a twelfth asset. Download all assets into
 an empty directory and verify:
 
 ```bash
