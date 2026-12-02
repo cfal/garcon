@@ -9,6 +9,7 @@ import { BoundedLog } from '../../support/bounded-log.js';
 import { Deferred, withTimeout } from '../../support/deferred.js';
 import { FakeAnthropicServer } from '../../support/fake-anthropic-server.js';
 import { FakeClaudeModel } from '../../support/fake-claude-model.js';
+import { FAKE_GEMINI_API_KEY, FakeGeminiModel, geminiText } from '../../support/fake-gemini-model.js';
 import {
   codexAssistantMessage,
   FakeCodexModel,
@@ -1698,6 +1699,50 @@ describe('integration support contracts', () => {
       fake.assertNoProtocolViolations();
     } finally {
       fake.stop();
+    }
+  });
+
+  test('releases a held Gemini turn exactly once, only after the next scripted request', async () => {
+    const model = FakeGeminiModel.start();
+    const stream = (text: string, tools?: unknown[]) => fetch(
+      `${model.baseUrl}/v1beta/models/fixture-model:streamGenerateContent?alt=sse`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-goog-api-key': FAKE_GEMINI_API_KEY },
+        body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text }] }], ...(tools ? { tools } : {}) }),
+      },
+    );
+    try {
+      const held = model.scriptHeldTurn([geminiText('held reply')]);
+      model.scriptTurn([geminiText('next reply')]);
+      let heldAnswered = false;
+      const first = stream('first', []).then((response) => {
+        heldAnswered = true;
+        return response.text();
+      });
+      await held.requested;
+      let releases = 0;
+      const barrier = model.releaseAfterNextRequest({
+        release: () => {
+          releases += 1;
+          held.release();
+        },
+      });
+
+      // Auxiliary traffic is not the next scripted request.
+      expect(await (await stream('title')).text()).toContain('Scripted Title');
+      expect(releases).toBe(0);
+      expect(heldAnswered).toBe(false);
+
+      const next = await stream('next', []);
+      expect((await barrier).lastUserText).toBe('next');
+      expect(releases).toBe(1);
+      expect(await first).toContain('held reply');
+      expect(await next.text()).toContain('next reply');
+      expect(releases).toBe(1);
+      model.assertSettled();
+    } finally {
+      model.stop();
     }
   });
 });

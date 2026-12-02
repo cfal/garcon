@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import type { AgentRunCommandRequest, StartChatCommandResponse } from '../../../common/chat-command-contracts.js';
 import type { ChatMessagesMessage, ChatSessionStoppedMessage } from '../../../common/ws-events.js';
 import { assistantContents, userContents } from '../../support/chat-assertions.js';
+import { withTimeout } from '../../support/deferred.js';
 import { claudeText } from '../../support/fake-claude-model.js';
 import { chatCompletionsText } from '../../support/fake-chat-completions-model.js';
 import { codexAssistantMessage } from '../../support/fake-codex-model.js';
@@ -60,6 +61,11 @@ interface SteeringContractDriver {
     directories: IntegrationDirectories,
   ) => Record<string, unknown>;
   readonly emitsTurnTerminalOnStop?: boolean;
+  // Releases the reply held through a best-effort Stop only once the model
+  // receives the next turn's request. The interrupted terminal does not mean
+  // the agent has processed the cancel, and a reply released before that can
+  // be relayed into the stopped prompt.
+  readonly releaseHeldAfterNextRequest?: (held: HeldModelTurn) => Promise<void>;
   startChat(client: GarconTestClient, input: {
     chatId: string;
     projectPath: string;
@@ -296,7 +302,15 @@ function defineSteeringConformance(
             await deliverLateSteer();
             await waitForCommittedAssistant(fixture.client, chatId, lateSteerReply, stopCursor);
           }
-          held.release();
+          const heldReleased = driver.releaseHeldAfterNextRequest
+            ? withTimeout(
+              driver.releaseHeldAfterNextRequest(held),
+              LIVE_TURN_TIMEOUT_MS,
+              () => `${providerName} held-reply barrier was not reached: the model never received the recovery request`,
+            )
+            : Promise.resolve(held.release());
+          // Awaited below; observing it now keeps an early rejection from being reported as unhandled.
+          heldReleased.catch(() => {});
           lateSteerHeld?.release();
           driver.scriptReply(recoveryReply);
           const recoveryCursor = fixture.client.markEvents();
@@ -304,6 +318,7 @@ function defineSteeringConformance(
             chatId,
             command: recoveryPrompt,
           }));
+          await heldReleased;
           await waitForVisibleResponse({
             fixture,
             chatId,
@@ -413,6 +428,9 @@ if (ANTIGRAVITY_BINARY) {
         startChat: (client, input) => client.startChat(scriptedAntigravityStartRequest(input)),
         runRequest: scriptedAntigravityRunRequest,
         holdReply: (reply) => environment.model.scriptHeldTurn([geminiText(reply)]),
+        releaseHeldAfterNextRequest: async (held) => {
+          await environment.model.releaseAfterNextRequest(held);
+        },
         scriptReply: (reply) => environment.model.scriptTurn([geminiText(reply)]),
         markRequests: () => environment.model.markRequests(),
         userTextsSince: (cursor) => environment.model.requestsSince(cursor)
