@@ -18,15 +18,20 @@ const extension = process.platform === 'win32' ? '.exe' : '';
 const binary = (name) => join(bundle, 'bin', `${name}${extension}`);
 
 async function verifyChecksums() {
-  const listed = new Map((await readFile(join(bundle, 'SHA256SUMS'), 'utf8')).trimEnd().split('\n').map((line) => {
+  const text = await readFile(join(bundle, 'SHA256SUMS'), 'utf8');
+  assert.ok(text.endsWith('\n'), 'SHA256SUMS must end with a newline');
+  const listed = new Map();
+  for (const line of text.slice(0, -1).split('\n')) {
     const match = /^([0-9a-f]{64}) {2}(.+)$/.exec(line);
-    assert.ok(match, `Malformed SHA256SUMS line: ${line}`);
-    return [match[2], match[1]];
-  }));
-  const files = (await readdir(bundle, { recursive: true, withFileTypes: true }))
-    .filter((entry) => entry.isFile())
-    .map((entry) => relative(bundle, join(entry.parentPath, entry.name)).split(sep).join('/'))
-    .filter((file) => file !== 'SHA256SUMS');
+    assert.ok(match, `Malformed SHA256SUMS line: ${JSON.stringify(line)}`);
+    assert.ok(!listed.has(match[2]), `Duplicate SHA256SUMS entry: ${match[2]}`);
+    listed.set(match[2], match[1]);
+  }
+  const entries = await readdir(bundle, { recursive: true, withFileTypes: true });
+  const path = (entry) => relative(bundle, join(entry.parentPath, entry.name)).split(sep).join('/');
+  const irregular = entries.filter((entry) => !entry.isFile() && !entry.isDirectory()).map(path);
+  assert.deepEqual(irregular, [], 'bundle entries must be regular files or directories');
+  const files = entries.filter((entry) => entry.isFile()).map(path).filter((file) => file !== 'SHA256SUMS');
   assert.deepEqual([...listed.keys()].sort(), files.sort(), 'SHA256SUMS must list every bundle file');
   for (const [file, digest] of listed) assert.equal(await sha256File(join(bundle, file)), digest, `${file} checksum`);
   for (const name of rustBundleBinaries) assert.ok(listed.has(`bin/${name}${extension}`), `bundle lacks ${name}`);

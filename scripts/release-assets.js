@@ -82,10 +82,13 @@ function relativeFiles(directory, files) {
 // Returns the bundle's files relative to its root after checking them against its SHA256SUMS.
 async function bundleFiles(directory) {
   const files = relativeFiles(directory, await filesUnder(directory));
+  const text = await readFile(join(directory, 'SHA256SUMS'), 'utf8').catch(() => '');
+  if (!text.endsWith('\n')) throw new Error('Malformed Rust bundle SHA256SUMS');
   const listed = new Map();
-  for (const line of (await readFile(join(directory, 'SHA256SUMS'), 'utf8').catch(() => '')).split('\n').filter(Boolean)) {
+  for (const line of text.slice(0, -1).split('\n')) {
     const match = /^([0-9a-f]{64}) {2}(.+)$/.exec(line);
     if (!match) throw new Error('Malformed Rust bundle SHA256SUMS');
+    if (listed.has(match[2])) throw new Error(`Duplicate Rust bundle SHA256SUMS entry: ${match[2]}`);
     listed.set(match[2], match[1]);
   }
   if (!sameNames(files, [...listed.keys(), 'SHA256SUMS'])) throw new Error('Rust bundle files differ from its SHA256SUMS');

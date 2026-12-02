@@ -139,6 +139,15 @@ test('assembles exact archives, preserves preview manifests, and checksums final
 
 test.each([
   ['an unlisted file', 'differ from its SHA256SUMS', async folder => writeFile(join(folder, 'web/build/extra.js'), 'extra')],
+  ['a duplicate checksum entry', 'Duplicate Rust bundle SHA256SUMS entry: bin/garcon-cli', async folder => {
+    const sums = await readFile(join(folder, 'SHA256SUMS'), 'utf8');
+    const line = sums.split('\n').find(entry => entry.endsWith('  bin/garcon-cli'));
+    await writeFile(join(folder, 'SHA256SUMS'), `${sums}${line}\n`);
+  }],
+  ['a blank checksum line', 'Malformed Rust bundle SHA256SUMS', async folder => {
+    const sums = await readFile(join(folder, 'SHA256SUMS'), 'utf8');
+    await writeFile(join(folder, 'SHA256SUMS'), sums.replace('\n', '\n\n'));
+  }],
   ['a modified binary', 'checksum mismatch: bin/garcon-server', async folder => writeFile(join(folder, 'bin/garcon-server'), 'changed')],
   ['a missing binary', 'Invalid Rust bundle layout', async folder => {
     await rm(join(folder, 'bin/garcon-cli'));
