@@ -1,7 +1,7 @@
 # Transcript Ledger V5: Native Evidence
 
-Baseline: `aaefa1e62`. Evidence reviewed through published `8db83bdf9`
-and the foundation integration at `319880da9`. Source of requirements and proof tiers: the
+Baseline: `aaefa1e62`. Evidence reviewed through `8db83bdf9`
+and `319880da9`. Source of requirements and proof tiers: the
 [CTS catalog](../../../docs/transcript-ledger-v5-cts.md). This table inventories
 evidence, not a new test run or a claim about the quadrant gate.
 
@@ -10,8 +10,8 @@ evidence, not a new test run or a claim about the quadrant gate.
 - **Partial:** some behavior or tiers have evidence; the last column records the
   uncovered part. For a composite claim, a nearby test does not close every clause.
 - **Missing:** no matching evidence found at the required boundary. Browser-only
-  requirements remain owned by their existing client suites; the remaining
-  non-ledger tiers belong to their respective owners.
+  requirements remain with their existing client suites; the remaining
+  non-ledger tiers are evidenced where they are implemented.
 
 Rust links name test functions. Golden links are scenario recordings, with the
 step named when the scenario is broader than the evidence. Shared server-suite
@@ -20,8 +20,8 @@ not Rust unit tests. A manifest covers captured calls, not the full source file.
 
 Each status rolls up core and provider evidence against the catalog's clauses
 and required tiers. A dash in the main evidence column is valid when the
-provider table supplies evidence. The map owner updates the combined status;
-provider owners add or update only their own entries in the provider table.
+provider table supplies evidence. The combined status is derived from both tables;
+provider evidence is recorded only in the provider table.
 
 Browser rows cite unchanged client code and exact cases from the harness's
 retained `browser-full-2002b40aa/observations.jsonl` (Chromium) and
@@ -44,12 +44,12 @@ Literal `TLV5-` references occur in 128 original test files and 12 files under
 IDs in Rust names are not counted by that search.
 
 Outside the ledger, browser evidence (`UX`, client `PAGE`/`REPLAY`, activation,
-and permission geometry) belongs to the harness Chromium/e2e gate. Shared
+and permission geometry) belongs to the parity harness's Chromium/e2e gate. Shared
 client tests stay in TypeScript. Provider-routing, persistence, and native
-history tiers belong to the respective provider owners; a core mock cannot
-stand in for their scripted runs. Search engine/index requirements belong
-to interface; search controller and settings requirements belong to
-agent-acp. Browser search still belongs to the Chromium gate. These tiers
+history tiers belong to each provider's scripted suites; a core mock cannot
+stand in for those runs. Search engine/index requirements belong
+to `garcon-search`; search controller and settings requirements belong to
+the controller's search code in `garcon-controller`. Browser search still belongs to the Chromium gate. These tiers
 are not promoted by adding a ledger unit test.
 
 | Remaining blocker | Partial requirements (TLV5) |
