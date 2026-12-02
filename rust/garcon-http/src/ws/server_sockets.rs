@@ -163,12 +163,13 @@ impl BrowserSockets {
         Self::with_handler(
             options,
             auth,
-            Rc::new(
-                PrimaryHandler::new(instance_id, clock.clone())
-                    .with_chat_services(chat)
-                    .with_terminal_streams(TerminalStreams::new(terminals, clock))
-                    .with_activity_tracker(activities),
-            ),
+            Rc::new(PrimaryHandler::new(
+                instance_id,
+                clock.clone(),
+                chat,
+                TerminalStreams::new(terminals, clock),
+                activities,
+            )),
         )
     }
 
@@ -930,8 +931,17 @@ mod tests {
         LocalSet::new()
             .run_until(async {
                 let (write, mut records) = mpsc::unbounded_channel();
-                let handler = PrimaryHandler::new("fixture".into(), Rc::new(SystemClock))
-                    .with_chat_log_sink(RecordedLog(write));
+                let (_root, controller, _) =
+                    crate::terminal_controller::tests::stream_fixture().await;
+                let clock: Rc<dyn Clock> = Rc::new(SystemClock);
+                let handler = PrimaryHandler::new(
+                    "fixture".into(),
+                    clock.clone(),
+                    crate::ws::primary::no_chat_services(),
+                    TerminalStreams::new(controller, clock),
+                    Rc::new(ActivityTracker::default()),
+                )
+                .with_chat_log_sink(RecordedLog(write));
                 let fixture = Fixture::with_primary(
                     true,
                     "",
@@ -1399,8 +1409,13 @@ mod tests {
             .run_until(async {
                 let (_root, controller, service) = stream_fixture().await;
                 let clock: Rc<dyn Clock> = Rc::new(SystemClock);
-                let primary = PrimaryHandler::new("fixture".into(), clock.clone())
-                    .with_terminal_streams(TerminalStreams::new(controller.clone(), clock));
+                let primary = PrimaryHandler::new(
+                    "fixture".into(),
+                    clock.clone(),
+                    crate::ws::primary::no_chat_services(),
+                    TerminalStreams::new(controller.clone(), clock),
+                    Rc::new(ActivityTracker::default()),
+                );
                 let fixture = Fixture::with_primary(
                     true,
                     "",

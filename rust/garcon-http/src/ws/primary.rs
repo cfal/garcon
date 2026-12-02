@@ -8,8 +8,8 @@ use garcon_base::log::{Logger, ScopedLogger, create_logger};
 use garcon_base::panic_containment::contain_sync;
 use garcon_contract::terminal::parse_terminal_stream_client_message;
 use garcon_contract::ws_events::{
-    ChatProcessingSnapshotResult, ClientRequestErrorCode, ClientRequestErrorMessage,
-    ReconnectStateMessage, SessionWsMessage, WsFaultMessage, WsPongMessage,
+    ClientRequestErrorCode, ClientRequestErrorMessage, SessionWsMessage, WsFaultMessage,
+    WsPongMessage,
 };
 use garcon_contract::ws_protocol::is_terminal_stream_client_message_type;
 use garcon_contract::ws_requests::{
@@ -28,39 +28,30 @@ const CHAT_LOG_SCOPE: &str = "ws:chat";
 pub(super) struct PrimaryHandler {
     instance_id: String,
     clock: Rc<dyn Clock>,
-    chat_services: Option<BrowserChatServices>,
-    terminal_streams: Option<TerminalStreams>,
-    activities: Option<Rc<ActivityTracker>>,
+    chat_services: BrowserChatServices,
+    terminal_streams: TerminalStreams,
+    activities: Rc<ActivityTracker>,
     logger: ScopedLogger,
     chat_logger: Rc<dyn Logger>,
 }
 
 impl PrimaryHandler {
-    pub(super) fn new(instance_id: String, clock: Rc<dyn Clock>) -> Self {
+    pub(super) fn new(
+        instance_id: String,
+        clock: Rc<dyn Clock>,
+        chat_services: BrowserChatServices,
+        terminal_streams: TerminalStreams,
+        activities: Rc<ActivityTracker>,
+    ) -> Self {
         Self {
             instance_id,
             clock,
-            chat_services: None,
-            terminal_streams: None,
-            activities: None,
+            chat_services,
+            terminal_streams,
+            activities,
             logger: create_logger("ws:primary"),
             chat_logger: Rc::new(create_logger(CHAT_LOG_SCOPE)),
         }
-    }
-
-    pub(super) fn with_chat_services(mut self, chat: BrowserChatServices) -> Self {
-        self.chat_services = Some(chat);
-        self
-    }
-
-    pub(super) fn with_terminal_streams(mut self, terminals: TerminalStreams) -> Self {
-        self.terminal_streams = Some(terminals);
-        self
-    }
-
-    pub(super) fn with_activity_tracker(mut self, activities: Rc<ActivityTracker>) -> Self {
-        self.activities = Some(activities);
-        self
     }
 
     #[cfg(test)]
@@ -97,12 +88,7 @@ impl PrimaryHandler {
                     Ok(time) => time,
                     Err(error) => return Some(Reply::fault(error.to_string())),
                 };
-                let processing = self
-                    .chat_services
-                    .as_ref()
-                    .map_or_else(empty_processing, |chat| {
-                        chat.session_state.processing_snapshot()
-                    });
+                let processing = self.chat_services.session_state.processing_snapshot();
                 Some(Reply::new(SessionWsMessage::WsPong(WsPongMessage::new(
                     id,
                     request.sent_at,
@@ -111,31 +97,17 @@ impl PrimaryHandler {
                     self.instance_id.clone(),
                 ))))
             }
-            ClientWsMessage::ReconnectStateQuery(request) => {
-                if let Some(chat) = &self.chat_services {
-                    return Some(
-                        match chat
-                            .session_state
-                            .reconnect(&request, &self.instance_id)
-                            .await
-                        {
-                            Ok(payload) => Reply::encoded(payload),
-                            Err(error) => Reply::new(error),
-                        },
-                    );
-                }
-                if !request.control_chat_ids.is_empty() {
-                    return None;
-                }
-                Some(Reply::new(SessionWsMessage::ReconnectState(
-                    ReconnectStateMessage::new(
-                        empty_processing(),
-                        Vec::new(),
-                        self.instance_id.clone(),
-                        request.client_request_id,
-                    ),
-                )))
-            }
+            ClientWsMessage::ReconnectStateQuery(request) => Some(
+                match self
+                    .chat_services
+                    .session_state
+                    .reconnect(&request, &self.instance_id)
+                    .await
+                {
+                    Ok(payload) => Reply::encoded(payload),
+                    Err(error) => Reply::new(error),
+                },
+            ),
             ClientWsMessage::ChatSubscribe(request) => {
                 let ty = ChatSubscribeRequest::TYPE;
                 let id = nonempty(request.client_request_id.clone());
@@ -145,9 +117,13 @@ impl PrimaryHandler {
                 let Some(id) = id else {
                     return Some(Reply::fault("chat-subscribe requires a clientRequestId"));
                 };
-                let chat = self.chat_services.as_ref()?;
                 Some(
-                    match chat.subscriptions.subscribe(&request, &id, &chat_id).await {
+                    match self
+                        .chat_services
+                        .subscriptions
+                        .subscribe(&request, &id, &chat_id)
+                        .await
+                    {
                         Ok(payload) => Reply::encoded(payload),
                         Err(error) => Reply::new(SessionWsMessage::ClientRequestError(error)),
                     },
@@ -160,11 +136,7 @@ impl PrimaryHandler {
                     return Some(missing_chat(ty, id));
                 };
                 let id = id?;
-                let (peer, reload) = peer.zip(
-                    self.chat_services
-                        .as_ref()
-                        .and_then(|chat| chat.reload.as_ref()),
-                )?;
+                let (peer, reload) = peer.zip(self.chat_services.reload.as_ref())?;
                 reload.reload(peer, id, chat_id).await;
                 None
             }
@@ -172,11 +144,8 @@ impl PrimaryHandler {
                 let Some(chat_id) = nonempty(request.chat_id) else {
                     return Some(missing_chat(ChatReloadCancelRequest::TYPE, None));
                 };
-                if let Some((peer, reload)) = peer.zip(
-                    self.chat_services
-                        .as_ref()
-                        .and_then(|chat| chat.reload.as_ref()),
-                ) && let Some(id) = nonempty(request.reload_request_id)
+                if let Some((peer, reload)) = peer.zip(self.chat_services.reload.as_ref())
+                    && let Some(id) = nonempty(request.reload_request_id)
                 {
                     reload.cancel(peer, &chat_id, &id);
                 }
@@ -186,10 +155,8 @@ impl PrimaryHandler {
     }
 
     async fn handle_raw(&self, peer: &Rc<PrimaryPeer>, raw: &Value) -> Option<Reply> {
-        if let Some(terminals) = &self.terminal_streams
-            && is_terminal_stream_client_message_type(&raw["type"])
-        {
-            terminals
+        if is_terminal_stream_client_message_type(&raw["type"]) {
+            self.terminal_streams
                 .message(peer, parse_terminal_stream_client_message(raw))
                 .await;
             return None;
@@ -215,13 +182,9 @@ impl PrimaryRequests for PrimaryHandler {
         let reply = match json::parse(&String::from_utf8_lossy(&bytes)) {
             Ok(raw) => {
                 let handle = self.handle_raw(peer, &raw);
-                if let Some(activities) = &self.activities {
-                    activities
-                        .with_activity(&format!("ws {}", activity_message_type(&raw)), handle)
-                        .await
-                } else {
-                    handle.await
-                }
+                self.activities
+                    .with_activity(&format!("ws {}", activity_message_type(&raw)), handle)
+                    .await
             }
             Err(_) => Some(Reply::fault("Malformed JSON")),
         };
@@ -242,9 +205,7 @@ impl PrimaryRequests for PrimaryHandler {
         // The chat diagnostic is written even when terminal cleanup panics, as
         // in the original's finally; the panic is then reported once here.
         let cleanup = contain_sync("ws.primary.closed", || {
-            if let Some(terminals) = &self.terminal_streams {
-                terminals.closed(peer);
-            }
+            self.terminal_streams.closed(peer);
         });
         let reason = if close.reason.is_empty() {
             String::new()
@@ -261,14 +222,8 @@ impl PrimaryRequests for PrimaryHandler {
     }
 
     fn drained(&self, peer: &Rc<PrimaryPeer>) {
-        if let Some(terminals) = &self.terminal_streams {
-            terminals.drained(peer);
-        }
+        self.terminal_streams.drained(peer);
     }
-}
-
-fn empty_processing() -> ChatProcessingSnapshotResult {
-    ChatProcessingSnapshotResult::Snapshot { chats: Vec::new() }
 }
 
 fn nonempty(value: Option<String>) -> Option<String> {
@@ -362,10 +317,63 @@ impl Reply {
     }
 }
 
+/// Chat services for tests that exercise no chat: an empty processing snapshot and reconnect state.
+#[cfg(test)]
+pub(super) fn no_chat_services() -> BrowserChatServices {
+    use garcon_contract::{
+        ws_events::{ChatProcessingSnapshotResult, ReconnectStateMessage},
+        ws_requests::ReconnectStateQueryRequest,
+    };
+
+    struct NoChats;
+
+    #[async_trait::async_trait(?Send)]
+    impl super::ChatSubscriptions for NoChats {
+        async fn subscribe(
+            &self,
+            _: &ChatSubscribeRequest,
+            _: &str,
+            _: &str,
+        ) -> Result<Bytes, ClientRequestErrorMessage> {
+            unreachable!("no chat to subscribe to")
+        }
+    }
+
+    #[async_trait::async_trait(?Send)]
+    impl super::ChatSessionState for NoChats {
+        fn processing_snapshot(&self) -> ChatProcessingSnapshotResult {
+            ChatProcessingSnapshotResult::Snapshot { chats: Vec::new() }
+        }
+
+        async fn reconnect(
+            &self,
+            request: &ReconnectStateQueryRequest,
+            server_instance_id: &str,
+        ) -> Result<Bytes, SessionWsMessage> {
+            Ok(serde_json::to_vec(&ReconnectStateMessage::new(
+                self.processing_snapshot(),
+                vec![],
+                server_instance_id.into(),
+                request.client_request_id.clone(),
+            ))
+            .unwrap()
+            .into())
+        }
+    }
+
+    let chats = Rc::new(NoChats);
+    BrowserChatServices {
+        subscriptions: chats.clone(),
+        session_state: chats,
+        reload: None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::ws::{ChatSessionState, ChatSubscriptions};
+    use garcon_contract::ws_events::{ChatProcessingSnapshotResult, ReconnectStateMessage};
     use garcon_contract::ws_requests::ReconnectStateQueryRequest;
     use garcon_js::ManualClock;
     use serde_json::json;
@@ -395,37 +403,40 @@ mod tests {
         }
     }
 
-    async fn reply(request: &str) -> Option<Value> {
+    async fn test_handler(chat: BrowserChatServices) -> (tempfile::TempDir, PrimaryHandler) {
+        let (root, controller, _) = crate::terminal_controller::tests::stream_fixture().await;
+        let clock: Rc<dyn Clock> = Rc::new(ManualClock::new(1000));
         let handler = PrimaryHandler::new(
             "controller-instance".into(),
-            Rc::new(ManualClock::new(1000)),
+            clock.clone(),
+            chat,
+            TerminalStreams::new(controller, clock),
+            Rc::new(ActivityTracker::default()),
         );
-        let bytes = handler.reply(request.as_bytes()).await?.encode().unwrap();
-        Some(json::from_slice(&bytes).unwrap())
+        (root, handler)
+    }
+
+    async fn reply(request: &str) -> Option<Value> {
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (_root, handler) = test_handler(no_chat_services()).await;
+                let bytes = handler.reply(request.as_bytes()).await?.encode().unwrap();
+                Some(json::from_slice(&bytes).unwrap())
+            })
+            .await
     }
 
     #[tokio::test]
-    async fn answers_heartbeat_and_returns_an_authoritative_empty_reconnect_snapshot() {
-        let processing = json!({"outcome":"snapshot","chats":[]});
+    async fn answers_heartbeat_with_the_server_time_and_instance() {
         assert_eq!(
             reply(r#"{"type":"ws-ping","clientRequestId":"ping","sentAt":1.5}"#).await,
             Some(json!({
                 "type":"ws-pong","clientRequestId":"ping","sentAt":1.5,
-                "serverTime":"1970-01-01T00:00:01.000Z","processing":processing,
+                "serverTime":"1970-01-01T00:00:01.000Z",
+                "processing":{"outcome":"snapshot","chats":[]},
                 "serverInstanceId":"controller-instance",
             })),
         );
-        assert_eq!(
-            reply(
-                r#"{"type":"reconnect-state-query","clientRequestId":"sync","controlChatIds":[" " , 5]}"#
-            ).await,
-            Some(json!({
-                "type":"reconnect-state","clientRequestId":"sync","processing":processing,
-                "controlResults":[],"serverInstanceId":"controller-instance",
-            })),
-        );
-        let uncorrelated = reply(r#"{"type":"reconnect-state-query"}"#).await.unwrap();
-        assert!(uncorrelated.get("clientRequestId").is_none());
     }
 
     #[tokio::test]
@@ -549,15 +560,14 @@ mod tests {
 
         let request = br#"{"type":"chat-subscribe","clientRequestId":"request",
             "chatId":"chat","transcriptViewId":"view","afterOrdinal":11,"throughOrdinal":20}"#;
-        let handler = PrimaryHandler::new(
-            "controller-instance".into(),
-            Rc::new(ManualClock::new(1000)),
-        );
-        let handler = handler.with_chat_services(BrowserChatServices {
-            subscriptions: Rc::new(Chat),
-            session_state: Rc::new(Chat),
-            reload: None,
-        });
+        let local = tokio::task::LocalSet::new();
+        let (_root, handler) = local
+            .run_until(test_handler(BrowserChatServices {
+                subscriptions: Rc::new(Chat),
+                session_state: Rc::new(Chat),
+                reload: None,
+            }))
+            .await;
         let reply = handler.reply(request).await.unwrap();
         let value: Value = json::from_slice(&reply.encode().unwrap()).unwrap();
         assert_eq!(
@@ -651,15 +661,14 @@ mod tests {
         }
 
         let replay = Rc::new(Replay(RefCell::default()));
-        let handler = PrimaryHandler::new(
-            "controller-instance".into(),
-            Rc::new(ManualClock::new(1000)),
-        )
-        .with_chat_services(BrowserChatServices {
-            subscriptions: replay.clone(),
-            session_state: Rc::new(Unused),
-            reload: None,
-        });
+        let local = tokio::task::LocalSet::new();
+        let (_root, handler) = local
+            .run_until(test_handler(BrowserChatServices {
+                subscriptions: replay.clone(),
+                session_state: Rc::new(Unused),
+                reload: None,
+            }))
+            .await;
         let socket = Rc::new(ClosedSocket(RefCell::default()));
         let peer = PrimarySocketDelivery::new(1024).add(
             WebSocketAdmissionController::new(1)

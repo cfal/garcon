@@ -1,3 +1,4 @@
+use garcon_base::event_loop_stalls::ActivityTracker;
 use garcon_contract::{
     auth::AuthTokenIdentity,
     executors::LOCAL_EXECUTOR_ID,
@@ -249,12 +250,17 @@ async fn closes_terminal_before_chat_and_logs_the_close_diagnostic() {
             let untracked = Fixture::new().await;
             let written = Rc::new(RefCell::new(Vec::new()));
             let peer = fixture.streams.peer(&fixture.socket);
-            let handler = PrimaryHandler::new("fixture".into(), fixture.clock.clone())
-                .with_terminal_streams(fixture.streams)
-                .with_chat_log_sink(CleanupLog {
-                    peer,
-                    written: written.clone(),
-                });
+            let handler = PrimaryHandler::new(
+                "fixture".into(),
+                fixture.clock.clone(),
+                crate::ws::primary::no_chat_services(),
+                fixture.streams,
+                Rc::new(ActivityTracker::default()),
+            )
+            .with_chat_log_sink(CleanupLog {
+                peer,
+                written: written.clone(),
+            });
             handler.closed(
                 &fixture.socket,
                 BrowserCloseDiagnostic {
@@ -315,9 +321,14 @@ fn closes_chat_and_reports_a_terminal_cleanup_panic_once() {
             .await;
         fixture.service.fail_detach.set(true);
         let written = ChatLog::default();
-        let handler = PrimaryHandler::new("fixture".into(), fixture.clock.clone())
-            .with_terminal_streams(fixture.streams)
-            .with_chat_log_sink(written.clone());
+        let handler = PrimaryHandler::new(
+            "fixture".into(),
+            fixture.clock.clone(),
+            crate::ws::primary::no_chat_services(),
+            fixture.streams,
+            Rc::new(ActivityTracker::default()),
+        )
+        .with_chat_log_sink(written.clone());
         handler.closed(
             &fixture.socket,
             BrowserCloseDiagnostic {
@@ -337,8 +348,13 @@ async fn routes_known_chat_and_terminal_types_to_only_their_handler() {
     LocalSet::new()
         .run_until(async {
             let fixture = Fixture::new().await;
-            let handler = PrimaryHandler::new("fixture".into(), fixture.clock.clone())
-                .with_terminal_streams(fixture.streams);
+            let handler = PrimaryHandler::new(
+                "fixture".into(),
+                fixture.clock.clone(),
+                crate::ws::primary::no_chat_services(),
+                fixture.streams,
+                Rc::new(ActivityTracker::default()),
+            );
             for ty in [
                 "terminal-attach",
                 "terminal-input",
@@ -393,8 +409,13 @@ async fn keeps_chat_responsive_after_terminal_authorization_expires() {
         .run_until(async {
             let fixture = Fixture::new().await;
             fixture.clock.set(2_001);
-            let handler = PrimaryHandler::new("fixture".into(), fixture.clock.clone())
-                .with_terminal_streams(fixture.streams);
+            let handler = PrimaryHandler::new(
+                "fixture".into(),
+                fixture.clock.clone(),
+                crate::ws::primary::no_chat_services(),
+                fixture.streams,
+                Rc::new(ActivityTracker::default()),
+            );
             for data in ["ignored", "still ignored"] {
                 handler
                     .message(
@@ -428,8 +449,13 @@ async fn keeps_chat_responsive_while_terminal_output_waits_for_drain() {
         .run_until(async {
             let fixture = Fixture::new().await;
             let terminal = fixture.streams.peer(&fixture.socket);
-            let handler = PrimaryHandler::new("fixture".into(), fixture.clock.clone())
-                .with_terminal_streams(fixture.streams);
+            let handler = PrimaryHandler::new(
+                "fixture".into(),
+                fixture.clock.clone(),
+                crate::ws::primary::no_chat_services(),
+                fixture.streams,
+                Rc::new(ActivityTracker::default()),
+            );
             fixture.wire.blocked.set(true);
             for (sequence, data) in [(1.0, "blocked"), (2.0, "queued")] {
                 terminal.send_terminal_message(TerminalStreamServerMessage {

@@ -323,7 +323,11 @@ async fn chat_replies(first: Value, second: Value, count: usize) -> Vec<Value> {
         publish: Rc::new(|_| unreachable!()),
         publish_execution_control: Rc::new(|_| unreachable!()),
     }));
-    let handler = PrimaryHandler::new("same-read".into(), Rc::new(SystemClock)).with_chat_services(
+    let (_terminal_root, controller, _) = stream_fixture().await;
+    let clock: Rc<dyn Clock> = Rc::new(SystemClock);
+    let handler = PrimaryHandler::new(
+        "same-read".into(),
+        clock.clone(),
         BrowserChatServices {
             subscriptions: Rc::new(ChatSubscribeHandler {
                 registry,
@@ -335,6 +339,8 @@ async fn chat_replies(first: Value, second: Value, count: usize) -> Vec<Value> {
             session_state: Rc::new(Unused),
             reload: Some(reload),
         },
+        TerminalStreams::new(controller, clock),
+        Rc::new(ActivityTracker::default()),
     );
     let fixture = Fixture::with_primary(
         true,
@@ -425,8 +431,13 @@ async fn terminal_fixture() -> (tempfile::TempDir, Fixture, Rc<Terminals>, Strin
         .terminal
         .terminal_id;
     let clock: Rc<dyn Clock> = Rc::new(SystemClock);
-    let handler = PrimaryHandler::new("same-read".into(), clock.clone())
-        .with_terminal_streams(TerminalStreams::new(controller, clock));
+    let handler = PrimaryHandler::new(
+        "same-read".into(),
+        clock.clone(),
+        crate::ws::primary::no_chat_services(),
+        TerminalStreams::new(controller, clock),
+        Rc::new(ActivityTracker::default()),
+    );
     let fixture = Fixture::with_primary(
         true,
         "",
