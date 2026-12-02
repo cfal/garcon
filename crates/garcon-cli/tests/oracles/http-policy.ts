@@ -1659,7 +1659,7 @@ async function observeMaintenanceDeadline(command: string[]) {
   const workspace = await mkdtemp(join(root, 'maintenance-'));
   const requests: TargetRequest[] = [];
   const server = Bun.serve({
-    hostname: '0.0.0.0',
+    hostname: '127.0.0.1',
     port: 0,
     idleTimeout: 40,
     async fetch(request) {
