@@ -7,14 +7,11 @@ use std::{
     cell::{Cell, RefCell},
     collections::{HashSet, VecDeque},
     io,
-    process::{ExitStatus, Stdio},
+    process::Stdio,
     rc::{Rc, Weak},
 };
 
-use futures::{
-    FutureExt,
-    future::{LocalBoxFuture, Shared},
-};
+use futures::FutureExt;
 use garcon_agents_common::{
     chats::artificial_native_path::create_artificial_native_path,
     execution::admission::check_signal,
@@ -23,13 +20,14 @@ use garcon_agents_common::{
         RuntimeSteerTarget, publish_contained, runtime_event_type, runtime_rows,
     },
     lifecycle::{
-        child_kill_guard::{ChildKillDisarm, ChildKillGuard},
+        child_kill_guard::ChildKillGuard,
         cli_session_table::{remove_current, session_for_chat, take_session_sources},
-        process_control::TerminationSignal,
-        process_exit_fence::{
-            ProcessExitFence, TerminatingProcess, TerminationTimings, UnconfirmedProcessExit,
+        command_runner::{
+            CommandChild, CommandDiagnostics, JsonLineReader, StreamingCommand, Termination,
+            check_exit, collect_output, decode_output, exit_code, send_prompt, spawn_command,
+            start_termination,
         },
-        process_input_failure::{PromptInputExitFailure, exit_code_after_input_failure},
+        process_exit_fence::{ProcessExitFence, TerminationTimings, UnconfirmedProcessExit},
     },
     shared::{
         idle_session_purger::{
@@ -37,14 +35,12 @@ use garcon_agents_common::{
             IdleSessionPurger, purge_idle_sessions,
         },
         single_query_control::{SingleQueryControlOptions, with_single_query_control},
-        single_query_input::capture_single_query_input_failure,
     },
-    spawn_failure::spawn_failure,
 };
 use garcon_base::{
     errors::abort_error,
     event_loop::{microtask_hop, spawn_started},
-    panic_containment::{PanicReport, contain_future, contain_sync, defer, test_fault},
+    panic_containment::{PanicReport, test_fault},
 };
 use garcon_contract::chat_types::{ChatMessage, UserMessage};
 use garcon_interface::{
@@ -64,10 +60,9 @@ use garcon_js::{
 use indexmap::IndexMap;
 use serde_json::{Value, json};
 use tokio::{
-    io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader},
-    process::{Child, ChildStdin, ChildStdout, Command},
-    sync::{Mutex, oneshot, watch},
-    task::spawn_local,
+    io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
+    process::{Child, ChildStdin, ChildStdout},
+    sync::{Mutex, oneshot},
 };
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
 
@@ -133,23 +128,13 @@ fn spawn_amp_command(
     config: &AmpConfig,
 ) -> ExecutorResult<Child> {
     let binary = config.binary()?;
-    let mut command = Command::new(&binary);
-    command
-        .args(args)
-        .stdin(if has_input {
-            Stdio::piped()
-        } else {
-            Stdio::null()
-        })
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    if let Some(cwd) = cwd.filter(|cwd| !cwd.is_empty()) {
-        command.current_dir(cwd);
-    }
-    command
-        .spawn()
-        .map_err(|error| spawn_failure(&binary, error).into())
+    let stdin: fn() -> Stdio = if has_input { Stdio::piped } else { Stdio::null };
+    spawn_command(&binary, None, stdin, |command| {
+        command.args(args);
+        if let Some(cwd) = cwd.filter(|cwd| !cwd.is_empty()) {
+            command.current_dir(cwd);
+        }
+    })
 }
 
 async fn run_amp_command(
@@ -158,39 +143,8 @@ async fn run_amp_command(
     input: Option<&str>,
     config: &AmpConfig,
 ) -> ExecutorResult<String> {
-    let mut child = spawn_amp_command(args, cwd, input.is_some(), config)?;
-    let mut stdin = child.stdin.take();
-    let (output, input_failure) = tokio::join!(child.wait_with_output(), async move {
-        capture_single_query_input_failure(stdin.as_mut(), input, "Amp").await
-    });
-    let output = output?;
-    let stdout = read_command_output(exit_code(output.status), &output.stdout, &output.stderr)?;
-    if let Some(error) = input_failure {
-        return Err(error);
-    }
-    Ok(stdout)
-}
-
-fn read_command_output(code: i32, stdout: &[u8], stderr: &[u8]) -> ExecutorResult<String> {
-    let stdout = String::from_utf8_lossy(stdout);
-    let stdout = stdout.strip_prefix('\u{feff}').unwrap_or(&stdout);
-    let stderr = String::from_utf8_lossy(stderr);
-    let stderr = stderr.strip_prefix('\u{feff}').unwrap_or(&stderr);
-    check_exit(code, stdout, stderr)?;
-    Ok(stdout.to_owned())
-}
-
-fn check_exit(code: i32, stdout: &str, stderr: &str) -> ExecutorResult<()> {
-    if code == 0 {
-        return Ok(());
-    }
-    let details = trim(if stderr.is_empty() { stdout } else { stderr });
-    Err(if details.is_empty() {
-        format!("Amp command failed with code {code}")
-    } else {
-        format!("Amp command failed with code {code}: {details}")
-    }
-    .into())
+    let child = spawn_amp_command(args, cwd, input.is_some(), config)?;
+    collect_output(child, input, "Amp", "Amp command").await
 }
 
 pub async fn create_thread(cwd: &str, config: &AmpConfig) -> ExecutorResult<String> {
@@ -256,6 +210,7 @@ pub async fn export_thread(
         exit_code(output.status),
         &stdout,
         &String::from_utf8_lossy(&output.stderr),
+        "Amp command",
     )?;
     js_json::parse(&stdout).map_err(|_| "Amp thread export is not valid JSON".into())
 }
@@ -316,10 +271,12 @@ pub async fn run_single_query(
 
 type Session = Rc<SessionState>;
 type Turn = Rc<TurnState>;
-/// Whether the exit was confirmed; an error when settling the termination panicked.
-type Termination = Shared<LocalBoxFuture<'static, Result<bool, String>>>;
-
-const TERMINATION_SITE: &str = "amp_cli.termination";
+const COMMAND_DIAGNOSTICS: CommandDiagnostics = CommandDiagnostics {
+    provider: "Amp",
+    stdout_site: "amp_cli.read_stdout",
+    abandoned_reader_site: "amp_cli.abandoned_reader",
+    termination_site: "amp_cli.termination",
+};
 
 struct PendingEcho {
     text: String,
@@ -342,7 +299,7 @@ struct TurnState {
     final_response: RefCell<Option<AgentFinalResponse>>,
     pending_echoes: RefCell<VecDeque<PendingEcho>>,
     hidden_tool_ids: RefCell<HashSet<String>>,
-    process: RefCell<Option<Rc<AmpChild>>>,
+    process: RefCell<Option<Rc<CommandChild>>>,
     termination: RefCell<Option<Termination>>,
 }
 
@@ -441,7 +398,7 @@ impl AmpCliRuntime {
         let kill_on_unwind = child.id().map(ChildKillGuard::new_process);
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
-        let process = Rc::new(AmpChild::supervise(
+        let process = Rc::new(CommandChild::supervise(
             child,
             kill_on_unwind.as_ref().map(ChildKillGuard::disarm_handle),
         ));
@@ -459,11 +416,11 @@ impl AmpCliRuntime {
                 }
                 output = output => output,
             };
-            let code = code.map_err(|()| {
+            let code = code.map_err(|_| {
                 drop(self.0.exits.terminate(&key, process.clone(), || {}));
                 io::Error::other("Amp command exit was not observed")
             })?;
-            thread_id_from_output(&read_command_output(code, &stdout?, &stderr?)?)
+            thread_id_from_output(&decode_output(code, &stdout?, &stderr?, "Amp command")?)
         }
         .await;
         kill_on_unwind.iter().for_each(ChildKillGuard::disarm);
@@ -620,92 +577,35 @@ impl AmpCliRuntime {
                 ("arguments", json!(args)),
             ])),
         );
-        let mut command = Command::new(&binary);
-        command
-            .args(args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true);
-        if !request.execution.project_path.is_empty() {
-            command.current_dir(&request.execution.project_path);
-        }
-        let mut child = command
-            .spawn()
-            .map_err(|error| spawn_failure(&binary, error))?;
-        // Kills the child if its stdout reader unwinds; the reaper disarms it at exit.
-        let kill_on_unwind = child.id().map(ChildKillGuard::new_process);
-        *turn.stdin.lock().await = child.stdin.take();
-        let stdout = child
-            .stdout
-            .take()
-            .ok_or("Amp process stdout is unavailable")?;
-        let stderr = child.stderr.take();
-        let child = Rc::new(AmpChild::supervise(
-            child,
-            kill_on_unwind.as_ref().map(ChildKillGuard::disarm_handle),
-        ));
+        let mut command =
+            StreamingCommand::new(spawn_command(&binary, None, Stdio::piped, |command| {
+                command.args(args.iter().copied());
+                if !request.execution.project_path.is_empty() {
+                    command.current_dir(&request.execution.project_path);
+                }
+            })?);
+        *turn.stdin.lock().await = command.take_stdin();
+        let (child, readers) = command.supervise("Amp process stdout is unavailable")?;
         turn.process.replace(Some(child.clone()));
         session.sources.borrow_mut().push(turn.clone());
-        // Settles the turn as an early exit unless the reader settles it, even if the
-        // reader task is dropped before its first poll.
-        let failure = Rc::new(RefCell::new(None::<PanicReport>));
-        let abandoned = defer({
-            let (runtime, session, turn) = (self.clone(), session.clone(), turn.clone());
-            let (child, failure) = (child.clone(), failure.clone());
-            move || {
-                let report = failure.borrow_mut().take();
-                let _ = contain_sync("amp_cli.abandoned_reader", || {
-                    runtime.fail_abandoned_reader(&session, &turn, child, report.as_ref());
-                });
-            }
-        });
-        // Field order drops the kill guard first, so the settlement fences a dying child.
-        let guards = (kill_on_unwind, abandoned);
-        spawn_local({
-            let (runtime, session, turn, child) =
-                (self.clone(), session.clone(), turn.clone(), child.clone());
-            async move {
-                // Captures the pair whole, so an unpolled task drops it in field order.
-                let guards = guards;
-                let read = runtime.read_stdout(session.clone(), turn.clone(), child, stdout);
-                match contain_future("amp_cli.read_stdout", read).await {
-                    // A settled reader has observed the exit or started a graceful termination.
-                    Ok(()) => {
-                        guards.0.iter().for_each(ChildKillGuard::disarm);
-                        guards.1.disarm();
-                    }
-                    Err(report) => {
-                        drop(guards.0);
-                        failure.replace(Some(report));
-                        if let Some(report) = &*failure.borrow() {
-                            report.log_agent(
-                                &*runtime.0.logger,
-                                "Amp stdout reader failed.",
-                                &[("sessionId", json!(session.id))],
-                            );
-                        }
-                    }
-                }
-            }
-        });
-        if let Some(mut stderr) = stderr {
-            let logger = self.0.logger.clone();
-            let id = session.id.clone();
-            spawn_local(async move {
-                let mut buffer = [0; 4096];
-                while let Ok(count @ 1..) = stderr.read(&mut buffer).await {
-                    for line in String::from_utf8_lossy(&buffer[..count]).split('\n') {
-                        if !trim(line).is_empty() {
-                            logger.info(
-                                "Amp stderr output.",
-                                Some(&fields([("sessionId", json!(id))])),
-                            );
-                        }
-                    }
-                }
-            });
-        }
+        readers.start(
+            &COMMAND_DIAGNOSTICS,
+            self.0.logger.clone(),
+            {
+                let (runtime, session, turn, child) =
+                    (self.clone(), session.clone(), turn.clone(), child.clone());
+                move |stdout| async move { runtime.read_stdout(session, turn, child, stdout).await }
+            },
+            {
+                let session = session.clone();
+                move || json!(session.id)
+            },
+            {
+                let (runtime, session, turn, child) =
+                    (self.clone(), session.clone(), turn.clone(), child.clone());
+                move |report| runtime.fail_abandoned_reader(&session, &turn, child, report)
+            },
+        );
         let signal = request
             .execution
             .admission
@@ -723,35 +623,14 @@ impl AmpCliRuntime {
             &request.execution.attachments,
             false,
         );
-        let sending = write_input(turn, &frame);
-        tokio::pin!(sending);
-        let result = match signal {
-            Some(signal) => tokio::select! {
-                biased;
-                _ = signal.cancelled() => {
-                    drop(self.terminate(session, turn));
-                    sending.await
-                }
-                result = &mut sending => result,
-            },
-            None => sending.await,
-        };
+        let result = send_prompt(signal, write_input(turn, &frame), || {
+            drop(self.terminate(session, turn));
+        })
+        .await;
         if let Err(error) = result {
-            if !turn.aborted.get() {
-                let code = exit_code_after_input_failure(child.wait()).await;
-                if !turn.aborted.get()
-                    && !signal.is_some_and(CancellationToken::is_cancelled)
-                    && let Some(code) = code
-                {
-                    return Err(PromptInputExitFailure {
-                        provider: "Amp",
-                        code,
-                        cause: error,
-                    }
-                    .into());
-                }
-            }
-            return Err(error);
+            return Err(child
+                .prompt_failure("Amp", error, &turn.aborted, signal)
+                .await);
         }
         assert_amp_execution_open(&request.execution)
     }
@@ -760,17 +639,18 @@ impl AmpCliRuntime {
         &self,
         session: Session,
         turn: Turn,
-        child: Rc<AmpChild>,
+        child: Rc<CommandChild>,
         stdout: ChildStdout,
     ) {
-        let mut stdout = BufReader::new(stdout);
-        let mut bytes = Vec::new();
-        let mut first = true;
+        let mut stdout = JsonLineReader::new(stdout).strip_initial_bom();
         loop {
-            bytes.clear();
-            match stdout.read_until(b'\n', &mut bytes).await {
-                Ok(_) if !bytes.ends_with(b"\n") => break,
-                Ok(_) => {}
+            match stdout.next().await {
+                Ok(Some(Ok(value))) => self.route_message(&session, &turn, &value),
+                Ok(Some(Err(_))) => self.0.logger.warn(
+                    "Amp emitted invalid JSON.",
+                    Some(&fields([("sessionId", json!(session.id))])),
+                ),
+                Ok(None) => break,
                 Err(error) => {
                     if !turn.aborted.get() {
                         self.0.logger.error(
@@ -783,22 +663,6 @@ impl AmpCliRuntime {
                     }
                     break;
                 }
-            }
-            let text = String::from_utf8_lossy(&bytes);
-            let text = if std::mem::take(&mut first) {
-                text.strip_prefix('\u{feff}').unwrap_or(&text)
-            } else {
-                &text
-            };
-            if trim(text).is_empty() {
-                continue;
-            }
-            match js_json::parse(text) {
-                Ok(value) => self.route_message(&session, &turn, &value),
-                Err(_) => self.0.logger.warn(
-                    "Amp emitted invalid JSON.",
-                    Some(&fields([("sessionId", json!(session.id))])),
-                ),
             }
         }
         let exit = child.wait().await;
@@ -838,7 +702,7 @@ impl AmpCliRuntime {
         &self,
         session: &Session,
         turn: &Turn,
-        child: Rc<AmpChild>,
+        child: Rc<CommandChild>,
         report: Option<&PanicReport>,
     ) {
         let message = report.map_or_else(
@@ -1192,40 +1056,13 @@ impl AmpCliRuntime {
                 runtime.complete_turn(&session, &turn);
             }
         });
-        let logger = self.0.logger.clone();
-        let id = session.id.clone();
-        // Contained before it is shared, so a panic while the termination
-        // settles fails every waiter's abort, as the original's rejected
-        // promise does, instead of poisoning the turn's termination.
-        let termination = contain_future(TERMINATION_SITE, {
-            let (logger, id) = (logger.clone(), id.clone());
-            async move {
-                let result = settled.await;
-                test_fault::maybe_panic(TERMINATION_SITE);
-                if !result {
-                    logger.error(
-                        "Amp process exit unconfirmed after SIGKILL.",
-                        Some(&fields([("sessionId", json!(id))])),
-                    );
-                }
-                result
-            }
-        })
-        .map(move |contained| {
-            contained.map_err(|report| {
-                report.log_agent(
-                    logger.as_ref(),
-                    "Amp process termination failed",
-                    &[("sessionId", json!(id))],
-                );
-                report.summary()
-            })
-        })
-        .boxed_local()
-        .shared();
-        turn.termination.replace(Some(termination.clone()));
-        spawn_local(termination.clone());
-        termination
+        start_termination(
+            &turn.termination,
+            settled,
+            &COMMAND_DIAGNOSTICS,
+            self.0.logger.clone(),
+            session.id.clone(),
+        )
     }
 
     fn retire_source(&self, session: &Session, turn: &Turn) {
@@ -1414,97 +1251,4 @@ fn fields<const N: usize>(entries: [(&str, Value); N]) -> IndexMap<String, Opaqu
         .into_iter()
         .map(|(key, value)| (key.to_owned(), value.into()))
         .collect()
-}
-
-struct AmpChild {
-    #[cfg(unix)]
-    pid: Option<u32>,
-    #[cfg(windows)]
-    kills: tokio::sync::mpsc::UnboundedSender<()>,
-    exited: watch::Receiver<Option<i32>>,
-}
-
-impl AmpChild {
-    fn supervise(mut child: Child, disarm: Option<ChildKillDisarm>) -> Self {
-        #[cfg(unix)]
-        let pid = child.id();
-        #[cfg(windows)]
-        let (kills, mut requests) = tokio::sync::mpsc::unbounded_channel();
-        let (sender, exited) = watch::channel(None);
-        spawn_local(async move {
-            #[cfg(not(windows))]
-            let status = child.wait().await;
-            #[cfg(windows)]
-            let status = loop {
-                tokio::select! {
-                    status = child.wait() => break status,
-                    request = requests.recv() => {
-                        if request.is_none() { break child.wait().await; }
-                        let _ = child.start_kill();
-                    }
-                }
-            };
-            // A failed wait may already have reaped the child, so no later unwind may signal it.
-            disarm.iter().for_each(ChildKillDisarm::disarm);
-            if let Ok(status) = status {
-                sender.send_replace(Some(exit_code(status)));
-            }
-        });
-        Self {
-            #[cfg(unix)]
-            pid,
-            #[cfg(windows)]
-            kills,
-            exited,
-        }
-    }
-
-    async fn wait(&self) -> Result<i32, ()> {
-        wait_exit(self.exited.clone()).await
-    }
-}
-
-impl TerminatingProcess for AmpChild {
-    fn exited(&self) -> LocalBoxFuture<'static, Result<(), ()>> {
-        let exit = self.exited.clone();
-        async move { wait_exit(exit).await.map(|_| ()) }.boxed_local()
-    }
-
-    fn kill(&self, signal: TerminationSignal) -> io::Result<()> {
-        if self.exited.borrow().is_some() || self.exited.has_changed().is_err() {
-            return Ok(());
-        }
-        #[cfg(unix)]
-        if let Some(pid) = self.pid {
-            garcon_agents_common::lifecycle::process_control::signal_process(
-                i32::try_from(pid).map_err(io::Error::other)?,
-                signal,
-            )?;
-        }
-        #[cfg(windows)]
-        {
-            let _ = signal;
-            let _ = self.kills.send(());
-        }
-        Ok(())
-    }
-}
-
-async fn wait_exit(mut exit: watch::Receiver<Option<i32>>) -> Result<i32, ()> {
-    exit.wait_for(Option::is_some)
-        .await
-        .ok()
-        .and_then(|exit| *exit)
-        .ok_or(())
-}
-
-fn exit_code(status: ExitStatus) -> i32 {
-    #[cfg(unix)]
-    {
-        use std::os::unix::process::ExitStatusExt;
-        if let Some(signal) = status.signal() {
-            return 128 + signal;
-        }
-    }
-    status.code().unwrap_or(1)
 }

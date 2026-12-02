@@ -5,9 +5,16 @@ use std::{
 };
 
 use garcon_agents_common::direct::conformance_host::conformance_host;
+use garcon_agents_common::lifecycle::command_runner::exit_code;
 use garcon_interface::host::AgentEnvironmentReader;
 use garcon_js::ManualClock;
-use tokio::{process::Command, sync::Notify, task::LocalSet, time::sleep};
+use tokio::{
+    io::{AsyncBufReadExt, BufReader},
+    process::Command,
+    sync::{Notify, watch},
+    task::{LocalSet, spawn_local},
+    time::sleep,
+};
 
 use super::*;
 
@@ -122,7 +129,9 @@ async fn shutdown_reports_lost_registered_and_provisional_exit_observations() {
             let turn = runtime.turn(fixture.request("lost").execution.operation, None, None);
             let (_, exited) = watch::channel(None);
             turn.process
-                .replace(Some(Rc::new(FactoryChild { pid: None, exited })));
+                .replace(Some(Rc::new(CommandChild::with_exit_observer(
+                    None, exited,
+                ))));
             session.sources.borrow_mut().push(turn);
             if id.is_empty() {
                 runtime.0.provisional.borrow_mut().push(session);
@@ -156,7 +165,7 @@ async fn escalates_retains_unconfirmed_admission_and_recovers_on_late_exit() {
         let mut output = BufReader::new(child.stdout.take().unwrap()).lines();
         assert_eq!(output.next_line().await.unwrap().as_deref(), Some("ready"));
         let (observe, exited) = watch::channel(None);
-        let process = Rc::new(FactoryChild { pid: child.id(), exited });
+        let process = Rc::new(CommandChild::with_exit_observer(child.id(), exited));
         let session = runtime.session(CHAT, ID);
         let turn = runtime.turn(fixture.request("prior").execution.operation, None, None);
         turn.process.replace(Some(process));
@@ -390,7 +399,7 @@ async fn tlv5_l07_10_factory_retires_sources_and_activation_callbacks_without_di
             assert!(runtime.0.exits.assert_clear(&id).is_err());
             let termination = turn.termination.borrow().clone().unwrap();
             assert_eq!(termination.await, Ok(true));
-            assert!(process.exited.borrow().is_some());
+            assert!(process.exit_observed());
             runtime.0.exits.assert_clear(&id).unwrap();
 
             assert!(!runtime.abort(&id).await.unwrap());
@@ -414,14 +423,14 @@ async fn tlv5_l07_10_factory_retires_sources_and_activation_callbacks_without_di
 
             assert_eq!(runtime.0.sessions.borrow().len(), 1);
             assert_eq!(peer.sources.borrow().len(), 1);
-            assert!(peer_process.exited.borrow().is_none());
+            assert!(!peer_process.exit_observed());
             runtime.route_event(&peer, &peer_turn, &row).await.unwrap();
             assert_eq!(fixture.events.borrow().len(), round);
         }
         runtime.release_session(&peer.chat_id, Some("peer"));
         let termination = peer_turn.termination.borrow().clone().unwrap();
         assert_eq!(termination.await, Ok(true));
-        assert!(peer_process.exited.borrow().is_some());
+        assert!(peer_process.exit_observed());
         peer_run.await.unwrap();
     })
     .await;
