@@ -24,7 +24,7 @@ use crate::{
     codec::StoredLedgerRow,
     contracts::{TranscriptView, TranscriptViewId},
     errors::LedgerError,
-    presentation::ledger_rows_to_transcript_messages,
+    presentation::ledger_rows_into_transcript_messages,
     sqlite_operations::LedgerResult,
     store::{TranscriptLedgerStore, TranscriptReadSignal},
 };
@@ -118,15 +118,16 @@ impl TranscriptViewReader {
             let raw = self
                 .store
                 .page(chat_id, &view.view_id, limit as u64, Some(before))?;
-            let messages = ledger_rows_to_transcript_messages(chat_id, &raw.rows);
+            let next_before = raw.next_before;
+            let messages = ledger_rows_into_transcript_messages(chat_id, raw.rows);
             Ok(TranscriptPage {
                 transcript_view_id: view.view_id.to_string(),
                 page_oldest_ordinal: messages.first().map_or(0, |entry| entry.ordinal.0 as u64),
                 messages,
                 last_ordinal: high,
                 page_newest_ordinal: before - 1,
-                next_before_ordinal: raw.next_before,
-                has_more: raw.next_before.is_some(),
+                next_before_ordinal: next_before,
+                has_more: next_before.is_some(),
             })
         }
         .await;
@@ -184,7 +185,7 @@ impl TranscriptViewReader {
                     transcript_view_id: view_id.to_string(),
                     first_ordinal: Number((after + 1) as f64),
                     last_ordinal: Number(next as f64),
-                    messages: ledger_rows_to_transcript_messages(chat_id, &rows),
+                    messages: ledger_rows_into_transcript_messages(chat_id, rows),
                 },
                 next_after_ordinal: Number(next as f64),
                 through_ordinal: Number(through as f64),
@@ -268,7 +269,7 @@ impl TranscriptViewReader {
                 transcript_view_id: view.view_id,
                 watermark_ordinal: watermark,
                 last_ordinal: head.ordinal,
-                messages: ledger_rows_to_transcript_messages(chat_id, &rows),
+                messages: ledger_rows_into_transcript_messages(chat_id, rows),
             })
         }
         .await;

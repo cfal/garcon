@@ -50,6 +50,24 @@ pub fn ledger_rows_to_transcript_messages(
         .collect()
 }
 
+/// Like [`ledger_rows_to_transcript_messages`] for rows the caller no longer
+/// needs: a provider row's message moves instead of being copied.
+pub fn ledger_rows_into_transcript_messages(
+    chat_id: &str,
+    rows: Vec<LedgerRow>,
+) -> Vec<TranscriptMessage> {
+    rows.into_iter()
+        .filter_map(|row| {
+            let ordinal = Number(row.ordinal as f64);
+            let message = match row.data {
+                LedgerRowData::ProviderRow { message } => Some(message),
+                _ => ledger_row_to_message(chat_id, &row),
+            };
+            message.map(|message| TranscriptMessage { ordinal, message })
+        })
+        .collect()
+}
+
 pub fn ledger_row_to_message(chat_id: &str, row: &LedgerRow) -> Option<ChatMessage> {
     ledger_row_to_message_with_logger(chat_id, row, &*LOGGER)
 }
@@ -86,6 +104,7 @@ fn project(row: &LedgerRow, warn_omitted_request: impl FnOnce()) -> Option<ChatM
             }
             ChatMessage::User(message)
         }
+        // ledger_rows_into_transcript_messages moves this message instead.
         ProviderRow { message } => message.clone(),
         Notice { message, detail } => match detail {
             LedgerNoticeDetail::CliRow(detail) => ChatMessage::CliRow(CliRowMessage {

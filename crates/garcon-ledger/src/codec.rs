@@ -271,9 +271,11 @@ fn decode_row_data(
                 value.get("message").and_then(Value::as_str),
                 "notice message",
             )?;
-            let detail = json_object(field(value, "detail"), "notice detail")?;
-            let cli_detail = parse_ledger_cli_row_notice_detail(&detail)?;
-            let selection_detail = parse_ledger_preamble_selection_changed_notice_detail(&detail)?;
+            // The payload is already normalized; only an untyped detail keeps its own copy.
+            let detail = field(value, "detail");
+            record(detail, "notice detail")?;
+            let cli_detail = parse_ledger_cli_row_notice_detail(detail)?;
+            let selection_detail = parse_ledger_preamble_selection_changed_notice_detail(detail)?;
             let detail = if let Some(cli_detail) = cli_detail {
                 if client_message_id != Some(Some(cli_detail.client_message_id.as_str())) {
                     return Err(type_error(
@@ -302,7 +304,7 @@ fn decode_row_data(
                         "Stored notice has an unexpected client message identity",
                     ));
                 }
-                LedgerNoticeDetail::Other(detail)
+                LedgerNoticeDetail::Other(Opaque::from_ref(detail))
             };
             Notice { message, detail }
         }

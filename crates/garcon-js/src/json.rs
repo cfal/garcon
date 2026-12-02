@@ -23,11 +23,13 @@
 use std::borrow::Cow;
 use std::io::{self, Write};
 use std::ops::Deref;
+use std::sync::LazyLock;
 
-use memchr::{memchr, memchr2, memmem};
+use memchr::{memchr, memchr2, memchr2_iter, memmem};
 use serde::de::DeserializeOwned;
 use serde::ser::{SerializeMap, SerializeSeq};
 use serde::{Deserialize, Serialize, Serializer};
+use serde_json::de::{SliceRead, StrRead};
 use serde_json::ser::{CompactFormatter, Formatter};
 use serde_json::{Map, Number, Value};
 
@@ -51,7 +53,16 @@ const JSON_STACK_SEGMENT_BYTES: usize = 2 * 1024 * 1024;
 
 /// Reads JSON text that came from outside into `T`.
 pub fn from_str<T: DeserializeOwned>(text: &str) -> Result<T, serde_json::Error> {
-    from_slice(text.as_bytes())
+    from_text(text, MAX_JSON_DEPTH)
+}
+
+/// Parses text that is already UTF-8 without the byte reader's per-string
+/// UTF-8 check, unless a replaced surrogate escape gave it new bytes.
+fn from_text<T: DeserializeOwned>(text: &str, limit: usize) -> Result<T, serde_json::Error> {
+    match replace_lone_surrogates(text.as_bytes(), SurrogateReplacement::Escape(b"\\uFFFD")) {
+        Cow::Borrowed(_) => deserialize_from(text.as_bytes(), StrRead::new(text), limit),
+        Cow::Owned(bytes) => deserialize(&bytes, limit),
+    }
 }
 
 fn from_str_with_surrogate_replacement<T: DeserializeOwned>(
@@ -73,7 +84,7 @@ pub fn from_slice<T: DeserializeOwned>(bytes: &[u8]) -> Result<T, serde_json::Er
 pub fn from_str_in_transcript_envelope<T: DeserializeOwned>(
     text: &str,
 ) -> Result<T, serde_json::Error> {
-    from_slice_in_transcript_envelope(text.as_bytes())
+    from_text(text, MAX_TRANSCRIPT_ENVELOPE_DEPTH)
 }
 
 /// Reads a transport or archive envelope containing a transcript row.
@@ -95,23 +106,37 @@ fn deserialize_replacing_lone_surrogates<T: DeserializeOwned>(
 
 /// Reads borrowed raw tokens without replacing escapes in their source text.
 pub fn from_raw_str<'de, T: Deserialize<'de>>(text: &'de str) -> Result<T, serde_json::Error> {
-    deserialize(text.as_bytes(), MAX_JSON_DEPTH)
+    deserialize_from(text.as_bytes(), StrRead::new(text), MAX_JSON_DEPTH)
 }
 
 /// Reads borrowed raw tokens from a transport envelope without replacing escapes.
 pub fn from_raw_str_in_transcript_envelope<'de, T: Deserialize<'de>>(
     text: &'de str,
 ) -> Result<T, serde_json::Error> {
-    deserialize(text.as_bytes(), MAX_TRANSCRIPT_ENVELOPE_DEPTH)
+    deserialize_from(
+        text.as_bytes(),
+        StrRead::new(text),
+        MAX_TRANSCRIPT_ENVELOPE_DEPTH,
+    )
 }
 
 fn deserialize<'de, T: Deserialize<'de>>(
     bytes: &'de [u8],
     limit: usize,
 ) -> Result<T, serde_json::Error> {
+    deserialize_from(bytes, SliceRead::new(bytes), limit)
+}
+
+/// Parses `input`, the reader over `bytes`, on a larger stack when `bytes`
+/// nests deeper than serde's own recursion limit allows.
+fn deserialize_from<'de, R: serde_json::de::Read<'de>, T: Deserialize<'de>>(
+    bytes: &[u8],
+    input: R,
+    limit: usize,
+) -> Result<T, serde_json::Error> {
     let depth = nesting_depth(bytes, limit)?;
-    let read = || {
-        let mut decoder = serde_json::Deserializer::from_slice(bytes);
+    let read = move || {
+        let mut decoder = serde_json::Deserializer::new(input);
         if depth >= SERDE_DEFAULT_DEPTH {
             decoder.disable_recursion_limit();
         }
@@ -132,7 +157,17 @@ pub fn check_depth(bytes: &[u8]) -> Result<(), serde_json::Error> {
     nesting_depth(bytes, MAX_JSON_DEPTH).map(|_| ())
 }
 
+/// The greatest container nesting of `bytes`, or an upper bound on it that is
+/// below both `limit` and `SERDE_DEFAULT_DEPTH`, the only thresholds callers
+/// compare it with.
 fn nesting_depth(bytes: &[u8], limit: usize) -> Result<usize, serde_json::Error> {
+    // Every container opens with one of these bytes, so their count, strings
+    // included, bounds the depth. Stored rows rarely open more than a few, and
+    // counting them is far cheaper than the exact scan below.
+    let openings = memchr2_iter(b'[', b'{', bytes).count();
+    if openings < SERDE_DEFAULT_DEPTH && openings <= limit {
+        return Ok(openings);
+    }
     let mut depth = 0_usize;
     let mut max_depth = 0;
     let mut index = 0;
@@ -354,7 +389,10 @@ enum SurrogateEvent {
 }
 
 fn unpaired_surrogate_events(input: &[u8]) -> impl Iterator<Item = SurrogateEvent> + '_ {
-    let mut index = if memmem::find(input, b"\\u").is_some() {
+    // Building a searcher costs more than searching a stored row; build it once.
+    static UNICODE_ESCAPE: LazyLock<memmem::Finder<'static>> =
+        LazyLock::new(|| memmem::Finder::new(b"\\u"));
+    let mut index = if UNICODE_ESCAPE.find(input).is_some() {
         0
     } else {
         input.len()
@@ -751,37 +789,45 @@ pub fn clone_value(value: &Value) -> Value {
 }
 
 /// Releases a raw value without recursively dropping its children on the caller's stack.
-pub fn drop_value(mut value: Value) {
+pub fn drop_value(value: Value) {
+    // Leaves drop where they are found; only containers wait, so a small
+    // document such as a stored row releases without a queue allocation.
     let mut pending = Vec::new();
+    let mut current = value;
     loop {
-        let next = match value {
-            Value::Array(mut items) => {
-                let first = items.pop();
-                pending.append(&mut items);
-                first
+        let mut next = None;
+        let mut defer = |item: Value| {
+            if matches!(item, Value::Array(_) | Value::Object(_)) {
+                match next {
+                    None => next = Some(item),
+                    Some(_) => pending.push(item),
+                }
             }
-            Value::Object(map) => {
-                let mut entries = map.into_iter();
-                let first = entries.next().map(|(_, item)| item);
-                pending.extend(entries.map(|(_, item)| item));
-                first
-            }
-            _ => None,
         };
-        let Some(next) = next.or_else(|| pending.pop()) else {
+        match current {
+            Value::Array(items) => items.into_iter().for_each(&mut defer),
+            Value::Object(map) => map.into_iter().for_each(|(_, item)| defer(item)),
+            _ => {}
+        }
+        let Some(value) = next.or_else(|| pending.pop()) else {
             return;
         };
-        value = next;
+        current = value;
     }
 }
 
 /// Rewrites every number of `value` as a JavaScript double and puts the keys
 /// of every object in the order JavaScript enumerates them.
 pub fn normalize(value: &mut Value) {
-    let mut pending = vec![value];
+    let mut pending = Vec::new();
+    normalize_leaf_or_defer(value, &mut pending);
     while let Some(value) = pending.pop() {
         match value {
-            Value::Array(items) => pending.extend(items),
+            Value::Array(items) => {
+                for item in items {
+                    normalize_leaf_or_defer(item, &mut pending);
+                }
+            }
             Value::Object(map) => {
                 if let Some(keys) = javascript_key_order(map) {
                     let mut source = std::mem::take(map);
@@ -792,11 +838,25 @@ pub fn normalize(value: &mut Value) {
                         }
                     }
                 }
-                pending.extend(map.values_mut());
+                for item in map.values_mut() {
+                    normalize_leaf_or_defer(item, &mut pending);
+                }
             }
-            Value::Number(number) => *value = Value::from(as_number_of(number)),
             _ => {}
         }
+    }
+}
+
+/// Normalizes a number in place and queues only containers, which keeps the
+/// walk's queue to the document's nesting rather than every value in it.
+fn normalize_leaf_or_defer<'a>(value: &'a mut Value, pending: &mut Vec<&'a mut Value>) {
+    match value {
+        Value::Array(_) | Value::Object(_) => pending.push(value),
+        Value::Number(number) => {
+            let number = as_number_of(number);
+            *value = Value::from(number);
+        }
+        _ => {}
     }
 }
 
