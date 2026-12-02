@@ -632,6 +632,9 @@ impl CliUpdateService {
     /// a failed timestamp leaves the run Running; a task dropped at runtime
     /// teardown changes nothing anyone reads.
     fn fail_stopped_run(&self, generation: u64) {
+        if !self.run_is_open(generation) {
+            return;
+        }
         let finished_at = contain_sync(STOPPED_SITE, || self.timestamp().ok())
             .ok()
             .flatten();

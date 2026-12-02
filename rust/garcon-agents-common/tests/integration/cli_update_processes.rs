@@ -848,6 +848,44 @@ async fn updates_the_cli_and_verifies_the_installed_version() {
 }
 
 #[tokio::test]
+async fn successful_update_does_not_read_the_clock_again_after_settlement() {
+    struct CountingClock {
+        reads: Cell<u32>,
+        now: i64,
+    }
+
+    impl Clock for CountingClock {
+        fn now_ms(&self) -> i64 {
+            self.reads.set(self.reads.get() + 1);
+            self.now
+        }
+    }
+
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new();
+            fixture.npm(AFTER, &fixture.install(AFTER));
+            let clock = Rc::new(CountingClock {
+                reads: Cell::new(0),
+                now: garcon_js::date_parse::date_parse(TIMESTAMP).unwrap(),
+            });
+            let mut options = fixture.options_for(pathstr(&fixture.launcher), false);
+            options.clock = Some(clock.clone());
+            let service = CliUpdateService::new(options);
+
+            assert_eq!(
+                service.start_update().await.unwrap().run.state,
+                State::Running
+            );
+            assert_eq!(settled(&service).await.run.state, State::Succeeded);
+            // Initial inspection, start, one installer output line, finish,
+            // and the inspection that fetches the settled status.
+            assert_eq!(clock.reads.get(), 5);
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn starts_one_run_for_concurrent_requests() {
     LocalSet::new()
         .run_until(async {
