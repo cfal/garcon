@@ -1,7 +1,17 @@
-use std::{cell::RefCell, io};
+use std::{
+    cell::{Cell, RefCell},
+    io,
+};
 
 use garcon_base::event_loop::spawn_started;
-use tokio::{sync::mpsc, task::LocalSet};
+use garcon_interface::host::AgentLogger;
+use garcon_js::json::Opaque;
+use indexmap::IndexMap;
+use tokio::{
+    sync::{mpsc, oneshot},
+    task::LocalSet,
+    time::timeout,
+};
 
 use crate::{
     indexer::IndexerWorker,
@@ -17,6 +27,8 @@ type IndexerCommand = Command<IndexerRequest, IndexerEvent>;
 
 thread_local! {
     static STARTUP_REPLIES: RefCell<Option<mpsc::UnboundedSender<IndexerCommand>>> =
+        const { RefCell::new(None) };
+    static RETRY_REPLIES: RefCell<Option<mpsc::UnboundedSender<IndexerCommand>>> =
         const { RefCell::new(None) };
 }
 
@@ -64,10 +76,10 @@ fn hold_startup_replies(epoch: u64) -> io::Result<IndexerWorker> {
     )
 }
 
-fn flaky_counts(epoch: u64) -> io::Result<IndexerWorker> {
+fn hold_count_snapshots(epoch: u64) -> io::Result<IndexerWorker> {
+    let held = RETRY_REPLIES.with(|slot| slot.take()).unwrap();
     SearchWorker::spawn("test-counts", epoch, "WORKER_TIMEOUT", move |mut rx, _| {
         let mut db = None;
-        let mut bad_snapshot = true;
         while let Some(command) = rx.blocking_recv() {
             let close = matches!(command.request, IndexerRequest::Close);
             let result = match command.request {
@@ -78,12 +90,10 @@ fn flaky_counts(epoch: u64) -> io::Result<IndexerWorker> {
                         recreated: opened.recreated,
                     })
                 }
-                IndexerRequest::StatusSnapshot if std::mem::replace(&mut bad_snapshot, false) => {
-                    Err(WorkerFailure::new("INDEXER_INTERNAL", true).into())
+                IndexerRequest::StatusSnapshot => {
+                    held.send(command).ok().unwrap();
+                    continue;
                 }
-                IndexerRequest::StatusSnapshot => Ok(IndexerEvent::Status {
-                    counts: empty_counts(),
-                }),
                 IndexerRequest::Close => {
                     close_search_database(db.take().unwrap()).unwrap();
                     Ok(IndexerEvent::Closed)
@@ -185,8 +195,10 @@ async fn a_failed_count_readback_never_publishes_ready_before_retry() {
         .run_until(async {
             let dir = directory();
             let mut service = service(dir.path(), Rc::new(Logs::default()));
+            let (sender, mut held) = mpsc::unbounded_channel();
+            RETRY_REPLIES.with(|slot| slot.replace(Some(sender)));
             Rc::get_mut(&mut service).unwrap().indexer = WorkerSlot::new(
-                flaky_counts,
+                hold_count_snapshots,
                 IndexerRequest::Open,
                 || IndexerRequest::Close,
                 |event| matches!(event, IndexerEvent::Opened { .. }),
@@ -200,14 +212,58 @@ async fn a_failed_count_readback_never_publishes_ready_before_retry() {
             let signal = CancellationToken::new();
             service.enable(&signal).await.unwrap();
             service.begin_resync(0).unwrap().complete().unwrap();
-            eventually(|| service.status.borrow().retry_armed).await;
+            // Failing the first snapshot after resync leaves the timer as the only refresh trigger.
+            let first = timeout(Duration::from_secs(10), held.recv())
+                .await
+                .expect("startup did not request counts")
+                .unwrap();
+            assert!(matches!(first.request, IndexerRequest::StatusSnapshot));
+            first
+                .reply
+                .send
+                .try_send((
+                    first.identity,
+                    Err(WorkerFailure::new("INDEXER_INTERNAL", true).into()),
+                ))
+                .unwrap();
+            let retry = timeout(Duration::from_secs(10), held.recv())
+                .await
+                .expect("retry did not request counts")
+                .expect("retry fixture closed before delivering the request");
+            assert!(matches!(retry.request, IndexerRequest::StatusSnapshot));
             assert!(!records.borrow().contains(&TranscriptSearchPhase::Ready));
             assert!(service.status.borrow().counts_dirty);
+            retry
+                .reply
+                .send
+                .try_send((
+                    retry.identity,
+                    Ok(IndexerEvent::Status {
+                        counts: empty_counts(),
+                    }),
+                ))
+                .unwrap();
             eventually(|| service.status().phase == TranscriptSearchPhase::Ready).await;
             assert!(!service.status.borrow().counts_dirty);
             service.close().await;
         })
         .await;
+}
+
+#[derive(Default)]
+struct RefreshFailureProbe(Cell<Option<Box<dyn FnOnce()>>>);
+
+impl AgentLogger for RefreshFailureProbe {
+    fn debug(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
+    fn info(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
+    fn warn(&self, _: &str, _: Option<&IndexMap<String, Opaque>>) {}
+    fn error(&self, message: &str, _: Option<&IndexMap<String, Opaque>>) {
+        if message == "Transcript search status refresh failed."
+            && let Some(observe) = self.0.take()
+        {
+            observe();
+        }
+    }
 }
 
 #[tokio::test]
@@ -217,7 +273,8 @@ async fn a_panicked_status_refresh_lets_the_next_note_publish_counts() {
     LocalSet::new()
         .run_until(async {
             let dir = directory();
-            let service = service(dir.path(), Rc::new(Logs::default()));
+            let probe = Rc::new(RefreshFailureProbe::default());
+            let service = service(dir.path(), probe.clone());
             let totals = Rc::new(RefCell::new(Vec::new()));
             let listener = totals.clone();
             let _listen = service.on_status_changed(Rc::new(move |status| {
@@ -227,15 +284,28 @@ async fn a_panicked_status_refresh_lets_the_next_note_publish_counts() {
             service.begin_resync(0).unwrap().complete().unwrap();
             eventually(|| service.status().phase == TranscriptSearchPhase::Ready).await;
             eventually(|| !service.status.borrow().active).await;
+            let (failed, failure) = oneshot::channel();
+            let weak_service = Rc::downgrade(&service);
+            probe.0.set(Some(Box::new(move || {
+                let service = weak_service.upgrade().unwrap();
+                let state = {
+                    let status = service.status.borrow();
+                    (status.active, status.counts_dirty, status.retry_armed)
+                };
+                let next_note = service.set_catalog_chat_total(3);
+                let _ = failed.send((state, next_note));
+            })));
             {
                 let _fault = test_fault::arm_once("search.status_refresh");
                 service.note_durable();
-                eventually(|| !service.status.borrow().active).await;
+                let (state, next_note) = timeout(Duration::from_secs(10), failure)
+                    .await
+                    .expect("status refresh failure was not reported")
+                    .unwrap();
+                // Observe the failed refresh and issue the next note before the timer can run.
+                assert_eq!(state, (false, true, true));
+                next_note.unwrap();
             }
-            // Only the planted panic leaves the counts dirty with a retry armed.
-            assert!(service.status.borrow().counts_dirty);
-            assert!(service.status.borrow().retry_armed);
-            service.set_catalog_chat_total(3).unwrap();
             eventually(|| totals.borrow().last() == Some(&3)).await;
             assert!(!service.status.borrow().counts_dirty);
             service.close().await;

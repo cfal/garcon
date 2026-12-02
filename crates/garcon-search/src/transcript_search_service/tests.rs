@@ -1110,6 +1110,7 @@ async fn tlv5_search_08_svc_07_grace_exhaustion_quarantines_only_its_reader() {
             }
             tokio::time::advance(deadline).await;
             assert_eq!(stalled.await.unwrap_err().to_string(), "SEARCH_TIMEOUT");
+            assert_eq!(service.status().phase, TranscriptSearchPhase::Degraded);
             tokio::time::resume();
             assert_eq!(service.query_stats().timed_out, 1);
             {
@@ -1149,7 +1150,6 @@ async fn tlv5_search_08_svc_07_grace_exhaustion_quarantines_only_its_reader() {
                     .chat_id,
                 CHAT
             );
-            eventually(|| service.status().phase == TranscriptSearchPhase::Degraded).await;
             eventually(|| {
                 logs.0
                     .borrow()
