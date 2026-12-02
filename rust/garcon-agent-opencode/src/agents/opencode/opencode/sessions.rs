@@ -1,4 +1,4 @@
-use garcon_base::panic_containment::{defer, test_fault};
+use garcon_base::panic_containment::{contain_future, contain_sync, defer, test_fault};
 use garcon_contract::chat_modes::PermissionMode;
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode as Code},
@@ -378,15 +378,64 @@ impl OpenCodeRuntime {
                     .shift_remove(&session);
             }
         });
+        // An abort that never settles must not leave the turn deferring its
+        // terminal or refusing steering: recover as the original's catch does.
+        let recover = defer({
+            let runtime = self.clone();
+            let session = session.clone();
+            let turn = turn.clone();
+            let id = id.to_owned();
+            move || {
+                let _ = contain_sync("opencode.session_abort.recover", || {
+                    runtime.recover_unsettled_abort(&id, &session, &turn);
+                });
+            }
+        });
         let runtime = self.clone();
         let id = id.to_owned();
         spawn_local(async move {
-            test_fault::maybe_panic("opencode.session_abort");
-            let result = runtime.abort_running_session(&id, &session, &turn).await;
+            let mut recover = recover;
+            let aborted = contain_future("opencode.session_abort", async {
+                test_fault::maybe_panic("opencode.session_abort");
+                runtime.abort_running_session(&id, &session, &turn).await
+            })
+            .await;
+            let result = match aborted {
+                Ok(result) => {
+                    recover.disarm();
+                    result
+                }
+                Err(report) => {
+                    report.warn_agent(
+                        runtime.logger.as_ref(),
+                        "OpenCode session abort failed",
+                        &[("agentSessionId", json!(id))],
+                    );
+                    recover.run_now();
+                    false
+                }
+            };
             release.run_now();
             let _ = send.send(result);
         });
         pending.boxed_local()
+    }
+
+    /// Lets a turn whose abort task ended without settling finish again.
+    fn recover_unsettled_abort(
+        &self,
+        id: &str,
+        session: &OpenCodeSession,
+        turn: &super::super::turn_events::OpenCodeTurnContext,
+    ) {
+        {
+            let mut data = session.borrow_mut();
+            if data.turn != *turn || data.aborting != Some(true) {
+                return;
+            }
+            data.aborting = Some(false);
+        }
+        self.release_deferred_terminal(id, session);
     }
 
     async fn abort_running_session(
@@ -432,6 +481,7 @@ impl OpenCodeRuntime {
                 .await
         }
         .await;
+        test_fault::maybe_panic("opencode.session_abort.settle");
         session.borrow_mut().aborting = Some(false);
         if let Err(failure) = result {
             runtime.logger.warn(

@@ -696,6 +696,8 @@ impl OpenCodeRuntime {
                 data.provider_work_requires_quiescence =
                     matches!(source, RetiredSource::EventStream);
                 data.status = SessionStatus::Completed;
+                // A completed turn no longer has an abort to wait for.
+                data.aborting = data.aborting.map(|_| false);
                 data.last_activity_at = self.now();
                 data.turn.clone()
             };

@@ -432,3 +432,87 @@ async fn a_panicking_abort_task_lets_a_later_stop_abort_the_session() {
         })
         .await;
 }
+
+#[tokio::test(start_paused = true)]
+async fn after_a_panicking_abort_task_the_turn_finishes_steers_and_retires() {
+    LocalSet::new()
+        .run_until(async {
+            let mut instance = InstanceFixture::new(true);
+            let idle =
+                super::idle_retirement::IdleRuntime::start_instances(&[&instance], None, 5000);
+            let runtime = idle.runtime.clone();
+            let provider = stream_for(&instance);
+            connect(&provider);
+            let prompt = HeldReply::install(&instance.client.prompt_reply);
+            let events = Events::default();
+            let outcome = resume(&runtime, SESSION, "run-a", &events, false);
+            let parameters = next_prompt(&mut instance).await;
+            provider.send(prompt_part(&parameters, "user-a")).unwrap();
+            flush_events(&runtime, &provider).await;
+
+            let fault = test_fault::arm_once("opencode.session_abort");
+            assert!(!runtime.abort(SESSION).await);
+            drop(fault);
+            assert!(
+                runtime.steering.capture_target(SESSION).is_some(),
+                "steering is accepted again"
+            );
+
+            let info = completion("assistant-a", "user-a", None);
+            provider.send(assistant_event(&info)).unwrap();
+            flush_events(&runtime, &provider).await;
+            prompt.success(response(&info)).await;
+            timeout(LIMIT, outcome).await.unwrap().unwrap().unwrap();
+            assert_eq!(terminals(&events), [None::<String>]);
+
+            idle.check_at(30_000).await;
+            assert_eq!(instance.closed.get(), 1, "idle retirement is not blocked");
+            runtime.shutdown().await;
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_terminal_deferred_during_a_failed_abort_is_delivered() {
+    LocalSet::new()
+        .run_until(async {
+            let mut instance = InstanceFixture::new(true);
+            let runtime = runtime(&[&instance]);
+            let provider = stream_for(&instance);
+            connect(&provider);
+            let prompt = HeldReply::install(&instance.client.prompt_reply);
+            let abort = HeldReply::install(&instance.client.abort_reply);
+            let events = Events::default();
+            let outcome = resume(&runtime, SESSION, "run-a", &events, false);
+            let parameters = next_prompt(&mut instance).await;
+            provider.send(prompt_part(&parameters, "user-a")).unwrap();
+            flush_events(&runtime, &provider).await;
+
+            let stopping = runtime.abort(SESSION);
+            next_request(&mut instance, OpenCodeRequest::SessionAbort).await;
+            let info = completion("assistant-a", "user-a", None);
+            provider.send(assistant_event(&info)).unwrap();
+            flush_events(&runtime, &provider).await;
+            prompt.success(response(&info)).await;
+            assert!(
+                terminals(&events).is_empty(),
+                "the abort defers the terminal"
+            );
+            assert!(runtime.is_running(SESSION));
+
+            let fault = test_fault::arm_once("opencode.session_abort.settle");
+            abort
+                .send(Ok(OpenCodeSdkResult::failure(
+                    json!({"message":"abort rejected"}),
+                    500,
+                )))
+                .await;
+            assert!(!timeout(LIMIT, stopping).await.unwrap());
+            drop(fault);
+            assert_eq!(terminals(&events), [None::<String>]);
+            assert!(!runtime.is_running(SESSION));
+            timeout(LIMIT, outcome).await.unwrap().unwrap().unwrap();
+            runtime.shutdown().await;
+        })
+        .await;
+}

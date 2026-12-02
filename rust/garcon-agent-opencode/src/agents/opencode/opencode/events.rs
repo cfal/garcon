@@ -68,6 +68,8 @@ impl OpenCodeRuntime {
             session.provider_work_requires_quiescence =
                 open_code_turn_requires_provider_quiescence(&session.turn);
             session.status = SessionStatus::Completed;
+            // A completed turn no longer has an abort to wait for.
+            session.aborting = session.aborting.map(|_| false);
             session.last_activity_at = self.now();
             session.turn.clone()
         };
@@ -126,6 +128,7 @@ impl OpenCodeRuntime {
                         session.provider_work_requires_quiescence =
                             open_code_turn_requires_provider_quiescence(&route.turn);
                         session.status = SessionStatus::Completed;
+                        session.aborting = session.aborting.map(|_| false);
                         session.last_activity_at = self.now();
                     }
                     self.decisions.cancel_for_session(id, "cancelled");
