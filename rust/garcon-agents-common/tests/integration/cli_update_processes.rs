@@ -3,6 +3,7 @@
 use std::{
     cell::{Cell, RefCell},
     fs,
+    future::Future,
     os::unix::fs::{PermissionsExt, symlink},
     path::{Path, PathBuf},
     rc::Rc,
@@ -43,6 +44,7 @@ use indexmap::IndexMap;
 use serde_json::{Value, json};
 use tempfile::{TempDir, tempdir};
 use tokio::{
+    sync::oneshot,
     task::LocalSet,
     time::{sleep, timeout},
 };
@@ -156,6 +158,33 @@ impl Fixture {
         self.service_for(pathstr(&self.launcher), false)
     }
 
+    fn service_with_held_target(&self) -> (CliUpdateService, impl FnOnce()) {
+        let (release, held) = oneshot::channel();
+        let held = RefCell::new(Some(held));
+        let calls = Rc::new(Cell::new(0));
+        let mut options = self.options_for(pathstr(&self.launcher), false);
+        let target = options.target;
+        options.target = Rc::new({
+            let calls = calls.clone();
+            move || {
+                calls.set(calls.get() + 1);
+                let held = held.borrow_mut().take();
+                let target = target();
+                async move {
+                    if let Some(held) = held {
+                        held.await?;
+                    }
+                    target.await
+                }
+                .boxed_local()
+            }
+        });
+        (CliUpdateService::new(options), move || {
+            assert_eq!(calls.get(), 1, "both requests must share one resolution");
+            release.send(()).unwrap();
+        })
+    }
+
     fn service_for(&self, command: &str, bundled: bool) -> CliUpdateService {
         CliUpdateService::new(self.options_for(command, bundled))
     }
@@ -188,6 +217,19 @@ impl Fixture {
             ))),
         }
     }
+}
+
+async fn join_held<F: Future>(
+    first: F,
+    second: F,
+    release: impl FnOnce(),
+) -> (F::Output, F::Output) {
+    let mut first = std::pin::pin!(first);
+    assert!(futures::poll!(&mut first).is_pending());
+    let mut second = std::pin::pin!(second);
+    assert!(futures::poll!(&mut second).is_pending());
+    release();
+    tokio::join!(first, second)
 }
 
 #[tokio::test]
@@ -891,8 +933,9 @@ async fn starts_one_run_for_concurrent_requests() {
         .run_until(async {
             let fixture = Fixture::new();
             fixture.npm(AFTER, &fixture.install(AFTER));
-            let service = fixture.service();
-            let (first, second) = tokio::join!(service.start_update(), service.start_update());
+            let (service, release) = fixture.service_with_held_target();
+            let (first, second) =
+                join_held(service.start_update(), service.start_update(), release).await;
             for result in [first.unwrap(), second.unwrap()] {
                 assert_eq!(result.run.state, State::Running);
                 assert_eq!(result.run.started_at.as_deref(), Some(TIMESTAMP));
@@ -1119,8 +1162,9 @@ async fn shares_one_inspection_between_concurrent_status_reads() {
                 ),
             );
             fixture.npm(AFTER, &fixture.install(AFTER));
-            let service = fixture.service();
-            let (first, second) = tokio::join!(status(&service, false), status(&service, false));
+            let (service, release) = fixture.service_with_held_target();
+            let (first, second) =
+                join_held(status(&service, false), status(&service, false), release).await;
             assert_eq!(fs::read_to_string(calls).unwrap(), "probe\n");
             assert_eq!(first, second);
         })
@@ -1361,12 +1405,14 @@ async fn a_panicking_inspection_fails_every_sharing_reader_and_the_next_status_i
         .run_until(async {
             let fixture = Fixture::new();
             fixture.npm(AFTER, &fixture.install(AFTER));
-            let service = fixture.service();
+            let (service, release) = fixture.service_with_held_target();
             let fault = test_fault::arm_once("cli_update.inspect");
-            let (first, second) = tokio::join!(
+            let (first, second) = join_held(
                 service.status(status_request()),
-                service.status(status_request())
-            );
+                service.status(status_request()),
+                release,
+            )
+            .await;
             drop(fault);
             let first = contained(first, "cli_update.inspect");
             assert_eq!(contained(second, "cli_update.inspect"), first);
@@ -1383,9 +1429,10 @@ async fn a_panicking_start_fails_every_concurrent_request_and_the_next_update_st
         .run_until(async {
             let fixture = Fixture::new();
             fixture.npm(AFTER, &fixture.install(AFTER));
-            let service = fixture.service();
+            let (service, release) = fixture.service_with_held_target();
             let fault = test_fault::arm_once("cli_update.begin");
-            let (first, second) = tokio::join!(service.start_update(), service.start_update());
+            let (first, second) =
+                join_held(service.start_update(), service.start_update(), release).await;
             drop(fault);
             let first = contained(first, "cli_update.begin");
             assert_eq!(contained(second, "cli_update.begin"), first);

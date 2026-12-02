@@ -981,11 +981,22 @@ async fn a_termination_that_panics_fails_every_abort_and_a_later_turn_on_the_ses
                     Rc::new(ManualClock::new(0)),
                     DEFAULT_TIMINGS,
                 );
-                let start = request(root.path(), "hold", Rc::default(), Rc::new(Notify::new()));
+                let start = request(
+                    root.path(),
+                    "hold-exit",
+                    Rc::default(),
+                    Rc::new(Notify::new()),
+                );
                 let started = runtime.start_session(start).await.unwrap();
+                wait_for_marker(root.path(), "first-ready").await;
                 let id = started.agent_session_id;
                 let fault = test_fault::arm_once("amp_cli.termination");
-                let (first, second) = tokio::join!(runtime.abort(&id), runtime.abort(&id));
+                let mut first = std::pin::pin!(runtime.abort(&id));
+                assert!(futures::poll!(&mut first).is_pending());
+                let mut second = std::pin::pin!(runtime.abort(&id));
+                assert!(futures::poll!(&mut second).is_pending());
+                fs::write(root.path().join("allow-exit"), "").await.unwrap();
+                let (first, second) = tokio::join!(first, second);
                 drop(fault);
                 for result in [first, second] {
                     assert_eq!(
@@ -1003,7 +1014,7 @@ async fn a_termination_that_panics_fails_every_abort_and_a_later_turn_on_the_ses
                             resumed.clone(),
                             Rc::new(Notify::new()),
                         ),
-                        agent_session_id: id,
+                        agent_session_id: id.clone(),
                     })
                     .await
                     .unwrap();

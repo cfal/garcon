@@ -1375,18 +1375,26 @@ setInterval(() => {}, 10000);
 
     pub(super) async fn a_panicking_exit_observation_fails_every_waiter_and_spares_the_next_command()
      {
-        let spawn = || {
+        let spawn = |script| {
             let mut command = Command::new("sh");
             command
-                .args(["-c", "exit 3"])
-                .stdin(std::process::Stdio::null())
+                .args(["-c", script])
+                .stdin(std::process::Stdio::piped())
                 .stdout(std::process::Stdio::null())
                 .stderr(std::process::Stdio::null());
             AcpCommand::spawn(&mut command, None, Into::into).unwrap()
         };
-        let failing = spawn();
+        let failing = spawn("read -r release && exit 3");
         let fault = garcon_base::panic_containment::test_fault::arm_once("acp.transport.exit");
-        let (first, second) = within(async { tokio::join!(failing.wait(), failing.wait()) }).await;
+        let mut first = failing.wait();
+        assert!(futures::poll!(&mut first).is_pending());
+        let mut second = failing.wait();
+        assert!(futures::poll!(&mut second).is_pending());
+        let stdin = failing.process.stdin().unwrap();
+        if let FrameFlush::Pending(flushed) = write_frame(&stdin, b"release\n", true).unwrap() {
+            within(flushed).await.unwrap();
+        }
+        let (first, second) = within(async { tokio::join!(first, second) }).await;
         drop(fault);
         for result in [first, second] {
             assert_eq!(
@@ -1394,7 +1402,7 @@ setInterval(() => {}, 10000);
                 "acp.transport.exit panicked: test fault at acp.transport.exit"
             );
         }
-        assert_eq!(within(spawn().wait()).await.unwrap(), 3);
+        assert_eq!(within(spawn("exit 3").wait()).await.unwrap(), 3);
     }
 
     pub(super) async fn dropping_a_command_whose_exit_observation_failed_still_terminates_it() {
