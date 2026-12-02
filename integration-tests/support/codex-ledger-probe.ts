@@ -67,6 +67,8 @@ export async function runCodexLedgerProbe(binary: string, root: string): Promise
     const failingHome = readFileSync(failure, 'utf8');
     unlinkSync(failure);
     env = { ...env, CODEX_HOME: failingHome };
+    // Codex falls back to defaults at startup but retains CLI overrides.
+    args.push('--config', 'features.plugins=false');
   }
   const child = Bun.spawn([binary, ...args], {
     env, stdin: isAppServer ? 'pipe' : 'inherit', stdout: 'inherit', stderr: 'inherit',

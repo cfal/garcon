@@ -57,6 +57,7 @@ export async function startScriptedCodexTestEnvironment(options: {
     environment = await startLiveCodexTestEnvironment({
       upstreamUrl: model.responsesUrl,
       testingKey: `garcon-scripted-codex-${crypto.randomUUID()}`,
+      gitTransport: 'file-only',
       toolMode: options.toolMode,
       supportedTools: options.supportedTools,
       model: options.model ?? codexRequestModel(),

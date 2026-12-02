@@ -94,6 +94,7 @@ interface LiveCodexTestEnvironmentOptions {
   // Scripted-model environments proxy to a local fake, so any placeholder key works and no
   // credential needs to exist in the environment.
   testingKey?: string;
+  gitTransport?: 'file-only';
   toolMode?: CodexTestToolMode;
   model?: string;
 }
@@ -195,6 +196,21 @@ async function removeProxyRoot(root: string, testingKey: string): Promise<void> 
   if (scanError) throw scanError;
 }
 
+async function assertNoDeniedGitTransport(tracePath: string): Promise<void> {
+  const trace = Bun.file(tracePath);
+  if (!(await trace.exists())) return;
+  const invocations = new Map<string, string[]>();
+  for (const line of (await trace.text()).trimEnd().split('\n')) {
+    if (!line) continue;
+    const event = JSON.parse(line) as { event: string; sid: string; argv?: string[]; fmt?: string };
+    if (event.event === 'start' && event.argv) invocations.set(event.sid, event.argv);
+    if (event.event === 'error' && event.fmt === "transport '%s' not allowed") {
+      const command = invocations.get(event.sid)?.join(' ');
+      throw new Error(`Scripted Codex attempted a non-file Git transport${command ? `: ${command}` : '.'}`);
+    }
+  }
+}
+
 export async function startLiveCodexTestEnvironment(
   options: LiveCodexTestEnvironmentOptions = {},
 ): Promise<LiveCodexTestEnvironment> {
@@ -247,9 +263,16 @@ export async function startLiveCodexTestEnvironment(
     throw error;
   }
 
+  const gitTracePath = options.gitTransport === 'file-only' ? join(root, 'git-events.jsonl') : undefined;
   const serverEnvironment = {
     GARCON_CODEX_CLI: CODEX_BINARY,
     PATH: `${dirname(nodeBinary)}:${SYSTEM_PATH}`,
+    // Trace2 makes transport denials visible even when Codex handles Git's error internally.
+    ...(gitTracePath ? {
+      GIT_ALLOW_PROTOCOL: 'file',
+      GIT_TRACE2_EVENT: gitTracePath,
+      GIT_TEXTDOMAINDIR: root,
+    } : {}),
   };
 
   return {
@@ -299,6 +322,13 @@ export async function startLiveCodexTestEnvironment(
         await stopProxy(child, proxyBaseUrl);
       } catch (error) {
         errors.push(error);
+      }
+      if (gitTracePath) {
+        try {
+          await assertNoDeniedGitTransport(gitTracePath);
+        } catch (error) {
+          errors.push(error);
+        }
       }
       try {
         await removeProxyRoot(root, testingKey);
