@@ -74,6 +74,9 @@ url = "2"
 
 [workspace.lints.clippy]
 await_holding_refcell_ref = "deny"
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
 
 # Builds the shipped artifacts. Tests and the parity gate stay on the default
 # release profile, since LTO-linking every test binary would multiply their
