@@ -2,6 +2,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { IntegrationDirectories } from './integration-fixture.js';
+import { completeJsonLines } from './json-lines.js';
 import type { ObservedLedgerRow } from './ledger-observations.js';
 
 const FORWARDER_PATH = fileURLToPath(
@@ -74,14 +75,6 @@ async function readProbeEntries(path: string): Promise<LiveClaudeProbeEntry[]> {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
     throw error;
   }
-}
-
-// The forwarder appends each record as one line while the test polls, so the
-// segment after the last newline may be a record that is still being written.
-function completeJsonLines<T>(text: string): T[] {
-  const lines = text.split('\n');
-  lines.pop();
-  return lines.filter(Boolean).map((line) => JSON.parse(line) as T);
 }
 
 async function waitForProbeEntry<T extends LiveClaudeProbeEntry>(

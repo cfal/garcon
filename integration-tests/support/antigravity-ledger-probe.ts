@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { fileURLToPath } from 'node:url';
 import type { IntegrationFixture, IntegrationFixtureOptions } from './integration-fixture.js';
+import { completeJsonLines } from './json-lines.js';
 import type { ScriptedAntigravityTestEnvironment } from './scripted-antigravity.js';
 
 interface StoredRow {
@@ -85,9 +86,11 @@ export async function watchAntigravityLedger(fixture: IntegrationFixture, chatId
   return path;
 }
 
-export async function antigravityObservations(fixture: IntegrationFixture): Promise<Observation[]> {
+export async function antigravityObservations(
+  fixture: Pick<IntegrationFixture, 'executionDirs'>,
+): Promise<Observation[]> {
   const log = await readFile(join(fixture.executionDirs.home, 'agy-ledger-observations.jsonl'), 'utf8');
-  return log.trim().split('\n').map(line => JSON.parse(line) as Observation);
+  return completeJsonLines<Observation>(log);
 }
 
 // Waits until the probe has recorded an observation of this kind.
@@ -105,9 +108,11 @@ export async function antigravityObservation(
   }
 }
 
-export async function antigravityAcpFrames(fixture: IntegrationFixture): Promise<(AcpFrame & { source: string })[]> {
+export async function antigravityAcpFrames(
+  fixture: Pick<IntegrationFixture, 'executionDirs'>,
+): Promise<(AcpFrame & { source: string })[]> {
   const log = await readFile(join(fixture.executionDirs.home, 'agy-ledger-frames.jsonl'), 'utf8');
-  return log.trim().split('\n').map(line => JSON.parse(line) as AcpFrame & { source: string });
+  return completeJsonLines<AcpFrame & { source: string }>(log);
 }
 
 // A prompt at least this wide is held while `agy-hold-prompt` exists, before the rest of it is written.

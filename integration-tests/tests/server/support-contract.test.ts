@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ProtocolError } from 'puppeteer-core';
+import { antigravityAcpFrames, antigravityObservations } from '../../support/antigravity-ledger-probe.js';
 import { BoundedLog } from '../../support/bounded-log.js';
 import { Deferred, withTimeout } from '../../support/deferred.js';
 import { FakeAnthropicServer } from '../../support/fake-anthropic-server.js';
@@ -518,6 +519,47 @@ describe('integration support contracts', () => {
       await child.exited;
       await reader.cancel();
       reader.releaseLock();
+    }
+  });
+
+  test('reads only newline-terminated Antigravity ledger observations while the probe appends', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'garcon-agy-probe-'));
+    try {
+      const fixture = {
+        executionDirs: { root: home, config: home, workspace: home, project: home, home },
+      } satisfies Pick<IntegrationFixture, 'executionDirs'>;
+      const path = join(home, 'agy-ledger-observations.jsonl');
+      const initialize = JSON.stringify({ method: 'initialize', source: 'synthetic-source', texts: [], rows: [] });
+      const prompt = JSON.stringify({
+        method: 'session/prompt', source: 'synthetic-source', texts: ['Synthetic prompt'], rows: [],
+      });
+      // A read that lands inside an append sees the record cut inside a string.
+      const torn = prompt.slice(0, prompt.indexOf('Synthetic prompt') + 'Synthetic '.length);
+      await writeFile(path, `${initialize}\n${torn}`);
+      expect(await antigravityObservations(fixture)).toEqual([JSON.parse(initialize)]);
+      await writeFile(path, `${initialize}\n${prompt}\n`);
+      expect(await antigravityObservations(fixture)).toEqual([JSON.parse(initialize), JSON.parse(prompt)]);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  test('reads only newline-terminated Antigravity ACP frames while the probe appends', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'garcon-agy-probe-'));
+    try {
+      const fixture = {
+        executionDirs: { root: home, config: home, workspace: home, project: home, home },
+      } satisfies Pick<IntegrationFixture, 'executionDirs'>;
+      const path = join(home, 'agy-ledger-frames.jsonl');
+      const update = JSON.stringify({ source: 'synthetic-source', kind: 'update', update: 'agent_message_chunk', rows: [] });
+      const reply = JSON.stringify({ source: 'synthetic-source', kind: 'reply', stopReason: 'end_turn', rows: [] });
+      const torn = reply.slice(0, reply.indexOf('end_turn') + 'end_'.length);
+      await writeFile(path, `${update}\n${torn}`);
+      expect(await antigravityAcpFrames(fixture)).toEqual([JSON.parse(update)]);
+      await writeFile(path, `${update}\n${reply}\n`);
+      expect(await antigravityAcpFrames(fixture)).toEqual([JSON.parse(update), JSON.parse(reply)]);
+    } finally {
+      await rm(home, { recursive: true, force: true });
     }
   });
 
