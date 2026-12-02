@@ -32,7 +32,9 @@ use garcon_ledger::{
 use serde::Deserialize;
 use tokio_util::sync::CancellationToken;
 
-use crate::{chat_list_projector::ChatListProjector, transcript_rendering::TranscriptRendering};
+use crate::{
+    chat_list_projector::ChatListProjector, transcript_rendering::TranscriptRenderingWorker,
+};
 
 pub use data_url_redaction::redact_data_url;
 
@@ -182,7 +184,7 @@ pub struct TranscriptExportRequest {
 pub struct TranscriptExportService {
     summaries: Rc<ChatListProjector>,
     transcripts: Rc<TranscriptViewReader>,
-    rendering: Rc<dyn TranscriptRendering>,
+    rendering: Rc<TranscriptRenderingWorker>,
     clock: Rc<dyn Clock>,
 }
 
@@ -190,7 +192,7 @@ impl TranscriptExportService {
     pub fn new(
         summaries: Rc<ChatListProjector>,
         transcripts: Rc<TranscriptViewReader>,
-        rendering: Rc<dyn TranscriptRendering>,
+        rendering: Rc<TranscriptRenderingWorker>,
         clock: Rc<dyn Clock>,
     ) -> Self {
         Self {

@@ -13,16 +13,6 @@ use tokio_util::sync::CancellationToken;
 use crate::shares::{render_stored_share, upgrade_share};
 use crate::transcript_export::{TranscriptExportDocumentRequest, render_stored_export};
 
-#[async_trait::async_trait(?Send)]
-pub trait TranscriptRendering {
-    async fn render_transcript_export(
-        &self,
-        request: TranscriptExportDocumentRequest,
-        rows: Vec<StoredLedgerRow>,
-        signal: Option<&CancellationToken>,
-    ) -> TaskWorkerResult<Vec<u8>>;
-}
-
 pub struct TranscriptRenderingWorker(TaskWorker<RenderTask, StoredLedgerRow, Rendered>);
 
 enum RenderTask {
@@ -64,17 +54,8 @@ impl TranscriptRenderingWorker {
     pub fn close(&self) {
         self.0.close();
     }
-}
 
-impl Default for TranscriptRenderingWorker {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-#[async_trait::async_trait(?Send)]
-impl TranscriptRendering for TranscriptRenderingWorker {
-    async fn render_transcript_export(
+    pub async fn render_transcript_export(
         &self,
         request: TranscriptExportDocumentRequest,
         rows: Vec<StoredLedgerRow>,
@@ -88,6 +69,12 @@ impl TranscriptRendering for TranscriptRenderingWorker {
             Rendered::Export(bytes) => Ok(bytes),
             _ => Err("Transcript rendering worker sent an invalid result".into()),
         }
+    }
+}
+
+impl Default for TranscriptRenderingWorker {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
