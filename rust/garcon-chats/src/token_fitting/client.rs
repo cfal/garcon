@@ -8,7 +8,7 @@ use garcon_contract::{chat_types::ChatMessage, transcript_seed::CarriedContext};
 use garcon_ledger::codec::StoredLedgerRow;
 use tokio_util::sync::CancellationToken;
 
-use crate::handoff_artifact::{HandoffFitting, HandoffRenderRequest, RenderedHandoffArtifact};
+use crate::handoff_artifact::{HandoffRenderRequest, RenderedHandoffArtifact};
 
 use super::{
     carryover::{CarryoverAssessment, CompactionDestination, CompactionPromptFit},
@@ -133,9 +133,8 @@ impl TokenFitting for TokenFittingWorker {
     }
 }
 
-#[async_trait(?Send)]
-impl HandoffFitting for TokenFittingWorker {
-    async fn render_handoff_artifact(
+impl TokenFittingWorker {
+    pub async fn render_handoff_artifact(
         &self,
         request: HandoffRenderRequest,
         rows: Vec<StoredLedgerRow>,

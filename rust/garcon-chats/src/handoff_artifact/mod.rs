@@ -35,7 +35,8 @@ use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    chat_list_projector::ChatListProjector, transcript_export::TranscriptExportChatMetadata,
+    chat_list_projector::ChatListProjector, token_fitting::client::TokenFittingWorker,
+    transcript_export::TranscriptExportChatMetadata,
 };
 
 #[derive(Debug, Clone, Deserialize)]
@@ -101,20 +102,10 @@ fn check_cancelled(stop: &CancellationToken) -> Result<(), TaskFailure> {
     Ok(())
 }
 
-#[async_trait::async_trait(?Send)]
-pub trait HandoffFitting {
-    async fn render_handoff_artifact(
-        &self,
-        request: HandoffRenderRequest,
-        rows: Vec<StoredLedgerRow>,
-        signal: Option<&CancellationToken>,
-    ) -> TaskWorkerResult<Option<RenderedHandoffArtifact>>;
-}
-
 pub struct HandoffArtifactService {
     summaries: Rc<ChatListProjector>,
     transcripts: Rc<TranscriptViewReader>,
-    fitting: Rc<dyn HandoffFitting>,
+    fitting: Rc<TokenFittingWorker>,
     clock: Rc<dyn Clock>,
 }
 
@@ -122,7 +113,7 @@ impl HandoffArtifactService {
     pub fn new(
         summaries: Rc<ChatListProjector>,
         transcripts: Rc<TranscriptViewReader>,
-        fitting: Rc<dyn HandoffFitting>,
+        fitting: Rc<TokenFittingWorker>,
         clock: Rc<dyn Clock>,
     ) -> Self {
         Self {
