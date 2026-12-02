@@ -15,7 +15,7 @@ const SYNTHETIC_ACCOUNTS = new Set([
 const START = String.raw`(?<![\w.~}$-])(?<!(?:^|\W)[A-Za-z]:)`;
 // A name that ends the path may not contain a dot, so file names such as C:\Users\file.txt and
 // template suffixes such as /home/garcon${suffix} are not names.
-const BARE_NAME = String.raw`([^/\\\s"'\`<>|:*?.$,;()[\]{}]+)(?=$|[\s"\`,;)\]}>]|'(?!\w))`;
+const BARE_NAME = String.raw`([^/\\\s"'\`<>|:*?.$,;()[\]{}]+)(?=$|[\s"\`,;:)\]}>]|'(?!\w))`;
 const UNIX_HOME = new RegExp(String.raw`${START}\/(?:home|Users)\/(?:([^/\\\s"'\`<>|:*?]+)(?=\/)|${BARE_NAME})`, 'g');
 // A Windows name may contain spaces and apostrophes when the separator after Users follows it.
 const WINDOWS_HOME = new RegExp(
@@ -42,6 +42,7 @@ test('recognises home directories by their account name', () => {
   expect(homeDirectoryAccounts('/home/garcon${suffix} C:\\Users\\file.txt C:\\Users\\.default')).toEqual([]);
   expect(homeDirectoryAccounts(String.raw`/home/literal\name ~/.config/x ~1.2.3/ a~b/c ~~strike~~`)).toEqual([]);
   expect(homeDirectoryAccounts(String.raw`PATH=/usr/bin:/home/demo/bin`)).toEqual(['demo']);
+  expect(homeDirectoryAccounts(String.raw`PATH=/home/demo:/usr/bin`)).toEqual(['demo']);
 });
 
 test('recognises bare, lowercase, tilde and spaced home directories', () => {
