@@ -65,7 +65,6 @@ use garcon_js::{
 use indexmap::IndexMap;
 use serde_json::{Value, json};
 use tokio::{
-    fs,
     io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWriteExt, BufReader},
     process::{Child, ChildStdin, ChildStdout, Command},
     sync::{Mutex, oneshot, watch},
@@ -242,30 +241,7 @@ pub async fn export_thread(
     let mut args = vec!["threads", "export"];
     args.extend_from_slice(AMP_DEFAULT_FLAGS);
     args.push(id);
-    let mut builder = tempfile::Builder::new();
-    builder.prefix("garcon-amp-export-");
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        builder.permissions(std::fs::Permissions::from_mode(0o700));
-    }
-    let directory = builder.tempdir_in(std::env::temp_dir())?;
-    let path = directory.path().join("stdout.json");
-    let file = fs::File::create(&path).await?.into_std().await;
-    let binary = config.binary()?;
-    let mut command = Command::new(&binary);
-    command
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::from(file))
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
-    if !cwd.is_empty() {
-        command.current_dir(cwd);
-    }
-    let child = command
-        .spawn()
-        .map_err(|error| spawn_failure(&binary, error))?;
+    let child = spawn_amp_command(&args, Some(cwd), false, config)?;
     let wait = child.wait_with_output();
     let output = match signal {
         Some(signal) => tokio::select! {
@@ -276,16 +252,13 @@ pub async fn export_thread(
         None => wait.await?,
     };
     check_signal(signal)?;
-    let stdout = fs::read(&path).await?;
-    let stdout = String::from_utf8_lossy(&stdout);
+    let stdout = String::from_utf8_lossy(&output.stdout);
     check_exit(
         exit_code(output.status),
         &stdout,
         &String::from_utf8_lossy(&output.stderr),
     )?;
-    let result = js_json::parse(&stdout).map_err(|_| "Amp thread export is not valid JSON".into());
-    let _ = fs::remove_dir_all(directory.keep()).await;
-    result
+    js_json::parse(&stdout).map_err(|_| "Amp thread export is not valid JSON".into())
 }
 
 pub async fn run_single_query(
