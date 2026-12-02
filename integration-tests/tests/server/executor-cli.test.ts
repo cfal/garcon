@@ -77,7 +77,8 @@ async function shellCommand(client: GarconTestClient, terminalId: string, attach
   await client.waitForEvent((message): message is Extract<PrimaryWsServerMessage, { type: 'terminal-output' }> => {
     if (message.type !== 'terminal-output' || message.attachmentId !== attachmentId) return false;
     output += message.data;
-    return output.includes(`\r\n${marker}\r\n`);
+    // The shell writes its next prompt separately after the fence, so only the prompt ends the command's output.
+    return new RegExp(`\r\n${marker}\r\n[$#] `).test(output);
   }, 'CLI shell command', { afterIndex: cursor, timeoutMs: 20_000 });
   return output;
 }
