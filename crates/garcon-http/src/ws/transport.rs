@@ -1,6 +1,6 @@
 //! Browser framing and client-facing outbound buffering.
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::future::poll_fn;
 use std::io;
 use std::mem::MaybeUninit;
@@ -25,11 +25,155 @@ pub(crate) enum SendResult {
     Dropped,
 }
 
+/// The only extension a browser upgrade negotiates. Without server context
+/// takeover every outgoing message is deflated from a reset state, so all
+/// sockets that negotiated it can be sent one shared deflated frame.
+pub(super) const PERMESSAGE_DEFLATE: &str =
+    "permessage-deflate; client_no_context_takeover; server_no_context_takeover";
+
 pub(crate) trait PrimaryTransport {
     fn send(&self, payload: Bytes) -> SendResult;
+    /// Sends one message of a broadcast. Transports that cannot reuse the
+    /// broadcast's shared encoding send the payload as a direct message.
+    fn send_broadcast(&self, message: &BroadcastText<'_>) -> SendResult {
+        self.send(message.payload.clone())
+    }
     fn buffered_amount(&self) -> usize;
     fn close(&self, close: BrowserClose);
     fn terminate(&self);
+}
+
+/// A text message published to many sockets. The deflated frame is encoded
+/// at most once, on first use, instead of once per subscribed socket.
+pub(crate) struct BroadcastText<'a> {
+    payload: &'a Bytes,
+    encoder: &'a SharedDeflate,
+    deflated: OnceCell<Option<Bytes>>,
+}
+
+impl<'a> BroadcastText<'a> {
+    pub(crate) fn new(payload: &'a Bytes, encoder: &'a SharedDeflate) -> Self {
+        Self {
+            payload,
+            encoder,
+            deflated: OnceCell::new(),
+        }
+    }
+
+    /// The complete wire frame for a socket that negotiated
+    /// [`PERMESSAGE_DEFLATE`], or `None` when shared encoding failed and each
+    /// socket must encode the message itself.
+    fn deflated_frame(&self) -> Option<&Bytes> {
+        self.deflated
+            .get_or_init(|| self.encoder.encode(self.payload).ok())
+            .as_ref()
+    }
+}
+
+/// Encodes broadcast frames with the same codec and options as a browser
+/// socket that negotiated [`PERMESSAGE_DEFLATE`], into memory instead of a
+/// socket. Deflate bytes depend on the codec's buffer history, so the frames
+/// can differ from a socket's own, but they inflate to the same text.
+#[derive(Default)]
+pub(crate) struct SharedDeflate {
+    codec: RefCell<Option<WebSocket<CapturedFrames>>>,
+    output: Rc<RefCell<BytesMut>>,
+    #[cfg(test)]
+    pub(super) encoded: Cell<usize>,
+}
+
+impl SharedDeflate {
+    fn encode(&self, payload: &Bytes) -> yawc::Result<Bytes> {
+        #[cfg(test)]
+        self.encoded.set(self.encoded.get() + 1);
+        let mut slot = self.codec.borrow_mut();
+        let result = (|| {
+            let codec = match slot.as_mut() {
+                Some(codec) => codec,
+                None => slot.insert(WebSocket::from_stream_with_extensions(
+                    CapturedFrames(Rc::clone(&self.output)),
+                    Role::Server,
+                    Some(PERMESSAGE_DEFLATE),
+                    codec_options(usize::MAX),
+                )?),
+            };
+            let mut cx = Context::from_waker(Waker::noop());
+            stage_frame(codec, &mut cx, Frame::text(payload.clone()))?;
+            Ok(self.output.borrow_mut().split().freeze())
+        })();
+        if result.is_err() {
+            // A codec that failed mid-frame is not reused for the next message.
+            *slot = None;
+            self.output.borrow_mut().clear();
+        }
+        result
+    }
+}
+
+/// An in-memory sink for [`SharedDeflate`]; it never has input.
+struct CapturedFrames(Rc<RefCell<BytesMut>>);
+
+impl AsyncRead for CapturedFrames {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        _: &mut Context<'_>,
+        _: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        Poll::Pending
+    }
+}
+
+impl AsyncWrite for CapturedFrames {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        _: &mut Context<'_>,
+        bytes: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        self.0.borrow_mut().extend_from_slice(bytes);
+        Poll::Ready(Ok(bytes.len()))
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+}
+
+fn codec_options(message_limit: usize) -> Options {
+    Options::default()
+        .with_limits(message_limit, message_limit)
+        .with_utf8()
+        .with_balanced_compression()
+        .with_compression_threshold(0)
+}
+
+/// Encodes `frame` and hands the codec's output to its stream. Both browser
+/// streams accept every byte synchronously, so neither step can be pending.
+fn stage_frame<S: AsyncRead + AsyncWrite + Unpin>(
+    codec: &mut WebSocket<S>,
+    cx: &mut Context<'_>,
+    frame: Frame,
+) -> yawc::Result<()> {
+    let mut sink = Pin::new(codec);
+    match sink.as_mut().poll_ready(cx) {
+        Poll::Ready(result) => result?,
+        Poll::Pending => return Err(unexpected_pending()),
+    }
+    sink.as_mut().start_send(frame)?;
+    flush_codec(sink, cx)
+}
+
+fn flush_codec<S: AsyncRead + AsyncWrite + Unpin>(
+    sink: Pin<&mut WebSocket<S>>,
+    cx: &mut Context<'_>,
+) -> yawc::Result<()> {
+    match sink.poll_flush(cx) {
+        Poll::Ready(result) => result,
+        Poll::Pending => Err(unexpected_pending()),
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,6 +204,7 @@ pub(crate) struct BrowserTransport<S> {
     task: RefCell<Option<Waker>>,
     state: Cell<SocketState>,
     local_close: Cell<Option<BrowserClose>>,
+    shares_deflated_frames: bool,
 }
 
 struct ClientIo<S> {
@@ -183,16 +328,11 @@ impl<S: AsyncRead + AsyncWrite + Unpin> BrowserTransport<S> {
         }));
         // The inflater checks an exclusive boundary; the shared Bun limit is inclusive.
         let limit = shared_message_limit.saturating_add(1);
-        let options = Options::default()
-            .with_limits(limit, limit)
-            .with_utf8()
-            .with_balanced_compression()
-            .with_compression_threshold(0);
         let codec = WebSocket::from_stream_with_extensions(
             ClientSocket(Rc::clone(&socket)),
             Role::Server,
             extension,
-            options,
+            codec_options(limit),
         )?;
         Ok(Rc::new(Self {
             codec: RefCell::new(codec),
@@ -200,6 +340,7 @@ impl<S: AsyncRead + AsyncWrite + Unpin> BrowserTransport<S> {
             task: RefCell::new(None),
             state: Cell::new(SocketState::Open),
             local_close: Cell::new(None),
+            shares_deflated_frames: extension == Some(PERMESSAGE_DEFLATE),
         }))
     }
 
@@ -269,23 +410,45 @@ impl<S: AsyncRead + AsyncWrite + Unpin> BrowserTransport<S> {
     fn queue_frame(&self, frame: Frame) -> yawc::Result<()> {
         let task = self.task.borrow().clone();
         let mut cx = Context::from_waker(task.as_ref().unwrap_or(Waker::noop()));
-        let mut codec = self.codec.borrow_mut();
-        let mut sink = Pin::new(&mut *codec);
-        match sink.as_mut().poll_ready(&mut cx) {
-            Poll::Ready(result) => result?,
-            Poll::Pending => return Err(unexpected_pending()),
+        stage_frame(&mut self.codec.borrow_mut(), &mut cx, frame)?;
+        self.wake_if_buffered(task);
+        Ok(())
+    }
+
+    /// Stages a frame the shared encoder already built, after any control
+    /// frames the codec owes, so the socket writes them in the order the
+    /// codec would have.
+    fn queue_encoded(&self, frame: &[u8]) -> yawc::Result<()> {
+        let task = self.task.borrow().clone();
+        let mut cx = Context::from_waker(task.as_ref().unwrap_or(Waker::noop()));
+        {
+            let mut codec = self.codec.borrow_mut();
+            let mut sink = Pin::new(&mut *codec);
+            match sink.as_mut().poll_ready(&mut cx) {
+                Poll::Ready(result) => result?,
+                Poll::Pending => return Err(unexpected_pending()),
+            }
+            flush_codec(sink, &mut cx)?;
         }
-        sink.as_mut().start_send(frame)?;
-        match sink.poll_flush(&mut cx) {
-            Poll::Ready(result) => result?,
-            Poll::Pending => return Err(unexpected_pending()),
-        }
+        self.socket.borrow_mut().stage(&mut cx, frame)?;
+        self.wake_if_buffered(task);
+        Ok(())
+    }
+
+    fn wake_if_buffered(&self, task: Option<Waker>) {
         if self.buffered_amount() > 0
             && let Some(task) = task
         {
             task.wake();
         }
-        Ok(())
+    }
+
+    fn sent_or_queued(&self, bytes: usize) -> SendResult {
+        if self.buffered_amount() == 0 {
+            SendResult::Sent(bytes)
+        } else {
+            SendResult::Queued
+        }
     }
 
     fn wake(&self) {
@@ -309,11 +472,24 @@ impl<S: AsyncRead + AsyncWrite + Unpin> PrimaryTransport for BrowserTransport<S>
             self.terminate();
             return SendResult::Dropped;
         }
-        if self.buffered_amount() == 0 {
-            SendResult::Sent(bytes)
-        } else {
-            SendResult::Queued
+        self.sent_or_queued(bytes)
+    }
+
+    fn send_broadcast(&self, message: &BroadcastText<'_>) -> SendResult {
+        if !self.shares_deflated_frames {
+            return self.send(message.payload.clone());
         }
+        if self.state.get() != SocketState::Open {
+            return SendResult::Dropped;
+        }
+        let Some(frame) = message.deflated_frame() else {
+            return self.send(message.payload.clone());
+        };
+        if self.queue_encoded(frame).is_err() {
+            self.terminate();
+            return SendResult::Dropped;
+        }
+        self.sent_or_queued(message.payload.len())
     }
 
     fn buffered_amount(&self) -> usize {
@@ -346,7 +522,83 @@ impl<S: AsyncRead + AsyncWrite + Unpin> PrimaryTransport for BrowserTransport<S>
 #[cfg(test)]
 mod tests {
     use super::*;
-    use tokio::io::{AsyncReadExt, AsyncWriteExt, duplex};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream, duplex};
+
+    async fn wire_bytes(
+        extension: Option<&str>,
+        send: impl FnOnce(&BrowserTransport<DuplexStream>) -> SendResult,
+    ) -> Vec<u8> {
+        let (socket, mut client) = duplex(1 << 22);
+        let peer = BrowserTransport::new(socket, extension, 1 << 22, 1 << 22).unwrap();
+        assert!(matches!(send(&peer), SendResult::Sent(_)));
+        drop(peer);
+        let mut wire = Vec::new();
+        client.read_to_end(&mut wire).await.unwrap();
+        wire
+    }
+
+    /// The opcode byte and inflated text of the one server frame in `wire`.
+    fn inflate_frame(wire: &[u8]) -> (u8, Vec<u8>) {
+        let (length, start) = match wire[1] {
+            126 => (usize::from(u16::from_be_bytes([wire[2], wire[3]])), 4),
+            127 => (
+                usize::try_from(u64::from_be_bytes(wire[2..10].try_into().unwrap())).unwrap(),
+                10,
+            ),
+            length => (usize::from(length), 2),
+        };
+        assert_eq!(wire.len(), start + length, "one complete frame");
+        let mut payload = wire[start..].to_vec();
+        if wire[0] & 0x40 == 0 {
+            return (wire[0], payload);
+        }
+        // RFC 7692 omits the empty block at the end of a compressed message.
+        payload.extend_from_slice(&[0, 0, 0xff, 0xff]);
+        let mut text = Vec::with_capacity(1 << 20);
+        flate2::Decompress::new(false)
+            .decompress_vec(&payload, &mut text, flate2::FlushDecompress::Sync)
+            .unwrap();
+        (wire[0], text)
+    }
+
+    #[tokio::test]
+    async fn broadcast_frames_carry_the_same_message_as_each_sockets_own_frame() {
+        let mut state = 0x9e37_79b9_u32;
+        let noise: Vec<u8> = (0..70_000)
+            .map(|_| {
+                state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                b'a' + (state >> 24) as u8 % 26
+            })
+            .collect();
+        let payloads = [
+            Bytes::new(),
+            Bytes::from_static(br#"{"type":"chat-messages","messages":[]}"#),
+            Bytes::from(r#"{"row":"compressible"}"#.repeat(10_000)),
+            Bytes::from(noise),
+        ];
+        let encoder = SharedDeflate::default();
+        for payload in &payloads {
+            let direct =
+                wire_bytes(Some(PERMESSAGE_DEFLATE), |peer| peer.send(payload.clone())).await;
+            let shared = wire_bytes(Some(PERMESSAGE_DEFLATE), |peer| {
+                peer.send_broadcast(&BroadcastText::new(payload, &encoder))
+            })
+            .await;
+            assert_eq!(inflate_frame(&direct), (0xc1, payload.to_vec()));
+            assert_eq!(inflate_frame(&shared), (0xc1, payload.to_vec()));
+            let plain = wire_bytes(None, |peer| {
+                peer.send_broadcast(&BroadcastText::new(payload, &encoder))
+            })
+            .await;
+            assert_eq!(
+                plain,
+                wire_bytes(None, |peer| peer.send(payload.clone())).await
+            );
+            assert_eq!(inflate_frame(&plain), (0x81, payload.to_vec()));
+        }
+        // Sockets without deflate never ask for the shared encoding.
+        assert_eq!(encoder.encoded.get(), payloads.len());
+    }
 
     #[test]
     fn distinguishes_closed_dropped_queued_and_delivered_direct_json_sends() {

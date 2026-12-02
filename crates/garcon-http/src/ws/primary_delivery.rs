@@ -13,7 +13,7 @@ use crate::websocket_capacity::Reservation;
 
 use super::{
     BroadcastTopic,
-    transport::{PrimaryTransport, SendResult},
+    transport::{BroadcastText, PrimaryTransport, SendResult, SharedDeflate},
 };
 
 const SERVER_SHUTTING_DOWN: BrowserClose = BrowserClose {
@@ -43,10 +43,18 @@ impl PrimaryPeer {
     }
 
     pub(crate) fn send(&self, payload: Bytes) -> SendResult {
+        self.deliver(|transport| transport.send(payload))
+    }
+
+    fn send_broadcast(&self, message: &BroadcastText<'_>) -> SendResult {
+        self.deliver(|transport| transport.send_broadcast(message))
+    }
+
+    fn deliver(&self, send: impl FnOnce(&dyn PrimaryTransport) -> SendResult) -> SendResult {
         if !self.is_open() {
             return SendResult::Dropped;
         }
-        let result = self.transport.send(payload);
+        let result = send(&*self.transport);
         if self.transport.buffered_amount() > self.budget {
             self.retire();
             self.transport.terminate();
@@ -73,6 +81,7 @@ pub(crate) struct PrimarySocketDelivery {
     peers: RefCell<IndexMap<Uuid, Rc<PrimaryPeer>>>,
     closed: Cell<bool>,
     budget: usize,
+    broadcast_deflate: SharedDeflate,
 }
 
 impl PrimarySocketDelivery {
@@ -81,6 +90,7 @@ impl PrimarySocketDelivery {
             peers: RefCell::new(IndexMap::new()),
             closed: Cell::new(false),
             budget,
+            broadcast_deflate: SharedDeflate::default(),
         }
     }
 
@@ -141,11 +151,14 @@ impl PrimarySocketDelivery {
     pub(crate) fn publish(&self, topic: BroadcastTopic, payload: &Bytes) -> isize {
         let mut sent = 0_isize;
         let mut queued = false;
+        // Bun compresses a published message once per socket; sockets with the
+        // same negotiated deflate share one encoding here instead.
+        let message = BroadcastText::new(payload, &self.broadcast_deflate);
         for peer in self.peers.borrow().values() {
             if !peer.topics.borrow().contains(&topic) {
                 continue;
             }
-            match peer.send(payload.clone()) {
+            match peer.send_broadcast(&message) {
                 SendResult::Sent(bytes) => {
                     sent = sent.saturating_add(isize::try_from(bytes).unwrap_or(isize::MAX))
                 }
@@ -396,6 +409,40 @@ mod tests {
             0
         );
         assert!(wire.deliveries.borrow().is_empty());
+    }
+
+    #[test]
+    fn deflates_a_broadcast_once_for_every_subscriber_that_negotiated_compression() {
+        use crate::ws::transport::{BrowserTransport, PERMESSAGE_DEFLATE};
+        use tokio::io::duplex;
+
+        let admission = WebSocketAdmissionController::new(4).unwrap();
+        let delivery = PrimarySocketDelivery::new(1 << 20);
+        let mut clients = Vec::new();
+        for (id, extension) in [
+            (1, Some(PERMESSAGE_DEFLATE)),
+            (2, None),
+            (3, Some(PERMESSAGE_DEFLATE)),
+            (4, Some(PERMESSAGE_DEFLATE)),
+        ] {
+            let (socket, client) = duplex(1 << 16);
+            let transport = BrowserTransport::new(socket, extension, 1 << 16, 1 << 20).unwrap();
+            let slot = admission.try_reserve(Uuid::from_u128(id)).unwrap();
+            let peer = delivery.add(slot, BrowserPrincipal::Local, transport);
+            assert!(peer.subscribe(CHAT_TOPIC));
+            clients.push(client);
+        }
+        let payload = Bytes::from(r#"{"type":"chat-messages"}"#.repeat(64));
+        assert_eq!(
+            delivery.publish(CHAT_TOPIC, &payload),
+            4 * payload.len() as isize
+        );
+        assert_eq!(delivery.broadcast_deflate.encoded.get(), 1);
+        assert_eq!(
+            delivery.publish(CHAT_TOPIC, &payload),
+            4 * payload.len() as isize
+        );
+        assert_eq!(delivery.broadcast_deflate.encoded.get(), 2);
     }
 
     #[test]
