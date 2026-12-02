@@ -338,7 +338,7 @@ async fn tlv5_l07_10_amp_releases_activation_and_retires_sources_without_disturb
                 assert!(turn.pending_echoes.borrow().is_empty());
                 assert!(weak_echo.upgrade().is_none());
                 let termination = turn.termination.borrow().clone().unwrap();
-                assert!(termination.await);
+                assert_eq!(termination.await, Ok(true));
                 assert!(process.exited.borrow().is_some());
                 runtime.0.exits.assert_clear(&id).unwrap();
 
@@ -369,7 +369,7 @@ async fn tlv5_l07_10_amp_releases_activation_and_retires_sources_without_disturb
             }
             runtime.release_session(&peer_session.chat_id, Some(PEER_ID));
             let termination = peer.termination.borrow().clone().unwrap();
-            assert!(termination.await);
+            assert_eq!(termination.await, Ok(true));
             assert!(peer_process.exited.borrow().is_some());
             peer_run.await.unwrap();
         }))

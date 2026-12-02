@@ -1308,6 +1308,47 @@ setInterval(() => {}, 10000);
         assert!(!transport.is_connected());
     }
 
+    pub(super) async fn a_panicking_exit_observation_closes_the_transport_and_spares_the_next_process()
+     {
+        let (failing, control) = FakeAcpProcess::create();
+        let (next, next_control) = FakeAcpProcess::create();
+        let processes = RefCell::new(vec![next, failing]);
+        let transport = AcpTransport::new(AcpTransportOptions {
+            spawn: Some(Rc::new(move |_| {
+                processes
+                    .borrow_mut()
+                    .pop()
+                    .ok_or_else(|| plain_error("no process is left to spawn"))
+            })),
+            request_timeout_ms: Some(0.0),
+        });
+        transport
+            .connect(&spec("agent", &[], BTreeMap::new()))
+            .unwrap();
+        let pending = transport.request("slow", None, AcpRequestOptions::default());
+        let fault = garcon_base::panic_containment::test_fault::arm_once("acp.transport.exit");
+        control.exit(7);
+        let error = within(pending).await.unwrap_err();
+        drop(fault);
+        assert_eq!(
+            error.to_string(),
+            "acp.transport.exit panicked: test fault at acp.transport.exit"
+        );
+        assert_eq!(control.kills(), [AcpSignal::Sigkill]);
+        assert!(!transport.is_connected());
+
+        transport
+            .connect(&spec("agent", &[], BTreeMap::new()))
+            .unwrap();
+        let request = transport.request("echo", None, AcpRequestOptions::default());
+        let written = next_control.written();
+        let frame: Value = garcon_js::json::from_str(written.last().unwrap()).unwrap();
+        next_control
+            .write_stdout_line(&json!({"jsonrpc": "2.0", "id": frame["id"], "result": "pong"}));
+        assert_eq!(text(&within(request).await.unwrap()), r#""pong""#);
+        transport.close();
+    }
+
     pub(super) async fn tells_every_exit_listener_when_one_panics() {
         let (process, control) = FakeAcpProcess::create();
         let transport = transport_for(process, 0.0);
@@ -1330,6 +1371,78 @@ setInterval(() => {}, 10000);
             move |code| late.resolve(code)
         });
         assert_eq!(within(late.shared()).await.unwrap(), 3);
+    }
+
+    pub(super) async fn a_panicking_exit_observation_fails_every_waiter_and_spares_the_next_command()
+     {
+        let spawn = || {
+            let mut command = Command::new("sh");
+            command
+                .args(["-c", "exit 3"])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
+            AcpCommand::spawn(&mut command, None, Into::into).unwrap()
+        };
+        let failing = spawn();
+        let fault = garcon_base::panic_containment::test_fault::arm_once("acp.transport.exit");
+        let (first, second) = within(async { tokio::join!(failing.wait(), failing.wait()) }).await;
+        drop(fault);
+        for result in [first, second] {
+            assert_eq!(
+                result.unwrap_err().to_string(),
+                "acp.transport.exit panicked: test fault at acp.transport.exit"
+            );
+        }
+        assert_eq!(within(spawn().wait()).await.unwrap(), 3);
+    }
+
+    pub(super) async fn dropping_a_command_whose_exit_observation_failed_still_terminates_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let pid_file = directory.path().join("pid");
+        let shutdown = AcpShutdown::default();
+        let mut command = Command::new("sh");
+        command
+            .args(["-c", r#"echo $$ > "$1"; exec sleep 60"#, "sh"])
+            .arg(&pid_file)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        let fault =
+            garcon_base::panic_containment::test_fault::arm_once("acp.transport.exit.observe");
+        let running = AcpCommand::spawn(&mut command, Some(&shutdown), Into::into).unwrap();
+        assert_eq!(
+            within(running.wait()).await.unwrap_err().to_string(),
+            "acp.transport.exit panicked: test fault at acp.transport.exit.observe"
+        );
+        drop(fault);
+        within(wait_for(|| {
+            std::fs::read_to_string(&pid_file).is_ok_and(|pid| pid.ends_with('\n'))
+        }))
+        .await;
+        let pid = std::fs::read_to_string(&pid_file)
+            .unwrap()
+            .trim()
+            .to_owned();
+        let state = || {
+            let ps = std::process::Command::new("ps")
+                .args(["-o", "stat=", "-p", &pid])
+                .output()
+                .unwrap();
+            String::from_utf8_lossy(&ps.stdout).trim().to_owned()
+        };
+        assert!(
+            !state().is_empty() && !state().starts_with('Z'),
+            "{}",
+            state()
+        );
+        drop(running);
+        // Nothing reaps the child here, so a terminated child stays a zombie.
+        within(wait_for(|| {
+            let state = state();
+            state.is_empty() || state.starts_with('Z')
+        }))
+        .await;
     }
 
     pub(super) async fn closes_only_its_generation_when_a_reader_callback_panics() {
@@ -1474,6 +1587,7 @@ local_tests! {
         closes_its_generation_when_a_reader_unwinds_after_its_read,
         delivers_held_output_and_the_exit_code_after_the_drain_limit,
         tells_every_exit_listener_when_one_panics,
+        a_panicking_exit_observation_closes_the_transport_and_spares_the_next_process,
 }
 
 local_tests! {
@@ -1489,4 +1603,6 @@ local_tests! {
         reports_a_broken_pipe_when_a_pending_flush_loses_its_reader,
         reports_nothing_for_an_unconfirmed_write_the_child_will_not_read,
         closes_only_its_generation_when_a_reader_callback_panics,
+        a_panicking_exit_observation_fails_every_waiter_and_spares_the_next_command,
+        dropping_a_command_whose_exit_observation_failed_still_terminates_it,
 }

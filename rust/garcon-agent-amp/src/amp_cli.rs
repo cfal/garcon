@@ -316,7 +316,10 @@ pub async fn run_single_query(
 
 type Session = Rc<SessionState>;
 type Turn = Rc<TurnState>;
-type Termination = Shared<LocalBoxFuture<'static, bool>>;
+/// Whether the exit was confirmed; an error when settling the termination panicked.
+type Termination = Shared<LocalBoxFuture<'static, Result<bool, String>>>;
+
+const TERMINATION_SITE: &str = "amp_cli.termination";
 
 struct PendingEcho {
     text: String,
@@ -1168,7 +1171,7 @@ impl AmpCliRuntime {
             &turn,
             unknown_steer("Amp turn was interrupted before steering was acknowledged".to_owned()),
         );
-        Ok(self.terminate(&session, &turn).await)
+        self.terminate(&session, &turn).await.map_err(Into::into)
     }
 
     fn terminate(&self, session: &Session, turn: &Turn) -> Termination {
@@ -1180,7 +1183,7 @@ impl AmpCliRuntime {
         let Some(process) = process else {
             self.retire_source(session, turn);
             self.complete_turn(session, turn);
-            return async { true }.boxed_local().shared();
+            return async { Ok(true) }.boxed_local().shared();
         };
         let settled = self.0.exits.terminate(&session.id, process, {
             let (runtime, session, turn) = (self.clone(), session.clone(), turn.clone());
@@ -1191,16 +1194,33 @@ impl AmpCliRuntime {
         });
         let logger = self.0.logger.clone();
         let id = session.id.clone();
-        let termination = async move {
-            let result = settled.await;
-            if !result {
-                logger.error(
-                    "Amp process exit unconfirmed after SIGKILL.",
-                    Some(&fields([("sessionId", json!(id))])),
-                );
+        // Contained before it is shared, so a panic while the termination
+        // settles fails every waiter's abort, as the original's rejected
+        // promise does, instead of poisoning the turn's termination.
+        let termination = contain_future(TERMINATION_SITE, {
+            let (logger, id) = (logger.clone(), id.clone());
+            async move {
+                let result = settled.await;
+                test_fault::maybe_panic(TERMINATION_SITE);
+                if !result {
+                    logger.error(
+                        "Amp process exit unconfirmed after SIGKILL.",
+                        Some(&fields([("sessionId", json!(id))])),
+                    );
+                }
+                result
             }
-            result
-        }
+        })
+        .map(move |contained| {
+            contained.map_err(|report| {
+                report.log_agent(
+                    logger.as_ref(),
+                    "Amp process termination failed",
+                    &[("sessionId", json!(id))],
+                );
+                report.summary()
+            })
+        })
         .boxed_local()
         .shared();
         turn.termination.replace(Some(termination.clone()));

@@ -87,6 +87,9 @@ pub trait AcpProcess {
 
 type ProcessExit = Shared<LocalBoxFuture<'static, Result<i32, Rc<dyn Error>>>>;
 
+const EXIT_SITE: &str = "acp.transport.exit";
+const EXIT_OBSERVE_SITE: &str = "acp.transport.exit.observe";
+
 struct TransportProcess {
     process: RefCell<Box<dyn AcpProcess>>,
     exit: ProcessExit,
@@ -94,11 +97,29 @@ struct TransportProcess {
 
 impl TransportProcess {
     fn new(process: Box<dyn AcpProcess>) -> Rc<Self> {
-        let exit = process
-            .exited()
-            .map(|result| result.map_err(Rc::<dyn Error>::from))
-            .boxed_local()
-            .shared();
+        // The exit is contained before it is shared, so a panic while it is
+        // observed reaches every waiter as a failed wait instead of poisoning
+        // the exit for all of them.
+        let exited = process.exited();
+        let exit = contain_future(EXIT_SITE, async move {
+            test_fault::maybe_panic(EXIT_OBSERVE_SITE);
+            let result = exited.await;
+            test_fault::maybe_panic(EXIT_SITE);
+            result
+        })
+        .map(|contained| {
+            contained
+                .unwrap_or_else(|report| {
+                    report.log(
+                        &create_logger("acp:transport"),
+                        "ACP process exit observation panicked",
+                    );
+                    Err(report.summary().into())
+                })
+                .map_err(Rc::<dyn Error>::from)
+        })
+        .boxed_local()
+        .shared();
         Rc::new(Self {
             process: RefCell::new(process),
             exit,
@@ -173,8 +194,10 @@ impl AcpCommand {
 
 impl Drop for AcpCommand {
     fn drop(&mut self) {
+        // Only an observed exit spares the child; a failed observation did
+        // not confirm one.
         if let Some(child) = &self.child
-            && self.process.exit.peek().is_none()
+            && !matches!(self.process.exit.peek(), Some(Ok(_)))
         {
             child.terminate(AcpSignal::Sigterm);
         }
