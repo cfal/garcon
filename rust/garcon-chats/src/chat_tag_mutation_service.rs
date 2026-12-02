@@ -352,7 +352,7 @@ fn registry_failure(error: RegistryError) -> BoxError {
     if matches!(error, RegistryError::DurabilityUnknown(_)) {
         return save_unknown(false).into();
     }
-    let error = error.into_original_error();
+    let error = error.into_cause();
     if error.is::<ChatBoardDomainError>() {
         error
     } else {

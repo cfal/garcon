@@ -3,7 +3,7 @@ use std::{process::ExitCode, rc::Rc};
 use garcon_contract::executors::LOCAL_EXECUTOR_ID;
 use garcon_controller::config::ServerBinary;
 use garcon_controller::server::{
-    LocalExecutorContext, NativeStartup, run_native_with_local, run_on_server_thread,
+    ControllerStartup, LocalExecutorContext, run_on_server_thread, run_starting_local,
 };
 use garcon_executor::{Executor, ExecutorIntegrationOptions, ExecutorOptions};
 use garcon_interface::{
@@ -11,10 +11,10 @@ use garcon_interface::{
     resources::ExecutorResult,
 };
 
-pub(crate) fn run(startup: NativeStartup) -> ExitCode {
+pub(crate) fn run(startup: ControllerStartup) -> ExitCode {
     run_on_server_thread("garcon-server", move || {
         let mut local = None;
-        run_native_with_local(ServerBinary::Combined, startup, async |context| {
+        run_starting_local(ServerBinary::Combined, startup, async |context| {
             start_local(&mut local, context).await
         })
     })

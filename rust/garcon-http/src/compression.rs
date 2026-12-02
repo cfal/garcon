@@ -92,8 +92,8 @@ impl Encoding {
     }
 }
 
-/// A complete native response before compression.
-pub struct NativeResponse {
+/// A response whose whole body is in memory, before range selection and compression.
+pub struct BufferedResponse {
     pub status: StatusCode,
     pub headers: HeaderMap,
     pub body: Bytes,
@@ -258,7 +258,7 @@ fn weaken_strong_etag(headers: &mut HeaderMap) {
     }
 }
 
-fn apply_encoding(response: &mut NativeResponse, encoding: Encoding, body: Bytes) {
+fn apply_encoding(response: &mut BufferedResponse, encoding: Encoding, body: Bytes) {
     response
         .headers
         .insert(CONTENT_ENCODING, HeaderValue::from_static(encoding.token()));
@@ -374,7 +374,7 @@ fn write_range_headers(
 fn select_range(
     method: &Method,
     request: &HeaderMap,
-    response: &mut NativeResponse,
+    response: &mut BufferedResponse,
 ) -> Option<bool> {
     let (total, range) = requested_range(method, request, response.status, &response.headers)?;
     let slice = match range {
@@ -395,16 +395,16 @@ fn select_range(
 
 /// Applies range selection and compression on the controller's local runtime.
 /// A null body is distinct from a present body of zero bytes.
-pub async fn finish_native(
+pub async fn finish_response(
     method: &Method,
     request: &HeaderMap,
     response: Response<Option<Bytes>>,
     enabled: bool,
 ) -> std::io::Result<Response<Option<Bytes>>> {
-    finish_native_buffered(method, request, response, enabled, None).await
+    finish_response_with_cache(method, request, response, enabled, None).await
 }
 
-pub(crate) async fn finish_native_buffered(
+pub(crate) async fn finish_response_with_cache(
     method: &Method,
     request: &HeaderMap,
     response: Response<Option<Bytes>>,
@@ -415,7 +415,7 @@ pub(crate) async fn finish_native_buffered(
     let Some(body) = body else {
         return Ok(Response::from_parts(parts, None));
     };
-    let mut response = NativeResponse {
+    let mut response = BufferedResponse {
         status: parts.status,
         headers: parts.headers,
         body,
@@ -457,7 +457,7 @@ pub(crate) async fn finish_native_buffered(
     ))
 }
 
-pub(crate) async fn finish_native_file(
+pub(crate) async fn finish_file_response(
     method: &Method,
     request: &HeaderMap,
     response: Response<FileResponseBody>,
@@ -561,7 +561,7 @@ mod tests {
             if declare {
                 headers.insert(CONTENT_LENGTH, HeaderValue::from_static("2"));
             }
-            NativeResponse {
+            BufferedResponse {
                 status: StatusCode::OK,
                 headers,
                 body: Bytes::from_static(b"{}"),
@@ -575,17 +575,17 @@ mod tests {
         assert_eq!(undeclared.headers()[VARY], "Accept-Encoding");
     }
 
-    async fn finish_asset(request: &HeaderMap, asset: NativeResponse) -> Response<Option<Bytes>> {
+    async fn finish_asset(request: &HeaderMap, asset: BufferedResponse) -> Response<Option<Bytes>> {
         let mut response = Response::new(Some(asset.body));
         *response.status_mut() = asset.status;
         *response.headers_mut() = asset.headers;
-        finish_native(&Method::GET, request, response, true)
+        finish_response(&Method::GET, request, response, true)
             .await
             .unwrap()
     }
 
-    fn asset() -> NativeResponse {
-        NativeResponse {
+    fn asset() -> BufferedResponse {
+        BufferedResponse {
             status: StatusCode::OK,
             headers: HeaderMap::new(),
             body: Bytes::from(vec![b'a'; 4096]),
