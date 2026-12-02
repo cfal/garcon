@@ -11,7 +11,7 @@ type TraceRegression = Pick<TraceDifference, 'suite' | 'test'> & Pick<TraceDiffe
   intermittent?: boolean;
 };
 
-interface SuiteTraces {
+export interface SuiteTraces {
   goldens: Traces;
   known: readonly KnownDifference[];
   exclusions: readonly TraceExclusion[];

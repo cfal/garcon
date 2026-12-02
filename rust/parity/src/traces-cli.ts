@@ -15,6 +15,7 @@ import { originalTraceCensus } from './suite-evidence-census.js';
 import { capturedOriginalController, originalLaunchRejection } from './suite-outcomes.js';
 import { compareNamedTrace, loadSuiteTraces, originalOnlyTraceStatus, originalOnlyTraceTitles, traceContext } from './suite-trace-check.js';
 import { originalOnlyByFile, parseStack, runSuite, selectSuites, suiteEnvironment } from './suites-cli.js';
+import { suitesThatRan, traceCoverageGaps } from './trace-coverage.js';
 import { RESTART_METADATA_REFRESH, broadcastExclusions, isSuiteTracePath, isUnstableOriginal, readTraceExclusions, traceGroup } from './trace-unstable.js';
 import { PROJECTION_VERSION } from './chat-order.js';
 import { RAW_CAPTURE_PROOF, assertTraceGoldenExclusions, compareTraces, formatLateOriginalFailure, formatReceiveOrderObservation, formatTraceDifferences, isStrictGolden, mergeTraces,
@@ -25,6 +26,7 @@ export const TRACES_USAGE = `  bun rust/parity/cli.ts traces record --suite <tes
   bun rust/parity/cli.ts traces compare <golden dir> <run dir> [--broadcasts-only] [--lane <lane>] [--controller original|rust]
   bun rust/parity/cli.ts traces action-order <raw trace dir>
   bun rust/parity/cli.ts traces evidence-files --lane <lane>
+  bun rust/parity/cli.ts traces coverage --junit <report>... [--lane <lane>] <capture dir>
   bun rust/parity/cli.ts traces evidence-census --commit <full SHA> [--lanes <lanes>] <evidence report>...
   bun rust/parity/cli.ts traces replay --suite <test file> --test <full test name> [--lane <lane>] [--stack <controller,worker,cli>]
   Lanes: local (default), controller-dials, worker-dials.`;
@@ -403,6 +405,25 @@ export async function tracesCli(args: string[], repoRoot: string): Promise<numbe
       }
       if (problems.length) console.log(formatTraceDifferences(problems));
       return problems.length || stale.length ? 1 : 0;
+    }
+    if (command === 'coverage') {
+      const { values, positionals } = parseArgs({ args: operands, allowPositionals: true, options: {
+        lane: { type: 'string' }, junit: { type: 'string', multiple: true },
+      } });
+      if (positionals.length !== 1 || !values.junit?.length) throw new Error('Trace coverage requires --junit and one capture directory.');
+      const backend = process.env.GARCON_TEST_EXECUTION_BACKEND ?? 'in-process';
+      const lane = parseLane(values.lane ?? Object.entries(laneBackends).find(([, value]) => value === backend)?.[0] ?? backend);
+      const ran = new Set<string>();
+      for (const report of values.junit) for (const suite of suitesThatRan(parseJunit(await readFile(report, 'utf8')))) ran.add(suite);
+      if (!ran.size) throw new Error('No test ran in the JUnit reports.');
+      const captured = await readTraces(positionals[0]!, 'jsonl', true, { restartMetadataRefresh: 0 }, 'original');
+      const fixtures = await loadSuiteTraces(repoRoot, lane);
+      const files = [...ran].map(suite => suite.slice('integration-tests/'.length));
+      const gaps = traceCoverageGaps(fixtures, captured, ran, await originalOnlyByFile(repoRoot, files));
+      for (const { suite, test, gap } of gaps) console.log(`TRACE COVERAGE GAP ${lane} ${suite} :: ${test}: ${gap}`);
+      const titles = [...captured.values()].reduce((count, tests) => count + Object.keys(tests).length, 0);
+      console.log(`Trace coverage on ${lane}: ${ran.size} suites ran, ${titles} titles captured, ${gaps.length} gaps`);
+      return gaps.length ? 1 : 0;
     }
     if (command === 'evidence-files') {
       const { values } = parseArgs({ args: operands, options: { lane: { type: 'string' } } });
