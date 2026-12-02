@@ -46,7 +46,7 @@ export type QueuedAgentHandoffOutcome = 'committed' | 'superseded' | 'deferred' 
 // Hands the chat off to the owner of the queued entry heading the queue. The
 // implementation takes the chat's mutation lock and transcript-snapshot reservation, so the
 // coordinator calls it only after the drain that found the entry has ended, and never awaits it
-// from a caller that may hold that lock. `pauseOnFailure` runs before the reservation is
+// from a caller that may hold that lock. pauseOnFailure runs before the reservation is
 // released, so no drain can start the entry on the old owner in between.
 export interface QueuedAgentHandoffPort {
   currentOwner(chatId: string): AgentOwnerIdentity | null;
