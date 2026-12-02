@@ -1166,6 +1166,303 @@ fn codex_groups_integration_tests_except_process_isolated_fixtures() {
     );
 }
 
+/// Integration-test binaries in each workspace crate. Each links its crate and
+/// dev-dependencies once more, so a crate gains or loses one only on purpose,
+/// in the commit that updates this table.
+const TEST_BINARIES: [(&str, usize); 33] = [
+    ("garcon-agent-amp", 5),
+    ("garcon-agent-antigravity", 3),
+    ("garcon-agent-claude", 5),
+    ("garcon-agent-codex", 4),
+    ("garcon-agent-cursor", 3),
+    ("garcon-agent-direct-anthropic-compatible", 0),
+    ("garcon-agent-direct-openai-compatible", 0),
+    ("garcon-agent-direct-openai-responses-compatible", 0),
+    ("garcon-agent-factory", 6),
+    ("garcon-agent-opencode", 1),
+    ("garcon-agent-pi", 2),
+    ("garcon-agent-shell", 4),
+    ("garcon-agents-common", 4),
+    ("garcon-base", 3),
+    ("garcon-bench", 0),
+    ("garcon-cases", 2),
+    ("garcon-chats", 3),
+    ("garcon-cli", 4),
+    ("garcon-contract", 2),
+    ("garcon-controller", 3),
+    ("garcon-execution", 4),
+    ("garcon-executor", 2),
+    ("garcon-http", 4),
+    ("garcon-interface", 2),
+    ("garcon-js", 3),
+    ("garcon-ledger", 3),
+    ("garcon-link", 5),
+    ("garcon-outbound", 0),
+    ("garcon-runtime", 3),
+    ("garcon-search", 2),
+    ("garcon-server", 4),
+    ("garcon-stores", 4),
+    ("garcon-tls", 0),
+];
+
+#[test]
+fn every_crate_records_its_integration_test_binaries_in_the_table() {
+    let metadata = metadata();
+    let members = strings(&metadata["workspace_members"]);
+    let actual: BTreeMap<&str, usize> = metadata["packages"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|package| members.contains(&package["id"].as_str().unwrap()))
+        .map(|package| {
+            let binaries = package["targets"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|target| strings(&target["kind"]).contains(&"test"))
+                .count();
+            (package["name"].as_str().unwrap(), binaries)
+        })
+        .collect();
+    let recorded: BTreeMap<&str, usize> = TEST_BINARIES.into_iter().collect();
+    let count = |binaries: Option<&usize>| binaries.map_or("no entry".to_owned(), usize::to_string);
+    let differences: Vec<String> = actual
+        .keys()
+        .chain(recorded.keys())
+        .collect::<BTreeSet<_>>()
+        .into_iter()
+        .filter(|krate| actual.get(*krate) != recorded.get(*krate))
+        .map(|krate| {
+            format!(
+                "{krate}: recorded {}, found {}",
+                count(recorded.get(krate)),
+                count(actual.get(krate))
+            )
+        })
+        .collect();
+    let table: Vec<String> = actual
+        .iter()
+        .map(|(krate, binaries)| format!("    (\"{krate}\", {binaries}),"))
+        .collect();
+    assert!(
+        differences.is_empty(),
+        "The integration-test binary table does not match the workspace.\n\n{}\n\n\
+         A new test file joins an existing binary as a module unless it needs a \
+         process of its own; a new or removed binary is recorded by updating \
+         TEST_BINARIES in the same commit, where the reviewer sees it.\n\n\
+         The table for the current workspace:\n\n\
+         const TEST_BINARIES: [(&str, usize); {}] = [\n{}\n];",
+        differences.join("\n"),
+        actual.len(),
+        table.join("\n")
+    );
+}
+
+/// Unit-test modules that a crate's `src/` loads from its `tests/` through
+/// `#[path]`, as (declaring file, module file). Moving one beside the source
+/// it tests removes its entry; nothing else crosses between a crate's source
+/// and its tests that way, and `tests/` never loads `src/` modules.
+const SOURCE_MODULES_FROM_TESTS: [(&str, &str); 5] = [
+    (
+        "garcon-execution/src/remote_client/mod.rs",
+        "garcon-execution/tests/support/remote_client_cleanup_tests.rs",
+    ),
+    (
+        "garcon-execution/src/remote_client/mod.rs",
+        "garcon-execution/tests/support/remote_client_producer_tests.rs",
+    ),
+    (
+        "garcon-execution/src/remote_client/mod.rs",
+        "garcon-execution/tests/support/remote_client_sessions_tests.rs",
+    ),
+    (
+        "garcon-execution/src/remote_client/mod.rs",
+        "garcon-execution/tests/support/remote_client_wire_cases.rs",
+    ),
+    (
+        "garcon-runtime/src/git/mod.rs",
+        "garcon-runtime/tests/support/git_fixture.rs",
+    ),
+];
+
+const NESTED_PATH_REJECTION: &str = "declares a #[path] module inside or as an inline module, which the boundary check does not resolve";
+
+/// The paths named by an item's `#[path]` attributes, written directly or
+/// through `cfg_attr`.
+fn declared_paths(attrs: &[syn::Attribute]) -> Vec<String> {
+    let literal = |meta: &syn::Meta| match meta {
+        syn::Meta::NameValue(pair) if pair.path.is_ident("path") => match &pair.value {
+            syn::Expr::Lit(syn::ExprLit {
+                lit: syn::Lit::Str(path),
+                ..
+            }) => Some(path.value()),
+            _ => None,
+        },
+        _ => None,
+    };
+    attrs
+        .iter()
+        .filter_map(|attr| {
+            if attr.path().is_ident("cfg_attr") {
+                let metas = attr
+                    .parse_args_with(
+                        syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated,
+                    )
+                    .ok()?;
+                metas.iter().skip(1).find_map(literal)
+            } else {
+                literal(&attr.meta)
+            }
+        })
+        .collect()
+}
+
+/// The file-level `#[path]` modules of one source file, test code included.
+#[derive(Default)]
+struct PathModules {
+    paths: Vec<String>,
+    within: usize,
+    nested: usize,
+}
+
+impl<'ast> Visit<'ast> for PathModules {
+    fn visit_item_mod(&mut self, module: &'ast syn::ItemMod) {
+        let paths = declared_paths(&module.attrs);
+        if self.within > 0 || module.content.is_some() {
+            self.nested += paths.len();
+        } else {
+            self.paths.extend(paths);
+        }
+        if module.content.is_some() {
+            self.within += 1;
+            syn::visit::visit_item_mod(self, module);
+            self.within -= 1;
+        }
+    }
+}
+
+fn scan_path_modules(source: &str) -> syn::Result<PathModules> {
+    let mut modules = PathModules::default();
+    modules.visit_file(&syn::parse_file(source)?);
+    Ok(modules)
+}
+
+fn all_rust_files(directory: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for entry in directory.read_dir().unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            files.extend(all_rust_files(&path));
+        } else if path.extension().is_some_and(|extension| extension == "rs") {
+            files.push(path);
+        }
+    }
+    files
+}
+
+#[test]
+fn path_modules_stay_on_their_side_of_the_crate() {
+    let metadata = metadata();
+    let members = strings(&metadata["workspace_members"]);
+    let root = workspace_root().canonicalize().unwrap();
+    let relative = |path: &Path| {
+        path.strip_prefix(&root)
+            .unwrap_or(path)
+            .display()
+            .to_string()
+    };
+    let mut violations = Vec::new();
+    let mut crossings = BTreeSet::new();
+    for package in metadata["packages"].as_array().unwrap() {
+        if !members.contains(&package["id"].as_str().unwrap()) {
+            continue;
+        }
+        let crate_root = Path::new(package["manifest_path"].as_str().unwrap())
+            .parent()
+            .unwrap()
+            .canonicalize()
+            .unwrap();
+        // The top-level entry of the crate a path lies under: src, tests,
+        // benches, examples or a root file such as build.rs.
+        let side = |path: &Path| {
+            path.strip_prefix(&crate_root)
+                .ok()
+                .and_then(|path| path.components().next())
+                .map(|component| component.as_os_str().to_string_lossy().into_owned())
+        };
+        for file in all_rust_files(&crate_root) {
+            let source = std::fs::read_to_string(&file)
+                .unwrap_or_else(|error| panic!("{}: {error}", file.display()));
+            let modules = scan_path_modules(&source)
+                .unwrap_or_else(|error| panic!("{}: {error}", file.display()));
+            if modules.nested > 0 {
+                violations.push(format!("{}: {NESTED_PATH_REJECTION}", relative(&file)));
+            }
+            for path in modules.paths {
+                let Ok(module) = file.parent().unwrap().join(&path).canonicalize() else {
+                    violations.push(format!(
+                        "{}: #[path = {path:?}] names no file",
+                        relative(&file)
+                    ));
+                    continue;
+                };
+                let (from, to) = (side(&file), side(&module));
+                if from == to {
+                    continue;
+                }
+                let (file, module) = (relative(&file), relative(&module));
+                match (from.as_deref(), to.as_deref()) {
+                    (_, None) | (None, _) => {
+                        violations.push(format!("{file} loads {module} from outside its crate"));
+                    }
+                    (Some("src"), Some("tests")) => {
+                        crossings.insert((file, module));
+                    }
+                    (Some(from), Some(to)) => violations.push(format!(
+                        "{file} loads {module} from the crate's {to} into its {from}"
+                    )),
+                }
+            }
+        }
+    }
+    let recorded: BTreeSet<(String, String)> = SOURCE_MODULES_FROM_TESTS
+        .iter()
+        .map(|(file, module)| ((*file).to_owned(), (*module).to_owned()))
+        .collect();
+    for (file, module) in crossings.difference(&recorded) {
+        violations.push(format!(
+            "{file} loads {module} from the crate's tests; a unit-test module lives beside \
+             the source it tests"
+        ));
+    }
+    for (file, module) in recorded.difference(&crossings) {
+        violations.push(format!(
+            "SOURCE_MODULES_FROM_TESTS lists {file} loading {module}, which it no longer does; \
+             remove the entry"
+        ));
+    }
+    assert!(violations.is_empty(), "{}", violations.join("\n"));
+}
+
+#[test]
+fn the_path_module_scan_reads_file_level_paths_and_rejects_nested_ones() {
+    let scan = |source: &str| scan_path_modules(source).unwrap();
+    let modules = scan(
+        "#[path = \"a.rs\"] mod a;\n\
+         #[cfg(test)] #[path = \"b.rs\"] mod b;\n\
+         #[cfg_attr(unix, path = \"c.rs\")] mod c;\n\
+         #[cfg_attr(windows, allow(dead_code))] mod d;",
+    );
+    assert_eq!(modules.paths, ["a.rs", "b.rs", "c.rs"]);
+    assert_eq!(modules.nested, 0);
+    assert_eq!(scan("mod a { #[path = \"b.rs\"] mod b; }").nested, 1);
+    assert_eq!(scan("#[path = \"a\"] mod a { mod b; }").nested, 1);
+    assert_eq!(
+        scan("fn f() { mod a { #[cfg_attr(unix, path = \"b.rs\")] mod b; } }").nested,
+        1
+    );
+}
+
 /// Crates whose source never ships, so the panic-site table leaves them out.
 const NOT_SHIPPING: [(&str, &str); 2] = [
     (
