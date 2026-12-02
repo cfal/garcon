@@ -60,6 +60,7 @@ test('reviews Rust wire changes after adoption, including when Rust is the only 
     write(cliProtocol, 'const OLD_FIELD: &str = "old";\n');
     const beforeActivation = commit('Port wire source before Rust review');
     write(gateFile, await Bun.file(new URL('../protocol-review-gate.ts', import.meta.url)).text());
+    write('scripts/layout-paths.ts', await Bun.file(new URL('../layout-paths.ts', import.meta.url)).text());
     const activation = commit('Enable Rust protocol review');
     git('switch', '-c', 'parallel', beforeActivation);
     write('rust/garcon-link/src/rpc.rs', 'const PARALLEL_FIELD: &str = "parallel";\n');

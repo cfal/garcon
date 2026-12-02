@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { canonicalPath, layoutPaths } from './layout-paths.ts';
 
 const typescriptProtocol = 'server/remote/transport/rpc-protocol.ts';
 const rustProtocol = 'rust/garcon-link/src/rpc_protocol.rs';
@@ -55,13 +56,44 @@ export function recordedDeclaration(commit: string): string {
   return reason ? `Protocol-Unchanged: ${reason}` : '';
 }
 
-export function requiresProtocolReview(file: string, rust = true): boolean {
+export function requiresProtocolReview(path: string, rust = true): boolean {
+  const file = canonicalPath(path);
   return sharedWireFiles.has(file)
     || file === 'server-agents/interface/src/errors.ts'
     || /^server-agents\/interface\/src\/contracts\/.*\.ts$/.test(file)
     || /^server\/remote\/transport\/(?:.*-protocol|rpc|rpc-routing|rpc-lane|link-handshake|websocket-link|message-session|session-socket)\.ts$/.test(file)
     || (rust && (rustWireFiles.has(file)
       || /^rust\/garcon-contract\/src\/(?:chat_command_contracts|chat_types|transcript_seed)\/.*\.rs$/.test(file)));
+}
+
+export interface TreeChange { path: string; before: string | null; after: string | null }
+
+/** Reads `git diff-tree -r -z --no-renames` raw output; a zero object name is an absent side. */
+export function parseTreeChanges(raw: string): TreeChange[] {
+  const fields = raw.split('\0');
+  const changes: TreeChange[] = [];
+  for (let index = 0; index + 1 < fields.length; index += 2) {
+    const [, , before, after] = fields[index]!.split(' ');
+    const blob = (name: string | undefined) => !name || /^0+$/.test(name) ? null : name;
+    changes.push({ path: fields[index + 1]!, before: blob(before), after: blob(after) });
+  }
+  return changes;
+}
+
+/**
+ * The files whose content a commit changed, each named by its path after the
+ * commit. A file that only moved between layouts is unchanged.
+ */
+export function changedFiles(changes: readonly TreeChange[]): string[] {
+  const files = new Map<string, TreeChange>();
+  for (const change of changes) {
+    const identity = canonicalPath(change.path);
+    const file = files.get(identity) ?? { path: change.path, before: null, after: null };
+    file.before ??= change.before;
+    if (change.after) Object.assign(file, { path: change.path, after: change.after });
+    files.set(identity, file);
+  }
+  return [...files.values()].filter(file => file.before !== file.after).map(file => file.path);
 }
 
 export function protocolRevision(source: string): number {
@@ -85,14 +117,25 @@ if (import.meta.main) {
   const head = process.argv[3] ?? 'HEAD';
   if (!base) throw new Error('Usage: bun scripts/protocol-review-gate.ts <base> [head]');
   const git = (...args: string[]) => execFileSync('git', args, { encoding: 'utf8' }).trim();
+  // The path a file has in a commit, in either layout, or undefined when it is absent.
+  const pathAt = (commit: string, file: string) => {
+    const found = git('ls-tree', '--name-only', commit, '--', ...layoutPaths(file)).split('\n').filter(Boolean);
+    if (found.length > 1) throw new Error(`${commit}: ${file} exists at more than one layout path: ${found.join(', ')}`);
+    return found[0];
+  };
+  const readAt = (commit: string, file: string) => {
+    const path = pathAt(commit, file);
+    if (!path) throw new Error(`${commit}: ${file} is missing at every layout path`);
+    return git('show', `${commit}:${path}`);
+  };
   const commonBase = git('merge-base', base, head);
   // Each wire-changing commit must explain itself; a trailer on unrelated work is insufficient.
   const commits = git('rev-list', '--reverse', '--no-merges', `${commonBase}..${head}`).split('\n').filter(Boolean);
   const revision = (commit: string, rust: boolean) => {
-    if (!rust) return protocolRevision(git('show', `${commit}:${typescriptProtocol}`));
-    const value = protocolRevision(git('show', `${commit}:${rustProtocol}`));
-    if (git('ls-tree', '--name-only', commit, '--', typescriptProtocol)) {
-      const original = protocolRevision(git('show', `${commit}:${typescriptProtocol}`));
+    if (!rust) return protocolRevision(readAt(commit, typescriptProtocol));
+    const value = protocolRevision(readAt(commit, rustProtocol));
+    if (pathAt(commit, typescriptProtocol)) {
+      const original = protocolRevision(readAt(commit, typescriptProtocol));
       if (original !== value) throw new Error(`${commit}: Rust protocol revision ${value} differs from TypeScript revision ${original}`);
     }
     return value;
@@ -105,7 +148,7 @@ if (import.meta.main) {
   for (const commit of commits) {
     const rust = commit === activation || rustReviewDescendants.has(commit);
     const problem = protocolReviewProblem({
-      files: git('diff-tree', '--no-commit-id', '--name-only', '-r', commit).split('\n'),
+      files: changedFiles(parseTreeChanges(git('diff-tree', '--no-commit-id', '-r', '-z', '--no-renames', commit))),
       before: revision(`${commit}^`, rust),
       after: revision(commit, rust),
       // A recorded declaration stands in for the missing trailer only; the
