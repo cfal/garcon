@@ -105,6 +105,7 @@ import { normalizeRemoteSettingsSnapshot } from '@garcon/common/settings';
 import { abortableDelay } from './abortable-delay.js';
 import { CliError, type CliErrorPhase } from './errors.js';
 import { probeRuntime, type RuntimeConnection } from './discovery.js';
+import { cliRequestInit } from './loopback-requests.js';
 import { CLI_SERVER_INSTANCE_HEADER, parseCliContext } from '@garcon/common/server-runtime';
 import type { HttpTicketMutationRequest } from '@garcon/common/ticket-commands';
 import { ticketSearchParams } from '@garcon/common/ticket-query';
@@ -1324,7 +1325,8 @@ export class GarconClient {
       : signal;
     let response: Response;
     try {
-      response = await this.#fetch(`${this.#baseUrl}${route}`, {
+      const url = `${this.#baseUrl}${route}`;
+      response = await this.#fetch(url, cliRequestInit(url, {
         method,
         headers: {
           Accept: 'application/json',
@@ -1335,7 +1337,7 @@ export class GarconClient {
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         redirect: 'error',
         signal: requestSignal,
-      });
+      }));
     } catch (error) {
       if (signal?.aborted) throw error;
       throw new GarconTransportError(phase, 'no confirmed response from the Garcon server', {
