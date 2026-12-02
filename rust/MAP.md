@@ -55,7 +55,7 @@ transcript contract's individual requirements to their evidence.
 
 ## Open Follow-ups
 
-[TODO.md](TODO.md) will track remaining work and decisions. Use the evidence
+[TODO.md](TODO.md) tracks remaining work and decisions. Use the evidence
 inventories above to find coverage gaps and known differences.
 
 <a id="open-questions"></a>

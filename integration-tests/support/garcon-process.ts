@@ -91,13 +91,12 @@ export async function pumpLines(
 
 export function controllerLaunch(repoRoot: string) {
   const controller = process.env.GARCON_TEST_CONTROLLER ?? 'original';
-  if (controller === 'original') return { controller, command: [process.execPath, 'server/main.ts'], environment: {} };
+  if (controller === 'original') return { controller, command: [process.execPath, 'server/main.ts'] };
   const releaseBinary = join(repoRoot, 'rust/target/release/garcon-server');
   if (controller === 'rust') {
     return {
       controller,
       command: [process.env.GARCON_TEST_RUST_CONTROLLER_BINARY ?? releaseBinary],
-      environment: {},
     };
   }
   throw new Error(`Unknown controller: ${controller}`);
@@ -149,10 +148,7 @@ export class GarconProcess {
   static async start(options: GarconProcessOptions): Promise<GarconProcess> {
     const ready = new Deferred<{ baseUrl: string; startedAt: number }>();
     const launch = controllerLaunch(options.repoRoot);
-    const environment = isolatedEnvironment(options.homeDir, {
-      ...launch.environment,
-      ...options.environment,
-    });
+    const environment = isolatedEnvironment(options.homeDir, options.environment);
     await mkdir(environment.TMPDIR, { recursive: true });
     const credentials = options.authentication === 'existing' ? null : await prepareFixtureAuth(options.configDir);
     const workspaceArguments = options.workspaceName

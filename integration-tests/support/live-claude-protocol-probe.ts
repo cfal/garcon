@@ -2,6 +2,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { IntegrationDirectories } from './integration-fixture.js';
+import { completeJsonLines } from './json-lines.js';
 import type { ObservedLedgerRow } from './ledger-observations.js';
 
 const FORWARDER_PATH = fileURLToPath(
@@ -149,8 +150,9 @@ exec "$GARCON_LIVE_CLAUDE_BUN_BINARY" "$GARCON_LIVE_CLAUDE_FORWARDER" "$@"
       await writeFile(ledgerAddressPath, path);
     },
     async readLedgerObservations() {
-      return (await readFile(ledgerObservationsPath, 'utf8')).trim().split('\n').filter(Boolean)
-        .map((line) => JSON.parse(line) as LiveClaudeLedgerObservation);
+      return completeJsonLines<LiveClaudeLedgerObservation>(
+        await readFile(ledgerObservationsPath, 'utf8'),
+      );
     },
     async waitForAssistantHeld() {
       await waitForProbeEntry(
@@ -165,8 +167,7 @@ exec "$GARCON_LIVE_CLAUDE_BUN_BINARY" "$GARCON_LIVE_CLAUDE_FORWARDER" "$@"
     },
     async readContextObservations() {
       try {
-        return (await readFile(contextPath, 'utf8')).split('\n').filter(Boolean)
-          .map(line => JSON.parse(line) as LiveClaudeContextObservation);
+        return completeJsonLines<LiveClaudeContextObservation>(await readFile(contextPath, 'utf8'));
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
         throw error;

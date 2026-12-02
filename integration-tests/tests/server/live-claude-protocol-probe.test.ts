@@ -2,7 +2,11 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createLiveClaudeProtocolProbe } from '../../support/live-claude-protocol-probe.js';
+import {
+  createLiveClaudeProtocolProbe,
+  type LiveClaudeContextObservation,
+  type LiveClaudeLedgerObservation,
+} from '../../support/live-claude-protocol-probe.js';
 import { liveClaudeServerEnvironment } from '../../support/live-claude.js';
 import { throwingRejectionOf } from '../../support/promise-assertions.js';
 
@@ -156,6 +160,40 @@ console.log(JSON.stringify({ type: 'system', subtype: 'compact_boundary' }));
       expect(persistedProbeData).not.toContain('private output');
       expect(persistedProbeData).not.toContain('private-uuid');
       expect(persistedProbeData).not.toContain('private-value');
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('live Claude protocol probe observation files', () => {
+  test('reads only newline-terminated records while the forwarder is mid-append', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'garcon-claude-probe-'));
+    try {
+      const probe = createLiveClaudeProtocolProbe({ CLAUDE_BINARY: join(root, 'fake-claude') }, { observeLedger: true });
+      await probe.prepareWorkspace({
+        root,
+        config: join(root, 'config'),
+        workspace: join(root, 'workspace'),
+        project: join(root, 'project'),
+        home: join(root, 'home'),
+      });
+      const spawn: LiveClaudeLedgerObservation = { kind: 'spawn', rows: [] };
+      const input = JSON.stringify({ kind: 'input', input: 'Synthetic steer', rows: [] });
+      // A read that lands inside an append sees the record cut inside a string.
+      const torn = input.slice(0, input.indexOf('steer'));
+      await writeFile(join(root, 'claude-ledger-observations'), `${JSON.stringify(spawn)}\n${torn}`);
+      expect(await probe.readLedgerObservations()).toEqual([spawn]);
+      await writeFile(join(root, 'claude-ledger-observations'), `${JSON.stringify(spawn)}\n${input}\n`);
+      expect(await probe.readLedgerObservations()).toEqual([spawn, JSON.parse(input)]);
+
+      const boundary: LiveClaudeContextObservation = { type: 'compact-boundary', processId: 1 };
+      const window = JSON.stringify({ type: 'context-window', processId: 1, model: 'synthetic', source: 'env', window: 1 });
+      await writeFile(
+        join(root, 'claude-context-observations'),
+        `${JSON.stringify(boundary)}\n${window.slice(0, window.indexOf('synthetic'))}`,
+      );
+      expect(await probe.readContextObservations()).toEqual([boundary]);
     } finally {
       await rm(root, { recursive: true, force: true });
     }

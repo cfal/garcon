@@ -35,14 +35,14 @@ export function backendsForTrace<const T extends ExecutionBackend>(choices: read
   return choices.filter(backend => backend === selected);
 }
 
-export function executorLaunch(repoRoot: string): { command: string[]; environment: Record<string, string> } {
+export function executorLaunch(repoRoot: string): { command: string[] } {
   const worker = process.env.GARCON_TEST_WORKER ?? 'original';
-  if (worker === 'original') return { command: [process.execPath, 'server/main.ts', 'executor'], environment: {} };
+  if (worker === 'original') return { command: [process.execPath, 'server/main.ts', 'executor'] };
   if (worker === 'rust') {
     const combined = process.env.GARCON_TEST_RUST_COMBINED_BINARY;
     return combined
-      ? { command: [combined, 'executor'], environment: {} }
-      : { command: [process.env.GARCON_TEST_RUST_EXECUTOR_BINARY ?? join(repoRoot, 'rust/target/release/garcon-executor')], environment: {} };
+      ? { command: [combined, 'executor'] }
+      : { command: [process.env.GARCON_TEST_RUST_EXECUTOR_BINARY ?? join(repoRoot, 'rust/target/release/garcon-executor')] };
   }
   throw new Error(`Unknown worker: ${worker}`);
 }
@@ -120,7 +120,7 @@ export class ExecutorProcess {
   }): Promise<ExecutorProcess> {
     const implementation = process.env.GARCON_TEST_WORKER ?? 'original';
     const launch = executorLaunch(input.repoRoot);
-    const env = isolatedEnvironment(input.directories.home, { ...input.environment, ...launch.environment });
+    const env = isolatedEnvironment(input.directories.home, input.environment);
     await mkdir(env.TMPDIR, { recursive: true });
     const child = Bun.spawn({
       cmd: [...launch.command,
@@ -148,7 +148,7 @@ export class ExecutorProcess {
     if (address.hostname === '0.0.0.0' || address.hostname === '[::]') address.hostname = '127.0.0.1';
     const reveal = Bun.spawn([...this.launch.command, 'connection-url',
       '--config-dir', this.launch.configDir, '--advertise-url', address.href, '--no-tls'],
-    { cwd: this.launch.repoRoot, env: { ...process.env, ...this.launch.environment }, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' });
+    { cwd: this.launch.repoRoot, env: process.env, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' });
     const result = (await new Response(reveal.stdout).text()).trim();
     if (await reveal.exited !== 0) throw new Error('Worker credential reveal failed');
     return result;

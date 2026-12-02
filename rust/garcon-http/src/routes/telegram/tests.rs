@@ -34,7 +34,8 @@ use crate::{
 const TOKEN: &str = "/api/v1/app/telegram/token";
 const TEST: &str = "/api/v1/app/telegram/test";
 const RESOLVE: &str = "/api/v1/app/telegram/recipient/resolve";
-// Stands in for the snapshot of the settings routes, which are not ported yet.
+// Identifies the settings source's snapshot, which the routes return without
+// building settings themselves.
 const MARKER_VERSION: u64 = 424_242;
 
 #[derive(Deserialize)]

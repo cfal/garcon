@@ -1,4 +1,4 @@
-//! Browser response assembly (wave 2) must serialize these projections, never
+//! Browser response assembly must serialize these projections, never
 //! their converted shared values. The controller projection appends
 //! `attachments`; the shared browser parser reconstructs it before `revision`.
 

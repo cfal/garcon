@@ -15,7 +15,6 @@ test('a committed session name is broadcast to connected clients', async () => {
   const launch = controllerLaunch(repoRoot);
   const server = await startServer(repoRoot, { label: launch.controller, command: launch.command }, {
     files: workspace.server.files,
-    environment: launch.environment,
   });
   let client: GarconTestClient | undefined;
   try {
