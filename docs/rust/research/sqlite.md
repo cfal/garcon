@@ -190,5 +190,4 @@ and `MATCH` ranks on 142 rows are equal for 1.4.3, 1.4.5, and rusqlite, in every
   `Missing parameter "a"`. The original binds positionally, where it changes nothing.
 - `MAX_VARIABLE_NUMBER`: other limits failed first in every engine. A damaged FTS5 index:
   the code the original reports was not provoked.
-- Which Bun a deployment runs decides between the two columns of the 1.4.3 table; that is
-  for the manager to settle.
+- Which Bun a deployment runs decides between the two columns of the 1.4.3 table.

@@ -104,7 +104,7 @@ then terminate the terminal.
 
 ## Release Verification Checklist
 
-Run on the build machine from the static packaging commit, which follows the
+Run from the static packaging commit, which follows the
 `fce0b96f3` evidence pin. Use Bun 1.4.3 and a private absolute
 `CARGO_TARGET_DIR`. Install fixtures with `bun install --frozen-lockfile` and
 `bun install --cwd integration-tests --frozen-lockfile`. Keep the glibc and

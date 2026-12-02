@@ -8,7 +8,7 @@ Native controller only. Three release builds of the lift candidate's source were
 
 ### Method
 
-- `5310f858e592447ca0f838c8b410b0ebdef0b3d2`: crabbox-garcon-rs-build-h1-f854bb13, the lift candidate's host, rustc 1.99.1 (58cf8f9c3 2026-10-13).
+- `5310f858e592447ca0f838c8b410b0ebdef0b3d2`: the lift candidate's benchmark host, rustc 1.99.1 (58cf8f9c3 2026-10-13).
 - A is Cargo's release default: opt-level 3, `lto = false` (LTO only within each crate), and 16 codegen units. A reused the lift candidate's binaries and was measured again in this session; a separate clean build of the same source and profile supplied its build cost. B sets `CARGO_PROFILE_RELEASE_LTO=thin` and C sets `CARGO_PROFILE_RELEASE_LTO=fat`, both with `CARGO_PROFILE_RELEASE_CODEGEN_UNITS=1`. All three use `panic = "unwind"`, the system allocator, and the default CPU target.
 - Profiles ran one after another (A, C, then B), each as three rounds of the selected workloads followed by three of the selected core rows. Before each round the runner held the other lanes' launch locks; round-start 1-minute load averages ranged from 0.68 to 2.02.
 - Rates use the median run, p50 rows use the median of per-run p50s, and peak RSS is the highest sample. Percentages compare against A from this session, not the lift-candidate tables below. With three runs per row, a difference is treated as consistent only when every run of one profile is outside the range of the other.
@@ -63,7 +63,7 @@ Ship B, thin LTO with one codegen unit, for distributed binaries. This would be 
 
 ### Method
 
-- `5310f858e592447ca0f838c8b410b0ebdef0b3d2`: crabbox-garcon-rs-build-h1-f854bb13, AMD EPYC-Milan Processor, 8 available cores, Linux 6.8.0-151-generic, Bun 1.4.3, rustc 1.99.1 (58cf8f9c3 2026-10-13).
+- `5310f858e592447ca0f838c8b410b0ebdef0b3d2`: AMD EPYC-Milan Processor, 8 available cores, Linux 6.8.0-151-generic, Bun 1.4.3, rustc 1.99.1 (58cf8f9c3 2026-10-13).
 - One server configuration runs at a time, in rotating order, with isolated directories, authentication enabled, and the production web build. HTTP and ping windows are 3 s after 1 s warm-up, with 3 repetitions.
 - Clients share the host CPUs with the server. HTTP uses one persistent connection per client and drains the body. WebSocket clients send the next ping only after its matching application pong.
 - CPU is user plus system time of the server process tree (including children reaped by their parents); sampled at the measurement boundaries in kernel ticks. RSS sums resident bytes across the tree and can count shared pages more than once.
@@ -363,7 +363,7 @@ Historical comparison of the Bun original, release Rust native, and the former f
 
 ### Method
 
-- `5a667d2ba7e7937906caa4e301bd5ae5f273b349`: crabbox-garcon-rs-build-r4-f5ff9f0c, Intel Core Processor (Skylake, IBRS, no TSX), 4 available cores, Linux 6.8.0-149-generic, Bun 1.4.3, rustc 1.99.1 (58cf8f9c3 2026-10-13).
+- `5a667d2ba7e7937906caa4e301bd5ae5f273b349`: Intel Core Processor (Skylake, IBRS, no TSX), 4 available cores, Linux 6.8.0-149-generic, Bun 1.4.3, rustc 1.99.1 (58cf8f9c3 2026-10-13).
 - One server configuration runs at a time, in rotating order, with isolated directories, authentication enabled, and the production web build. HTTP and ping windows are 3 s after 1 s warm-up, with 3 repetitions.
 - Clients share the host CPUs with the server. HTTP uses one persistent connection per client and drains the body. WebSocket clients send the next ping only after its matching application pong.
 - CPU is user plus system time of the server process tree (including children reaped by their parents); sampled at the measurement boundaries in kernel ticks. RSS sums resident bytes across the tree and can count shared pages more than once.

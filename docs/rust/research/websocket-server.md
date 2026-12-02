@@ -98,7 +98,7 @@ probe's application, which used the controller's plain-text fallback.
 | Client WebSocket upgrade refused with HTTP 401 | No open event; Bun 1.4.3 reports close 1002, `Expected 101 status code`, while 1.4.5 reports 1006 with no reason. This is a client event, not a close frame sent by the HTTP server. |
 | Offer `permessage-deflate; client_max_window_bits=12` | Negotiates `permessage-deflate; client_no_context_takeover; server_no_context_takeover`. |
 | HTTP/1.1 upgrade without `Connection`, or with `Connection: keep-alive` | Bun upgrades; the native listener preserves this. |
-| HTTP/1.0 GET upgrade with a valid key and version | Bun upgrades. Native returns plain 400 `WebSocket upgrade failed` because Hyper only hands off HTTP/1.1 upgrades. RFC 6455 requires HTTP/1.1 or higher for an opening handshake; manager-approved 2026-11-28 under ADR-028. The transport test covers this unrecorded difference. |
+| HTTP/1.0 GET upgrade with a valid key and version | Bun upgrades. Native returns plain 400 `WebSocket upgrade failed` because Hyper only hands off HTTP/1.1 upgrades. RFC 6455 requires HTTP/1.1 or higher for an opening handshake; accepted 2026-11-28 under ADR-028. The transport test covers this unrecorded difference. |
 | Limit 1024, text of 1024 or 1025 bytes; fragmented text 600 + 600 bytes | 1024 delivered. 1025 and 600 + 600 end the transport without a close frame or message callback. |
 | Limit 1024, negotiated compressed text inflating to 1024 or 1025 bytes | 1024 delivered; 1025 ends the transport without a close frame. Count inflated bytes too. |
 | Valid binary containing bytes `66 80 6f` vs. the same bytes as text | Binary delivered unchanged; invalid text ends the transport without a close frame. |
