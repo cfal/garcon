@@ -10,6 +10,7 @@ use futures::{
     future::{LocalBoxFuture, Shared, join_all},
 };
 use garcon_base::event_loop::spawn_started;
+use garcon_interface::abort_signal::AbortSignal;
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode as Code},
     host::AgentLogger,
@@ -34,7 +35,8 @@ use super::{
         throw_open_code_result_error, with_open_code_request_scope,
     },
 };
-use crate::js::{AbortSignal, error, log_fields, prop};
+use crate::errors::error;
+use crate::logging::log_fields;
 
 type Settled = Shared<LocalBoxFuture<'static, ()>>;
 type EnsureUnlocked = Rc<dyn Fn() -> LocalBoxFuture<'static, ExecutorResult<Rc<OpenCodeInstance>>>>;
@@ -344,7 +346,7 @@ impl OpenCodeEndpointCoordinator {
                             return Err(failure);
                         }
                     };
-                    let forked_id = prop(prop(&*result, "data"), "id")
+                    let forked_id = result["data"]["id"]
                         .as_str()
                         .map(garcon_js::trim)
                         .unwrap_or_default();

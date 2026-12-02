@@ -17,7 +17,7 @@ pub use garcon_interface::diagnostics::{
 use garcon_interface::{
     errors::AgentIntegrationError, model_discovery_error::ModelDiscoveryUnavailableError,
 };
-use garcon_js::{InvalidTimeValue, json::as_number, number_to_string};
+use garcon_js::{InvalidTimeValue, json::to_js_string};
 use serde_json::Value;
 
 use crate::{
@@ -226,29 +226,7 @@ pub fn js_string(error: ErrorInput<'_>) -> Cow<'_, str> {
         ErrorInput::Error(error) => Cow::Owned(error.to_string()),
         ErrorInput::Diagnostic(error) => Cow::Owned(error.to_string()),
         ErrorInput::Undefined => Cow::Borrowed("undefined"),
-        ErrorInput::Json(Value::Null) => Cow::Borrowed("null"),
-        ErrorInput::Json(Value::Bool(value)) => {
-            Cow::Borrowed(if *value { "true" } else { "false" })
-        }
-        ErrorInput::Json(Value::String(value)) => Cow::Borrowed(value),
-        ErrorInput::Json(value @ Value::Number(_)) => {
-            // INFALLIBLE: every JSON number held by Value has a double representation.
-            Cow::Owned(number_to_string(as_number(value).expect("JSON number")))
-        }
-        ErrorInput::Json(Value::Object(_)) => Cow::Borrowed("[object Object]"),
-        ErrorInput::Json(Value::Array(values)) => Cow::Owned(
-            values
-                .iter()
-                .map(|value| {
-                    if value.is_null() {
-                        Cow::Borrowed("")
-                    } else {
-                        js_string(ErrorInput::Json(value))
-                    }
-                })
-                .collect::<Vec<_>>()
-                .join(","),
-        ),
+        ErrorInput::Json(value) => to_js_string(value),
     }
 }
 

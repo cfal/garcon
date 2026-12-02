@@ -9,10 +9,8 @@ use garcon_contract::chat_message_coercion::{
 };
 use garcon_contract::chat_plan::PlanStep;
 use garcon_contract::chat_types::ToolUseChatMessage as Message;
-use garcon_js::{Number, OptionalNullable, json::Opaque, string_to_number};
+use garcon_js::{Number, OptionalNullable, is_whitespace, json::Opaque, string_to_number};
 use serde_json::{Map, Value};
-
-use crate::js::{prop, strip_name_separators};
 
 // The built-in tool inventory shipped by OpenCode 1.18.34.
 // https://github.com/anomalyco/opencode/blob/aec0b9a6d8898f68f923aaf08b7306d931fd9d76/packages/opencode/src/tool/registry.ts#L231-L249
@@ -38,9 +36,27 @@ pub const OPENCODE_BUILTIN_TOOL_IDS: &[&str] = &[
 static OPENCODE_BUILTIN_TOOL_KEYS: LazyLock<HashSet<String>> = LazyLock::new(|| {
     OPENCODE_BUILTIN_TOOL_IDS
         .iter()
-        .map(|id| strip_name_separators(id))
+        .map(|id| id.replace('_', ""))
         .collect()
 });
+
+pub(super) fn strip_name_separators(text: &str) -> String {
+    let mut stripped = String::with_capacity(text.len());
+    stripped.extend(
+        text.to_lowercase()
+            .chars()
+            .filter(|character| !matches!(character, '_' | '-') && !is_whitespace(*character)),
+    );
+    stripped
+}
+
+#[cfg(test)]
+#[test]
+fn strips_the_javascript_whitespace_and_name_separators() {
+    assert_eq!(strip_name_separators(" Web_\t-Fetch "), "webfetch");
+    assert_eq!(strip_name_separators("a\u{feff}b\u{a0}c\u{2028}d"), "abcd");
+    assert_eq!(strip_name_separators("a\u{85}b"), "a\u{85}b");
+}
 
 fn as_number(value: &Value) -> Option<Number> {
     value
@@ -58,23 +74,21 @@ pub fn convert_open_code_question_tool_use(
 ) -> Option<Message> {
     let mut questions = Vec::new();
     for (question_index, question) in value.as_array()?.iter().enumerate() {
-        let prompt = prop(question, "question")
+        let prompt = question["question"]
             .as_str()
             .filter(|prompt| !prompt.is_empty())?;
         let id = format!("question-{}", question_index + 1);
-        let options = prop(question, "options")
+        let options = question["options"]
             .as_array()
             .into_iter()
             .flatten()
             .enumerate()
             .filter_map(|(index, option)| {
-                let label = prop(option, "label")
-                    .as_str()
-                    .filter(|label| !label.is_empty())?;
+                let label = option["label"].as_str().filter(|label| !label.is_empty())?;
                 Some(AskUserQuestionOption {
                     id: format!("{id}-option-{}", index + 1),
                     label: label.to_owned(),
-                    description: prop(option, "description").as_str().map(str::to_owned),
+                    description: option["description"].as_str().map(str::to_owned),
                     preview: None,
                 })
             })
@@ -83,11 +97,11 @@ pub fn convert_open_code_question_tool_use(
             id,
             prompt: prompt.to_owned(),
             options,
-            header: prop(question, "header")
+            header: question["header"]
                 .as_str()
                 .filter(|header| !header.is_empty())
                 .map(str::to_owned),
-            allow_multiple: Some(prop(question, "multiple").as_bool().unwrap_or(false)),
+            allow_multiple: Some(question["multiple"].as_bool().unwrap_or(false)),
             allow_free_text: None,
             allow_notes: None,
             is_secret: None,
@@ -102,13 +116,13 @@ pub fn convert_open_code_question_tool_use(
 }
 
 pub fn convert_open_code_tool_use(ts: &str, part: &Value) -> Message {
-    let tool = prop(part, "tool").as_str();
+    let tool = part["tool"].as_str();
     let raw_name = tool.unwrap_or("Unknown");
-    let tool_id = prop(part, "callID")
+    let tool_id = part["callID"]
         .as_str()
-        .or_else(|| prop(part, "id").as_str())
+        .or_else(|| part["id"].as_str())
         .unwrap_or_default();
-    let raw_input = prop(prop(part, "state"), "input");
+    let raw_input = &part["state"]["input"];
     let key = strip_name_separators(raw_name);
     if let Some(message) = known_tool(ts, tool_id, &key, as_record(raw_input)) {
         return message;
@@ -138,7 +152,7 @@ pub fn convert_open_code_tool_use(ts: &str, part: &Value) -> Message {
 
 fn known_tool(ts: &str, tool_id: &str, key: &str, input: &Map<String, Value>) -> Option<Message> {
     let timestamp = ts.to_owned();
-    let prop = |key| prop(input, key);
+    let prop = |key| input.get(key).unwrap_or(&Value::Null);
     let coalesce = |keys: &[&str]| {
         keys.iter()
             .find_map(|key| input.get(*key).filter(|value| !value.is_null()))

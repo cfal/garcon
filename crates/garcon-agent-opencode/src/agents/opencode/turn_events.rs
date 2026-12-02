@@ -1,7 +1,10 @@
 //! Ports `legacy/server-agents/opencode/src/agents/opencode/turn-events.ts`.
 
+use std::cell::{Ref, RefCell, RefMut};
 use std::cmp::Ordering;
 use std::fmt;
+use std::hash::{Hash, Hasher};
+use std::rc::Rc;
 
 use garcon_agents_common::execution::runtime_events::{AgentRuntimeEvent, AgentRuntimeOperation};
 use garcon_contract::chat_modes::PermissionMode;
@@ -12,7 +15,7 @@ use serde_json::Value;
 
 use super::prompt_response::TurnFinalResponse;
 use super::sse_events::{OpenCodeAssistantTerminal, SseEvent, is_compaction_assistant};
-use crate::js::{Shared, log_fields, prop, strictly_equal};
+use crate::logging::log_fields;
 
 pub struct TurnContextData {
     pub operation: AgentRuntimeOperation,
@@ -95,6 +98,53 @@ pub struct SessionData {
 
 /// The runtime's record of one provider session, shared by every holder.
 pub type OpenCodeSession = Shared<SessionData>;
+
+/// Shared session or turn state, keyed by allocation identity.
+pub struct Shared<T>(Rc<RefCell<T>>);
+
+impl<T> Clone for Shared<T> {
+    fn clone(&self) -> Self {
+        Self(Rc::clone(&self.0))
+    }
+}
+
+impl<T> Shared<T> {
+    pub fn new(value: T) -> Self {
+        Self(Rc::new(RefCell::new(value)))
+    }
+
+    pub fn ptr_eq(left: &Self, right: &Self) -> bool {
+        Rc::ptr_eq(&left.0, &right.0)
+    }
+
+    pub fn borrow(&self) -> Ref<'_, T> {
+        self.0.borrow()
+    }
+
+    pub fn borrow_mut(&self) -> RefMut<'_, T> {
+        self.0.borrow_mut()
+    }
+}
+
+impl<T> PartialEq for Shared<T> {
+    fn eq(&self, other: &Self) -> bool {
+        Self::ptr_eq(self, other)
+    }
+}
+
+impl<T> Eq for Shared<T> {}
+
+impl<T> Hash for Shared<T> {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        (Rc::as_ptr(&self.0) as usize).hash(state);
+    }
+}
+
+impl<T: fmt::Debug> fmt::Debug for Shared<T> {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.debug_tuple("Shared").field(&self.0).finish()
+    }
+}
 
 pub struct ActivateTurnInput {
     pub chat_id: String,
@@ -186,8 +236,8 @@ pub fn observe_open_code_steering_part(
         return None;
     }
     let part = event.property("part");
-    let part_id = prop(part, "id").as_str().unwrap_or_default();
-    let message_id = prop(part, "messageID").as_str().unwrap_or_default();
+    let part_id = part["id"].as_str().unwrap_or_default();
+    let message_id = part["messageID"].as_str().unwrap_or_default();
     if part_id.is_empty() || message_id.is_empty() {
         return None;
     }
@@ -266,12 +316,11 @@ pub fn open_code_event_belongs_to_turn(
     event: &SseEvent,
     publish: &dyn Fn(&AgentRuntimeOperation, AgentRuntimeEvent),
 ) -> bool {
-    let properties = &event.properties;
     match event.kind.as_str() {
         "message.updated" => {
-            let info = prop(properties, "info");
-            let message_id = prop(info, "id").as_str().unwrap_or_default();
-            if prop(info, "role").as_str() == Some("user") {
+            let info = event.property("info");
+            let message_id = info["id"].as_str().unwrap_or_default();
+            if info["role"].as_str() == Some("user") {
                 if !message_id.is_empty() {
                     turn.borrow_mut()
                         .observed_user_message_ids
@@ -281,7 +330,7 @@ pub fn open_code_event_belongs_to_turn(
             }
             let (has_source, parent_is_source, parent_continues) = {
                 let turn = turn.borrow();
-                let parent = prop(info, "parentID");
+                let parent = &info["parentID"];
                 (
                     turn.provider_message_id.is_some(),
                     turn.provider_message_id.as_deref() == parent.as_str(),
@@ -290,7 +339,7 @@ pub fn open_code_event_belongs_to_turn(
                     }),
                 )
             };
-            if prop(info, "role").as_str() != Some("assistant")
+            if info["role"].as_str() != Some("assistant")
                 || !has_source
                 || !parent_is_source && !parent_continues
                 || message_id.is_empty()
@@ -298,7 +347,7 @@ pub fn open_code_event_belongs_to_turn(
                 return false;
             }
             // The parent matched the source or a continuation, so it is a string here.
-            let parent_id = prop(info, "parentID").as_str().unwrap_or_default();
+            let parent_id = info["parentID"].as_str().unwrap_or_default();
             let mut turn = turn.borrow_mut();
             if info.as_object().is_some_and(is_compaction_assistant) {
                 if !turn.compaction {
@@ -324,15 +373,13 @@ pub fn open_code_event_belongs_to_turn(
             true
         }
         "message.part.updated" => {
-            let part = prop(properties, "part");
-            let message_id = prop(part, "messageID").as_str().unwrap_or_default();
+            let part = event.property("part");
+            let message_id = part["messageID"].as_str().unwrap_or_default();
             let prompt_part_id = turn.borrow().provider_prompt_part_id.clone();
             if turn.borrow().provider_message_id.is_none() {
                 // OpenCode preserves caller-owned part IDs while assigning the ordered message ID.
                 // https://github.com/anomalyco/opencode/blob/49c69c5ed3ccf706b61b3febb43c8aaff7f8325e/packages/opencode/src/session/prompt.ts#L693-L697
-                if message_id.is_empty()
-                    || !strictly_equal(prop(part, "id"), &Value::String(prompt_part_id))
-                {
+                if message_id.is_empty() || part["id"].as_str() != Some(prompt_part_id.as_str()) {
                     return false;
                 }
                 turn.borrow_mut().provider_message_id = Some(message_id.to_owned());
@@ -352,7 +399,8 @@ pub fn open_code_event_belongs_to_turn(
             }
             !message_id.is_empty() && turn.assistant_message_ids.contains(message_id)
         }
-        "message.part.delta" => prop(properties, "messageID")
+        "message.part.delta" => event
+            .property("messageID")
             .as_str()
             .is_some_and(|message_id| turn.borrow().assistant_message_ids.contains(message_id)),
         _ => true,

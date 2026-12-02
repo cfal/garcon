@@ -199,8 +199,9 @@ async fn import_rejects_invalid_parts_before_retry(legacy: bool) {
         assert_eq!(pair[0].0, OpenCodeRequest::SessionGet);
         assert_eq!(pair[1].0, OpenCodeRequest::SessionMessages);
         assert!(
-            pair.iter()
-                .all(|(_, params)| prop(params, "directory") == "/repo/a")
+            pair.iter().all(
+                |(_, params)| params.get("directory").and_then(Value::as_str) == Some("/repo/a")
+            )
         );
     }
 }
@@ -229,7 +230,10 @@ async fn scoped_get_cancellation(response: ExecutorResult<OpenCodeSdkResult>) {
         clock,
     ));
     assert!(matches!(futures::poll!(load.as_mut()), Poll::Pending));
-    signal.abort(crate::js::shared_error("Error", "fork admission cancelled"));
+    signal.abort(crate::errors::shared_error(
+        "Error",
+        "fork admission cancelled",
+    ));
     settle.send(response).unwrap();
     assert_eq!(
         load.await.unwrap_err().to_string(),

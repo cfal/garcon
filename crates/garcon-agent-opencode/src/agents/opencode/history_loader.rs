@@ -10,6 +10,7 @@ use garcon_contract::{
     },
     file_mention_context::strip_resolved_file_mention_context,
 };
+use garcon_interface::abort_signal::AbortSignal;
 use garcon_interface::{
     host::AgentLogger,
     native_message_source::{
@@ -17,6 +18,7 @@ use garcon_interface::{
     },
     resources::ExecutorResult,
 };
+use garcon_js::json::to_js_string;
 use garcon_js::{
     Clock,
     clock::to_iso_string,
@@ -36,7 +38,8 @@ use super::{
     tool_result_converter::normalize_open_code_tool_result_content,
     tool_use_converter::convert_open_code_tool_use,
 };
-use crate::js::{AbortSignal, error, log_fields, prop, string_of};
+use crate::errors::error;
+use crate::logging::log_fields;
 
 #[cfg(test)]
 mod tests;
@@ -51,26 +54,25 @@ fn date_to_iso(value: Option<&Value>) -> Option<String> {
         Value::Bool(value) => i64::from(*value),
         Value::Number(value) => value.as_f64()? as i64,
         Value::String(value) => date_parse(value)?,
-        value => date_parse(&string_of(Some(value)))?,
+        value => date_parse(&to_js_string(value))?,
     };
     to_iso_string(ms).ok()
 }
 
 fn parts(message: &Value) -> &[Value] {
-    prop(message, "parts").as_array().map_or(&[], Vec::as_slice)
+    message["parts"].as_array().map_or(&[], Vec::as_slice)
 }
 
 fn user_text(message: &Value) -> String {
-    if let Some(text) = prop(message, "parts").as_str() {
+    if let Some(text) = message["parts"].as_str() {
         return text.to_owned();
     }
     parts(message)
         .iter()
         .filter(|part| {
-            prop(*part, "type").as_str() == Some("text")
-                && prop(*part, "synthetic").as_bool() != Some(true)
+            part["type"].as_str() == Some("text") && part["synthetic"].as_bool() != Some(true)
         })
-        .map(|part| prop(part, "text").as_str().unwrap_or_default())
+        .map(|part| part["text"].as_str().unwrap_or_default())
         .collect::<Vec<_>>()
         .join("\n")
 }
@@ -79,16 +81,16 @@ fn user_images(message: &Value) -> Vec<ChatImage> {
     parts(message)
         .iter()
         .filter_map(|part| {
-            if prop(part, "type").as_str() != Some("file") {
+            if part["type"].as_str() != Some("file") {
                 return None;
             }
-            let mime = prop(part, "mime")
+            let mime = part["mime"]
                 .as_str()
                 .filter(|mime| mime.starts_with("image/"))?;
-            let data = prop(part, "url")
+            let data = part["url"]
                 .as_str()
                 .filter(|url| url.starts_with("data:"))?;
-            let name = prop(part, "filename")
+            let name = part["filename"]
                 .as_str()
                 .filter(|name| !name.is_empty())
                 .unwrap_or("image");
@@ -113,27 +115,27 @@ struct StoredMessageVisibility {
 
 impl StoredMessageVisibility {
     fn includes(&mut self, message: &Value) -> bool {
-        let info = prop(message, "info");
-        match prop(info, "role").as_str() {
+        let info = &message["info"];
+        match info["role"].as_str() {
             Some("user") => {
                 if let Some(control) = parts(message)
                     .iter()
-                    .find(|part| prop(*part, "type").as_str() == Some("compaction"))
+                    .find(|part| part["type"].as_str() == Some("compaction"))
                 {
-                    self.overflow_pending = prop(control, "overflow").as_bool() == Some(true);
+                    self.overflow_pending = control["overflow"].as_bool() == Some(true);
                     self.replay_expected_text = None;
-                    self.manual_boundary = prop(control, "auto").as_bool() != Some(true);
+                    self.manual_boundary = control["auto"].as_bool() != Some(true);
                     return false;
                 }
                 let text = user_text(message);
                 if trim(&text).is_empty()
                     && !parts(message)
                         .iter()
-                        .any(|part| prop(part, "type").as_str() == Some("file"))
+                        .any(|part| part["type"].as_str() == Some("file"))
                 {
                     if parts(message).iter().any(|part| {
-                        prop(part, "type").as_str() == Some("text")
-                            && prop(part, "synthetic").as_bool() == Some(true)
+                        part["type"].as_str() == Some("text")
+                            && part["synthetic"].as_bool() == Some(true)
                     }) {
                         self.overflow_pending = false;
                         self.replay_expected_text = None;
@@ -148,8 +150,7 @@ impl StoredMessageVisibility {
                 true
             }
             Some("assistant") if is_open_code_compaction_assistant(info) => {
-                let succeeded =
-                    prop(info, "error").is_null() && prop(info, "finish").as_str() != Some("error");
+                let succeeded = info["error"].is_null() && info["finish"].as_str() != Some("error");
                 self.replay_expected_text = (self.overflow_pending && succeeded)
                     .then(|| self.last_visible_user_text.clone())
                     .flatten();
@@ -183,7 +184,7 @@ async fn visible_stored_messages<'a>(
 }
 
 fn stored_abort(failure: &Value) -> bool {
-    prop(failure, "name").as_str() == Some("MessageAbortedError")
+    failure["name"].as_str() == Some("MessageAbortedError")
 }
 
 fn stored_error_message(failure: &Value) -> Option<&str> {
@@ -193,8 +194,8 @@ fn stored_error_message(failure: &Value) -> Option<&str> {
     failure
         .as_str()
         .into_iter()
-        .chain(prop(prop(failure, "data"), "message").as_str())
-        .chain(prop(failure, "name").as_str())
+        .chain(failure["data"]["message"].as_str())
+        .chain(failure["name"].as_str())
         .map(trim)
         .find(|text| !text.is_empty())
         .or(Some("OpenCode session failed"))
@@ -298,7 +299,7 @@ async fn request_scoped_stored_messages(
             open_code_result_error_message(&session, "OpenCode session fetch failed"),
         ));
     }
-    let data = prop(&*session, "data");
+    let data = &session["data"];
     if !is_truthy(data) {
         return Err(error(
             "Error",
@@ -306,7 +307,7 @@ async fn request_scoped_stored_messages(
         ));
     }
     if let Some(directory) = &scope.directory {
-        let stored = prop(data, "directory")
+        let stored = data["directory"]
             .as_str()
             .filter(|directory| !directory.is_empty())
             .ok_or_else(|| {
@@ -354,8 +355,8 @@ fn append_stored_message(
     clock: &dyn Clock,
     rows: &mut Vec<NativeSourced<ChatMessage>>,
 ) {
-    let info = prop(message, "info");
-    let time = prop(info, "time");
+    let info = &message["info"];
+    let time = &info["time"];
     // INFALLIBLE: a wall-clock reading fits a JavaScript Date.
     let ts = date_to_iso(time.get("created"))
         .unwrap_or_else(|| to_iso_string(clock.now_ms()).expect("valid wall clock time"));
@@ -373,8 +374,8 @@ fn append_stored_message(
         }
         rows.push(row);
     };
-    let id = prop(info, "id");
-    match prop(info, "role").as_str() {
+    let id = &info["id"];
+    match info["role"].as_str() {
         Some("user") => {
             let text = user_text(message);
             let images = user_images(message);
@@ -393,10 +394,10 @@ fn append_stored_message(
             }
         }
         Some("assistant") => {
-            let failure = prop(info, "error");
+            let failure = &info["error"];
             let provider_error = stored_error_message(failure);
             if is_open_code_compaction_assistant(info) {
-                let finish = prop(info, "finish").as_str();
+                let finish = info["finish"].as_str();
                 if let Some(message) = provider_error.or_else(|| {
                     (failure.is_null() && finish == Some("error"))
                         .then_some("OpenCode session failed")
@@ -430,12 +431,12 @@ fn append_stored_message(
                 return;
             }
             for part in parts(message) {
-                let id = prop(part, "id");
-                match prop(part, "type").as_str() {
+                let id = &part["id"];
+                match part["type"].as_str() {
                     Some("reasoning") => {
-                        if let Some(content) = prop(part, "reasoning")
+                        if let Some(content) = part["reasoning"]
                             .as_str()
-                            .or_else(|| prop(part, "text").as_str())
+                            .or_else(|| part["text"].as_str())
                             .filter(|text| !trim(text).is_empty())
                         {
                             push(
@@ -449,9 +450,8 @@ fn append_stored_message(
                         }
                     }
                     Some("text") => {
-                        if let Some(content) = prop(part, "text")
-                            .as_str()
-                            .filter(|text| !trim(text).is_empty())
+                        if let Some(content) =
+                            part["text"].as_str().filter(|text| !trim(text).is_empty())
                         {
                             push(
                                 ChatMessage::Assistant(AssistantMessage {
@@ -465,8 +465,8 @@ fn append_stored_message(
                         }
                     }
                     Some("tool") => {
-                        let state = prop(part, "state");
-                        let status = prop(state, "status").as_str();
+                        let state = &part["state"];
+                        let status = state["status"].as_str();
                         if !matches!(status, Some("completed" | "error")) {
                             continue;
                         }
@@ -475,7 +475,7 @@ fn append_stored_message(
                         push(ChatMessage::ToolUse(tool), id, 0.0);
                         let is_error = status == Some("error");
                         let content = if is_error {
-                            let failure = prop(state, "error");
+                            let failure = &state["error"];
                             let failure = if is_truthy(failure) {
                                 failure.clone()
                             } else {
@@ -483,7 +483,7 @@ fn append_stored_message(
                             };
                             normalize_tool_result_content(Some(&Opaque::from_value(failure)))
                         } else {
-                            normalize_open_code_tool_result_content(prop(part, "tool"), state)
+                            normalize_open_code_tool_result_content(&part["tool"], state)
                         };
                         push(
                             ChatMessage::ToolResult(ToolResultMessage::new(
@@ -560,19 +560,19 @@ fn import_owned_messages(
 
 fn validate_importable_messages(messages: &[Value]) -> Result<(), &'static str> {
     for message in messages {
-        let info = prop(message, "info");
-        let valid_info = prop(info, "id").as_str().is_some_and(|id| !id.is_empty())
-            && matches!(prop(info, "role").as_str(), Some("user" | "assistant"));
-        let Some(parts) = prop(message, "parts").as_array().filter(|_| valid_info) else {
+        let info = &message["info"];
+        let valid_info = info["id"].as_str().is_some_and(|id| !id.is_empty())
+            && matches!(info["role"].as_str(), Some("user" | "assistant"));
+        let Some(parts) = message["parts"].as_array().filter(|_| valid_info) else {
             return Err("OpenCode stored transcript message is invalid");
         };
         for part in parts {
-            let kind = prop(part, "type").as_str();
+            let kind = part["type"].as_str();
             if kind.is_none_or(str::is_empty)
-                || (kind == Some("text") && !prop(part, "text").is_string())
+                || (kind == Some("text") && !part["text"].is_string())
                 || (kind == Some("reasoning")
-                    && !prop(part, "reasoning").is_string()
-                    && !prop(part, "text").is_string())
+                    && !part["reasoning"].is_string()
+                    && !part["text"].is_string())
             {
                 return Err("OpenCode stored transcript part is invalid");
             }
@@ -595,7 +595,7 @@ pub async fn latest_open_code_stored_activity_at(
             .await
             .is_empty()
         {
-            return date_to_iso(prop(prop(message, "info"), "time").get("created"));
+            return date_to_iso(message["info"]["time"].get("created"));
         }
     }
     None

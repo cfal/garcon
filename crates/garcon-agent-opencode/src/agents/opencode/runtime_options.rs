@@ -4,12 +4,13 @@ use std::{ffi::OsStr, rc::Rc};
 
 use futures::{FutureExt, future::LocalBoxFuture};
 use garcon_agents_common::which::which;
+use garcon_interface::abort_signal::AbortSignal;
 use garcon_interface::{host::AgentLogger, resources::ExecutorResult};
 use garcon_js::{Clock, SystemClock};
 use tokio_util::task::TaskTracker;
 
 use super::{instance_lifecycle::OpenCodeInstance, server_instance::create_open_code_instance};
-use crate::{config::OpenCodeConfig, js::AbortSignal};
+use crate::config::OpenCodeConfig;
 
 // Cold platform-binary starts include transpile and plugin initialization.
 // https://github.com/anomalyco/opencode/blob/49c69c5ed3ccf706b61b3febb43c8aaff7f8325e/packages/opencode/test/lib/cli-process.ts#L363

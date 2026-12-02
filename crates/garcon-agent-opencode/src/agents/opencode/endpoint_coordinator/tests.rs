@@ -2,7 +2,8 @@ use garcon_js::json::Opaque;
 use tokio::task::LocalSet;
 
 use super::*;
-use crate::{agents::opencode::sdk_client::OpenCodeSdkClient, js::shared_error};
+use crate::agents::opencode::sdk_client::OpenCodeSdkClient;
+use crate::errors::shared_error;
 
 #[derive(Default)]
 struct Logger(RefCell<Vec<String>>);

@@ -36,7 +36,8 @@ use super::{
     tool_use_converter::convert_open_code_question_tool_use,
     turn_events::{OpenCodeSession, SessionStatus},
 };
-use crate::js::{error, log_fields, own, prop};
+use crate::errors::error;
+use crate::logging::log_fields;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct OpenCodeQuestionRequest {
@@ -55,16 +56,13 @@ pub fn extract_open_code_question_request(event: &SseEvent) -> Option<OpenCodeQu
     if event.kind != "question.asked" {
         return None;
     }
-    let properties = &event.properties;
-    let tool = prop(properties, "tool").as_object();
-    let request_id = prop(properties, "id")
-        .as_str()
-        .filter(|id| !id.is_empty())?;
+    let tool = event.property("tool").as_object();
+    let request_id = event.property("id").as_str().filter(|id| !id.is_empty())?;
     let tool_call_id = tool
-        .and_then(|tool| prop(tool, "callID").as_str())
+        .and_then(|tool| tool.get("callID").and_then(Value::as_str))
         .filter(|id| !id.is_empty())?
         .to_owned();
-    let questions = prop(properties, "questions");
+    let questions = event.property("questions");
     questions.is_array().then(|| OpenCodeQuestionRequest {
         request_id: request_id.to_owned(),
         tool_call_id,
@@ -88,21 +86,24 @@ fn response_json(response: &PermissionDecisionResponse) -> Value {
 fn parse_question_response(response: Option<&Value>) -> Option<&Value> {
     let response = response?;
     let object = response.as_object()?;
-    if prop(object, "type").as_str() != Some("ask-user-question-response") {
+    if object.get("type").and_then(Value::as_str) != Some("ask-user-question-response") {
         return None;
     }
-    match prop(object, "outcome").as_str() {
+    match object.get("outcome").and_then(Value::as_str) {
         Some("skipped") => {
-            if own(object, "reason").is_some_and(|reason| !reason.is_string()) {
+            if object
+                .get("reason")
+                .is_some_and(|reason| !reason.is_string())
+            {
                 return None;
             }
             Some(response)
         }
         Some("answered") => {
-            for answer in prop(object, "answers").as_array()? {
+            for answer in object.get("answers").and_then(Value::as_array)? {
                 let answer = answer.as_object()?;
-                let option_ids = prop(answer, "selectedOptionIds").as_array()?;
-                if prop(answer, "questionId").as_str().is_none()
+                let option_ids = answer.get("selectedOptionIds").and_then(Value::as_array)?;
+                if answer.get("questionId").and_then(Value::as_str).is_none()
                     || option_ids.iter().any(|option_id| !option_id.is_string())
                 {
                     return None;
@@ -120,8 +121,7 @@ pub fn map_open_code_question_decision(
 ) -> Result<OpenCodeQuestionDecision, Box<dyn Error>> {
     let json = decision.response.as_ref().map(response_json);
     let response = parse_question_response(json.as_ref());
-    let skipped =
-        response.is_some_and(|response| prop(response, "outcome").as_str() == Some("skipped"));
+    let skipped = response.is_some_and(|response| response["outcome"].as_str() == Some("skipped"));
     if !decision.allow || skipped {
         return Ok(OpenCodeQuestionDecision::Reject);
     }
@@ -132,15 +132,14 @@ pub fn map_open_code_question_decision(
         ));
     };
     // INFALLIBLE: an answered response was validated to hold an array of answers.
-    let answers = prop(response, "answers")
-        .as_array()
-        .expect("validated answers");
+    let answers = response["answers"].as_array().expect("validated answers");
     let mut answers_by_question: IndexMap<String, Vec<String>> = IndexMap::new();
     for answer in answers {
         // INFALLIBLE: every answer was validated to be a record with a string question ID.
         let answer = answer.as_object().expect("validated answer");
-        let question_id = prop(answer, "questionId")
-            .as_str()
+        let question_id = answer
+            .get("questionId")
+            .and_then(Value::as_str)
             .expect("validated question ID");
         // A later question with the same ID replaces an earlier one, as in the original's Map.
         let Some(question) = questions
@@ -154,8 +153,9 @@ pub fn map_open_code_question_decision(
             ));
         };
         // INFALLIBLE: every answer was validated to hold an array of option IDs.
-        let option_ids = prop(answer, "selectedOptionIds")
-            .as_array()
+        let option_ids = answer
+            .get("selectedOptionIds")
+            .and_then(Value::as_array)
             .expect("validated option IDs");
         let labels = option_ids
             .iter()
@@ -425,7 +425,7 @@ impl OpenCodeQuestionController {
         source: &OpenCodeOperationEventSource,
         route: &Route,
     ) {
-        let tool_message_id = prop(event.property("tool"), "messageID").as_str();
+        let tool_message_id = event.property("tool")["messageID"].as_str();
         if !source.is_task_child()
             && tool_message_id
                 .is_none_or(|id| !route.turn.borrow().assistant_message_ids.contains(id))

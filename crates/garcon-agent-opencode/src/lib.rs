@@ -3,7 +3,8 @@
 
 pub mod agents;
 pub mod config;
+mod errors;
 mod integration;
-pub mod js;
+mod logging;
 
 pub use integration::OpenCodeAgentIntegration;

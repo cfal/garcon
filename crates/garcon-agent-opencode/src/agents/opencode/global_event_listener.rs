@@ -9,10 +9,12 @@ use futures::{
     FutureExt, StreamExt,
     future::{LocalBoxFuture, Shared, pending},
 };
+use garcon_base::errors::SharedDiagnosticError as SharedError;
 use garcon_base::{
     event_loop::microtask_hop,
     panic_containment::{contain_future, contain_sync, test_fault},
 };
+use garcon_interface::abort_signal::AbortSignal;
 use garcon_interface::{host::AgentLogger, resources::ExecutorResult};
 use garcon_js::timer_delay;
 use indexmap::IndexMap;
@@ -28,7 +30,8 @@ use super::{
     sdk_client::OpenCodeClient,
     sse_events::{SseEvent, stream_global_events},
 };
-use crate::js::{AbortSignal, SharedError, error, error_of, log_fields, shared_error};
+use crate::errors::{error, error_of, shared_error};
+use crate::logging::log_fields;
 
 type ReadyResult = Result<(), SharedError>;
 type Ready = Shared<LocalBoxFuture<'static, ReadyResult>>;

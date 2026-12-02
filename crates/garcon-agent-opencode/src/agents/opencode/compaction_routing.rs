@@ -12,7 +12,8 @@ use super::sse_events::{
     OpenCodeAssistantTerminal, SseEvent, is_compaction_assistant, open_code_assistant_terminal,
 };
 use super::turn_events::{OpenCodeSession, OpenCodeTurnContext, SessionStatus};
-use crate::js::{error, log_fields, prop};
+use crate::errors::error;
+use crate::logging::log_fields;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OpenCodeCompactionPartDropCode {
@@ -64,7 +65,7 @@ pub fn adopt_open_code_compaction_part_route(
         session_id,
     } = input;
     let part = event.property("part");
-    let message_id = prop(part, "messageID").as_str().unwrap_or_default();
+    let message_id = part["messageID"].as_str().unwrap_or_default();
     let drop = |code| drop_compaction_part(logger, code, session_id, event);
 
     let Some(session) = session else {
@@ -78,7 +79,7 @@ pub fn adopt_open_code_compaction_part_route(
     // adopting it supplies the provider identity the summarize route never returns.
     let manual_source = {
         let turn = turn.borrow();
-        is_truthy(part) && prop(part, "auto") != &Value::Bool(true) && turn.compaction
+        is_truthy(part) && part["auto"].as_bool() != Some(true) && turn.compaction
     };
     if manual_source {
         if turn.borrow().provider_message_id.is_some() {
@@ -103,7 +104,7 @@ pub fn adopt_open_code_compaction_part_route(
             Some(&log_fields([
                 ("agentSessionId", Value::String(session_id.to_owned())),
                 ("messageId", Value::String(message_id.to_owned())),
-                ("partId", string_or_null(prop(part, "id"))),
+                ("partId", string_or_null(&part["id"])),
             ])),
         );
         return Some(route);
@@ -116,7 +117,7 @@ pub fn adopt_open_code_compaction_part_route(
     let adopted = operation_routes.adopt_compaction_part(&turn, event);
     match adopted {
         OpenCodeCompactionPartAdoption::Adopted { route } => {
-            if prop(part, "auto") == &Value::Bool(true) {
+            if part["auto"].as_bool() == Some(true) {
                 turn.borrow_mut()
                     .automatic_compaction_message_ids
                     .insert(message_id.to_owned());
@@ -125,8 +126,8 @@ pub fn adopt_open_code_compaction_part_route(
                 "Adopted an OpenCode compaction part",
                 Some(&log_fields([
                     ("agentSessionId", Value::String(session_id.to_owned())),
-                    ("partId", string_or_null(prop(part, "id"))),
-                    ("messageId", string_or_null(prop(part, "messageID"))),
+                    ("partId", string_or_null(&part["id"])),
+                    ("messageId", string_or_null(&part["messageID"])),
                 ])),
             );
             Some(route)
@@ -159,8 +160,8 @@ fn drop_compaction_part(
                 "eventId",
                 event.id.clone().map_or(Value::Null, Value::String),
             ),
-            ("partId", string_or_null(prop(part, "id"))),
-            ("messageId", string_or_null(prop(part, "messageID"))),
+            ("partId", string_or_null(&part["id"])),
+            ("messageId", string_or_null(&part["messageID"])),
         ])),
     );
     None
@@ -191,13 +192,12 @@ pub fn compaction_event_trigger(
     if turn.compaction {
         return Some(CompactionTrigger::Manual);
     }
-    let properties = &event.properties;
-    let mut message_id = prop(prop(properties, "info"), "id");
+    let mut message_id = &event.property("info")["id"];
     if message_id.is_null() {
-        message_id = prop(prop(properties, "part"), "messageID");
+        message_id = &event.property("part")["messageID"];
     }
     if message_id.is_null() {
-        message_id = prop(properties, "messageID");
+        message_id = event.property("messageID");
     }
     (message_id
         .as_str()
@@ -225,7 +225,7 @@ pub fn compaction_boundary_row(
         OpenCodeAssistantTerminal::Finished { message_id } => message_id,
         _ => return Ok(None),
     };
-    let completed = prop(prop(info, "time"), "completed");
+    let completed = &info["time"]["completed"];
     if !completed.is_number() {
         return Ok(None);
     }

@@ -26,7 +26,7 @@ use super::{
     sdk_client::{OpenCodeClient, OpenCodeRequest},
     thinking_variant::resolve_open_code_thinking_variant,
 };
-use crate::js::log_fields;
+use crate::logging::log_fields;
 
 const DEFAULT_CACHE_TTL_MS: f64 = 5.0 * 60_000.0;
 const DEFAULT_DISCOVERY_TIMEOUT_MS: f64 = 10_000.0;

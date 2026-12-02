@@ -20,7 +20,7 @@ use super::{
     sse_events::SseEvent, tool_result_converter::normalize_open_code_tool_result_content,
     tool_use_converter::convert_open_code_tool_use, turn_events::OpenCodeTurnContext,
 };
-use crate::js::{log_fields, prop};
+use crate::logging::log_fields;
 
 pub fn convert_open_code_event_to_chat_messages(
     event: &SseEvent,
@@ -33,10 +33,10 @@ pub fn convert_open_code_event_to_chat_messages(
     let info = event.property("info");
     let part = event.property("part");
     let role_from_event = [
-        prop(info, "role"),
-        prop(part, "role"),
-        prop(prop(part, "snapshot"), "role"),
-        prop(event.property("message"), "role"),
+        &info["role"],
+        &part["role"],
+        &part["snapshot"]["role"],
+        &event.property("message")["role"],
     ]
     .into_iter()
     .find(|value| is_truthy(value));
@@ -48,11 +48,11 @@ pub fn convert_open_code_event_to_chat_messages(
     };
     match event.kind.as_str() {
         "message.updated" => {
-            let Some(message_id) = prop(info, "id").as_str().filter(|id| !id.is_empty()) else {
+            let Some(message_id) = info["id"].as_str().filter(|id| !id.is_empty()) else {
                 warn("OpenCode event is missing a message ID");
                 return None;
             };
-            if let Some(role) = prop(info, "role")
+            if let Some(role) = info["role"]
                 .as_str()
                 .filter(|role| !role.is_empty() && *role != "user")
             {
@@ -63,15 +63,14 @@ pub fn convert_open_code_event_to_chat_messages(
             Some(Vec::new())
         }
         "message.part.updated" => {
-            let Some(part_id) = prop(part, "id").as_str().filter(|id| !id.is_empty()) else {
+            let Some(part_id) = part["id"].as_str().filter(|id| !id.is_empty()) else {
                 warn("OpenCode event is missing a part ID");
                 return None;
             };
             if turn.borrow().published_part_ids.contains(part_id) {
                 return None;
             }
-            let Some(message_id) = prop(part, "messageID").as_str().filter(|id| !id.is_empty())
-            else {
+            let Some(message_id) = part["messageID"].as_str().filter(|id| !id.is_empty()) else {
                 warn("OpenCode event is missing a message ID");
                 return None;
             };
@@ -79,15 +78,15 @@ pub fn convert_open_code_event_to_chat_messages(
                 return None;
             }
             let mut messages = Vec::new();
-            let part_type = prop(part, "type").as_str();
+            let part_type = part["type"].as_str();
             if part_type == Some("tool") {
-                let state = prop(part, "state");
-                let status = prop(state, "status").as_str();
+                let state = &part["state"];
+                let status = state["status"].as_str();
                 if matches!(status, Some("completed" | "error")) {
                     let tool_use = convert_open_code_tool_use(&now, part);
                     let is_error = status == Some("error");
                     let content = if is_error {
-                        let failure = prop(state, "error");
+                        let failure = &state["error"];
                         let failure = if is_truthy(failure) {
                             failure.clone()
                         } else {
@@ -95,7 +94,7 @@ pub fn convert_open_code_event_to_chat_messages(
                         };
                         normalize_tool_result_content(Some(&Opaque::from_value(failure)))
                     } else {
-                        normalize_open_code_tool_result_content(prop(part, "tool"), state)
+                        normalize_open_code_tool_result_content(&part["tool"], state)
                     };
                     let result = ToolResultMessage::new(
                         now,
@@ -113,7 +112,7 @@ pub fn convert_open_code_event_to_chat_messages(
                         .assistant_part_types
                         .insert(part_id.to_owned(), part_type.to_owned());
                 }
-                if let Some(text) = prop(part, "text").as_str().filter(|text| !text.is_empty()) {
+                if let Some(text) = part["text"].as_str().filter(|text| !text.is_empty()) {
                     let part_type = turn.borrow_mut().assistant_part_types.shift_remove(part_id);
                     let Some(part_type) = part_type else {
                         warn("OpenCode final text part was not observed earlier");

@@ -8,6 +8,7 @@ use garcon_contract::{
 };
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::json::is_truthy;
+use garcon_js::json::to_js_string;
 use indexmap::IndexMap;
 use serde_json::{Map, Value, json};
 
@@ -22,7 +23,8 @@ use super::{
     sdk_result::throw_open_code_result_error,
     sse_events::SseEvent,
 };
-use crate::js::{error, log_fields, own, prop, string_of};
+use crate::errors::error;
+use crate::logging::log_fields;
 
 // Source of OpenCode permission keys:
 // - https://github.com/anomalyco/opencode/blob/f5eade1d2b95562c7fb58e3041e662a8b2b611b6/packages/web/src/content/docs/permissions.mdx
@@ -98,8 +100,8 @@ pub fn map_permission_mode(mode: &str) -> Vec<PermissionRule> {
 /// `allow ? (alwaysAllow ? "always" : "once") : "reject"` over the two flags
 /// as the original reads them, by truthiness.
 pub fn map_permission_decision(decision: Option<&Value>) -> &'static str {
-    let allow = decision.is_some_and(|decision| is_truthy(prop(decision, "allow")));
-    let always_allow = decision.is_some_and(|decision| is_truthy(prop(decision, "alwaysAllow")));
+    let allow = decision.is_some_and(|decision| is_truthy(&decision["allow"]));
+    let always_allow = decision.is_some_and(|decision| is_truthy(&decision["alwaysAllow"]));
     permission_reply(allow, always_allow)
 }
 
@@ -147,7 +149,7 @@ impl OpenCodeDecisionController {
         if event.kind != "permission.asked" {
             return false;
         }
-        let message_id = prop(event.property("tool"), "messageID").as_str();
+        let message_id = event.property("tool")["messageID"].as_str();
         if !source.is_task_child()
             && let Some(message_id) =
                 message_id.filter(|id| !route.turn.borrow().assistant_message_ids.contains(*id))
@@ -294,16 +296,18 @@ pub fn extract_permission_request(event: &SseEvent) -> Option<OpenCodePermission
     if event.kind != "permission.asked" {
         return None;
     }
-    let props = &event.properties;
-    let request_id = [prop(props, "requestID"), prop(props, "id")]
+    let request_id = [event.property("requestID"), event.property("id")]
         .into_iter()
         .find(|value| is_truthy(value))?;
-    let or_value = |key: &str| own(props, key).filter(|value| is_truthy(value)).cloned();
+    let or_value = |key: &str| {
+        let value = event.property(key);
+        is_truthy(value).then(|| value.clone())
+    };
     let or_null = |key: &str| or_value(key).unwrap_or(Value::Null);
     let or_empty_object = |key: &str| or_value(key).unwrap_or_else(|| Value::Object(Map::new()));
-    let array_or_empty = |key: &str| prop(props, key).as_array().cloned().unwrap_or_default();
+    let array_or_empty = |key: &str| event.property(key).as_array().cloned().unwrap_or_default();
     Some(OpenCodePermissionRequest {
-        request_id: string_of(Some(request_id)).into_owned(),
+        request_id: to_js_string(request_id).into_owned(),
         tool_input: Map::from_iter([
             ("permission".to_owned(), or_null("permission")),
             (

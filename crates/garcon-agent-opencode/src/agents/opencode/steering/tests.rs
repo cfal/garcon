@@ -251,7 +251,7 @@ async fn does_not_re_arm_quiescence_after_an_acknowledged_stop() {
                 session.provider_work_requires_quiescence = false;
             }
             settle_later
-                .send(Err(crate::js::error(
+                .send(Err(crate::errors::error(
                     "Error",
                     "delivery preparation stopped",
                 )))
