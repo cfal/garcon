@@ -13,6 +13,9 @@ use tokio::{process::Command, time::timeout};
 /// this is longer than any wait a test makes inside the child.
 pub const CHILD_TEST_BUDGET: Duration = Duration::from_secs(60);
 
+/// Bounds killing and reaping a child that failed, before its output is read.
+const REAP_BUDGET: Duration = Duration::from_secs(5);
+
 /// Runs `command`, a re-execution of this test binary, and returns its output.
 ///
 /// The child writes to files rather than pipes, so one that exceeds the budget
@@ -34,30 +37,32 @@ async fn run_child_test_within(mut command: Command, budget: Duration) -> Output
         .kill_on_drop(true)
         .spawn()
         .expect("the child test process starts");
-    let waited = timeout(budget, child.wait()).await;
-    let kill_error = if waited.is_err() {
-        child.start_kill().err()
-    } else {
-        None
+    let failure = match timeout(budget, child.wait()).await {
+        Ok(Ok(status)) => Ok(status),
+        Ok(Err(error)) => Err(format!("could not wait for the child test: {error}")),
+        Err(_) => Err(format!(
+            "the child test launched at {launched_at:?} exceeded {budget:?} after {:?}",
+            started.elapsed()
+        )),
+    };
+    // A child that still holds its output files must be gone before they are read.
+    let reaped = match failure {
+        Ok(_) => String::new(),
+        Err(_) => match timeout(REAP_BUDGET, child.kill()).await {
+            Ok(Ok(())) => "; killed and reaped".to_owned(),
+            Ok(Err(error)) => format!("; could not kill it: {error}"),
+            Err(_) => format!("; not reaped within {REAP_BUDGET:?}"),
+        },
     };
     let stdout = fs::read(&stdout_path).expect("the child's stdout");
     let stderr = fs::read(&stderr_path).expect("the child's stderr");
-    let printed = || {
-        format!(
-            "child stdout:\n{}\nchild stderr:\n{}",
+    let status = failure.unwrap_or_else(|reason| {
+        panic!(
+            "{reason}{reaped}\nchild stdout:\n{}\nchild stderr:\n{}",
             String::from_utf8_lossy(&stdout),
             String::from_utf8_lossy(&stderr)
         )
-    };
-    let status = match waited {
-        Ok(Ok(status)) => status,
-        Ok(Err(error)) => panic!("could not wait for the child test: {error}\n{}", printed()),
-        Err(_) => panic!(
-            "the child test launched at {launched_at:?} exceeded {budget:?} after {:?} (kill error: {kill_error:?})\n{}",
-            started.elapsed(),
-            printed()
-        ),
-    };
+    });
     Output {
         status,
         stdout,
@@ -67,9 +72,14 @@ async fn run_child_test_within(mut command: Command, budget: Duration) -> Output
 
 #[cfg(test)]
 mod tests {
+    use std::io;
+
+    use tokio::{io::AsyncReadExt, net::TcpListener};
+
     use super::*;
 
     const CHILD: &str = "GARCON_CASES_CHILD_TEST";
+    const ADDRESS: &str = "GARCON_CASES_CHILD_TEST_ADDRESS";
 
     fn child(mode: &str) -> Command {
         let mut command = Command::new(std::env::current_exe().unwrap());
@@ -88,6 +98,8 @@ mod tests {
             }
             Ok("stall") => {
                 eprintln!("synthetic progress before the stall");
+                // The parent sees this connection close only when the process ends.
+                let _held = std::net::TcpStream::connect(std::env::var(ADDRESS).unwrap()).unwrap();
                 std::thread::sleep(Duration::from_secs(30));
             }
             _ => {}
@@ -104,14 +116,34 @@ mod tests {
 
     #[tokio::test]
     async fn kills_a_child_over_its_budget_and_reports_what_it_printed() {
-        let budget = Duration::from_secs(2);
-        let stalled = tokio::spawn(run_child_test_within(child("stall"), budget));
+        // A cold first start of this binary, slow on Windows, counts against the full budget here.
+        assert!(run_child_test(child("exit")).await.status.success());
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let mut stalled = child("stall");
+        stalled.env(ADDRESS, listener.local_addr().unwrap().to_string());
+        let stalled = tokio::spawn(run_child_test_within(stalled, Duration::from_secs(3)));
+        let (mut held, _) = timeout(CHILD_TEST_BUDGET, listener.accept())
+            .await
+            .expect("the stalled child connects")
+            .unwrap();
         let panic = stalled.await.unwrap_err().into_panic();
         let message = panic.downcast_ref::<String>().unwrap();
-        assert!(message.contains("exceeded 2s"), "{message}");
+        assert!(message.contains("exceeded 3s"), "{message}");
+        assert!(message.contains("killed and reaped"), "{message}");
         assert!(
             message.contains("synthetic progress before the stall"),
             "{message}"
+        );
+        let mut byte = [0; 1];
+        let closed = timeout(REAP_BUDGET, held.read(&mut byte))
+            .await
+            .expect("the stalled child outlived the helper");
+        assert!(
+            matches!(closed, Ok(0))
+                || closed
+                    .as_ref()
+                    .is_err_and(|error| error.kind() == io::ErrorKind::ConnectionReset),
+            "{closed:?}"
         );
     }
 }
