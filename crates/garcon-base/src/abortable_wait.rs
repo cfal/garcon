@@ -5,23 +5,14 @@ use std::future::Future;
 use tokio::task::{JoinError, JoinHandle};
 use tokio_util::sync::CancellationToken;
 
-use crate::keyed_lock::LockAborted;
-
 #[derive(Debug, thiserror::Error)]
-pub enum AbortableWaitError<E, A = LockAborted> {
+pub enum AbortableWaitError<E, A> {
     #[error(transparent)]
     Aborted(A),
     #[error(transparent)]
     Work(E),
     #[error(transparent)]
     Join(#[from] JoinError),
-}
-
-pub fn wait_abortably<'a, T: 'a, E: 'a>(
-    work: JoinHandle<Result<T, E>>,
-    signal: &'a CancellationToken,
-) -> Result<impl Future<Output = Result<T, AbortableWaitError<E>>> + 'a, AbortableWaitError<E>> {
-    wait_abortably_with_reason(work, signal, || LockAborted)
 }
 
 pub fn wait_abortably_with_reason<'a, T: 'a, E: 'a, A: 'a>(
@@ -70,11 +61,11 @@ mod tests {
             Err::<(), _>(std::io::Error::other("synthetic late failure"))
         });
         let signal = CancellationToken::new();
-        let waiting = wait_abortably(work, &signal).unwrap();
+        let waiting = wait_abortably_with_reason(work, &signal, || "synthetic abort").unwrap();
         signal.cancel();
         assert!(matches!(
             waiting.await,
-            Err(AbortableWaitError::Aborted(LockAborted))
+            Err(AbortableWaitError::Aborted("synthetic abort"))
         ));
         ready.send(()).unwrap();
         finished.await.unwrap();

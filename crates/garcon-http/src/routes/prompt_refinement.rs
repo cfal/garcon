@@ -28,10 +28,10 @@ fn parse_refinement_body(text: &str) -> Result<(Value, bool), MalformedJsonError
     Ok((body, draft_had_unpaired_surrogate))
 }
 
-pub fn create_prompt_refinement_routes<C: Clock + 'static>(
+pub fn create_prompt_refinement_routes(
     services: Rc<GenerationServices>,
     trust_proxy: bool,
-    clock: C,
+    clock: Rc<dyn Clock>,
 ) -> Result<RouteMap<Route>, InvalidRateLimits> {
     let limiter = RateLimiter::new(
         RateLimits::new(60_000.0, 20.0, 10_000.0)?,
