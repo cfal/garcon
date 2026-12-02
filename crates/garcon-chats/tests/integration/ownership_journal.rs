@@ -3,7 +3,7 @@ use std::{
     collections::{HashSet, VecDeque},
     error::Error,
     io,
-    path::{Path, PathBuf},
+    path::Path,
     process::Command,
     rc::Rc,
     time::Duration,
@@ -67,11 +67,9 @@ type BoxError = Box<dyn Error>;
 type DeleteGate = (oneshot::Sender<()>, oneshot::Receiver<()>);
 
 fn workspace() -> tempfile::TempDir {
-    let root = PathBuf::from(std::env::var_os("HOME").unwrap()).join("tmp/interface");
-    std::fs::create_dir_all(&root).unwrap();
     tempfile::Builder::new()
         .prefix("chat-ownership-")
-        .tempdir_in(root)
+        .tempdir()
         .unwrap()
 }
 

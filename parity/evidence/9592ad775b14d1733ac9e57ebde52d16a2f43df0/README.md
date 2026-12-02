@@ -9,7 +9,7 @@ branch, that the tree is clean and that no untracked file exists outside `parity
 The left stack is original/original/original (controller, worker, CLI). Hybrid means
 rust/original/original and all-Rust means rust/rust/rust.
 
-Verdict, in the test-warden's words:
+Verdict by the acceptance rule for a lift (a fully clean twelve-cell run and same-revision census):
 
 > Lift not demonstrated on 9592ad775b14d1733ac9e57ebde52d16a2f43df0. All twelve measured cells completed, but
 > the matrix was not clean. The same-SHA original-side census matched 2,142 of 2,151 strict lane/title
@@ -21,9 +21,8 @@ The gate passed on T. The differences of the measured run are listed below with 
 fixes made after T, and their targeted evidence, are listed separately in
 [Fixes after T](#fixes-after-t-and-their-targeted-evidence).
 
-Only this README is committed. The twelve first reports, the census log, the gate log and the operator
-notes are kept outside the repository by the run's operator. So are raw JSONL, JUnit, manifests,
-launch logs and triage captures. None of them is committed.
+Only this README is committed. The twelve first reports, census and gate logs, run notes,
+raw JSONL, JUnit, manifests, launch logs and triage captures are not committed.
 
 ## What this run exercised for the first time
 
@@ -38,21 +37,21 @@ launch logs and triage captures. None of them is committed.
 
 ## Hosts, binaries and gate
 
-| Host | Provider and plan | CPU | vCPUs | Memory | OS, kernel | TCP rmem / wmem (min default max) | Cells |
+| Host | vCPU allocation | CPU | vCPUs | Memory | OS, kernel | TCP rmem / wmem (min default max) | Cells |
 | --- | --- | --- | ---: | --- | --- | --- | --- |
-| A | Vultr vhf-8c-32gb (high-frequency compute, shared vCPU) | Intel Skylake (IBRS), 2 threads per core, Hyper-V | 8 | 31 GiB | Ubuntu 24.04.5, 6.8.0-149 | 4096 87380 33554432 / 4096 87380 33554432 | server-worker-dials-hybrid, chromium-all-rust |
-| B | Vultr vhf-4c-16gb (high-frequency compute, shared vCPU) | Intel Skylake (IBRS), 2 threads per core, Hyper-V | 4 | 15 GiB | Ubuntu 24.04.5, 6.8.0-149 | 4096 87380 33554432 / 4096 87380 33554432 | lightpanda-e2e-all-rust, structure, census |
-| C | Vultr vhf-8c-32gb (high-frequency compute, shared vCPU) | Intel Skylake (IBRS), 2 threads per core, Hyper-V | 8 | 31 GiB | Ubuntu 24.04.5, 6.8.0-149 | 4096 87380 33554432 / 4096 87380 33554432 | restart-crash-local-all-rust, server-local-all-rust |
-| D | Hetzner ccx33 (dedicated vCPU) | AMD EPYC-Milan, 2 threads per core, KVM | 8 | 30 GiB | Ubuntu 24.04.5, 6.8.0-151 | 4096 131072 6291456 / 4096 16384 4194304 | restart-crash-remote-all-rust, server-controller-dials-all-rust |
-| E | Hetzner ccx33 (dedicated vCPU) | AMD EPYC-Milan, 2 threads per core, KVM | 8 | 30 GiB | Ubuntu 24.04.5, 6.8.0-151 | 4096 131072 6291456 / 4096 16384 4194304 | restart-crash-local-hybrid, server-local-hybrid |
-| F | Hetzner cpx62 (shared vCPU) | AMD EPYC-Genoa, 1 thread per core, KVM | 16 | 30 GiB | Ubuntu 24.04.5, 6.8.0-151 | 4096 131072 6291456 / 4096 16384 4194304 | restart-crash-remote-hybrid, server-controller-dials-hybrid |
-| G | Vultr vhf-8c-32gb (high-frequency compute, shared vCPU) | Intel Skylake (IBRS), 2 threads per core, Hyper-V | 8 | 31 GiB | Ubuntu 24.04.5, 6.8.0-149 | 4096 87380 33554432 / 4096 87380 33554432 | server-worker-dials-all-rust (the gate machine, after the gate) |
+| A | Shared | Intel Skylake (IBRS), 2 threads per core, Hyper-V | 8 | 31 GiB | Ubuntu 24.04.5, 6.8.0-149 | 4096 87380 33554432 / 4096 87380 33554432 | server-worker-dials-hybrid, chromium-all-rust |
+| B | Shared | Intel Skylake (IBRS), 2 threads per core, Hyper-V | 4 | 15 GiB | Ubuntu 24.04.5, 6.8.0-149 | 4096 87380 33554432 / 4096 87380 33554432 | lightpanda-e2e-all-rust, structure, census |
+| C | Shared | Intel Skylake (IBRS), 2 threads per core, Hyper-V | 8 | 31 GiB | Ubuntu 24.04.5, 6.8.0-149 | 4096 87380 33554432 / 4096 87380 33554432 | restart-crash-local-all-rust, server-local-all-rust |
+| D | Dedicated | AMD EPYC-Milan, 2 threads per core, KVM | 8 | 30 GiB | Ubuntu 24.04.5, 6.8.0-151 | 4096 131072 6291456 / 4096 16384 4194304 | restart-crash-remote-all-rust, server-controller-dials-all-rust |
+| E | Dedicated | AMD EPYC-Milan, 2 threads per core, KVM | 8 | 30 GiB | Ubuntu 24.04.5, 6.8.0-151 | 4096 131072 6291456 / 4096 16384 4194304 | restart-crash-local-hybrid, server-local-hybrid |
+| F | Shared | AMD EPYC-Genoa, 1 thread per core, KVM | 16 | 30 GiB | Ubuntu 24.04.5, 6.8.0-151 | 4096 131072 6291456 / 4096 16384 4194304 | restart-crash-remote-hybrid, server-controller-dials-hybrid |
+| G | Shared | Intel Skylake (IBRS), 2 threads per core, Hyper-V | 8 | 31 GiB | Ubuntu 24.04.5, 6.8.0-149 | 4096 87380 33554432 / 4096 87380 33554432 | server-worker-dials-all-rust (after the gate) |
 
 Every host also had `net.core.{r,w}mem_default` and `_max` 212992, cargo and rustc 1.99.1 and git 2.43.0.
 
-On host A, 15 `opencode serve --hostname=127.0.0.1 --port=0` processes owned by the build user were
+On host A, 15 `opencode serve --hostname=127.0.0.1 --port=0` processes were
 present before this run started. They were between 8 and 18 hours old and idle. No cell of either run
-added to them, and they were left untouched until the host was released.
+added to them.
 
 The three release binaries were built on every host at T and came out **bit-identical on all seven hosts**:
 
@@ -139,7 +138,7 @@ first-report mismatch at T into a pass.
 | 2 | `antigravity-scripted-model` :: resumes the native session after a server restart (original); runs an approved command on Default and resumes the same session with another model (Rust) | original and Rust | 1 `settings-changed`, golden 2 | Startup-preferences snapshot race |
 | 5 | `claude-turn-correlation` :: fails an active turn on malformed CLI output | original | 1 `settings-changed`, golden 2 | Startup-preferences snapshot race |
 | 6 | `antigravity-scripted-steer` :: attributes a delayed steer: success without usage | Rust | 2 `settings-changed`, golden 1 | Startup-preferences snapshot race; one of the nine titles whose golden froze the missed outcome. |
-| 5 | `transcript-corruption-isolation` :: bounds failed-chat search details while preserving the complete failure count | **original** and hybrid | global `transcript-search-status` 5, golden 4 | Search-status cadence on both stacks. This is the original-side sample of the same intermediate behavior that the test-warden asked for (report `bcf67f49d092c62407203649c7ac3909ca39d072791a7086b5a738db9e9704c3`). |
+| 5 | `transcript-corruption-isolation` :: bounds failed-chat search details while preserving the complete failure count | **original** and hybrid | global `transcript-search-status` 5, golden 4 | Search-status cadence on both stacks. This is the original-side sample of the same intermediate behavior (report `bcf67f49d092c62407203649c7ac3909ca39d072791a7086b5a738db9e9704c3`). |
 | 2 | `transcript-corruption-isolation` :: (same title); `garcon-cli-search` :: preserves identifier punctuation through HTTP paging and CLI forwarding | Rust | global `transcript-search-status` 5, golden 4 | Search-status cadence (see below) |
 | 5 | `scripted-agent-commands` :: claude accepts a child start with explicit selection / inherited selection ... through its real binary | original | `chat-activity-updated` for chat 1: 5, golden 2 | The control disposition race recorded in `parity/known-differences.md:456` (see below) |
 | 2 | `executor-rpc-continuity` :: a settings change stops waiting for a reconnecting executor in time for a Stop queued behind it (remote-controller-dials) | original | global `executors-changed` 7, golden 6 | Fixture race on either stack, forced on both (see below) |
@@ -198,16 +197,20 @@ notice lands at 6; with the acknowledgment finished first it lands at 8. The exa
 suite's holds, because the worker publishes the acknowledgment row and run-ended back to back, and no original
 7 was demonstrated in this title. The original controller does store this notice class at 7 in
 `garcon-stop-agent` on both dial lanes (ADR-033's example). Between two handled producer frames the Rust
-reader yields to the event loop where Bun drains queued microtasks, so the window is wider on Rust. In the
-test-warden's wording, the sample is consistent with that window, not proof that it fired or that the rates
-differ.
+reader yields to the event loop where Bun drains queued microtasks, so the window is wider on Rust. The sample
+is consistent with that window, not proof that it fired or that the rates differ.
 
 A second Rust-side sample exists outside the measured run. Of the two CI runs of the Rust Parity workflow on
 T, the pull-request run failed its native smoke stage on this title, on the Local lane, on the Rust side, at
-the same path (`$.chatOrder.viewNotices`), with the shipped-profile binaries; the push run of the same
-workflow on the same commit passed. That makes two Rust-controller samples at 7 and no original sample, in
-this title, at T. The barrier in `e31058937` removes the race from the test on every lane; the wider window
-itself is recorded under the ADR-033 entry of `parity/known-differences.md`.
+the same path (`$.chatOrder.viewNotices["1"]["{{chatId1}}"][1].det…`), with zero assertion differences and
+with the shipped-profile binaries; the push run of the same workflow on the same commit passed. The log shows
+the difference at that notice path and is cut off before the stored ordinal, so the record is one confirmed
+Rust-controller sample at 7 and a second Rust-side failure at the same notice path, consistent with 7; no
+original sample at 7 exists in this title at T. On the Local lane the executor is in-process, so that second
+sample does not involve the link reader: the notice and the acknowledgment turn's terminal are unordered in
+the controller itself, as the forced-order runs show, and neither sample is a basis for estimating a rate.
+The barrier in `e31058937` removes the race from the test on every lane; the reader's yield between producer
+frames is recorded separately under the ADR-033 entry of `parity/known-differences.md`.
 
 **Lightpanda forced order.** The source classification: the first rendered virtual row is the visible start
 minus an overscan of 3, from estimated heights, since Lightpanda does not measure rows. When file-000's first
@@ -236,25 +239,24 @@ These commits were made after T and are not part of the measured run. Each was r
 or parity tooling only, with no Rust source change. Each was validated by the targeted evidence below, not by
 a third full run, so none of them changes a result at T.
 
-| Difference | Commit | Change | Targeted evidence | Cleared by |
-| --- | --- | --- | --- | --- |
-| `antigravity-scripted-steer` (startup-preferences race, frozen missed outcome) | `24a071256` | Steering barrier | The nine strict entries gain exactly the version-2 frame; 36 of 36 | reviewer and test-warden |
-| Search-status cadence | `4add37c03`, then `10767255f` | Scoped allowance, now three entries: Local for `transcript-corruption-isolation`; controller-dials for both titles. Socket 1, same-rebuild progress only | Re-comparing the 2,732 kept sides of both runs changes exactly the two newly declared verdicts | reviewer and test-warden |
-| `scripted-agent-commands` (control disposition race) | `4da715fa6` | Fixture barrier: the fake model holds the stream's final events until the acceptance row and the delivery are observed | 9 of 9 strict Local replays on each stack and 9 of 9 on each dial lane, goldens unchanged; queued branch forced on both stacks, 54 of 54 | reviewer; read by the test-warden, which required nothing further |
-| `executor-rpc-continuity` | `79899347a` | Drops the redundant `proxy.disconnect()` after `proxy.restore()` | The witness (restore plus disconnect while the proxy's own state shows a dial attempt open and silent) gives 7 frames with `TRANSPORT_ERROR`, 3 of 3 per stack; the fixed test gives the golden's 6 with an attempt held at the restore, 3 of 3 per stack, and with none in flight, 3 of 3 per stack; identical consecutive dial failures stay unpublished on both stacks; worker-dials is not exposed (the listener publishes no dial failure); the committed test matched 8 of 8 unforced | reviewer |
-| `garcon-child-results` | `e31058937` (`07e69c47c` plus the abort-timer correction and the ADR-033 note) | Both interruption titles wait for the acknowledgment turn to finish; a note under the ADR-033 entry in `parity/known-differences.md` | All six lane and title pairs store the notice at 8; three unstable-original declarations retired | reviewer and test-warden |
-| `codex-scripted-ledger` stray | `790f12d0d` | Git transport file-only, with a Trace2 audit that fails teardown; plugins off on the malformed-config probe | The negative control fails on both stacks, naming the URL; the 24-file Codex scripted matrix matched 376 titles on both stacks and all three lanes, no golden changed | reviewer |
-| `antigravity-scripted-ledger` stray | `2d4e79c11` | Probe pipeline supervision | 98 of 98 strict ledger results, no strays | reviewer |
-| `git-virtual-demand-lifecycle` | `fdfd864957`, `d9de0beb7` | Settled-body barrier after the second scroll and after the restore; the second commit also settles file-000's body before the first scroll | Forced order 3 of 3 per stack; 20 of 20 unforced | reviewer |
+| Difference | Commit | Change | Targeted evidence |
+| --- | --- | --- | --- |
+| `antigravity-scripted-steer` (startup-preferences race, frozen missed outcome) | `24a071256` | Steering barrier | The nine strict entries gain exactly the version-2 frame; 36 of 36 |
+| Search-status cadence | `4add37c03`, then `10767255f` | Scoped allowance, now three entries: Local for `transcript-corruption-isolation`; controller-dials for both titles. Socket 1, same-rebuild progress only | Re-comparing the 2,732 kept sides of both runs changes exactly the two newly declared verdicts |
+| `scripted-agent-commands` (control disposition race) | `4da715fa6` | Fixture barrier: the fake model holds the stream's final events until the acceptance row and the delivery are observed | 9 of 9 strict Local replays on each stack and 9 of 9 on each dial lane, goldens unchanged; queued branch forced on both stacks, 54 of 54 |
+| `executor-rpc-continuity` | `79899347a` | Drops the redundant `proxy.disconnect()` after `proxy.restore()` | The witness (restore plus disconnect while the proxy's own state shows a dial attempt open and silent) gives 7 frames with `TRANSPORT_ERROR`, 3 of 3 per stack; the fixed test gives the golden's 6 with an attempt held at the restore, 3 of 3 per stack, and with none in flight, 3 of 3 per stack; identical consecutive dial failures stay unpublished on both stacks; worker-dials is not exposed (the listener publishes no dial failure); the committed test matched 8 of 8 unforced |
+| `garcon-child-results` | `e31058937` (`07e69c47c` plus the abort-timer correction and the ADR-033 note) | Both interruption titles wait for the acknowledgment turn to finish; a note under the ADR-033 entry in `parity/known-differences.md` | All six lane and title pairs store the notice at 8; three unstable-original declarations retired |
+| `codex-scripted-ledger` stray | `790f12d0d` | Git transport file-only, with a Trace2 audit that fails teardown; plugins off on the malformed-config probe | The negative control fails on both stacks, naming the URL; the 24-file Codex scripted matrix matched 376 titles on both stacks and all three lanes, no golden changed |
+| `antigravity-scripted-ledger` stray | `2d4e79c11` | Probe pipeline supervision | 98 of 98 strict ledger results, no strays |
+| `git-virtual-demand-lifecycle` | `fdfd864957`, `d9de0beb7` | Settled-body barrier after the second scroll and after the restore; the second commit also settles file-000's body before the first scroll | Forced order 3 of 3 per stack; 20 of 20 unforced |
 
 The startup-preferences class has no fix here beyond the steering barrier. It remains open.
 
 ## The diagnostic run at c277a2084
 
 The first final run was measured at `c277a20843a2c9c9ecbb865e16c0d31de84fb5f8`, from 12:32 UTC. Its first
-differences meant a lift could not be demonstrated there, so by the test-warden's ruling that run became a
-diagnostic run. Its completed reports are kept, labelled with that hash, as diagnostics only. One planned host
-was lost before that revision was named (an idle lease expiry), and its cells were reassigned.
+differences meant a lift could not be demonstrated there. Its completed reports are labelled with that hash
+as diagnostics only.
 
 | Cell at `c277a2084` | Host | Exit | Result | sha256 |
 | --- | --- | ---: | --- | --- |
@@ -292,7 +294,7 @@ forced order on both stacks, and then challenged with the same schedule:
     bun-pty's data fire.
   - At `c277a2084`: on all-original and on hybrid, 3 of 3 runs fired "$ " with 0 listeners, had an empty
     replay at sequence 0, and the title timed out.
-  - With the fix: 3 of 3 runs fired the same bytes with the manager's listener installed. The bytes reached
+  - With the fix: 3 of 3 runs fired the same bytes with the terminal manager's listener installed. The bytes reached
     the browser in the replay, and the title passed.
   - Unforced at `c277a2084`: all-original failed 7 of 10 and hybrid 5 of 10. The fix passed 10 of 10
     unforced.
@@ -313,7 +315,7 @@ forced order on both stacks, and then challenged with the same schedule:
 
 ## After this run
 
-The test-warden's verdict:
+Verdict by the acceptance rule for a lift (a fully clean twelve-cell run and same-revision census):
 
 > Lift not demonstrated on 9592ad775b14d1733ac9e57ebde52d16a2f43df0. All twelve measured cells completed, but
 > the matrix was not clean. The same-SHA original-side census matched 2,142 of 2,151 strict lane/title
@@ -335,7 +337,7 @@ do not turn any first-report mismatch at T into a pass.
   - `969a1645c`: the Antigravity startup-settings barrier and probe supervision (`24a071256`, `2d4e79c11`);
   - `569229dba`: the delegated child interruption barrier (`07e69c47c`, `e31058937`); its one conflict, two adjacent rows of `parity/known-differences.md`, was resolved by taking each side's changed row;
   - `e3d5fed17`: the settings-change reconnect test's restore without a second link reset (`79899347a`).
-- Gate on the final code head: passed on exactly `e3d5fed17` at 17:25 UTC in 2,808 s: every stage, both replays 0 of 13,414 mismatching, the native smoke stage and the unit replays, with no PARALLEL or RELEASE LOAD-SENSITIVE marker. Log `gate-e3d5fed17.log`, 113 lines, sha256 `ba504fc626ead59ab271e5cf48ed5fdd6739504e56b9be6550c619e1bd0c5fe4`, kept with the other logs outside the repository.
+- Gate on the final code head: passed on exactly `e3d5fed17` at 17:25 UTC in 2,808 s: every stage, both replays 0 of 13,414 mismatching, the native smoke stage and the unit replays, with no PARALLEL or RELEASE LOAD-SENSITIVE marker. Log `gate-e3d5fed17.log`, 113 lines, sha256 `ba504fc626ead59ab271e5cf48ed5fdd6739504e56b9be6550c619e1bd0c5fe4`.
 - CI runs on the pushed head that contains this file, so its results follow this commit and are on the pull request, not here.
 
 The startup-preferences class remains open. A third run cannot be clean until the traced client's observer
@@ -343,14 +345,13 @@ is in place.
 
 ## Driver incidents
 
-- Host C started its run-2 share about 20 minutes late. Its `c277a2084` driver had started the next
-  diagnostic cell before the switch watcher began counting starts. That cell was stopped and kept as
-  incomplete, as listed above.
+- Host C's cells in run 2 started about 20 minutes late. An additional diagnostic cell at
+  `c277a2084` had already started and was stopped; it is listed above as incomplete.
 - Host C lacked the Chromium browser's system libraries. Its preflight stopped at the Chromium launch, before
   any cell. `chromium-all-rust` moved to host A, where a fresh preflight confirmed the pinned Chromium.
 - B's structure stage runs a release `cargo test` of `garcon-server` in the same target directory after
   B's cells, which replaces the `garcon-server` binary. B's cells had verified the binary before running,
   and every later triage use rebuilt the release binaries and re-verified them against the recorded hashes.
-- A triage sync on host B pruned the Lightpanda cell's e2e diagnostics JSON, an untracked file, before it
-  was copied. The cell's raw JUnit and test log remain with its first report.
+- The Lightpanda cell's untracked e2e diagnostics JSON was lost during synchronization on host B.
+  The cell's raw JUnit and test log were preserved.
 - No cell was rerun for a pass, and no cell ran twice.

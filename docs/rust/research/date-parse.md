@@ -43,7 +43,7 @@ call sites, the pinned runtime, and
 ## Time zone data
 
 `garcon-js` uses bundled IANA tzdb 2026b for offsets and transitions; Bun
-1.4.3 uses ICU. The manager accepts following current IANA data under
+1.4.3 uses ICU. Following current IANA data is accepted under
 ADR-028. A comparison of 597 zones found these differences:
 
 - `America/Vancouver` and `Canada/Pacific` from 2026-11-01T09:00Z:

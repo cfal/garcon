@@ -39,7 +39,7 @@ an aliased import. It does not certify arbitrary custom wait implementations.
 
 ## Provider stream applicability (TLV5-L07.04)
 
-Interface audited the 12 providers in both the
+The audit covered the 12 providers in both the
 [Bun roster](../../../legacy/server/runtime/agents/default-agent-integrations.ts)
 and [Rust roster](../../garcon-executor/src/default_agent_integrations.rs).
 Only OpenCode exposes one provider stream for multiple managed chats. Its
@@ -100,7 +100,7 @@ next edit. The restored ledger suite and all-target Clippy passed.
 | [Staging UTF-16 cap](../src/staging_views/state.rs#L209): strict bound becomes inclusive | [`staging_yields_before_the_next_row_at_the_exact_payload_budget`](../src/staging_views/state.rs#L458) | A third row joins a full batch, so staging finishes without yielding at the cap. |
 | [Producer subscription](../src/producer_lease.rs#L59): retain when closed instead of open | [`retains_binding_cleanup_until_close_and_releases_it_exactly_once`](storage/producer_lease.rs#L213) | Binding cleanup releases before close. |
 
-Earlier warden-survivor runs verified twelve initial edits (`fc1654846`),
+Earlier mutation runs verified twelve initial edits (`fc1654846`),
 twenty-one additional edits (`0f6673fd2`), and the two second-sample survivors
 (`a046084c4`). The fresh matrix above is a targeted recheck, not a rerun of
 every variant. The [snapshot conjunction proof](unit-coverage.md) still

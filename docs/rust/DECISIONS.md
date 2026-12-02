@@ -5,9 +5,9 @@
 > request handling. The phased handover, front-door fixture wiring, proxy
 > shadowing, relay implementation and dual-mode startup in ADR-003, ADR-006,
 > ADR-009, ADR-010 and ADR-012 are historical too. ADR-023 describes role
-> composition, not the complete binary list. The session procedures in
-> ADR-021, ADR-025, ADR-026 and ADR-032 are not current instructions; the
-> reference-runtime pin still applies. See the [workspace guide](README.md)
+> composition, not the complete binary list. The reference-runtime pin in
+> [ADR-026](#adr-026-bun-143-is-the-reference-runtime) still applies.
+> See the [workspace guide](README.md)
 > and [engineering rules](RULES.md) for current practice.
 
 Architecture decisions for the Rust rewrite. ADRs are numbered in order and
@@ -335,7 +335,7 @@ Everything else keeps the bar of ADR-002, including error codes and error
 text.
 
 Consequences: Supersedes the open question in ADR-004 and ADR-005. A new entry
-needs the user's approval; a session never adds one to make a case pass.
+needs the user's approval; never add one just to make a case pass.
 
 ## ADR-016: A C toolchain at build time
 
@@ -434,15 +434,13 @@ match N of N. Recordings are committed and replayed in CI against both
 implementations, so a TypeScript change to recorded behavior fails until it is
 recorded again.
 
-## ADR-021: The manager integrates and commits
+## ADR-021: Verify each unit before integration
 
 Status: accepted (2026-11-27)
 
-Decision: Sessions share one worktree and own disjoint crates. Only the
-manager edits the workspace manifest, `garcon-server`, `MAP.md`, and this
-file, runs full lanes, and commits a unit to `rust-server` when its gate
-passes. Sessions never commit; nothing is pushed. At most six sessions run at
-once, each with `CARGO_BUILD_JOBS=1` and its own target directory.
+Decision: Keep changes scoped to their owning crates. Coordinate edits to
+shared integration files: the workspace manifest, `garcon-server`, `MAP.md`,
+and this record. Integrate a unit only after its verification passes.
 
 ## ADR-022: The controller and the executor are separate crate graphs
 
@@ -535,57 +533,41 @@ in `garcon-contract`; the CLI depends on `garcon-contract` and `garcon-js`,
 and may use `garcon-base`. No `legacy/server/common` module is split from its
 directory.
 
-## ADR-025: Each session works in its own worktree
+<a id="adr-025-each-session-works-in-its-own-worktree"></a>
+
+## ADR-025: Isolate uncommitted changes in separate worktrees
 
 Status: accepted (2026-11-27)
 
-Context: Sessions sharing one worktree (ADR-021) saw each other's
-half-written files: a commit captured a test that another session had just
-added and that failed, a crate two sessions wrote into could be left
-uncompilable for both, and concurrent git commands collided on the index.
-Holding a session still until its work was committed cost it time.
+Context: Concurrent edits in the same worktree could capture unrelated
+failing tests in a commit, leave a crate uncompilable, or collide on the
+Git index.
 
-Decision: Each session has a worktree `.worktrees/rust-server-<label>` on a
-branch `rust-server-<label>` created from `rust-server`, and commits its own
-work there when a part is complete and green. The worktree of `rust-server`
-is the integration tree: only the manager edits it, merges a reported commit
-into it after running the gate on the merge, and pushes `rust-server` to
-origin after each merge. A session takes integrated work in with
-`git merge rust-server` and never pushes, rebases, or touches another
-worktree.
+Decision: Isolate concurrent uncommitted changes in separate worktrees.
+Verify the integrated tree before merging, including shared files such as
+`lib.rs` when concurrent changes add modules to one crate.
 
-Consequences: Supersedes the shared worktree of ADR-021; its limit of six
-sessions, their build settings, and the rule that only the manager edits the
-workspace manifest, `garcon-server`, `MAP.md`, and this file stand. Two
-sessions that add modules to one crate both edit its `lib.rs`, and the manager
-resolves that file in the merge. `rust-server` is rebased onto `main` only
-with every session paused.
+Consequences: Worktree isolation does not replace the crate boundaries and
+verification requirement in ADR-021.
 
-## ADR-026: Bun 1.4.3 is the reference runtime, and Rust builds leave the development machine
+## ADR-026: Bun 1.4.3 is the reference runtime
 
 Status: accepted (2026-11-28)
 
-Context: CI and the release build pin Bun 1.4.3, while the development machine
-ran 1.4.5. The original behaves differently on the two: a refused WebSocket
+Context: CI and the release build pin Bun 1.4.3. The original behaves
+differently on 1.4.5: a refused WebSocket
 upgrade reports another close code to its client, a project path ending in a
 backslash is found on 1.4.5 and not on 1.4.3, and `bun:sqlite` differs in
 twelve probed behaviors, among them the SQLite version and the range of
 integers bound as INTEGER. Recordings made on 1.4.5 failed two cases in CI.
-Separately, six sessions compiling Rust beside their Bun work overloaded the
-development machine until the Garcon server on it crashed.
-
 Decision: The behavior to mirror is the original on the Bun that CI and the
 release build pin. Recordings, replays, and oracle tests run with that
-version. No Rust is compiled on the development machine: sessions and the
-manager run every building command on a separate build machine, which has the
-pinned Bun and Rust toolchain, through one wrapper that copies a worktree's
-sources there. Formatting, which compiles nothing, stays local.
+version.
 
 Consequences: A recording that differs between Bun versions is rerecorded on
 the pinned one, and the difference is noted where a port could meet it. When
 the pin moves, the recordings are replayed on the new version before it is
-adopted. Files a remote command writes do not come back, except the lock file,
-so recordings are produced locally and only compiled and tested remotely.
+adopted.
 
 ## ADR-027: Each integration is a crate of its own, held to the compatibility suite
 
@@ -622,34 +604,32 @@ exist. `garcon-server/tests/workspace_structure.rs` fails on a dependency an
 integration may not have. An integration unit is done only when conformance
 and every SACS module registered for its driver pass in the worker quadrant.
 
-## ADR-028: The manager approves known differences that are clear bugs
+<a id="adr-028-the-manager-approves-known-differences-that-are-clear-bugs"></a>
+
+## ADR-028: Document known differences that are clear bugs
 
 Status: accepted (2026-11-28)
 
 Context: ADR-015 requires the user's approval for every known difference.
 Recording at the unit level, with trap inputs, surfaces many small ones: a
 lookup that reaches inherited Object properties for the key `__proto__`, a
-string with a lone surrogate, which a Rust string cannot hold. Each stopped a
-session until the user answered.
+string with a lone surrogate, which a Rust string cannot hold.
 
-Decision: The user has authorized the manager to decide where the original's
-behavior is a clear bug or an accident of JavaScript that the port cannot or
-should not reproduce. The manager approves such a case as a known difference,
-and its entry records who approved it and why. Anything that is not clearly a
-bug still goes to the user: a behavior a client could rely on, a difference
-in an error a user sees, or a choice between two defensible behaviors.
-Sessions still never add an entry on their own.
+Decision: A clear bug or an accident of JavaScript that the port cannot or
+should not reproduce may be accepted after review. Its known-difference entry
+records why. Anything that is not clearly a bug still requires the user's
+approval: a behavior a client could rely on, a difference in an error a user
+sees, or a choice between two defensible behaviors.
 
 Consequences: Supersedes the approval rule of ADR-015; the rest of it stands.
-Every known difference, whoever approved it, is listed for the user's review
-at the lift.
+Every known difference is listed for the user's review at the lift.
 
 ## ADR-029: Three differences from the original are accepted
 
 Status: accepted by the user (2026-11-28)
 
-Context: Three differences had been listed provisionally by the manager
-because none is a bug in the original, so ADR-028 did not cover them.
+Context: Three differences were listed provisionally because none is a bug in
+the original, so ADR-028 did not cover them.
 
 Decision: They stand.
 
@@ -683,7 +663,7 @@ the controller is composed the same way with or without a real Local. Its ID
 is `local` and its availability is offline; `get_info`, the integration and
 service lookups, and model discovery answer the existing not-dispatched
 UNAVAILABLE error with the text "Local executor is unavailable";
-subscriptions never fire and dispose is idempotent. The manager lists such a
+subscriptions never fire and dispose is idempotent. The executor manager lists such a
 Local from its availability, without fetching info, and so without an
 instance ID, a project base path, or capabilities; that listing and the thin
 main of the controller-only binary belong to the controller-only unit.
@@ -711,29 +691,21 @@ excludes the `User-Agent` value. A provider configured behind a redirecting
 front that changes origin stops working until its endpoint is corrected, and
 says why.
 
-## ADR-032: Provider integrations are ported in parallel sessions
+## ADR-032: Keep provider ports independent of one another
 
 Status: accepted by the user (2026-11-28)
 
-Context: ADR-021 capped the port at six sessions, with every integration
-going through the session that owns the worker. The contract crates are done,
-the worker hosts a registered integration, and each integration is a crate of
-its own (ADR-027) with a compatibility suite to hold it to, so they no longer
-depend on each other.
+Context: The worker hosts registered integrations through completed contract
+crates. Each integration has its own crate (ADR-027) and compatibility suite.
 
-Decision: Each CLI-backed integration gets a session of its own, beside the
-six existing lanes and the reviewer: Claude, Codex, OpenCode, Pi with shell,
-and the shared ACP runtime with Antigravity and Cursor. The shared modules of
-`legacy/server-agents/common` are assigned to exactly one session each before
-anyone ports them, and the small leaves that every integration imports land
-first, from one session. The worker, the direct integrations, and the roster
-stay with the session that built them.
+Decision: Keep CLI-backed integrations independent behind the provider
+contract. Port shared leaves from `legacy/server-agents/common` before
+their consumers, with one change owning each shared module. Keep registration
+in the worker and direct integrations behind the same contract.
 
-Consequences: Eleven porting sessions run at once. A second build machine
-carries the new sessions (`garcon-rs-remote` picks the machine by label), and
-incremental compilation is off on both to bound disk use. The manager
-merges more often and gates in batches; the reviewer still reads every
-merge.
+Consequences: Each integration can be verified independently. Conformance and
+every SACS module registered for its driver must pass in the worker quadrant
+(ADR-027), along with the recorded-case replay required by ADR-020.
 
 ## ADR-033: Match contract order, not scheduler order
 
@@ -921,11 +893,10 @@ suites compare the estimates exactly. Only broadcast rows are aligned.
 A compaction row in a reload reply would compare exactly; no golden records
 one today.
 
-The JavaScript-ordered executor will not be built. The architecture report
-*Scoping Report: JavaScript-Ordered Current-Thread Executor in `garcon-base`*
-(`js-ordered-executor-scope.md`, at `1920bb3ec`, 2026-11-30) estimated about
-400 lines for a two-queue executor on top of Tokio, but inventoried 299
-production local spawn sites in 163 files across 19 crates and 4,383 Tokio
+The JavaScript-ordered executor will not be built. At `1920bb3ec` (2026-11-30),
+the estimate was about 400 lines for a two-queue executor on top of Tokio,
+but the implementation would also touch 299 production local spawn sites in
+163 files across 19 crates and 4,383 Tokio
 tests. The proposal also needed message-dispatch
 boundaries and a temporary `LocalSet` fallback for tests; the executor alone
 could not separate callbacks that currently run in one transport poll. That
@@ -951,9 +922,7 @@ and two Low where the original catches a thrown error at a boundary and keeps
 serving, but the port could hang, wedge state, orphan a child process, or
 drop a client with an unexplained EOF. With `panic = "unwind"` a panic ends
 only its task, so whatever that task held stays held unless something
-releases it as the stack unwinds or the task is dropped. The policy was
-approved as a draft with six constraints, built across ten lanes, and then
-consolidated; this record describes what was built.
+releases it as the stack unwinds or the task is dropped.
 
 Decision: A panic is caught at the boundary where the original catches a
 thrown error, logged once with its location and backtrace, and answered as
@@ -1030,7 +999,7 @@ A guard releases when it is dropped and is disarmed when its work
 completes, so it releases alike on a panic and when its task is simply
 dropped. Cooperative closes (a terminate signal and its grace period, a
 drain, a normal exit) are unchanged: a guard acts only on unwind or drop.
-Four rules came out of the lane reviews:
+Four rules apply:
 
 1. State is released by a guard (`defer` or a domain `Drop`), never by code
    that runs after an await or after a call into an injected logger, clock
@@ -1107,7 +1076,6 @@ thread's stack.
    observes, that the state is released, and that the next unit of work
    succeeds; each such test fails with containment removed, with its guard
    removed, and with its plant removed.
-6. Each lane kept to its own files.
 
 Consequences: The workspace structure test rejects a production type named
 for a lease or guard that has no `Drop`, unless it is listed with the field

@@ -34,7 +34,9 @@ Verify again on the destination and ensure the binary is executable
 (`chmod +x garcon-executor-linux-x86_64-musl` after a CI download). Releases ship
 it as `garcon-executor-v<version>-linux-x86_64-musl.tar.gz`, beside the host bundle.
 
-## Owner Smoke Runbook
+<a id="owner-smoke-runbook"></a>
+
+## Smoke runbook
 
 The examples use loopback on two ports. For separate hosts, replace the bind
 addresses with reachable private interfaces, and use the corresponding private
@@ -104,7 +106,7 @@ then terminate the terminal.
 
 ## Release Verification Checklist
 
-Run on the build machine from the static packaging commit, which follows the
+Run from the static packaging commit, which follows the
 `fce0b96f3` evidence pin. Use Bun 1.4.3 and a private absolute
 `CARGO_TARGET_DIR`. Install fixtures with `bun install --frozen-lockfile` and
 `bun install --cwd integration-tests --frozen-lockfile`. Keep the glibc and

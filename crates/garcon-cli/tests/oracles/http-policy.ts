@@ -1,6 +1,6 @@
 import { createHmac } from 'node:crypto';
-import { chmod, mkdir, mkdtemp, readFile, readdir, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
-import { homedir } from 'node:os';
+import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, symlink, utimes, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { cliRuntimeFile } from '../../../../common/cli-runtime-paths.ts';
@@ -14,9 +14,7 @@ import { statusFixture } from './status-fixtures.ts';
 
 const rustBinary = process.argv[2];
 const rustHarness = process.argv[3];
-const work = join(homedir(), 'tmp', 'agent-codex');
-await mkdir(work, { recursive: true });
-const root = await mkdtemp(join(work, 'cli-http-policy-'));
+const root = await mkdtemp(join(await realpath(tmpdir()), 'cli-http-policy-'));
 const instanceId = 'synthetic-controller';
 const capability = `garcon_local_${'a'.repeat(43)}`;
 const startedAt = '2026-01-01T00:00:00.000Z';

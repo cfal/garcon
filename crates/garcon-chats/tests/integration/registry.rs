@@ -1,7 +1,7 @@
 use std::{
     cell::{Cell, RefCell},
     io,
-    path::{Path, PathBuf},
+    path::Path,
     process::Command,
     rc::Rc,
 };
@@ -39,11 +39,9 @@ const EXECUTOR: &str = "3502b645-222b-49d2-ac39-1c91f9fb1174";
 const TIME: &str = "2026-01-01T00:00:00.000Z";
 
 fn directory() -> tempfile::TempDir {
-    let root = PathBuf::from(std::env::var_os("HOME").unwrap()).join("tmp/interface");
-    std::fs::create_dir_all(&root).unwrap();
     tempfile::Builder::new()
         .prefix("chat-registry-")
-        .tempdir_in(root)
+        .tempdir()
         .unwrap()
 }
 

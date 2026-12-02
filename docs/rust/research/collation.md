@@ -36,7 +36,7 @@ under the rule in each mode. There are no other differences in the corpus.
 
 ## Compiled Size
 
-On the Linux build machine (Rust 1.99.1), two release probes read the same
+On Linux (Rust 1.99.1), two release probes read the same
 arguments and print two comparisons. The probe using both collation modes
 is 1,773,784 bytes versus 450,200 for the one using `str::cmp`: +1,323,584
 bytes total, of which +1,085,848 bytes are in `.rodata` (`size -A`). This is

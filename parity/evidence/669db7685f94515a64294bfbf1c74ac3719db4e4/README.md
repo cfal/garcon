@@ -33,7 +33,8 @@ A stale golden is not evidence of equality. Original Compared and Original
 Golden Not Reproduced count all comparator cases / strict titles on the left
 only. The restart comparator cases include original-only captures with no golden;
 they are not failed reproductions.
-The first reports remain unchanged, and raw diagnostics stay untracked.
+The first reports preserve the original results with machine-specific path prefixes
+redacted. Raw diagnostics are not committed.
 
 ## Cell Notes
 
@@ -58,7 +59,7 @@ The first reports remain unchanged, and raw diagnostics stay untracked.
 
 ## Verification
 
-`workspace_structure` (17/17) and the parity unit-coverage test (14/14) passed after the serial matrix. All twelve first reports match their checkpoint hashes.
+`workspace_structure` (17/17) and the parity unit-coverage test (14/14) passed after the serial matrix. All twelve first reports matched their checkpoint hashes as produced, before path-prefix redaction.
 Each cell reported the same release SHA-256 hashes:
 
 - `garcon-server`: `907c9b68bea8603dfa3b85f2111a16f88f8287b36eee0c5a02613c21ef2c9ba8`

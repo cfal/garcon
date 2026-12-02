@@ -62,8 +62,8 @@ Observed on pinned Bun 1.4.3 on Linux; no Windows runtime verification.
 
 The malformed `not json` stdout line in the `acp-transport-wire.ts` oracle
 has the same diagnostic prefix in the port, followed by the Rust JSON
-parser's error rather than JavaScriptCore's. The manager approved that
-diagnostic-only difference on 2026-11-28 under ADR-028.
+parser's error rather than JavaScriptCore's. This diagnostic-only difference
+was accepted on 2026-11-28 under ADR-028.
 
 ## Sources
 

@@ -9,19 +9,17 @@ The left stack is original/original/original (controller, worker, CLI). Hybrid m
 rust/original/original and all-Rust means rust/rust/rust. Cells 11 and 13 (hybrid browser
 stacks) are not required.
 
-Only this README is committed. The twelve first reports (55,153 lines, 16 MB) and the gate log
-copy are in `fce0b96f3-first-reports.tar.gz` (sha256
-`ade96f5ce1a9de12bc2abb912d5654611b1f88be20c82e9500e747be031dd7f5`), which the run's operator
-keeps outside the repository. The archive also holds the census log and the operator notes. Raw
-JSONL, JUnit, manifests and launch logs are kept with the run, outside the repository, and are
-not committed.
+Only this README is committed. The archive `fce0b96f3-first-reports.tar.gz` (sha256
+`ade96f5ce1a9de12bc2abb912d5654611b1f88be20c82e9500e747be031dd7f5`) contains the twelve first
+reports (55,153 lines, 16 MB), gate and census logs, and run notes. Raw JSONL, JUnit, manifests
+and launch logs are not committed.
 
 ## Hosts, binaries and gate
 
 | Host | Machine | Cells | Binaries |
 | --- | --- | --- | --- |
-| Warm 8-core host | 8 vCPU, the gate machine | all-Rust server and restart cells, Chromium | `garcon-server` and `garcon-executor` copied from the gate's own build of this revision (byte-compared), `garcon-cli` built there |
-| Cold 4-core host | 4 vCPU, 16 GB, freshly provisioned | hybrid server and restart cells, Lightpanda, structure checks | all three built there |
+| Warm 8-core host | 8 vCPU | all-Rust server and restart cells, Chromium | `garcon-server` and `garcon-executor` from the validation build of this revision (byte-compared), `garcon-cli` built there |
+| Cold 4-core host | 4 vCPU, 16 GB | hybrid server and restart cells, Lightpanda, structure checks | all three built there |
 
 Builds are not bit-reproducible across hosts, so each host has its own hashes:
 
@@ -36,11 +34,10 @@ Each cell checked these hashes before running. Both hosts produced identical sui
 Browsers: Chromium 156.0.8078.4 (pinned Playwright) and Lightpanda 0.3.5 (CI checksum).
 
 Gate: `gate-fce0b96f3.remote.log` (130 lines, sha256
-`48f886023ef65567dc7bac47e89676731e0001b8503dce28dd977a6434b5760d`). It is the complete log of
-the remote gate job `manager-1424048-1796150273` on the gate machine. Release-mode workspace
+`48f886023ef65567dc7bac47e89676731e0001b8503dce28dd977a6434b5760d`). Release-mode workspace
 tests exited 0 (line 88), the native replay matched 13,414/13,414 (line 108), native smoke
 passed in 166 s (line 128) and the job ended `ALL OK` (line 130). Three local stages ran before
-that job and are not in the file: the format check, the inventory test (49 passing) and the
+that run and are not in the file: the format check, the inventory test (49 passing) and the
 workflow target check.
 
 ## Cells
@@ -91,38 +88,37 @@ in the table below, fixed or declared after the pin.
 ## Differences
 
 First evidence only: no cell was rerun for a pass. None of these is a Rust behavior
-difference. Every classification was checked independently of its owner, except the CI smoke
-row, which the tech lead accepted:
+difference. Each classification except the CI smoke row was independently checked. The CI
+smoke classification rests on the source trace alone, without an independent re-check.
 
-- The test-warden agreed with the classification and found nothing to fix in each of these
-  fixes:
-  - scenarios `8186b4e1a` (`delegated-start-progress` and `garcon-stop-agent`);
+- These fixes were checked with no further issues:
+  - `8186b4e1a` (`delegated-start-progress` and `garcon-stop-agent`);
   - the bulk-loss declarations `2c23ae990`;
-  - research `660b5d173`, citing the original's own miss (1 of 110 pinned runs) as the key
+  - `660b5d173`, citing the original's own miss (1 of 110 pinned runs) as the key
     evidence;
-  - agent-acp `4148d4634`, confirming that `antigravity-scripted-ledger` "commits trailing
+  - `4148d4634`, confirming that `antigravity-scripted-ledger` "commits trailing
     output from the real agy prompt after the core Stop terminal" still covers the late-chunk
     path;
-  - agent-pi `1135c0c6a`, confirming that `executor-scripted-permission-reconnect` still
+  - `1135c0c6a`, confirming that `executor-scripted-permission-reconnect` still
     covers a refused redial;
   - the golden gaps `ef7cf933e` with `066a61f82`.
-- The reviewer cleared the Claude and Antigravity probe readers (`9f7df1057`, `a89f40965`,
-  `69f531a38`) and link's terminal-pressure commits (`118ac2ac0`, `3ff9a528c`), including
-  their known-differences entry.
+- The Claude and Antigravity probe readers (`9f7df1057`, `a89f40965`, `69f531a38`) and
+  terminal-pressure commits (`118ac2ac0`, `3ff9a528c`), including their known-differences
+  entry, were reviewed.
 
-| Cell | Suite :: title | Side | Symptom | Classification | Owner | Fix |
-| --- | --- | --- | --- | --- | --- | --- |
-| 1, 3 | `executor-bulk-reconnect` :: bulk mutation recovery ... (both dial variants) | original | first `bulk.lastError.message` "Peer lost the bulk connection", golden "Executor connection lost" | Race in the original, declared: two detections of one bulk loss, first wins. Both values seen on both dial lanes, 4 to 1 per lane at the first loss, the alternate only on the 4-core host | foundation | `2c23ae990`, `99579d575`, `e85fcb4bd` |
-| 2 | `garcon-stop-agent` :: cli delegated child can be stopped and resumed without a stop reply | Rust | child lifetime 4 of 5 frames | Fixture race | scenarios | `2b276dfcf`, `8186b4e1a` |
-| 4 | `garcon-stop-agent` :: markup delegated child can be stopped and resumed without a stop reply | Rust | child lifetime 6 of 7 frames | Fixture race | scenarios | `2b276dfcf`, `8186b4e1a` |
-| 2 | `shell-continuity` :: Shell output and side effects survive reconnect without replay (remote-controller-dials) | Rust | `executors-changed` 13 of 14 | Fixture race | agent-pi | `1135c0c6a` |
-| 3 | `codex-scripted-provider-admission` :: preserves endpoint-bound Codex sessions ... (legacy) | hybrid | no `settings-changed` on socket 1 after the settings PUT | Fixture race on both stacks (reproduced under CPU pinning: Rust 3/110, original 1/110) | research | `660b5d173` |
-| 4 | `scripted-steering-conformance` :: Antigravity ... keeps accepted guidance durable across best-effort stop | Rust | transcript 8 rows, golden 7 | Fixture race; the original loses the row on Local | agent-acp | `4148d4634` |
-| 5 | `claude-scripted-ledger-input` :: [TLV5-L04.02-CLAUDE-SCRIPTED-01] commits the addressed steer ... | hybrid | probe reader JSON parse error (torn read), then a shorter `chat-activity-updated` order | Fixture torn read. Not a declared original-only failure, so ruling (2) correctly did not accept it | agent-claude | `9f7df1057` (Antigravity readers `a89f40965`, `69f531a38`) |
-| 5, 6 | `executor-cli` :: Local PTY and provider inherit the resolved controller discovery environment | both | terminal output path is `$TMPDIR`, golden literal `/tmp/garcon-child-env-{{token1}}` | Golden gap: depends on TMPDIR | foundation | `d6e3cf47d` |
-| 5, 6 | `executor-shutdown` :: shutdown does not wait for automatic title discovery | both | traced title with no Local golden | Golden gap: missing golden | foundation | `ef7cf933e` (orphan declarations `066a61f82`) |
-| 5, 6 | `executor-terminal-pressure` :: a writable terminal link drains a burst but a stopped reader still detaches | original (cell 5: both, controller-dials) | no `terminal-backpressure` detach | Fixture assumption plus a recorded known difference: the original queues PTY output without bound behind a stalled link | link | `118ac2ac0`, `3ff9a528c` |
-| CI smoke, PR run 46731157524 | `delegated-start-progress` :: stops compaction promptly and reports interruption for the accepted child | original | parent tail ends before the result-delivery turn | Capture-end race in the fixture | scenarios | `145302f71`, `8186b4e1a`, `2ad8761d1` |
+| Cell | Suite :: title | Side | Symptom | Classification | Fix |
+| --- | --- | --- | --- | --- | --- |
+| 1, 3 | `executor-bulk-reconnect` :: bulk mutation recovery ... (both dial variants) | original | first `bulk.lastError.message` "Peer lost the bulk connection", golden "Executor connection lost" | Race in the original, declared: two detections of one bulk loss, first wins. Both values seen on both dial lanes, 4 to 1 per lane at the first loss, the alternate only on the 4-core host | `2c23ae990`, `99579d575`, `e85fcb4bd` |
+| 2 | `garcon-stop-agent` :: cli delegated child can be stopped and resumed without a stop reply | Rust | child lifetime 4 of 5 frames | Fixture race | `2b276dfcf`, `8186b4e1a` |
+| 4 | `garcon-stop-agent` :: markup delegated child can be stopped and resumed without a stop reply | Rust | child lifetime 6 of 7 frames | Fixture race | `2b276dfcf`, `8186b4e1a` |
+| 2 | `shell-continuity` :: Shell output and side effects survive reconnect without replay (remote-controller-dials) | Rust | `executors-changed` 13 of 14 | Fixture race | `1135c0c6a` |
+| 3 | `codex-scripted-provider-admission` :: preserves endpoint-bound Codex sessions ... (legacy) | hybrid | no `settings-changed` on socket 1 after the settings PUT | Fixture race on both stacks (reproduced under CPU pinning: Rust 3/110, original 1/110) | `660b5d173` |
+| 4 | `scripted-steering-conformance` :: Antigravity ... keeps accepted guidance durable across best-effort stop | Rust | transcript 8 rows, golden 7 | Fixture race; the original loses the row on Local | `4148d4634` |
+| 5 | `claude-scripted-ledger-input` :: [TLV5-L04.02-CLAUDE-SCRIPTED-01] commits the addressed steer ... | hybrid | probe reader JSON parse error (torn read), then a shorter `chat-activity-updated` order | Fixture torn read. Not a declared original-only failure, so ruling (2) correctly did not accept it | `9f7df1057` (Antigravity readers `a89f40965`, `69f531a38`) |
+| 5, 6 | `executor-cli` :: Local PTY and provider inherit the resolved controller discovery environment | both | terminal output path is `$TMPDIR`, golden literal `/tmp/garcon-child-env-{{token1}}` | Golden gap: depends on TMPDIR | `d6e3cf47d` |
+| 5, 6 | `executor-shutdown` :: shutdown does not wait for automatic title discovery | both | traced title with no Local golden | Golden gap: missing golden | `ef7cf933e` (orphan declarations `066a61f82`) |
+| 5, 6 | `executor-terminal-pressure` :: a writable terminal link drains a burst but a stopped reader still detaches | original (cell 5: both, controller-dials) | no `terminal-backpressure` detach | Fixture assumption plus a recorded known difference: the original queues PTY output without bound behind a stalled link | `118ac2ac0`, `3ff9a528c` |
+| CI smoke, PR run 46731157524 | `delegated-start-progress` :: stops compaction promptly and reports interruption for the accepted child | original | parent tail ends before the result-delivery turn | Capture-end race in the fixture | `145302f71`, `8186b4e1a`, `2ad8761d1` |
 
 The first captures of that delegated-start title in this run show the golden shape in 10 of
 12 (two sides × three lanes × two hosts). The exceptions are the controller-dials original and
@@ -165,9 +161,7 @@ guards; renaming is left to the cleanup pass.
 
 ## Driver incident
 
-Both local drivers were started as session background tasks and were killed at that limit
-(about 21:53 and 21:54 UTC). Their remote jobs are detached and finished their first cells
-intact: cell 2 at 21:37, cell 1 at 22:14. The drivers were relaunched fully detached at
-22:42. The remote script then took its recovery path and archived each existing first report
-without rerunning it, and each recovered report hashes to the value its job printed at
-completion. The warm host lost about 65 minutes and the cold host about 28. No cell ran twice.
+The drivers stopped at about 21:53 and 21:54 UTC. The first cells completed intact:
+cell 2 at 21:37, cell 1 at 22:14. The drivers resumed at 22:42 and recovered each existing
+first report without rerunning it. Each recovered report matches its original completion
+hash. The warm host lost about 65 minutes and the cold host about 28. No cell ran twice.

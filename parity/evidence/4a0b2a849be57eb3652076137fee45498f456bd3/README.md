@@ -29,9 +29,9 @@ have parity. Not Compared lists no-paired-launch files / original-only files /
 original-only titles. Unstable Original lists files classified unstable /
 unstable titles, including titles in differing files. Both file-level and
 title-level counts remain in each report.
-The first reports and their retained JUnit and diagnostics are unchanged.
-Raw artifacts remain untracked under `raw/`; targeted repeats and their
-results are indexed separately in [flakes.md](flakes.md).
+The first reports preserve the original results with machine-specific path prefixes
+redacted. Raw JUnit and diagnostics are not committed. Targeted repeats and
+their results are indexed separately in [flakes.md](flakes.md).
 The first Lightpanda invocation stopped at phase-name validation before
 running any suite. The launcher was corrected and resumed on the same pin.
 
@@ -167,5 +167,5 @@ running any suite. The launcher was corrected and resumed on the same pin.
   process's output or exit status. The first observations remain in the
   checkpoint. Ten single-title repeats per case on the same pin and stack
   all passed; all 70 controller processes completed fixture login and
-  exited 0. `flakes.md` links the reruns; their ignored raw directories
-  retain JUnit and the controller streams and exit records.
+  exited 0. `flakes.md` links the reruns; raw JUnit and the controller streams
+  and exit records are not committed.

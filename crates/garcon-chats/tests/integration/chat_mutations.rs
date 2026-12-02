@@ -3,7 +3,7 @@ use std::{
     error::Error,
     future::Future,
     io,
-    path::{Path, PathBuf},
+    path::Path,
     pin::pin,
     rc::Rc,
 };
@@ -126,11 +126,9 @@ struct Fixture {
 
 impl Fixture {
     async fn new() -> Self {
-        let root = PathBuf::from(std::env::var_os("HOME").unwrap()).join("tmp/interface");
-        std::fs::create_dir_all(&root).unwrap();
         let workspace = tempfile::Builder::new()
             .prefix("chat-mutation-")
-            .tempdir_in(root)
+            .tempdir()
             .unwrap();
         let writer = Rc::new(Writer::default());
         let registry = ChatRegistry::open_with_options(

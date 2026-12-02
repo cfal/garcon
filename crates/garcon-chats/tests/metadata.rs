@@ -54,11 +54,9 @@ const LAST: &str = "Last line\nSecond line";
 type BoxError = Box<dyn Error>;
 
 fn workspace() -> tempfile::TempDir {
-    let root = PathBuf::from(std::env::var_os("HOME").unwrap()).join("tmp/interface");
-    std::fs::create_dir_all(&root).unwrap();
     tempfile::Builder::new()
         .prefix("chat-metadata-")
-        .tempdir_in(root)
+        .tempdir()
         .unwrap()
 }
 
