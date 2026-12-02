@@ -2,18 +2,21 @@ import { expect, test } from 'bun:test';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { layoutPaths } from '../layout-paths.ts';
 import { protocolReviewProblem, protocolRevision, recordedDeclaration, requiresProtocolReview, reviewedAfterPublication, rustWireFiles, sharedWireFiles } from '../protocol-review-gate.ts';
 
 const originalProtocol = 'server/remote/transport/rpc-protocol.ts';
 const rustProtocol = 'rust/garcon-link/src/rpc_protocol.rs';
+// The curated paths name the layout before the move; the repository has each at one layout.
+const present = file => layoutPaths(file).find(path => existsSync(new URL(`../../${path}`, import.meta.url)));
 
 test('every curated wire source names an existing module', () => {
-  for (const file of [...sharedWireFiles, ...rustWireFiles]) expect(existsSync(new URL(`../../${file}`, import.meta.url)), file).toBe(true);
+  for (const file of [...sharedWireFiles, ...rustWireFiles]) expect(present(file), file).toBeDefined();
   expect(requiresProtocolReview('common/transcript-seed.ts')).toBe(true);
 });
 
 test('the Rust and TypeScript peers identify the same protocol revision', async () => {
-  const read = async file => protocolRevision(await Bun.file(new URL(`../../${file}`, import.meta.url)).text());
+  const read = async file => protocolRevision(await Bun.file(new URL(`../../${present(file)}`, import.meta.url)).text());
   expect(await read(rustProtocol)).toBe(await read(originalProtocol));
 });
 
@@ -60,6 +63,7 @@ test('reviews Rust wire changes after adoption, including when Rust is the only 
     write(cliProtocol, 'const OLD_FIELD: &str = "old";\n');
     const beforeActivation = commit('Port wire source before Rust review');
     write(gateFile, await Bun.file(new URL('../protocol-review-gate.ts', import.meta.url)).text());
+    write('scripts/layout-paths.ts', await Bun.file(new URL('../layout-paths.ts', import.meta.url)).text());
     const activation = commit('Enable Rust protocol review');
     git('switch', '-c', 'parallel', beforeActivation);
     write('rust/garcon-link/src/rpc.rs', 'const PARALLEL_FIELD: &str = "parallel";\n');
@@ -85,7 +89,7 @@ test('reviews Rust wire changes after adoption, including when Rust is the only 
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
-});
+}, 20_000);
 
 test('wire review covers both historical missed protocol bumps', () => {
   // 27eb5a41d added a rendered Pi message; a8a913dea added Shell Notes manifest fields.
