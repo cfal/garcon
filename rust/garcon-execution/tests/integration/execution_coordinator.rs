@@ -365,6 +365,7 @@ impl ProjectAdmissionPort for Ports {
             self.checking_project.notify_one();
             self.project_checked.notified().await;
         }
+        test_fault::maybe_panic("test.project.check");
         if self.scenario == "project-unavailable" {
             return Err(DomainError::new_project_unavailable(
                 "/workspace/missing",
@@ -3264,4 +3265,105 @@ async fn a_deletion_abort_panic_rolls_back_its_suppression() {
             assert_eq!(runs(&ports), [json!("after aborted deletion")]);
         })
         .await;
+}
+
+fn deliver_hidden_control<'a>(
+    execution: &'a ChatExecutionCoordinator,
+    token: &'a CancellationToken,
+) -> impl Future<Output = ExecutionOperationResult<()>> + 'a {
+    execution.deliver_control_input(
+        CHAT,
+        "Synthetic control message",
+        VIEW,
+        None,
+        ControlInputSignal {
+            token,
+            reason: &|| "cancelled".into(),
+        },
+        Box::new(|_| Ok(())),
+    )
+}
+
+#[tokio::test]
+async fn dropping_a_control_run_caller_before_scheduling_releases_its_reservation() {
+    LocalSet::new()
+        .run_until(async {
+            let (execution, ports) = fixture("pending-control-drop");
+            let token = CancellationToken::new();
+            ports.hold_project_check.set(true);
+            {
+                let delivery = deliver_hidden_control(&execution, &token);
+                tokio::pin!(delivery);
+                tokio::select! {
+                    biased;
+                    _ = &mut delivery => panic!("the project check is held"),
+                    () = ports.checking_project.notified() => {}
+                }
+                assert!(
+                    execution.owns_execution(CHAT),
+                    "the hidden run holds its reservation"
+                );
+            }
+            for _ in 0..3 {
+                tokio::task::yield_now().await;
+            }
+            assert!(
+                !execution.owns_execution(CHAT),
+                "dropping the caller releases the reservation"
+            );
+            let next = execution
+                .reserve_direct_turn(CHAT, &identity("next"))
+                .unwrap();
+            execution.release_direct_turn(&next).await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_panicking_control_run_preparation_releases_its_reservation() {
+    LocalSet::new()
+        .run_until(async {
+            let (execution, _ports) = fixture("pending-control-panic");
+            let token = CancellationToken::new();
+            {
+                let _fault = test_fault::arm_once("test.project.check");
+                let delivered =
+                    contain_future("test.caller", deliver_hidden_control(&execution, &token)).await;
+                assert!(delivered.is_err());
+            }
+            for _ in 0..3 {
+                tokio::task::yield_now().await;
+            }
+            assert!(!execution.owns_execution(CHAT));
+            let next = execution
+                .reserve_direct_turn(CHAT, &identity("next"))
+                .unwrap();
+            execution.release_direct_turn(&next).await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn an_unpolled_control_run_release_still_releases_the_reservation() {
+    let unpolled = LocalSet::new();
+    let execution = unpolled
+        .run_until(async {
+            let (execution, _ports) = fixture("pending-control-unpolled");
+            let token = CancellationToken::new();
+            let _fault = test_fault::arm_once("test.project.check");
+            let delivered =
+                contain_future("test.caller", deliver_hidden_control(&execution, &token)).await;
+            assert!(delivered.is_err());
+            assert!(
+                execution.owns_execution(CHAT),
+                "the release task has not run yet"
+            );
+            execution
+        })
+        .await;
+    drop(unpolled);
+    assert!(
+        !execution.owns_execution(CHAT),
+        "the backstop releases the reservation when its task never runs"
+    );
 }
