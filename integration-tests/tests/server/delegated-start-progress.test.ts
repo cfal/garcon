@@ -12,10 +12,12 @@ describe('delegated startup progress', () => {
     await withIntegrationFixture('delegated-start-progress-crash', async (fixture) => {
       const parent = await prepareDelegatedHistory(fixture);
       const compacting = fixture.fakeProviders.openAi.holdNext({ model: COMPACTION_MODEL });
-      const { cursor } = await requestSnapshotChild(fixture, parent);
+      const { cursor, turnId } = await requestSnapshotChild(fixture, parent);
       const accepted = await waitForStartOutcome(fixture, parent, 'accepted', cursor);
       if (accepted.status !== 'accepted') throw new Error('Missing child');
       await compacting.received;
+      // The parent's acknowledgment settles independently of the held child compaction.
+      await waitForParentTurnsFinished(fixture, parent, turnId, cursor, 1);
       const phases = await startupPhases(fixture, accepted.chatId);
       const aborted = compacting.expectAbort();
       await fixture.crashAndRestartGarcon();
