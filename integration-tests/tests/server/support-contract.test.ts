@@ -24,6 +24,8 @@ import {
 import { FakeOpenAiServer } from '../../support/fake-openai-server.js';
 import { FakeOpenAiResponsesServer } from '../../support/fake-openai-responses-server.js';
 import { GarconTestClient } from '../../support/garcon-client.js';
+import { DEFAULT_REMOTE_FEATURE_SETTINGS, type RemoteSettingsSnapshot } from '../../../common/settings.js';
+import { StartupPreferencesObserver } from '../../support/startup-preferences-observer.js';
 import { reusableListenPort } from '../../support/execution-backend.js';
 import { redactSensitiveEnvironmentText } from '../../support/garcon-process.js';
 import { fakeAnthropicRequestHeaders } from '../../support/anthropic-test-contract.js';
@@ -1938,6 +1940,135 @@ describe('integration support contracts', () => {
       model.assertSettled();
     } finally {
       model.stop();
+    }
+  });
+});
+
+describe('startup preferences observation', () => {
+  const snapshot = (version: number): RemoteSettingsSnapshot => ({
+    version, recentAgentSettings: [], features: DEFAULT_REMOTE_FEATURE_SETTINGS, ui: {}, uiEffective: {},
+    paths: { pinnedProjectPaths: [], browseStartPath: '', recentProjectPaths: [] },
+    pinnedChatIds: [], projectBasePath: '',
+    executionDefaults: { global: { permissionMode: 'default', thinkingMode: 'none', agentSettingsById: {} }, byAgent: {} },
+    telegram: {
+      botTokenAvailable: false, botUsername: null, botFirstName: null, recipientUsername: null,
+      recipientDisplayName: null, recipientLinked: false, pendingLink: false, linkUrl: null,
+    },
+  });
+  const publication = (count = 1) => ({
+    count,
+    detail: 'synthetic startup settings',
+    matches: (ordered: readonly RemoteSettingsSnapshot[], before: RemoteSettingsSnapshot) =>
+      ordered.every((value, index) => value.version === before.version + index + 1),
+  });
+
+  test('records a frame received while the acceptance reply is still in flight', async () => {
+    const observer = new StartupPreferencesObserver(1, async () => snapshot(1), JSON.stringify);
+    const acceptance = new Deferred<string>();
+    const sent = new Deferred<void>();
+    const running = observer.observe('start', () => {
+      sent.resolve();
+      return acceptance.promise;
+    }, () => publication(), () => false);
+    await sent.promise;
+    observer.receive(snapshot(2));
+    const closing = observer.prepareClose();
+    expect(closing).toBeDefined();
+    acceptance.resolve('accepted');
+    expect(await running).toBe('accepted');
+    await closing;
+  });
+
+  test('returns acceptance before publication and waits for each revision of a batch', async () => {
+    const observer = new StartupPreferencesObserver(1, async () => snapshot(1), JSON.stringify);
+    expect(await observer.observe('batch', async () => 'accepted', () => publication(2), () => false)).toBe('accepted');
+    const closing = observer.prepareClose();
+    observer.receive(snapshot(3));
+    observer.receive(snapshot(3));
+    expect(observer.prepareClose()).toBe(closing);
+    observer.receive(snapshot(2));
+    await closing;
+  });
+
+  test('does not expect a revision after refusal or duplicate acceptance', async () => {
+    const observer = new StartupPreferencesObserver(1, async () => snapshot(1), JSON.stringify);
+    const refused = new Error('refused');
+    await expect(observer.observe('refusal', async () => { throw refused; },
+      () => publication(), error => error === refused)).rejects.toThrow('refused');
+    expect(await observer.observe('duplicate', async () => 'duplicate', () => null, () => false)).toBe('duplicate');
+    expect(observer.prepareClose()).toBeUndefined();
+  });
+
+  test('reports a missing committed revision when its own socket closes', async () => {
+    let persisted = snapshot(1);
+    const old = new StartupPreferencesObserver(1, async () => persisted, JSON.stringify);
+    const replacement = new StartupPreferencesObserver(2, async () => persisted, JSON.stringify);
+    await old.observe('start', async () => 'accepted', () => publication(), () => false);
+    persisted = snapshot(2);
+    replacement.receive(persisted);
+    old.closed();
+    await expect(old.prepareClose()).rejects.toThrow(/generation 1.*persistedVersion":2.*publication not observed/);
+  });
+
+  test('diagnoses an advisory write that never advanced the revision', async () => {
+    const observer = new StartupPreferencesObserver(1, async () => snapshot(1), JSON.stringify);
+    await observer.observe('start', async () => 'accepted', () => publication(), () => false);
+    observer.closed();
+    await expect(observer.prepareClose()).rejects.toThrow('advisory write did not advance revision');
+  });
+
+  test.skipIf(!process.env.GARCON_TEST_TRACE_DIR)('drains the recorded frame before the client initiates disconnect', async () => {
+    const server = Bun.serve({
+      port: 0,
+      async fetch(request) {
+        const path = new URL(request.url).pathname;
+        if (path === '/api/v1/app/settings') return Response.json(snapshot(1));
+        expect(path).toBe('/api/v1/chats/start');
+        const start = await request.json();
+        return Response.json({
+          success: true, commandType: 'chat-start', clientRequestId: start.clientRequestId,
+          chatId: start.chatId, turnId: 'synthetic-turn', status: 'accepted',
+          acceptedAt: '2026-01-01T00:00:00Z', chat: null,
+        }, { status: 202 });
+      },
+    });
+    let ws: ControlledWebSocket | undefined;
+    let client: GarconTestClient | undefined;
+    try {
+      client = await GarconTestClient.connect(server.url.href, { createWebSocket: () => ws = new ControlledWebSocket() });
+      if (!ws) throw new Error('Client did not create a WebSocket');
+      const accepted = await client.startDirectChat({
+        chatId: '1234567890123456', content: 'Synthetic startup', projectPath: '/synthetic',
+        agent: {
+          agentId: 'direct-openai-compatible',
+          agentSettings: { ownerId: 'direct-openai-compatible', schemaVersion: 1, values: {} },
+          provider: { providerId: 'provider', endpointId: 'endpoint', model: 'echo', protocol: 'openai-compatible' },
+        },
+      });
+      expect(accepted.status).toBe('accepted');
+      const disconnecting = client.disconnect();
+      void disconnecting.catch(() => undefined);
+      expect(ws.readyState).toBe(1);
+      const closing = client.prepareSocketClose();
+      expect(closing).toBeDefined();
+      ws.receive(JSON.stringify({
+        type: 'settings-changed',
+        settings: { ...snapshot(2), recentAgentSettings: [{
+          agentId: 'direct-openai-compatible', model: 'echo', apiProviderId: 'provider',
+          modelEndpointId: 'endpoint', modelProtocol: 'openai-compatible',
+        }] },
+      }));
+      await closing;
+      expect(ws.readyState).toBe(2);
+      ws.finishClose();
+      await disconnecting;
+    } finally {
+      ws?.finishClose();
+      try {
+        await client?.close();
+      } finally {
+        server.stop(true);
+      }
     }
   });
 });

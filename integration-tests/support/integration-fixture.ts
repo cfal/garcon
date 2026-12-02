@@ -789,8 +789,15 @@ export class IntegrationFixture {
   }
 
   async #closeClients(): Promise<void> {
+    const clients = [...this.#clients.values()];
+    const preparations = clients.flatMap(client => {
+      const pending = client.prepareSocketClose();
+      return pending ? [pending] : [];
+    });
+    // Keep every socket open until the starts on all clients have been observed.
+    if (preparations.length) await Promise.allSettled(preparations);
     const results = await Promise.allSettled(
-      [...this.#clients.values()].map((client) => client.close()),
+      clients.map(client => client.close()),
     );
     const errors = results
       .filter((result): result is PromiseRejectedResult => result.status === 'rejected')

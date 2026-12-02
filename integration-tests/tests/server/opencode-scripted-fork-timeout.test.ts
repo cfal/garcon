@@ -124,6 +124,7 @@ describe.skipIf(process.platform !== 'linux')('scripted OpenCode long-running fo
       );
       const responseId = await transport.waitForResponseHeld(forkPath);
 
+      await fixture.client.waitForStartupPreferences();
       const stopping = fixture.garcon.stop();
       await waitForGarconLog(() => fixture.garcon.logs, 'server: shutting down...');
       expect((await transport.requests()).some((request) => request.method === 'DELETE')).toBe(false);

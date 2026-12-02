@@ -64,7 +64,7 @@ for (const executionBackend of remoteBackendsForTrace()) {
         const failure = await browser.startDirectChat({
           chatId, content: 'Synthetic start into a silent link', projectPath: fixture.executionDirs.project,
           agent: fixture.directAgents.openAi,
-        }).then(() => null, (error: unknown) => error);
+        }, 'silentLinkRefusal').then(() => null, (error: unknown) => error);
 
         expect(failure).toMatchObject({ status: 503 });
         expect(performance.now() - requested).toBeLessThan(29_000);

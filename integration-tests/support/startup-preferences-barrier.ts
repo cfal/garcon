@@ -1,9 +1,9 @@
 import type { StartChatCommandRequest, StartChatCommandResponse } from '../../common/chat-command-contracts.js';
-import { effectiveExecutorId } from '../../common/executors.js';
 import type { RemoteSettingsSnapshot } from '../../common/settings.js';
 import type { SettingsChangedMessage } from '../../common/ws-events.js';
 import type { DirectStartInput, GarconTestClient } from './garcon-client.js';
 import type { IntegrationFixture } from './integration-fixture.js';
+import { matchesStartupSelection, startupSelection } from './startup-preferences-observer.js';
 
 // A restart closes the controller's sockets, so a settings-changed still being built is never
 // delivered. Only trace capture records that frame, so the wait applies only while tracing.
@@ -37,21 +37,20 @@ export async function startAndObserveStartupPreferences(
   request: StartChatCommandRequest,
 ): Promise<StartChatCommandResponse> {
   if (request.origin !== 'interactive') throw new Error('Only interactive starts publish startup preferences.');
+  if (process.env.GARCON_TEST_TRACE_DIR) {
+    const accepted = await client.startChat(request);
+    await client.waitForStartupPreferences();
+    return accepted;
+  }
   // The fixture serializes starts, so the next version and its first recent identify this start.
   const snapshot = await client.get<RemoteSettingsSnapshot>('/api/v1/app/settings');
   const expectedVersion = snapshot.version + 1;
-  const executorId = request.executorId ?? client.executorId;
   const afterIndex = client.markEvents();
   const accepted = await client.startChat(request);
-  await client.waitForEvent((event): event is SettingsChangedMessage => {
-    if (event.type !== 'settings-changed' || event.settings.version !== expectedVersion) return false;
-    const recent = event.settings.recentAgentSettings[0];
-    return recent !== undefined
-      && effectiveExecutorId(recent.executorId) === executorId
-      && recent.agentId === request.agentId
-      && recent.model === request.model
-      && recent.apiProviderId === (request.apiProviderId ?? null)
-      && recent.modelEndpointId === (request.modelEndpointId ?? null);
-  }, `startup preferences version ${expectedVersion} for chat ${request.chatId}`, { afterIndex });
+  const selection = startupSelection(request, client.executorId, accepted);
+  await client.waitForEvent((event): event is SettingsChangedMessage =>
+    event.type === 'settings-changed' && event.settings.version === expectedVersion
+    && matchesStartupSelection(event.settings, selection),
+  `startup preferences version ${expectedVersion} for chat ${request.chatId}`, { afterIndex });
   return accepted;
 }

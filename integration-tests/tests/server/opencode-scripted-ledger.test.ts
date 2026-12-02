@@ -366,6 +366,7 @@ describe.skipIf(process.platform !== 'linux')('OpenCode scripted ledger', () => 
       if (newest.nextBeforeOrdinal === null) throw new Error('Source did not produce a usable page cursor.');
       const oldCursor = { transcriptViewId: view, beforeOrdinal: newest.nextBeforeOrdinal };
       const older = await fixture.client.getMessages(chatId, oldCursor);
+      await fixture.client.waitForStartupPreferences('beforeNativeDriftObserver');
       const observer = await fixture.connectObserver('native-drift-live');
       expect((await observer.subscribe(chatId, view, 0)).messages).toEqual(before.messages);
       const liveCursor = observer.markEvents();

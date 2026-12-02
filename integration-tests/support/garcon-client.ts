@@ -90,9 +90,10 @@ import {
   type TranscriptMessage,
   type TranscriptReadPurpose,
 } from '../../common/chat-view.js';
-import type {
-  RemoteSettingsSnapshot,
-  UpdateRemoteSettingsInput,
+import {
+  normalizeRemoteSettingsSnapshot,
+  type RemoteSettingsSnapshot,
+  type UpdateRemoteSettingsInput,
 } from '../../common/settings.js';
 import {
   ChatTransientFeedMutationMessage,
@@ -114,6 +115,10 @@ import {
   type ClientWsMessage,
 } from '../../common/ws-requests.js';
 import { Deferred, withTimeout } from './deferred.js';
+import { assertStartupPreferencesException, type StartupPreferencesException } from './startup-preferences-inventory.js';
+import {
+  matchesStartupSelection, observeExclusiveSettingsWriter, StartupPreferencesObserver, startupSelection, type SettingsPublication,
+} from './startup-preferences-observer.js';
 import { INTEGRATION_ANTHROPIC_API_KEY } from './anthropic-test-contract.js';
 import { INTEGRATION_OPENAI_API_KEY } from './openai-test-contract.js';
 import type { ClientTrace } from '../../parity/src/trace-sink.js';
@@ -348,6 +353,9 @@ export class GarconTestClient {
   readonly #waiters = new Set<EventWaiter>();
   readonly #receiveTasks = new Set<Promise<void>>();
   #socket: GarconWebSocket | null = null;
+  #closingSocket: GarconWebSocket | null = null;
+  #socketGeneration = 0;
+  #startupPreferences: StartupPreferencesObserver | undefined;
   #protocolError: Error | null = null;
 
   private constructor(baseUrl: string, options: GarconTestClientOptions) {
@@ -425,11 +433,16 @@ export class GarconTestClient {
     await this.#waitForReceives();
     this.assertProtocolHealthy();
     if (this.#socket && this.#socket.readyState === WEB_SOCKET_OPEN) return;
+    const startup = this.prepareSocketClose();
+    if (startup) await startup;
     const wsUrl = this.#baseUrl.replace(/^http/, 'ws') + '/ws';
     this.#trace?.reconnect(afterControllerRestart);
     if (beforeConnect) await beforeConnect(this);
     const socket = this.#createWebSocket(wsUrl, webSocketProtocolsForAuth(this.#authToken));
     this.#socket = socket;
+    this.#closingSocket = null;
+    this.#socketGeneration++;
+    this.#startupPreferences = undefined;
     const opened = new Deferred<void>();
     socket.addEventListener('open', () => opened.resolve());
     socket.addEventListener('error', () => opened.reject(new Error(`WebSocket failed to connect: ${wsUrl}`)));
@@ -443,23 +456,44 @@ export class GarconTestClient {
   async disconnect(): Promise<void> {
     const socket = this.#socket;
     if (!socket) return;
-    if (socket.readyState === WEB_SOCKET_CLOSED) {
-      if (this.#socket === socket) this.#socket = null;
-      return;
+    try {
+      const startup = this.prepareSocketClose();
+      if (startup) await startup;
+    } finally {
+      if (socket.readyState !== WEB_SOCKET_CLOSED) {
+        const closed = new Deferred<void>();
+        socket.addEventListener('close', () => closed.resolve(), { once: true });
+        socket.close(1000, 'integration reconnect');
+        await withTimeout(closed.promise, 5_000, () => 'Timed out closing integration WebSocket');
+      }
+      if (this.#socket === socket) {
+        this.#socket = null;
+        this.#closingSocket = null;
+        this.#startupPreferences = undefined;
+      }
     }
-    const closed = new Deferred<void>();
-    socket.addEventListener('close', () => closed.resolve(), { once: true });
-    socket.close(1000, 'integration reconnect');
-    await withTimeout(closed.promise, 5_000, () => 'Timed out closing integration WebSocket');
-    if (this.#socket === socket) this.#socket = null;
+  }
+
+  prepareSocketClose(): Promise<void> | undefined {
+    this.#closingSocket = this.#socket;
+    return this.#startupPreferences?.prepareClose();
+  }
+
+  async waitForStartupPreferences(boundary?: StartupPreferencesException<'early'>): Promise<void> {
+    const test = traceTools?.currentTraceTest();
+    if (boundary && test) assertStartupPreferencesException(boundary, test);
+    await this.#startupPreferences?.drain();
   }
 
   async close(): Promise<void> {
-    await this.disconnect();
-    await this.#waitForReceives();
-    const error = new Error('Garcon test client closed');
-    for (const waiter of this.#waiters) waiter.reject(error);
-    this.#waiters.clear();
+    try {
+      await this.disconnect();
+    } finally {
+      await this.#waitForReceives();
+      const error = new Error('Garcon test client closed');
+      for (const waiter of this.#waiters) waiter.reject(error);
+      this.#waiters.clear();
+    }
     this.assertProtocolHealthy();
   }
 
@@ -613,14 +647,79 @@ export class GarconTestClient {
     return this.put('/api/v1/app/settings', patch);
   }
 
-  startChat(request: StartChatCommandRequest): Promise<StartChatCommandResponse> {
-    return this.post<StartChatCommandResponse>('/api/v1/chats/start', {
+  #sendStart(request: StartChatCommandRequest): Promise<StartChatCommandResponse> {
+    return this.post('/api/v1/chats/start', {
       ...(this.executorId === 'local' ? {} : { executorId: this.executorId }), ...request,
     });
   }
 
-  startDirectChat(input: DirectStartInput): Promise<StartChatCommandResponse> {
-    return this.startChat(this.directStartRequest(input));
+  startChat(request: StartChatCommandRequest, exception?: StartupPreferencesException<'raw'>): Promise<StartChatCommandResponse> {
+    const test = traceTools?.currentTraceTest();
+    if (exception && test) assertStartupPreferencesException(exception, test);
+    if (exception || !test || request.origin !== 'interactive') return this.#sendStart(request);
+    return this.observeInteractiveStart(request, async () => {
+      const accepted = await this.#sendStart(request);
+      return { accepted, value: accepted };
+    });
+  }
+
+  startDirectChat(input: DirectStartInput, exception?: StartupPreferencesException<'raw'>): Promise<StartChatCommandResponse> {
+    return this.startChat(this.directStartRequest(input), exception);
+  }
+
+  async observeInteractiveStart<T>(
+    request: StartChatCommandRequest,
+    send: () => Promise<{ accepted: StartChatCommandResponse | null; value: T }>,
+  ): Promise<T> {
+    const test = traceTools?.currentTraceTest();
+    if (request.origin !== 'interactive' || !test) return (await send()).value;
+    const observer = this.#startupObserver(test);
+    const result = await observeExclusiveSettingsWriter(test, this.#baseUrl, () =>
+      observer.observe(`start request ${request.clientRequestId}`, send, ({ accepted }) => {
+        if (!accepted || accepted.status === 'duplicate') return null;
+        const selection = startupSelection(request, this.executorId, accepted);
+        return {
+          count: 1,
+          detail: { turnId: accepted.turnId, selection },
+          matches: ([snapshot]) => matchesStartupSelection(snapshot!, selection),
+        };
+      }, error => error instanceof GarconApiError));
+    return result.value;
+  }
+
+  observeStartupPreferencesBatch<T>(
+    exception: StartupPreferencesException<'batch'>,
+    run: (start: (request: StartChatCommandRequest) => Promise<StartChatCommandResponse>) => Promise<T>,
+    publication: SettingsPublication,
+  ): Promise<T> {
+    const test = traceTools?.currentTraceTest();
+    const send = () => run(request => this.#sendStart(request));
+    if (!test) return send();
+    assertStartupPreferencesException(exception, test);
+    const observer = this.#startupObserver(test);
+    return observeExclusiveSettingsWriter(test, this.#baseUrl, () => observer.observe(exception, send, () => publication, () => false));
+  }
+
+  #startupObserver(test: { suite: string; name: string }): StartupPreferencesObserver {
+    const socket = this.#socket;
+    if (socket?.readyState !== WEB_SOCKET_OPEN || this.#closingSocket === socket) {
+      throw new Error(`${test.suite}: ${test.name}: traced interactive start requires an open observing socket`);
+    }
+    if (this.#startupPreferences) return this.#startupPreferences;
+    const observer = this.#startupPreferences = new StartupPreferencesObserver(
+      this.#socketGeneration,
+      async () => {
+        const value = await this.request<unknown>('GET', '/api/v1/app/settings', undefined, { trace: 'omit' });
+        const snapshot = normalizeRemoteSettingsSnapshot(value);
+        if (!snapshot) throw new Error('Cannot read startup preferences baseline: invalid settings snapshot');
+        return snapshot;
+      },
+      value => `${test.suite}: ${test.name}: ${JSON.stringify(redact(value, this.#redactSensitiveDiagnostics))}`,
+    );
+    socket.addEventListener('close', () => {
+      void this.#waitForReceives().then(() => observer.closed());
+    }, { once: true });
+    return observer;
   }
 
   directStartRequest(input: DirectStartInput): StartChatCommandRequest {
@@ -1291,7 +1390,10 @@ export class GarconTestClient {
       if (!isRecord(raw)) throw new Error(`WebSocket payload is not an object: ${text}`);
       const parsed = parseServerWsMessage(raw);
       if (!parsed) throw new Error(`Unknown or malformed WebSocket payload: ${text}`);
-      if (this.#socket === socket) this.#trace?.receive(raw);
+      if (this.#socket === socket) {
+        const recorded = this.#trace?.receive(raw);
+        if (recorded && parsed.type === 'settings-changed') this.#startupPreferences?.receive(parsed.settings);
+      }
       const index = this.#eventRecords.length;
       this.#eventRecords.push({ raw, parsed, receivedAt: Date.now() });
       for (const waiter of this.#waiters) {

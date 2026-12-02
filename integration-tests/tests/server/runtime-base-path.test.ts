@@ -33,13 +33,16 @@ for (const basePath of ['', '/garcon', '/tools/garcon']) {
         expect((await request('/api/v1/auth/status')).status).toBe(200);
         const chatId = fixture.newChatId();
         await writeFile(join(fixture.executionDirs.project, 'mounted.txt'), 'Synthetic mounted content');
-        const started = await fixture.client.fetch('/api/v1/chats/start', {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(fixture.client.directStartRequest({ chatId, content: 'Synthetic mounted turn',
-            projectPath: fixture.executionDirs.project, agent: fixture.directAgents.openAi })),
+        const start = fixture.client.directStartRequest({ chatId, content: 'Synthetic mounted turn',
+          projectPath: fixture.executionDirs.project, agent: fixture.directAgents.openAi });
+        const { started, turn } = await fixture.client.observeInteractiveStart(start, async () => {
+          const started = await fixture.client.fetch('/api/v1/chats/start', {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(start),
+          });
+          expect(started.status).toBe(202);
+          const turn: StartChatCommandResponse = await started.json();
+          return { accepted: turn, value: { started, turn } };
         });
-        expect(started.status).toBe(202);
-        const turn: StartChatCommandResponse = await started.json();
         expect(started.headers.get('location')).toBe(`${basePath}/api/v1/chats/turn-receipt?chatId=${chatId}&turnId=${turn.turnId}`);
         await fixture.client.waitForTurnTerminal(chatId, turn.turnId);
         const receipt = await fetch(new URL(started.headers.get('location')!, baseUrl), {

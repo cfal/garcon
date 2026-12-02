@@ -819,18 +819,32 @@ describe.skipIf(process.platform !== 'linux')('OpenCode against a scripted model
       const chatA = fixture.newChatId();
       const chatB = fixture.newChatId();
       const cursor = fixture.client.markEvents();
-      const [turnA, turnB] = await Promise.all([
-        fixture.client.startChat(scriptedOpenCodeStartRequest({
+      const [turnA, turnB] = await fixture.client.observeStartupPreferencesBatch('concurrentOpenCodeStarts', start => Promise.all([
+        start(scriptedOpenCodeStartRequest({
           chatId: chatA,
           projectPath: projectA,
           command: promptA,
         })),
-        fixture.client.startChat(scriptedOpenCodeStartRequest({
+        start(scriptedOpenCodeStartRequest({
           chatId: chatB,
           projectPath: projectB,
           command: promptB,
         })),
-      ]);
+      ]), {
+        count: 2,
+        detail: 'two OpenCode starts in distinct project directories',
+        matches: ([first, second]) => {
+          const recent = (snapshot: typeof first) => snapshot?.paths.byExecutor?.[fixture.client.executorId]?.recentPaths
+            ?? snapshot?.paths.recentProjectPaths ?? [];
+          const firstProject = recent(first)[0];
+          const secondPaths = recent(second);
+          return first?.recentAgentSettings[0]?.agentId === 'opencode'
+            && second?.recentAgentSettings[0]?.agentId === 'opencode'
+            && (firstProject === projectA || firstProject === projectB)
+            && secondPaths[0] === (firstProject === projectA ? projectB : projectA)
+            && secondPaths[1] === firstProject;
+        },
+      });
       await Promise.all([
         waitForVisibleResponse({
           fixture,
