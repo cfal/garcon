@@ -1118,7 +1118,7 @@ impl ChatExecutionCoordinator {
         self.assert_unowned(chat_id)?;
         let reservation = self.ownership.reserve_direct(chat_id, turn)?;
         // The caller never receives a reservation whose notification panicked.
-        let mut abandon = defer({
+        let abandon = defer({
             let reservation = reservation.clone();
             move || self.abandon_direct(&reservation)
         });
@@ -1355,7 +1355,7 @@ impl ChatExecutionCoordinator {
         reservation: &DirectTurnReservation,
         outcome: DirectOutcome,
     ) -> ExecutionOperationResult<()> {
-        let mut abandon = defer(|| self.abandon_direct(reservation));
+        let abandon = defer(|| self.abandon_direct(reservation));
         let finished = contain_future(
             "execution.direct.finish",
             self.finish_direct_unguarded(reservation, outcome),
@@ -1426,7 +1426,7 @@ impl ChatExecutionCoordinator {
         let returned = Cell::new(false);
         // An ordinary error that returns before settlement also releases the reservation; the
         // run's own path already discarded its input once it settled.
-        let mut abandon = defer(|| {
+        let abandon = defer(|| {
             if !returned.get() || self.ownership.is_direct_current(reservation) {
                 let chat = &reservation.chat_id;
                 let discarded = contain_sync("execution.direct.discard", || {
@@ -1734,7 +1734,7 @@ impl ChatExecutionCoordinator {
                 pause_completed.get() && drain_was_active && self.ownership.is_draining(chat_id);
             self.ownership.exit_manual_stop(chat_id, drain_still_active);
         };
-        let mut abandoned = defer(|| {
+        let abandoned = defer(|| {
             release();
             self.rearm_after_panic(chat_id, "stop suppression release");
         });
@@ -2541,7 +2541,7 @@ impl ChatExecutionCommands for ChatExecutionCoordinator {
         let chat = chat.to_owned();
         // Until retirement decides who holds the suppression, a panic or a dropped task rolls it
         // back; a satisfied Stop hands it to the deletion.
-        let mut rollback = defer({
+        let rollback = defer({
             let owner = owner.clone();
             let chat = chat.clone();
             move || owner.rollback_deletion_after_panic(&chat)

@@ -242,7 +242,7 @@ impl TranscriptSearchService {
             let service = self.clone();
             let life = self.lifecycle_token();
             // Every return of refresh_status clears active itself; this covers unwind and drop.
-            let mut release = defer({
+            let release = defer({
                 let service = Rc::downgrade(self);
                 move || {
                     if let Some(service) = service.upgrade()

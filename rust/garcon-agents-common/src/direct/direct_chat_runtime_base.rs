@@ -261,7 +261,7 @@ impl<P: DirectChatProtocol + 'static> DirectChatRuntimeBase<P> {
             session.history_needs_refresh
         };
         // Marks the session idle unless the turn succeeds, as the original's catch does.
-        let mut idle_unless_succeeded = defer(|| {
+        let idle_unless_succeeded = defer(|| {
             if let Ok(mut session) = session.try_borrow_mut() {
                 session.mark_idle();
             }

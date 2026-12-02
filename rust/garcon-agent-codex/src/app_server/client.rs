@@ -410,7 +410,7 @@ impl CodexAppServerClient {
                 let client = self.clone();
                 // Armed before the spawn: a failed or panicking start, or one
                 // dropped before it settles, leaves no cached startup behind.
-                let mut forget = defer({
+                let forget = defer({
                     let client = Rc::downgrade(&self.0);
                     move || {
                         if let Some(client) = client.upgrade()
@@ -880,7 +880,7 @@ impl CodexAppServerClient {
             // reads, as at runtime teardown, leaves the process to end as it does
             // without containment. A dead reader leaves every pending call and
             // the utility queue waiting, so its process is killed and reaped.
-            let mut abandon = defer(move || {
+            let abandon = defer(move || {
                 let _ = reader_process.signal(TerminationSignal::Sigkill);
             });
             test_fault::maybe_panic(STDOUT_READER_SITE);

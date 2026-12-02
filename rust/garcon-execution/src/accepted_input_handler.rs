@@ -496,7 +496,7 @@ impl AcceptedInputHandler {
         let chat = &input.command.chat_id;
         // Until the failure path releases the reservation or run_direct takes it, a panic or a
         // dropped task releases it.
-        let mut abandon = defer({
+        let abandon = defer({
             let coordinator = self.coordinator.clone();
             let reservation = reservation.clone();
             move || abandon_direct_reservation(coordinator, reservation)
@@ -983,7 +983,7 @@ impl AcceptedInputHandler {
         };
         // Until the reservation reaches the caller or the failure path releases it, a panic or a
         // dropped task discards the prepared input and releases the reservation.
-        let mut abandon = defer({
+        let abandon = defer({
             let coordinator = self.coordinator.clone();
             let reservation = reservation.clone();
             let message = input.options.client_message_id.clone();

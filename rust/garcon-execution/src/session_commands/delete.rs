@@ -58,7 +58,7 @@ impl SessionCommands {
         self.ledger.begin_chat_deletion(&chat_id);
         // Until deletion commits or a rejection path finishes its own rollback, a panic or a
         // dropped task rolls back a surviving chat.
-        let mut rollback = defer(|| self.abandon_deletion(&chat_id));
+        let rollback = defer(|| self.abandon_deletion(&chat_id));
 
         let retired = self.queue.abort_for_chat_deletion(&chat_id).await;
         if !matches!(retired, Ok(true)) {

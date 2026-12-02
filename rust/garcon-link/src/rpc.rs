@@ -1590,7 +1590,7 @@ impl ExecutorRpc {
             undeliverable_reply(&frame.id).expect("the unknown-outcome reply serializes");
         // A task that ends before its reply is journaled, by a panic or by being dropped before
         // its first poll, leaves the call's outcome explicitly unknown.
-        let mut settle = defer({
+        let settle = defer({
             let (journal, call, placeholder) =
                 (Rc::clone(&journal), Rc::clone(&call), placeholder.clone());
             move || {

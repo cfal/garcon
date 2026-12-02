@@ -394,7 +394,7 @@ impl OpenCodeRuntime {
         let runtime = self.clone();
         let id = id.to_owned();
         spawn_local(async move {
-            let mut recover = recover;
+            let recover = recover;
             let aborted = contain_future("opencode.session_abort", async {
                 test_fault::maybe_panic("opencode.session_abort");
                 runtime.abort_running_session(&id, &session, &turn).await

@@ -665,7 +665,7 @@ impl AmpCliRuntime {
                 (self.clone(), session.clone(), turn.clone(), child.clone());
             async move {
                 // Captures the pair whole, so an unpolled task drops it in field order.
-                let mut guards = guards;
+                let guards = guards;
                 let read = runtime.read_stdout(session.clone(), turn.clone(), child, stdout);
                 match contain_future("amp_cli.read_stdout", read).await {
                     // A settled reader has observed the exit or started a graceful termination.

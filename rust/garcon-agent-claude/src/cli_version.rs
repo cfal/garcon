@@ -116,7 +116,7 @@ async fn probe_claude_cli_version(
     )
     .map_err(|error| error.to_string())?;
     let kill = process.kill.clone();
-    let mut kill_on_abandon = defer(move || {
+    let kill_on_abandon = defer(move || {
         let _ = kill(ClaudeProcessSignal::Sigkill);
     });
     let result = read_cli_version(process, tasks).await;
@@ -217,7 +217,7 @@ impl ClaudeCliVersionProbe {
         let version = async move {
             let settled = contain_future("claude.version.probe", async {
                 // Clears this attempt's entry unless it succeeds, including on unwind or drop.
-                let mut remove_failed = defer(|| {
+                let remove_failed = defer(|| {
                     if let Some(cache) = cache.upgrade()
                         && let Ok(mut cache) = cache.try_borrow_mut()
                         && cache

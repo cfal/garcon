@@ -54,7 +54,7 @@ impl CodexInterrupt {
         // before it settles is cleared and rejected, so the caller can restore
         // its turn state and the next interrupt sends again. An acknowledged
         // attempt disarms it and stays current.
-        let mut reject = defer({
+        let reject = defer({
             let owner = Rc::downgrade(self);
             let logger = logger.clone();
             let mut on_rejection = Some(on_rejection);

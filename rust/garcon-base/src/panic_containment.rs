@@ -333,22 +333,24 @@ where
 
 #[must_use = "a ScopeGuard dropped immediately runs its cleanup at once"]
 pub struct ScopeGuard<F: FnOnce()> {
-    cleanup: Option<F>,
+    cleanup: Cell<Option<F>>,
 }
 
 impl<F: FnOnce()> ScopeGuard<F> {
     /// Cleanup may run during unwinding and must not panic.
     pub fn new(cleanup: F) -> Self {
         Self {
-            cleanup: Some(cleanup),
+            cleanup: Cell::new(Some(cleanup)),
         }
     }
 
-    pub fn disarm(&mut self) {
-        self.cleanup = None;
+    /// Takes `&self`, so a guard shared by reference, held in an `Rc` or moved
+    /// into a closure can still be disarmed.
+    pub fn disarm(&self) {
+        drop(self.cleanup.take());
     }
 
-    pub fn run_now(mut self) {
+    pub fn run_now(self) {
         if let Some(cleanup) = self.cleanup.take() {
             cleanup();
         }
@@ -357,7 +359,7 @@ impl<F: FnOnce()> ScopeGuard<F> {
 
 impl<F: FnOnce()> Drop for ScopeGuard<F> {
     fn drop(&mut self) {
-        if let Some(cleanup) = self.cleanup.take() {
+        if let Some(cleanup) = self.cleanup.get_mut().take() {
             cleanup();
         }
     }
@@ -839,6 +841,29 @@ mod tests {
         let report = agent_report();
         report.log_agent(&PanicsOnLog, "Synthetic unit panicked", &[]);
         report.warn_agent(&PanicsOnLog, "Synthetic event dropped", &[]);
+    }
+
+    #[test]
+    fn a_guard_disarms_through_a_shared_reference() {
+        let ran = Rc::new(Cell::new(0));
+        let count = || {
+            let ran = ran.clone();
+            move || ran.set(ran.get() + 1)
+        };
+        let guard = Rc::new(defer(count()));
+        let finish = {
+            let guard = guard.clone();
+            move || guard.disarm()
+        };
+        finish();
+        drop(finish);
+        drop(guard);
+        assert_eq!(ran.get(), 0);
+
+        let armed = Rc::new(defer(count()));
+        drop(armed.clone());
+        drop(armed);
+        assert_eq!(ran.get(), 1);
     }
 
     #[test]

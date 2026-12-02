@@ -323,7 +323,7 @@ async fn probe_claude_slash_commands(
         max_stdout_frame_bytes: None,
     });
     tasks.observe_exit("slash-command probe", transport.exited());
-    let mut kill_on_abandon = defer(|| {
+    let kill_on_abandon = defer(|| {
         let _ = transport.kill(ClaudeProcessSignal::Sigkill);
     });
     let request = json!({ "type": "control_request", "request_id": request_id, "request": { "subtype": "initialize" } });
