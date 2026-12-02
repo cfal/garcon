@@ -19,7 +19,6 @@ garcon-interface.workspace = true
 garcon-js.workspace = true
 indexmap.workspace = true
 serde_json.workspace = true
-tempfile.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 uuid = { version = "1", features = ["v4"] }
@@ -29,4 +28,5 @@ garcon-interface = { workspace = true, features = ["test-support"] }
 garcon-agents-common = { workspace = true, features = ["test-support"] }
 garcon-base = { workspace = true, features = ["test-support"] }
 garcon-cases.workspace = true
+tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

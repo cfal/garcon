@@ -328,6 +328,86 @@ async fn names_a_thread_export_that_is_not_json_without_echoing_it() {
     assert_eq!(error.to_string(), "Amp thread export is not valid JSON");
 }
 
+/// An Amp stand-in that answers every command with `script`'s output.
+fn scripted_amp(root: &Path, script: &str) -> AmpConfig {
+    let binary = root.join("scripted-amp");
+    garcon_cases::fixtures::write_executable(&binary, script.as_bytes(), 0o700).unwrap();
+    create_amp_config(Rc::new(Fixture(binary.to_str().unwrap().to_owned())))
+}
+
+#[tokio::test]
+async fn exports_a_thread_larger_than_a_pipe_buffer_without_truncation() {
+    let root = tempfile::tempdir().unwrap();
+    // A full stderr pipe before any stdout: reading one stream to its end
+    // before the other would deadlock.
+    let config = scripted_amp(
+        root.path(),
+        "#!/bin/sh\n\
+         head -c 1048576 /dev/zero | tr '\\0' e >&2\n\
+         printf '{\"created\":0,\"messages\":[],\"padding\":\"'\n\
+         head -c 8388608 /dev/zero | tr '\\0' a\n\
+         printf '\"}'\n",
+    );
+    let export = timeout(
+        Duration::from_secs(20),
+        export_thread(ID, root.path().to_str().unwrap(), None, &config),
+    )
+    .await
+    .expect("the export finished while the child filled both pipes")
+    .unwrap();
+    assert_eq!(
+        export["padding"].as_str().map(str::len),
+        Some(8 * 1024 * 1024)
+    );
+    assert_eq!(export["messages"], json!([]));
+}
+
+#[cfg(target_os = "linux")]
+#[tokio::test]
+async fn cancelling_an_export_mid_output_kills_the_child_and_returns_an_abort_error() {
+    let root = tempfile::tempdir().unwrap();
+    // The marker follows 4 MiB of output, more than a pipe holds, so the export
+    // has read most of it when the child goes quiet with stdout still open.
+    let config = scripted_amp(
+        root.path(),
+        "#!/bin/sh\n\
+         echo $$ > export-pid\n\
+         printf '{\"padding\":\"'\n\
+         head -c 4194304 /dev/zero | tr '\\0' a\n\
+         touch export-written\n\
+         exec sleep 60\n",
+    );
+    let signal = CancellationToken::new();
+    let cwd = root.path().to_str().unwrap();
+    let written = root.path().join("export-written");
+    let cancel = async {
+        while !fs::try_exists(&written).await.unwrap() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        signal.cancel();
+    };
+    let (result, ()) = timeout(Duration::from_secs(10), async {
+        tokio::join!(export_thread(ID, cwd, Some(&signal), &config), cancel)
+    })
+    .await
+    .expect("the export observed cancellation while the child held stdout");
+    let error = result.unwrap_err();
+    assert_eq!(error_metadata(error.as_ref()).name, "AbortError");
+    let pid: i32 = fs::read_to_string(root.path().join("export-pid"))
+        .await
+        .unwrap()
+        .trim()
+        .parse()
+        .unwrap();
+    timeout(Duration::from_secs(2), async {
+        while process_running(pid) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .expect("the cancelled export left its child running");
+}
+
 #[tokio::test]
 async fn resolves_startsession_on_thread_init_before_the_turn_finishes() {
     LocalSet::new()
