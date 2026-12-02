@@ -7,7 +7,7 @@
 
 mod pipe;
 
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::BTreeMap;
 use std::error::Error;
 use std::future::Future;
@@ -19,7 +19,12 @@ use futures::{
     FutureExt,
     future::{LocalBoxFuture, Shared},
 };
-use garcon_base::{listener_set::ListenerSet, subscription::Subscription};
+use garcon_base::{
+    listener_set::ListenerSet,
+    log::create_logger,
+    panic_containment::{contain_future, contain_sync, test_fault},
+    subscription::Subscription,
+};
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::json::{Opaque, is_truthy, stringify};
 use garcon_js::{number_to_string, trim};
@@ -526,7 +531,7 @@ impl AcpTransport {
             // The task is the original's microtask: it runs from the local
             // queue without a turn of the I/O driver ahead of it.
             let delivery = spawn_local(async move {
-                callback(exit_code);
+                deliver_exit(&callback, exit_code);
             });
             return Subscription::new(move || delivery.abort());
         }
@@ -603,18 +608,29 @@ impl TransportInner {
         if let Some(timer) = timer {
             timer.abort();
         }
+        let mut panicked = None;
         let reply = match on_reply {
             None => reply,
             Some(on_reply) => {
                 // A reply callback that throws settles the request with its error.
-                let delivered: ExecutorResult<()> = match &reply {
+                let delivered = contain_sync("acp.transport.on_reply", || match &reply {
                     Ok(result) => on_reply(AcpReply::Result(result)),
                     Err(error) => on_reply(AcpReply::Error(error.as_ref())),
-                };
-                delivered.map_or_else(|error| -> Settled { Err(Rc::from(error)) }, |()| reply)
+                });
+                match delivered {
+                    Ok(Ok(())) => reply,
+                    Ok(Err(error)) => Err(Rc::from(error)),
+                    Err(report) => {
+                        panicked = Some(report);
+                        Err(shared_error(REPLY_FAILED))
+                    }
+                }
             }
         };
         let _ = settle.send(reply);
+        if let Some(report) = panicked {
+            report.log_with(&create_logger("acp:transport"), REPLY_FAILED, &[]);
+        }
     }
 
     fn reject_all_pending(&self, error: &Rc<dyn Error>) {
@@ -770,29 +786,45 @@ impl TransportInner {
                     if !inner.is_process(generation) {
                         return;
                     }
+                    let mut panicked = None;
                     let delivered: Result<(), Rc<dyn Error>> = match flushed {
                         Err(error) => Err(error),
-                        Ok(()) => (|| -> ExecutorResult<()> {
-                            inner.send_timer_finished(timer_id);
-                            if hold {
-                                inner.state.borrow_mut().output_holds -= 1;
-                            }
-                            on_sent()?;
-                            if inner.state.borrow().output_holds > 0 {
-                                return Ok(());
-                            }
-                            for held in inner.take_held_output() {
-                                if !inner.is_process(generation) {
-                                    break;
+                        Ok(()) => match contain_sync(
+                            "acp.transport.confirmed_send",
+                            || -> ExecutorResult<()> {
+                                inner.send_timer_finished(timer_id);
+                                if hold {
+                                    inner.state.borrow_mut().output_holds -= 1;
                                 }
-                                inner.consume(held.stream, held.value.as_deref(), generation)?;
+                                on_sent()?;
+                                if inner.state.borrow().output_holds > 0 {
+                                    return Ok(());
+                                }
+                                for held in inner.take_held_output() {
+                                    if !inner.is_process(generation) {
+                                        break;
+                                    }
+                                    inner.consume(
+                                        held.stream,
+                                        held.value.as_deref(),
+                                        generation,
+                                    )?;
+                                }
+                                Ok(())
+                            },
+                        ) {
+                            Ok(delivered) => delivered.map_err(Rc::<dyn Error>::from),
+                            Err(report) => {
+                                panicked = Some(report);
+                                Err(shared_error(TRANSPORT_FAILED))
                             }
-                            Ok(())
-                        })()
-                        .map_err(Rc::<dyn Error>::from),
+                        },
                     };
                     if let Err(error) = delivered {
                         inner.fail(generation, error);
+                    }
+                    if let Some(report) = panicked {
+                        report.log_with(&create_logger("acp:transport"), TRANSPORT_FAILED, &[]);
                     }
                 });
                 Ok(())
@@ -802,6 +834,67 @@ impl TransportInner {
 }
 
 const STDIN_UNAVAILABLE: &str = "ACP transport stdin is unavailable";
+const TRANSPORT_FAILED: &str = "ACP transport failed";
+const REPLY_FAILED: &str = "ACP reply handler failed";
+
+/// Tells one exit listener; a listener that panics does not keep the exit from
+/// the others.
+fn deliver_exit(listener: &dyn Fn(i32), exit_code: i32) {
+    if let Err(report) = contain_sync("acp.transport.on_exit", || listener(exit_code)) {
+        report.log_with(
+            &create_logger("acp:transport"),
+            "ACP exit listener failed",
+            &[],
+        );
+    }
+}
+
+/// Ends a reader's process generation when its read fails, or when the
+/// reader is dropped before it finished: by an unwind, by an outer boundary
+/// after a panic, or with its LocalSet. The exit watcher disarms it before
+/// aborting a reader whose generation it reports itself.
+struct ReadFailure {
+    transport: Weak<TransportInner>,
+    generation: u64,
+    armed: Rc<Cell<bool>>,
+}
+
+impl ReadFailure {
+    fn close(&self, error: Rc<dyn Error>) {
+        self.armed.set(false);
+        if let Some(inner) = self.transport.upgrade()
+            && inner.is_process(self.generation)
+        {
+            inner.close_with_error(error, AcpSignal::Sigkill);
+        }
+    }
+}
+
+impl Drop for ReadFailure {
+    fn drop(&mut self) {
+        if self.armed.get()
+            && let Err(report) = contain_sync("acp.transport.read_dropped", || {
+                self.close(shared_error(TRANSPORT_FAILED));
+            })
+        {
+            report.log_with(&create_logger("acp:transport"), TRANSPORT_FAILED, &[]);
+        }
+    }
+}
+
+/// A running reader, which the exit watcher can stop without closing its
+/// generation.
+struct ReadTask {
+    task: JoinHandle<()>,
+    armed: Rc<Cell<bool>>,
+}
+
+impl ReadTask {
+    fn abandon(&self) {
+        self.armed.set(false);
+        self.task.abort();
+    }
+}
 
 impl TransportInner {
     /// `consume`: decodes what a read returned, delivers the lines it
@@ -871,7 +964,7 @@ impl TransportInner {
 
     fn emit_exit(&self, exit_code: i32) {
         for listener in self.listeners.exit.snapshot() {
-            listener(exit_code);
+            deliver_exit(listener.as_ref(), exit_code);
         }
     }
 
@@ -880,26 +973,35 @@ impl TransportInner {
         stream: Stream,
         mut reader: Box<dyn AsyncRead + Unpin>,
         generation: u64,
-    ) -> JoinHandle<()> {
+    ) -> ReadTask {
         let transport = self.weak();
-        spawn_local(async move {
-            let read = read_lines(&transport, stream, reader.as_mut(), generation).await;
-            if let Err(error) = read
-                && let Some(inner) = transport.upgrade()
-                && inner.is_process(generation)
-            {
-                inner.close_with_error(Rc::<dyn Error>::from(error), AcpSignal::Sigkill);
+        let armed = Rc::new(Cell::new(true));
+        let failure = ReadFailure {
+            transport: Weak::clone(&transport),
+            generation,
+            armed: Rc::clone(&armed),
+        };
+        let task = spawn_local(async move {
+            let read = contain_future(
+                "acp.transport.read_lines",
+                read_lines(&transport, stream, reader.as_mut(), generation),
+            )
+            .await;
+            test_fault::maybe_panic("acp.transport.read_settled");
+            match read {
+                Ok(Ok(())) => failure.armed.set(false),
+                Ok(Err(error)) => failure.close(Rc::from(error)),
+                Err(report) => {
+                    failure.close(shared_error(TRANSPORT_FAILED));
+                    report.log_with(&create_logger("acp:transport"), TRANSPORT_FAILED, &[]);
+                }
             }
-        })
+        });
+        ReadTask { task, armed }
     }
 
     /// Drains stdout before rejecting unanswered requests or reporting exit.
-    fn spawn_watch_exit(
-        &self,
-        exited: ExitedFuture,
-        generation: u64,
-        stdout: Option<JoinHandle<()>>,
-    ) {
+    fn spawn_watch_exit(&self, exited: ExitedFuture, generation: u64, stdout: Option<ReadTask>) {
         let transport = self.weak();
         spawn_local(async move {
             let exit_code = match exited.await {
@@ -931,13 +1033,13 @@ impl TransportInner {
                         break false;
                     };
                     tokio::select! {
-                        _ = &mut stdout => break true,
+                        _ = &mut stdout.task => break true,
                         _ = &mut cap => break false,
                         _ = inner.disconnected.notified() => {}
                     }
                 };
                 if !drained {
-                    stdout.abort();
+                    stdout.abandon();
                 }
             }
             let Some(inner) = transport.upgrade() else {

@@ -1,6 +1,10 @@
 use std::mem;
 
 use async_trait::async_trait;
+use garcon_base::log::create_logger;
+use garcon_base::panic_containment::{
+    PanicReport, contain_future, contain_sync, defer, test_fault,
+};
 use garcon_contract::chat_command_contracts::PermissionDecisionPayload;
 use garcon_contract::chat_types::{ChatMessage, ErrorMessage};
 use garcon_interface::native_message_source::NativeSourced;
@@ -11,7 +15,8 @@ use garcon_interface::producer::{
 use garcon_js::clock::to_iso_string;
 
 use crate::execution::runtime_events::{
-    AgentRuntimeEvent, ProviderRunOutcome, RuntimePermissionResponse, runtime_rows,
+    AgentRuntimeEvent, ProviderRunOutcome, RuntimePermissionResponse, runtime_event_type,
+    runtime_rows,
 };
 
 use super::*;
@@ -30,6 +35,8 @@ use crate::acp::runtime_types::mark_acp_execution_started;
 use crate::acp::transport::SentCallback;
 use crate::acp::turn_prompts::{AcpTurnPromptEvents, AcpTurnPrompts};
 
+const TURN_FAILED: &str = "ACP turn failed";
+
 impl AcpAgentRuntime {
     pub(super) fn run_prompt(
         &self,
@@ -47,8 +54,17 @@ impl AcpAgentRuntime {
             session.state = RuntimeSessionState::Running;
         }
         self.bind_turn_source(&session, &turn);
+        let unwind = TurnUnwind(Some(AbandonedTurn {
+            runtime: self.clone(),
+            session: Rc::clone(&session),
+            turn: Rc::clone(&turn),
+            admission: request
+                .execution_admission
+                .as_ref()
+                .map(|admission| admission.signal().clone()),
+        }));
         let runtime = self.clone();
-        Ok(Box::pin(async move {
+        let work = async move {
             let execution_started = Rc::new(Cell::new(false));
             let dispatched = runtime
                 .dispatch_prompt(
@@ -60,6 +76,7 @@ impl AcpAgentRuntime {
                     Rc::clone(&execution_started),
                 )
                 .await;
+            test_fault::maybe_panic("acp.turn");
             let aborted = turn.borrow().aborted;
             let admission_closed = request
                 .execution_admission
@@ -156,7 +173,80 @@ impl AcpAgentRuntime {
                 runtime.retire_session(&session, AcpRetireReason::Cancelled, true);
             }
             failure_message.map_or(Ok(()), |message| Err(plain_error(message)))
+        };
+        Ok(Box::pin(async move {
+            let settled = contain_future("acp.turn", work).await;
+            test_fault::maybe_panic("acp.turn.settled");
+            match settled {
+                Ok(result) => {
+                    unwind.disarm();
+                    result
+                }
+                Err(report) => {
+                    unwind.fail(&report);
+                    Err(plain_error(TURN_FAILED))
+                }
+            }
         }))
+    }
+
+    /// Ends a turn whose work panicked or was dropped before it settled. The
+    /// session's converter state may be torn, so the turn is not flushed
+    /// again, and the session is retired, which closes its process through the
+    /// process's owner. No terminal is published once admission closed or
+    /// shutdown began.
+    fn fail_abandoned_turn(
+        &self,
+        session: &SessionRef,
+        turn: &TurnRef,
+        admission: Option<&CancellationToken>,
+    ) {
+        let client = Rc::clone(&session.borrow().client);
+        // The process still closes if the converter or a callback unwinds below.
+        let _close = defer(move || {
+            if client.is_connected() {
+                client.close();
+            }
+        });
+        release_pending(session, turn);
+        {
+            let mut session = session.borrow_mut();
+            if same_turn(&session.source_turn, turn) {
+                session.source_turn = None;
+            }
+        }
+        let (run_id, open, reported) = {
+            let turn = turn.borrow();
+            (
+                turn.operation.run_id.clone(),
+                !turn.completed && !turn.aborted && !turn.source_retired,
+                turn.reported_failure,
+            )
+        };
+        self.complete_turn(session, turn);
+        if open
+            && !admission.is_some_and(CancellationToken::is_cancelled)
+            && self.0.shutdown.assert_open().is_ok()
+        {
+            if !reported {
+                self.publish_error(turn, TURN_FAILED);
+            }
+            self.publish_turn_event(
+                turn,
+                AgentRuntimeEvent::RunEnded {
+                    run_id,
+                    outcome: ProviderRunOutcome::Failed {
+                        error: Some(AgentRunFailureDetail {
+                            code: "PROVIDER_FAILURE".to_owned(),
+                            message: Some(TURN_FAILED.to_owned()),
+                        }),
+                    },
+                    working_directory: None,
+                },
+            );
+        }
+        self.retire_turn_source(session, turn, AcpRetireReason::SessionComplete);
+        self.retire_session(session, AcpRetireReason::Cancelled, false);
     }
 
     async fn dispatch_prompt(
@@ -794,7 +884,41 @@ impl AcpAgentRuntime {
             }
             Rc::clone(&turn.operation.publish)
         };
-        publish(event);
+        let event_type = runtime_event_type(&event);
+        if let Err(report) = contain_sync("acp.publish", || publish(event)) {
+            let session = turn
+                .try_borrow()
+                .ok()
+                .and_then(|turn| turn.session.upgrade());
+            let [agent, session] = self.log_context(session.as_ref());
+            let context = [
+                agent,
+                session,
+                ("eventType", Value::String(event_type.to_owned())),
+            ];
+            let message = "ACP publisher rejected an event.";
+            match &self.0.logger {
+                Some(logger) => report.warn_agent(logger.as_ref(), message, &context),
+                None => report.log_with(&create_logger("acp:runtime"), message, &context),
+            }
+        }
+    }
+
+    /// Logs a contained panic through the provider's logger when it has one.
+    fn log_panic(&self, report: &PanicReport, message: &str, context: &[(&str, Value)]) {
+        match &self.0.logger {
+            Some(logger) => report.log_agent(logger.as_ref(), message, context),
+            None => report.log_with(&create_logger("acp:runtime"), message, context),
+        }
+    }
+
+    /// The agent and session the original logs a turn failure with.
+    fn log_context(&self, session: Option<&SessionRef>) -> [(&'static str, Value); 2] {
+        let id = session.and_then(|session| Some(session.try_borrow().ok()?.id.clone()));
+        [
+            ("agentId", Value::String(self.0.policy.agent_id.clone())),
+            ("sessionId", id.map_or(Value::Null, Value::String)),
+        ]
     }
 
     fn announce_steerable(&self, session: &SessionRef, turn: &TurnRef) {
@@ -915,6 +1039,54 @@ fn release_pending(session: &SessionRef, turn: &TurnRef) {
 
 fn can_route_source(session: &SessionRef, turn: &TurnRef) -> bool {
     same_turn(&session.borrow().source_turn, turn) && !turn.borrow().source_retired
+}
+
+struct AbandonedTurn {
+    runtime: AcpAgentRuntime,
+    session: SessionRef,
+    turn: TurnRef,
+    admission: Option<CancellationToken>,
+}
+
+impl AbandonedTurn {
+    /// A cleanup that panics on torn state is logged, not passed to the
+    /// caller or out of a Drop.
+    fn end_contained(&self, site: &'static str) {
+        if let Err(report) = contain_sync(site, || {
+            self.runtime
+                .fail_abandoned_turn(&self.session, &self.turn, self.admission.as_ref());
+        }) {
+            self.runtime
+                .log_panic(&report, "ACP turn cleanup failed", &[]);
+        }
+    }
+}
+
+/// Fails a turn whose work panicked, or that is dropped before it settled: by
+/// an unwind, by an outer boundary after a sibling's panic, or with its
+/// LocalSet. Settling disarms it.
+struct TurnUnwind(Option<AbandonedTurn>);
+
+impl TurnUnwind {
+    fn disarm(mut self) {
+        self.0 = None;
+    }
+
+    fn fail(mut self, report: &PanicReport) {
+        if let Some(turn) = self.0.take() {
+            turn.end_contained("acp.turn.failed");
+            let context = turn.runtime.log_context(Some(&turn.session));
+            turn.runtime.log_panic(report, TURN_FAILED, &context);
+        }
+    }
+}
+
+impl Drop for TurnUnwind {
+    fn drop(&mut self) {
+        if let Some(turn) = self.0.take() {
+            turn.end_contained("acp.turn.dropped");
+        }
+    }
 }
 
 #[derive(Clone)]
