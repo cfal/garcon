@@ -1,6 +1,6 @@
 //! The Garcon controller with an in-process Local executor, or a standalone worker.
 
-mod native_controller;
+mod combined_server;
 
 use std::process::ExitCode;
 
@@ -14,5 +14,5 @@ fn main() -> ExitCode {
     }
     // SAFETY: no runtime or threads have started.
     let startup = unsafe { garcon_controller::server::install_runtime_environment() };
-    native_controller::run(startup)
+    combined_server::run(startup)
 }
