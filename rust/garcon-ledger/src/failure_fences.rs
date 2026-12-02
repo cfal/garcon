@@ -143,5 +143,5 @@ fn is_domain_error(error: &(dyn Error + 'static)) -> bool {
     error.is::<LedgerError>()
         || error
             .downcast_ref::<LedgerCodecError>()
-            .is_some_and(|error| error.diagnostic_metadata().name == "TypeError")
+            .is_some_and(LedgerCodecError::is_domain_error)
 }
