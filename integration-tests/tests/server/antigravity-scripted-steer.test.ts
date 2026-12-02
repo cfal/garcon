@@ -11,8 +11,10 @@ import {
   ANTIGRAVITY_BINARY,
   scriptedAntigravityStartRequest,
   startScriptedAntigravityTestEnvironment,
+  waitForScriptedFixtureSettings,
   type ScriptedAntigravityTestEnvironment,
 } from '../../support/scripted-antigravity.js';
+import { startAndObserveStartupPreferences } from '../../support/startup-preferences-barrier.js';
 
 describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity steering', () => {
   let environment: ScriptedAntigravityTestEnvironment | undefined;
@@ -40,7 +42,8 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity steering', () => {
     await withIntegrationFixture('antigravity-scripted-steer-batch', async (fixture) => {
       const chatId = fixture.newChatId();
       const eventCursor = fixture.client.markEvents();
-      const first = await fixture.client.startChat(scriptedAntigravityStartRequest({
+      await waitForScriptedFixtureSettings(fixture.client);
+      const first = await startAndObserveStartupPreferences(fixture.client, scriptedAntigravityStartRequest({
         chatId,
         projectPath: fixture.executionDirs.project,
         command: firstPrompt,
@@ -101,7 +104,8 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity steering', () => {
       const { client, executionDirs } = fixture;
       const chatId = fixture.newChatId();
       const cursor = client.markEvents();
-      const started = await client.startChat(scriptedAntigravityStartRequest({
+      await waitForScriptedFixtureSettings(client);
+      const started = await startAndObserveStartupPreferences(client, scriptedAntigravityStartRequest({
         chatId, projectPath: executionDirs.project, command: 'Answer first.',
       }));
       await withTimeout(held.requested, LIVE_TURN_TIMEOUT_MS, () => 'agy did not start the first request');
@@ -175,7 +179,7 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity steering', () => {
     // The command waits for the barrier, so the steer arrives while the tool runs.
     const command = 'while [ ! -f steer-delivered ]; do sleep 0.05; done; echo ran';
     const requestCursor = model.markRequests();
-    model.scriptTurn([geminiFunctionCall('approval-command', 'run_command', {
+    const held = model.scriptHeldTurn([geminiFunctionCall('approval-command', 'run_command', {
       CommandLine: command,
       toolSummary: 'Wait for the steering barrier',
       WaitMsBeforeAsync: 10_000,
@@ -185,11 +189,13 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity steering', () => {
     await withIntegrationFixture('antigravity-scripted-steer-approval', async (fixture) => {
       const chatId = fixture.newChatId();
       const cursor = fixture.client.markEvents();
-      const started = await fixture.client.startChat(scriptedAntigravityStartRequest({
+      await waitForScriptedFixtureSettings(fixture.client);
+      const started = await startAndObserveStartupPreferences(fixture.client, scriptedAntigravityStartRequest({
         chatId,
         projectPath: fixture.executionDirs.project,
         command: prompt,
       }));
+      held.release();
       const permission = await fixture.client.waitForTransientPermission(
         chatId,
         (row) => row.message.type === 'permission-request',
@@ -243,7 +249,7 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity steering', () => {
     }, {
       serverEnvironment: environment.serverEnvironment,
       prepareWorkspace: environment.prepareWorkspace,
-    }).finally(() => model.reset());
+    }).finally(() => { held.release(); model.reset(); });
   }, 120_000);
 });
 
