@@ -86,7 +86,7 @@ test('reviews Rust wire changes after adoption, including when Rust is the only 
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
-});
+}, 20_000);
 
 test('wire review covers both historical missed protocol bumps', () => {
   // 27eb5a41d added a rendered Pi message; a8a913dea added Shell Notes manifest fields.

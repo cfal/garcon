@@ -2,9 +2,9 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { canonicalPath, layoutPaths } from '../layout-paths.ts';
+import { canonicalPath, layoutConflicts, layoutPaths, layoutRoot } from '../layout-paths.ts';
 import { changedFiles, parseTreeChanges, requiresProtocolReview } from '../protocol-review-gate.ts';
-import { testConfigurationProblems, testDebtProblems } from '../test-debt-gate.ts';
+import { absentLayoutRoots, addedFiles, testConfigurationProblems, testDebtProblems } from '../test-debt-gate.ts';
 
 const scriptsDir = join(import.meta.dir, '..');
 const rustWire = 'garcon-link/src/rpc.rs';
@@ -30,13 +30,62 @@ test('a moved file is unchanged unless its content changed', () => {
     { path: 'rust/garcon-link/src/rpc.rs', before: 'aaaa', after: null },
   ];
   expect(changedFiles(moved)).toEqual([]);
-  expect(changedFiles([{ ...moved[0]!, after: 'bbbb' }, moved[1]!])).toEqual(['crates/garcon-link/src/rpc.rs']);
+  expect(changedFiles([{ ...moved[0]!, after: 'bbbb' }, moved[1]!])).toEqual(['crates/garcon-link/src/rpc.rs', 'rust/garcon-link/src/rpc.rs']);
   expect(changedFiles([moved[1]!])).toEqual(['rust/garcon-link/src/rpc.rs']);
   expect(parseTreeChanges(`:000000 100644 ${'0'.repeat(40)} ${'a'.repeat(40)} A\0new file.rs\0`))
     .toEqual([{ path: 'new file.rs', before: null, after: 'a'.repeat(40) }]);
   expect(requiresProtocolReview('crates/garcon-link/src/rpc.rs')).toBe(true);
   expect(requiresProtocolReview('legacy/server/remote/transport/rpc.ts')).toBe(true);
   expect(requiresProtocolReview('crates/garcon-link/src/lib.rs')).toBe(false);
+});
+
+test('reports any change but a pure move among paths sharing one identity', () => {
+  const moved = 'crates/garcon-link/src/rpc.rs';
+  const original = 'rust/garcon-link/src/rpc.rs';
+  // An edit after the move plus a copy of the pre-edit content at the old path.
+  expect(changedFiles([{ path: moved, before: 'h1', after: 'h2' }, { path: original, before: null, after: 'h1' }]))
+    .toEqual([moved, original]);
+  // A deletion at one layout while editing the other.
+  expect(changedFiles([{ path: moved, before: 'h3', after: 'h4' }, { path: original, before: 'h1', after: null }]))
+    .toEqual([moved, original]);
+  // Both layouts edited.
+  expect(changedFiles([{ path: moved, before: 'h3', after: 'h4' }, { path: original, before: 'h1', after: 'h2' }]))
+    .toEqual([moved, original]);
+  // A move that also edits the content.
+  expect(changedFiles([{ path: moved, before: null, after: 'h2' }, { path: original, before: 'h1', after: null }]))
+    .toEqual([moved, original]);
+  expect(changedFiles([{ path: moved, before: null, after: 'h1' }, { path: original, before: 'h1', after: null }])).toEqual([]);
+  expect(changedFiles([{ path: moved, before: 'h1', after: 'h1' }])).toEqual([]);
+});
+
+test('counts a test at another layout path as added while the original remains', () => {
+  const original = 'server/controller/__tests__/legacy.test.js';
+  const moved = `legacy/${original}`;
+  expect(addedFiles([original], [original, moved])).toEqual([moved]);
+  expect(addedFiles([moved], [moved, original])).toEqual([original]);
+  expect(addedFiles([original], [moved])).toEqual([]);
+  expect(addedFiles([moved], [original])).toEqual([]);
+  expect(addedFiles([original], [original, 'server/runtime/__tests__/legacy.test.js'])).toEqual(['server/runtime/__tests__/legacy.test.js']);
+});
+
+test('requires every configured moved tree to exist in the layout the configuration names', () => {
+  const config = (prefix: string) => ({ extends: `./${prefix}server/tsconfig.json`,
+    include: [`${prefix}server/**/__tests__/**/*.ts`, 'common/**/*.ts'], compilerOptions: { typeRoots: [`./${prefix}server/node_modules/@types`] } });
+  const before = (path: string) => path === 'server';
+  const after = (path: string) => path === 'legacy/server';
+  expect(absentLayoutRoots(config(''), before)).toEqual([]);
+  expect(absentLayoutRoots(config('legacy/'), after)).toEqual([]);
+  expect(absentLayoutRoots(config('legacy/'), before)).toEqual(['./legacy/server/tsconfig.json', 'legacy/server/**/__tests__/**/*.ts', './legacy/server/node_modules/@types']);
+  expect(absentLayoutRoots(config(''), after)).toEqual(['./server/tsconfig.json', 'server/**/__tests__/**/*.ts', './server/node_modules/@types']);
+  expect(layoutRoot('server-agents/claude/x.ts')).toBe('server-agents');
+  expect(layoutRoot('legacy/server-agents/claude/x.ts')).toBe('legacy/server-agents');
+  expect(layoutRoot('common/x.ts')).toBeUndefined();
+});
+
+test('finds a moved tree held at both layouts', () => {
+  expect(layoutConflicts(['rust', 'server', 'cli'])).toEqual([]);
+  expect(layoutConflicts(['crates', 'legacy/server', 'legacy/server-agents', 'legacy/cli'])).toEqual([]);
+  expect(layoutConflicts(['rust', 'crates', 'server', 'legacy/cli', 'cli'])).toEqual(['rust and crates', 'cli and legacy/cli']);
 });
 
 test('compares exclusions and configuration by their paths before the move', () => {
@@ -141,6 +190,54 @@ describe('gates over a history that moves the layout', () => {
     for (const [path, text] of Object.entries(revisions(8))) write(path.startsWith('rust/') ? `crates/${path.slice(5)}` : `legacy/${path}`, text);
     write(`crates/${rustWire}`, 'pub struct Frame(u32);\n');
     expect(gate('protocol-review-gate.ts', base, commit('Bump the revision with a wire change'))).toMatchObject({ ok: true });
+  });
+
+  test('the protocol gate refuses a wire change hidden behind a copy at the other layout', () => {
+    // An edit after the move, plus the pre-edit content restored at the old path.
+    git('checkout', '-q', moved);
+    write(`crates/${rustWire}`, 'pub struct Frame(u64);\n');
+    write(`rust/${rustWire}`, 'pub struct Frame;\n');
+    const copied = gate('protocol-review-gate.ts', base, commit('Edit the wire type and restore its old copy'));
+    expect(copied.ok).toBe(false);
+    expect(copied.output).toContain('a moved tree exists at both layouts: rust and crates');
+
+    // With both layouts present, deleting one while editing the other, or editing both.
+    git('checkout', '-q', moved);
+    write(`rust/${rustWire}`, 'pub struct Frame;\n');
+    const doubled = commit('Copy the wire type to the old layout');
+    rmSync(join(repo, `rust/${rustWire}`));
+    write(`crates/${rustWire}`, 'pub struct Frame(u64);\n');
+    const deleted = gate('protocol-review-gate.ts', base, commit('Delete one copy and edit the other'));
+    expect(deleted.ok).toBe(false);
+    expect(deleted.output).toContain(`${doubled}: a moved tree exists at both layouts: rust and crates`);
+    git('checkout', '-q', doubled);
+    write(`rust/${rustWire}`, 'pub struct Frame(u8);\n');
+    write(`crates/${rustWire}`, 'pub struct Frame(u64);\n');
+    const both = gate('protocol-review-gate.ts', base, commit('Edit both copies'));
+    expect(both.ok).toBe(false);
+    expect(both.output).toContain('rust and crates');
+  });
+
+  test('the test-debt gate refuses a test or configuration at the other layout', () => {
+    const test = `controller/__tests__/legacy.test.js`;
+    for (const [from, copy, pair] of [[base, `legacy/server/${test}`, 'server and legacy/server'],
+      [moved, `server/${test}`, 'server and legacy/server']] as const) {
+      git('checkout', '-q', from);
+      write(copy, 'export {};\n');
+      const result = gate('test-debt-gate.ts', from, commit('Add a JavaScript test at the other layout'));
+      expect(result.ok).toBe(false);
+      expect(result.output).toContain(`New backend tests must use TypeScript: ${copy}`);
+      expect(result.output).toContain(pair);
+    }
+
+    for (const [from, prefix] of [[base, 'legacy/'], [moved, '']] as const) {
+      git('checkout', '-q', from);
+      const config = JSON.parse(tsconfig(from === base ? '' : 'legacy/'));
+      write('tsconfig.tests.json', JSON.stringify({ ...config, include: [`${prefix}server/**/__tests__/**/*.ts`] }));
+      const result = gate('test-debt-gate.ts', from, commit('Point the test typecheck at the absent layout'));
+      expect(result.ok).toBe(false);
+      expect(result.output).toContain(`names a moved tree at its absent layout: ${prefix}server/**/__tests__/**/*.ts`);
+    }
   });
 
   test('the test-debt gate treats moved tests and exclusions as the same files', () => {

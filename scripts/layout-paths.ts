@@ -24,3 +24,29 @@ export function layoutPaths(canonical: string): string[] {
     .map(([moved, original]) => `${moved}${canonical.slice(original.length)}`);
   return [...moved, canonical];
 }
+
+// Each moved tree's root before and after the move. A tree never exists at both:
+// a commit that had both could fold an edit at one into a move from the other.
+const layoutRoots: readonly (readonly [original: string, moved: string])[] = [
+  ['rust', 'crates'],
+  ['server', 'legacy/server'],
+  ['server-agents', 'legacy/server-agents'],
+  ['cli', 'legacy/cli'],
+];
+
+/** Every root to list when checking a tree for {@link layoutConflicts}. */
+export const layoutRootPaths: readonly string[] = layoutRoots.flat();
+
+/** The moved trees present at both layouts, given the layout roots a tree has. */
+export function layoutConflicts(present: readonly string[]): string[] {
+  const roots = new Set(present);
+  return layoutRoots.filter(([original, moved]) => roots.has(original) && roots.has(moved))
+    .map(([original, moved]) => `${original} and ${moved}`);
+}
+
+/** The root of the moved tree a path or glob is under, in the layout it names. */
+export function layoutRoot(path: string): string | undefined {
+  const relative = path.startsWith('./') ? path.slice(2) : path;
+  const roots = layoutRoots.flat().sort((left, right) => right.length - left.length);
+  return roots.find(root => relative === root || relative.startsWith(`${root}/`));
+}

@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { isDeepStrictEqual } from 'node:util';
-import { canonicalPath } from './layout-paths.ts';
+import { canonicalPath, layoutConflicts, layoutPaths, layoutRoot, layoutRootPaths } from './layout-paths.ts';
 
 // Paths in the configuration are compared as they were before the layout move.
 function canonicalStrings(value: unknown): unknown {
@@ -39,6 +39,36 @@ export function testDebtProblems(before: readonly string[] | null, after: readon
   return problems;
 }
 
+/**
+ * Head files new since the base. A file at a path the base lacks is a layout move,
+ * not an addition, only when the base had it at another layout path that the
+ * head no longer has.
+ */
+export function addedFiles(baseFiles: readonly string[], headFiles: readonly string[]): string[] {
+  const base = new Set(baseFiles);
+  const identities = new Set(baseFiles.map(canonicalPath));
+  const head = new Set(headFiles);
+  return headFiles.filter((path) => {
+    if (base.has(path)) return false;
+    const identity = canonicalPath(path);
+    return !identities.has(identity) || layoutPaths(identity).some(other => other !== path && head.has(other));
+  });
+}
+
+/** Configuration paths whose moved tree is absent in the layout they name, so that tree would go unchecked. */
+export function absentLayoutRoots(config: Record<string, unknown>, exists: (path: string) => boolean): string[] {
+  const options = config.compilerOptions as { typeRoots?: unknown } | undefined;
+  const paths = [config.extends, ...(Array.isArray(config.include) ? config.include : []),
+    ...(Array.isArray(options?.typeRoots) ? options.typeRoots : [])];
+  return paths.filter((path): path is string => typeof path === 'string')
+    .filter(path => { const root = layoutRoot(path); return root !== undefined && !exists(root); });
+}
+
+/** The moved trees a tree holds at both layouts. */
+export function layoutProblems(tree: string, present: readonly string[]): string[] {
+  return layoutConflicts(present).map(pair => `${tree} holds a moved tree at both layouts: ${pair}`);
+}
+
 if (import.meta.main) {
   const file = 'tsconfig.tests.json';
   const current = JSON.parse(readFileSync(file, 'utf8')) as { exclude: string[] };
@@ -48,20 +78,25 @@ if (import.meta.main) {
   let before: string[] | null = null;
   let previous: Record<string, unknown> | null = null;
   let added: string[] = [];
+  const problems: string[] = [];
+  const layout = (tree: string) => layoutProblems(tree, git('ls-tree', '--name-only', tree, '--', ...layoutRootPaths).split('\n').filter(Boolean));
+  problems.push(...layout(head));
   if (base) {
     const commonBase = git('merge-base', base, head);
+    problems.push(...layout(commonBase));
     if (git('ls-tree', '--name-only', commonBase, '--', file)) {
       previous = JSON.parse(git('show', `${commonBase}:${file}`));
       before = previous!.exclude as string[];
     }
-    // A file is added when its path, in either layout, is new since the base. Moving a
-    // legacy test elsewhere requires the typing cleanup a new test needs; the layout
-    // move itself does not.
-    const existing = new Set(git('ls-tree', '-r', '--name-only', commonBase).split('\n').map(canonicalPath));
-    added = git('ls-tree', '-r', '--name-only', head).split('\n')
-      .filter(path => path && !existing.has(canonicalPath(path)));
+    // Moving a legacy test elsewhere requires the typing cleanup a new test needs;
+    // the layout move itself does not.
+    const files = (tree: string) => git('ls-tree', '-r', '--name-only', tree).split('\n').filter(Boolean);
+    added = addedFiles(files(commonBase), files(head));
   }
-  const problems = testDebtProblems(before, current.exclude, added);
+  problems.push(...testDebtProblems(before, current.exclude, added));
+  for (const path of absentLayoutRoots(current, existsSync)) {
+    problems.push(`Test typecheck configuration names a moved tree at its absent layout: ${path}`);
+  }
   if (previous) problems.push(...testConfigurationProblems(previous, current));
   for (const path of current.exclude) if (!existsSync(path)) problems.push(`Missing excluded test: ${path}`);
   if (problems.length) throw new Error(problems.join('\n'));

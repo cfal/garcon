@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { canonicalPath, layoutPaths } from './layout-paths.ts';
+import { canonicalPath, layoutConflicts, layoutPaths, layoutRootPaths } from './layout-paths.ts';
 
 const typescriptProtocol = 'server/remote/transport/rpc-protocol.ts';
 const rustProtocol = 'rust/garcon-link/src/rpc_protocol.rs';
@@ -81,19 +81,33 @@ export function parseTreeChanges(raw: string): TreeChange[] {
 }
 
 /**
- * The files whose content a commit changed, each named by its path after the
- * commit. A file that only moved between layouts is unchanged.
+ * The paths of every file whose content a commit changed. Changes are grouped by
+ * the file's path before the layout move. A group is unchanged only when it is
+ * one path whose content stayed the same, or a move: one path deleted and
+ * another added with the deleted content. Anything else is a change at every
+ * path in the group.
  */
 export function changedFiles(changes: readonly TreeChange[]): string[] {
-  const files = new Map<string, TreeChange>();
+  const groups = new Map<string, TreeChange[]>();
   for (const change of changes) {
     const identity = canonicalPath(change.path);
-    const file = files.get(identity) ?? { path: change.path, before: null, after: null };
-    file.before ??= change.before;
-    if (change.after) Object.assign(file, { path: change.path, after: change.after });
-    files.set(identity, file);
+    groups.set(identity, [...groups.get(identity) ?? [], change]);
   }
-  return [...files.values()].filter(file => file.before !== file.after).map(file => file.path);
+  return [...groups.values()].filter(group => !unchanged(group)).flat().map(change => change.path);
+}
+
+function unchanged(group: readonly TreeChange[]): boolean {
+  if (group.length === 1) return group[0]!.before === group[0]!.after;
+  if (group.length !== 2 || group[0]!.path === group[1]!.path) return false;
+  const deleted = group.find(change => change.before && !change.after);
+  const added = group.find(change => !change.before && change.after);
+  return Boolean(deleted && added && deleted.before === added.after);
+}
+
+/** Fails a tree that holds a moved tree at both layouts. */
+export function layoutProblem(commit: string, present: readonly string[]): string | null {
+  const conflicts = layoutConflicts(present);
+  return conflicts.length ? `${commit}: a moved tree exists at both layouts: ${conflicts.join('; ')}` : null;
 }
 
 export function protocolRevision(source: string): number {
@@ -131,11 +145,16 @@ if (import.meta.main) {
   const commonBase = git('merge-base', base, head);
   // Each wire-changing commit must explain itself; a trailer on unrelated work is insufficient.
   const commits = git('rev-list', '--reverse', '--no-merges', `${commonBase}..${head}`).split('\n').filter(Boolean);
+  for (const commit of [commonBase, ...commits, head]) {
+    const problem = layoutProblem(commit, git('ls-tree', '--name-only', commit, '--', ...layoutRootPaths).split('\n').filter(Boolean));
+    if (problem) throw new Error(problem);
+  }
   const revision = (commit: string, rust: boolean) => {
     if (!rust) return protocolRevision(readAt(commit, typescriptProtocol));
     const value = protocolRevision(readAt(commit, rustProtocol));
-    if (pathAt(commit, typescriptProtocol)) {
-      const original = protocolRevision(readAt(commit, typescriptProtocol));
+    const typescriptPath = pathAt(commit, typescriptProtocol);
+    if (typescriptPath) {
+      const original = protocolRevision(git('show', `${commit}:${typescriptPath}`));
       if (original !== value) throw new Error(`${commit}: Rust protocol revision ${value} differs from TypeScript revision ${original}`);
     }
     return value;
