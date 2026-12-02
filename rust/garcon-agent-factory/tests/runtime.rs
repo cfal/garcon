@@ -155,14 +155,22 @@ async fn a_termination_that_panics_fails_every_abort_and_a_later_turn_on_the_ses
                 let root = tempfile::tempdir().unwrap();
                 let runtime = setup(root.path());
                 let events = Rc::new(RefCell::new(Vec::new()));
-                let initial = request(root.path(), "hold", "synthetic-chat", events.clone());
+                let initial = request(root.path(), "hold-exit", "synthetic-chat", events.clone());
                 let id = runtime
                     .start_session(initial)
                     .await
                     .unwrap()
                     .agent_session_id;
+                wait_for_marker(root.path(), "first-ready").await;
                 let fault = test_fault::arm_once("factory_cli.termination");
-                let (first, second) = tokio::join!(runtime.abort(&id), runtime.abort(&id));
+                let mut first = std::pin::pin!(runtime.abort(&id));
+                assert!(futures::poll!(&mut first).is_pending());
+                let mut second = std::pin::pin!(runtime.abort(&id));
+                assert!(futures::poll!(&mut second).is_pending());
+                tokio::fs::write(root.path().join("allow-exit"), "")
+                    .await
+                    .unwrap();
+                let (first, second) = tokio::join!(first, second);
                 drop(fault);
                 for result in [first, second] {
                     assert_eq!(
@@ -174,7 +182,7 @@ async fn a_termination_that_panics_fails_every_abort_and_a_later_turn_on_the_ses
                 runtime
                     .run_turn(FactoryResumeRequest {
                         start: request(root.path(), "continued", "synthetic-chat", events.clone()),
-                        agent_session_id: id,
+                        agent_session_id: id.clone(),
                     })
                     .await
                     .unwrap();

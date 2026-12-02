@@ -443,6 +443,7 @@ async fn a_panicking_lookup_gives_every_sharing_caller_no_version_and_is_forgott
                 false,
             );
             let second = cache.get("panicking".into(), version(Some("2.0.0")), false);
+            assert!(first.ptr_eq(&second));
             release.send(()).unwrap();
             assert_eq!(tokio::join!(first, second), (None, None));
             let next = cache.get("panicking".into(), version(Some("1.2.3")), false);
@@ -490,6 +491,7 @@ async fn a_clock_that_panics_while_recording_an_expiry_forgets_the_entry() {
             };
             let first = cache.get("clock".into(), counted(calls.clone(), "1.0.0"), false);
             let second = cache.get("clock".into(), counted(calls.clone(), "2.0.0"), false);
+            assert!(first.ptr_eq(&second));
             assert_eq!(tokio::join!(first, second), (None, None));
             assert_eq!(clock.readings.get(), 2);
             let next = cache.get("clock".into(), counted(calls.clone(), "1.2.3"), false);
