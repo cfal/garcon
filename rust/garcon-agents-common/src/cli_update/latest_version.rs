@@ -82,8 +82,8 @@ impl LatestVersionCache {
         let lookup_expiry = expires_at.clone();
         let lookup_key = key.clone();
         let lookup = lookup();
-        // Armed before the spawn: a lookup that fails, panics or is dropped
-        // before it settles is forgotten, so the next caller starts a fresh one.
+        // A contained panic drops the lookup while its shared result is still
+        // cached. The guard removes that entry before callers get the result.
         let forget = defer({
             let lookup_expiry = lookup_expiry.clone();
             move || {

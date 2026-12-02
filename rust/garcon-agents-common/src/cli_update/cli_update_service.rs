@@ -191,21 +191,6 @@ impl CliUpdateService {
         let identity = Rc::new(());
         let (sender, pending) = pending_result();
         self.0.state.borrow_mut().inspection = Some((identity.clone(), pending.clone()));
-        // Armed before the spawn: an inspection that settles, panics or is
-        // dropped is forgotten, so the next status call inspects again.
-        let forget = defer({
-            let service = self.clone();
-            move || {
-                if let Ok(mut state) = service.0.state.try_borrow_mut()
-                    && state
-                        .inspection
-                        .as_ref()
-                        .is_some_and(|(current, _)| Rc::ptr_eq(current, &identity))
-                {
-                    state.inspection = None;
-                }
-            }
-        });
         let service = self.clone();
         spawn_started(async move {
             let result = contain_future(INSPECT_SITE, async {
@@ -218,7 +203,14 @@ impl CliUpdateService {
                 Err(service.contained_failure(&report, "CLI inspection panicked"))
             })
             .map_err(Rc::from);
-            forget.run_now();
+            if let Ok(mut state) = service.0.state.try_borrow_mut()
+                && state
+                    .inspection
+                    .as_ref()
+                    .is_some_and(|(current, _)| Rc::ptr_eq(current, &identity))
+            {
+                state.inspection = None;
+            }
             let _ = sender.send(result);
         });
         pending
@@ -717,22 +709,8 @@ impl AgentCliUpdates for CliUpdateService {
             let pending = existing.1.unwrap_or_else(|| {
                 let (sender, pending) = pending_result();
                 self.0.state.borrow_mut().starting = Some(pending.clone());
-                // Armed before the spawn: a start that settles, panics or is
-                // dropped is forgotten, so the next request starts again.
-                let forget = defer({
-                    let (service, pending) = (self.clone(), pending.clone());
-                    move || {
-                        if let Ok(mut state) = service.0.state.try_borrow_mut()
-                            && state
-                                .starting
-                                .as_ref()
-                                .is_some_and(|current| current.ptr_eq(&pending))
-                        {
-                            state.starting = None;
-                        }
-                    }
-                });
                 let service = self.clone();
+                let starting = pending.clone();
                 spawn_started(async move {
                     let result = contain_future(BEGIN_SITE, service.begin())
                         .await
@@ -740,7 +718,14 @@ impl AgentCliUpdates for CliUpdateService {
                             Err(service.contained_failure(&report, "CLI update start panicked"))
                         })
                         .map_err(Rc::from);
-                    forget.run_now();
+                    if let Ok(mut state) = service.0.state.try_borrow_mut()
+                        && state
+                            .starting
+                            .as_ref()
+                            .is_some_and(|current| current.ptr_eq(&starting))
+                    {
+                        state.starting = None;
+                    }
                     let _ = sender.send(result);
                 });
                 pending
