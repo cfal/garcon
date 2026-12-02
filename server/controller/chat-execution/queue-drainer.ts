@@ -109,11 +109,8 @@ export class QueueDrainer {
     const task = this.deps.queuedAgentHandoff.commit({
       chatId,
       entryId,
-      pauseOnFailure: async (error, entry) => {
-        await this.deps.controls.pauseAfterFailure(chatId, { kind: 'queued-turn-failed', entryId });
-        const options = optionsForTurn(this.deps.getDrainOptions(chatId), { kind: 'user', entry });
-        callbacks.publishTurnFailed(chatId, error instanceof Error ? error.message : String(error), options);
-      },
+      pauseOnFailure: (error, entry) => this.#pauseAtEntry(chatId, entry.id, error,
+        optionsForTurn(this.deps.getDrainOptions(chatId), { kind: 'user', entry })),
     }).then(async (outcome) => {
       if (outcome === 'committed' || outcome === 'superseded') await callbacks.triggerDrain(chatId);
     }).catch((error: unknown) => {
@@ -124,6 +121,12 @@ export class QueueDrainer {
       });
     });
     callbacks.trackTask(task);
+  }
+
+  // Keeps the entry queued behind a pause and reports why it could not run.
+  async #pauseAtEntry(chatId: string, entryId: string, error: unknown, options: RunAgentTurnOptions): Promise<void> {
+    await this.deps.controls.pauseAfterFailure(chatId, { kind: 'queued-turn-failed', entryId });
+    this.deps.callbacks.publishTurnFailed(chatId, error instanceof Error ? error.message : String(error), options);
   }
 
   #awaitsHandoff(chatId: string, entry: StoredQueueEntry): boolean {
@@ -225,14 +228,12 @@ export class QueueDrainer {
         if (admission.attachmentEntryId && options) {
           // Readiness triggers a new drain after a retryable admission failure.
           if (error instanceof DomainError && error.retryable) return;
-          const message = error instanceof Error ? error.message : String(error);
           logger.warn('queue: queued attachments unsupported by the current selection', {
             chatId,
             entryId: admission.attachmentEntryId,
-            message,
+            message: error instanceof Error ? error.message : String(error),
           });
-          await controls.pauseAfterFailure(chatId, { kind: 'queued-turn-failed', entryId: admission.attachmentEntryId });
-          callbacks.publishTurnFailed(chatId, message, options);
+          await this.#pauseAtEntry(chatId, admission.attachmentEntryId, error, options);
           return;
         }
         if (inputInserted) callbacks.discardPreparedInput(chatId, options?.clientMessageId);

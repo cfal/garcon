@@ -2,7 +2,7 @@ import { effectiveExecutorId } from '../../../common/executors.js';
 import { createLogger } from '../../common/log.js';
 import type { AgentRegistry } from '../agents/registry.js';
 import type { ChatExecutionCoordinator } from '../chat-execution/chat-execution-coordinator.js';
-import { hasPendingTurnInput, nextQueuedTurn } from '../chat-execution/control-state.js';
+import { hasPendingTurnInput } from '../chat-execution/control-state.js';
 import type { AgentOwnershipJournal } from '../chats/agent-ownership-journal.js';
 import type { ChatRegistry } from '../chats/store.js';
 import type { ExecutorManager } from './manager.js';
@@ -27,15 +27,12 @@ export function wireExecutorAvailability({
   const executorReady = (executorId: string) => {
     retryProviderCleanup(executorId);
     for (const chatId of chatRegistry.listChatIds()) {
+      if (effectiveExecutorId(chatRegistry.getChat(chatId)?.executorId) !== executorId) continue;
       void queue.readChatExecutionControl(chatId).then(async (control) => {
         const chat = chatRegistry.getChat(chatId);
-        if (!chat || !hasPendingTurnInput(control)) return;
-        if (effectiveExecutorId(chat.executorId) === executorId) {
+        if (chat && effectiveExecutorId(chat.executorId) === executorId && hasPendingTurnInput(control)) {
           // A run's one steerable report may have arrived while its steer target was unreachable.
           queue.retryQueuedSteers(chatId);
-          await queue.triggerDrain(chatId);
-        } else if (nextQueuedTurn(control)?.owner?.executorId === executorId) {
-          // The next queued turn hands the chat off onto this executor.
           await queue.triggerDrain(chatId);
         }
       }).catch((error) => logger.warn('Executor queue drain failed', error));

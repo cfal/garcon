@@ -94,6 +94,7 @@
 		pendingAgentSwitchLabel = null,
 		onCancelPendingAgentSwitch,
 		executionSettingsLocked = false,
+		queuesForAnotherOwner = false,
 		requiresQueuedSubmission = false,
 		isVisible = true,
 		isPresented: isPresentedOverride,
@@ -619,17 +620,18 @@
 		executors.isReady(agentState.executorId) && !modelCatalog.isValidated && !modelCatalog.error,
 	);
 	const sendTitle = $derived.by(() => {
-		if (modelsLoading && !controllerCommand) return m.chat_composer_loading_models();
+		if (modelsLoading && !controllerCommand && !queuesForAnotherOwner) return m.chat_composer_loading_models();
 		if (requiresQueuedSubmission && !controllerCommand) return m.chat_composer_queue_message();
 		return m.chat_composer_send_message();
 	});
 
 	const canSubmit = $derived(
 		canSubmitComposer(
-			(!executionAgent && !controllerCommand) || isDisabled || attachmentError !== null ||
+			(!executionAgent && !controllerCommand && !queuesForAnotherOwner) || isDisabled || attachmentError !== null ||
 				directAdmissionPending ||
 				promptTransformPending ||
 				(!controllerCommand &&
+					!queuesForAnotherOwner &&
 					(!executors.isReady(agentState.executorId) ||
 						!modelCatalog.isValidated ||
 						!providerAvailable)),

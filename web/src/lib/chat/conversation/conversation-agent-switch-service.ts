@@ -178,19 +178,24 @@ export class ConversationAgentSwitchService {
 			throw new Error('Literal execution agents cannot receive handoffs. Start a new chat instead.');
 		}
 		const { projectPath: destinationProjectPath, ...target } = selection;
-		// Names the folder whenever the target leaves the owner it would otherwise inherit one
-		// from, so a queued switch never runs in another executor's folder.
+		// An immediate handoff lets the server keep the durable folder on the same executor.
 		const namesFolder =
-			executorId !== durableExecutorId ||
-			executorId !== effectiveExecutorId(this.deps.effectiveOwner(chatId).executorId) ||
-			destinationProjectPath !== durable.projectPath;
+			executorId !== durableExecutorId || destinationProjectPath !== durable.projectPath;
 		const handoff: AgentHandoffRequest = {
 			target: { ...target, ...(namesFolder ? { projectPath: destinationProjectPath } : {}) },
 			expectedAgentOwnershipEpoch: ownershipEpoch,
 		};
+		// A pending pick always names its location: it is resolved when sent, or when its entry
+		// heads the queue, against whatever owner is current by then.
+		const deferred = {
+			request: {
+				target: { ...target, executorId, projectPath: destinationProjectPath },
+				expectedAgentOwnershipEpoch: ownershipEpoch,
+			},
+			selection,
+		};
 		// Once a pick is pending, later picks replace it rather than committing, so the composer
 		// never switches owner underneath a selection the user is still composing against.
-		const deferred = { request: handoff, selection };
 		if (this.deps.currentPendingHandoff(chatId) || this.deps.handoffMustWait(chatId)) {
 			this.deps.pendingHandoffs.set(chatId, deferred);
 			return;

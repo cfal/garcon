@@ -377,6 +377,9 @@
 	const executionSettingsLocked = $derived(
 		controller.executionSettingsLocked(sessions.selectedChatId),
 	);
+	const queuesForAnotherOwner = $derived(
+		controller.queuesForAnotherOwner(sessions.selectedChatId),
+	);
 	function allowsConversationalActions(chatId: string): boolean {
 		const chat = sessions.byId[chatId];
 		if (!chat) return false;
@@ -625,6 +628,7 @@
 				if (chatId) controller.discardPendingAgentHandoff(chatId);
 			}}
 			{executionSettingsLocked}
+			{queuesForAnotherOwner}
 			requiresQueuedSubmission={composerRequiresQueuedSubmission}
 			{composerEditorOpenRequestId}
 			onsubmit={onSubmit}

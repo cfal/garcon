@@ -296,7 +296,10 @@ describe('ConversationAgentSwitchService', () => {
 			await service.switchAgent('chat-1', { agentId: 'codex', modelValue: 'target-model' });
 			expect(deps.commitHandoff).not.toHaveBeenCalled();
 			expect(pendingHandoffs.get('chat-1')).toEqual({
-				request: { expectedAgentOwnershipEpoch: 'epoch-1', target: codexTarget },
+				request: {
+					expectedAgentOwnershipEpoch: 'epoch-1',
+					target: { ...codexTarget, projectPath: '/local' },
+				},
 				selection: { ...codexTarget, projectPath: '/local' },
 			});
 			expect(agentState.agentId).toBe('claude');

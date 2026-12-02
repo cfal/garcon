@@ -556,6 +556,8 @@ export async function startServer(): Promise<void> {
     transcriptLedger.subscribeRunEndedCommitted((chatId, runId) => queue.markRunTerminalCommitted(chatId, runId));
     queuedAgentHandoffs = new QueuedAgentHandoffs({ chats: chatRegistry, execution: queue, handoffs, chatMutationLock,
       isExecutorReady: (executorId) => executors.isReady(executorId),
+      isExecutorConfigured: (executorId) => executorId === 'local' || executors.config.get(executorId) !== null,
+      onExecutorReady: (listener) => executors.onAvailabilityChanged((id, availability) => availability === 'ready' && listener(id)),
       currentTranscriptViewId: (chatId, signal) => agentRegistry.currentTranscriptViewId(chatId, signal) });
     executionQueries = queue;
     const transcriptReload = new TranscriptReloadService({

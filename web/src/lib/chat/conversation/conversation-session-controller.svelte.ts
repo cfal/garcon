@@ -201,6 +201,16 @@ export class ConversationSessionController {
 		return this.#agentTarget.executionSettingsLocked(chatId);
 	}
 
+	// A message that queues for another owner is admitted by the controller and handed off once
+	// that owner is ready, so the owner's availability does not gate sending it.
+	queuesForAnotherOwner(chatId: string | null): boolean {
+		return (
+			chatId !== null &&
+			this.#agentTarget.nextMessageChangesOwner(chatId) &&
+			this.#agentTarget.handoffMustWait(chatId)
+		);
+	}
+
 	#executionSelectionForChat(chatId: string): ConversationExecutionSelection | null {
 		const selection = executionSelectionFromProjection(this.deps.sessions.byId[chatId]);
 		if (!selection) return null;
@@ -599,10 +609,16 @@ export class ConversationSessionController {
 		}
 		const executorId = selection.executorId ?? 'local';
 		const agent = deps.modelCatalogForExecutor(executorId).getAgent(selection.agentId ?? '');
-		if (!agent) return isDraft && source === 'automatic-start' ? rejectUnavailableDraftStart(deps, chatId) : 'no-op';
-		const literal = agent.executionPolicy === 'literal';
+		// Evaluated only when an owner check would block, so other routes never consult the queue.
+		const queuesForOtherOwner = () =>
+			deps.sessions.selectedChatId === chatId && this.queuesForAnotherOwner(chatId);
+		if (!agent && !queuesForOtherOwner())
+			return isDraft && source === 'automatic-start' ? rejectUnavailableDraftStart(deps, chatId) : 'no-op';
+		// Handoff targets are never literal, so an owner whose catalog is offline converses.
+		const executionPolicy = agent?.executionPolicy ?? 'conversation';
+		const literal = executionPolicy === 'literal';
 		const contentMode = literal ? 'literal' as const : undefined;
-		const contentFormat = literal ? literalInputFormat(agent.inputFormatByModel, selection.model ?? '') : undefined;
+		const contentFormat = literal && agent ? literalInputFormat(agent.inputFormatByModel, selection.model ?? '') : undefined;
 		// The composer selection already shows this pick, so the checks above validated its target.
 		const handoff =
 			!isDraft && deps.sessions.selectedChatId === chatId ? this.pendingAgentHandoff(chatId) : null;
@@ -615,9 +631,10 @@ export class ConversationSessionController {
 		};
 		if (!literal) text = text.trim();
 		if (
-			(isDraft || !isControllerSlashCommand(text, agent.executionPolicy)) &&
+			(isDraft || !isControllerSlashCommand(text, executionPolicy)) &&
 			(!deps.canSubmitToExecutor(executorId) ||
-				!isCustomProviderSelectionAvailable(deps.modelCatalogForExecutor(executorId), selection))
+				!isCustomProviderSelectionAvailable(deps.modelCatalogForExecutor(executorId), selection)) &&
+			!queuesForOtherOwner()
 		) {
 			return selected.status === 'draft' && source === 'automatic-start'
 				? rejectUnavailableDraftStart(deps, chatId)
@@ -634,8 +651,8 @@ export class ConversationSessionController {
 			text,
 			images: [...submissionImages],
 			ownsComposer,
-			executionPolicy: agent.executionPolicy,
-			expectedSelection: literal ? {
+			executionPolicy,
+			expectedSelection: literal && agent ? {
 				agentId: agent.id,
 				agentOwnershipEpoch: selected.agentOwnershipEpoch,
 				model: selection.model ?? null,
@@ -769,6 +786,9 @@ export class ConversationSessionController {
 			return 'no-op';
 		}
 		if (isClearCommand(deps.composerState.inputText)) return this.submitForChat(chatId);
+		// Steering would reach the current owner although the message is meant for the owner a
+		// pending pick or queued switch moves to, so it queues instead.
+		if (this.#agentTarget.nextMessageChangesOwner(chatId)) return this.submitForChat(chatId);
 		const agent = deps.modelCatalogForExecutor(deps.agentState.executorId).getAgent(deps.agentState.agentId);
 		if (!agent) return 'no-op';
 		const selected = deps.sessions.byId[chatId];
@@ -787,14 +807,7 @@ export class ConversationSessionController {
 		) {
 			return 'no-op';
 		}
-		// Steering would reach the current owner although the message is meant for the owner a
-		// pending pick or queued switch moves to, so it queues instead.
-		if (
-			selected.status !== 'running' ||
-			!selected.isProcessing ||
-			!text ||
-			this.#agentTarget.nextMessageChangesOwner(chatId)
-		) {
+		if (selected.status !== 'running' || !selected.isProcessing || !text) {
 			return this.submitForChat(chatId);
 		}
 		return submitSteerPreferenceRoute(deps, this.#acceptedInputs, {

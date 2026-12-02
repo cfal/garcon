@@ -2,18 +2,20 @@ import { isSameAgentOwner } from '$shared/agent-owner';
 import type { AgentHandoffRequest } from '$shared/chat-command-contracts';
 import type { ChatExecutionControlState } from '$shared/chat-execution-control';
 import { effectiveExecutorId } from '$shared/executors';
+import { stableJsonStringify } from '$shared/json';
 import type { QueueEntryOwner } from '$shared/queue-state';
 import { isChatProcessing } from '$lib/chat/sessions/chat-processing.js';
 import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
 import {
 	executionSelectionFromProjection,
+	hasExecutionSelection,
 	type ConversationExecutionSelection,
 } from './conversation-execution-selection.js';
 import { resolveConversationModelSelection } from './conversation-model-selection.js';
 import type { ConversationSubmissionOutcome } from './conversation-submission-outcome.js';
 import {
 	effectiveTailOwner,
-	lastQueuedOwner,
+	queuedTailOwner,
 	type AgentOwnerLocation,
 } from './effective-agent-owner.js';
 import {
@@ -27,6 +29,37 @@ export interface CarriedAgentHandoff {
 	readonly request: AgentHandoffRequest;
 	release(): void;
 	settle(outcome: ConversationSubmissionOutcome): ConversationSubmissionOutcome;
+}
+
+interface DisplayInputs {
+	chat: ChatSessionRecord | undefined;
+	pending: PendingAgentHandoff | null;
+	// Present only when it differs from the durable owner.
+	queued: QueueEntryOwner | null;
+}
+
+function sameQueuedOwner(left: QueueEntryOwner | null, right: QueueEntryOwner | null): boolean {
+	if (left === right) return true;
+	if (!left || !right) return false;
+	const { agentSettings: leftSettings, ...leftFields } = left;
+	const { agentSettings: rightSettings, ...rightFields } = right;
+	const keys = new Set([...Object.keys(leftFields), ...Object.keys(rightFields)]);
+	for (const key of keys) {
+		if (leftFields[key as keyof typeof leftFields] !== rightFields[key as keyof typeof rightFields])
+			return false;
+	}
+	return (
+		leftSettings === rightSettings ||
+		stableJsonStringify(leftSettings ?? null) === stableJsonStringify(rightSettings ?? null)
+	);
+}
+
+function sameDisplayInputs(left: DisplayInputs, right: DisplayInputs): boolean {
+	return (
+		left.chat === right.chat &&
+		left.pending === right.pending &&
+		sameQueuedOwner(left.queued, right.queued)
+	);
 }
 
 type ModelSelectionCatalog = Parameters<typeof resolveConversationModelSelection>[1];
@@ -49,6 +82,11 @@ export class ConversationAgentTarget {
 	// Lives with the conversation runtime rather than a chat view so a pick survives chat
 	// switches; it is never persisted.
 	readonly pendingHandoffs = new PendingAgentHandoffStore();
+	#displayed: {
+		chatId: string;
+		inputs: DisplayInputs;
+		selection: ConversationExecutionSelection | null;
+	} | null = null;
 
 	constructor(private readonly deps: ConversationAgentTargetDeps) {}
 
@@ -124,15 +162,33 @@ export class ConversationAgentTarget {
 		});
 	}
 
+	// Returns the previous object while its inputs are unchanged, so queue updates that keep
+	// the displayed owner skip rebuilding and the caller's identity check short-circuits.
 	displayedSelection(chatId: string): ConversationExecutionSelection | null {
+		const inputs = this.#displayInputs(chatId);
+		const cached = this.#displayed;
+		if (cached?.chatId === chatId && sameDisplayInputs(cached.inputs, inputs)) return cached.selection;
+		const selection = this.#buildDisplayedSelection(inputs);
+		this.#displayed = { chatId, inputs, selection };
+		return selection;
+	}
+
+	#displayInputs(chatId: string): DisplayInputs {
 		const chat = this.deps.sessions.byId[chatId];
-		const durable = executionSelectionFromProjection(chat);
-		if (!durable || chat?.status === 'draft') return durable;
+		if (!hasExecutionSelection(chat) || chat.status === 'draft')
+			return { chat, pending: null, queued: null };
 		const pending = this.pending(chatId);
-		if (pending) return pending.selection;
-		const queued = lastQueuedOwner(this.deps.conversationUi.getExecutionControl(chatId));
-		if (!queued || isSameAgentOwner(queued, durable)) return durable;
-		return this.#queuedSwitchSelection(queued, durable);
+		const queued = pending
+			? null
+			: queuedTailOwner(this.deps.conversationUi.getExecutionControl(chatId));
+		return { chat, pending, queued: queued && !isSameAgentOwner(queued, chat) ? queued : null };
+	}
+
+	#buildDisplayedSelection(inputs: DisplayInputs): ConversationExecutionSelection | null {
+		const durable = executionSelectionFromProjection(inputs.chat);
+		if (!durable) return null;
+		if (inputs.pending) return inputs.pending.selection;
+		return inputs.queued ? this.#queuedSwitchSelection(inputs.queued, durable) : durable;
 	}
 
 	#ownerSwitchQueued(chatId: string): boolean {

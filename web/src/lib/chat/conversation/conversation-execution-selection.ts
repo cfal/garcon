@@ -48,10 +48,16 @@ export function sameExecutionProjection(
 			|| stableJsonStringify(left.agentSettings) === stableJsonStringify(right.agentSettings)));
 }
 
+export function hasExecutionSelection(
+	projection: ConversationExecutionProjection | null | undefined,
+): projection is ConversationExecutionProjection & { model: string } {
+	return projection?.model ? projection.agentSettings.ownerId === projection.agentId : false;
+}
+
 export function executionSelectionFromProjection(
 	projection: ConversationExecutionProjection | null | undefined,
 ): ConversationExecutionSelection | null {
-	if (!projection?.model || projection.agentSettings.ownerId !== projection.agentId) return null;
+	if (!hasExecutionSelection(projection)) return null;
 	return {
 		executorId: effectiveExecutorId(projection.executorId),
 		projectPath: projection.projectPath,

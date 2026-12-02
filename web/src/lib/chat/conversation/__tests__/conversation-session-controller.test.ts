@@ -6155,6 +6155,42 @@ describe('ConversationSessionController', () => {
 			expect(await submission).toBe('accepted');
 		});
 
+		it('queues a message behind a switch to an offline executor instead of dropping it', async () => {
+			const remote = '22222222-2222-4222-8222-222222222222';
+			const { deps, controller } = busyController();
+			const entry = switchingEntry('codex');
+			entry.owner = { ...entry.owner!, executorId: remote };
+			deps.conversationUi.getExecutionControl.mockReturnValue(controlWithQueue({ entries: [entry] }));
+			deps.canSubmitToExecutor.mockImplementation((executorId) => executorId === 'local');
+			controller.handleChatSwitchIfChanged('chat-1');
+			expect(deps.agentState.executorId).toBe(remote);
+			expect(controller.queuesForAnotherOwner('chat-1')).toBe(true);
+			deps.composerState.inputText = 'Run when the worker is back';
+			mockCreateQueuedInput.mockResolvedValueOnce(queuedResponse());
+
+			expect(await controller.submitComposerWithSteerPreference('chat-1')).toBe('accepted');
+
+			expect(mockCreateQueuedInput).toHaveBeenCalledWith(
+				expect.objectContaining({ content: 'Run when the worker is back' }),
+			);
+		});
+
+		it('keeps the displayed queued owner across equivalent queue updates', () => {
+			const { deps, controller } = busyController();
+			deps.conversationUi.getExecutionControl.mockReturnValue(
+				controlWithQueue({ entries: [switchingEntry('codex')] }),
+			);
+			controller.handleChatSwitchIfChanged('chat-1');
+			const applied = deps.agentState.setModelSelection.mock.calls.length;
+
+			deps.conversationUi.getExecutionControl.mockReturnValue(
+				controlWithQueue({ entries: [switchingEntry('codex'), { ...switchingEntry('codex'), id: 'entry-2' }] }),
+			);
+			controller.handleChatSwitchIfChanged('chat-1');
+
+			expect(deps.agentState.setModelSelection).toHaveBeenCalledTimes(applied);
+		});
+
 		it('drops a pick that the queue already switches to', async () => {
 			const { deps, controller } = busyController();
 			pickCodex(controller);
