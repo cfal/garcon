@@ -41,6 +41,7 @@ export async function requestSnapshotChild(fixture: IntegrationFixture, parent: 
   const accepted = await fixture.client.runDirectChat({ chatId: parent, content: prompt, agent: fixture.directAgents.openAi });
   await held.received;
   held.releaseText(`<garcon-start-agent ref="startup" fork="true" title="Synthetic investigation">${CHILD_TASK}</garcon-start-agent>`);
+  if (!accepted.turnId) throw new Error('The snapshot request was accepted without a turn id');
   return { cursor, turnId: accepted.turnId };
 }
 
