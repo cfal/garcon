@@ -2,6 +2,9 @@ import { connect, createServer, type AddressInfo, type Socket } from 'node:net';
 
 type ProxyDirection = 'toTarget' | 'fromTarget';
 
+// What a held direction reads and keeps before it stops reading its source.
+export const HELD_BUFFER_BYTES = 1024 * 1024;
+
 export interface ProxyConnection {
   readonly id: number;
   readonly connected: boolean;
@@ -43,12 +46,46 @@ export async function tcpLinkProxy(target: URL) {
     const upstream = connect(Number(target.port), target.hostname);
     sockets.add(client); sockets.add(upstream);
     const mode: { rate: number | null; silent: boolean; holding: ProxyDirection | 'both' | null } = { rate, silent, holding: null };
-    const held = new Map<Socket, () => void>();
     const received = { toTarget: 0, fromTarget: 0 };
     const waiters = new Set<{ direction: ProxyDirection; minimum: number; resolve(): void; reject(error: Error): void }>();
     const payloadEnds = webSocketPayloadEnds();
+    const lanes: { pump(): void; drop(): void }[] = [];
     const forward = (source: Socket, destination: Socket) => {
       const direction = destination === upstream ? 'toTarget' : 'fromTarget';
+      // Chunks not yet written, oldest first; offset is how much of the first has been written.
+      const pending: Buffer[] = [];
+      let pendingBytes = 0;
+      let offset = 0;
+      let writing = false;
+      const isHeld = () => mode.holding === 'both' || mode.holding === direction;
+      const pump = () => {
+        if (writing || source.destroyed || destination.destroyed) return;
+        if (mode.silent) { pending.length = 0; pendingBytes = 0; offset = 0; source.resume(); return; }
+        if (isHeld()) {
+          // A held direction keeps reading, so everything that arrives is counted in order and
+          // a small frame such as a heartbeat cannot hide what follows it; past the bound the
+          // source pauses, so a held lane still pushes back on its sender.
+          if (pendingBytes < HELD_BUFFER_BYTES) source.resume();
+          else source.pause();
+          return;
+        }
+        const chunk = pending[0];
+        if (!chunk) { source.resume(); return; }
+        source.pause();
+        const end = Math.min(chunk.length, offset + (mode.rate === null ? chunk.length : Math.max(1, Math.floor(mode.rate / 8))));
+        const writable = destination.write(chunk.subarray(offset, end));
+        pendingBytes -= end - offset;
+        offset = end;
+        if (offset === chunk.length) { pending.shift(); offset = 0; }
+        writing = true;
+        const next = () => { writing = false; pump(); };
+        if (mode.rate !== null) {
+          const timer = setTimeout(() => { timers.delete(timer); next(); }, 125);
+          timers.add(timer);
+        } else if (writable) next();
+        else destination.once('drain', next);
+      };
+      lanes.push({ pump, drop() { pending.length = 0; pendingBytes = 0; offset = 0; } });
       source.on('data', (chunk: Buffer) => {
         received[direction] += chunk.length;
         for (const waiter of waiters) if (received[waiter.direction] >= waiter.minimum) waiter.resolve();
@@ -61,33 +98,16 @@ export async function tcpLinkProxy(target: URL) {
             chunk[end]! ^= 0xff;
           }
         }
-        source.pause();
-        let offset = 0;
-        const flush = () => {
-          if (source.destroyed || destination.destroyed) return;
-          if (mode.holding === 'both' || mode.holding === direction) { held.set(source, flush); return; }
-          if (mode.silent) { source.resume(); return; }
-          const end = Math.min(chunk.length, offset + (mode.rate === null ? chunk.length : Math.max(1, Math.floor(mode.rate / 8))));
-          const writable = destination.write(chunk.subarray(offset, end));
-          offset = end;
-          const next = () => {
-            if (offset < chunk.length) flush();
-            else source.resume();
-          };
-          if (mode.rate !== null) {
-            const timer = setTimeout(() => { timers.delete(timer); next(); }, 125);
-            timers.add(timer);
-          } else if (writable) next();
-          else destination.once('drain', next);
-        };
-        flush();
+        pending.push(chunk);
+        pendingBytes += chunk.length;
+        pump();
       });
     };
     forward(client, upstream); forward(upstream, client);
     client.resume();
     const close = () => {
       paths.delete(id);
-      held.clear();
+      for (const lane of lanes) lane.drop();
       for (const waiter of waiters) waiter.reject(new Error('Captured proxy connection closed'));
       sockets.delete(client); sockets.delete(upstream);
       client.destroy(); upstream.destroy();
@@ -103,9 +123,7 @@ export async function tcpLinkProxy(target: URL) {
       hold(direction) { mode.holding = direction ?? 'both'; },
       restore() {
         mode.silent = false; mode.holding = null; mode.rate = null;
-        const pending = [...held.values()];
-        held.clear();
-        for (const flush of pending) flush();
+        for (const lane of lanes) lane.pump();
       },
       disconnect: close,
       waitForBytes(direction, minimum) {

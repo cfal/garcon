@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { connect, createServer, type AddressInfo, type Socket } from 'node:net';
-import { tcpLinkProxy } from '../../../legacy/server/remote/__tests__/tcp-link-proxy.js';
+import { HELD_BUFFER_BYTES, tcpLinkProxy, type ProxyConnection } from '../../../legacy/server/remote/__tests__/tcp-link-proxy.js';
 import { ProtocolError } from 'puppeteer-core';
 import {
   antigravityAcpFrames,
@@ -873,6 +873,40 @@ describe('integration support contracts', () => {
       await proxy.close();
       await new Promise<void>(resolve => target.close(() => resolve()));
     }
+  });
+
+  test('keeps counting a held proxy direction after a heartbeat-sized first chunk', async () => {
+    await withProxiedConnection(async ({ client, path, delivered }) => {
+      const before = path.received.toTarget;
+      path.hold();
+      // A link heartbeat crossing the held lane first must not hide the request that follows it.
+      const heartbeat = Buffer.alloc(20, 0x89);
+      const payload = Buffer.alloc(4096, 0x61);
+      client.write(heartbeat);
+      await path.waitForBytes('toTarget', before + heartbeat.length);
+      client.write(payload);
+      await path.waitForBytes('toTarget', before + heartbeat.length + payload.length);
+      expect(delivered()).toHaveLength(0);
+      path.restore();
+      expect(await delivered.atLeast(heartbeat.length + payload.length)).toEqual(Buffer.concat([heartbeat, payload]));
+    });
+  });
+
+  test('bounds what a held proxy direction reads, so its sender meets backpressure', async () => {
+    await withProxiedConnection(async ({ client, path, delivered }) => {
+      const before = path.received.toTarget;
+      path.hold('toTarget');
+      // Far more than the held bound and the loopback socket buffers together.
+      const payload = Buffer.alloc(32 * 1024 * 1024);
+      for (let index = 0; index < payload.length; index += 4) payload.writeUInt32BE(index, index);
+      client.write(payload);
+      await path.waitForBytes('toTarget', before + HELD_BUFFER_BYTES);
+      expect(client.writableLength).toBeGreaterThan(0);
+      expect(path.received.toTarget - before).toBeLessThan(payload.length);
+      expect(delivered()).toHaveLength(0);
+      path.restore();
+      expect((await delivered.atLeast(payload.length)).equals(payload)).toBe(true);
+    });
   });
 
   test('settles deferred values only once', async () => {
@@ -2071,3 +2105,51 @@ describe('fixture strays', () => {
     });
   });
 });
+
+interface ProxiedConnection {
+  client: Socket;
+  path: ProxyConnection;
+  delivered: (() => Buffer) & { atLeast(bytes: number): Promise<Buffer> };
+}
+
+/** Connects a client to a byte-collecting target through the link proxy. */
+async function withProxiedConnection(run: (connection: ProxiedConnection) => Promise<void>): Promise<void> {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  const watchers = new Set<() => void>();
+  const accepted = Promise.withResolvers<void>();
+  const target = createServer(socket => {
+    accepted.resolve();
+    socket.on('data', (chunk: Buffer) => {
+      chunks.push(chunk);
+      total += chunk.length;
+      for (const watcher of watchers) watcher();
+    });
+  });
+  await new Promise<void>(resolve => target.listen(0, '127.0.0.1', resolve));
+  const proxy = await tcpLinkProxy(new URL(`ws://127.0.0.1:${(target.address() as AddressInfo).port}/`));
+  const client = connect(Number(new URL(proxy.url).port), '127.0.0.1');
+  const delivered = Object.assign(() => Buffer.concat(chunks), {
+    atLeast(bytes: number) {
+      return withTimeout(new Promise<Buffer>(resolve => {
+        const check = () => {
+          if (total < bytes) return;
+          watchers.delete(check);
+          resolve(Buffer.concat(chunks));
+        };
+        watchers.add(check);
+        check();
+      }), 10_000, () => `${bytes} bytes delivered through the proxy`);
+    },
+  });
+  try {
+    // The proxy dials the target when it attaches the client, so an accepted target means a captured path.
+    await accepted.promise;
+    const [id] = proxy.activeConnectionIds;
+    await run({ client, path: proxy.capture(id!), delivered });
+  } finally {
+    client.destroy();
+    await proxy.close();
+    await new Promise<void>(resolve => target.close(() => resolve()));
+  }
+}
