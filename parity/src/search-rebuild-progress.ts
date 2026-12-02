@@ -28,6 +28,10 @@ const GROUP = JSON.stringify([null, TYPE]);
 // An entry fits a search title only when, on its lane, the received side may gain snapshots of its
 // first rebuilding run alone, that run ends in ready with a non-null resync and counts within the
 // total, and one socket carries them; the title keeps a strict golden. One entry per lane and title.
+// The allowance filters only the received side and never consults the golden, so it cannot become a
+// general A3 rule as written: a strict golden that itself records an edge, valid progress and ready would
+// make an identical capture fail against itself. A future general rule should preserve every recorded
+// progress frame and its order, and leave deliberately tested cadence and socket routing observable.
 export async function readSearchRebuildProgress(repoRoot: string, lane: Lane): Promise<SearchRebuildProgress[]> {
   const entries = JSON.parse(await readFile(join(repoRoot, 'parity/search-rebuild-progress.json'), 'utf8')) as Json;
   if (!Array.isArray(entries)) throw new Error('Search rebuild progress allowances must be an array');

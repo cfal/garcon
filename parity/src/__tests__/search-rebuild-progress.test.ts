@@ -5,6 +5,7 @@ import { dirname, join, resolve } from 'node:path';
 import {
   intermediateRebuildSnapshots, readSearchRebuildProgress, withoutIntermediateRebuildProgress, type SearchRebuildProgress,
 } from '../search-rebuild-progress.js';
+import type { Lane } from '../suite-lanes.js';
 import { loadSuiteTraces } from '../suite-trace-check.js';
 import { decodeTraceTests, serializeTraceTests } from '../trace-storage.js';
 import { compareTraces } from '../traces.js';
@@ -85,10 +86,15 @@ const READY_INDEX = 3;
 const withKept = (trace: Trace) => insert(trace, READY_INDEX, [KEPT]);
 
 describe('search rebuild progress allowance', () => {
-  test('declares the title on socket 1 on Local only', async () => {
-    expect((await readSearchRebuildProgress(repoRoot, 'local')).map(({ suite, test, socket }) => ({ suite, test, socket })))
-      .toEqual([{ suite, test: title, socket: '1' }]);
-    for (const lane of ['controller-dials', 'worker-dials'] as const) expect(await readSearchRebuildProgress(repoRoot, lane)).toEqual([]);
+  test('declares its titles on socket 1 on Local and controller-dials only', async () => {
+    const declared = async (lane: Lane) => (await readSearchRebuildProgress(repoRoot, lane)).map(({ suite, test, socket }) => ({ suite, test, socket }));
+    expect(await declared('local')).toEqual([{ suite, test: title, socket: '1' }]);
+    expect(await declared('controller-dials')).toEqual([
+      { suite, test: title, socket: '1' },
+      { suite: 'integration-tests/tests/server/garcon-cli-search.test.ts',
+        test: 'garcon-cli chat research > preserves identifier punctuation through HTTP paging and CLI forwarding', socket: '1' },
+    ]);
+    expect(await declared('worker-dials')).toEqual([]);
   });
 
   test('uses the recorded edge and ready as fixtures', async () => {
@@ -288,5 +294,6 @@ describe('search rebuild progress registry', () => {
       await expect(loadSuiteTraces(root, 'local')).rejects.toThrow('without a strict golden');
     });
     expect((await loadSuiteTraces(repoRoot, 'local'))?.rebuildProgress).toHaveLength(1);
+    expect((await loadSuiteTraces(repoRoot, 'controller-dials'))?.rebuildProgress).toHaveLength(2);
   });
 });
