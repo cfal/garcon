@@ -83,12 +83,25 @@ jobs:
           TEST_TIMEOUT: ${{ matrix.suite.test_timeout }}
           TEST_SCRIPT: ${{ matrix.suite.script }}
           GARCON_TEST_EXECUTION_BACKEND: ${{ matrix.execution_backend }}
+          # Only the remote server legs capture: capture narrows backend loops to the leg's own lane,
+          # and the in-process leg is the only one that runs the remote variants of single-run suites.
+          GARCON_TEST_TRACE_DIR: ${{ matrix.execution_backend != 'in-process' && matrix.suite.script && format('{0}/traces', runner.temp) || '' }}
         run: |
-          if [ -n "$TEST_SCRIPT" ]; then
-            bun run "$TEST_SCRIPT" --shard="$TEST_SHARD"
-          else
-            bun test --max-concurrency=1 --timeout="$TEST_TIMEOUT" --shard="$TEST_SHARD" "$TEST_PATH"
+          junit=()
+          if [ -n "$GARCON_TEST_TRACE_DIR" ]; then
+            junit=(--reporter=junit "--reporter-outfile=$RUNNER_TEMP/server-lane.xml")
           fi
+          if [ -n "$TEST_SCRIPT" ]; then
+            bun run "$TEST_SCRIPT" --shard="$TEST_SHARD" "${junit[@]}"
+          else
+            bun test --max-concurrency=1 --timeout="$TEST_TIMEOUT" --shard="$TEST_SHARD" "${junit[@]}" "$TEST_PATH"
+          fi
+
+      - name: Check trace coverage against the lane's goldens
+        if: ${{ matrix.execution_backend != 'in-process' && matrix.suite.script }}
+        env:
+          GARCON_TEST_EXECUTION_BACKEND: ${{ matrix.execution_backend }}
+        run: bun rust/parity/cli.ts traces coverage --junit "$RUNNER_TEMP/server-lane.xml" "$RUNNER_TEMP/traces"
 
       - name: Upload server integration diagnostics
         if: ${{ failure() }}
