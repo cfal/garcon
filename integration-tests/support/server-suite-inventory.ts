@@ -43,7 +43,7 @@ export const SINGLE_RUN_SUITES: Readonly<Record<string, string>> = Object.freeze
     'tickets', 'websocket-backpressure', 'websocket-payload-limit', 'websocket-request-validation',
   ].map(name => [name, 'Controller persistence, ordering or browser delivery; no runtime contract under test.'])),
   ...Object.fromEntries([
-    'codex-fixture', 'delegated-start-interleavings', 'fake-claude-model',
+    'antigravity-ledger-probe', 'codex-fixture', 'delegated-start-interleavings', 'fake-claude-model',
     'opencode-supervisor', 'project-path-publication',
     'execution-backend', 'fake-chat-completions-model', 'fixture-auth', 'git-fixture', 'support-contract',
     'persisted-chat-support', 'reload-helper', 'live-claude-protocol-probe',
