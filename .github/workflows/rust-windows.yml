@@ -37,7 +37,23 @@ jobs:
         run: git --version
 
       - name: Test the controller
-        run: cargo test --locked -p garcon-controller --lib
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'controller-smoke.log'
+          cargo test --locked -p garcon-controller --lib -- --show-output *> $log
+          $result = $LASTEXITCODE
+          if ($result -ne 0) {
+            Get-Content $log
+            exit $result
+          }
+          $forkRun = $false
+          Get-Content $log | ForEach-Object {
+            if ($_ -match '^---- (.+) stdout ----$') {
+              $forkRun = $Matches[1] -eq 'server::tests::agent_command_faults::http_fork::post_fork_run_disables_the_bun_idle_timeout_forks_once_and_schedules_the_target_turn'
+            }
+            if ($_ -match '^(test |fork-run )' -or ($forkRun -and $_ -match 'Slow ledger open|Event loop stalled')) {
+              Write-Output $_
+            }
+          }
 
       - name: Test the executor
         run: cargo test --locked -p garcon-executor --lib
