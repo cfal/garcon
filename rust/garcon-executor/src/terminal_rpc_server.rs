@@ -4,6 +4,8 @@ use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::time::Duration;
 
+use garcon_base::log::create_logger;
+use garcon_base::panic_containment::{contain_sync, defer, test_fault};
 use garcon_base::terminal_framing::expand_terminal_message_for_delivery;
 use garcon_contract::terminal::{
     TerminalErrorCode as Code, TerminalStreamClientMessage, TerminalStreamClientPayload as Request,
@@ -34,6 +36,9 @@ use crate::executor_rpc_server::{reply, shared_error};
 #[cfg(all(test, unix))]
 #[path = "terminal_rpc_server/terminal_pressure.rs"]
 mod terminal_pressure;
+#[cfg(all(test, unix))]
+#[path = "terminal_rpc_server/tests.rs"]
+mod tests;
 
 const MAX_ATTACHMENTS: usize = 256;
 
@@ -230,6 +235,27 @@ impl TerminalRpcServer {
             attachments.insert(id.clone(), Rc::clone(&peer));
             peer
         };
+        // An attach dropped before it completes, by a panic or by its caller, retires the
+        // attachment; a successor under the same id is kept.
+        let mut rollback = defer(|| {
+            let failed = contain_sync("terminals.attach_cleanup", || {
+                let current = self
+                    .attachments
+                    .borrow()
+                    .get(&id)
+                    .is_some_and(|current| Rc::ptr_eq(current, &peer));
+                if current {
+                    self.detach(&id);
+                }
+            });
+            if let Err(report) = failed {
+                report.log_with(
+                    &create_logger("executor-terminals"),
+                    "Terminal attach cleanup failed",
+                    &[("attachmentId", Value::String(id.clone()))],
+                );
+            }
+        });
         if let Some(deadline) = authority.expires_at_ms {
             if i128::from(deadline) <= i128::from(SystemClock.now_ms()) {
                 self.detach(&id);
@@ -251,7 +277,12 @@ impl TerminalRpcServer {
                 }));
             }
         }
-        let result = self.service.attach(authority, peer, request).await;
+        let result = self
+            .service
+            .attach(authority, Rc::clone(&peer) as Rc<dyn TerminalPeer>, request)
+            .await;
+        test_fault::maybe_panic("terminals.attach");
+        rollback.disarm();
         if let Err(error) = &result
             && !error
                 .downcast_ref::<TerminalError>()

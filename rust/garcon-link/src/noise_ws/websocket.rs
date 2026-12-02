@@ -24,6 +24,8 @@ use tokio_tungstenite::tungstenite::protocol::{CloseFrame, WebSocketConfig};
 use tokio_util::sync::CancellationToken;
 
 use garcon_base::event_loop::{microtask_hop, yield_to_event_loop};
+use garcon_base::log::create_logger;
+use garcon_base::panic_containment::contain_sync;
 
 use super::connection::{NoiseConnection, NoiseFrame, NoiseTransport, RejectedWrite};
 use super::errors::NoiseErrorCode;
@@ -211,6 +213,7 @@ async fn drive<S>(
     let mut flushing_bytes = 0;
     let mut closing = false;
     let mut read_first = false;
+    let mut handler_panic = None;
     let end = loop {
         let can_flush = !pending.is_empty() || flushing_bytes != 0;
         let next = poll_fn(|cx| {
@@ -267,8 +270,16 @@ async fn drive<S>(
                 None => break End::Aborted,
             },
             Activity::Incoming(message) => match message {
-                Some(Ok(Message::Binary(bytes))) => socket.receive(NoiseFrame::Binary(&bytes)),
-                Some(Ok(Message::Text(_))) => socket.receive(NoiseFrame::Other),
+                Some(Ok(message @ (Message::Binary(_) | Message::Text(_)))) => {
+                    let frame = match &message {
+                        Message::Binary(bytes) => NoiseFrame::Binary(bytes),
+                        _ => NoiseFrame::Other,
+                    };
+                    if let Err(report) = contain_sync("noise.receive", || socket.receive(frame)) {
+                        handler_panic = Some(report);
+                        break End::Failed(NoiseErrorCode::HandlerError);
+                    }
+                }
                 Some(Ok(Message::Ping(_))) | Some(Ok(Message::Pong(_))) => {}
                 Some(Ok(Message::Close(_))) => break End::PeerClosed,
                 Some(Ok(Message::Frame(_))) => {}
@@ -292,7 +303,16 @@ async fn drive<S>(
     };
     match end {
         End::Aborted => {}
-        End::Failed(code) => socket.fail(code),
+        End::Failed(code) => {
+            socket.fail(code);
+            // Logged once the connection is released, so a failing logger cannot keep it open.
+            if let Some(report) = handler_panic {
+                report.log(
+                    &create_logger("executor-link"),
+                    "Noise frame handler failed",
+                );
+            }
+        }
         End::PeerClosed => {
             socket.fail(NoiseErrorCode::TransportClosed);
             let _ = timeout(CLOSE_HANDSHAKE, writer.flush()).await;

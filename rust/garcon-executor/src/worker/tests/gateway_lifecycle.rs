@@ -45,6 +45,54 @@ async fn assert_lease_released(data: &Path) {
     lease.release().await.unwrap();
 }
 
+#[tokio::test]
+async fn exhausted_link_listener_returns_an_error_after_worker_cleanup() {
+    use garcon_base::panic_containment::test_fault;
+
+    timeout(
+        Duration::from_secs(10),
+        LocalSet::new().run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let data = root.path().join("executor");
+            let _fault = test_fault::arm_times("executor-link.accept", 5);
+            let result = Executor::serve_with_gateway(
+                worker_options(root.path()),
+                Vec::new(),
+                CancellationToken::new(),
+                start_gateway,
+                |_, _| Ok(()),
+            )
+            .await;
+            assert_eq!(
+                result.unwrap_err().to_string(),
+                "Executor link listener could not recover"
+            );
+            assert_lease_released(&data).await;
+            let descriptor = garcon_contract::cli_runtime_paths::cli_gateway_runtime_file(
+                data.to_str().unwrap(),
+            );
+            assert!(!fs::try_exists(descriptor).await.unwrap());
+
+            let stop = CancellationToken::new();
+            Executor::serve_with_gateway(
+                worker_options(root.path()),
+                Vec::new(),
+                stop.clone(),
+                start_gateway,
+                |_, _| {
+                    stop.cancel();
+                    Ok(())
+                },
+            )
+            .await
+            .unwrap();
+            assert_lease_released(&data).await;
+        }),
+    )
+    .await
+    .unwrap();
+}
+
 const HELD_EXECUTOR: &str = "22222222-2222-4222-8222-222222222222";
 
 fn install_held_file_save(

@@ -1718,6 +1718,42 @@ async fn accept_continues_after_aborted_clients_and_backs_off_on_other_errors() 
 }
 
 #[tokio::test]
+async fn listener_panic_backs_off_and_accepts_on_the_same_address() {
+    LocalSet::new()
+        .run_until(async {
+            let _fault = test_fault::arm_once("executor-link.accept");
+            let worker = WebSocketLink::new(options(LinkRole::Worker)).unwrap();
+            let controller = WebSocketLink::new(options(LinkRole::Controller)).unwrap();
+            let started = Instant::now();
+            controller.dial(&listen(&worker).await).unwrap();
+            within(controller.ready()).await.unwrap();
+            within(worker.ready()).await.unwrap();
+            assert!(started.elapsed() >= LISTENER_ACCEPT_BACKOFF);
+            assert!(!worker.listener_failed.is_cancelled());
+            controller.dispose().await;
+            worker.dispose().await;
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn repeated_listener_panics_stop_the_listener_and_signal_its_owner() {
+    LocalSet::new()
+        .run_until(async {
+            let _fault =
+                test_fault::arm_times("executor-link.accept", LISTENER_MAX_PANICS as usize);
+            let link = WebSocketLink::new(options(LinkRole::Worker)).unwrap();
+            listen(&link).await;
+            let started = Instant::now();
+            within(link.wait_for_listener_failure()).await;
+            assert!(started.elapsed() >= LISTENER_ACCEPT_BACKOFF * 15);
+            link.dispose().await;
+            assert_eq!(link.listener_stopped(), Some(true));
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn listener_advertises_the_requested_dns_name() {
     LocalSet::new()
         .run_until(async {
@@ -2047,6 +2083,58 @@ async fn bulk_has_its_authenticated_parent_and_only_primary_loss_retires_both_la
                 controller.dispose().await;
                 worker.dispose().await;
             }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn noise_handler_panic_closes_only_its_lane_and_allows_bulk_to_reconnect() {
+    LocalSet::new()
+        .run_until(async {
+            let controller = WebSocketLink::new(options(LinkRole::Controller)).unwrap();
+            let worker = WebSocketLink::new(options(LinkRole::Worker)).unwrap();
+            controller.dial(&listen(&worker).await).unwrap();
+            let c = within(controller.ready()).await.unwrap();
+            let w = within(worker.ready()).await.unwrap();
+            let connect_bulk = || async {
+                let id = uuid::Uuid::new_v4().to_string();
+                controller.prepare_bulk(&c, id.clone()).unwrap();
+                worker.prepare_bulk(&w, id.clone()).unwrap();
+                controller.dial_bulk(&c, &id).unwrap();
+                eventually(|| {
+                    controller.bulk().is_some_and(|bulk| bulk.connected())
+                        && worker.bulk().is_some_and(|bulk| bulk.connected())
+                })
+                .await;
+                (controller.bulk().unwrap(), worker.bulk().unwrap())
+            };
+            let (sending, receiving) = connect_bulk().await;
+            let (_closure, mut closed) = closures(&worker);
+            let _handler = receiving.on_message(Rc::new(|_| {
+                test_fault::maybe_panic("noise.test_handler");
+                Ok(())
+            }));
+            let _fault = test_fault::arm_once("noise.test_handler");
+            sending.send("panic".to_owned()).unwrap();
+            let failure = within(closed.recv()).await.unwrap();
+            assert_eq!(failure.lane, RpcLane::Bulk);
+            assert_eq!(failure.session_id, receiving.id);
+            assert_eq!(
+                failure.reason.as_deref(),
+                Some("Encrypted connection failed (HANDLER_ERROR)")
+            );
+            eventually(|| worker.bulk().is_none() && controller.bulk().is_none()).await;
+            assert!(c.connected() && w.connected());
+            let (sending, receiving) = connect_bulk().await;
+            let (sent, mut heard) = mpsc::unbounded_channel();
+            let _handler = receiving.on_message(Rc::new(move |message| {
+                sent.send(message.to_owned()).unwrap();
+                Ok(())
+            }));
+            sending.send("healthy".to_owned()).unwrap();
+            assert_eq!(within(heard.recv()).await.as_deref(), Some("healthy"));
+            controller.dispose().await;
+            worker.dispose().await;
         })
         .await;
 }

@@ -237,6 +237,46 @@ async fn request(
 }
 
 #[tokio::test]
+async fn dispatch_panic_returns_503_cli_outcome_unknown() {
+    test(async {
+        let f = Fixture::new(fixture_handler()).await;
+        let route = format!("GET /api/v1/runtime?challenge={}", "a".repeat(43));
+        let _fault = test_fault::arm_times("executor.cli_gateway.dispatch", RESPONSE_LIMIT + 1);
+        for _ in 0..=RESPONSE_LIMIT {
+            let reply = f.request(&route, "", b"").await;
+            reply.assert_error(503, "CLI_OUTCOME_UNKNOWN");
+            assert_eq!(reply.body["retryable"], false);
+            assert!(reply.headers.contains("cache-control: no-store"));
+            assert!(reply.headers.contains("connection: close"));
+        }
+        assert_eq!(f.request(&route, "", b"").await.status, 200);
+        assert_eq!(f.request(CONTEXT, &f.auth(), b"").await.status, 200);
+        f.close().await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_panic_after_dispatch_closes_only_its_socket_and_releases_its_admission() {
+    test(async {
+        let f = Fixture::new(fixture_handler()).await;
+        let route = format!("GET /api/v1/runtime?challenge={}", "a".repeat(43));
+        let _fault = test_fault::arm_times("executor.cli_gateway.respond", RESPONSE_LIMIT + 1);
+        for _ in 0..=RESPONSE_LIMIT {
+            let mut io = f.connect().await;
+            send(&mut io, &route, "", b"").await;
+            let mut bytes = Vec::new();
+            let _ = io.read_to_end(&mut bytes).await;
+            assert!(bytes.is_empty(), "{}", String::from_utf8_lossy(&bytes));
+        }
+        assert_eq!(f.request(&route, "", b"").await.status, 200);
+        assert_eq!(f.request(CONTEXT, &f.auth(), b"").await.status, 200);
+        f.close().await;
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn private_descriptor_proves_endpoint_and_does_not_remove_its_replacement() {
     test(async {
         let f = Fixture::new(fixture_handler()).await;

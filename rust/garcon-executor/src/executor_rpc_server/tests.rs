@@ -84,14 +84,14 @@ async fn dispatches_all_declared_methods_and_rejects_undeclared_methods() {
                     assert_ne!(error.map(|err| err.message.as_str()), Some("Unknown history method"), "{name}");
                     assert_ne!(
                         error.map(|err| err.message.as_str()),
-                        Some(format!("Executor method {name} is not ported yet").as_str()),
+                        Some(format!("Unknown executor RPC method: {name}").as_str()),
                         "{name}",
                     );
                 } else {
-                    assert_eq!(
-                        error.unwrap().message,
-                        format!("Executor method {name} is not ported yet"),
-                    );
+                    let error = error.unwrap();
+                    assert_eq!(error.message, format!("Unknown executor RPC method: {name}"));
+                    assert_eq!(error.code, AgentIntegrationErrorCode::OPERATION_UNSUPPORTED);
+                    assert_eq!(error.outcome, AgentDeliveryOutcome::NotDispatched);
                 }
             }
             server.dispose();

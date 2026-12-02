@@ -16,6 +16,7 @@ use futures::FutureExt;
 use futures::channel::oneshot;
 use futures::future::Shared;
 use garcon_base::log::{Logger, create_logger};
+use garcon_base::panic_containment::{LoopPolicy, LoopStep, spawn_supervised_loop, test_fault};
 use garcon_js::json::{Opaque, parse, stringify};
 use garcon_js::utf16;
 use hmac::{Hmac, Mac};
@@ -58,6 +59,8 @@ pub const EXECUTOR_NOISE_CONTEXT: &str = "garcon-executor/v1";
 pub const REDIAL_DELAYS_MS: &[u64] = &[0, 5000, 5000, 10000, 10000, 10000, 10000, 10000, 30000];
 const LISTENER_STOP_SETTLE_MS: u64 = 25;
 const LISTENER_ACCEPT_BACKOFF: Duration = Duration::from_millis(100);
+const LISTENER_MAX_PANICS: u32 = 5;
+const LISTENER_MAX_PANIC_BACKOFF: Duration = Duration::from_secs(2);
 const LISTENER_HTTP_IDLE: Duration = Duration::from_secs(10);
 const STABLE_SESSION_MS: u64 = 10_000;
 const MAX_SOCKETS: usize = 4;
@@ -254,6 +257,7 @@ pub struct WebSocketLink {
     errors: ListenerSet<FailureListener>,
     closures: ListenerSet<ClosureListener>,
     queue_budget: Rc<MessageQueueBudget>,
+    listener_failed: CancellationToken,
     state: RefCell<State>,
 }
 
@@ -294,6 +298,7 @@ impl WebSocketLink {
             errors: ListenerSet::default(),
             closures: ListenerSet::default(),
             queue_budget: Rc::default(),
+            listener_failed: CancellationToken::new(),
             state: RefCell::default(),
         }))
     }
@@ -707,15 +712,21 @@ impl WebSocketLink {
             .map_err(|error| Rc::new(error) as SessionError)?,
         );
         let stop = CancellationToken::new();
-        let task = spawn_local(accept_connections(
+        let task = accept_connections(
             listener,
             tls,
             Rc::downgrade(self),
             Rc::clone(&noise),
             stop.clone(),
-        ));
+            self.listener_failed.clone(),
+        );
         self.state.borrow_mut().listener = Some(Listener { stop, noise, task });
         Ok(address.into())
+    }
+
+    /// The dedicated listener could not recover; its process owner must shut down.
+    pub async fn wait_for_listener_failure(&self) {
+        self.listener_failed.cancelled().await;
     }
 
     /// Test support: whether the accept task has stopped, so the listening socket is closed.
@@ -1705,35 +1716,60 @@ fn listener_tls(tls: &ExecutorListenerTls) -> Result<TlsAcceptor, SessionError> 
     Ok(TlsAcceptor::from(Arc::new(config)))
 }
 
-async fn accept_connections(
+fn accept_connections(
     listener: TcpListener,
     tls: Option<TlsAcceptor>,
     link: Weak<WebSocketLink>,
     noise: Rc<NoiseServer>,
     stop: CancellationToken,
-) {
-    loop {
-        let Some((stream, _)) = accept_client(&stop, || listener.accept()).await else {
-            return;
-        };
-        let _ = stream.set_nodelay(true);
-        let (tls, link, noise, stop) = (tls.clone(), link.clone(), Rc::clone(&noise), stop.clone());
-        spawn_local(async move {
-            let serve = async move {
-                if let Some(tls) = tls {
-                    if let Ok(Ok(stream)) = timeout(LISTENER_HTTP_IDLE, tls.accept(stream)).await {
-                        listener_connection(stream, link, noise).await;
+    exhausted: CancellationToken,
+) -> JoinHandle<()> {
+    let listener = Rc::new(listener);
+    spawn_supervised_loop(
+        "executor-link.accept",
+        Rc::new(create_logger("executor-link")),
+        stop.clone(),
+        LoopPolicy::RestartWithBackoff {
+            base_backoff: LISTENER_ACCEPT_BACKOFF,
+            max_backoff: LISTENER_MAX_PANIC_BACKOFF,
+            max_consecutive: LISTENER_MAX_PANICS,
+            on_exhausted: Some(exhausted),
+        },
+        move || {
+            let (listener, tls, link, noise, stop) = (
+                Rc::clone(&listener),
+                tls.clone(),
+                link.clone(),
+                Rc::clone(&noise),
+                stop.clone(),
+            );
+            async move {
+                test_fault::maybe_panic("executor-link.accept");
+                let Some((stream, _)) = accept_client(&stop, || listener.accept()).await else {
+                    return LoopStep::Done;
+                };
+                let _ = stream.set_nodelay(true);
+                spawn_local(async move {
+                    let serve = async move {
+                        if let Some(tls) = tls {
+                            if let Ok(Ok(stream)) =
+                                timeout(LISTENER_HTTP_IDLE, tls.accept(stream)).await
+                            {
+                                listener_connection(stream, link, noise).await;
+                            }
+                        } else {
+                            listener_connection(stream, link, noise).await;
+                        }
+                    };
+                    tokio::select! {
+                        _ = stop.cancelled() => {}
+                        () = serve => {}
                     }
-                } else {
-                    listener_connection(stream, link, noise).await;
-                }
-            };
-            tokio::select! {
-                _ = stop.cancelled() => {}
-                () = serve => {}
+                });
+                LoopStep::Continue
             }
-        });
-    }
+        },
+    )
 }
 
 async fn accept_client<T, F>(stop: &CancellationToken, mut accept: impl FnMut() -> F) -> Option<T>

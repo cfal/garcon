@@ -15,7 +15,7 @@ use garcon_base::{
 use garcon_contract::{error_codes::ErrorCode, server_runtime::CliContext};
 use garcon_js::json::{Opaque, from_str_in_transcript_envelope, to_vec};
 use garcon_link::{
-    cli_admission::{CliAdmission, CliAdmissionLease},
+    cli_admission::CliAdmission,
     cli_protocol::{
         CLI_ENVELOPE_BYTES, CLI_REPLY_BYTES, CLI_SMALL_REPLY_BYTES, CliHttpRequest, CliPolicy,
         CliPool, cli_policy, cli_reply_bytes, parse_controller_cli_request,
@@ -135,14 +135,6 @@ pub struct ControllerCliDispatcher {
     admission: CliAdmission,
 }
 
-struct Lease(CliAdmissionLease);
-
-impl Drop for Lease {
-    fn drop(&mut self) {
-        self.0.release();
-    }
-}
-
 impl ControllerCliDispatcher {
     pub fn new(
         routes: Rc<dyn ControllerCliRoutes>,
@@ -173,11 +165,11 @@ impl ControllerCliDispatcher {
             move |_| assert_admission(&access, &*shutting_down).map_err(shared_error)
         };
         guard_reply(Rc::new(assert));
-        let _lease = Lease(self.admission.acquire(
+        let _lease = self.admission.acquire(
             &access.transport.executor_id,
             CliPool::Short,
             RpcLane::Primary,
-        )?);
+        )?;
         Ok(CliContext {
             server_instance_id: self.server_instance_id.clone(),
             default_executor_id: access.transport.executor_id.clone(),
@@ -224,11 +216,9 @@ impl ControllerCliDispatcher {
             }) as Rc<Assertion>
         };
         assert()?;
-        let lease = Lease(self.admission.acquire(
-            &access.transport.executor_id,
-            policy.pool,
-            policy.lane,
-        )?);
+        let lease =
+            self.admission
+                .acquire(&access.transport.executor_id, policy.pool, policy.lane)?;
         let signal = access.signal.child_token();
         let publication = {
             let signal = signal.clone();

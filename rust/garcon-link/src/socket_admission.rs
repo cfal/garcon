@@ -99,9 +99,46 @@ impl SocketAdmissionLease {
     }
 }
 
+impl Drop for SocketAdmissionLease {
+    fn drop(&mut self) {
+        self.release();
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use garcon_base::panic_containment::contain_sync;
+
     use super::*;
+
+    #[test]
+    fn a_lease_dropped_while_unwinding_returns_its_pending_or_lane_capacity_once() {
+        let admission = ExecutorSocketAdmission::new(1, 1);
+        let counts = || {
+            let counts = admission.counts.get();
+            (counts.pending, counts.primary, counts.bulk)
+        };
+        for lane in [None, Some(RpcLane::Primary), Some(RpcLane::Bulk)] {
+            let unwound = contain_sync("test.socket_admission", || {
+                let lease = admission.acquire().unwrap();
+                if let Some(lane) = lane {
+                    assert!(lease.promote(lane));
+                }
+                panic!("synthetic failure while admitted");
+            });
+            assert!(unwound.is_err());
+            assert_eq!(counts(), (0, 0, 0));
+        }
+        let released = admission.acquire().unwrap();
+        assert!(released.promote(RpcLane::Primary));
+        released.release();
+        drop(released);
+        let held = admission.acquire().unwrap();
+        assert!(held.promote(RpcLane::Primary));
+        assert_eq!(counts(), (0, 1, 0));
+        drop(held);
+        assert_eq!(counts(), (0, 0, 0));
+    }
 
     #[test]
     fn pending_and_each_active_lane_have_independent_capacity() {
