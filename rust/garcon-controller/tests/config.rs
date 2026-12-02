@@ -348,7 +348,7 @@ fn help_is_only_for_the_controller_and_names_the_native_binaries() {
         help_text(ServerBinary::ControllerOnly),
         format!("Garcon Server\n\nUsage:\n  garcon-controller [options]\n\n{HELP_OPTIONS}")
     );
-    // Only the invocations differ: the options and environment sections stay the original's.
+    // Apart from the invocations, only the bind-address line differs: it no longer names a Bun server.
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let original = Command::new("bun")
         .args(["server/main.ts", "--help"])
@@ -359,5 +359,13 @@ fn help_is_only_for_the_controller_and_names_the_native_binaries() {
     assert!(original.stderr.is_empty());
     let original = String::from_utf8(original.stdout).unwrap();
     let (_, options) = original.split_once("\n\nOptions:\n").unwrap();
-    assert_eq!(format!("Options:\n{options}"), HELP_OPTIONS);
+    let original_options = format!("Options:\n{options}");
+    let original_bind = "  --bind-address <host-or-ip>    Bind hostname/address for Bun server.\n";
+    let native_bind = "  --bind-address <host-or-ip>    Bind hostname/address.\n";
+    assert_eq!(original_options.matches(original_bind).count(), 1);
+    assert_eq!(HELP_OPTIONS.matches(native_bind).count(), 1);
+    assert_eq!(
+        original_options.replace(original_bind, native_bind),
+        HELP_OPTIONS
+    );
 }
