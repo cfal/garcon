@@ -5,7 +5,11 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { ProtocolError } from 'puppeteer-core';
-import { antigravityAcpFrames, antigravityObservations } from '../../support/antigravity-ledger-probe.js';
+import {
+  antigravityAcpFrames,
+  antigravityObservation,
+  antigravityObservations,
+} from '../../support/antigravity-ledger-probe.js';
 import { BoundedLog } from '../../support/bounded-log.js';
 import { Deferred, withTimeout } from '../../support/deferred.js';
 import { FakeAnthropicServer } from '../../support/fake-anthropic-server.js';
@@ -539,6 +543,27 @@ describe('integration support contracts', () => {
       expect(await antigravityObservations(fixture)).toEqual([JSON.parse(initialize)]);
       await writeFile(path, `${initialize}\n${prompt}\n`);
       expect(await antigravityObservations(fixture)).toEqual([JSON.parse(initialize), JSON.parse(prompt)]);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  test('waits through a missing Antigravity observation log but surfaces a corrupted record', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'garcon-agy-probe-'));
+    try {
+      const fixture = {
+        executionDirs: { root: home, config: home, workspace: home, project: home, home },
+      } satisfies Pick<IntegrationFixture, 'executionDirs'>;
+      const path = join(home, 'agy-ledger-observations.jsonl');
+      const initialize = JSON.stringify({ method: 'initialize', source: 'synthetic-source', texts: [], rows: [] });
+      const waiting = antigravityObservation(fixture, 'initialize', 5_000);
+      await Bun.sleep(60);
+      await writeFile(path, `${initialize}\n`);
+      expect(await waiting).toEqual(JSON.parse(initialize));
+
+      await writeFile(path, `${initialize}\n{"method":"session/prompt",\n`);
+      expect(await throwingRejectionOf(antigravityObservation(fixture, 'session/prompt', 5_000)))
+        .toThrow(SyntaxError);
     } finally {
       await rm(home, { recursive: true, force: true });
     }

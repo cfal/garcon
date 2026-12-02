@@ -95,13 +95,18 @@ export async function antigravityObservations(
 
 // Waits until the probe has recorded an observation of this kind.
 export async function antigravityObservation(
-  fixture: IntegrationFixture,
+  fixture: Pick<IntegrationFixture, 'executionDirs'>,
   method: Observation['method'],
   timeoutMs: number,
 ): Promise<Observation> {
   const deadline = Date.now() + timeoutMs;
   for (;;) {
-    const observation = (await antigravityObservations(fixture).catch(() => [])).find(entry => entry.method === method);
+    // The probe creates the log with its first observation.
+    const observations = await antigravityObservations(fixture).catch((error: unknown) => {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+      throw error;
+    });
+    const observation = observations.find(entry => entry.method === method);
     if (observation) return observation;
     if (Date.now() > deadline) throw new Error(`agy probe never recorded ${method}`);
     await Bun.sleep(20);
