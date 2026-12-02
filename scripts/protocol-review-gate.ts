@@ -142,7 +142,7 @@ if (import.meta.main) {
   const messages = new Map(git('log', '-z', '--no-merges', '--format=%H%n%B', `${commonBase}..${head}`).split('\0')
     .filter(Boolean).map((entry) => {
       const split = entry.indexOf('\n');
-      return [entry.slice(0, split), entry.slice(split + 1)] as const;
+      return [entry.slice(0, split), entry.slice(split + 1).trim()] as const;
     }));
   // One listing per commit names its layout roots and its protocol sources, by blob.
   const watched = [...layoutRootPaths, ...layoutPaths(rustProtocol), ...layoutPaths(typescriptProtocol)];

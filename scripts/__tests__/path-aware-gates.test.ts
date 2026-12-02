@@ -193,6 +193,16 @@ describe('gates over a history that moves the layout', () => {
     expect(gate('protocol-review-gate.ts', base, commit('Bump the revision with a wire change'))).toMatchObject({ ok: true });
   });
 
+  test('the protocol gate reads a trailer without trailing whitespace on the message', () => {
+    git('checkout', '-q', moved);
+    write(`crates/${rustWire}`, 'pub struct Frame(i8);\n');
+    git('add', '-A');
+    git('commit', '-q', '--cleanup=verbatim', '-m', 'Edit\n\nProtocol-Unchanged: 12345     \n');
+    const padded = gate('protocol-review-gate.ts', base, git('rev-parse', 'HEAD'));
+    expect(padded.ok).toBe(false);
+    expect(padded.output).toContain('without a protocol bump or a Protocol-Unchanged');
+  });
+
   test('the protocol gate refuses a wire change hidden behind a copy at the other layout', () => {
     // An edit after the move, plus the pre-edit content restored at the old path.
     git('checkout', '-q', moved);
