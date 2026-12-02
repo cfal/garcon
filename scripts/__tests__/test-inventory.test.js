@@ -19,7 +19,7 @@ const lanes = [
   { name: 'common', include: ['common/__tests__/*.test.js'] },
   { name: 'scripts', include: ['scripts/__tests__/*.test.js'] },
   { name: 'scripts typescript', include: ['scripts/__tests__/*.test.ts'] },
-  { name: 'parity', include: ['rust/parity/src/__tests__/*.test.ts'] },
+  { name: 'parity', include: ['parity/src/__tests__/*.test.ts'] },
   { name: 'providers', include: ['server-agents/**/__tests__/*.{test.js,test.ts}'] },
   { name: 'server', include: ['server/**/__tests__/*.{test.js,test.ts}'] },
   { name: 'cli', include: ['cli/__tests__/*.test.ts'] },

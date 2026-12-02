@@ -31,7 +31,7 @@ const MAX_COMMANDS: usize = 64;
 // stack per source byte measured on x86-64 Linux: in release, unclosed `([` at
 // 1,225 (measured by the test warden) and unclosed array destructuring at
 // 1,216; in debug, unclosed `(` at 4,992 (4,980 in the warden's run).
-// rust/parity/known-differences.md has the table. The projection's own walks
+// parity/known-differences.md has the table. The projection's own walks
 // run on the same stack, and Oxc's arena AST drops without recursion.
 const WORST_STACK_PER_SOURCE_BYTE: usize = if cfg!(debug_assertions) { 5_120 } else { 1_280 };
 // Regex patterns are parsed inside the program walk, at its depth, and their

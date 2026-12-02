@@ -1,5 +1,5 @@
 import { readFileSync } from 'node:fs';
-import { junitTestIdentity, parseJunit } from '../../../parity/compare-junit.ts';
+import { junitTestIdentity, parseJunit } from '../../../../parity/compare-junit.ts';
 import type { EventStep } from './event-converter.ts';
 
 interface RecordedCase {

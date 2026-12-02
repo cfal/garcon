@@ -1,5 +1,5 @@
 //! Replays the recordings of the `common/` modules ported in this crate
-//! (ADR-020). `bun rust/parity/cli.ts unit record <module> --tests <its
+//! (ADR-020). `bun parity/cli.ts unit record <module> --tests <its
 //! tests> --inputs tests/inputs/common/<module>.jsonl --out tests/cases/common/<module>`
 //! writes each recording, and every case must match here. Arguments are read
 //! with the readers of `garcon_cases`.

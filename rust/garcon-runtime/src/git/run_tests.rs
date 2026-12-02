@@ -211,7 +211,7 @@ async fn readonly_git_disables_optional_locks_without_changing_default_environme
 }
 
 // The original's Bun.spawn refuses executable text without a shebang, as musl does; glibc's
-// execvp retries it through sh. Recorded in rust/parity/known-differences.md.
+// execvp retries it through sh. Recorded in parity/known-differences.md.
 #[cfg(target_os = "linux")]
 #[tokio::test]
 async fn a_shebang_less_git_on_path_runs_on_glibc_and_is_refused_on_musl() {

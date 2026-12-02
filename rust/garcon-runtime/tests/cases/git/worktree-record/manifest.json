@@ -1,7 +1,7 @@
 {
   "module": "server/runtime/git/worktree-record.ts",
   "tests": [
-    "rust/parity/fixtures/git/pure.cases.ts"
+    "parity/fixtures/git/pure.cases.ts"
   ],
   "inputs": null,
   "guards": [],

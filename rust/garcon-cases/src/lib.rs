@@ -1,6 +1,6 @@
 //! Replays unit cases recorded from the TypeScript original (ADR-020).
 //!
-//! `bun rust/parity/cli.ts unit record` writes what the original's tests made
+//! `bun parity/cli.ts unit record` writes what the original's tests made
 //! its exported functions do, with trap inputs added, as `cases.jsonl` and a
 //! `manifest.json` holding the case file's SHA-256. A ported crate's test
 //! hands that directory to [`replay`] with a dispatcher that calls the ported

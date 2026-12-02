@@ -3,9 +3,9 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parsePrimaryWsServerMessage } from '../../../common/ws-protocol.js';
-import { commandBuild, originalBuild, startServer } from '../../parity/src/environment.js';
-import tags from '../../parity/scenarios/chat-tags.json';
-import parents from '../../parity/scenarios/chat-parent.json';
+import { commandBuild, originalBuild, startServer } from '../../../parity/src/environment.js';
+import tags from '../../../parity/scenarios/chat-tags.json';
+import parents from '../../../parity/scenarios/chat-parent.json';
 
 const root = fileURLToPath(new URL('../../..', import.meta.url));
 const chatId = '1000000000000001';

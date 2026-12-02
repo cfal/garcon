@@ -48,7 +48,7 @@ Its `app record --http` cannot seed Garcon's credentials, authenticate, drive
 the WebSocket protocol, or isolate config, workspace, project, and home
 directories per run.
 
-Decision: `rust/parity` implements the same model for Garcon: two recording
+Decision: `parity` implements the same model for Garcon: two recording
 runs per scenario, run-to-run differences as wildcards, stable placeholders for
 per-start and volatile values, generated trap variants, and deterministic
 reports. Instead of rust-anything's source fingerprint, CI replays the original
@@ -123,7 +123,7 @@ rebuild.
 
 Decision: The controller reads the asset root from `GARCON_WEB_BUILD_DIR`,
 defaulting to `<install>/web/build`, and the front door honors the same
-variable. The harness points both at `rust/parity/fixtures/web-build`, a small
+variable. The harness points both at `parity/fixtures/web-build`, a small
 committed build covering the shell template, the manifest, and every asset
 type and cache rule.
 
@@ -328,7 +328,7 @@ Context: Some recorded behavior follows from Bun and not from design: the
 routing accidents of ADR-004 and the range framing of ADR-005.
 
 Decision: The port does not reproduce them. Each case that then differs is
-listed in `rust/parity/known-differences.json` with its reason and the Rust
+listed in `parity/known-differences.json` with its reason and the Rust
 result; the replay passes such a case only with exactly that result, and fails
 once it no longer differs. The list is reviewed by the user at the lift.
 Everything else keeps the bar of ADR-002, including error codes and error
@@ -746,10 +746,10 @@ continuations, three settled awaits deep, drained before the second callback.
 That is a real runtime difference, not a guarantee that independent work
 will run in the same order across executions.
 
-The [Local strict pilot](parity/evidence/458d54ebcf1a07a68e59c596ffda0e9420bd4505/local-receive-order-pilot.md)
+The [Local strict pilot](../parity/evidence/458d54ebcf1a07a68e59c596ffda0e9420bd4505/local-receive-order-pilot.md)
 found 29 stable and 4 unstable original titles. Native reordered 28 of the
 29 stable titles while the default projection matched. The
-[release follow-up at `2d5b424dd`](parity/evidence/458d54ebcf1a07a68e59c596ffda0e9420bd4505/local-receive-order-2d5b424dd.md)
+[release follow-up at `2d5b424dd`](../parity/evidence/458d54ebcf1a07a68e59c596ffda0e9420bd4505/local-receive-order-2d5b424dd.md)
 matched 27 of 29 without changing the goldens. Across the seven-suite
 Local and remote survey, Bun itself changed order in 52 of 123 lane/title
 pairs. The [seven-suite integration snapshot](https://github.com/cfal/garcon/commit/1920bb3ec210696f79ff37e9e86c552dd52b4f29)
@@ -836,7 +836,7 @@ is diagnostic after a terminal for the same correlated turn on the same chat and
 socket. It is reported with the turn and error, and left out of all projections
 before recording or comparing. A first failure or a second `agent-run-finished`
 stays compared. Rust must not publish the extra failure; see the
-[accepted one-terminal contract](parity/known-differences.md#release-and-transport-behavior).
+[accepted one-terminal contract](../parity/known-differences.md#release-and-transport-behavior).
 
 **Search status (A3).** Each implementation publishes phase edges at once
 and coalesces same-phase progress for 250 ms. An immediately repeated
@@ -916,7 +916,7 @@ and keeps the first sample's literal values. Comparison applies both checks
 against the stored values, so exchanging the estimates fails even within
 the tolerance. The exception is keyed to the two suite names, the compaction
 row type, and these fields. New Pi suites need an explicit entry in
-[`pi-compaction-estimates.ts`](parity/src/pi-compaction-estimates.ts); other
+[`pi-compaction-estimates.ts`](../parity/src/pi-compaction-estimates.ts); other
 suites compare the estimates exactly. Only broadcast rows are aligned.
 A compaction row in a reload reply would compare exactly; no golden records
 one today.
@@ -936,7 +936,7 @@ contract failures at their owning boundaries.
 Consequences: Strict receive-order traces remain a discovery tool alongside
 ADR-020's existing checks. Classify each difference: fix contract failures;
 record harmless variations once under
-[Accepted interleaving](parity/known-differences.md#accepted-interleaving),
+[Accepted interleaving](../parity/known-differences.md#accepted-interleaving),
 not as per-title parity requirements. Passing a strict sample does not prove
 that other schedules preserve the contract; use held tests for the required
 order where possible.

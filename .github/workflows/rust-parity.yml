@@ -50,7 +50,7 @@ jobs:
         run: bun install --cwd integration-tests --frozen-lockfile
 
       - name: Check the lift difference inventory
-        run: bun test --max-concurrency=1 rust/parity/src/__tests__/known-differences-inventory.test.ts
+        run: bun test --max-concurrency=1 parity/src/__tests__/known-differences-inventory.test.ts
 
       - name: Check Rust formatting
         run: cargo fmt --manifest-path rust/Cargo.toml --all --check
@@ -112,7 +112,7 @@ jobs:
       - name: Run native smoke suites
         env:
           GARCON_SMOKE_RELEASE_DIR: ${{ github.workspace }}/rust/target/dist
-        run: bash rust/parity/native-smoke-stage.sh
+        run: bash parity/native-smoke-stage.sh
 
       - name: Install the x86-64 musl toolchain
         run: |
@@ -155,7 +155,7 @@ jobs:
         run: bun run parity:replay
 
       - name: Replay recordings against the native controller
-        run: bun rust/parity/cli.ts replay --build rust/target/dist/garcon-server --report rust/parity/replay-report-native.md
+        run: bun parity/cli.ts replay --build rust/target/dist/garcon-server --report parity/replay-report-native.md
 
       - name: Check the committed native replay report
-        run: git diff --exit-code rust/parity/replay-report-native.md
+        run: git diff --exit-code parity/replay-report-native.md

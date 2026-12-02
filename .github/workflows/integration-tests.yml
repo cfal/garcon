@@ -103,7 +103,7 @@ jobs:
         if: ${{ matrix.execution_backend != 'in-process' && matrix.suite.script }}
         env:
           GARCON_TEST_EXECUTION_BACKEND: ${{ matrix.execution_backend }}
-        run: bun rust/parity/cli.ts traces coverage --junit "$RUNNER_TEMP/server-lane.xml" "$RUNNER_TEMP/traces"
+        run: bun parity/cli.ts traces coverage --junit "$RUNNER_TEMP/server-lane.xml" "$RUNNER_TEMP/traces"
 
       - name: Upload server integration diagnostics
         if: ${{ failure() }}

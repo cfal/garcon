@@ -1,21 +1,21 @@
 {
   "module": "server/runtime/git/working-path-token.ts",
   "tests": [
-    "rust/parity/fixtures/git/pure.cases.ts"
+    "parity/fixtures/git/pure.cases.ts"
   ],
   "inputs": null,
   "guards": [
     {
       "fn": "changedWorkingPathTokens",
       "argument": 0,
-      "guard": "rust/parity/fixtures/git/guards.ts#pathTokens",
+      "guard": "parity/fixtures/git/guards.ts#pathTokens",
       "dropped": 6,
       "kept": 36
     },
     {
       "fn": "changedWorkingPathTokens",
       "argument": 1,
-      "guard": "rust/parity/fixtures/git/guards.ts#pathTokens",
+      "guard": "parity/fixtures/git/guards.ts#pathTokens",
       "dropped": 4,
       "kept": 24
     }

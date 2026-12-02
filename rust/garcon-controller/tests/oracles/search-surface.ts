@@ -49,7 +49,7 @@ async function probe() {
       process.env.GARCON_TEST_CONTROLLER = controller;
       const server = await GarconProcess.start({
         repoRoot, workspaceDir, projectDir, configDir, homeDir,
-        environment: { GARCON_WEB_BUILD_DIR: join(repoRoot, 'rust/parity/fixtures/web-build') },
+        environment: { GARCON_WEB_BUILD_DIR: join(repoRoot, 'parity/fixtures/web-build') },
       });
       try {
         const request = async (suffix: string, body?: unknown) => {

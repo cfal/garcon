@@ -116,11 +116,11 @@ import {
 import { Deferred, withTimeout } from './deferred.js';
 import { INTEGRATION_ANTHROPIC_API_KEY } from './anthropic-test-contract.js';
 import { INTEGRATION_OPENAI_API_KEY } from './openai-test-contract.js';
-import type { ClientTrace } from '../../rust/parity/src/trace-sink.js';
-import type { Json } from '../../rust/parity/src/wildcard.js';
+import type { ClientTrace } from '../../parity/src/trace-sink.js';
+import type { Json } from '../../parity/src/wildcard.js';
 
 const traceDirectory = process.env.GARCON_TEST_TRACE_DIR;
-const traceTools = traceDirectory ? await import('../../rust/parity/src/trace-sink.js') : null;
+const traceTools = traceDirectory ? await import('../../parity/src/trace-sink.js') : null;
 if (traceTools) await traceTools.installTraceTestContext();
 
 export interface HttpExchange {

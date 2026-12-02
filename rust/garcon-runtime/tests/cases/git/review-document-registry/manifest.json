@@ -1,21 +1,21 @@
 {
   "module": "server/runtime/git/review-document-registry.ts",
   "tests": [
-    "rust/parity/fixtures/git/pure.cases.ts"
+    "parity/fixtures/git/pure.cases.ts"
   ],
   "inputs": null,
   "guards": [
     {
       "fn": "registeredWorkbenchFile",
       "argument": 0,
-      "guard": "rust/parity/fixtures/git/guards.ts#workbenchFile",
+      "guard": "parity/fixtures/git/guards.ts#workbenchFile",
       "dropped": 20,
       "kept": 60
     },
     {
       "fn": "registeredTreeDiffFile",
       "argument": 0,
-      "guard": "rust/parity/fixtures/git/guards.ts#treeDiffFile",
+      "guard": "parity/fixtures/git/guards.ts#treeDiffFile",
       "dropped": 30,
       "kept": 60
     }

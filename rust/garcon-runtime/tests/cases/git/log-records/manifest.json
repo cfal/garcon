@@ -1,14 +1,14 @@
 {
   "module": "server/runtime/git/log-records.ts",
   "tests": [
-    "rust/parity/fixtures/git/pure.cases.ts"
+    "parity/fixtures/git/pure.cases.ts"
   ],
   "inputs": null,
   "guards": [
     {
       "fn": "nulRecords",
       "argument": 1,
-      "guard": "rust/parity/fixtures/git/guards.ts#recordWidth",
+      "guard": "parity/fixtures/git/guards.ts#recordWidth",
       "dropped": 26,
       "kept": 8
     }

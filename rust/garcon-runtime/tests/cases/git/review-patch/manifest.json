@@ -2,14 +2,14 @@
   "module": "server/runtime/git/review-patch.ts",
   "tests": [
     "server/runtime/git/__tests__/review-patch.test.js",
-    "rust/parity/fixtures/git/pure.cases.ts"
+    "parity/fixtures/git/pure.cases.ts"
   ],
   "inputs": null,
   "guards": [
     {
       "fn": "limitedPatchFileBody",
       "argument": 2,
-      "guard": "rust/parity/fixtures/git/guards.ts#limitReason",
+      "guard": "parity/fixtures/git/guards.ts#limitReason",
       "dropped": 8,
       "kept": 0
     }

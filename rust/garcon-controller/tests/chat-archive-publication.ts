@@ -4,8 +4,8 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseSetChatOrderStateResponse } from '../../../common/chat-order-contracts.js';
 import { parsePrimaryWsServerMessage } from '../../../common/ws-protocol.js';
-import { commandBuild, originalBuild, startServer } from '../../parity/src/environment.js';
-import scenario from '../../parity/scenarios/chat-archive.json';
+import { commandBuild, originalBuild, startServer } from '../../../parity/src/environment.js';
+import scenario from '../../../parity/scenarios/chat-archive.json';
 
 const repoRoot = fileURLToPath(new URL('../../..', import.meta.url));
 const chatId = '1000000000000001';

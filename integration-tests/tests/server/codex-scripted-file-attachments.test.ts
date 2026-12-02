@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { dirname } from 'node:path';
-import { aliasTraceFixture } from '../../../rust/parity/src/trace-sink.js';
+import { aliasTraceFixture } from '../../../parity/src/trace-sink.js';
 import {
   codexAssistantMessage,
   codexExecCommandCall,

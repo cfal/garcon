@@ -1,35 +1,35 @@
 {
   "module": "server/runtime/git/review-diff-batch.ts",
   "tests": [
-    "rust/parity/fixtures/git/pure.cases.ts"
+    "parity/fixtures/git/pure.cases.ts"
   ],
   "inputs": null,
   "guards": [
     {
       "fn": "loadedGitReviewBodyTotals",
       "argument": 0,
-      "guard": "rust/parity/fixtures/git/guards.ts#patchBodies",
+      "guard": "parity/fixtures/git/guards.ts#patchBodies",
       "dropped": 28,
       "kept": 60
     },
     {
       "fn": "isGitReviewCollectionLimitBody",
       "argument": 0,
-      "guard": "rust/parity/fixtures/git/guards.ts#onePatchBody",
+      "guard": "parity/fixtures/git/guards.ts#onePatchBody",
       "dropped": 29,
       "kept": 60
     },
     {
       "fn": "limitGitReviewResponseBodies",
       "argument": 0,
-      "guard": "rust/parity/fixtures/git/guards.ts#patchBodies",
+      "guard": "parity/fixtures/git/guards.ts#patchBodies",
       "dropped": 27,
       "kept": 60
     },
     {
       "fn": "planReviewDiffBatches",
       "argument": 0,
-      "guard": "rust/parity/fixtures/git/guards.ts#registeredFiles",
+      "guard": "parity/fixtures/git/guards.ts#registeredFiles",
       "dropped": 30,
       "kept": 60
     }

@@ -31,7 +31,7 @@ fn read_file(path: &Path) -> Result<Vec<u8>, String> {
     fs::read(path).map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
             format!(
-                "{} not found; run `bun rust/parity/cli.ts unit record`",
+                "{} not found; run `bun parity/cli.ts unit record`",
                 path.display()
             )
         } else {

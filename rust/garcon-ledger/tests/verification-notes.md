@@ -20,7 +20,7 @@ The [paired storage probe](../src/store/close_tests/diagnostic_tests.rs)
 executes the [Bun oracle](oracles/storage-warning-privacy.ts). The
 [native generic history probe](../../garcon-http/src/routes/transcript_history_error.rs)
 exercises the same route error boundary. The two operator-visible log content
-differences are pending in [known differences](../../parity/known-differences.md#release-and-transport-behavior).
+differences are pending in [known differences](../../../parity/known-differences.md#release-and-transport-behavior).
 The raw errors above are not credited as a complete typed-warning proof;
 the shared generic history and handoff warning gaps remain in the [CTS map](cts-coverage.md).
 
@@ -30,7 +30,7 @@ the shared generic history and handoff warning gaps remain in the [CTS map](cts-
 | --- | --- |
 | [Stored replay](storage/replay_views.rs#L197) and [held anchor reads](../src/store/anchors/tests.rs#L103) | The tests await the returned page or an addressed hold, then change the committed view or frontier. Neither infers completion from identical reads. |
 | [Native Reload suite](../../../integration-tests/tests/server/native-transcript-reload.test.ts#L45) | Turn terminals, a named history row, the persisted session ID, and addressed socket and page outcomes delimit reads. The bounded polling helper waits for the required assistant row, not stable pages. |
-| [Reconnect suite](../../../integration-tests/tests/server/reconnect-transcript.test.ts#L344) and [continuation recording](../../parity/scenarios/chat-ledger-replay-continuation.json) | Exact subscribed frames and a returned watermark/cursor determine completion and replay scope. The recording reuses the captured numeric continuation after restart. |
+| [Reconnect suite](../../../integration-tests/tests/server/reconnect-transcript.test.ts#L344) and [continuation recording](../../../parity/scenarios/chat-ledger-replay-continuation.json) | Exact subscribed frames and a returned watermark/cursor determine completion and replay scope. The recording reuses the captured numeric continuation after restart. |
 | [Activity recovery](../../../integration-tests/tests/server/chat-activity-recovery.test.ts#L22) and [repeated handoff](../../../integration-tests/tests/server/repeated-agent-handoff.test.ts#L46) | Waits target actual terminal/socket observations, a durable ownership journal fact, or named history content; bounded predicate polling is not an equal-pages heuristic. |
 
 The [core static guard](../../../scripts/__tests__/integration-assertions.test.js)
@@ -76,7 +76,7 @@ unit-tier collision evidence, not a claim about authentic duplicate IDs.
   presentation, replay and producer assertions use substrings for diagnostic
   text or sentinel exclusion, not to identify a durable occurrence (TEST.03).
 - The [pinned-prefix test](storage/replay_views.rs#L259) drives explicit
-  continuation and the final ownership fence; [the continuation recording](../../parity/golden/chat-ledger-replay-continuation.json)
+  continuation and the final ownership fence; [the continuation recording](../../../parity/golden/chat-ledger-replay-continuation.json)
   captures a real page, settles the append, restarts, and separately checks
   the fixed suffix and post-watermark catch-up (TEST.05).
 - The pre-existing startup test polls [actual trash removal](storage/activity_startup.rs#L185)

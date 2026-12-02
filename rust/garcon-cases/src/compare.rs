@@ -1,5 +1,5 @@
 //! Structural comparison of a recorded result with a port's result, with the
-//! rules of `rust/parity/src/wildcard.ts`: a string that contains `[..]`
+//! rules of `parity/src/wildcard.ts`: a string that contains `[..]`
 //! matches any run of characters in place
 //! of it, while a string that is exactly `[..]` matches any value. Where both
 //! recording runs varied the same way, a wildcard is written with its shape:

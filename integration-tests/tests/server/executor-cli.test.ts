@@ -20,7 +20,7 @@ import { cliRuntimeFile, type RuntimeSelection } from '../../../common/cli-runti
 import { cliEnvironment } from '../../support/cli-environment.js';
 import { throwingRejectionOf } from '../../support/promise-assertions.js';
 import { backendsForTrace } from '../../support/execution-backend.js';
-import { aliasTraceFixture } from '../../../rust/parity/src/trace-sink.js';
+import { aliasTraceFixture } from '../../../parity/src/trace-sink.js';
 
 const CLI_ARGV = cliCommand();
 const CLI = CLI_ARGV.map(shellQuote).join(' ');

@@ -39,7 +39,7 @@
         "happy-dom": "^21.0.4",
       },
     },
-    "rust/parity": {
+    "parity": {
       "name": "@garcon/parity",
       "version": "0.1.0",
       "dependencies": {
@@ -534,7 +534,7 @@
 
     "@garcon/common": ["@garcon/common@workspace:common"],
 
-    "@garcon/parity": ["@garcon/parity@workspace:rust/parity"],
+    "@garcon/parity": ["@garcon/parity@workspace:parity"],
 
     "@garcon/server": ["@garcon/server@workspace:server"],
 

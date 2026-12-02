@@ -39,7 +39,7 @@ impl Server {
             .env("HOME", root.path().join("home"))
             .env(
                 "GARCON_WEB_BUILD_DIR",
-                concat!(env!("CARGO_MANIFEST_DIR"), "/../parity/fixtures/web-build"),
+                concat!(env!("CARGO_MANIFEST_DIR"), "/../../parity/fixtures/web-build"),
             )
             .env("GARCON_RS_TEST_PANIC_SITE", format!("{fault}:1"))
             .args(["--port", "0", "--bind-address", "0.0.0.0", "--disable-auth"])

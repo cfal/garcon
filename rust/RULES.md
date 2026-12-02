@@ -10,7 +10,7 @@ pin existing behavior; they do not prescribe the shape of new Rust modules.
   when input is invalid in two ways, the first error is part of the contract.
 - Review intentional behavior changes explicitly. Update the contract and its
   tests together, and record a reviewed divergence from the reference in the
-  [known-difference inventory](parity/known-differences.md) when applicable.
+  [known-difference inventory](../parity/known-differences.md) when applicable.
 
 ## Crates
 
@@ -351,7 +351,7 @@ pin existing behavior; they do not prescribe the shape of new Rust modules.
   rerun commands, and coverage citations in the same change. Filter by the
   module prefix after `--` to preserve a former target's test selection;
   selecting the consolidated binary alone runs its other modules too.
-- A disposition row states what is true, and `rust/parity/src/unit-coverage.ts`
+- A disposition row states what is true, and `parity/src/unit-coverage.ts`
   checks it. `tests`, `recording` and `suite` mean every original title is
   covered and every cited Rust test, case directory and suite file exists.
   A row that still names an open title is `partial`. A title that cannot be

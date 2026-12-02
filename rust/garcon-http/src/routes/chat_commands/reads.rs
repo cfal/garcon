@@ -306,7 +306,7 @@ mod tests {
                 let (reply, ()) = tokio::join!(inspect, delete);
                 let reply = reply.unwrap();
                 let recording: Value = garcon_js::json::from_str(include_str!(
-                    "../../../../parity/golden/chat-controls-seeded.json"
+                    "../../../../../parity/golden/chat-controls-seeded.json"
                 ))
                 .unwrap();
                 let expected = &recording["cases"]

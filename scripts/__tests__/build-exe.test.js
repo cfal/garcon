@@ -95,7 +95,7 @@ describe('Rust packaging', () => {
       .toContain(`bun scripts/smoke-rust-processes.js ${binaries} --static-executor "$binary"`);
     expect(run('Replay recordings against the original').run).toBe('bun run parity:replay');
     expect(run('Replay recordings against the native controller').run)
-      .toBe(`bun rust/parity/cli.ts replay --build ${binaries}/garcon-server --report rust/parity/replay-report-native.md`);
+      .toBe(`bun parity/cli.ts replay --build ${binaries}/garcon-server --report parity/replay-report-native.md`);
     expect(JSON.stringify(packaging)).not.toContain('target/release');
     const tests = workflow.jobs['rust-parity'].steps.filter((step) => step.run?.startsWith('cargo test'));
     expect(tests.length).toBeGreaterThan(0);

@@ -1,6 +1,6 @@
 //! The demonstration of ADR-020's unit level: `common/base-path.ts` ported
 //! here and replayed against its recording in `cases/common/base-path`, which
-//! `bun rust/parity/cli.ts unit record common/base-path.ts --tests
+//! `bun parity/cli.ts unit record common/base-path.ts --tests
 //! common/__tests__/base-path.test.js --out rust/garcon-cases/tests/cases/common/base-path`
 //! writes.
 
@@ -201,7 +201,7 @@ fn a_result_that_differs_fails_on_that_field() {
 }
 
 #[test]
-#[should_panic(expected = "not found; run `bun rust/parity/cli.ts unit record`")]
+#[should_panic(expected = "not found; run `bun parity/cli.ts unit record`")]
 fn a_missing_recording_fails() {
     let empty = tempfile::tempdir().expect("a temporary directory");
     replay(empty.path(), dispatch);

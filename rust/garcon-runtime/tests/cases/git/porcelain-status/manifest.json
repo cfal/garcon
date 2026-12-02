@@ -2,7 +2,7 @@
   "module": "server/runtime/git/porcelain-status.ts",
   "tests": [
     "server/runtime/git/__tests__/porcelain-status.test.js",
-    "rust/parity/fixtures/git/pure.cases.ts"
+    "parity/fixtures/git/pure.cases.ts"
   ],
   "inputs": null,
   "guards": [],

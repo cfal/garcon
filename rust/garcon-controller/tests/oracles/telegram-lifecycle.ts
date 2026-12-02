@@ -5,7 +5,7 @@
 // the scenario releases them. An observation calls a handler done only once it
 // has settled, and reads what the store kept from notifications.json.
 //
-//   bun rust/parity/cli.ts unit record rust/garcon-controller/tests/oracles/telegram-lifecycle.ts \
+//   bun parity/cli.ts unit record rust/garcon-controller/tests/oracles/telegram-lifecycle.ts \
 //     --inputs rust/garcon-controller/tests/inputs/telegram-lifecycle.jsonl \
 //     --out rust/garcon-controller/tests/cases/telegram-lifecycle
 import { promises as fs } from 'fs';

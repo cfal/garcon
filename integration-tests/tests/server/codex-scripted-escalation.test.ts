@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { shellQuote } from '../../../cli/shell-quote.js';
 import type { ChatProcessingUpdatedMessage, ChatSessionCreatedMessage } from '../../../common/ws-events.js';
-import { aliasTraceFixture, registerCodexReadlineMarker } from '../../../rust/parity/src/trace-sink.js';
+import { aliasTraceFixture, registerCodexReadlineMarker } from '../../../parity/src/trace-sink.js';
 import {
   assistantContents,
   countUserContent,

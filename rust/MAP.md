@@ -40,15 +40,15 @@ check the role split and other architectural constraints.
 | Evidence | Where to find it | What it establishes |
 | --- | --- | --- |
 | Unit tests and recorded calls | Crate-local tests, `tests/cases/` and `tests/unit-coverage.md` | Typed results, errors, format and local invariants for the tested inputs. The coverage tables link reference titles to evidence or name gaps. |
-| Public scenarios | [Scenario definitions](parity/scenarios/), [goldens](parity/golden/) and [parity CLI](parity/cli.ts) | HTTP status, contract headers, bodies, WebSocket exchanges and durable snapshots for the recorded scenarios. |
+| Public scenarios | [Scenario definitions](../parity/scenarios/), [goldens](../parity/golden/) and [parity CLI](../parity/cli.ts) | HTTP status, contract headers, bodies, WebSocket exchanges and durable snapshots for the recorded scenarios. |
 | Shared integrations | [Server and browser suites](../integration-tests/tests/), [suite runner](README.md#test-and-verify) | Assertion outcomes and launch evidence for the roles exercised, on Local and both executor dial directions where applicable. |
 | Provider compatibility | [SACS](../integration-tests/tests/sacs/) and scripted provider suites | Shared capabilities and provider behavior using deterministic fixtures; not a claim about every live provider or model. |
-| Strict traces | [Lane goldens](parity/suite-traces/), [provenance guide](parity/README.md), [unstable original registry](parity/trace-unstable.json) | Payloads and required order per chat and socket for the titles with strict goldens. A stale golden or an excluded title is not a match. |
-| Original-only tests | [Exact title registry](parity/suite-original-only.json) and [native counterparts](parity/suite-native-counterparts.json) | What depends on reference-only injection and which Rust tests cover it. A counterpart is not a matching two-stack run. |
-| Verification limits | [Coverage gaps](parity/coverage-gaps.md), [load-sensitive cases](parity/load-sensitive-tests.md), [known differences](parity/known-differences.md) | What remains unverified, which checks are timing-sensitive, and which differences have a recorded disposition. |
-| Performance | [Benchmark driver](parity/bench.ts) and `garcon-bench` | Process, request and workload measurements, not a parity check. Compare `dist` builds on an otherwise idle host. |
+| Strict traces | [Lane goldens](../parity/suite-traces/), [provenance guide](../parity/README.md), [unstable original registry](../parity/trace-unstable.json) | Payloads and required order per chat and socket for the titles with strict goldens. A stale golden or an excluded title is not a match. |
+| Original-only tests | [Exact title registry](../parity/suite-original-only.json) and [native counterparts](../parity/suite-native-counterparts.json) | What depends on reference-only injection and which Rust tests cover it. A counterpart is not a matching two-stack run. |
+| Verification limits | [Coverage gaps](../parity/coverage-gaps.md), [load-sensitive cases](../parity/load-sensitive-tests.md), [known differences](../parity/known-differences.md) | What remains unverified, which checks are timing-sensitive, and which differences have a recorded disposition. |
+| Performance | [Benchmark driver](../parity/bench.ts) and `garcon-bench` | Process, request and workload measurements, not a parity check. Compare `dist` builds on an otherwise idle host. |
 
-[Archived reports](parity/evidence/) apply to the source and build recorded
+[Archived reports](../parity/evidence/) apply to the source and build recorded
 in each report. They are not a substitute for tests of a current change.
 The [ledger conformance map](garcon-ledger/tests/cts-coverage.md) maps the
 transcript contract's individual requirements to their evidence.
@@ -62,7 +62,7 @@ inventories above to find coverage gaps and known differences.
 
 ## Decisions waiting on the user
 
-1. **Provider output:** Keep [early typed validation](parity/known-differences.md#open-questions-from-map) of malformed Claude arrays, Codex usage totals and ACP session IDs, or carry unchecked values to the shared parser? The recommendation is to keep typed validation.
+1. **Provider output:** Keep [early typed validation](../parity/known-differences.md#open-questions-from-map) of malformed Claude arrays, Codex usage totals and ACP session IDs, or carry unchecked values to the shared parser? The recommendation is to keep typed validation.
 2. **Existing fork target:** [Bun deletes an existing target after exclusive creation fails](../server-agents/common/src/forking/fork-jsonl.ts#L479); [Rust takes ownership only after creation succeeds](garcon-agents-common/src/forking/fork_jsonl.rs#L628). Keep the native behavior and decide whether to correct Bun too.
 3. **Older workspaces (ADR-014, ADOPT.09):** Confirm [refusal with a one-time upgrade through Garcon 0.4.2](DECISIONS.md#adr-014-only-current-version-workspaces) instead of porting old migrations. The [current-format adoption evidence](garcon-ledger/tests/cts-coverage.md#L394) is in place; this closes ADOPT.09.
 4. **Allocator:** No server-level stall was observed. Keep the allocator and run the [fork timing test](garcon-agent-claude/src/fork_transcript/tests/long.rs#L126) in its own process; the [mounted long-chat check](../integration-tests/tests/server/long-chat-responsiveness.test.ts#L23) covers server responsiveness.
@@ -70,7 +70,7 @@ inventories above to find coverage gaps and known differences.
 6. **Same-view restart (A07):** Approve resetting the shared SPA's resend opt-out after a confirmed restart even when the view ID is unchanged. The [server test](../integration-tests/tests/server/persistence-lifecycle.test.ts#L325) shows both controllers already recompute the candidates.
 7. **Redaction on both stacks (OBS.01, TEST.09):** [Handoff compaction](garcon-ledger/tests/cts-coverage.md#L546) echoes prompt text in warnings and the 502; the [generic history-read log](garcon-ledger/tests/verification-notes.md#permanent-warnings-tlv5-obs01) echoes its cause. The audit found raw error text at 50 of 119 warning paths on at least one stack; both rows stay partial pending the redaction decision.
 8. **Unowned Codex completions (L07.05):** Both stacks [drop raw unowned completions silently](garcon-ledger/tests/cts-coverage.md#L311). Decide whether to add a pinned, content-free warning to both.
-9. **Known differences:** Review [JSON depth, 3,072 versus 40,000](parity/known-differences.md#L50), the [audit-row lone surrogate](parity/known-differences.md#L89), and the [two rejected-upload 413 behaviors, ACP exit drain, and ledger staging/deletion log detail](parity/known-differences.md#release-and-transport-behavior).
+9. **Known differences:** Review [JSON depth, 3,072 versus 40,000](../parity/known-differences.md#L50), the [audit-row lone surrogate](../parity/known-differences.md#L89), and the [two rejected-upload 413 behaviors, ACP exit drain, and ledger staging/deletion log detail](../parity/known-differences.md#release-and-transport-behavior).
     Rust allows ACP up to 100 ms to drain where Bun never waits; an exact Unix drain is possible, but Windows would need a separate mechanism.
 10. **Test rigor (OBS.04, TEST.01-05, TEST.08):** Non-blocking for the port unless an audit exposes a native difference. [TEST.03](garcon-ledger/tests/cts-coverage.md#L540) still has 27 browser-suite content-identity assertions to convert.
 11. **Process:** Allow a scratch branch for [Windows CI](../.github/workflows/rust-windows.yml) iteration under the [worktree policy](DECISIONS.md#adr-025-each-session-works-in-its-own-worktree)? Rename ["planted bug"](RULES.md#tests) to "mutation check"?

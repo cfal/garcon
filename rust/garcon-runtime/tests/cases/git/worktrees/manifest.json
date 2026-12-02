@@ -1,7 +1,7 @@
 {
   "module": "server/runtime/git/worktrees.ts",
   "tests": [
-    "rust/parity/fixtures/git/pure.cases.ts"
+    "parity/fixtures/git/pure.cases.ts"
   ],
   "inputs": null,
   "guards": [],
@@ -12,7 +12,7 @@
       "path": "$.args[0]",
       "type": "an invalid Date",
       "where": "args",
-      "at": "rust/parity/fixtures/git/pure.cases.ts:117:10",
+      "at": "parity/fixtures/git/pure.cases.ts:117:10",
       "fn": "serializeWorktreeMtime",
       "count": 1
     }

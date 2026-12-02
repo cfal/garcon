@@ -75,7 +75,7 @@ with thin LTO and one codegen unit, unwinding kept for panic containment, and
 debug info and symbol stripping at the release defaults, so backtraces still
 name functions. The host bundle, the static executor package and the
 Docker image's Rust stage build it into `target/dist/` (or
-`target/<triple>/dist/`), and the [benchmark driver](parity/bench.ts) reads
+`target/<triple>/dist/`), and the [benchmark driver](../parity/bench.ts) reads
 that directory. Tests, the parity gate and source launches stay on `release`,
 which links each test binary much faster. The CI `rust-dist` job runs the
 smoke stage and both replays against the `dist` binaries.
@@ -137,14 +137,14 @@ that exercises the behavior, then run the relevant boundary checks:
   build in the default target directory, `bun run parity:replay:native` checks
   the native server. The scenarios cover recorded HTTP, WebSocket and on-disk
   behavior. A feature without a scenario is not proven by a green replay.
-  See [the parity CLI](parity/cli.ts) for custom binaries and reports.
+  See [the parity CLI](../parity/cli.ts) for custom binaries and reports.
 - **Integration and traces:** Build the release binaries before comparing
   implementations. Run `bun install --cwd integration-tests --frozen-lockfile`.
   The suite runner's stack fields are controller, worker and CLI in that order;
   the lanes are Local, controller-dials and worker-dials.
 
 ```sh
-parity=rust/parity/cli.ts
+parity=parity/cli.ts
 bun "$parity" suites --lanes local,controller-dials,worker-dials \
   --left original,original,original --right rust,rust,rust \
   --report suite-outcomes.md tests/server/persistence-lifecycle.test.ts
@@ -156,7 +156,7 @@ launched. Shared failures, skips, incomplete runs and missing role coverage
 are not evidence of equality. Suite traces compare recorded payloads and
 contract order per chat and socket; incidental receive order is diagnostic
 ([ADR-033](DECISIONS.md#adr-033-match-contract-order-not-scheduler-order)).
-See [trace provenance](parity/README.md) for recording and verifying goldens.
+See [trace provenance](../parity/README.md) for recording and verifying goldens.
 When archiving a comparison, record the source and launch set. Keep the first
 failure and its raw artifacts intact; save any rerun separately.
 For a provider change, also run its compatibility suite (SACS) and scripted
@@ -166,7 +166,7 @@ provider tests where available, not a live credential-backed substitute.
 
 The crate-level `tests/unit-coverage.md` tables map reference tests to Rust tests,
 recordings, integration suites, or explicit gaps and exemptions.
-`bun test rust/parity/src/__tests__/unit-coverage.test.ts` checks the inventory
+`bun test parity/src/__tests__/unit-coverage.test.ts` checks the inventory
 and the cited targets, not whether a cited test's assertions are sufficient.
 Update the table when moving tests or changing what a title covers.
 
@@ -183,7 +183,7 @@ Update the table when moving tests or changing what a title covers.
   Run the [protocol review gate](../scripts/protocol-review-gate.ts).
 - Add a failing witness at the affected boundary. Do not edit a golden to
   hide a regression; record intentional changes or document reviewed
-  exceptions in [known differences](parity/known-differences.md). Keep real
+  exceptions in [known differences](../parity/known-differences.md). Keep real
   transcripts, credentials and raw captures out of the repository.
 - Keep the controller and worker event loops responsive. Use bounded work or
   a worker for transcript-sized operations, and join admitted persistence

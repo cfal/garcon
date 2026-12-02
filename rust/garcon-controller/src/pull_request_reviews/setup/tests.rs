@@ -800,8 +800,8 @@ fn rejects_an_http_golden_case_without_a_status() {
 #[tokio::test]
 async fn original_review_scenario_matches_the_injected_native_http_handlers() {
     LocalSet::new().run_until(async {
-        let source = include_str!("../../../../parity/scenarios/pull-request-reviews.json");
-        let raw = include_str!("../../../../parity/golden/pull-request-reviews.json");
+        let source = include_str!("../../../../../parity/scenarios/pull-request-reviews.json");
+        let raw = include_str!("../../../../../parity/golden/pull-request-reviews.json");
         let exchanges = recorded_http_exchanges(source, raw);
         let root = tempfile::tempdir().unwrap();
         let (reviews, _, gh) = fixture(root.path(), false);

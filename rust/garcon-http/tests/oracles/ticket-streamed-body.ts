@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
 import { createConnection } from 'node:net';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { originalBuild, type ServerBuild } from '../../../parity/src/environment.js';
+import { originalBuild, type ServerBuild } from '../../../../parity/src/environment.js';
 
 // Run from the repository root with the pinned Bun, strace, and a garcon-server binary.
 const binary = process.argv[2];
@@ -33,7 +33,7 @@ async function start(build: ServerBuild, root: string, httpBodyLimit: number) {
     cwd: repo,
     env: {
       HOME: home, PATH: process.env.PATH ?? '', LANG: 'C.UTF-8', TZ: 'UTC',
-      GARCON_WEB_BUILD_DIR: join(repo, 'rust/parity/fixtures/web-build'),
+      GARCON_WEB_BUILD_DIR: join(repo, 'parity/fixtures/web-build'),
       GARCON_HTTP_IDLE_TIMEOUT_SECONDS: '2',
       GARCON_MAX_REQUEST_BODY_SIZE: String(httpBodyLimit),
     },

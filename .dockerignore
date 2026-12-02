@@ -5,8 +5,8 @@ native/**
 !native/package.json
 rust/target
 rust/*/tests/cases
-rust/parity/**
-!rust/parity/package.json
+parity/**
+!parity/package.json
 dist
 out
 .idea
