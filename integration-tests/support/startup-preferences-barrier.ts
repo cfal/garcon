@@ -5,12 +5,21 @@ import type { SettingsChangedMessage } from '../../common/ws-events.js';
 import type { DirectStartInput, GarconTestClient } from './garcon-client.js';
 import type { IntegrationFixture } from './integration-fixture.js';
 
-export async function captureFixtureSettingsBeforeRestart(client: GarconTestClient): Promise<void> {
+// A restart closes the controller's sockets, so a settings-changed still being built is never
+// delivered. Only trace capture records that frame, so the wait applies only while tracing.
+export async function waitForFixtureSettings(client: GarconTestClient, version?: number): Promise<void> {
   if (!process.env.GARCON_TEST_TRACE_DIR) return;
   await client.waitForEvent(
-    (event): event is SettingsChangedMessage => event.type === 'settings-changed',
-    'initial fixture settings before restart', { timeoutMs: 10_000 },
+    (event): event is SettingsChangedMessage => event.type === 'settings-changed'
+      && (version === undefined || event.settings.version === version),
+    `initial fixture settings${version === undefined ? '' : ` version ${version}`} before restart`,
+    { timeoutMs: 10_000 },
   );
+}
+
+export async function captureFixtureSettingsBeforeRestart(client: GarconTestClient): Promise<void> {
+  if (!process.env.GARCON_TEST_TRACE_DIR) return;
+  await waitForFixtureSettings(client);
   await client.ping();
 }
 

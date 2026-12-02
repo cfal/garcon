@@ -219,6 +219,8 @@ export class IntegrationFixture {
     anthropic: FakeAnthropicServer;
   };
   readonly directAgents: DirectTestAgents;
+  /** The remote settings version the fixture's own setup PUT produced. */
+  readonly setupSettingsVersion: number;
   readonly #forbiddenPersistedValues: readonly string[];
   readonly #redactSensitiveDiagnostics: boolean;
   readonly #serverEnvironment: Record<string, string>;
@@ -241,6 +243,7 @@ export class IntegrationFixture {
     garcon: GarconProcess;
     client: GarconTestClient;
     directAgents: DirectTestAgents;
+    setupSettingsVersion: number;
     forbiddenPersistedValues?: readonly string[];
     redactSensitiveDiagnostics?: boolean;
     serverEnvironment?: Record<string, string>;
@@ -258,6 +261,7 @@ export class IntegrationFixture {
     this.client = input.client;
     this.#clients.set('primary', input.client);
     this.directAgents = input.directAgents;
+    this.setupSettingsVersion = input.setupSettingsVersion;
     this.#forbiddenPersistedValues = [...(input.forbiddenPersistedValues ?? [])];
     this.#redactSensitiveDiagnostics = input.redactSensitiveDiagnostics === true;
     this.#serverEnvironment = { ...(input.serverEnvironment ?? {}) };
@@ -354,7 +358,7 @@ export class IntegrationFixture {
       } satisfies DirectTestAgents;
       const titleAgent = directAgents[options.chatTitleAgent ?? 'openAi'];
       const hasExplicitTitleAgent = options.chatTitleAgent !== undefined;
-      await client.updateSettings({
+      const setup = await client.updateSettings({
         ui: {
           chatTitle: options.chatTitleEnabled || hasExplicitTitleAgent ? {
             executorId: backend.executorId,
@@ -378,6 +382,7 @@ export class IntegrationFixture {
         garcon,
         client,
         directAgents,
+        setupSettingsVersion: setup.settings.version,
         forbiddenPersistedValues: [
           ...(options.forbiddenPersistedValues ?? []), ...sensitiveEnvironmentValues(options.executorEnvironment ?? {}),
         ],
