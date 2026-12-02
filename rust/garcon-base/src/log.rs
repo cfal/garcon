@@ -68,10 +68,6 @@ const DEFAULT_LOG_LEVEL: LogLevel = LogLevel::Info;
 
 /// The level `GARCON_LOG_LEVEL` names, from its raw value: trimmed, in lower
 /// case, and `info` when it is empty or names no level.
-///
-/// The original asks `raw in LOG_LEVEL_RANK`, which also accepts `constructor`
-/// and `__proto__`; their rank is not a number, so no method logs. That is
-/// what `silent` does, and is kept here.
 pub fn configured_level(raw: Option<&str>) -> LogLevel {
     let Some(raw) = raw else {
         return DEFAULT_LOG_LEVEL;
@@ -82,7 +78,6 @@ pub fn configured_level(raw: Option<&str>) -> LogLevel {
         "warn" => LogLevel::Warn,
         "error" => LogLevel::Error,
         "silent" => LogLevel::Silent,
-        "constructor" | "__proto__" => LogLevel::Silent,
         _ => DEFAULT_LOG_LEVEL,
     }
 }
@@ -368,13 +363,11 @@ mod tests {
             (Some(""), LogLevel::Info),
             (Some("   "), LogLevel::Info),
             (Some("tostring"), LogLevel::Info),
+            (Some(" Constructor "), LogLevel::Info),
+            (Some("__proto__"), LogLevel::Info),
             (None, LogLevel::Info),
         ] {
             assert_eq!(configured_level(raw), expected, "{raw:?}");
-        }
-        // Names the original's `in` check accepts although they rank nothing.
-        for raw in ["constructor", "__proto__", " Constructor "] {
-            assert_eq!(configured_level(Some(raw)), LogLevel::Silent, "{raw}");
         }
     }
 
