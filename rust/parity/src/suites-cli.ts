@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { parseArgs } from 'node:util';
 import { SERVER_SUITE_TIMEOUT_MS, withServerSuiteLane } from '../../../integration-tests/support/server-suite-lane.js';
+import { SUITE_STRAY_LOG } from '../../../integration-tests/support/fixture-strays.js';
 import { SUITE_LAUNCH_LOG } from '../../../integration-tests/support/suite-launch-evidence.js';
 import { parseJunit, type JunitFailure } from '../compare-junit.js';
 import nativeCounterparts from '../suite-native-counterparts.json';
@@ -110,14 +111,16 @@ export async function runSuite(
   testNamePattern?: string,
 ): Promise<SuiteRun> {
   const launchLog = `${xml}.launches`;
-  await Promise.all([rm(xml, { force: true }), rm(launchLog, { force: true })]);
+  const strayLog = `${xml}.strays`;
+  await Promise.all([rm(xml, { force: true }), rm(launchLog, { force: true }), rm(strayLog, { force: true })]);
   const isServer = file.startsWith('tests/server/');
   const timeout = isServer ? SERVER_SUITE_TIMEOUT_MS : file.startsWith('tests/e2e/') ? 60_000 : 120_000;
   const run = async (prepared: NodeJS.ProcessEnv) => {
     const path = suitePath(cwd, prepared.PATH);
     const child = Bun.spawn([process.execPath, 'test', '--max-concurrency=1', `--timeout=${timeout}`,
       '--reporter=junit', `--reporter-outfile=${xml}`, ...(testNamePattern ? ['--test-name-pattern', testNamePattern] : []), resolve(cwd, file)],
-    { cwd, env: { ...prepared, PATH: path, [SUITE_LAUNCH_LOG]: launchLog }, stdin: 'ignore', stdout: 'ignore', stderr: 'pipe' });
+    { cwd, env: { ...prepared, PATH: path, [SUITE_LAUNCH_LOG]: launchLog, [SUITE_STRAY_LOG]: strayLog },
+      stdin: 'ignore', stdout: 'ignore', stderr: 'pipe' });
     return Promise.all([child.exited, new Response(child.stderr).text()]);
   };
   const [exit, stderr] = isServer ? await withLane([file], env, run) : await run(env);
@@ -125,12 +128,13 @@ export async function runSuite(
     if (error.code === 'ENOENT') return '';
     throw error;
   });
-  const [raw, logged] = await Promise.all([read(xml), read(launchLog)]);
+  const [raw, logged, strayed] = await Promise.all([read(xml), read(launchLog), read(strayLog)]);
   const failures: JunitFailure[] = [];
   const outcomes = parseJunit(raw, failures);
   const launches = new Set(logged.split('\n').filter(Boolean));
+  const strays = strayed.split('\n').filter(Boolean);
   const failed = failures.length > 0;
-  const result = { outcomes, launches, failures };
+  const result = { outcomes, launches, failures, ...(strays.length > 0 ? { strays } : {}) };
   if (outcomes.size === 0 || !/<\/testsuites>\s*$/.test(raw) || exit !== (failed ? 1 : 0)) {
     const diagnostic = stderr.trim().split('\n').slice(-8).join(' ').slice(-1500);
     return { ...result, stderr, error: `Incomplete test run (exit ${exit}): ${diagnostic}` };
@@ -318,6 +322,11 @@ export async function suitesCli(args: string[], repoRoot: string): Promise<numbe
           const { exercised, required, paired, missing, coverage } = stackEvidence(before, after, left, right);
           const result = compareSuite(before, after, originalSide && tests ? { side: originalSide, tests } : undefined,
             coverage);
+          for (const [side, sideRun] of [['left', before], ['right', after]] as const) {
+            if (sideRun.strays?.length) {
+              details.push(`STRAYS ${location} (${side}): ${sideRun.strays.length}: ${sideRun.strays[0]}`);
+            }
+          }
           details.push(`STACK EVIDENCE ${location}: paired=${paired.join(',') || 'none'}; missing changed=${missing.join(',') || 'none'}; required changed=${required.join(',') || 'none'}; left=${exercised.left.join(',') || 'none'}; right=${exercised.right.join(',') || 'none'}`);
           // A stale golden is neither a match nor a difference: the file is listed for re-recording.
           const status = outdated ? 'stale-golden' : traceFailed ? 'differing' : result.status !== 'equal' ? result.status

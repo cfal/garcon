@@ -68,6 +68,20 @@ import {
   type OpenCodeProcessState,
 } from '../../support/opencode-process-supervisor.js';
 import { rejectionOf, throwingRejectionOf } from '../../support/promise-assertions.js';
+import {
+  classifyStrays,
+  configDirMarker,
+  failingStrays,
+  findFixtureStrays,
+  linuxUptimeTicks,
+  reapFixtureStrays,
+  recordStrays,
+  strayLine,
+  type FixtureStray,
+  type ReapedStray,
+  type StrayAttribution,
+  type StrayProcessTable,
+} from '../../support/fixture-strays.js';
 
 class ControlledWebSocket extends EventTarget {
   readyState = 0;
@@ -1843,5 +1857,217 @@ describe('integration support contracts', () => {
     } finally {
       model.stop();
     }
+  });
+});
+
+describe('fixture strays', () => {
+  const linux = process.platform === 'linux';
+  const controllerMarker = configDirMarker('/fixture/config');
+  const workerMarker = configDirMarker('/fixture/worker-config');
+
+  function attribution(overrides: Partial<StrayAttribution>): StrayAttribution {
+    return {
+      controllerMarker,
+      workerMarker,
+      inProcess: false,
+      controllerRust: false,
+      workerRust: false,
+      controllerCrashTicks: null,
+      workerCrashTicks: null,
+      ...overrides,
+    };
+  }
+
+  function marked(configDir: string, command: string[]): Bun.Subprocess {
+    return Bun.spawn(command, {
+      env: { PATH: '/usr/bin:/bin', GARCON_CONFIG_DIR: configDir },
+      stdin: 'ignore',
+      stdout: 'ignore',
+      stderr: 'ignore',
+    });
+  }
+
+  describe.skipIf(!linux)('reaping', () => {
+    test('finds only processes that carry the exact marker', async () => {
+      const configDir = `/tmp/garcon-stray-${crypto.randomUUID()}`;
+      const child = marked(configDir, ['sleep', '30']);
+      const neighbour = marked(`${configDir}-other`, ['sleep', '30']);
+      try {
+        const strays = findFixtureStrays([configDirMarker(configDir)]);
+        expect(strays.map(({ pid }) => pid)).toEqual([child.pid]);
+        expect(strays[0]!.executable).toBe('sleep');
+        expect(strays[0]!.startTimeTicks).toBeLessThanOrEqual(linuxUptimeTicks()!);
+      } finally {
+        child.kill('SIGKILL');
+        neighbour.kill('SIGKILL');
+        await Promise.all([child.exited, neighbour.exited]);
+      }
+    });
+
+    test('kills a marked process that outlives the grace period and reports it', async () => {
+      const configDir = `/tmp/garcon-stray-${crypto.randomUUID()}`;
+      const child = marked(configDir, ['sleep', '30']);
+      const strays = await reapFixtureStrays([configDirMarker(configDir)], 100);
+      expect(strays.map(({ pid, executable, outcome }) => [pid, executable, outcome]))
+        .toEqual([[child.pid, 'sleep', { kind: 'killed' }]]);
+      expect(await child.exited).not.toBe(0);
+      expect(child.signalCode).toBe('SIGKILL');
+      expect(findFixtureStrays([configDirMarker(configDir)])).toEqual([]);
+    });
+
+    test('records the executable of a process whose arguments span lines, never the arguments', async () => {
+      const configDir = `/tmp/garcon-stray-${crypto.randomUUID()}`;
+      const marker = configDirMarker(configDir);
+      // Stops itself with a shell builtin, so it has no descendants left to carry the marker.
+      const child = marked(configDir, ['/bin/sh', '-c', 'kill -STOP $$', 'secret=first\nsecond line']);
+      try {
+        const [stray] = findFixtureStrays([marker]);
+        expect(stray!.executable).toBe('sh');
+        const [classified] = classifyStrays(
+          [{ ...stray!, outcome: { kind: 'killed' } }],
+          attribution({ controllerMarker: marker, workerMarker: marker }),
+        );
+        const line = strayLine(classified!);
+        expect(line).toBe(`pid=${child.pid} side=shared stack=original outcome=killed executable=sh`);
+        expect(line).not.toContain('secret');
+      } finally {
+        child.kill('SIGKILL');
+        await child.exited;
+        expect(findFixtureStrays([marker])).toEqual([]);
+      }
+    });
+
+    test('leaves a marked process that exits within the grace period unreported', async () => {
+      const configDir = `/tmp/garcon-stray-${crypto.randomUUID()}`;
+      const child = marked(configDir, ['sleep', '0.2']);
+      expect(await reapFixtureStrays([configDirMarker(configDir)], 5_000)).toEqual([]);
+      expect(await child.exited).toBe(0);
+    });
+  });
+
+  test('reports only processes it signalled, and a refused signal apart from a kill', async () => {
+    const found: FixtureStray[] = [4242, 4243, 4244, 4245, 4246, 4247].map((pid) => ({
+      pid, startTimeTicks: 500, executable: 'opencode', marker: workerMarker,
+    }));
+    const signalled: number[] = [];
+    const processes: StrayProcessTable = {
+      find: () => found,
+      startTimeTicks: (pid) => (pid === 4243 ? 501 : pid === 4244 ? null : 500),
+      carriesMarker: (pid) => pid !== 4245,
+      kill: (pid) => {
+        signalled.push(pid);
+        if (pid === 4246) throw Object.assign(new Error('kill() failed: ESRCH'), { code: 'ESRCH' });
+        if (pid === 4247) throw Object.assign(new Error('kill() failed: EPERM'), { code: 'EPERM' });
+      },
+    };
+    const reaped = await reapFixtureStrays([workerMarker], 0, processes);
+    expect(signalled).toEqual([4242, 4246, 4247]);
+    expect(classifyStrays(reaped, attribution({ workerRust: true })).map(strayLine)).toEqual([
+      'pid=4242 side=worker stack=rust outcome=killed executable=opencode',
+      'pid=4247 side=worker stack=rust outcome=unsignalled error=EPERM executable=opencode',
+    ]);
+  });
+
+  describe('classification', () => {
+    const stray = (marker: string, startTimeTicks = 500, executable = 'opencode'): ReapedStray => ({
+      pid: 4242, startTimeTicks, executable, marker, outcome: { kind: 'killed' },
+    });
+
+    test('attributes a stray to the side whose marker it carries', () => {
+      const [controller, worker] = classifyStrays(
+        [stray(controllerMarker), stray(workerMarker)],
+        attribution({ workerRust: true }),
+      );
+      expect([controller!.side, controller!.rust]).toEqual(['controller', false]);
+      expect([worker!.side, worker!.rust]).toEqual(['worker', true]);
+    });
+
+    test('counts a shared marker as Rust only when every side that exports it runs Rust', () => {
+      const shared = { controllerMarker, workerMarker: controllerMarker };
+      const sides = (overrides: Partial<StrayAttribution>) => classifyStrays(
+        [stray(controllerMarker)], attribution({ ...shared, ...overrides }),
+      ).map(({ side, rust }) => [side, rust]);
+      expect(sides({ controllerRust: true })).toEqual([['shared', false]]);
+      expect(sides({ controllerRust: true, workerRust: true })).toEqual([['shared', true]]);
+      expect(sides({ inProcess: true, controllerRust: true })).toEqual([['controller', true]]);
+      expect(sides({ inProcess: true, workerRust: true })).toEqual([['controller', false]]);
+    });
+
+    test("marks strays that started no later than their own side's latest crash", () => {
+      const classified = classifyStrays(
+        [stray(workerMarker, 499), stray(workerMarker, 500), stray(workerMarker, 501)],
+        attribution({ workerRust: true, workerCrashTicks: 500 }),
+      );
+      expect(classified.map(({ beforeCrash }) => beforeCrash)).toEqual([true, true, false]);
+      expect(classifyStrays([stray(workerMarker)], attribution({})).map(({ beforeCrash }) => beforeCrash))
+        .toEqual([false]);
+    });
+
+    test("does not excuse one side's stray by the other side's crash", () => {
+      const byWorkerCrash = classifyStrays([stray(controllerMarker, 400)], attribution({ workerCrashTicks: 500 }));
+      const byControllerCrash = classifyStrays([stray(workerMarker, 400)], attribution({ controllerCrashTicks: 500 }));
+      expect([byWorkerCrash[0]!.beforeCrash, byControllerCrash[0]!.beforeCrash]).toEqual([false, false]);
+    });
+
+    test('excuses a shared-marker stray that predates either crash', () => {
+      const shared = { workerMarker: controllerMarker };
+      const beforeCrash = (overrides: Partial<StrayAttribution>) => classifyStrays(
+        [stray(controllerMarker, 450)], attribution({ ...shared, ...overrides }),
+      )[0]!.beforeCrash;
+      expect(beforeCrash({ controllerCrashTicks: 400, workerCrashTicks: 500 })).toBe(true);
+      expect(beforeCrash({ workerCrashTicks: 500 })).toBe(true);
+      expect(beforeCrash({ controllerCrashTicks: 400 })).toBe(false);
+    });
+
+    test('fails only Rust-side strays after the crash boundary, and only when opted in', () => {
+      const classified = classifyStrays(
+        [stray(controllerMarker, 600), stray(workerMarker, 400), stray(workerMarker, 600)],
+        attribution({ workerRust: true, workerCrashTicks: 500 }),
+      );
+      expect(failingStrays(classified, false)).toEqual([]);
+      expect(failingStrays(classified, true).map(({ marker, startTimeTicks }) => [marker, startTimeTicks]))
+        .toEqual([[workerMarker, 600]]);
+    });
+
+    test('describes a stray on one line, encoding control characters in the executable name', () => {
+      const [classified, multiline] = classifyStrays(
+        [stray(workerMarker, 400), stray(workerMarker, 600, 'two\nlines\\tab\t')],
+        attribution({ workerRust: true, workerCrashTicks: 500 }),
+      );
+      expect(strayLine(classified!)).toBe('pid=4242 side=worker stack=rust before-crash outcome=killed executable=opencode');
+      const line = strayLine(multiline!);
+      expect(line).toBe('pid=4242 side=worker stack=rust outcome=killed executable=two\\x0alines\\\\tab\\x09');
+      expect(line).not.toContain('\n');
+    });
+
+    test('records stray lines under the trace directory only when that sink is enabled', async () => {
+      const traceDir = await mkdtemp(join(tmpdir(), 'garcon-stray-trace-'));
+      const line = 'pid=4242 side=worker stack=rust executable=opencode';
+      try {
+        await recordStrays([line], { traceDir, strayLog: '' });
+        await recordStrays([line], { traceDir, strayLog: '' });
+        expect(await readFile(join(traceDir, 'diagnostics', 'strays.log'), 'utf8')).toBe(`${line}\n${line}\n`);
+        await recordStrays([line], { traceDir: '', strayLog: '' });
+      } finally {
+        await rm(traceDir, { recursive: true, force: true });
+      }
+    });
+
+    test('appends to the runner stray log when it names one, and writes nothing without strays', async () => {
+      const directory = await mkdtemp(join(tmpdir(), 'garcon-stray-log-'));
+      const strayLog = join(directory, 'suite.xml.strays');
+      try {
+        await recordStrays([], { traceDir: directory, strayLog });
+        expect(await Bun.file(strayLog).exists()).toBe(false);
+        expect(await Bun.file(join(directory, 'diagnostics', 'strays.log')).exists()).toBe(false);
+        await recordStrays(['pid=1 side=controller stack=rust executable=a'], { traceDir: '', strayLog });
+        await recordStrays(['pid=2 side=worker stack=original executable=b'], { traceDir: '', strayLog });
+        expect(await readFile(strayLog, 'utf8')).toBe(
+          'pid=1 side=controller stack=rust executable=a\npid=2 side=worker stack=original executable=b\n',
+        );
+      } finally {
+        await rm(directory, { recursive: true, force: true });
+      }
+    });
   });
 });

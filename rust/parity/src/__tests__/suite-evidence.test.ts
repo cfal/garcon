@@ -119,6 +119,61 @@ test('Both pass', async () => {
   }
 });
 
+test("keeps a passing suite's stray lines with its evidence and reports them per side", async () => {
+  const repo = await mkdtemp(join(tmpdir(), 'garcon-suite-strays-'));
+  const cli = fileURLToPath(new URL('../suites-cli.ts', import.meta.url));
+  const testDir = join(repo, 'integration-tests/tests/e2e');
+  const first = 'pid=4242 side=controller stack=rust executable=opencode';
+  const second = 'pid=4243 side=controller stack=rust executable=sleep';
+  const fixture = (setup: string) => `
+import { appendFile } from 'node:fs/promises';
+import { expect, test } from 'bun:test';
+const controller = process.env.GARCON_TEST_CONTROLLER;
+await Bun.write(process.env.GARCON_TEST_SUITE_LAUNCH_LOG!, 'controller:' + controller + '\\n');
+${setup}
+test('passes', () => expect(true).toBe(true));
+`;
+  try {
+    await mkdir(testDir, { recursive: true });
+    await mkdir(join(repo, 'rust/parity'), { recursive: true });
+    await mkdir(join(repo, '.github/workflows'), { recursive: true });
+    await writeFile(join(repo, PIN), `bun-version: ${Bun.version}\n`);
+    await writeFile(join(repo, 'rust/parity/trace-unstable.json'), '[]');
+    await writeFile(join(repo, 'rust/parity/known-differences.json'), '[]');
+    await writeFile(join(repo, 'rust/parity/suite-trace-regressions.json'), '{"lanes":{}}');
+    await writeFile(join(testDir, 'strays.test.ts'), fixture(
+      `if (controller === 'rust') await appendFile(process.env.GARCON_TEST_SUITE_STRAY_LOG!, ${JSON.stringify(`${first}\n${second}\n`)});`,
+    ));
+    await writeFile(join(testDir, 'quiet.test.ts'), fixture(''));
+    const args = ['--left', 'original,original,original', '--right', 'rust,rust,rust',
+      '--lanes', 'local', '--evidence', commit, '--report', 'strays.md', 'tests/e2e'];
+    const child = Bun.spawn([process.execPath, '-e',
+      `import { suitesCli } from ${JSON.stringify(cli)}; process.exitCode = await suitesCli(${JSON.stringify(args)}, ${JSON.stringify(repo)});`], {
+      env: { ...process.env, GARCON_TEST_RUST_CONTROLLER_BINARY: process.execPath,
+        GARCON_TEST_RUST_EXECUTOR_BINARY: process.execPath, GARCON_TEST_RUST_CLI_BINARY: process.execPath },
+      stdout: 'ignore', stderr: 'pipe',
+    });
+    const [exit, stderr] = await Promise.all([child.exited, new Response(child.stderr).text()]);
+    expect({ exit, stderr }).toEqual({ exit: 0, stderr: '' });
+
+    const root = join(repo, 'rust/parity/evidence', commit);
+    const report = await readFile(join(root, 'strays.md'), 'utf8');
+    const location = 'local integration-tests/tests/e2e/strays.test.ts';
+    expect(report.split('\n').filter(line => line.startsWith('STRAYS '))).toEqual([
+      `STRAYS ${location} (right): 2: ${first}`,
+    ]);
+    const raw = rawPath(report, location);
+    expect(await readFile(join(root, raw, 'right.xml.strays'), 'utf8')).toBe(`${first}\n${second}\n`);
+    expect(await Bun.file(join(root, raw, 'left.xml.strays')).exists()).toBe(false);
+    const quiet = rawPath(report, 'local integration-tests/tests/e2e/quiet.test.ts');
+    for (const side of ['left', 'right']) {
+      expect(await Bun.file(join(root, quiet, `${side}.xml.strays`)).exists()).toBe(false);
+    }
+  } finally {
+    await rm(repo, { recursive: true, force: true });
+  }
+});
+
 test('keeps the first failed evidence intact and appends the passing rerun as a flake', async () => {
   const repo = await mkdtemp(join(tmpdir(), 'garcon-suite-flake-'));
   const cli = fileURLToPath(new URL('../suites-cli.ts', import.meta.url));
