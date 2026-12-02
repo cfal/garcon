@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { parseTestArguments, selectTestFiles } from '../run-test-files.js';
@@ -135,6 +135,85 @@ test('live lanes fail closed without configuration except on credential-free PRs
         }
       }
     }
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test('Lightpanda install verifies the pinned SHA-256 on the release, image-fallback and cached paths', () => {
+  const job = workflow.jobs['lightpanda-e2e'];
+  expect(job.env.LIGHTPANDA_IMAGE).toMatch(/^lightpanda\/browser@sha256:[0-9a-f]{64}$/);
+  const step = job.steps.find(step => step.name === 'Install pinned Lightpanda');
+  expect(step.shell).toBe('bash');
+  const version = String(job.env.LIGHTPANDA_VERSION);
+  const directory = mkdtempSync(join(tmpdir(), 'garcon-lightpanda-install-'));
+  try {
+    const stubs = join(directory, 'bin');
+    mkdirSync(stubs);
+    // curl writes the release bytes, or leaves a partial file and fails as an HTTP error does;
+    // docker hands out the image bytes from create and cp.
+    writeFileSync(join(stubs, 'curl'), [
+      '#!/bin/sh',
+      'printf "curl %s\\n" "$*" >> "$STUB_LOG"',
+      'while [ "$#" -gt 0 ]; do [ "$1" = --output ] && out=$2; shift; done',
+      'if [ "$RELEASE_BYTES" = fail ]; then printf partial > "$out"; exit 22; fi',
+      'printf "%s" "$RELEASE_BYTES" > "$out"',
+    ].join('\n'), { mode: 0o755 });
+    writeFileSync(join(stubs, 'docker'), [
+      '#!/bin/sh',
+      'printf "docker %s\\n" "$*" >> "$STUB_LOG"',
+      'case "$1" in create) echo synthetic-container ;; cp) printf "%s" "$IMAGE_BYTES" > "$3" ;; esac',
+    ].join('\n'), { mode: 0o755 });
+    const release = '#!/bin/sh\necho release\n';
+    const image = '#!/bin/sh\necho image\n';
+    const sha256 = text => new Bun.CryptoHasher('sha256').update(text).digest('hex');
+    const home = join(directory, 'home');
+    const binary = join(home, '.cache/garcon-lightpanda', version, 'lightpanda');
+    const install = ({ releaseBytes, imageBytes = '', pinned, cached }) => {
+      rmSync(home, { recursive: true, force: true });
+      if (cached !== undefined) {
+        mkdirSync(join(binary, '..'), { recursive: true });
+        writeFileSync(binary, cached);
+      }
+      const log = join(directory, 'stub.log');
+      const githubEnv = join(directory, 'github-env');
+      writeFileSync(log, '');
+      writeFileSync(githubEnv, '');
+      const result = Bun.spawnSync(['bash', '--noprofile', '--norc', '-eo', 'pipefail', '-c', step.run], {
+        env: {
+          PATH: `${stubs}:/usr/bin:/bin`, HOME: home, GITHUB_ENV: githubEnv, STUB_LOG: log,
+          LIGHTPANDA_VERSION: version, LIGHTPANDA_SHA256: pinned, LIGHTPANDA_IMAGE: job.env.LIGHTPANDA_IMAGE,
+          RELEASE_BYTES: releaseBytes, IMAGE_BYTES: imageBytes,
+        },
+        stdout: 'pipe', stderr: 'pipe',
+      });
+      return {
+        exitCode: result.exitCode,
+        calls: readFileSync(log, 'utf8').split('\n').filter(Boolean),
+        exported: readFileSync(githubEnv, 'utf8'),
+      };
+    };
+    const releaseUrl = `https://github.com/lightpanda-io/browser/releases/download/${version}/lightpanda-x86_64-linux`;
+    const download = `curl --fail --location --retry 5 --retry-all-errors --retry-delay 10 --output ${binary} ${releaseUrl}`;
+    const fallback = [
+      `docker pull --quiet ${job.env.LIGHTPANDA_IMAGE}`,
+      `docker create ${job.env.LIGHTPANDA_IMAGE}`,
+      `docker cp synthetic-container:/usr/bin/lightpanda ${binary}`,
+      'docker rm synthetic-container',
+    ];
+
+    expect(install({ releaseBytes: release, pinned: sha256(release) }))
+      .toEqual({ exitCode: 0, calls: [download], exported: `LIGHTPANDA_BIN=${binary}\n` });
+    expect(install({ releaseBytes: 'fail', imageBytes: image, pinned: sha256(image) }))
+      .toEqual({ exitCode: 0, calls: [download, ...fallback], exported: `LIGHTPANDA_BIN=${binary}\n` });
+    expect(install({ releaseBytes: release, pinned: sha256(image) }))
+      .toEqual({ exitCode: 1, calls: [download], exported: '' });
+    expect(install({ releaseBytes: 'fail', imageBytes: image, pinned: sha256(release) }))
+      .toEqual({ exitCode: 1, calls: [download, ...fallback], exported: '' });
+    expect(install({ releaseBytes: release, pinned: sha256(release), cached: release }))
+      .toEqual({ exitCode: 0, calls: [], exported: `LIGHTPANDA_BIN=${binary}\n` });
+    expect(install({ releaseBytes: release, pinned: sha256(release), cached: image }))
+      .toEqual({ exitCode: 1, calls: [], exported: '' });
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
