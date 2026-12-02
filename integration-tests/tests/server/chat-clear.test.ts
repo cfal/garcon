@@ -3,6 +3,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ClearChatRequest, ClearChatResponse } from '../../../common/chat-clear.js';
 import type { ChatDetailsResponse } from '../../../common/chat-details.js';
+import type { ChatActivityUpdatedMessage, ChatTranscriptReplacedMessage, SettingsChangedMessage, TranscriptSearchStatusMessage } from '../../../common/ws-events.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 
@@ -26,9 +27,21 @@ test('Clear before a note keeps its suffix and native Reload restores all notes'
     for (let repeat = 0; repeat < 2; repeat++) {
       const current = await fixture.client.getMessages(chatId);
       const target = repeat === 0 ? selected : current.messages[0]!;
-      await fixture.client.post('/api/v1/chats/clear', { chatId, transcriptViewId: current.transcriptViewId,
+      const clearCursor = fixture.client.markEvents();
+      const cleared = await fixture.client.post<ClearChatResponse>('/api/v1/chats/clear', { chatId, transcriptViewId: current.transcriptViewId,
         lastOrdinal: current.lastOrdinal, target: { kind: 'before-message', ordinal: target.ordinal } } satisfies ClearChatRequest);
       expect((await fixture.client.getMessages(chatId)).messages.map(row => row.message)).toEqual(retained);
+      // A later Clear or restart can supersede the asynchronous outcome repair.
+      const replaced = await fixture.client.waitForEvent(
+        (event): event is ChatTranscriptReplacedMessage => event.type === 'chat-transcript-replaced'
+          && event.chatId === chatId && event.transcriptViewId === cleared.transcriptViewId,
+        'the cleared transcript view', { afterIndex: clearCursor },
+      );
+      await fixture.client.waitForEvent(
+        (event): event is ChatActivityUpdatedMessage => event.type === 'chat-activity-updated'
+          && event.chatId === chatId && event.activityStatus === 'complete',
+        'activity repair for the cleared transcript view', { afterIndex: fixture.client.events().lastIndexOf(replaced) + 1 },
+      );
     }
     await fixture.restartGarcon();
     expect((await fixture.client.getMessages(chatId)).messages.map(row => row.message)).toEqual(retained);
@@ -115,7 +128,15 @@ test('Clear removes inherited fork history and Reload restores only the bound na
 test('ledger clear removes Shell history from search', async () => {
   await withIntegrationFixture('chat-clear-search', async fixture => {
     const { client } = fixture;
-    await client.updateSettings({ features: { transcriptSearch: { enabled: true } } });
+    const waitForReady = (afterIndex: number) => client.waitForEvent(
+      (event): event is TranscriptSearchStatusMessage => event.type === 'transcript-search-status' && event.status.phase === 'ready',
+      'transcript search ready', { afterIndex });
+    const enableCursor = client.markEvents();
+    const { settings } = await client.updateSettings({ features: { transcriptSearch: { enabled: true } } });
+    await client.waitForEvent((event): event is SettingsChangedMessage => event.type === 'settings-changed'
+      && event.settings.version === settings.version && event.settings.features.transcriptSearch.enabled,
+    'transcript search enabled settings snapshot', { afterIndex: enableCursor });
+    await waitForReady(enableCursor);
     const chatId = fixture.newChatId();
     const first = await client.startChat({ chatId, agentId: 'shell', model: 'sh', projectPath: fixture.executionDirs.project,
       permissionMode: 'default', thinkingMode: 'none', agentSettings: { ownerId: 'shell', schemaVersion: 1, values: {} },
@@ -126,9 +147,11 @@ test('ledger clear removes Shell history from search', async () => {
     const query = { query: 'syntheticclearneedle' };
     await client.waitForChatSearch(query, result => result.results.some(match => match.chatId === chatId));
     const original = await client.getMessages(chatId);
+    const clearCursor = client.markEvents();
     await client.post('/api/v1/chats/clear', { chatId, transcriptViewId: original.transcriptViewId, lastOrdinal: original.lastOrdinal, target: { kind: 'all' } } satisfies ClearChatRequest);
     expect((await client.getMessages(chatId)).messages).toEqual([]);
     await client.waitForChatSearch(query, result => result.results.every(match => match.chatId !== chatId));
+    await waitForReady(clearCursor);
     await client.reloadChat(chatId);
     expect((await client.getMessages(chatId)).messages.some(row => row.message.type === 'command-output' && row.message.content === 'syntheticclearneedle')).toBe(true);
   });

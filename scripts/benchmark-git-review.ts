@@ -2,7 +2,7 @@ import { promises as fs } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { gzipSync } from 'node:zlib';
-import { GitRuntime } from '../server/runtime/git/runtime.js';
+import { GitRuntime } from '../legacy/server/runtime/git/runtime.js';
 import type { GitReviewDocumentFileBodiesReady } from '../common/git.js';
 
 export type GitReviewBenchmarkScenario =

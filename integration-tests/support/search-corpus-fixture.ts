@@ -1,9 +1,10 @@
 import { Database } from 'bun:sqlite';
 import { join } from 'node:path';
 import { AssistantMessage, UserMessage } from '../../common/chat-types.js';
-import type { LedgerRowDraft } from '../../server/controller/ledger/contracts.js';
-import { TranscriptLedgerStore } from '../../server/controller/ledger/store.js';
+import type { LedgerRowDraft } from '../../legacy/server/controller/ledger/contracts.js';
+import { TranscriptLedgerStore } from '../../legacy/server/controller/ledger/store.js';
 import type { IntegrationFixture } from './integration-fixture.js';
+import { startOpenAiAndObserveStartupPreferences } from './startup-preferences-barrier.js';
 import { mulberry32, syntheticBody } from './synthetic-text.js';
 
 export interface SearchCorpusTier {
@@ -79,6 +80,7 @@ export interface SeededCorpusTotals {
 export async function createSearchCorpusChats(
   fixture: IntegrationFixture,
   tier: SearchCorpusTier,
+  options: { observeStartupPreferences?: boolean } = {},
 ): Promise<SeededSearchCorpus> {
   const markerTerm = 'quartzmarker';
   const secondaryMarkerTerm = 'cobaltmarker';
@@ -87,12 +89,15 @@ export async function createSearchCorpusChats(
   const sparseChatIds: string[] = [];
   const seedChat = async (content: string): Promise<string> => {
     const chatId = fixture.newChatId();
-    const turn = await fixture.client.startDirectChat({
+    const input = {
       chatId,
       content,
       projectPath: fixture.dirs.project,
       agent: fixture.directAgents.openAi,
-    });
+    };
+    const turn = await (options.observeStartupPreferences
+      ? startOpenAiAndObserveStartupPreferences(fixture, input)
+      : fixture.client.startDirectChat(input));
     await fixture.client.waitForTurnTerminal(chatId, turn.turnId);
     return chatId;
   };

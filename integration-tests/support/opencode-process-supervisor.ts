@@ -6,12 +6,13 @@
 // PIDs it created.
 
 import { createServer, request as httpRequest, type Server } from 'node:http';
-import { createServer as createTcpServer } from 'node:net';
-import { readdirSync, readFileSync } from 'node:fs';
+import { appendFileSync, readdirSync, readFileSync } from 'node:fs';
 import { access, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { probeTranscriptLedger, type ProbedTranscriptRow } from './transcript-ledger-probe.js';
 
 export const PINNED_OPENCODE_VERSION = '1.19.6';
+export const OPENCODE_GLOBAL_EVENT_CAPTURE = 'global-event.jsonl';
 const PROVIDER_OWNER_ENV = 'GARCON_TEST_OPENCODE_OWNER_GENERATION';
 
 export interface OpenCodeProcessIdentity {
@@ -55,12 +56,13 @@ export interface BackendReadinessProcess {
 interface TransportDirective {
   seq: number;
   action: 'hold' | 'hold-through-markers' | 'release' | 'reset'
-    | 'hold-response' | 'release-response';
+    | 'hold-response' | 'release-response' | 'refuse-session-creation';
   connectionId?: number;
   responseId?: number;
   path?: string;
   startMarker?: string;
   endMarker?: string;
+  refusal?: string;
 }
 
 interface TransportDirectives {
@@ -107,9 +109,16 @@ interface HeldResponseRuntime {
   release(): void;
 }
 
+export interface OpenCodeRequestObservation {
+  method: string;
+  path: string;
+  refused?: true;
+  ledger?: { rows: ProbedTranscriptRow[] } | { error: string };
+}
+
 interface TransportObservations {
   appliedSeq: number;
-  requests: Array<{ method: string; path: string }>;
+  requests: OpenCodeRequestObservation[];
   connections: GlobalConnectionObservation[];
   responses: HeldResponseObservation[];
 }
@@ -372,19 +381,6 @@ function parseServeArguments(argv: string[]): { hostname: string; port: number }
   return { hostname, port };
 }
 
-async function freePort(): Promise<number> {
-  const server = createTcpServer();
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => resolve());
-  });
-  const address = server.address();
-  const port = typeof address === 'object' && address ? address.port : 0;
-  await new Promise<void>((resolve) => server.close(() => resolve()));
-  if (!port) throw new Error('Failed to reserve an OpenCode backend port.');
-  return port;
-}
-
 async function waitForProviderStartGate(
   path: string | undefined,
   isStopping: () => boolean,
@@ -605,7 +601,6 @@ export async function runOpenCodeProcessSupervisor(argv: string[]): Promise<numb
       await writeState();
     } else {
       const serve = parseServeArguments(argv);
-      const backendPort = await freePort();
       await waitForProviderStartGate(
         process.env.GARCON_TEST_OPENCODE_START_GATE,
         () => stopping,
@@ -614,12 +609,14 @@ export async function runOpenCodeProcessSupervisor(argv: string[]): Promise<numb
         await shutdownPromise;
         return exitCode;
       }
+      // Port 0 lets the OS assign the backend's port; the readiness line carries it.
+      // A port reserved and released here could be taken before the backend binds.
       const backend = Bun.spawn([
         setsidBinary,
         binary,
         'serve',
         `--hostname=${serve.hostname}`,
-        `--port=${backendPort}`,
+        '--port=0',
       ], {
         env: childEnv,
         stdin: 'ignore',
@@ -632,7 +629,7 @@ export async function runOpenCodeProcessSupervisor(argv: string[]): Promise<numb
         await shutdownPromise;
         return exitCode;
       }
-      const backendUrl = await waitForBackendReady(backend, backendPort);
+      const backendUrl = await waitForBackendReady(backend);
       if (stopping) {
         await shutdownPromise;
         return exitCode;
@@ -647,6 +644,7 @@ export async function runOpenCodeProcessSupervisor(argv: string[]): Promise<numb
         backendUrl,
         listen: serve,
         proxyDir: proxyDir!,
+        captureGlobalEvents: process.env.GARCON_TEST_OPENCODE_CAPTURE_GLOBAL_EVENTS === '1',
       });
       const listening = new Promise<void>((resolve, reject) => {
         frontend!.once('error', reject);
@@ -682,10 +680,7 @@ export async function runOpenCodeProcessSupervisor(argv: string[]): Promise<numb
   return exitCode;
 }
 
-export function waitForBackendReady(
-  backend: BackendReadinessProcess,
-  port: number,
-): Promise<string> {
+export function waitForBackendReady(backend: BackendReadinessProcess): Promise<string> {
   return new Promise<string>((resolve, reject) => {
     let output = '';
     let pendingLine = '';
@@ -718,7 +713,7 @@ export function waitForBackendReady(
       }
     };
     timeout = setTimeout(() => {
-      fail(new Error(`Pinned OpenCode backend never listened on port ${port}.\n${output}`));
+      fail(new Error(`Pinned OpenCode backend never listened.\n${output}`));
     }, 15_000);
     timeout.unref();
     void backend.exited.then((code) => {
@@ -742,9 +737,20 @@ function startTransportProxy(input: {
   backendUrl: string;
   listen: { hostname: string; port: number };
   proxyDir: string;
+  captureGlobalEvents: boolean;
 }): Server {
   const directivesPath = join(input.proxyDir, 'directives.json');
   const observationsPath = join(input.proxyDir, 'observations.json');
+  const ledgerAddressPath = join(input.proxyDir, 'ledger-address');
+  const capturePath = join(input.proxyDir, OPENCODE_GLOBAL_EVENT_CAPTURE);
+  const capture = (connectionId: number, event:
+    | { kind: 'upstream'; held: boolean; data: string }
+    | { kind: 'release' | 'reset' | 'end' },
+  ) => {
+    if (input.captureGlobalEvents) {
+      appendFileSync(capturePath, `${JSON.stringify({ at: Date.now(), connectionId, ...event })}\n`);
+    }
+  };
   const backend = new URL(input.backendUrl);
   const observations: TransportObservations = {
     appliedSeq: 0,
@@ -759,6 +765,7 @@ function startTransportProxy(input: {
   let nextResponseId = 0;
   let lastAppliedSeq = 0;
   let holdArmed = false;
+  let sessionRefusal: string | undefined;
   let observationsDirty = false;
   let writingObservations = false;
 
@@ -794,6 +801,8 @@ function startTransportProxy(input: {
       lastAppliedSeq = directive.seq;
       if (directive.action === 'hold') {
         holdArmed = true;
+      } else if (directive.action === 'refuse-session-creation' && typeof directive.refusal === 'string') {
+        sessionRefusal = directive.refusal;
       } else if (directive.action === 'hold-response' && typeof directive.path === 'string') {
         heldResponsePaths.add(directive.path);
       } else if (directive.action === 'release-response') {
@@ -817,8 +826,24 @@ function startTransportProxy(input: {
   const directivePump = setInterval(() => void applyDirectives(), DIRECTIVE_POLL_MS);
   directivePump.unref?.();
 
-  const recordRequest = (method: string, path: string) => {
-    observations.requests.push({ method, path });
+  const recordRequest = (method: string, path: string, refusal?: string) => {
+    const observation: OpenCodeRequestObservation = { method, path, ...(refusal === undefined ? {} : { refused: true }) };
+    if (method === 'POST' && /^\/session(?:\/[^/]+\/(?:message|prompt_async))?$/.test(path)) {
+      try {
+        const ledgerPath = readFileSync(ledgerAddressPath, 'utf8');
+        try {
+          // Read through a separate SQLite connection before forwarding to the real binary.
+          observation.ledger = { rows: probeTranscriptLedger(ledgerPath) };
+        } catch (error) {
+          observation.ledger = { error: String(error) };
+        }
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+          observation.ledger = { error: String(error) };
+        }
+      }
+    }
+    observations.requests.push(observation);
     if (observations.requests.length > MAX_OBSERVED_REQUESTS) {
       observations.requests.splice(0, observations.requests.length - MAX_OBSERVED_REQUESTS);
     }
@@ -827,13 +852,22 @@ function startTransportProxy(input: {
 
   return createServer((request, response) => {
     const path = (request.url ?? '/').split('?')[0];
+    const method = request.method ?? 'GET';
+    const refusal = method === 'POST' && path === '/session' ? sessionRefusal : undefined;
+    recordRequest(method, path, refusal);
+    if (refusal !== undefined) {
+      sessionRefusal = undefined;
+      request.resume();
+      response.writeHead(400, { 'content-type': 'application/json' });
+      response.end(JSON.stringify({ name: 'UnknownError', data: { message: refusal } }));
+      return;
+    }
     const holdResponse = heldResponsePaths.delete(path);
-    recordRequest(request.method ?? 'GET', path);
     const upstream = httpRequest({
       hostname: backend.hostname,
       port: backend.port,
       path: request.url ?? '/',
-      method: request.method ?? 'GET',
+      method,
       headers: { ...request.headers, host: backend.host },
     }, (backendResponse) => {
       response.writeHead(backendResponse.statusCode ?? 502, backendResponse.headers);
@@ -912,6 +946,7 @@ function startTransportProxy(input: {
         },
         release() {
           if (connection.released || connection.closed) return;
+          capture(connection.id, { kind: 'release' });
           connection.released = true;
           for (const held of runtime.buffered) response.write(held);
           runtime.buffered = [];
@@ -920,6 +955,7 @@ function startTransportProxy(input: {
         },
         reset() {
           if (connection.reset || connection.closed) return;
+          capture(connection.id, { kind: 'reset' });
           connection.reset = true;
           connection.closed = true;
           // A genuine network error: destroying both sockets makes the generated SDK reader
@@ -936,6 +972,13 @@ function startTransportProxy(input: {
       let observedText = '';
       backendResponse.on('data', (chunk: Buffer) => {
         if (connection.reset || connection.closed) return;
+        if (input.captureGlobalEvents) {
+          capture(connection.id, {
+            kind: 'upstream',
+            held: !connection.released && (runtime.holdsConnectedFrame || runtime.markerHold !== null),
+            data: chunk.toString('base64'),
+          });
+        }
         if (runtime.holdsConnectedFrame && !connection.released) {
           runtime.buffered.push(chunk);
           observedText += chunk.toString('utf8');
@@ -968,6 +1011,7 @@ function startTransportProxy(input: {
         response.write(chunk);
       });
       backendResponse.on('end', () => {
+        capture(connection.id, { kind: 'end' });
         connection.closed = true;
         markObservationsDirty();
         response.end();

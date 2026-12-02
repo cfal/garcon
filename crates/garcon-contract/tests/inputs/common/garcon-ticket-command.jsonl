@@ -1,0 +1,18 @@
+{"fn":"isTicketReadAction","args":["list"]}
+{"fn":"isTicketReadAction","args":["read"]}
+{"fn":"isTicketReadAction","args":["history"]}
+{"fn":"isTicketReadAction","args":["update"]}
+{"fn":"isTicketReadCommand","args":[{"type":"ticket","payload":{"action":"list","query":{"limit":50}}}]}
+{"fn":"isTicketReadCommand","args":[{"type":"ticket","ref":"r","payload":{"action":"comment","ticketId":"G-1","body":"Synthetic"}}]}
+{"fn":"parseGarconTicketCommand","args":["<garcon-ticket-comment ref=\"demo\" ticket-id=\"G-1\">A &amp; B</garcon-ticket-comment>"]}
+{"fn":"parseGarconTicketCommand","args":["<garcon-ticket-create ref=\"synthetic\">{\"title\":\"Ticket \\ud800\"}</garcon-ticket-create>"]}
+{"fn":"parseGarconTicketCommand","args":["<garcon-ticket-update ref=\"synthetic\" ticket-id=\"G-1\" expected-revision=\"1\">{\"description\":\"Text \\udc00\"}</garcon-ticket-update>"]}
+{"fn":"parseGarconTicketCommand","args":["<garcon-ticket-create ref=\"synthetic\">{\"title\":\"Ticket \\ufffd\"}</garcon-ticket-create>"]}
+{"fn":"parseGarconTicketCommand","args":["<garcon-ticket-list>{\"project\":\"Project \\ud800\"}</garcon-ticket-list>"]}
+{"fn":"parseGarconTicketCommand","args":["<garcon-ticket-list>{\"label\":\"Label \\udc00\"}</garcon-ticket-list>"]}
+{"fn":"parseGarconTicketCommand","args":["<garcon-ticket-list>{\"query\":\"Query \\ud801\"}</garcon-ticket-list>"]}
+{"fn":"parseGarconTicketCommand","args":["<garcon-ticket-list>{\"assignee\":{\"kind\":\"user\",\"ownerKey\":\"Owner \\ud802\"}}</garcon-ticket-list>"]}
+{"fn":"parseGarconTicketCommand","args":["<garcon-ticket-list>{\"project\":\"Project \\ufffd\",\"label\":\"Label \\ufffd\",\"query\":\"Query \\ufffd\",\"assignee\":{\"kind\":\"user\",\"ownerKey\":\"Owner \\ufffd\"},\"includeClosed\":true,\"ready\":false}</garcon-ticket-list>"]}
+{"fn":"parseGarconTicketCommand","args":["<garcon-ticket-list>{\"includeClosed\":\"\\ud800\",\"ready\":false}</garcon-ticket-list>"]}
+{"fn":"parseGarconTicketCommand","args":["<garcon-ticket-list>{\"includeClosed\":false,\"ready\":\"\\ud800\"}</garcon-ticket-list>"]}
+{"fn":"parseGarconTicketCommand","args":["<garcon-ticket-list>{\"query\":\"first \\ud800\",\"qu\\u0065ry\":\"last \\ufffd\",\"ready\":true}</garcon-ticket-list>"]}

@@ -1,0 +1,707 @@
+use garcon_base::event_loop_stalls::ActivityTracker;
+use garcon_contract::{
+    auth::AuthTokenIdentity,
+    executors::LOCAL_EXECUTOR_ID,
+    terminal::{
+        TerminalCreateRequest, TerminalMetadata, TerminalOutputChunk, TerminalProcessStatus,
+        TerminalServerAttachmentStatus, parse_terminal_stream_client_message,
+    },
+};
+use garcon_js::{ManualClock, Number, json};
+use garcon_stores::auth::token::VerifiedAuthClaims;
+use serde_json::{Value, json};
+use tokio::task::LocalSet;
+
+use crate::{
+    terminal_controller::tests::{Terminals, stream_fixture},
+    websocket_capacity::WebSocketAdmissionController,
+    ws::{
+        primary::PrimaryHandler,
+        primary_delivery::PrimarySocketDelivery,
+        server_sockets::{BrowserCloseDiagnostic, PrimaryRequests},
+        transport::PrimaryTransport,
+    },
+};
+
+use super::*;
+
+#[derive(Default)]
+struct Wire {
+    writes: RefCell<Vec<Value>>,
+    lengths: RefCell<Vec<usize>>,
+    blocked: Cell<bool>,
+}
+
+impl PrimaryTransport for Wire {
+    fn send(&self, payload: Bytes) -> SendResult {
+        self.lengths.borrow_mut().push(payload.len());
+        self.writes
+            .borrow_mut()
+            .push(json::from_slice(&payload).unwrap());
+        if self.blocked.get() {
+            SendResult::Queued
+        } else {
+            SendResult::Sent(payload.len())
+        }
+    }
+
+    fn buffered_amount(&self) -> usize {
+        0
+    }
+    fn close(&self, _: BrowserClose) {}
+    fn terminate(&self) {}
+}
+
+struct Fixture {
+    _root: tempfile::TempDir,
+    streams: TerminalStreams,
+    clock: Rc<ManualClock>,
+    socket: Rc<PrimaryPeer>,
+    wire: Rc<Wire>,
+    controller: Rc<TerminalController>,
+    service: Rc<Terminals>,
+}
+
+impl Fixture {
+    async fn new() -> Self {
+        let (root, controller, service) = stream_fixture().await;
+        let clock = Rc::new(ManualClock::new(1_000));
+        let admission = WebSocketAdmissionController::new(1).unwrap();
+        let delivery = PrimarySocketDelivery::new(8192);
+        let wire = Rc::new(Wire::default());
+        let socket = delivery.add(
+            admission.try_reserve(Uuid::nil()).unwrap(),
+            BrowserPrincipal::Authenticated(VerifiedAuthClaims {
+                identity: AuthTokenIdentity {
+                    owner_key: "owner".into(),
+                    credential_revision: 1,
+                    session_id: "session".into(),
+                },
+                username: "fixture".into(),
+                expires_at_ms: 2_000,
+            }),
+            wire.clone(),
+        );
+        Self {
+            _root: root,
+            streams: TerminalStreams::new(controller.clone(), clock.clone()),
+            clock,
+            socket,
+            wire,
+            controller,
+            service,
+        }
+    }
+
+    fn authority() -> TerminalAuthority {
+        terminal_authority("authenticated", "owner", Some(2_000))
+    }
+
+    async fn new_shell(&self) -> String {
+        let terminal_runtime_id = self
+            .controller
+            .list(Self::authority(), LOCAL_EXECUTOR_ID)
+            .await
+            .unwrap()
+            .terminal_runtime_id;
+        self.controller
+            .create(
+                Self::authority(),
+                TerminalCreateRequest {
+                    request_id: Uuid::new_v4().to_string(),
+                    executor_id: None,
+                    expected_terminal_runtime_id: terminal_runtime_id,
+                    requested_initial_working_directory: None,
+                },
+            )
+            .await
+            .unwrap()
+            .terminal
+            .terminal_id
+    }
+
+    async fn message(&self, data: Value) {
+        self.streams
+            .message(&self.socket, parse_terminal_stream_client_message(&data))
+            .await;
+    }
+
+    async fn attach(&self, terminal: &str, attachment: &str) {
+        self.message(json!({
+            "type":"terminal-attach", "terminalId":terminal, "attachmentId":attachment,
+            "attachmentEpoch":"epoch", "clientId":"browser", "afterSequence":0, "intent":"restore",
+            "principal":{"mode":"local","key":"untrusted"},
+        }))
+        .await;
+    }
+
+    async fn inventory(&self) -> Vec<TerminalMetadata> {
+        self.controller
+            .list(Self::authority(), LOCAL_EXECUTOR_ID)
+            .await
+            .unwrap()
+            .terminals
+    }
+}
+
+fn output(peer: &StreamPeer, terminal: &str, attachment: &str, sequence: u32, data: &str) {
+    peer.send_terminal_message(TerminalStreamServerMessage {
+        payload: TerminalStreamServerPayload::TerminalOutput {
+            terminal_id: terminal.into(),
+            sequence: Number(f64::from(sequence)),
+            data: data.into(),
+        },
+        attachment_id: Some(attachment.into()),
+    });
+}
+
+#[tokio::test(start_paused = true)]
+async fn internal_error_preserves_the_terminal_message() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::new().await;
+            f.streams.peer(&f.socket).send_error(
+                Some("terminal".into()),
+                Some("attachment".into()),
+                TerminalError::new(Code::TERMINAL_INTERNAL, "Synthetic PTY error."),
+            );
+            assert_eq!(
+                *f.wire.writes.borrow(),
+                [json!({
+                    "type":"terminal-error", "terminalId":"terminal", "attachmentId":"attachment",
+                    "code":"terminal-internal", "message":"Synthetic PTY error."
+                })]
+            );
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn invalid_messages_do_not_arm_expiry_but_a_valid_message_does() {
+    LocalSet::new().run_until(async {
+        let invalid = Fixture::new().await;
+        let valid = Fixture::new().await;
+        invalid.streams.message(&invalid.socket, None).await;
+        let detach = parse_terminal_stream_client_message(&json!({
+            "type":"terminal-detach", "terminalId":"local:fixture"
+        })).unwrap();
+        valid.streams.message(&valid.socket, Some(detach)).await;
+        tokio::task::yield_now().await;
+        invalid.clock.advance(1_000);
+        valid.clock.advance(1_000);
+        tokio::time::advance(Duration::from_secs(1)).await;
+        tokio::task::yield_now().await;
+        assert_eq!(*invalid.wire.writes.borrow(), [json!({
+            "type":"terminal-error", "code":"terminal-validation", "message":"Invalid terminal stream message."
+        })]);
+        assert_eq!(valid.wire.writes.borrow()[0]["code"], "terminal-auth-expired");
+    }).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn expiry_attempts_delivery_without_waiting_for_drain() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::new().await;
+            let peer = f.streams.peer(&f.socket);
+            f.wire.blocked.set(true);
+            peer.send_error(
+                None,
+                None,
+                TerminalError::new(Code::TERMINAL_VALIDATION, "First."),
+            );
+            peer.send_error(
+                None,
+                None,
+                TerminalError::new(Code::TERMINAL_VALIDATION, "Queued."),
+            );
+            assert_eq!(f.wire.writes.borrow().len(), 1);
+            peer.expire();
+            assert_eq!(f.wire.writes.borrow().len(), 2);
+            assert_eq!(f.wire.writes.borrow()[1]["code"], "terminal-auth-expired");
+            f.wire.blocked.set(false);
+            peer.drain(&f.socket);
+            assert_eq!(f.wire.writes.borrow().len(), 2);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn closes_terminal_before_chat_and_logs_the_close_diagnostic() {
+    use garcon_base::log::{LogMethod, Sink};
+
+    struct CleanupLog {
+        peer: Rc<StreamPeer>,
+        written: Rc<RefCell<Vec<String>>>,
+    }
+
+    impl Sink for CleanupLog {
+        fn write(&self, method: LogMethod, line: &str) {
+            assert_eq!(method, LogMethod::Info);
+            assert!(self.peer.retired.get());
+            assert!(self.peer.closed.is_cancelled());
+            self.written.borrow_mut().push(line.into());
+        }
+    }
+
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new().await;
+            let untracked = Fixture::new().await;
+            let written = Rc::new(RefCell::new(Vec::new()));
+            let peer = fixture.streams.peer(&fixture.socket);
+            let handler = PrimaryHandler::new(
+                "fixture".into(),
+                fixture.clock.clone(),
+                crate::ws::primary::no_chat_services(),
+                fixture.streams,
+                Rc::new(ActivityTracker::default()),
+            )
+            .with_chat_log_sink(CleanupLog {
+                peer,
+                written: written.clone(),
+            });
+            handler.closed(
+                &fixture.socket,
+                BrowserCloseDiagnostic {
+                    code: 1013,
+                    reason: "capacity".into(),
+                },
+            );
+            handler.closed(
+                &untracked.socket,
+                BrowserCloseDiagnostic {
+                    code: 1006,
+                    reason: String::new(),
+                },
+            );
+            assert_eq!(
+                *written.borrow(),
+                [
+                    "[ws:chat] ws: chat client disconnected 1013 (capacity)",
+                    "[ws:chat] ws: chat client disconnected 1006 ",
+                ],
+            );
+        })
+        .await;
+}
+
+#[test]
+fn closes_chat_and_reports_a_terminal_cleanup_panic_once() {
+    use garcon_base::log::{LogMethod, Sink};
+
+    use crate::listener::panic_child;
+
+    #[derive(Clone, Default)]
+    struct ChatLog(Rc<RefCell<Vec<String>>>);
+
+    impl Sink for ChatLog {
+        fn write(&self, method: LogMethod, line: &str) {
+            assert_eq!(method, LogMethod::Info);
+            self.0.borrow_mut().push(line.into());
+        }
+    }
+
+    if let Some(stderr) = panic_child::stderr_of(
+        "ws::terminal_stream::tests::closes_chat_and_reports_a_terminal_cleanup_panic_once",
+    ) {
+        let logged = panic_child::report(
+            "[ws:primary] primary WebSocket close failed",
+            "ws.primary.closed panicked: terminal cleanup failed",
+        );
+        assert_eq!(stderr.matches(&logged).count(), 1, "{stderr}");
+        assert_eq!(panic_child::backtraces(&stderr), 1, "{stderr}");
+        assert!(!stderr.contains("[panic]"), "{stderr}");
+        return;
+    }
+    panic_child::run_local(async {
+        let fixture = Fixture::new().await;
+        fixture
+            .attach(&fixture.new_shell().await, "attachment")
+            .await;
+        fixture.service.fail_detach.set(true);
+        let written = ChatLog::default();
+        let handler = PrimaryHandler::new(
+            "fixture".into(),
+            fixture.clock.clone(),
+            crate::ws::primary::no_chat_services(),
+            fixture.streams,
+            Rc::new(ActivityTracker::default()),
+        )
+        .with_chat_log_sink(written.clone());
+        handler.closed(
+            &fixture.socket,
+            BrowserCloseDiagnostic {
+                code: 1013,
+                reason: "capacity".into(),
+            },
+        );
+        assert_eq!(
+            *written.0.borrow(),
+            ["[ws:chat] ws: chat client disconnected 1013 (capacity)"],
+        );
+    });
+}
+
+#[tokio::test]
+async fn routes_known_chat_and_terminal_types_to_only_their_handler() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new().await;
+            let handler = PrimaryHandler::new(
+                "fixture".into(),
+                fixture.clock.clone(),
+                crate::ws::primary::no_chat_services(),
+                fixture.streams,
+                Rc::new(ActivityTracker::default()),
+            );
+            for ty in [
+                "terminal-attach",
+                "terminal-input",
+                "terminal-resize",
+                "terminal-detach",
+            ] {
+                handler
+                    .message(&fixture.socket, format!(r#"{{"type":"{ty}"}}"#).into())
+                    .await;
+                assert_eq!(
+                    std::mem::take(&mut *fixture.wire.writes.borrow_mut()),
+                    [json!({
+                        "type":"terminal-error",
+                        "code":"terminal-validation",
+                        "message":"Invalid terminal stream message.",
+                    })],
+                    "{ty}",
+                );
+            }
+            for (request, response_type) in [
+                (r#"{"type":"chat-subscribe"}"#, "ws-fault"),
+                (
+                    r#"{"type":"chat-reload","clientRequestId":"reload"}"#,
+                    "client-request-error",
+                ),
+                (
+                    r#"{"type":"chat-reload-cancel","reloadRequestId":"cancel"}"#,
+                    "ws-fault",
+                ),
+                (r#"{"type":"reconnect-state-query"}"#, "reconnect-state"),
+                (
+                    r#"{"type":"ws-ping","clientRequestId":"ping","sentAt":42}"#,
+                    "ws-pong",
+                ),
+            ] {
+                handler
+                    .message(&fixture.socket, Bytes::from_static(request.as_bytes()))
+                    .await;
+                let writes = std::mem::take(&mut *fixture.wire.writes.borrow_mut());
+                assert_eq!(writes.len(), 1, "{request}: {writes:?}");
+                assert_eq!(writes[0]["type"], response_type, "{request}: {writes:?}");
+            }
+        })
+        .await;
+}
+
+const PING: &[u8] = br#"{"type":"ws-ping","clientRequestId":"ping","sentAt":42}"#;
+
+#[tokio::test]
+async fn keeps_chat_responsive_after_terminal_authorization_expires() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new().await;
+            fixture.clock.set(2_001);
+            let handler = PrimaryHandler::new(
+                "fixture".into(),
+                fixture.clock.clone(),
+                crate::ws::primary::no_chat_services(),
+                fixture.streams,
+                Rc::new(ActivityTracker::default()),
+            );
+            for data in ["ignored", "still ignored"] {
+                handler
+                    .message(
+                        &fixture.socket,
+                        format!(
+                            r#"{{"type":"terminal-input","terminalId":"shell","data":"{data}"}}"#
+                        )
+                        .into(),
+                    )
+                    .await;
+            }
+            handler
+                .message(&fixture.socket, Bytes::from_static(PING))
+                .await;
+            let writes = fixture.wire.writes.borrow();
+            assert_eq!(writes.len(), 2);
+            assert_eq!(writes[0]["type"], "terminal-error");
+            assert_eq!(writes[0]["code"], "terminal-auth-expired");
+            assert_eq!(writes[1]["type"], "ws-pong");
+            assert_eq!(writes[1]["clientRequestId"], "ping");
+            assert_eq!(writes[1]["sentAt"], 42);
+            assert_eq!(writes[1]["serverInstanceId"], "fixture");
+            assert!(fixture.socket.is_open());
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn keeps_chat_responsive_while_terminal_output_waits_for_drain() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new().await;
+            let terminal = fixture.streams.peer(&fixture.socket);
+            let handler = PrimaryHandler::new(
+                "fixture".into(),
+                fixture.clock.clone(),
+                crate::ws::primary::no_chat_services(),
+                fixture.streams,
+                Rc::new(ActivityTracker::default()),
+            );
+            fixture.wire.blocked.set(true);
+            for (sequence, data) in [(1.0, "blocked"), (2.0, "queued")] {
+                terminal.send_terminal_message(TerminalStreamServerMessage {
+                    payload: TerminalStreamServerPayload::TerminalOutput {
+                        terminal_id: "shell".into(),
+                        sequence: Number(sequence),
+                        data: data.into(),
+                    },
+                    attachment_id: None,
+                });
+            }
+            handler
+                .message(&fixture.socket, Bytes::from_static(PING))
+                .await;
+            assert_eq!(fixture.wire.writes.borrow().len(), 2);
+            fixture.wire.blocked.set(false);
+            handler.drained(&fixture.socket);
+            let writes = fixture.wire.writes.borrow();
+            assert_eq!(writes.len(), 3);
+            assert_eq!(writes[0]["type"], "terminal-output");
+            assert_eq!(writes[0]["data"], "blocked");
+            assert_eq!(writes[1]["type"], "ws-pong");
+            assert_eq!(writes[1]["clientRequestId"], "ping");
+            assert_eq!(writes[2]["type"], "terminal-output");
+            assert_eq!(writes[2]["data"], "queued");
+            assert!(fixture.socket.is_open());
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn validates_and_dispatches_multiplexed_messages_using_trusted_socket_identity() {
+    LocalSet::new().run_until(async {
+        let f = Fixture::new().await;
+        let id = f.new_shell().await;
+        f.service.control_calls.borrow_mut().clear();
+        f.message(json!({"type":"unknown"})).await;
+        f.attach(&id, "attachment").await;
+        f.message(json!({
+            "type":"terminal-input","terminalId":id,"attachmentId":"attachment","data":"pwd\n",
+        })).await;
+        f.message(json!({
+            "type":"terminal-resize","terminalId":id,"attachmentId":"attachment","cols":100,"rows":30,
+        })).await;
+        assert_eq!(f.wire.writes.borrow()[0], json!({
+            "type":"terminal-error","code":"terminal-validation","message":"Invalid terminal stream message.",
+        }));
+        let calls = f.service.control_calls.borrow();
+        let peer = calls[0][2].as_str().unwrap();
+        let authority = Fixture::authority();
+        assert_eq!(*calls, [
+            json!(["attach", authority, peer, id]),
+            json!(["input", authority, peer, id, "pwd\n"]),
+            json!(["resize", authority, peer, id, 100, 30]),
+        ]);
+    }).await;
+}
+
+#[tokio::test]
+async fn detaches_every_owned_terminal_without_terminating_on_socket_close() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::new().await;
+            for attachment in ["first", "second"] {
+                f.attach(&f.new_shell().await, attachment).await;
+            }
+            assert!(
+                f.inventory()
+                    .await
+                    .iter()
+                    .all(|t| t.attachment_status == TerminalServerAttachmentStatus::Attached)
+            );
+            f.service.control_calls.borrow_mut().clear();
+            f.streams.closed(&f.socket);
+            f.streams.closed(&f.socket);
+            let inventory = f.inventory().await;
+            assert_eq!(inventory.len(), 2);
+            assert!(inventory.iter().all(|t| t.attachment_status
+                == TerminalServerAttachmentStatus::Detached
+                && t.process_status == TerminalProcessStatus::Running));
+            let calls = f.service.control_calls.borrow();
+            assert_eq!(calls[0][0], "detach");
+            assert_eq!(calls[1][0], "detach");
+            assert_eq!(calls[2][0], "list");
+            assert_eq!(calls.len(), 3);
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn lazily_expires_an_attached_terminal_stops_passive_output_and_keeps_the_socket() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::new().await;
+            let id = f.new_shell().await;
+            f.attach(&id, "attachment").await;
+            let peer = f.streams.peer(&f.socket);
+            assert!(!peer.retired.get());
+            assert!(
+                !f.service
+                    .control_calls
+                    .borrow()
+                    .iter()
+                    .any(|call| call[0] == "detach")
+            );
+            tokio::task::yield_now().await;
+            f.clock.advance(1_000);
+            tokio::time::advance(Duration::from_secs(1)).await;
+            tokio::task::yield_now().await;
+            assert!(peer.retired.get());
+            output(&peer, &id, "attachment", 1, "late");
+            f.message(json!({"type":"terminal-input","terminalId":id,"data":"ignored"}))
+                .await;
+            assert_eq!(f.wire.writes.borrow().len(), 2);
+            assert_eq!(f.wire.writes.borrow()[1]["code"], "terminal-auth-expired");
+            assert!(f.socket.is_open());
+            assert_eq!(
+                f.inventory().await[0].attachment_status,
+                TerminalServerAttachmentStatus::Detached
+            );
+            assert_eq!(
+                f.service
+                    .control_calls
+                    .borrow()
+                    .iter()
+                    .filter(|call| call[0] == "detach")
+                    .count(),
+                1
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn flushes_pending_terminal_output_fairly_on_drain() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::new().await;
+            let peer = f.streams.peer(&f.socket);
+            f.wire.blocked.set(true);
+            for (terminal, sequence) in [("a", 1), ("a", 2), ("a", 3), ("b", 1)] {
+                output(&peer, terminal, terminal, sequence, "output");
+            }
+            f.wire.blocked.set(false);
+            f.streams.drained(&f.socket);
+            assert_eq!(
+                f.wire
+                    .writes
+                    .borrow()
+                    .iter()
+                    .map(|v| (
+                        v["terminalId"].as_str().unwrap(),
+                        v["sequence"].as_u64().unwrap()
+                    ))
+                    .collect::<Vec<_>>(),
+                [("a", 1), ("a", 2), ("b", 1), ("a", 3)],
+            );
+            assert!(f.socket.is_open());
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn bounds_a_noisy_terminal_without_closing_other_multiplexed_sessions() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::new().await;
+            let noisy = f.new_shell().await;
+            let other = f.new_shell().await;
+            f.attach(&noisy, "noisy").await;
+            f.attach(&other, "other").await;
+            let peer = f.streams.peer(&f.socket);
+            f.wire.writes.borrow_mut().clear();
+            f.wire.blocked.set(true);
+            output(&peer, &noisy, "noisy", 1, "blocked");
+            output(&peer, &other, "other", 1, "healthy");
+            for sequence in 2..=257 {
+                output(&peer, &noisy, "noisy", sequence, "pending");
+            }
+            f.wire.blocked.set(false);
+            f.streams.drained(&f.socket);
+            let inventory = f.inventory().await;
+            let status = |id: &str| {
+                inventory
+                    .iter()
+                    .find(|terminal| terminal.terminal_id == id)
+                    .unwrap()
+                    .attachment_status
+            };
+            assert_eq!(status(&noisy), TerminalServerAttachmentStatus::Detached);
+            assert_eq!(status(&other), TerminalServerAttachmentStatus::Attached);
+            let writes = f.wire.writes.borrow();
+            assert_eq!(writes.len(), 3);
+            assert_eq!(writes[0]["data"], "blocked");
+            assert_eq!(writes[1]["data"], "healthy");
+            assert_eq!(writes[2]["code"], "terminal-backpressure");
+            assert_eq!(writes[2]["terminalId"], noisy);
+            assert!(f.socket.is_open());
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn fragments_large_replay_while_backpressured_without_closing_the_socket() {
+    use garcon_base::terminal_framing::TERMINAL_STREAM_TARGET_MESSAGE_BYTES;
+
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::new().await;
+            let id = f.new_shell().await;
+            let terminal = f.inventory().await.into_iter().next().unwrap();
+            let peer = f.streams.peer(&f.socket);
+            f.wire.blocked.set(true);
+            output(&peer, "first", "first", 1, "blocked");
+            peer.send_terminal_message(TerminalStreamServerMessage {
+                payload: TerminalStreamServerPayload::TerminalAttached {
+                    terminal,
+                    replay: vec![TerminalOutputChunk {
+                        sequence: Number(1.0),
+                        data: "\0".repeat(200_000),
+                    }],
+                },
+                attachment_id: Some("replay".into()),
+            });
+            assert_eq!(f.wire.writes.borrow().len(), 1);
+            f.wire.blocked.set(false);
+            f.streams.drained(&f.socket);
+            let writes = f.wire.writes.borrow();
+            let fragments: Vec<_> = writes
+                .iter()
+                .filter(|v| v["type"] == "terminal-output-fragment")
+                .collect();
+            assert!(fragments.len() > 1);
+            for (index, fragment) in fragments.iter().enumerate() {
+                assert_eq!(fragment["terminalId"], id);
+                assert_eq!(fragment["fragmentIndex"], index);
+                assert_eq!(fragment["fragmentCount"], fragments.len());
+            }
+            assert!(
+                f.wire
+                    .lengths
+                    .borrow()
+                    .iter()
+                    .all(|len| *len <= TERMINAL_STREAM_TARGET_MESSAGE_BYTES)
+            );
+            assert!(f.socket.is_open());
+        })
+        .await;
+}

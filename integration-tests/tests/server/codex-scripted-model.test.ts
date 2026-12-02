@@ -13,6 +13,7 @@ import {
 } from '../../support/fake-codex-model.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { waitForVisibleResponse } from '../../support/live-agent.js';
+import { startAndObserveStartupPreferences } from '../../support/startup-preferences-barrier.js';
 import { liveCodexRunRequest, liveCodexStartRequest } from '../../support/live-codex.js';
 import {
   startScriptedCodexTestEnvironment,
@@ -178,7 +179,7 @@ describe('Codex against a scripted model', () => {
     await withIntegrationFixture('codex-scripted-held-model', async (fixture) => {
       const chatId = fixture.newChatId();
       const cursor = fixture.client.markEvents();
-      const turn = await fixture.client.startChat(liveCodexStartRequest({
+      const turn = await startAndObserveStartupPreferences(fixture.client, liveCodexStartRequest({
         chatId,
         projectPath: fixture.dirs.project,
         command: 'Wait for the held scripted response.',
@@ -212,13 +213,13 @@ describe('Codex against a scripted model', () => {
     const continuedPrompt = `Continue ${crypto.randomUUID()}.`;
     const continuedReply = `SCRIPTED_CONTINUED_${crypto.randomUUID().replaceAll('-', '')}`;
     const commandMarker = `COMMAND_${crypto.randomUUID().replaceAll('-', '')}`;
-    const commandCallId = `call_${crypto.randomUUID().replaceAll('-', '')}`;
+    const commandCallId = 'call_partial_view_command';
     testEnvironment.model.scriptTurn([codexAssistantMessage(initialReply)]);
 
     await withIntegrationFixture('codex-scripted-page-revalidation', async (fixture) => {
       const chatId = fixture.newChatId();
       const initialCursor = fixture.client.markEvents();
-      const initial = await fixture.client.startChat(liveCodexStartRequest({
+      const initial = await startAndObserveStartupPreferences(fixture.client, liveCodexStartRequest({
         chatId,
         projectPath: fixture.dirs.project,
         command: 'Create persisted history for a continuation.',
@@ -296,7 +297,7 @@ describe('Codex against a scripted model', () => {
       await withIntegrationFixture('codex-scripted-callback-failure', async (fixture) => {
         const chatId = fixture.newChatId();
         const cursor = fixture.client.markEvents();
-        const turn = await fixture.client.startChat(liveCodexStartRequest({
+        const turn = await startAndObserveStartupPreferences(fixture.client, liveCodexStartRequest({
           chatId, projectPath: fixture.dirs.project, command: 'Synthetic failing request.',
         }));
         const terminal = await fixture.client.waitForTurnTerminal(chatId, turn.turnId, { afterIndex: cursor });

@@ -8,7 +8,7 @@ services:
         GARCON_GID: "${GARCON_GID:-1000}"
     init: true
     restart: unless-stopped
-    command: ["bun", "server/main.ts", "executor", "--project-base-dir", "/projects"]
+    command: ["garcon-executor", "--project-base-dir", "/projects"]
     env_file:
       - path: "${GARCON_EXECUTOR_ENV_FILE:-./executor.env}"
         format: raw

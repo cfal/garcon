@@ -1,0 +1,14 @@
+{"fn":"registeredInputTrace","args":["queued"]}
+{"fn":"registeredInputTrace","args":["missing-view"]}
+{"fn":"registeredInputTrace","args":["missing-turn"]}
+{"fn":"registeredInputTrace","args":["forged"]}
+{"fn":"registeredInputTrace","args":["literal"]}
+{"fn":"registeredInputTrace","args":["ownership"]}
+{"fn":"registeredInputTrace","args":["compact"]}
+{"fn":"registeredInputTrace","args":["steer"]}
+{"fn":"registeredInputTrace","args":["stale"]}
+{"fn":"registeredInputTrace","args":["conflict"]}
+{"fn":"registeredInputTrace","args":["discard"]}
+{"fn":"registeredInputTrace","args":["boundary"]}
+{"fn":"registeredInputTrace","args":["slash"]}
+{"fn":"registeredInputTrace","args":["repair"]}

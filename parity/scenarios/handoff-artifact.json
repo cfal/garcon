@@ -1,0 +1,29 @@
+{
+  "name": "handoff-artifact",
+  "description": "Authenticated handoff artifacts from stored rows, with exact query validation and token budget metadata.",
+  "server": {
+    "transcriptViews": { "1000000000000001": "fixture-handoff-view" },
+    "files": {
+      "workspace/workspace-version.json": "{\"version\":10}",
+      "workspace/api-provider-assignments.json": "{\"version\":1,\"revision\":0,\"assignments\":{}}",
+      "workspace/project-settings.json": "{\"features\":{\"transcriptSearch\":{\"enabled\":false}},\"chatNames\":{\"1000000000000001\":\"Fixture title <&>\"}}",
+      "workspace/chats.json": "{\"version\":6,\"sessions\":{\"1000000000000001\":{\"agentId\":\"direct-openai-compatible\",\"agentOwnershipEpoch\":\"fixture-epoch\",\"agentSettingsById\":{},\"model\":\"fixture-model\",\"projectPath\":\"/srv/seeded-project\",\"carryOverSegments\":[],\"nativeSeedReceipt\":null,\"carryOverMigrationQuarantine\":null,\"parentChatId\":null,\"lineage\":null}}}"
+    }
+  },
+  "steps": [
+    { "name": "unauthenticated", "http": { "method": "GET", "path": "/api/v1/chats/handoff-artifact?chatId=1000000000000001&contextWindowTokens=131072", "auth": "none" } },
+    { "name": "missing-chat-id", "http": { "method": "GET", "path": "/api/v1/chats/handoff-artifact" } },
+    { "name": "invalid-chat-id", "http": { "method": "GET", "path": "/api/v1/chats/handoff-artifact?chatId=bad" } },
+    { "name": "duplicate-chat-id", "http": { "method": "GET", "path": "/api/v1/chats/handoff-artifact?chatId=1000000000000001&chatId=1000000000000001&contextWindowTokens=1024" } },
+    { "name": "missing-context-window", "http": { "method": "GET", "path": "/api/v1/chats/handoff-artifact?chatId=1000000000000001" } },
+    { "name": "duplicate-context-window", "http": { "method": "GET", "path": "/api/v1/chats/handoff-artifact?chatId=1000000000000001&contextWindowTokens=131072&contextWindowTokens=1024" } },
+    { "name": "invalid-context-window", "http": { "method": "GET", "path": "/api/v1/chats/handoff-artifact?chatId=1000000000000001&contextWindowTokens=1e5" } },
+    { "name": "below-minimum", "http": { "method": "GET", "path": "/api/v1/chats/handoff-artifact?chatId=1000000000000001&contextWindowTokens=1023" } },
+    { "name": "above-maximum", "http": { "method": "GET", "path": "/api/v1/chats/handoff-artifact?chatId=1000000000000001&contextWindowTokens=10000001" } },
+    { "name": "unknown-chat", "http": { "method": "GET", "path": "/api/v1/chats/handoff-artifact?chatId=1999999999999999&contextWindowTokens=131072" } },
+    { "name": "view", "http": { "method": "GET", "path": "/api/v1/chats/rows?chatId=1000000000000001" } },
+    { "name": "render-empty", "http": { "method": "GET", "path": "/api/v1/chats/handoff-artifact?chatId=1000000000000001&contextWindowTokens=131072" } },
+    { "name": "append-diagnostic", "http": { "method": "POST", "path": "/api/v1/chats/rows", "json": { "clientRequestId": "artifact-request", "clientMessageId": "artifact-row", "chatId": "1000000000000001", "transcriptViewId": "{{view.body.transcriptViewId}}", "presentation": { "style": "error" }, "format": "plain", "disclosure": "expanded", "title": "Synthetic diagnostic", "content": "Diagnostic body" } } },
+    { "name": "render-with-gap", "http": { "method": "GET", "path": "/api/v1/chats/handoff-artifact?chatId=1000000000000001&contextWindowTokens=000001024" } }
+  ]
+}

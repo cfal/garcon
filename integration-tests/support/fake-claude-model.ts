@@ -29,6 +29,7 @@ interface QueuedClaudeTurn {
   readonly kind: 'turn';
   readonly turn: ClaudeScriptedTurn;
   readonly inputTokens: number;
+  readonly holdEndUntil?: Promise<void>;
 }
 
 export interface HeldClaudeTurn {
@@ -200,17 +201,22 @@ function turnEvents(
   ];
 }
 
-function sseResponse(events: SseEvent[]): Response {
+function sseResponse(events: SseEvent[], holdEndUntil?: Promise<void>): Response {
   const encoder = new TextEncoder();
+  let cancelled = false;
   return new Response(new ReadableStream<Uint8Array>({
-    start(controller) {
+    async start(controller) {
       for (const event of events) {
+        // Claude publishes closed content blocks before the final usage and stop events.
+        if (holdEndUntil && event.event === 'message_delta') await holdEndUntil;
+        if (cancelled) return;
         controller.enqueue(encoder.encode(
           `event: ${event.event}\ndata: ${JSON.stringify(event.data)}\n\n`,
         ));
       }
       controller.close();
     },
+    cancel() { cancelled = true; },
   }), {
     status: 200,
     headers: {
@@ -254,8 +260,11 @@ export class FakeClaudeModel {
     return `http://127.0.0.1:${this.#server.port}`;
   }
 
-  scriptTurn(turn: ClaudeScriptedTurn, { inputTokens = 42 }: { inputTokens?: number } = {}): void {
-    this.#turns.push({ kind: 'turn', turn, inputTokens });
+  scriptTurn(
+    turn: ClaudeScriptedTurn,
+    { inputTokens = 42, holdEndUntil }: { inputTokens?: number; holdEndUntil?: Promise<void> } = {},
+  ): void {
+    this.#turns.push({ kind: 'turn', turn, inputTokens, holdEndUntil });
   }
 
   // Holds the response before its first SSE event. The CLI enforces request timeouts, so
@@ -405,6 +414,6 @@ export class FakeClaudeModel {
     const blocks = typeof queuedTurn.turn === 'function'
       ? await queuedTurn.turn(recorded)
       : queuedTurn.turn;
-    return sseResponse(turnEvents(blocks, recorded, queuedTurn.inputTokens));
+    return sseResponse(turnEvents(blocks, recorded, queuedTurn.inputTokens), queuedTurn.holdEndUntil);
   }
 }

@@ -1,0 +1,6 @@
+{"fn":"steerFileContextTrace","args":["normal"]}
+{"fn":"steerFileContextTrace","args":["missing-path"]}
+{"fn":"steerFileContextTrace","args":["error"]}
+{"fn":"steerFileContextTrace","args":["or-typed"]}
+{"fn":"steerFileContextTrace","args":["one-per-chat"]}
+{"fn":"steerFileContextTrace","args":["capacity"]}

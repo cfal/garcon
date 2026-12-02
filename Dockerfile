@@ -1,7 +1,9 @@
 ARG NODE_IMAGE=node:24-bookworm-slim
 ARG BUN_IMAGE=oven/bun:1.4.2
+ARG RUST_IMAGE=rust:1.99.1-slim-bookworm
 
 FROM ${BUN_IMAGE} AS bun
+FROM --platform=$BUILDPLATFORM ${BUN_IMAGE} AS build-bun
 
 FROM ${NODE_IMAGE} AS base
 
@@ -22,45 +24,83 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     apt-get install -y --no-install-recommends gh && \
     rm -rf /var/lib/apt/lists/*
 
+FROM base AS build
+
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 RUN ln -s /usr/local/bin/bun /usr/local/bin/bunx
-
-FROM base AS build
 
 WORKDIR /app
 
 COPY package.json bun.lock bunfig.toml ./
 COPY patches/ patches/
 COPY common/package.json common/
-COPY server/package.json server/
+COPY legacy/server/package.json legacy/server/
 COPY web/package.json web/
-COPY cli/package.json cli/
+COPY legacy/cli/package.json legacy/cli/
 COPY native/package.json native/
-COPY server-agents/interface/package.json server-agents/interface/
-COPY server-agents/common/package.json server-agents/common/
-COPY server-agents/amp/package.json server-agents/amp/
-COPY server-agents/antigravity/package.json server-agents/antigravity/
-COPY server-agents/claude/package.json server-agents/claude/
-COPY server-agents/codex/package.json server-agents/codex/
-COPY server-agents/cursor/package.json server-agents/cursor/
-COPY server-agents/direct-anthropic-compatible/package.json server-agents/direct-anthropic-compatible/
-COPY server-agents/direct-openai-compatible/package.json server-agents/direct-openai-compatible/
-COPY server-agents/direct-openai-responses-compatible/package.json server-agents/direct-openai-responses-compatible/
-COPY server-agents/factory/package.json server-agents/factory/
-COPY server-agents/opencode/package.json server-agents/opencode/
-COPY server-agents/pi/package.json server-agents/pi/
-COPY server-agents/shell/package.json server-agents/shell/
+COPY legacy/server-agents/interface/package.json legacy/server-agents/interface/
+COPY legacy/server-agents/common/package.json legacy/server-agents/common/
+COPY legacy/server-agents/amp/package.json legacy/server-agents/amp/
+COPY legacy/server-agents/antigravity/package.json legacy/server-agents/antigravity/
+COPY legacy/server-agents/claude/package.json legacy/server-agents/claude/
+COPY legacy/server-agents/codex/package.json legacy/server-agents/codex/
+COPY legacy/server-agents/cursor/package.json legacy/server-agents/cursor/
+COPY legacy/server-agents/direct-anthropic-compatible/package.json legacy/server-agents/direct-anthropic-compatible/
+COPY legacy/server-agents/direct-openai-compatible/package.json legacy/server-agents/direct-openai-compatible/
+COPY legacy/server-agents/direct-openai-responses-compatible/package.json legacy/server-agents/direct-openai-responses-compatible/
+COPY legacy/server-agents/factory/package.json legacy/server-agents/factory/
+COPY legacy/server-agents/opencode/package.json legacy/server-agents/opencode/
+COPY legacy/server-agents/pi/package.json legacy/server-agents/pi/
+COPY legacy/server-agents/shell/package.json legacy/server-agents/shell/
+COPY parity/package.json parity/
 
 RUN bun install --frozen-lockfile --filter '!garcon-native'
 
 COPY common/ common/
-COPY cli/ cli/
-COPY server/ server/
-COPY server-agents/ server-agents/
 COPY scripts/ scripts/
 COPY web/ web/
 
-RUN bun run build
+# The image needs only the web app; the build's input-hash marker serves source checkouts.
+RUN bun run build && rm -f web/build/.garcon-build-input-hash
+
+# Builds on the build platform; the arm64 image's binaries are cross-compiled, not emulated.
+FROM --platform=$BUILDPLATFORM ${RUST_IMAGE} AS rust-build
+
+ARG BUILDARCH
+ARG TARGETARCH
+
+RUN set -eu; \
+    packages=build-essential; \
+    if [ "${TARGETARCH}" != "${BUILDARCH}" ]; then \
+      if [ "${BUILDARCH}/${TARGETARCH}" != amd64/arm64 ]; then \
+        echo "Unsupported Rust cross build from ${BUILDARCH} to ${TARGETARCH}" >&2; \
+        exit 1; \
+      fi; \
+      packages="${packages} gcc-aarch64-linux-gnu libc6-dev-arm64-cross"; \
+      rustup target add aarch64-unknown-linux-gnu; \
+    fi; \
+    apt-get update && apt-get install -y --no-install-recommends ${packages} && \
+    rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+COPY --from=build-bun /usr/local/bin/bun /usr/local/bin/bun
+# Only Rust inputs reach this stage, so its cached layers survive web and TypeScript changes.
+COPY package.json ./
+COPY Cargo.toml Cargo.lock rust-toolchain.toml clippy.toml ./
+COPY crates/ crates/
+COPY scripts/rust-packaging.js scripts/web-build-cache.js scripts/
+# Builders on small machines pass --build-arg CARGO_BUILD_JOBS=1; unset uses every core.
+ARG CARGO_BUILD_JOBS
+RUN set -eu; \
+    if [ -z "${CARGO_BUILD_JOBS:-}" ]; then unset CARGO_BUILD_JOBS; fi; \
+    if [ "${TARGETARCH}" != "${BUILDARCH}" ]; then \
+      export CARGO_BUILD_TARGET=aarch64-unknown-linux-gnu \
+        CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
+        CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc \
+        AR_aarch64_unknown_linux_gnu=aarch64-linux-gnu-ar; \
+    fi; \
+    bun scripts/rust-packaging.js --binaries-only; \
+    rm -rf target
 
 FROM base AS runtime
 
@@ -149,14 +189,8 @@ RUN codex --version && pi --version && \
 USER root
 WORKDIR /app
 
-COPY --from=build /app/package.json /app/bun.lock /app/bunfig.toml ./
-COPY --from=build /app/node_modules/ node_modules/
-COPY --from=build /app/server/ server/
-COPY --from=build /app/common/ common/
-COPY --from=build /app/server-agents/ server-agents/
 COPY --from=build /app/web/build/ web/build/
-COPY --from=build /app/cli/ cli/
-COPY --chmod=755 docker/garcon-cli /usr/local/bin/garcon-cli
+COPY --from=rust-build /app/dist/rust/bin/ /usr/local/bin/
 
 RUN printf '%s\n' 'export PATH="$HOME/.local/bin:$PATH"' > /etc/profile.d/garcon-path.sh
 
@@ -164,6 +198,7 @@ ENV CODEX_HOME="${HOME}/.codex"
 ENV GARCON_CONFIG_DIR="${HOME}/.garcon"
 ENV GARCON_BIND_ADDRESS=0.0.0.0
 ENV GARCON_PORT=8080
+ENV GARCON_WEB_BUILD_DIR=/app/web/build
 ENV GARCON_PROJECT_BASE_DIR=/projects
 ENV GIT_CONFIG_GLOBAL="${HOME}/.config/git/config"
 ENV PI_CODING_AGENT_DIR="${HOME}/.pi/agent"
@@ -174,4 +209,4 @@ EXPOSE 8080
 
 USER garcon
 RUN garcon-cli --help > /dev/null
-CMD ["bun", "server/main.ts"]
+CMD ["garcon-server"]

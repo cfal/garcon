@@ -1,0 +1,145 @@
+{
+  "name": "chat-transcript-seeded",
+  "description": "Presentation-only row submission, view fencing, raw and combined history, and bounded WebSocket replay on an adopted synthetic chat.",
+  "server": {
+    "files": {
+      "workspace/workspace-version.json": "{\"version\":10}",
+      "workspace/api-provider-assignments.json": "{\"version\":1,\"revision\":0,\"assignments\":{}}",
+      "workspace/project-settings.json": "{\"features\":{\"transcriptSearch\":{\"enabled\":false}}}",
+      "workspace/chats.json": "{\"version\":6,\"sessions\":{\"1000000000000001\":{\"agentId\":\"direct-openai-compatible\",\"agentOwnershipEpoch\":\"fixture-epoch\",\"agentSettingsById\":{},\"projectPath\":\"/srv/seeded-project\",\"carryOverSegments\":[],\"nativeSeedReceipt\":null,\"carryOverMigrationQuarantine\":null,\"parentChatId\":null,\"lineage\":null}}}"
+    }
+  },
+  "steps": [
+    { "name": "target-missing-id", "http": { "method": "GET", "path": "/api/v1/chats/rows" } },
+    { "name": "target-not-found", "http": { "method": "GET", "path": "/api/v1/chats/rows?chatId=1999999999999999" } },
+    { "name": "target", "http": { "method": "GET", "path": "/api/v1/chats/rows?chatId=1000000000000001" } },
+    { "name": "newest-empty", "http": { "method": "GET", "path": "/api/v1/chats/messages?chatId=1000000000000001" } },
+    { "name": "raw-before-without-view", "http": { "method": "GET", "path": "/api/v1/chats/messages?chatId=1000000000000001&beforeOrdinal=1" } },
+    { "name": "raw-activation-with-before", "http": { "method": "GET", "path": "/api/v1/chats/messages?chatId=1000000000000001&beforeOrdinal=1&transcriptViewId={{target.body.transcriptViewId}}&purpose=activation" } },
+    { "name": "raw-stale-view", "http": { "method": "GET", "path": "/api/v1/chats/messages?chatId=1000000000000001&transcriptViewId=foreign-view" } },
+    { "name": "raw-positive-integer-validation", "http": { "method": "GET", "path": "/api/v1/chats/messages?chatId=1000000000000001&limit=2.5" } },
+    { "name": "raw-js-number-query", "http": { "method": "GET", "path": "/api/v1/chats/messages?chatId=1000000000000001&limit=%20%2B2e2%20" } },
+    { "name": "raw-limit-clamp", "http": { "method": "GET", "path": "/api/v1/chats/messages?chatId=1000000000000001&limit=9007199254740991" } },
+    { "name": "raw-invalid-purpose", "http": { "method": "GET", "path": "/api/v1/chats/messages?chatId=1000000000000001&purpose=older" } },
+    { "name": "raw-before-zero", "http": { "method": "GET", "path": "/api/v1/chats/messages?chatId=1000000000000001&beforeOrdinal=0" } },
+    {
+      "name": "append-notice",
+      "http": {
+        "method": "POST", "path": "/api/v1/chats/rows",
+        "json": { "clientRequestId": "request-a", "clientMessageId": "row-a", "chatId": "1000000000000001", "transcriptViewId": "{{target.body.transcriptViewId}}", "presentation": { "style": "notice" }, "format": "plain", "disclosure": "expanded", "title": "  Synthetic notice  ", "content": "first body\n" }
+      }
+    },
+    {
+      "name": "retry-notice",
+      "http": {
+        "method": "POST", "path": "/api/v1/chats/rows",
+        "json": { "clientRequestId": "request-a-retry", "clientMessageId": "row-a", "chatId": "1000000000000001", "transcriptViewId": "{{target.body.transcriptViewId}}", "presentation": { "style": "notice" }, "format": "plain", "disclosure": "expanded", "title": "Synthetic notice", "content": "first body\n" }
+      }
+    },
+    {
+      "name": "reject-changed-retry",
+      "http": {
+        "method": "POST", "path": "/api/v1/chats/rows",
+        "json": { "clientRequestId": "request-a-conflict", "clientMessageId": "row-a", "chatId": "1000000000000001", "transcriptViewId": "{{target.body.transcriptViewId}}", "presentation": { "style": "notice" }, "format": "plain", "disclosure": "expanded", "title": "Synthetic notice", "content": "changed body" }
+      }
+    },
+    {
+      "name": "reject-stale-write",
+      "http": {
+        "method": "POST", "path": "/api/v1/chats/rows",
+        "json": { "clientRequestId": "request-stale", "clientMessageId": "row-stale", "chatId": "1000000000000001", "transcriptViewId": "foreign-view", "presentation": { "style": "notice" }, "format": "plain", "disclosure": "expanded", "content": "stale body" }
+      }
+    },
+    {
+      "name": "append-error",
+      "http": {
+        "method": "POST", "path": "/api/v1/chats/rows",
+        "json": { "clientRequestId": "request-b", "clientMessageId": "row-b", "chatId": "1000000000000001", "transcriptViewId": "{{target.body.transcriptViewId}}", "presentation": { "style": "error" }, "format": "markdown", "disclosure": "collapsed", "title": "Synthetic error", "content": "**second body**" }
+      }
+    },
+    { "name": "newest-row", "http": { "method": "GET", "path": "/api/v1/chats/messages?chatId=1000000000000001&limit=1" } },
+    { "name": "earlier-row", "http": { "method": "GET", "path": "/api/v1/chats/messages?chatId=1000000000000001&limit=1&beforeOrdinal={{newest-row.body.nextBeforeOrdinal}}&transcriptViewId={{target.body.transcriptViewId}}" } },
+    { "name": "snapshot-with-rows", "http": { "method": "GET", "path": "/api/v1/chats/snapshot?chatId=1000000000000001&limit=2" } },
+    {
+      "name": "combined-backward",
+      "http": {
+        "method": "POST", "path": "/api/v1/chats/combined-messages",
+        "json": { "chatId": "1000000000000001", "direction": "backward", "anchorsRemaining": 2, "purpose": "activation" }
+      }
+    },
+    {
+      "name": "combined-forward-at-pinned-watermark",
+      "http": {
+        "method": "POST", "path": "/api/v1/chats/combined-messages",
+        "json": { "chatId": "1000000000000001", "transcriptViewId": "{{target.body.transcriptViewId}}", "direction": "forward", "cursorOrdinal": 0, "watermarkOrdinal": 1, "anchorsRemaining": 2 }
+      }
+    },
+    {
+      "name": "combined-cursor-ahead",
+      "http": {
+        "method": "POST", "path": "/api/v1/chats/combined-messages",
+        "json": { "chatId": "1000000000000001", "transcriptViewId": "{{target.body.transcriptViewId}}", "direction": "forward", "cursorOrdinal": 3, "anchorsRemaining": 1 }
+      }
+    },
+    {
+      "name": "combined-view-required",
+      "http": {
+        "method": "POST", "path": "/api/v1/chats/combined-messages",
+        "json": { "chatId": "1000000000000001", "direction": "forward", "cursorOrdinal": 0, "anchorsRemaining": 2 }
+      }
+    },
+    {
+      "name": "reject-surrogate-in-title",
+      "http": {
+        "method": "POST", "path": "/api/v1/chats/rows",
+        "json": { "clientRequestId": "request-unicode", "clientMessageId": "row-unicode", "chatId": "1000000000000001", "transcriptViewId": "{{target.body.transcriptViewId}}", "presentation": { "style": "notice" }, "format": "plain", "disclosure": "expanded", "title": "bad \ud800\nline", "content": "valid \ufffd" }
+      }
+    },
+    {
+      "name": "reject-surrogate-in-content",
+      "http": {
+        "method": "POST", "path": "/api/v1/chats/rows",
+        "json": { "clientRequestId": "request-unicode", "clientMessageId": "row-unicode", "chatId": "1000000000000001", "transcriptViewId": "{{target.body.transcriptViewId}}", "presentation": { "style": "notice" }, "format": "plain", "disclosure": "expanded", "title": "valid \ufffd", "content": "bad \udc00" }
+      }
+    },
+    {
+      "name": "reject-surrogates-in-both-fields-with-title-first",
+      "http": {
+        "method": "POST", "path": "/api/v1/chats/rows",
+        "json": { "clientRequestId": "request-unicode", "clientMessageId": "row-unicode", "chatId": "1000000000000001", "transcriptViewId": "{{target.body.transcriptViewId}}", "presentation": { "style": "notice" }, "format": "plain", "disclosure": "expanded", "title": "bad \ud800", "content": "bad \udc00" }
+      }
+    },
+    {
+      "name": "accept-genuine-replacement-characters",
+      "http": {
+        "method": "POST", "path": "/api/v1/chats/rows",
+        "json": { "clientRequestId": "request-unicode", "clientMessageId": "row-unicode", "chatId": "1000000000000001", "transcriptViewId": "{{target.body.transcriptViewId}}", "presentation": { "style": "notice" }, "format": "plain", "disclosure": "expanded", "title": "valid \ufffd", "content": "valid \ufffd \ud83d\ude80", "ignored": "bad \ud800" }
+      }
+    },
+    { "name": "read-genuine-replacement-characters", "http": { "method": "GET", "path": "/api/v1/chats/messages?chatId=1000000000000001&limit=1" } },
+    {
+      "name": "subscribe-at-pinned-watermark",
+      "ws": {
+        "path": "/ws",
+        "send": [{
+          "type": "chat-subscribe", "clientRequestId": "seeded-subscribe",
+          "chatId": "1000000000000001", "transcriptViewId": "{{target.body.transcriptViewId}}",
+          "afterOrdinal": 1, "throughOrdinal": 2
+        }],
+        "frames": 1
+      }
+    },
+    {
+      "name": "subscribe-rejects-stale-view",
+      "ws": {
+        "path": "/ws",
+        "send": [{
+          "type": "chat-subscribe", "clientRequestId": "seeded-stale",
+          "chatId": "1000000000000001", "transcriptViewId": "foreign-view",
+          "afterOrdinal": 1, "throughOrdinal": 2
+        }],
+        "frames": 1
+      }
+    }
+  ]
+}

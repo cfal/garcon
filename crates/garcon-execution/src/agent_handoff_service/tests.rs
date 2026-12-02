@@ -1,0 +1,1155 @@
+use std::{path::Path, process::Command};
+
+use garcon_base::json_file_store::JsonFileStore;
+use garcon_chats::{
+    agent_ownership_journal::{
+        OwnershipAgent, OwnershipAgentDirectory, OwnershipJournalOptions, OwnershipJournalWriter,
+        OwnershipLedger,
+    },
+    agent_ownership_journal_format::AgentOwnershipJournalFileV5,
+    carryover::outcome::CarryOverOutcome,
+    store::{NewChatRegistryEntry, RegistryWriteFailure},
+};
+use garcon_contract::{
+    agent_integration::AgentSettingsEnvelope,
+    chat_command_contracts::parse_agent_handoff_command_request,
+    chat_id::parse_chat_id,
+    chat_modes::{PermissionMode, ThinkingMode},
+    chat_types::{AssistantMessage, ChatMessage, UserMessage},
+    preambles::ChatPreambleSelection,
+};
+use garcon_interface::{
+    integration::AgentIntegration,
+    producer::{AgentProducedRow, AgentProducerEvent},
+};
+use garcon_js::clock::ManualClock;
+use garcon_ledger::{
+    contracts::{LedgerNoticeDetail, LedgerRowDraft, LedgerUserInputDetail},
+    errors::TranscriptSinkClosedError,
+    service::TranscriptLedgerServiceOptions,
+    store::TranscriptLedgerStoreOptions,
+};
+use garcon_stores::api_providers::{
+    access::ApiProviderAccess, assignments::ApiProviderAssignmentStore,
+    endpoint_resolver::ApiProviderEndpointResolver, store::ApiProviderStore,
+};
+use serde_json::json;
+use tokio::{sync::Notify, task::LocalSet};
+
+use crate::{
+    catalog_service::AgentCatalogService,
+    directory::{AgentDirectory, ExecutionIntegrationDirectory},
+};
+
+use super::*;
+
+const CHAT: &str = "1795810498301000";
+const AT: &str = "2026-11-28T09:00:00.000Z";
+const VIEW: &str = "handoff-view";
+const EXECUTOR: &str = "3502b645-222b-49d2-ac39-1c91f9fb1174";
+
+#[test]
+fn handoff_target_hash_input_retains_lexical_keys_at_the_depth_limit_on_a_small_stack() {
+    std::thread::Builder::new()
+        .stack_size(1024 * 1024)
+        .spawn(|| {
+            let depth = garcon_js::json::MAX_JSON_DEPTH - 2;
+            let open = r#"{"nested":"#.repeat(depth);
+            let close = "}".repeat(depth);
+            let input = format!(r#"{{"2":2,"10":1,"deep":{open}["synthetic",null]{close}}}"#);
+            let value = garcon_js::json::parse(&input).unwrap();
+            let mut stable = String::new();
+            stable_json(&value, &mut stable);
+            assert_eq!(
+                stable,
+                format!(r#"{{"10":1,"2":2,"deep":{open}["synthetic",null]{close}}}"#)
+            );
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+struct Offline;
+impl OwnershipAgentDirectory for Offline {
+    fn get(&self, _: &str, _: Option<&str>) -> Option<OwnershipAgent> {
+        None
+    }
+}
+impl ExecutionIntegrationDirectory for Offline {
+    fn require_integration(
+        &self,
+        _: &garcon_contract::executors::AgentExecutionTarget,
+    ) -> ExecutionOperationResult<Rc<AgentIntegration>> {
+        Err("Recovery must not contact an executor".into())
+    }
+    fn known_integration(
+        &self,
+        _: &garcon_contract::executors::AgentExecutionTarget,
+    ) -> Option<Rc<AgentIntegration>> {
+        None
+    }
+    fn integrations_for(&self, _: &str) -> ExecutionOperationResult<Vec<Rc<AgentIntegration>>> {
+        Err("Recovery must not list integrations".into())
+    }
+    fn is_ready(&self, _: &str) -> bool {
+        false
+    }
+}
+
+struct LedgerDirectory(Rc<TranscriptLedgerStore>);
+#[async_trait(?Send)]
+impl OwnershipLedger for LedgerDirectory {
+    async fn delete_chat(&self, chat_id: &str) -> ExecutionOperationResult<()> {
+        self.0.delete_chat(chat_id)
+    }
+}
+
+struct Runtime {
+    journal: Rc<AgentOwnershipJournal>,
+    reopen_failures: Cell<usize>,
+    reopen_failure_chat: Cell<Option<&'static str>>,
+    reopen_attempts: Cell<usize>,
+    hold_reopen: RefCell<Option<tokio::sync::oneshot::Receiver<()>>>,
+    hold_for: Cell<Option<&'static str>>,
+    reopened: RefCell<Vec<String>>,
+    reopen_started: Notify,
+    committed: Notify,
+    journal_writer: Rc<JournalWriter>,
+}
+
+#[derive(Default)]
+struct JournalWriter {
+    disk: JsonFileStore,
+    discharge: RefCell<Option<(String, usize)>>,
+    discharge_attempts: Cell<usize>,
+    hold_discharge: RefCell<Option<tokio::sync::oneshot::Receiver<()>>>,
+    discharge_held: Notify,
+}
+
+#[async_trait(?Send)]
+impl OwnershipJournalWriter for JournalWriter {
+    async fn write(
+        &self,
+        path: &Path,
+        journal: &AgentOwnershipJournalFileV5,
+    ) -> Result<(), RegistryWriteFailure> {
+        let should_fail = 'check: {
+            let mut discharge = self.discharge.borrow_mut();
+            if let Some((id, failures)) = discharge.as_mut() {
+                let document = serde_json::to_value(journal).unwrap();
+                if document["ownershipIntents"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .all(|intent| intent["operationId"] != id.as_str())
+                {
+                    self.discharge_attempts
+                        .set(self.discharge_attempts.get() + 1);
+                    if *failures > 0 {
+                        *failures -= 1;
+                        break 'check true;
+                    }
+                    *discharge = None;
+                }
+            }
+            false
+        };
+        if should_fail {
+            let hold = self.hold_discharge.take();
+            if let Some(hold) = hold {
+                self.discharge_held.notify_one();
+                hold.await.unwrap();
+            }
+            return Err(RegistryWriteFailure {
+                renamed: false,
+                cause: std::io::Error::other("Synthetic journal write failure").into(),
+            });
+        }
+        OwnershipJournalWriter::write(&self.disk, path, journal).await
+    }
+}
+#[async_trait(?Send)]
+impl CarryOverCompaction for Offline {
+    async fn plan_for(
+        &self,
+        _: CarryOverCompactionInput<'_>,
+    ) -> ExecutionOperationResult<CarryOverOutcome> {
+        panic!("Recovery must not plan carryover");
+    }
+}
+
+#[async_trait(?Send)]
+impl HandoffRuntimePorts for Runtime {
+    async fn reopen_producer(&self, chat: &str) -> ExecutionOperationResult<()> {
+        assert!(!self.journal.has_pending(chat));
+        self.reopen_attempts.set(self.reopen_attempts.get() + 1);
+        self.reopened.borrow_mut().push(chat.into());
+        self.reopen_started.notify_one();
+        let hold = if self.hold_for.get().is_none_or(|id| id == chat) {
+            self.hold_reopen.take()
+        } else {
+            None
+        };
+        if let Some(hold) = hold {
+            hold.await?;
+        }
+        if self.reopen_failures.get() > 0
+            && self.reopen_failure_chat.get().is_none_or(|id| id == chat)
+        {
+            self.reopen_failures.set(self.reopen_failures.get() - 1);
+            return Err("Synthetic producer reopen failure".into());
+        }
+        Ok(())
+    }
+    async fn on_committed(&self, _: &str) -> ExecutionOperationResult<()> {
+        self.committed.notify_one();
+        Ok(())
+    }
+}
+
+async fn service(root: &Path) -> (Rc<AgentHandoffService>, Rc<Runtime>) {
+    let clock = Rc::new(ManualClock::new(1_795_856_400_000));
+    let store = Rc::new(
+        TranscriptLedgerStore::new(
+            root.join("ledger").to_str().unwrap(),
+            TranscriptLedgerStoreOptions {
+                now: Some(Rc::new(|| Ok(AT.into()))),
+                ..Default::default()
+            },
+        )
+        .unwrap(),
+    );
+    let registry = ChatRegistry::open(root).await.unwrap();
+    let journal_writer = Rc::new(JournalWriter::default());
+    let ownership = AgentOwnershipJournal::open(
+        root,
+        registry.clone(),
+        Rc::new(Offline),
+        Rc::new(LedgerDirectory(store.clone())),
+        Rc::new(|_| true),
+        OwnershipJournalOptions {
+            clock: clock.clone(),
+            writer: journal_writer.clone(),
+            ..Default::default()
+        },
+    )
+    .await
+    .unwrap();
+    let api_providers = ApiProviderStore::open(root.to_str().unwrap(), clock.clone())
+        .await
+        .unwrap();
+    if !root.join("api-provider-assignments.json").exists() {
+        ApiProviderAssignmentStore::initialize_fresh_workspace(root)
+            .await
+            .unwrap();
+    }
+    let assignments = ApiProviderAssignmentStore::open(root.to_str().unwrap())
+        .await
+        .unwrap();
+    let endpoints = Rc::new(ApiProviderEndpointResolver::new(
+        ApiProviderAccess::new(api_providers, assignments, Rc::new(|_| true)),
+        Rc::new(|_, _| Vec::new()),
+    ));
+    let integrations = Rc::new(AgentDirectory::new(Rc::new(Offline)));
+    let catalog = Rc::new(AgentCatalogService::new(
+        integrations.clone(),
+        endpoints.clone(),
+    ));
+    let resolver = AgentHandoffTargetResolver::new(
+        integrations,
+        Rc::new(|_, _, _| panic!("Recovery must not inspect a destination project")),
+        endpoints,
+        catalog,
+    );
+    let ledger = Rc::new(TranscriptLedgerService::new(
+        store.clone(),
+        TranscriptLedgerServiceOptions {
+            clock: Some(clock),
+            ..Default::default()
+        },
+    ));
+    let runtime = Rc::new(Runtime {
+        journal: ownership.clone(),
+        reopen_failures: Cell::new(0),
+        reopen_failure_chat: Cell::default(),
+        reopen_attempts: Cell::new(0),
+        hold_reopen: RefCell::default(),
+        hold_for: Cell::default(),
+        reopened: RefCell::default(),
+        reopen_started: Notify::new(),
+        committed: Notify::new(),
+        journal_writer,
+    });
+    (
+        AgentHandoffService::new(AgentHandoffOptions {
+            registry,
+            resolver,
+            ownership,
+            ledger,
+            store,
+            carryover: Rc::new(Offline),
+            prepared: Rc::new(PreparedCarryoverStore::default()),
+            runtime: runtime.clone(),
+            new_ownership_epoch: Some(Rc::new(|| "target-epoch".into())),
+        }),
+        runtime,
+    )
+}
+
+fn notice() -> LedgerRowDraft {
+    LedgerRowDraft {
+        at: AT.into(),
+        provider_meta: None,
+        data: LedgerRowData::Notice {
+            message: "Synthetic diagnostic".into(),
+            detail: LedgerNoticeDetail::Other(json!({}).into()),
+        },
+    }
+}
+
+async fn decide(svc: &AgentHandoffService) -> AgentHandoffIntent {
+    decide_in(svc, CHAT).await
+}
+
+async fn decide_in(svc: &AgentHandoffService, chat: &str) -> AgentHandoffIntent {
+    let mut entry = NewChatRegistryEntry::new(
+        parse_chat_id(&json!(chat)).unwrap(),
+        "codex".into(),
+        "source-model".into(),
+        "/source".into(),
+        ChatPreambleSelection {
+            revision: 3,
+            ordered_preamble_ids: vec![],
+        },
+    );
+    entry.entry.agent_ownership_epoch = "source-epoch".into();
+    entry.entry.agent_session_id = Some("source-native".into());
+    svc.deps.registry.add_chat(entry).unwrap();
+    svc.deps.registry.flush().await.unwrap();
+    svc.deps
+        .store
+        .initialize_current_view(
+            chat,
+            InitializeViewInput {
+                view_id: Some(transcript_view_id(VIEW).unwrap()),
+                content_start_ordinal: 1,
+                rows: &[notice()],
+            },
+        )
+        .unwrap();
+    svc.deps
+        .ownership
+        .decide_handoff(DecideHandoff {
+            operation_id: operation_id(chat, "fixture"),
+            client_request_id: "fixture".into(),
+            submitted_target_hash: "a".repeat(64),
+            chat_id: chat.into(),
+            source: HandoffSource {
+                executor_id: OptionalNullable::ABSENT,
+                agent_id: "codex".into(),
+                agent_ownership_epoch: "source-epoch".into(),
+            },
+            target: ResolvedAgentHandoffTarget {
+                executor_id: OptionalNullable::some(EXECUTOR.into()),
+                project_path: Some("/target".into()),
+                agent_id: "codex".into(),
+                model: "target-model".into(),
+                api_provider_id: None,
+                model_endpoint_id: None,
+                model_protocol: None,
+                permission_mode: PermissionMode::Default,
+                thinking_mode: ThinkingMode::None,
+                agent_settings: AgentSettingsEnvelope {
+                    owner_id: "codex".into(),
+                    schema_version: 1,
+                    values: json!({}).into(),
+                },
+            },
+            target_agent_ownership_epoch: "target-epoch".into(),
+            watermark: JournalWatermark {
+                view_id: VIEW.into(),
+                ordinal: 1,
+            },
+        })
+        .await
+        .unwrap()
+}
+
+fn assert_recovered(service: &AgentHandoffService, boundary: u64) {
+    let entry = service.deps.registry.get_chat(CHAT).unwrap();
+    assert_eq!(entry.executor_id.as_deref(), Some(EXECUTOR));
+    assert_eq!(entry.agent_ownership_epoch, "target-epoch");
+    assert_eq!(entry.project_path, "/target");
+    assert_eq!(entry.preamble_selection.revision, 3);
+    assert!(entry.agent_session_id.is_none());
+    assert!(!service.deps.ownership.has_pending(CHAT));
+    assert_eq!(
+        service
+            .deps
+            .store
+            .current_view(CHAT)
+            .unwrap()
+            .unwrap()
+            .content_start_ordinal,
+        boundary + 1
+    );
+    let rows = service
+        .deps
+        .store
+        .rows_after(
+            CHAT,
+            &transcript_view_id(VIEW).unwrap(),
+            1,
+            Some("agent-switch"),
+        )
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].ordinal, boundary);
+}
+
+fn bun(root: &Path, mode: &str) -> Value {
+    let out = Command::new("bun")
+        .env("GARCON_LOG_LEVEL", "silent")
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/oracles/agent-handoff.ts"
+        ))
+        .arg(mode)
+        .arg(root)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    garcon_js::json::from_slice(&out.stdout).unwrap()
+}
+
+async fn snapshot(service: &AgentHandoffService) -> Value {
+    let chat = service.deps.registry.get_chat(CHAT).unwrap();
+    let store = &service.deps.store;
+    store.with_stored_rows_through(
+        CHAT, &store.high_watermark(CHAT).unwrap(),
+        |rows| async move {
+            Ok(json!({
+                "agentId": chat.agent_id, "agentSessionId": chat.agent_session_id,
+                "projectPath": chat.project_path, "agentOwnershipEpoch": chat.agent_ownership_epoch,
+                "pending": service.deps.ownership.has_pending(CHAT),
+                "view": store.current_view(CHAT).unwrap(), "rows": rows,
+            }))
+        },
+        None,
+    ).await.unwrap()
+}
+
+#[tokio::test]
+async fn handoff_decisions_recover_across_both_implementations_with_identical_stored_rows() {
+    LocalSet::new()
+        .run_until(async {
+            let bun_source = tempfile::tempdir().unwrap();
+            let pending = bun(bun_source.path(), "decide");
+            let (rust, _) = service(bun_source.path()).await;
+            assert_eq!(snapshot(&rust).await, pending);
+            rust.recover_pending_handoffs().await;
+            let recovered = snapshot(&rust).await;
+            rust.deps.store.close().unwrap();
+            assert_eq!(bun(bun_source.path(), "read"), recovered);
+
+            let rust_source = tempfile::tempdir().unwrap();
+            let (rust, _) = service(rust_source.path()).await;
+            decide(&rust).await;
+            assert_eq!(snapshot(&rust).await, pending);
+            rust.deps.store.close().unwrap();
+            assert_eq!(bun(rust_source.path(), "recover"), recovered);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn tlv5_handoff_03_rolls_a_persisted_decision_forward_with_both_executors_offline() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let (first, _) = service(dir.path()).await;
+            decide(&first).await;
+            first.deps.store.close().unwrap();
+            let (restarted, runtime) = service(dir.path()).await;
+            assert!(restarted.deps.ownership.has_pending(CHAT));
+            restarted.recover_pending_handoffs().await;
+            assert_recovered(&restarted, 2);
+            assert_eq!(runtime.reopen_attempts.get(), 1);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn tlv5_handoff_06_adopts_one_existing_marker_after_unrelated_rows_but_fences_duplicates() {
+    LocalSet::new()
+        .run_until(async {
+            for duplicate in [false, true] {
+                let dir = tempfile::tempdir().unwrap();
+                let (service, runtime) = service(dir.path()).await;
+                let intent = decide(&service).await;
+                let view = transcript_view_id(VIEW).unwrap();
+                service.deps.store.append(CHAT, &view, &[notice()]).unwrap();
+                let detail = LedgerAgentSwitchDetail {
+                    from_executor_id: Some("local".into()),
+                    to_executor_id: Some(EXECUTOR.into()),
+                    from_agent_id: "codex".into(),
+                    to_agent_id: "codex".into(),
+                    from_model: Some("source-model".into()),
+                    to_model: Some("target-model".into()),
+                };
+                service
+                    .deps
+                    .ledger
+                    .append_agent_switch(CHAT, &view, detail.clone())
+                    .unwrap();
+                if duplicate {
+                    service
+                        .deps
+                        .ledger
+                        .append_agent_switch(CHAT, &view, detail)
+                        .unwrap();
+                }
+                let result = service.roll_forward(intent).await;
+                if duplicate {
+                    assert!(result.unwrap_err().is::<HandoffBoundaryCorruption>());
+                    assert!(service.deps.ownership.has_pending(CHAT));
+                    assert_eq!(runtime.reopen_attempts.get(), 0);
+                } else {
+                    result.unwrap();
+                    assert_recovered(&service, 3);
+                }
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn copies_a_frozen_conversational_prefix_into_a_target_ledger() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let (service, _) = service(dir.path()).await;
+            let target = "1795810498301001";
+            let input = LedgerRowData::UserInput {
+                detail: LedgerUserInputDetail {
+                    client_message_id: None,
+                    message: UserMessage {
+                        timestamp: AT.into(),
+                        content: "Synthetic question".into(),
+                        images: None,
+                        metadata: None,
+                        presentation: None,
+                    },
+                    attachments: Vec::new(),
+                    steer: false,
+                    preamble_boundary: None,
+                    preamble_prefix_receipt: None,
+                },
+            };
+            let response = LedgerRowData::ProviderRow {
+                message: ChatMessage::Assistant(AssistantMessage {
+                    timestamp: AT.into(),
+                    content: "Synthetic answer".into(),
+                    questions: None,
+                }),
+            };
+            service
+                .deps
+                .store
+                .initialize_current_view(
+                    CHAT,
+                    InitializeViewInput {
+                        view_id: Some(transcript_view_id(VIEW).unwrap()),
+                        content_start_ordinal: 1,
+                        rows: &[
+                            LedgerRowDraft {
+                                at: AT.into(),
+                                provider_meta: None,
+                                data: input.clone(),
+                            },
+                            notice(),
+                            LedgerRowDraft {
+                                at: AT.into(),
+                                provider_meta: Some(json!({"id": "private"}).into()),
+                                data: response.clone(),
+                            },
+                        ],
+                    },
+                )
+                .unwrap();
+            let watermark = service
+                .seed_continuation_ledger(CHAT, target)
+                .await
+                .unwrap();
+            assert_eq!(watermark.view_id.as_str(), VIEW);
+            assert_eq!(watermark.ordinal, 3);
+            let view = service.deps.store.current_view(target).unwrap().unwrap();
+            assert_eq!(view.content_start_ordinal, 3);
+            let rows = service
+                .deps
+                .store
+                .rows_after(target, &view.view_id, 0, None)
+                .unwrap();
+            assert_eq!(rows.len(), 2);
+            assert_eq!(rows[0].data, input);
+            assert_eq!(rows[1].data, response);
+            assert!(rows.iter().all(|row| row.provider_meta.is_none()));
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn fences_a_persisted_switch_marker_that_conflicts_with_the_handoff_decision() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let (service, runtime) = service(dir.path()).await;
+            let intent = decide(&service).await;
+            let view_id = transcript_view_id(VIEW).unwrap();
+            service
+                .deps
+                .ledger
+                .append_agent_switch(
+                    CHAT,
+                    &view_id,
+                    LedgerAgentSwitchDetail {
+                        from_executor_id: Some("local".into()),
+                        to_executor_id: Some(EXECUTOR.into()),
+                        from_agent_id: "codex".into(),
+                        to_agent_id: "codex".into(),
+                        from_model: Some("source-model".into()),
+                        to_model: Some("unrelated-model".into()),
+                    },
+                )
+                .unwrap();
+
+            service.recover_pending_handoffs().await;
+            let chat = service.deps.registry.get_chat(CHAT).unwrap();
+            assert_eq!(chat.agent_ownership_epoch, "source-epoch");
+            assert_eq!(chat.agent_session_id.as_deref(), Some("source-native"));
+            assert!(service.deps.ownership.has_pending(CHAT));
+            assert_eq!(runtime.reopen_attempts.get(), 0);
+            assert_eq!(
+                service
+                    .deps
+                    .store
+                    .current_view(CHAT)
+                    .unwrap()
+                    .unwrap()
+                    .content_start_ordinal,
+                1
+            );
+            assert_eq!(
+                service
+                    .deps
+                    .store
+                    .rows_after(CHAT, &view_id, 1, Some("agent-switch"))
+                    .unwrap()
+                    .len(),
+                1
+            );
+            assert!(
+                service.recoveries.borrow()[&intent.operation_id].step.get()
+                    == RecoveryStep::Fenced
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn rejects_a_resumed_request_whose_target_differs_from_the_durable_decision() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let (service, runtime) = service(dir.path()).await;
+            let intent = decide(&service).await;
+            let request = parse_agent_handoff_command_request(&json!({
+                "chatId": CHAT,
+                "clientRequestId": "fixture",
+                "handoff": {
+                    "target": {"agentId": "codex", "executorId": EXECUTOR, "projectPath": "/target", "model": "another-model"},
+                    "expectedAgentOwnershipEpoch": "source-epoch"
+                }
+            })).unwrap();
+            let mut target = intent.target.execution;
+            target.model = "another-model".into();
+            let preparation = service.create_preparation(HandoffPreparationInput {
+                chat_id: CHAT.into(), client_request_id: "fixture".into(), handoff: request.handoff,
+                source: service.deps.registry.get_chat(CHAT).unwrap(), target,
+                command: Some("Continue".into()), guard_decision: None,
+            }).unwrap();
+
+            let error = preparation.prepare(DirectInputPreparationContext {
+                signal: &CancellationToken::new(), assert_admission_active: &|| Ok(()),
+            }).await.unwrap_err();
+            let error = as_domain_error(error.as_ref()).unwrap();
+            assert_eq!(error.code, ErrorCode::IDEMPOTENCY_CONFLICT);
+            assert_eq!(error.status, 409);
+            assert_eq!(runtime.reopen_attempts.get(), 0);
+            assert!(service.deps.ownership.has_pending(CHAT));
+            assert_eq!(service.deps.registry.get_chat(CHAT).unwrap().agent_ownership_epoch, "source-epoch");
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn resumes_background_recovery_at_producer_reopen_after_the_journal_is_discharged() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let (service, runtime) = service(dir.path()).await;
+            let intent = decide(&service).await;
+            runtime.reopen_failures.set(REQUEST_ATTEMPTS);
+            let error = service.roll_forward(intent).await.unwrap_err();
+            assert_eq!(
+                as_domain_error(error.as_ref()).unwrap().code,
+                ErrorCode::OWNERSHIP_TRANSFER_PENDING
+            );
+            assert_eq!(runtime.reopen_attempts.get(), REQUEST_ATTEMPTS);
+            assert_recovered(&service, 2);
+            runtime.committed.notified().await;
+            assert_eq!(runtime.reopen_attempts.get(), REQUEST_ATTEMPTS + 1);
+            assert_recovered(&service, 2);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn recovery_fences_a_late_provider_row_before_the_handoff_boundary() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let (service, runtime) = service(dir.path()).await;
+            let intent = decide(&service).await;
+            let producer = service.deps.ledger.open_producer(CHAT, "codex").unwrap();
+            let sink = producer.sink();
+            let recovery = service.ensure_recovery(intent.clone(), RecoveryStep::LedgerBoundary);
+            let mut attempt = Box::pin(service.recover(recovery, 0));
+            assert!(futures::poll!(&mut attempt).is_pending());
+
+            let error = sink
+                .publish(AgentProducerEvent::Rows {
+                    rows: vec![AgentProducedRow {
+                        message: ChatMessage::Assistant(AssistantMessage {
+                            timestamp: AT.into(),
+                            content: "Synthetic late source output".into(),
+                            questions: None,
+                        }),
+                        provider_meta: None,
+                    }],
+                })
+                .expect_err("late source output must be rejected before recovery yields");
+            assert!(error.is::<TranscriptSinkClosedError>());
+            let rows = service.deps.store.current_rows(CHAT).unwrap();
+            assert_eq!(rows.len(), 2);
+            assert!(matches!(rows[1].data, LedgerRowData::AgentSwitch { .. }));
+            assert!(service.is_pending(&intent));
+            assert_eq!(runtime.reopen_attempts.get(), 0);
+
+            attempt.await;
+            assert_recovered(&service, 2);
+            runtime.committed.notified().await;
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn bounds_request_path_roll_forward_and_leaves_the_decision_for_background_recovery() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let (service, runtime) = service(dir.path()).await;
+            let intent = decide(&service).await;
+            let writer = &runtime.journal_writer;
+            writer
+                .discharge
+                .replace(Some((intent.operation_id.clone(), REQUEST_ATTEMPTS)));
+
+            let error = service.roll_forward(intent.clone()).await.unwrap_err();
+            let error = as_domain_error(error.as_ref()).unwrap();
+            assert_eq!(error.code, ErrorCode::OWNERSHIP_TRANSFER_PENDING);
+            assert_eq!(error.status, 409);
+            assert!(error.retryable);
+            assert_eq!(writer.discharge_attempts.get(), 3);
+            assert!(service.is_pending(&intent));
+            assert_eq!(runtime.reopen_attempts.get(), 0);
+            assert!(
+                service.recoveries.borrow()[&intent.operation_id]
+                    .scheduled
+                    .get()
+            );
+
+            runtime.committed.notified().await;
+            assert_eq!(writer.discharge_attempts.get(), 4);
+            assert_eq!(runtime.reopen_attempts.get(), 1);
+            assert_recovered(&service, 2);
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn treats_a_retry_dispatched_journal_intent_as_complete_in_armed_background_recovery() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let (service, runtime) = service(dir.path()).await;
+            let intent = decide(&service).await;
+            let writer = &runtime.journal_writer;
+            writer
+                .discharge
+                .replace(Some((intent.operation_id.clone(), REQUEST_ATTEMPTS)));
+            let first = service.roll_forward(intent.clone()).await.unwrap_err();
+            assert_eq!(
+                as_domain_error(first.as_ref()).unwrap().code,
+                ErrorCode::OWNERSHIP_TRANSFER_PENDING
+            );
+            let armed = service.recoveries.borrow()[&intent.operation_id].clone();
+            assert!(armed.scheduled.get());
+
+            service.roll_forward(intent).await.unwrap();
+            service.drain().await;
+            tokio::time::sleep(retry_delay(0) * 3).await;
+            assert!(armed.stop.is_cancelled());
+            assert_eq!(writer.discharge_attempts.get(), 4);
+            assert_eq!(runtime.reopen_attempts.get(), 1);
+            assert_recovered(&service, 2);
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn does_not_let_a_disowned_in_flight_recovery_replace_the_request_recovery_timer() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let (service, runtime) = service(dir.path()).await;
+            let intent = decide(&service).await;
+            let id = &intent.operation_id;
+            let writer = &runtime.journal_writer;
+            writer.discharge.replace(Some((id.clone(), 4)));
+            let (release, hold) = tokio::sync::oneshot::channel();
+            writer.hold_discharge.replace(Some(hold));
+            let startup = {
+                let service = service.clone();
+                tokio::task::spawn_local(async move { service.recover_pending_handoffs().await })
+            };
+            writer.discharge_held.notified().await;
+            let orphan = service.recoveries.borrow()[id].clone();
+            let (request, ()) = tokio::join!(service.roll_forward(intent.clone()), async {
+                assert!(orphan.stop.is_cancelled());
+                release.send(()).unwrap();
+                startup.await.unwrap();
+                assert!(!orphan.scheduled.get());
+            });
+            let error = request.unwrap_err();
+            assert_eq!(
+                as_domain_error(error.as_ref()).unwrap().code,
+                ErrorCode::OWNERSHIP_TRANSFER_PENDING
+            );
+            assert_eq!(writer.discharge_attempts.get(), 4);
+            let replacement = service.recoveries.borrow()[id].clone();
+            assert!(!Rc::ptr_eq(&replacement, &orphan));
+            assert!(replacement.scheduled.get());
+
+            runtime.committed.notified().await;
+            assert_eq!(writer.discharge_attempts.get(), 5);
+            assert_eq!(runtime.reopen_attempts.get(), 1);
+            assert_recovered(&service, 2);
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn replacement_recovery_waits_for_the_disowned_attempt_to_settle() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let (service, runtime) = service(dir.path()).await;
+            let intent = decide(&service).await;
+            let (finish, held) = tokio::sync::oneshot::channel();
+            runtime.hold_reopen.replace(Some(held));
+            let old = service.ensure_recovery(intent.clone(), RecoveryStep::LedgerBoundary);
+            let run = {
+                let service = service.clone();
+                let old = old.clone();
+                tokio::task::spawn_local(async move { service.recover(old, 0).await })
+            };
+            runtime.reopen_started.notified().await;
+            service.recoveries.borrow_mut().remove(&intent.operation_id);
+            old.stop.cancel();
+            let id = intent.operation_id.clone();
+            let next = service.ensure_recovery(intent, RecoveryStep::Producer);
+            let (finish_next, hold_next) = tokio::sync::oneshot::channel();
+            runtime.hold_reopen.replace(Some(hold_next));
+            service.schedule(next.clone(), 0);
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            assert_eq!(runtime.reopen_attempts.get(), 1);
+            finish.send(()).unwrap();
+            run.await.unwrap();
+            runtime.reopen_started.notified().await;
+            assert_eq!(runtime.reopen_attempts.get(), 2);
+            assert!(Rc::ptr_eq(&service.recoveries.borrow()[&id], &next));
+            finish_next.send(()).unwrap();
+            service.drain().await;
+            assert!(!service.recoveries.borrow().contains_key(&id));
+            assert_recovered(&service, 2);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn skips_registry_recovery_when_another_actor_already_applied_and_discharged_the_intent() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let (service, runtime) = service(dir.path()).await;
+            let intent = decide(&service).await;
+            service.apply_ledger_boundary(&intent).unwrap();
+            let recovery = service.ensure_recovery(intent.clone(), RecoveryStep::Registry);
+            service
+                .deps
+                .ownership
+                .apply_handoff_decision(&intent.operation_id)
+                .await
+                .unwrap();
+            service
+                .deps
+                .ownership
+                .complete_handoff(&intent.operation_id)
+                .await
+                .unwrap();
+
+            service.recover(recovery, 0).await;
+            assert_eq!(runtime.reopen_attempts.get(), 1);
+            assert!(service.recoveries.borrow().is_empty());
+            assert_recovered(&service, 2);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn stops_a_displaced_recovery_when_a_discharged_chat_is_then_deleted() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let (service, runtime) = service(dir.path()).await;
+            let intent = decide(&service).await;
+            service.apply_ledger_boundary(&intent).unwrap();
+            let recovery = service.ensure_recovery(intent.clone(), RecoveryStep::Registry);
+            service
+                .deps
+                .ownership
+                .apply_handoff_decision(&intent.operation_id)
+                .await
+                .unwrap();
+            service
+                .deps
+                .ownership
+                .complete_handoff(&intent.operation_id)
+                .await
+                .unwrap();
+            service.deps.ownership.delete(CHAT).await.unwrap();
+
+            service.recover(recovery.clone(), 0).await;
+            assert!(recovery.step.get() == RecoveryStep::Fenced);
+            assert!(!recovery.scheduled.get());
+            assert_eq!(runtime.reopen_attempts.get(), 0);
+            assert!(service.deps.registry.get_chat(CHAT).is_none());
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_scheduled_recovery_retry_does_not_keep_the_service_alive() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let (service, runtime) = service(dir.path()).await;
+            let intent = decide(&service).await;
+            runtime.reopen_failures.set(1);
+            let recovery = service.ensure_recovery(intent, RecoveryStep::LedgerBoundary);
+            service.recover(recovery.clone(), 0).await;
+            assert!(recovery.scheduled.get());
+            let weak = Rc::downgrade(&service);
+            drop(service);
+            assert!(weak.upgrade().is_none());
+            tokio::time::sleep(retry_delay(0) * 2).await;
+            assert_eq!(runtime.reopen_attempts.get(), 1);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn recovers_later_chats_while_an_earlier_handoff_remains_blocked() {
+    LocalSet::new()
+        .run_until(async {
+            const LATER: &str = "1795810498301001";
+            let dir = tempfile::tempdir().unwrap();
+            let (service, runtime) = service(dir.path()).await;
+            let earlier = decide(&service).await;
+            let later = decide_in(&service, LATER).await;
+            let (release, held) = tokio::sync::oneshot::channel();
+            runtime.hold_for.set(Some(CHAT));
+            runtime.hold_reopen.replace(Some(held));
+
+            tokio::time::timeout(Duration::from_secs(5), async {
+                tokio::join!(service.recover_pending_handoffs(), async {
+                    while !runtime.reopened.borrow().iter().any(|chat| chat == CHAT) {
+                        runtime.reopen_started.notified().await;
+                    }
+                    runtime.committed.notified().await;
+                    assert!(
+                        service
+                            .recoveries
+                            .borrow()
+                            .contains_key(&earlier.operation_id)
+                    );
+                    assert!(
+                        !service
+                            .recoveries
+                            .borrow()
+                            .contains_key(&later.operation_id)
+                    );
+                    assert_eq!(
+                        service
+                            .deps
+                            .registry
+                            .get_chat(LATER)
+                            .unwrap()
+                            .agent_ownership_epoch,
+                        "target-epoch"
+                    );
+                    release.send(()).unwrap();
+                });
+            })
+            .await
+            .expect("a blocked producer prevented independent handoff recovery");
+
+            assert!(service.recoveries.borrow().is_empty());
+            assert_recovered(&service, 2);
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn returns_after_one_failed_recovery_attempt_and_retries_that_operation_independently() {
+    LocalSet::new()
+        .run_until(async {
+            const LATER: &str = "1795810498301001";
+            let dir = tempfile::tempdir().unwrap();
+            let (service, runtime) = service(dir.path()).await;
+            let earlier = decide(&service).await;
+            decide_in(&service, LATER).await;
+            // Fail the first publication for CHAT only, regardless of which recovery reaches
+            // producer reopening first.
+            runtime.reopen_failure_chat.set(Some(CHAT));
+            runtime.reopen_failures.set(1);
+
+            service.recover_pending_handoffs().await;
+            assert!(
+                service.recoveries.borrow()[&earlier.operation_id]
+                    .scheduled
+                    .get()
+            );
+            assert_eq!(
+                runtime
+                    .reopened
+                    .borrow()
+                    .iter()
+                    .filter(|chat| *chat == CHAT)
+                    .count(),
+                1
+            );
+            assert!(runtime.reopened.borrow().iter().any(|chat| chat == LATER));
+            assert!(!service.deps.ownership.has_pending(LATER));
+
+            service.drain().await;
+            assert_eq!(runtime.reopen_attempts.get(), 3);
+            assert_eq!(runtime.reopened.borrow().last().unwrap(), CHAT);
+            assert!(service.recoveries.borrow().is_empty());
+            assert_recovered(&service, 2);
+        })
+        .await;
+}
+#[tokio::test(start_paused = true)]
+async fn cancels_scheduled_recovery_retries_during_shutdown() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let (service, runtime) = service(dir.path()).await;
+            let intent = decide(&service).await;
+            runtime.reopen_failures.set(1);
+            service.recover_pending_handoffs().await;
+            assert_eq!(runtime.reopen_attempts.get(), 1);
+            assert!(
+                service.recoveries.borrow()[&intent.operation_id]
+                    .scheduled
+                    .get()
+            );
+
+            service.shutdown();
+            service.drain().await;
+            tokio::time::advance(retry_delay(0)).await;
+            assert_eq!(runtime.reopen_attempts.get(), 1);
+            assert!(service.recoveries.borrow().is_empty());
+            assert_recovered(&service, 2);
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn does_not_schedule_a_retry_when_an_active_recovery_fails_after_shutdown() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let (service, runtime) = service(dir.path()).await;
+            let intent = decide(&service).await;
+            runtime.reopen_failures.set(1);
+            let (release, hold) = tokio::sync::oneshot::channel();
+            runtime.hold_reopen.replace(Some(hold));
+            let recovery = service.ensure_recovery(intent, RecoveryStep::LedgerBoundary);
+
+            tokio::join!(service.recover(recovery.clone(), 0), async {
+                runtime.reopen_started.notified().await;
+                service.shutdown();
+                release.send(()).unwrap();
+            });
+            assert!(!recovery.scheduled.get());
+            service.drain().await;
+            tokio::time::advance(retry_delay(0)).await;
+            assert_eq!(runtime.reopen_attempts.get(), 1);
+            assert_recovered(&service, 2);
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn stops_decided_handoff_roll_forward_retries_during_shutdown() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = tempfile::tempdir().unwrap();
+            let (service, runtime) = service(dir.path()).await;
+            let intent = decide(&service).await;
+            runtime.reopen_failures.set(REQUEST_ATTEMPTS);
+
+            let (outcome, ()) = tokio::join!(service.roll_forward(intent), async {
+                runtime.reopen_started.notified().await;
+                assert_eq!(runtime.reopen_attempts.get(), 1);
+                service.shutdown();
+            });
+            assert_eq!(
+                outcome.unwrap_err().to_string(),
+                "Agent handoff service shut down"
+            );
+            service.drain().await;
+            tokio::time::advance(retry_delay(0)).await;
+            assert_eq!(runtime.reopen_attempts.get(), 1);
+            assert_recovered(&service, 2);
+        })
+        .await;
+}

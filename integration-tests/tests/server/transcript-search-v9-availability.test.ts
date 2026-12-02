@@ -1,19 +1,38 @@
 import { Database } from 'bun:sqlite';
 import { describe, expect, test } from 'bun:test';
-import { mkdir, open, rm, stat } from 'node:fs/promises';
+import { mkdir, open, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { TranscriptSearchStatusResponse } from '../../../common/chat-search.js';
-import { TRANSCRIPT_SEARCH_SCHEMA_VERSION } from '../../../server-agents/common/src/search/schema.js';
+import type { ClearChatRequest } from '../../../common/chat-clear.js';
+import { isRecord } from '../../../common/json.js';
+import type { SettingsChangedMessage } from '../../../common/ws-events.js';
+import { TRANSCRIPT_SEARCH_SCHEMA_VERSION } from '../../../legacy/server-agents/common/src/search/schema.js';
 import {
   SEARCH_CORPUS_TIER_S,
   bulkAppendCorpusRows,
   createSearchCorpusChats,
   readDerivedIndexSnapshot,
 } from '../../support/search-corpus-fixture.js';
-import { withIntegrationFixture } from '../../support/integration-fixture.js';
+import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 
 const INDEX_DIRECTORY = 'transcript-search';
+
+function indexPath(fixture: IntegrationFixture): string {
+  return join(fixture.dirs.workspace, INDEX_DIRECTORY, 'index.sqlite');
+}
+
+function readIndexedState(path: string) {
+  const db = new Database(path, { readonly: true });
+  try {
+    return {
+      states: db.query<{ chat_id: string }, []>('SELECT * FROM search_chat_state ORDER BY chat_id').all(),
+      chunks: db.query<{ chat_id: string }, []>('SELECT * FROM search_chunks ORDER BY id').all(),
+    };
+  } finally {
+    db.close();
+  }
+}
 
 async function installStaleDerivedIndex(workspaceDir: string, version: 7 | 8): Promise<void> {
   const directory = join(workspaceDir, INDEX_DIRECTORY);
@@ -30,10 +49,222 @@ async function installStaleDerivedIndex(workspaceDir: string, version: 7 | 8): P
 }
 
 describe('transcript search v9 availability', () => {
+  test('[TLV5-SEARCH.05-SERVER-01] a current view with no searchable rows is pending, failed, and indexed only at its own acknowledgement', async () => {
+    await withIntegrationFixture('transcript-search-empty-view-health', async (fixture) => {
+      const chatId = fixture.newChatId();
+      const marker = 'syntheticemptyviewpredecessor';
+      const query = { query: marker, chatIds: [chatId] };
+      const { client } = fixture;
+      const start = await client.startChat({
+        chatId, agentId: 'shell', model: 'sh', projectPath: fixture.executionDirs.project,
+        permissionMode: 'default', thinkingMode: 'none', origin: 'interactive',
+        agentSettings: { ownerId: 'shell', schemaVersion: 1, values: {} },
+        clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(),
+        command: `printf %s ${marker}`,
+      });
+      expect((await client.waitForTurnTerminal(chatId, start.turnId)).type).toBe('agent-run-finished');
+      await client.updateSettings({ features: { transcriptSearch: { enabled: true } } });
+      await client.waitForChatSearch(query, ({ index, results }) => index.indexedChatCount === 1 && results.length === 1);
+      const old = await client.getMessages(chatId);
+      expect(old.lastOrdinal).toBeGreaterThan(0);
+
+      const db = new Database(indexPath(fixture));
+      const state = () => db.query<{
+        view: string; status: string; indexed: number; target: number;
+      }, [string]>(`
+        SELECT transcript_view_id AS view, status, indexed_through AS indexed, target_through AS target
+        FROM search_chat_state WHERE chat_id = ?
+      `).get(chatId);
+      const count = (view: string) => db.query<{ n: number }, [string, string]>(`
+        SELECT COUNT(*) AS n FROM search_chunks WHERE chat_id = ? AND transcript_view_id = ?
+      `).get(chatId, view)!.n;
+      let current: Awaited<ReturnType<typeof client.getMessages>>;
+      try {
+        // The old acknowledgement stays readable while the new view's writer is held.
+        db.exec('PRAGMA busy_timeout = 3000; BEGIN IMMEDIATE');
+        expect(state()).toEqual({ view: old.transcriptViewId, status: 'indexed', indexed: old.lastOrdinal, target: old.lastOrdinal });
+        expect(count(old.transcriptViewId)).toBeGreaterThan(0);
+        await client.post('/api/v1/chats/clear', {
+          chatId, transcriptViewId: old.transcriptViewId, lastOrdinal: old.lastOrdinal, target: { kind: 'all' },
+        } satisfies ClearChatRequest);
+        current = await client.getMessages(chatId);
+        expect(current.transcriptViewId).not.toBe(old.transcriptViewId);
+        expect(current.messages).toEqual([]);
+        expect(current.lastOrdinal).toBe(1); // Clear retains the non-searchable session row.
+        const pending = await client.searchChats(query);
+        expect(pending.results).toEqual([]);
+        expect(pending.index).toMatchObject({
+          indexedChatCount: 0, pendingChatCount: 1, failedChatCount: 0, unindexedChatCount: 0, failedChats: [],
+        });
+
+        const quotedView = db.query<{ literal: string }, [string]>('SELECT quote(?) AS literal').get(current.transcriptViewId)!.literal;
+        // Reject completion, but not the worker's durable failure write for that view.
+        db.exec(`CREATE TRIGGER reject_empty_view_finish BEFORE UPDATE OF status ON search_chat_state
+          WHEN NEW.transcript_view_id = ${quotedView} AND NEW.status = 'indexed'
+          BEGIN SELECT RAISE(ABORT, 'synthetic empty view completion failure'); END;
+          COMMIT`);
+        const deadline = Date.now() + 10_000;
+        while (state()?.status !== 'failed' && Date.now() < deadline) await Bun.sleep(25);
+        expect(state()).toEqual({
+          view: current.transcriptViewId, status: 'failed', indexed: current.lastOrdinal, target: current.lastOrdinal,
+        });
+        expect(count(current.transcriptViewId)).toBe(0);
+        // Remove the fault before a search reader can reopen and reject the extra trigger.
+        db.exec('DROP TRIGGER reject_empty_view_finish');
+        const failed = await client.waitForChatSearch(query, ({ index }) => index.failedChatCount === 1);
+        expect(failed.results).toEqual([]);
+        expect(failed.index).toMatchObject({
+          indexedChatCount: 0, pendingChatCount: 0, failedChatCount: 1, unindexedChatCount: 0,
+          failedChats: [{
+            chatId, transcriptViewId: current.transcriptViewId, stage: 'indexing',
+            indexedThroughOrdinal: current.lastOrdinal, targetThroughOrdinal: current.lastOrdinal,
+          }],
+        });
+      } finally {
+        db.close();
+      }
+
+      await fixture.restartGarcon();
+      const repaired = await fixture.client.waitForChatSearch(query, ({ index }) => index.indexedChatCount === 1);
+      expect(repaired.results).toEqual([]);
+      expect(repaired.index).toMatchObject({
+        indexedChatCount: 1, pendingChatCount: 0, failedChatCount: 0, unindexedChatCount: 0, failedChats: [],
+      });
+      expect(await fixture.client.getMessages(chatId)).toMatchObject({
+        transcriptViewId: current.transcriptViewId, lastOrdinal: current.lastOrdinal, messages: [],
+      });
+      expect(readIndexedState(indexPath(fixture))).toMatchObject({
+        states: [{
+          chat_id: chatId, transcript_view_id: current.transcriptViewId, status: 'indexed',
+          indexed_through: current.lastOrdinal, target_through: current.lastOrdinal, last_error_code: null,
+        }],
+        chunks: [],
+      });
+    });
+  }, 60_000);
+
+  test('[TLV5-SEARCH.03-SERVER-02] rejects matches from the replaced view while old index rows still exist', async () => {
+    await withIntegrationFixture('transcript-search-replacement-fence', async (fixture) => {
+      const { client } = fixture;
+      const oldTerm = 'syntheticoldviewmarker';
+      const newTerm = 'syntheticnewviewmarker';
+      const startShell = async (chatId: string) => {
+        const start = await client.startChat({
+          chatId, agentId: 'shell', model: 'sh', projectPath: fixture.executionDirs.project,
+          permissionMode: 'default', thinkingMode: 'none', origin: 'interactive',
+          agentSettings: { ownerId: 'shell', schemaVersion: 1, values: {} },
+          clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(),
+          command: `printf %s ${oldTerm}`,
+        });
+        expect((await client.waitForTurnTerminal(chatId, start.turnId)).type).toBe('agent-run-finished');
+      };
+      const chatId = fixture.newChatId();
+      const peerId = fixture.newChatId();
+      await client.updateSettings({ features: { transcriptSearch: { enabled: true } } });
+      await startShell(chatId);
+      await startShell(peerId);
+      const oldQuery = { query: oldTerm, chatIds: [chatId, peerId] };
+      await client.waitForChatSearch(oldQuery, ({ results }) => results.length === 2);
+      const before = await client.getMessages(chatId);
+      const db = new Database(indexPath(fixture));
+      const count = (view: string) => db.query<{ n: number }, [string, string]>(`
+        SELECT COUNT(*) AS n FROM search_chunks WHERE chat_id = ? AND transcript_view_id = ?
+      `).get(chatId, view)!.n;
+      let currentView: string;
+      try {
+        // Holds the index writer, not the ledger writer or the read-only search worker.
+        db.exec('PRAGMA busy_timeout = 3000; BEGIN IMMEDIATE');
+        const oldChunks = count(before.transcriptViewId);
+        expect(oldChunks).toBeGreaterThan(0);
+        await client.post('/api/v1/chats/clear', {
+          chatId, transcriptViewId: before.transcriptViewId, lastOrdinal: before.lastOrdinal, target: { kind: 'all' },
+        } satisfies ClearChatRequest);
+        currentView = (await client.getMessages(chatId)).transcriptViewId;
+        expect(currentView).not.toBe(before.transcriptViewId);
+        expect((await client.searchChats(oldQuery)).results.map(({ chatId }) => chatId)).toEqual([peerId]);
+        const turn = await client.runChat({
+          chatId, command: `printf %s ${newTerm}`,
+          clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(),
+        });
+        expect((await client.waitForTurnTerminal(chatId, turn.turnId)).type).toBe('agent-run-finished');
+        expect((await client.searchChats(oldQuery)).results.map((result) => result.chatId)).toEqual([peerId]);
+        expect((await client.searchChats({ query: newTerm, chatIds: [chatId] })).results).toEqual([]);
+        expect(count(before.transcriptViewId)).toBe(oldChunks);
+        expect(count(currentView)).toBe(0);
+      } finally {
+        db.close();
+      }
+      const updated = await client.waitForChatSearch({ query: newTerm, chatIds: [chatId] }, ({ results }) => results.length === 1);
+      expect(updated.results.map(({ chatId, transcriptViewId }) => ({ chatId, transcriptViewId })))
+        .toEqual([{ chatId, transcriptViewId: currentView }]);
+      const derived = new Database(indexPath(fixture), { readonly: true });
+      try {
+        expect(derived.query<{ viewId: string }, [string]>(`
+          SELECT DISTINCT transcript_view_id AS viewId FROM search_chunks WHERE chat_id = ?
+        `).all(chatId)).toEqual([{ viewId: currentView }]);
+      } finally {
+        derived.close();
+      }
+      expect((await client.searchChats(oldQuery)).results.map(({ chatId }) => chatId)).toEqual([peerId]);
+    });
+  }, 60_000);
+
+  test('[TLV5-SEARCH.06-SERVER-01] startup prunes only absent registry chats without rewriting live frontiers', async () => {
+    await withIntegrationFixture('transcript-search-startup-prune-scope', async (fixture) => {
+      const corpus = await createSearchCorpusChats(fixture, {
+        ...SEARCH_CORPUS_TIER_S, denseChats: 3, sparseChats: 0, oversizedChat: false,
+      });
+      const [survivorA, absent, survivorB] = corpus.denseChatIds;
+      if (!survivorA || !absent || !survivorB) throw new Error('Expected three indexed fixture chats.');
+      const survivors = [survivorA, survivorB].sort();
+      const { client } = fixture;
+      await client.updateSettings({ features: { transcriptSearch: { enabled: true } } });
+      const query = { query: corpus.markerTerm };
+      await client.waitForChatSearch(query, ({ results, index }) => results.length === 3 && index.pendingChatCount === 0);
+      const derivedPath = indexPath(fixture);
+      const indexed = readIndexedState(derivedPath);
+      expect(indexed.states.map(({ chat_id }) => chat_id)).toEqual([...corpus.denseChatIds].sort());
+      expect(indexed.chunks.some(({ chat_id }) => chat_id === absent)).toBe(true);
+
+      await fixture.restartGarcon({
+        beforeStart: async () => {
+          const path = join(fixture.dirs.workspace, 'chats.json');
+          const registry: unknown = JSON.parse(await readFile(path, 'utf8'));
+          if (!isRecord(registry) || !isRecord(registry.sessions) || !Object.hasOwn(registry.sessions, absent)) {
+            throw new Error('The fixture registry does not contain the chat to remove.');
+          }
+          delete registry.sessions[absent];
+          // Leaves a genuinely indexed orphan without using the live delete notification.
+          await writeFile(path, `${JSON.stringify(registry)}\n`);
+          expect(readIndexedState(derivedPath)).toEqual(indexed);
+        },
+        // The startup prune runs in the background. Attach the browser after
+        // it finishes so the trace starts at the same search state on both stacks.
+        beforeConnect: async (replacement) => {
+          await replacement.waitForSearchPhase(['ready'], { timeoutMs: 10_000 });
+        },
+      });
+      expect((await fixture.client.listChats()).sessions.map(({ id }) => id).sort()).toEqual(survivors);
+      expect(readIndexedState(derivedPath)).toEqual({
+        states: indexed.states.filter(({ chat_id }) => chat_id !== absent),
+        chunks: indexed.chunks.filter(({ chat_id }) => chat_id !== absent),
+      });
+      const found = await fixture.client.searchChats(query);
+      expect(found.results.map(({ chatId }) => chatId).sort()).toEqual(survivors);
+    }, { executorReadiness: 'primary-and-bulk' });
+  }, 60_000);
+
   test('[TLV5-SEARCH.03-SERVER-01] builds, searches, restarts idempotently, and prunes', async () => {
     await withIntegrationFixture('transcript-search-v9-availability', async (fixture) => {
       const corpus = await createSearchCorpusChats(fixture, SEARCH_CORPUS_TIER_S);
-      await fixture.client.updateSettings({ features: { transcriptSearch: { enabled: true } } });
+      const { client } = fixture;
+      const afterIndex = client.markEvents();
+      const { settings } = await client.updateSettings({ features: { transcriptSearch: { enabled: true } } });
+      // The settings snapshot broadcasts independently of the HTTP response.
+      await client.waitForEvent((event): event is SettingsChangedMessage =>
+        event.type === 'settings-changed' && event.settings.version === settings.version
+          && event.settings.features.transcriptSearch.enabled,
+      'transcript search enabled settings snapshot', { afterIndex });
       await fixture.restartGarcon({
         beforeStart: async () => {
           await bulkAppendCorpusRows(fixture.dirs.workspace, corpus, SEARCH_CORPUS_TIER_S);
@@ -80,7 +311,7 @@ describe('transcript search v9 availability', () => {
         'transcript-ledgers',
         deletedChatId,
       )))).toMatchObject({ code: 'ENOENT' });
-    });
+    }, { executorReadiness: 'primary-and-bulk' });
   }, 120_000);
 
   test('[TLV5-SEARCH.10-SERVER-01] discards v7/v8 files and recreates corrupt current index files', async () => {

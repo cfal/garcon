@@ -1,0 +1,30 @@
+{
+  "module": "legacy/cli/terminal-receipt.ts",
+  "tests": [
+    "legacy/cli/__tests__/terminal-receipt.test.ts"
+  ],
+  "inputs": null,
+  "guards": [
+    {
+      "fn": "requireCompletedTurnReceipt",
+      "argument": 0,
+      "guard": "crates/garcon-cli/tests/oracles/terminal-receipt.ts#hasTurnReceipt",
+      "dropped": 76,
+      "kept": 60
+    }
+  ],
+  "jsonArguments": [],
+  "bunVersion": "1.4.3",
+  "notCaptured": [
+    {
+      "path": "$.args[1].accepted",
+      "type": "a function",
+      "where": "args",
+      "at": "legacy/cli/__tests__/terminal-receipt.test.ts:14:5",
+      "fn": "writeTerminalResult",
+      "count": 1
+    }
+  ],
+  "cases": 68,
+  "sha256": "789993045d6198c375be61be231304ec179cc5727f013580d48ab603f42d382b"
+}

@@ -1,0 +1,210 @@
+{
+  "name": "chat-fork-run",
+  "description": "Fork-run validation on a seeded chat, one accepted fork run, and its duplicate and conflicting retries.",
+  "server": {
+    "modelFixture": "openai-sse",
+    "files": {
+      "workspace/workspace-version.json": "{\"version\":10}",
+      "workspace/project-settings.json": "{\"features\":{\"transcriptSearch\":{\"enabled\":false}}}"
+    }
+  },
+  "steps": [
+    {
+      "name": "source-view",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/chats/rows?chatId=1000000000000001"
+      }
+    },
+    {
+      "name": "fork-run-empty-body",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/fork-run",
+        "json": {}
+      }
+    },
+    {
+      "name": "fork-run-unknown-source",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/fork-run",
+        "json": {
+          "sourceChatId": "1999999999999999",
+          "chatId": "1000000000000003",
+          "clientRequestId": "fork-run",
+          "clientMessageId": "fork-run-input",
+          "command": "Synthetic first fork input."
+        }
+      }
+    },
+    {
+      "name": "fork-run-source-as-target",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/fork-run",
+        "json": {
+          "sourceChatId": "1000000000000001",
+          "chatId": "1000000000000001",
+          "clientRequestId": "fork-run",
+          "clientMessageId": "fork-run-input",
+          "command": "Synthetic first fork input."
+        }
+      }
+    },
+    {
+      "name": "fork-run-missing-command",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/fork-run",
+        "json": {
+          "sourceChatId": "1000000000000001",
+          "chatId": "1000000000000003",
+          "clientRequestId": "fork-run",
+          "clientMessageId": "fork-run-input"
+        }
+      }
+    },
+    {
+      "name": "fork-run-blank-command",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/fork-run",
+        "json": {
+          "sourceChatId": "1000000000000001",
+          "chatId": "1000000000000003",
+          "clientRequestId": "fork-run",
+          "clientMessageId": "fork-run-input",
+          "command": "   "
+        }
+      }
+    },
+    {
+      "name": "fork-run-blank-request-id",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/fork-run",
+        "json": {
+          "sourceChatId": "1000000000000001",
+          "chatId": "1000000000000003",
+          "clientRequestId": " ",
+          "clientMessageId": "fork-run-input",
+          "command": "Synthetic first fork input."
+        }
+      }
+    },
+    {
+      "name": "fork-run-bad-chat-id",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/fork-run",
+        "json": {
+          "sourceChatId": "1000000000000001",
+          "chatId": "abc",
+          "clientRequestId": "fork-run",
+          "clientMessageId": "fork-run-input",
+          "command": "Synthetic first fork input."
+        }
+      }
+    },
+    {
+      "name": "fork-run-bad-images",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/fork-run",
+        "json": {
+          "sourceChatId": "1000000000000001",
+          "chatId": "1000000000000003",
+          "clientRequestId": "fork-run",
+          "clientMessageId": "fork-run-input",
+          "command": "Synthetic first fork input.",
+          "images": "not-a-list"
+        }
+      }
+    },
+    {
+      "name": "fork-run-bad-model",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/fork-run",
+        "json": {
+          "sourceChatId": "1000000000000001",
+          "chatId": "1000000000000003",
+          "clientRequestId": "fork-run",
+          "clientMessageId": "fork-run-input",
+          "command": "Synthetic first fork input.",
+          "apiProviderId": null,
+          "modelEndpointId": null,
+          "modelProtocol": "unknown"
+        }
+      }
+    },
+    {
+      "name": "fork-run",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/fork-run",
+        "json": {
+          "sourceChatId": "1000000000000001",
+          "chatId": "1000000000000003",
+          "clientRequestId": "fork-run",
+          "clientMessageId": "fork-run-input",
+          "command": "Synthetic first fork input.",
+          "permissionMode": "unrecognized-fixture-mode"
+        }
+      }
+    },
+    {
+      "name": "fork-run-retry",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/fork-run",
+        "waitForModelRequest": true,
+        "json": {
+          "sourceChatId": "1000000000000001",
+          "chatId": "1000000000000003",
+          "clientRequestId": "fork-run",
+          "clientMessageId": "fork-run-input",
+          "command": "Synthetic first fork input.",
+          "permissionMode": "unrecognized-fixture-mode"
+        }
+      }
+    },
+    {
+      "name": "fork-run-conflicting-retry",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/fork-run",
+        "json": {
+          "sourceChatId": "1000000000000001",
+          "chatId": "1000000000000003",
+          "clientRequestId": "fork-run",
+          "clientMessageId": "fork-run-input",
+          "command": "Changed fork input."
+        }
+      }
+    },
+    {
+      "name": "fork-run-finished-receipt",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/chats/turn-receipt?chatId=1000000000000003&turnId={{fork-run.body.turnId}}",
+        "waitForTurnReceipt": true
+      }
+    },
+    {
+      "name": "fork-run-existing-target",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/fork-run",
+        "json": {
+          "sourceChatId": "1000000000000001",
+          "chatId": "1000000000000003",
+          "clientRequestId": "fork-run-again",
+          "clientMessageId": "fork-run-again-input",
+          "command": "Synthetic first fork input."
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,139 @@
+//! The failure `Bun.spawn` reports for an executable it cannot find.
+//!
+//! No TypeScript file is ported here. The original starts every provider CLI
+//! through Bun, so the text of a failed launch is Bun's and reaches users
+//! through auth labels, discovery errors, and run failures. The behavior is
+//! the one Bun 1.4.3 showed on Linux as an unprivileged user;
+//! `tests/spawn_failure_oracle.rs` replays the same launches against this
+//! module.
+//!
+//! - A name without a separator is searched on PATH as `which` searches it,
+//!   before the working directory is entered. A failed search is `ENOENT`
+//!   with `Executable not found in $PATH: "name"`, whatever also stopped the
+//!   launch: the name is missing, a candidate is not an executable file, or
+//!   no process can enter the working directory.
+//! - A name with a separator is not searched. Missing and non-executable paths
+//!   report `ENOENT` and `EACCES` respectively, with the failing `posix_spawn`.
+//! - Any other launch failure keeps the operating system's text.
+
+use std::{ffi::OsStr, io};
+
+use crate::which::which_in;
+
+#[derive(Debug, thiserror::Error)]
+#[error("{message}")]
+struct LaunchDiagnostic {
+    message: String,
+    #[source]
+    error: io::Error,
+}
+
+/// The failure to report for a process that could not be started with
+/// `binary`: the one Bun reports for an executable it cannot find or run, or
+/// `error` unchanged. A translated error keeps the original OS error as its source.
+pub fn spawn_failure(binary: impl AsRef<OsStr>, error: io::Error) -> io::Error {
+    let path = std::env::var_os("PATH");
+    spawn_failure_in(binary, path.as_deref(), error)
+}
+
+/// Classifies a launch failure against the PATH supplied to the child.
+pub fn spawn_failure_in(
+    binary: impl AsRef<OsStr>,
+    path: Option<&OsStr>,
+    error: io::Error,
+) -> io::Error {
+    let binary = binary.as_ref();
+    let name = binary.to_string_lossy();
+    let explicit = binary.as_encoded_bytes().contains(&b'/')
+        || cfg!(windows) && binary.as_encoded_bytes().contains(&b'\\');
+    let (kind, message) = if explicit {
+        let code_and_description = match error.kind() {
+            io::ErrorKind::NotFound => "ENOENT: no such file or directory",
+            #[cfg(unix)]
+            io::ErrorKind::PermissionDenied if error.raw_os_error() == Some(libc::EACCES) => {
+                "EACCES: permission denied"
+            }
+            _ => return error,
+        };
+        (
+            error.kind(),
+            format!("{code_and_description}, posix_spawn '{name}'"),
+        )
+    } else {
+        let cwd = std::env::current_dir().unwrap_or_default();
+        if which_in(binary, path, &cwd).is_some() {
+            return error;
+        }
+        (
+            io::ErrorKind::NotFound,
+            format!("Executable not found in $PATH: \"{name}\""),
+        )
+    };
+    io::Error::new(kind, LaunchDiagnostic { message, error })
+}
+
+#[cfg(test)]
+mod tests {
+    #[cfg(unix)]
+    use std::error::Error;
+
+    use garcon_base::errors::{ErrorInput, has_node_error_code};
+
+    use super::*;
+
+    #[cfg(unix)]
+    fn failed_launch(binary: impl AsRef<OsStr>) -> io::Error {
+        std::process::Command::new(binary)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .expect_err("the executable does not exist")
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_name_that_is_nowhere_on_the_path_is_not_found() {
+        let name = "garcon-no-such-executable-6d21e7";
+        let error = spawn_failure(name, failed_launch(name));
+        assert_eq!(
+            error.to_string(),
+            "Executable not found in $PATH: \"garcon-no-such-executable-6d21e7\""
+        );
+        assert!(has_node_error_code(ErrorInput::Error(&error), "ENOENT"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_missing_path_reports_the_failed_posix_spawn() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("missing");
+        let failure = failed_launch(&path);
+        let raw_os_error = failure.raw_os_error();
+        let error = spawn_failure(&path, failure);
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "ENOENT: no such file or directory, posix_spawn '{}'",
+                path.display()
+            )
+        );
+        assert!(has_node_error_code(ErrorInput::Error(&error), "ENOENT"));
+        let source = error.source().unwrap().downcast_ref::<io::Error>().unwrap();
+        assert_eq!(source.raw_os_error(), raw_os_error);
+    }
+
+    #[test]
+    fn a_name_on_the_path_keeps_the_failure_that_stopped_it() {
+        let error = spawn_failure("sh", io::Error::other("launch failed"));
+        assert_eq!(error.to_string(), "launch failed");
+        assert!(!has_node_error_code(ErrorInput::Error(&error), "ENOENT"));
+    }
+
+    #[test]
+    fn a_path_that_exists_keeps_a_failure_other_than_a_missing_file() {
+        let error = spawn_failure("/bin/sh", io::Error::from(io::ErrorKind::PermissionDenied));
+        assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
+        assert!(!has_node_error_code(ErrorInput::Error(&error), "ENOENT"));
+    }
+}

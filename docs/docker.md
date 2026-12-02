@@ -1,6 +1,10 @@
 # Docker
 
-Garcon's official container image is `ghcr.io/cfal/garcon:main`. It includes `garcon-cli` on PATH, Claude Code, Codex, Cursor Agent, Google Antigravity (`agy`), OpenCode, Amp, Factory Droid, Pi, Git, SSH, and the GitHub CLI. The same image runs a controller by default or an executor with an explicit command. CI publishes every commit on `main` to `ghcr.io/cfal/garcon` for `linux/amd64` and `linux/arm64`.
+Garcon's official container image is `ghcr.io/cfal/garcon:main`. It runs the native Rust server: `garcon-server`, `garcon-controller`, `garcon-executor`, and `garcon-cli` are on PATH, and the image contains neither Bun nor the TypeScript server. It also includes Claude Code, Codex, Cursor Agent, Google Antigravity (`agy`), OpenCode, Amp, Factory Droid, Pi, Git, SSH, and the GitHub CLI. The same image runs a controller by default or an executor with an explicit command. CI publishes every commit on `main` to `ghcr.io/cfal/garcon` for `linux/amd64` and `linux/arm64`.
+
+The amd64 image's binaries are built natively. The arm64 image's binaries are cross-compiled on amd64 (`aarch64-unknown-linux-gnu`); the rest of the arm64 image is assembled under emulation, and the published image is smoke-tested on a native arm64 runner before its aliases move. The Rust test suites, the recorded-case replays, and the evidence runs are x86-64 only, so arm64 assurance is that smoke.
+
+Images before the native default ran the TypeScript server. A deployment that needs it uses the previous release's image tag; the TypeScript server is not available as a build target or a runtime switch.
 
 ## Start From GHCR
 
@@ -44,13 +48,15 @@ The host directory selected by `GARCON_PROJECT_DIR` appears inside the container
 docker compose up --build -d
 ```
 
+The image's Rust stage uses every core by default and peaks at about 2.7 GiB per linking process. On a small builder, pass `--build-arg CARGO_BUILD_JOBS=1` (for Compose, `docker compose build --build-arg CARGO_BUILD_JOBS=1`); a serial cold build took about 31 minutes on one measured machine. The stage copies only Rust inputs, so changes to the web app or TypeScript sources reuse its cached layer.
+
 Open `http://127.0.0.1:8080`. Set `GARCON_PORT` to change the port. The host listener defaults to `127.0.0.1`; set `GARCON_HOST_ADDRESS=0.0.0.0` only when other devices need access. Authentication remains enabled.
 
 Garcon, every coding agent, terminal command, Git operation, and pull request command runs inside the container. Host project toolchains are not visible there. Add required language runtimes or system packages to a derived image or to the runtime stage in `Dockerfile`.
 
 ## CLI Access
 
-`garcon-cli` uses the image's Bun and `/app/cli/main.ts`, like the VM launcher. It forwards arguments unchanged and works from any working directory without moving relative paths into `/app`:
+`garcon-cli` is the native CLI. It works from any working directory and resolves relative paths there:
 
 ```bash
 docker compose exec garcon garcon-cli --version
@@ -118,9 +124,7 @@ services:
     environment:
       GARCON_CONTROLLER_URL: ""
     command:
-      - bun
-      - server/main.ts
-      - executor
+      - garcon-executor
       - --project-base-dir
       - /projects
       - --listen
@@ -146,7 +150,7 @@ docker compose -p garcon-worker -f docker-compose.executor.yml -f executor-liste
   umask 077
   mkdir -p "$HOME/.config/garcon-onboarding"
   docker compose -p garcon-worker -f docker-compose.executor.yml -f executor-listen.yml \
-    exec -T executor bun /app/server/main.ts executor connection-url \
+    exec -T executor garcon-executor connection-url \
     --advertise-url wss://worker.example.com:19781/executor \
     > "$HOME/.config/garcon-onboarding/listener-connection.txt"
 )
@@ -209,4 +213,4 @@ The SSH step is needed only for SSH remotes. HTTPS remotes can use GitHub CLI au
 
 ## Image Validation
 
-After building an image, run `bun run docker:smoke garcon:local`. The smoke test uses an isolated Docker network, fresh named volumes, and no provider credentials or model calls. It checks the packaged CLI version against this checkout (or `EXPECTED_VERSION`), controller web assets and authentication, both executor connection directions, explicit project roots, CLI grants, catalogs, restart persistence, and graceful shutdown. Only its own containers, volumes, and network are removed. CI runs this smoke on native amd64 and arm64 runners against the published digest, checking the pulled architecture before promoting aliases. PRs build and smoke a local amd64 candidate without registry credentials or publication.
+After building an image, run `bun run docker:smoke garcon:local`. The smoke test uses an isolated Docker network, fresh named volumes, and no provider credentials or model calls. It checks the packaged CLI version against this checkout (or `EXPECTED_VERSION`), that the image has no Bun, `node_modules`, or TypeScript server and the controller starts without them, controller web assets and authentication, both executor connection directions, explicit project roots, CLI grants, catalogs, restart persistence, and graceful shutdown. Only its own containers, volumes, and network are removed. CI runs this smoke on native amd64 and arm64 runners against the published digest, checking the pulled architecture before promoting aliases. PRs build and smoke a local amd64 candidate without registry credentials or publication.

@@ -1,0 +1,8 @@
+{
+  "note": "Open native regressions, not approved differences. Match entries by suite and test; first divergences are diagnostic and may move. Do not add traces. Remove an entry once its trace matches.",
+  "lanes": {
+    "local": [],
+    "controller-dials": [],
+    "worker-dials": []
+  }
+}

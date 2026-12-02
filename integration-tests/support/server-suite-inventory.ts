@@ -16,7 +16,8 @@ export const SINGLE_RUN_SUITES: Readonly<Record<string, string>> = Object.freeze
     'shell-agent', 'shell-search',
     'api-provider-assignments', 'cross-executor-handoff', 'execution-worker-process', 'executor-admission', 'executor-app',
     'executor-bulk-isolation', 'executor-bulk-reconnect',
-    'executor-cli-response-limits', 'executor-cli', 'executor-cli-management', 'executor-cli-targets', 'executor-config-updates',
+    'executor-cli-response-limits', 'executor-cli', 'executor-cli-loopback-proxy', 'executor-cli-management', 'executor-cli-targets',
+    'executor-config-updates',
     'executor-delete-cleanup', 'executor-files', 'executor-generation-settings',
     'executor-gh', 'executor-git-admission', 'executor-git-cancellation',
     'executor-git-generation', 'executor-git-normalization', 'executor-git-output-limits',
@@ -28,7 +29,7 @@ export const SINGLE_RUN_SUITES: Readonly<Record<string, string>> = Object.freeze
     'executor-reference-deletion', 'executor-resource-retention', 'executor-restart', 'executor-rpc-continuity',
     'executor-retained-configuration', 'executor-scheduler-isolation',
     'executor-scripted-permission-reconnect', 'executor-scripted-steer-reconnect',
-    'executor-session-setup', 'executor-shutdown',
+    'executor-session-setup', 'executor-shutdown', 'executor-shutdown-features',
     'executor-terminal-pressure', 'executor-terminals', 'executor-ticket-defaults',
     'executor-unknown-agent', 'git-input-boundaries', 'lazy-native-compaction',
     'lazy-native-sessions', 'pull-request-reviews', 'shell-notes', 'shell-offline-fork', 'shell-schedules',
@@ -42,7 +43,7 @@ export const SINGLE_RUN_SUITES: Readonly<Record<string, string>> = Object.freeze
     'tickets', 'websocket-backpressure', 'websocket-payload-limit', 'websocket-request-validation',
   ].map(name => [name, 'Controller persistence, ordering or browser delivery; no runtime contract under test.'])),
   ...Object.fromEntries([
-    'codex-fixture', 'delegated-start-interleavings', 'fake-claude-model',
+    'antigravity-ledger-probe', 'codex-fixture', 'delegated-start-interleavings', 'fake-claude-model',
     'opencode-supervisor', 'project-path-publication',
     'execution-backend', 'fake-chat-completions-model', 'fixture-auth', 'git-fixture', 'support-contract',
     'persisted-chat-support', 'reload-helper', 'live-claude-protocol-probe',
@@ -55,6 +56,10 @@ export const SINGLE_RUN_SUITES: Readonly<Record<string, string>> = Object.freeze
 
 export function serverSuiteName(file: string): string {
   return file.slice(file.lastIndexOf('/') + 1).replace(/\.test\.[jt]s$/, '');
+}
+
+export function scanServerSuiteFiles(cwd: string): string[] {
+  return [...new Bun.Glob('tests/server/*.test.{ts,js}').scanSync({ cwd })];
 }
 
 export function selectServerSuites(files: readonly string[], backend: ExecutionBackend): string[] {

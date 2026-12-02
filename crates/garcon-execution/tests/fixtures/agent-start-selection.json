@@ -1,0 +1,61 @@
+{
+  "catalog": {
+    "catalog": {
+      "agents": [{
+        "id": "test",
+        "executionPolicy": "conversation",
+        "selectionLabel": "Model",
+        "inputFormatByModel": {},
+        "models": [
+          { "value": "first", "label": "First" },
+          { "value": "second", "label": "Second" },
+          { "value": "west:first", "label": "First", "rawModel": "first", "apiProviderId": "provider", "endpointId": "west", "protocol": "openai-compatible" },
+          { "value": "west:second", "label": "Second", "rawModel": "second", "apiProviderId": "provider", "endpointId": "west", "protocol": "openai-compatible" },
+          { "value": "east:second", "label": "Second", "rawModel": "second", "apiProviderId": "provider", "endpointId": "east", "protocol": "openai-compatible" }
+        ],
+        "defaultModel": "first",
+        "supportedPermissionModes": ["default", "bypassPermissions"],
+        "supportedThinkingModes": ["none", "high"],
+        "supportedProtocols": ["openai-compatible"],
+        "acceptsApiProviderEndpoints": true,
+        "requiresStrictModelDiscovery": false,
+        "defaultSettings": { "ownerId": "test", "schemaVersion": 1, "values": {"source": "integration"} }
+      }],
+      "apiProviders": [{
+        "id": "provider",
+        "label": "Example Proxy",
+        "endpoints": [
+          { "id": "east", "protocol": "openai-compatible" },
+          { "id": "west", "protocol": "openai-compatible" }
+        ]
+      }]
+    }
+  },
+  "parent": {
+    "agentId": "test",
+    "model": "first",
+    "apiProviderId": "provider",
+    "modelEndpointId": "west",
+    "modelProtocol": "openai-compatible",
+    "permissionMode": "bypassPermissions",
+    "thinkingMode": "none",
+    "agentSettingsById": {
+      "test": { "ownerId": "test", "schemaVersion": 1, "values": {"source": "parent"} }
+    },
+    "agentOwnershipEpoch": "parent",
+    "projectPath": "/project",
+    "carryOverSegments": [],
+    "carryOverMigrationQuarantine": null,
+    "nativeSeedReceipt": null,
+    "parentChatId": null,
+    "lineage": null
+  },
+  "defaults": {
+    "global": { "permissionMode": "default", "thinkingMode": "high", "agentSettingsById": {} },
+    "byAgent": {
+      "test": {
+        "agentSettingsById": { "test": { "ownerId": "test", "schemaVersion": 1, "values": {"source": "target"} } }
+      }
+    }
+  }
+}

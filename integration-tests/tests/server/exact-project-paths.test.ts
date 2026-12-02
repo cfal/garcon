@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { discoverRuntime } from '../../../cli/discovery.js';
-import { GarconClient } from '../../../cli/garcon-client.js';
+import { spawnCli } from '../../support/cli-fixture.js';
+import { discoverRuntime } from '../../../legacy/cli/discovery.js';
+import { GarconClient } from '../../../legacy/cli/garcon-client.js';
 import type { PreamblesMutationResponse, PreamblesSnapshot } from '../../../common/preambles.js';
 import type { PreambleSelectionPreviewResponse } from '../../../common/chat-preamble-selection-contracts.js';
 import { normalizeExpandSnippetResponse, type ExpandSnippetResponse, type SnippetExpansionContext } from '../../../common/snippets.js';
@@ -84,8 +84,7 @@ test('exact project paths survive validation, prompt context, folder changes and
     });
     await client.waitForTurnTerminal(chatId, moved.turnId);
     expect((await client.getChatSnapshot(chatId)).chat.projectPath).toBe(project);
-    const child = Bun.spawn([process.execPath, fileURLToPath(new URL('../../../cli/main.ts', import.meta.url)),
-      'resume', chatId, 'Synthetic CLI continuation'], {
+    const child = spawnCli(['resume', chatId, 'Synthetic CLI continuation'], {
       cwd: project,
       env: cliEnvironment({ GARCON_CONFIG_DIR: fixture.executionDirs.config, GARCON_RUNTIME: runtime }),
       stdout: 'pipe', stderr: 'pipe',

@@ -1,13 +1,13 @@
 import { expect, test } from 'bun:test';
 import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { spawnCli } from '../../support/cli-fixture.js';
 import type { ModelCatalogResponse } from '../../../common/model-catalog.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { cliEnvironment } from '../../support/cli-environment.js';
 
 async function runCli(fixture: IntegrationFixture, args: string[]) {
-  const child = Bun.spawn([process.execPath, fileURLToPath(new URL('../../../cli/main.ts', import.meta.url)), ...args], {
+  const child = spawnCli(args, {
     cwd: fixture.executionDirs.project,
     env: cliEnvironment({ GARCON_CONFIG_DIR: fixture.executionDirs.config,
       GARCON_RUNTIME: fixture.client.executorId === 'local' ? 'controller' : 'executor' }),
@@ -170,6 +170,6 @@ for (const backend of ['in-process', 'remote-controller-dials', 'remote-executor
         .filter(message => ['user-message', 'command-output', 'command-result'].includes(message.type));
       expect(recovered).toEqual(after);
       expect((await fixture.client.listChats()).sessions.find(chat => chat.id === chatId)?.projectPath).toBe(next);
-    }, { executionBackend: backend, projectRoots: 'separate' });
+    }, { executionBackend: backend, projectRoots: 'separate', executorReadiness: 'primary-and-bulk' });
   }, 60_000);
 }

@@ -10,7 +10,7 @@ import {
   expectFinished,
   LIVE_TURN_TIMEOUT_MS,
   reloadUntilNativeContains,
-  reloadUntilNativeStableAfterPrompt,
+  reloadUntilNativeHasRows,
   waitForVisibleResponse,
 } from '../../support/live-agent.js';
 import { liveClaudeStartRequest } from '../../support/live-claude.js';
@@ -47,7 +47,11 @@ describe('scripted Claude background settlement', () => {
       }));
       await waitForVisibleResponse({ fixture, chatId, turnId: turn.turnId, marker: reply, afterIndex });
       const live = await fixture.client.getMessages(chatId);
-      const reloaded = await reloadUntilNativeStableAfterPrompt(fixture, chatId, prompt);
+      const reloaded = await reloadUntilNativeHasRows(fixture, chatId, (rows) => (
+        assistantContents(rows).includes(reply)
+        && messagesOfType(rows, 'schedule-tool-use').some((row) => row.toolId === 'toolu_list')
+        && messagesOfType(rows, 'tool-result').some((row) => row.toolId === 'toolu_create')
+      ), 'the cron list request, creation result, and final reply');
       for (const { messages } of [live, reloaded]) {
         expect(messagesOfType(messages, 'schedule-tool-use')).toMatchObject([
           { toolId: 'toolu_create', nativeName: 'CronCreate', request: { action: 'cron', expression: '0 9 1 1 *', prompt: 'Review fixture', recurring: false } },
@@ -76,7 +80,11 @@ describe('scripted Claude background settlement', () => {
       }));
       await waitForVisibleResponse({ fixture, chatId, turnId: turn.turnId, marker: reply, afterIndex });
       const live = await fixture.client.getMessages(chatId);
-      const reloaded = await reloadUntilNativeStableAfterPrompt(fixture, chatId, prompt);
+      const reloaded = await reloadUntilNativeHasRows(fixture, chatId, (rows) => (
+        assistantContents(rows).includes(reply)
+        && messagesOfType(rows, 'background-task-tool-use').some((row) => row.toolId === 'toolu_stop')
+        && messagesOfType(rows, 'tool-result').some((row) => row.toolId === 'toolu_stop')
+      ), 'the TaskStop request, paired result, and final reply');
       for (const { messages } of [live, reloaded]) {
         expect(messagesOfType(messages, 'background-task-tool-use')).toMatchObject([
           { toolId: 'toolu_stop', action: 'stop', taskId: 'missing-job' },
@@ -262,7 +270,10 @@ describe('scripted Claude background settlement', () => {
         chats: [],
       });
       expect(userContents(live.messages)).toEqual([prompt, successorPrompt]);
-      const reloaded = await reloadUntilNativeStableAfterPrompt(fixture, chatId, successorPrompt);
+      const reloaded = await reloadUntilNativeHasRows(fixture, chatId, (rows) => (
+        userContents(rows).includes(successorPrompt)
+        && assistant.every((content) => assistantContents(rows).includes(content))
+      ), 'the background continuation replies and queued successor');
       expect(userContents(reloaded.messages)).toEqual([prompt, successorPrompt]);
       expect(assistantContents(reloaded.messages)).toEqual(assistant);
       testEnvironment.model.assertSettled();

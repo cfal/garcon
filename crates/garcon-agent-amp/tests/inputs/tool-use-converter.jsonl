@@ -1,0 +1,7 @@
+{"fn":"convertAmpToolUse","args":["2026-01-01T00:00:00.000Z",{"id":"r","name":" R_e-a d ","input":{"path":1,"filePath":"/work/\u212a\u0131\u4e2d\ud83d\ude00e\u0301"}}]}
+{"fn":"convertAmpToolUse","args":["2026-01-01T00:00:00.000Z",{"name":"unknown","input":"{\"9\":1,\"2\":2,\"__proto__\":3,\"constructor\":4}"}]}
+{"fn":"convertAmpToolUse","args":["2026-01-01T00:00:00.000Z",{"name":"unknown","input":"[1,2]"}]}
+{"fn":"convertAmpToolUse","args":["2026-01-01T00:00:00.000Z",{"name":"unknown","input":"broken JSON"}]}
+{"fn":"convertAmpToolUse","args":["2026-01-01T00:00:00.000Z",{"name":"web_search","input":{"objective":"","search_queries":[17,"\u00a0","first","second"]}}]}
+{"fn":"isAmpHousekeepingToolUse","args":[{"name":"Shell-Command\u00a0STATUS"}]}
+{"fn":"isAmpHousekeepingToolUse","args":[{"name":"shell_command"}]}

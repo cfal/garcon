@@ -1,0 +1,34 @@
+{
+  "name": "chat-archive",
+  "description": "Archive setters and toggles over a seeded chat registry: validation, absent chats, idempotent desired state, pinned transitions and body/query precedence.",
+  "server": {
+    "files": {
+      "workspace/workspace-version.json": "{\"version\":10}",
+      "workspace/api-provider-assignments.json": "{\"version\":1,\"revision\":0,\"assignments\":{}}",
+      "workspace/project-settings.json": "{\"features\":{\"transcriptSearch\":{\"enabled\":false}},\"pinnedChatIds\":[\"1000000000000001\"],\"normalChatIds\":[],\"archivedChatIds\":[]}",
+      "workspace/chats.json": "{\"version\":6,\"sessions\":{\"1000000000000001\":{\"agentId\":\"direct-openai-compatible\",\"agentOwnershipEpoch\":\"archive-fixture\",\"agentSettingsById\":{},\"projectPath\":\"/srv/seeded-project\",\"carryOverSegments\":[],\"nativeSeedReceipt\":null,\"carryOverMigrationQuarantine\":null,\"parentChatId\":null,\"lineage\":null}}}"
+    }
+  },
+  "steps": [
+    { "name": "malformed-json", "http": { "method": "PUT", "path": "/api/v1/chats/archive", "headers": { "content-type": "application/json" }, "body": "{" } },
+    { "name": "unauthenticated", "http": { "method": "PUT", "path": "/api/v1/chats/archive", "auth": "none", "json": { "chatId": "1000000000000001", "isArchived": true } } },
+    { "name": "missing-state", "http": { "method": "PUT", "path": "/api/v1/chats/archive", "json": { "chatId": "1000000000000001" } } },
+    { "name": "nonboolean-state", "http": { "method": "PUT", "path": "/api/v1/chats/archive", "json": { "chatId": "1000000000000001", "isArchived": "true" } } },
+    { "name": "extra-field", "http": { "method": "PUT", "path": "/api/v1/chats/archive", "json": { "chatId": "1000000000000001", "isArchived": true, "orderGroup": "normal" } } },
+    { "name": "unknown-chat", "http": { "method": "PUT", "path": "/api/v1/chats/archive", "json": { "chatId": "1999999999999999", "isArchived": true } } },
+    { "name": "keep-pinned", "http": { "method": "PUT", "path": "/api/v1/chats/archive", "json": { "chatId": "1000000000000001", "isArchived": false } } },
+    { "name": "archive-pinned", "http": { "method": "PUT", "path": "/api/v1/chats/archive", "json": { "chatId": " 1000000000000001 ", "isArchived": true } } },
+    { "name": "already-archived", "http": { "method": "PUT", "path": "/api/v1/chats/archive", "json": { "chatId": "1000000000000001", "isArchived": true } } },
+    { "name": "restart", "restart": true },
+    { "name": "read-archived", "http": { "method": "GET", "path": "/api/v1/chats" } },
+    { "name": "unarchive-to-normal", "http": { "method": "PUT", "path": "/api/v1/chats/archive", "json": { "chatId": "1000000000000001", "isArchived": false } } },
+    { "name": "already-normal", "http": { "method": "PUT", "path": "/api/v1/chats/archive", "json": { "chatId": "1000000000000001", "isArchived": false } } },
+    { "name": "read-normal", "http": { "method": "GET", "path": "/api/v1/chats" } },
+    { "name": "toggle-missing-id", "http": { "method": "POST", "path": "/api/v1/chats/archive", "json": {} } },
+    { "name": "toggle-unknown-chat", "http": { "method": "POST", "path": "/api/v1/chats/archive?chatId=1999999999999999", "json": {} } },
+    { "name": "toggle-archive-body-wins", "http": { "method": "POST", "path": "/api/v1/chats/archive?chatId=1999999999999999", "json": { "chatId": " 1000000000000001 " } } },
+    { "name": "read-toggled-archived", "http": { "method": "GET", "path": "/api/v1/chats" } },
+    { "name": "toggle-unarchive-query", "http": { "method": "POST", "path": "/api/v1/chats/archive?chatId=%201000000000000001%20", "json": { "chatId": " " } } },
+    { "name": "read-toggled-normal", "http": { "method": "GET", "path": "/api/v1/chats" } }
+  ]
+}

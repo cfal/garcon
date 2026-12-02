@@ -10,7 +10,7 @@ import {
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { hasNodeErrorCode } from '../../server/common/errors.js';
+import { hasNodeErrorCode } from '../../legacy/server/common/errors.js';
 import {
   DIRECT_ANTHROPIC_COMPATIBLE_AGENT_ID,
   DIRECT_OPENAI_CHAT_COMPLETIONS_COMPATIBLE_AGENT_ID,
@@ -27,12 +27,33 @@ import {
   type ConfiguredTestProvider,
   type DirectTestAgents,
 } from './garcon-client.js';
+import {
+  classifyStrays,
+  configDirMarker,
+  failingStrays,
+  linuxUptimeTicks,
+  reapFixtureStrays,
+  recordStrays,
+  strayLine,
+  suiteStraySinks,
+} from './fixture-strays.js';
 import { GarconProcess } from './garcon-process.js';
-import { ExecutionBackendFixture, executionBackend, type ExecutionBackend } from './execution-backend.js';
+import { ExecutionBackendFixture, executionBackend, type ExecutionBackend, type ExecutorReadiness } from './execution-backend.js';
 
 const REPO_ROOT = fileURLToPath(new URL('../..', import.meta.url));
 const ARTIFACT_ROOT = join(REPO_ROOT, 'integration-tests', 'artifacts', 'server');
 let chatIdSequence = 0;
+
+async function settleSearchStartup(garcon: GarconProcess, client: GarconTestClient): Promise<void> {
+  const status = await client.waitForSearchPhase(['disabled', 'ready'], { timeoutMs: 60_000, trace: 'omit' });
+  if (status.phase !== 'disabled') return;
+  // The disabled snapshot does not acknowledge publication. Wait out its 250 ms
+  // coalescer plus margin from the startup banner (search/controller.ts initialize;
+  // legacy/server-agents/common/src/search/transcript-search-service.ts #scheduleEmit;
+  // crates/garcon-search/src/transcript_search_service/status.rs schedule_emit).
+  const remaining = garcon.startedAt + 300 - performance.now();
+  if (remaining > 0) await Bun.sleep(remaining);
+}
 
 function directAgent(
   agentId: AgentId,
@@ -55,6 +76,9 @@ export interface IntegrationDirectories {
 
 export interface IntegrationFixtureOptions {
   executionBackend?: ExecutionBackend;
+  executorReadiness?: ExecutorReadiness;
+  /** Attaches before startup readiness for tests that observe startup progress. */
+  observeStartupEvents?: boolean;
   interceptExecutorConnection?: (url: URL) => Promise<string>;
   projectRoots?: 'shared' | 'separate';
   sharedConfigRoot?: boolean;
@@ -197,12 +221,16 @@ export class IntegrationFixture {
   readonly dirs: IntegrationDirectories;
   readonly executionDirs: IntegrationDirectories;
   readonly #backend: ExecutionBackendFixture;
+  readonly #executorReadiness: ExecutorReadiness;
+  readonly #settleSearchStartup: boolean;
   readonly fakeProviders: {
     openAi: FakeOpenAiServer;
     openAiResponses: FakeOpenAiResponsesServer;
     anthropic: FakeAnthropicServer;
   };
   readonly directAgents: DirectTestAgents;
+  /** The remote settings version the fixture's own setup PUT produced. */
+  readonly setupSettingsVersion: number;
   readonly #forbiddenPersistedValues: readonly string[];
   readonly #redactSensitiveDiagnostics: boolean;
   readonly #serverEnvironment: Record<string, string>;
@@ -214,15 +242,21 @@ export class IntegrationFixture {
   readonly #clients = new Map<string, GarconTestClient>();
   readonly #completedRuns: IntegrationProcessRunDiagnostics[] = [];
   #disposed = false;
+  // Processes a side started before its latest crash may belong to the crashed generation.
+  #controllerCrashTicks: number | null = null;
+  #workerCrashTicks: number | null = null;
 
   private constructor(input: {
     dirs: IntegrationDirectories;
     executionDirs: IntegrationDirectories;
     backend: ExecutionBackendFixture;
+    executorReadiness: ExecutorReadiness;
+    settleSearchStartup: boolean;
     fakeProviders: IntegrationFixture['fakeProviders'];
     garcon: GarconProcess;
     client: GarconTestClient;
     directAgents: DirectTestAgents;
+    setupSettingsVersion: number;
     forbiddenPersistedValues?: readonly string[];
     redactSensitiveDiagnostics?: boolean;
     serverEnvironment?: Record<string, string>;
@@ -233,11 +267,14 @@ export class IntegrationFixture {
     this.dirs = input.dirs;
     this.executionDirs = input.executionDirs;
     this.#backend = input.backend;
+    this.#executorReadiness = input.executorReadiness;
+    this.#settleSearchStartup = input.settleSearchStartup;
     this.fakeProviders = input.fakeProviders;
     this.garcon = input.garcon;
     this.client = input.client;
     this.#clients.set('primary', input.client);
     this.directAgents = input.directAgents;
+    this.setupSettingsVersion = input.setupSettingsVersion;
     this.#forbiddenPersistedValues = [...(input.forbiddenPersistedValues ?? [])];
     this.#redactSensitiveDiagnostics = input.redactSensitiveDiagnostics === true;
     this.#serverEnvironment = { ...(input.serverEnvironment ?? {}) };
@@ -260,6 +297,8 @@ export class IntegrationFixture {
     };
     await Promise.all(Object.values(dirs).map((directory) => mkdir(directory, { recursive: true })));
     const backendKind = options.executionBackend ?? executionBackend();
+    const executorReadiness = options.executorReadiness ?? (options.observeStartupEvents ? 'primary' : 'primary-and-bulk');
+    const waitForSearchStartup = !options.observeStartupEvents && !!process.env.GARCON_TEST_TRACE_DIR;
     const workerConfigDir = options.sharedConfigRoot ? configDir : join(root, 'worker-config');
     const executionDirs: IntegrationDirectories = backendKind === 'in-process' ? dirs : {
       ...dirs,
@@ -292,7 +331,7 @@ export class IntegrationFixture {
       const executionEnvironment = { ...serverEnvironment, ...options.executorEnvironment };
       const controllerEnvironment = backendKind === 'in-process' ? executionEnvironment : serverEnvironment;
       backend = new ExecutionBackendFixture(backendKind, executionDirs, executionEnvironment, options.interceptExecutorConnection);
-      garcon = await backend.start({
+      const started = await backend.start({
         repoRoot: REPO_ROOT,
         configDir: dirs.config,
         workspaceDir: dirs.workspace,
@@ -301,11 +340,14 @@ export class IntegrationFixture {
         homeDir: dirs.home,
         environment: controllerEnvironment,
         redactEnvironmentValues: options.redactSensitiveDiagnostics,
-      });
+      }, executorReadiness);
+      garcon = started;
       client = await GarconTestClient.connect(garcon.baseUrl, {
         authToken: garcon.authToken,
         executorId: backend.executorId,
         redactSensitiveDiagnostics: options.redactSensitiveDiagnostics,
+        beforeConnect: waitForSearchStartup ? (client) => settleSearchStartup(started, client) : undefined,
+        traceServerTimeZone: controllerEnvironment.TZ,
       });
       await client.ping();
       const openAiProvider = await client.createOpenAiProvider(fakeProviders.openAi.baseUrl);
@@ -329,7 +371,7 @@ export class IntegrationFixture {
       } satisfies DirectTestAgents;
       const titleAgent = directAgents[options.chatTitleAgent ?? 'openAi'];
       const hasExplicitTitleAgent = options.chatTitleAgent !== undefined;
-      await client.updateSettings({
+      const setup = await client.updateSettings({
         ui: {
           chatTitle: options.chatTitleEnabled || hasExplicitTitleAgent ? {
             executorId: backend.executorId,
@@ -347,10 +389,13 @@ export class IntegrationFixture {
         dirs,
         executionDirs,
         backend,
+        executorReadiness,
+        settleSearchStartup: waitForSearchStartup,
         fakeProviders,
         garcon,
         client,
         directAgents,
+        setupSettingsVersion: setup.settings.version,
         forbiddenPersistedValues: [
           ...(options.forbiddenPersistedValues ?? []), ...sensitiveEnvironmentValues(options.executorEnvironment ?? {}),
         ],
@@ -386,6 +431,8 @@ export class IntegrationFixture {
 
   get executionProcessIds(): ReadonlySet<number> { return this.#backend.executionProcessIds; }
 
+  get hasRestartedController(): boolean { return this.#completedRuns.length > 0; }
+
   get executionLogs(): readonly string[] {
     return this.#backend.backend === 'in-process' ? this.garcon.logs : this.#backend.logs;
   }
@@ -406,6 +453,8 @@ export class IntegrationFixture {
       executorId: this.#backend.executorId,
       redactSensitiveDiagnostics: this.#redactSensitiveDiagnostics,
       requestTimeoutMs: options.requestTimeoutMs,
+      traceAfterControllerRestart: this.hasRestartedController,
+      traceServerTimeZone: this.#serverEnvironment.TZ,
     });
     try {
       await observer.ping();
@@ -417,14 +466,21 @@ export class IntegrationFixture {
     }
   }
 
-  async restartGarcon(options: { beforeStart?: () => Promise<void> } = {}): Promise<void> {
+  async restartGarcon(options: {
+    beforeStart?: () => Promise<void>;
+    beforeConnect?: GarconTestClientOptions['beforeConnect'];
+    preserveExecutorWorker?: boolean;
+    /** Observes startup events instead of waiting for the search startup barrier on this restart. */
+    observeStartupEvents?: boolean;
+  } = {}): Promise<void> {
     await this.#closeClients();
     await this.garcon.stop();
-    await this.#backend.stop();
+    this.#noteControllerCrash();
+    if (!options.preserveExecutorWorker) await this.#backend.stop();
     this.#archiveCurrentRun();
     this.#clients.clear();
     await options.beforeStart?.();
-    await this.#startReplacementGarcon();
+    await this.#startReplacementGarcon(undefined, options.beforeConnect, options.observeStartupEvents);
   }
 
   async crashAndRestartGarcon(options: {
@@ -435,6 +491,7 @@ export class IntegrationFixture {
     const previousPort = Number(new URL(this.garcon.baseUrl).port);
     await this.#closeClients();
     await this.garcon.crash();
+    this.#noteControllerCrash();
     if (!options.preserveExecutorWorker) await this.#backend.stop();
     const expiredAt = new Date(Date.now() - 60_000);
     for (const directory of new Set([this.dirs.config, this.dirs.workspace])) {
@@ -447,6 +504,9 @@ export class IntegrationFixture {
   }
 
   async crashAndRestartExecutorWorker(projectBasePath?: string): Promise<void> {
+    // Taken before the replacement starts, so its own startup children count. It is
+    // taken on the crash request, before the backend confirms it has a worker.
+    this.#workerCrashTicks = linuxUptimeTicks();
     await this.#backend.crashAndRestartWorker(projectBasePath);
   }
 
@@ -567,6 +627,12 @@ export class IntegrationFixture {
         errors.push(error);
       }
     }
+    this.#noteControllerCrash();
+    try {
+      await this.#reapStrays();
+    } catch (error) {
+      errors.push(error);
+    }
     const forbiddenPersistedValues = [
       ...sensitiveEnvironmentValues(this.#serverEnvironment),
       ...this.#forbiddenPersistedValues,
@@ -601,8 +667,44 @@ export class IntegrationFixture {
     }
   }
 
-  async #startReplacementGarcon(port?: number): Promise<void> {
-    this.garcon = await this.#backend.start({
+  // Kills processes that still carry this fixture's configuration root and
+  // reports them. The original leaves provider children behind on a graceful
+  // stop; with GARCON_TEST_FAIL_ON_STRAYS=1 a Rust-side stray fails the test.
+  async #reapStrays(): Promise<void> {
+    const controllerMarker = configDirMarker(this.dirs.config);
+    const workerMarker = configDirMarker(this.executionDirs.config);
+    const reaped = await reapFixtureStrays([...new Set([controllerMarker, workerMarker])]);
+    if (reaped.length === 0) return;
+    const strays = classifyStrays(reaped, {
+      controllerMarker,
+      workerMarker,
+      inProcess: this.#backend.backend === 'in-process',
+      controllerRust: (process.env.GARCON_TEST_CONTROLLER ?? 'original') === 'rust',
+      workerRust: (process.env.GARCON_TEST_WORKER ?? 'original') === 'rust',
+      controllerCrashTicks: this.#controllerCrashTicks,
+      workerCrashTicks: this.#workerCrashTicks,
+    });
+    const lines = strays.map(strayLine);
+    console.warn(`Integration fixture ${this.dirs.root} left processes behind:\n${lines.join('\n')}`);
+    await recordStrays(lines, suiteStraySinks());
+    const failing = failingStrays(strays, process.env.GARCON_TEST_FAIL_ON_STRAYS === '1');
+    if (failing.length > 0) {
+      throw new Error(`A Rust side left processes behind after a graceful stop:\n${failing.map(strayLine).join('\n')}`);
+    }
+  }
+
+  // Only crash() marks a boundary; a graceful stop or an unexpected exit does not.
+  #noteControllerCrash(): void {
+    const crashed = this.garcon.crashedAtTicks;
+    if (crashed !== null) this.#controllerCrashTicks = Math.max(this.#controllerCrashTicks ?? crashed, crashed);
+  }
+
+  async #startReplacementGarcon(
+    port?: number,
+    beforeConnect?: GarconTestClientOptions['beforeConnect'],
+    observeStartupEvents = false,
+  ): Promise<void> {
+    const started = await this.#backend.start({
       repoRoot: REPO_ROOT,
       configDir: this.dirs.config,
       workspaceDir: this.dirs.workspace,
@@ -612,11 +714,18 @@ export class IntegrationFixture {
       environment: this.#serverEnvironment,
       redactEnvironmentValues: this.#redactSensitiveDiagnostics,
       port,
-    });
-    this.client = await GarconTestClient.connect(this.garcon.baseUrl, {
-      authToken: this.garcon.authToken,
+    }, this.#executorReadiness);
+    this.garcon = started;
+    this.client = await GarconTestClient.connect(started.baseUrl, {
+      authToken: started.authToken,
       executorId: this.#backend.executorId,
       redactSensitiveDiagnostics: this.#redactSensitiveDiagnostics,
+      traceAfterControllerRestart: true,
+      beforeConnect: this.#settleSearchStartup && !observeStartupEvents ? async (client) => {
+        await beforeConnect?.(client);
+        await settleSearchStartup(started, client);
+      } : beforeConnect,
+      traceServerTimeZone: this.#serverEnvironment.TZ,
     });
     this.#clients.set('primary', this.client);
     try {

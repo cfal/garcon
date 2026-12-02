@@ -1,0 +1,409 @@
+use std::error::Error;
+use std::io;
+use std::path::Path;
+
+use garcon_js::clock::{Clock, InvalidTimeValue, SystemClock, to_iso_string};
+use garcon_js::json::Opaque;
+use garcon_js::path::native;
+use serde::Serialize;
+use tokio::fs;
+use tokio::io::AsyncWriteExt;
+use uuid::Uuid;
+
+use crate::log::{Logger, create_logger};
+use crate::stored_json::parse_stored_json;
+
+pub const QUARANTINE_INFIX: &str = ".corrupt-";
+
+type BoxError = Box<dyn Error>;
+
+#[derive(Debug, thiserror::Error)]
+#[error("{message}")]
+pub struct CorruptStateFileError {
+    pub file_path: String,
+    pub quarantine_path: Option<String>,
+    message: String,
+    #[source]
+    cause: BoxError,
+}
+
+impl CorruptStateFileError {
+    fn new(file_path: &str, quarantine_path: Option<String>, cause: BoxError) -> Self {
+        let basename = native::basename(file_path);
+        let message = if quarantine_path.is_some() {
+            format!(
+                "State file {basename} is corrupt. Restore a valid state file before starting; keep the quarantine."
+            )
+        } else {
+            format!("State file {basename} is corrupt and could not be quarantined.")
+        };
+        Self {
+            file_path: file_path.into(),
+            quarantine_path,
+            message,
+            cause,
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ReadJsonStateError {
+    #[error(transparent)]
+    Io(#[from] io::Error),
+    #[error(transparent)]
+    Corrupt(#[from] CorruptStateFileError),
+    #[error(transparent)]
+    Clock(#[from] InvalidTimeValue),
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("{message}")]
+pub struct AtomicJsonWriteError {
+    pub renamed: bool,
+    message: String,
+    #[source]
+    cause: io::Error,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum WriteFileError {
+    #[error(transparent)]
+    Io(#[from] io::Error),
+    #[error(transparent)]
+    Atomic(#[from] AtomicJsonWriteError),
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
+}
+
+#[derive(Debug, Clone, Copy, Default)]
+pub struct JsonWriteOptions {
+    pub mode: Option<u32>,
+    pub trailing_newline: Option<bool>,
+}
+
+pub struct JsonFileStore<C = SystemClock, G = fn() -> Uuid> {
+    clock: C,
+    uuid: G,
+}
+
+impl Default for JsonFileStore {
+    fn default() -> Self {
+        Self::new(SystemClock, Uuid::new_v4)
+    }
+}
+
+impl<C: Clock, G: Fn() -> Uuid> JsonFileStore<C, G> {
+    pub fn new(clock: C, uuid: G) -> Self {
+        Self { clock, uuid }
+    }
+
+    pub async fn read_json_state_file<T>(
+        &self,
+        file_path: &str,
+        empty: impl FnOnce() -> T,
+        normalize: impl FnOnce(Opaque) -> Result<T, BoxError>,
+    ) -> Result<T, ReadJsonStateError> {
+        let raw = match fs::read(file_path).await {
+            Ok(raw) => raw,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                if let Some(quarantine) = newest_quarantine_path(file_path).await? {
+                    return Err(CorruptStateFileError::new(
+                        file_path,
+                        Some(quarantine),
+                        error.into(),
+                    )
+                    .into());
+                }
+                return Ok(empty());
+            }
+            Err(error) => return Err(error.into()),
+        };
+
+        let parsed =
+            parse_stored_json(&String::from_utf8_lossy(&raw), &native::basename(file_path))
+                .map_err(BoxError::from)
+                .and_then(normalize);
+        match parsed {
+            Ok(state) => Ok(state),
+            Err(cause) => Err(self.quarantine_state_file(file_path, cause).await),
+        }
+    }
+
+    async fn quarantine_state_file(&self, file_path: &str, cause: BoxError) -> ReadJsonStateError {
+        let logger = create_logger("json-file-store");
+        let dir = native::dirname(file_path);
+        let timestamp = match to_iso_string(self.clock.now_ms()) {
+            Ok(timestamp) => timestamp.replace(['-', ':', '.'], ""),
+            Err(error) => return error.into(),
+        };
+        let uuid = (self.uuid)().simple().to_string();
+        let path = format!("{file_path}{QUARANTINE_INFIX}{timestamp}-{}", &uuid[..8]);
+        if let Err(error) = fs::rename(file_path, &path).await {
+            if error.kind() == io::ErrorKind::NotFound {
+                match newest_quarantine_path(file_path).await {
+                    Ok(Some(existing)) => {
+                        return CorruptStateFileError::new(file_path, Some(existing), error.into())
+                            .into();
+                    }
+                    Ok(None) => {}
+                    Err(lookup) => {
+                        logger.error(&format!("State file {file_path} is corrupt and its quarantine could not be located. {lookup}"));
+                        return CorruptStateFileError::new(file_path, None, lookup.into()).into();
+                    }
+                }
+            }
+            logger.error(&format!(
+                "State file {file_path} is corrupt and could not be quarantined. {error}"
+            ));
+            return CorruptStateFileError::new(file_path, None, error.into()).into();
+        }
+        if let Err(error) = sync_directory(dir).await {
+            logger.error(&format!("State file {file_path} was quarantined to {path}, but the directory sync failed. {error}"));
+            return CorruptStateFileError::new(file_path, Some(path), error.into()).into();
+        }
+        logger.error(&format!("State file {file_path} is corrupt and was quarantined to {path}. Restore a valid state file before starting; keep the quarantine. {cause}"));
+        CorruptStateFileError::new(file_path, Some(path), cause).into()
+    }
+
+    pub async fn write_json_file_atomic(
+        &self,
+        file_path: &str,
+        value: &(impl Serialize + ?Sized),
+        options: JsonWriteOptions,
+    ) -> Result<(), WriteFileError> {
+        let mut payload = serde_json::to_vec_pretty(value)?;
+        if options.trailing_newline != Some(false) {
+            payload.push(b'\n');
+        }
+        self.write_file_atomic(file_path, &payload, options.mode)
+            .await
+    }
+
+    pub async fn write_file_atomic(
+        &self,
+        file_path: &str,
+        payload: &[u8],
+        mode: Option<u32>,
+    ) -> Result<(), WriteFileError> {
+        let dir = native::dirname(file_path);
+        let base = native::basename(file_path);
+        let temporary_name = format!(".{base}.{}.{}.tmp", std::process::id(), (self.uuid)());
+        let temporary_path = native::join(&[&dir, &temporary_name]);
+        fs::create_dir_all(&dir).await?;
+        let result = write_candidate(&temporary_path, file_path, &dir, &base, payload, mode).await;
+        if result.is_err() {
+            let _ = fs::remove_file(&temporary_path).await;
+        }
+        result
+    }
+}
+
+async fn newest_quarantine_path(file_path: &str) -> io::Result<Option<String>> {
+    let dir = native::dirname(file_path);
+    let prefix = format!("{}{QUARANTINE_INFIX}", native::basename(file_path));
+    let mut entries = match fs::read_dir(&dir).await {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let mut newest: Option<String> = None;
+    while let Some(entry) = entries.next_entry().await? {
+        let entry = entry.file_name().to_string_lossy().into_owned();
+        if entry.starts_with(&prefix)
+            && newest
+                .as_ref()
+                .is_none_or(|prev| prev.encode_utf16().lt(entry.encode_utf16()))
+        {
+            newest = Some(entry);
+        }
+    }
+    Ok(newest.map(|entry| native::join(&[&dir, &entry])))
+}
+
+async fn write_candidate(
+    temporary_path: &str,
+    file_path: &str,
+    dir: &str,
+    base: &str,
+    payload: &[u8],
+    mode: Option<u32>,
+) -> Result<(), WriteFileError> {
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    if let Some(mode) = mode {
+        options.mode(mode);
+    }
+    #[cfg(not(unix))]
+    let _ = mode;
+    let mut file = options.open(temporary_path).await?;
+    file.write_all(payload).await?;
+    file.sync_all().await?;
+    drop(file);
+
+    async {
+        #[cfg(feature = "test-support")]
+        testing::before_rename(Path::new(file_path)).await?;
+        fs::rename(temporary_path, file_path).await
+    }
+    .await
+    .map_err(|cause| AtomicJsonWriteError {
+        renamed: false,
+        message: format!("Atomic write of {base} failed before rename: {cause}"),
+        cause,
+    })?;
+    #[cfg(all(unix, feature = "test-support"))]
+    crate::process_test_gate::hold_at(Path::new(file_path), "after-rename");
+    sync_directory(dir).await.map_err(|cause| AtomicJsonWriteError {
+        renamed: true,
+        message: format!("Atomic write of {base} renamed the candidate but could not confirm directory durability: {cause}"),
+        cause,
+    })?;
+    Ok(())
+}
+
+pub async fn sync_directory(dir: impl AsRef<Path>) -> io::Result<()> {
+    let result = async {
+        #[cfg(feature = "test-support")]
+        testing::check_directory_sync(dir.as_ref())?;
+        let directory = fs::File::open(dir).await?;
+        directory.sync_all().await
+    }
+    .await;
+    match result {
+        Err(error) if is_unsupported_directory_sync_error(&error) => Ok(()),
+        result => result,
+    }
+}
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(feature = "test-support")]
+pub mod testing {
+    use std::{
+        cell::{Cell, RefCell},
+        collections::{HashMap, HashSet},
+        io,
+        path::{Path, PathBuf},
+    };
+
+    use tokio::sync::oneshot;
+
+    use crate::subscription::Subscription;
+
+    thread_local! {
+        static FAILED_SYNCS: RefCell<HashSet<PathBuf>> = RefCell::default();
+        static RENAME_GATES: RefCell<HashMap<PathBuf, PendingRename>> = RefCell::default();
+        static RENAME_GATE_ID: Cell<u64> = const { Cell::new(0) };
+    }
+
+    struct PendingRename {
+        id: u64,
+        skip: usize,
+        entered: oneshot::Sender<()>,
+        released: oneshot::Receiver<io::Result<()>>,
+    }
+
+    pub struct RenameGate {
+        pub entered: oneshot::Receiver<()>,
+        pub release: oneshot::Sender<io::Result<()>>,
+        _scope: Subscription,
+    }
+
+    /// Holds one matching rename until the test supplies its result.
+    pub fn hold_rename(file: &Path, skip: usize) -> RenameGate {
+        let (entered, reached) = oneshot::channel();
+        let (release, released) = oneshot::channel();
+        let path = file.to_owned();
+        let id = RENAME_GATE_ID.with(|id| id.replace(id.get() + 1));
+        RENAME_GATES.with_borrow_mut(|gates| {
+            assert!(!gates.contains_key(&path), "rename is already held");
+            gates.insert(
+                path.clone(),
+                PendingRename {
+                    id,
+                    skip,
+                    entered,
+                    released,
+                },
+            );
+        });
+        RenameGate {
+            entered: reached,
+            release,
+            _scope: Subscription::new(move || {
+                RENAME_GATES.with_borrow_mut(|gates| {
+                    if gates.get(&path).is_some_and(|gate| gate.id == id) {
+                        gates.remove(&path);
+                    }
+                });
+            }),
+        }
+    }
+
+    pub(super) async fn before_rename(file: &Path) -> io::Result<()> {
+        #[cfg(unix)]
+        crate::process_test_gate::hold_at(file, "before-rename");
+        let gate = RENAME_GATES.with_borrow_mut(|gates| {
+            let gate = gates.get_mut(file)?;
+            if gate.skip != 0 {
+                gate.skip -= 1;
+                return None;
+            }
+            gates.remove(file)
+        });
+        if let Some(gate) = gate {
+            let _ = gate.entered.send(());
+            return gate
+                .released
+                .await
+                .unwrap_or_else(|_| Err(io::Error::other("Synthetic rename was not released")));
+        }
+        Ok(())
+    }
+
+    /// Fails directory syncs at this path on the current test runtime until dropped.
+    pub fn fail_directory_sync(directory: &Path) -> Subscription {
+        let path = directory.to_owned();
+        assert!(FAILED_SYNCS.with_borrow_mut(|paths| paths.insert(path.clone())));
+        Subscription::new(move || {
+            FAILED_SYNCS.with_borrow_mut(|paths| paths.remove(&path));
+        })
+    }
+
+    pub(super) fn check_directory_sync(directory: &Path) -> io::Result<()> {
+        if FAILED_SYNCS.with_borrow(|paths| paths.contains(directory)) {
+            Err(io::Error::other("Injected directory sync failure"))
+        } else {
+            Ok(())
+        }
+    }
+}
+
+#[cfg(unix)]
+fn is_unsupported_directory_sync_error(error: &io::Error) -> bool {
+    matches!(
+        error.raw_os_error(),
+        Some(libc::EISDIR | libc::EINVAL | libc::EPERM | libc::ENOTSUP)
+    )
+}
+
+#[cfg(windows)]
+fn is_unsupported_directory_sync_error(error: &io::Error) -> bool {
+    const ERROR_INVALID_FUNCTION: i32 = 1;
+    const ERROR_ACCESS_DENIED: i32 = 5;
+    const ERROR_NOT_SUPPORTED: i32 = 50;
+    const ERROR_INVALID_PARAMETER: i32 = 87;
+    const ERROR_DIRECTORY: i32 = 267;
+    matches!(
+        error.raw_os_error(),
+        Some(
+            ERROR_INVALID_FUNCTION
+                | ERROR_ACCESS_DENIED
+                | ERROR_NOT_SUPPORTED
+                | ERROR_INVALID_PARAMETER
+                | ERROR_DIRECTORY
+        ),
+    )
+}

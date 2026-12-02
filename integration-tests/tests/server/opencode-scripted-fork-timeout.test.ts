@@ -1,26 +1,31 @@
+import { Database } from 'bun:sqlite';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { existsSync } from 'node:fs';
 import { assistantContents, userContents } from '../../support/chat-assertions.js';
 import { chatCompletionsText } from '../../support/fake-chat-completions-model.js';
+import { GarconApiError, GarconWsRequestError } from '../../support/garcon-client.js';
 import {
   withIntegrationFixture,
   type IntegrationFixtureOptions,
 } from '../../support/integration-fixture.js';
 import { waitForVisibleResponse } from '../../support/live-agent.js';
 import { OpenCodeTransportController } from '../../support/opencode-transport-controller.js';
+import { rejectionOf } from '../../support/promise-assertions.js';
 import {
   openCodeNativeSession,
+  readOpenCodeSessionCount,
   scriptedOpenCodeRunRequest,
   scriptedOpenCodeStartRequest,
   startScriptedOpenCodeTestEnvironment,
   type ScriptedOpenCodeTestEnvironment,
 } from '../../support/scripted-opencode.js';
+import { probeTranscriptLedger, transcriptLedgerPath } from '../../support/transcript-ledger-probe.js';
 
 let environment: ScriptedOpenCodeTestEnvironment | undefined;
 
-const describeOnLinux = process.platform === 'linux' ? describe : describe.skip;
 const FORMER_OPENCODE_REQUEST_TIMEOUT_MS = 10_000;
 
-describeOnLinux('scripted OpenCode long-running fork', () => {
+describe.skipIf(process.platform !== 'linux')('scripted OpenCode long-running fork', () => {
   beforeEach(() => {
     environment = startScriptedOpenCodeTestEnvironment({ proxy: true });
   });
@@ -130,7 +135,106 @@ describeOnLinux('scripted OpenCode long-running fork', () => {
       testEnvironment.model.assertSettled();
     }, withScriptedOpenCode());
   }, 120_000);
+
+  test('[TLV5-ADOPT.08-OPENCODE-SCRIPTED-01] preserves the current view and discards a fork when selected native history is unreadable', async () => {
+    const environment = requireEnvironment();
+    const prompt = marker('UNREADABLE_NATIVE_SOURCE');
+    const reply = marker('UNREADABLE_NATIVE_REPLY');
+    environment.model.scriptTurn([chatCompletionsText(reply)]);
+
+    await withIntegrationFixture('opencode-selected-native-history-failure', async (fixture) => {
+      const sourceChatId = fixture.newChatId();
+      const cursor = fixture.client.markEvents();
+      const sourceTurn = await fixture.client.startChat(scriptedOpenCodeStartRequest({
+        chatId: sourceChatId, projectPath: fixture.dirs.project, command: prompt,
+      }));
+      await waitForVisibleResponse({ fixture, chatId: sourceChatId, turnId: sourceTurn.turnId, marker: reply, afterIndex: cursor });
+      const source = await openCodeNativeSession(fixture, sourceChatId);
+      const ledger = transcriptLedgerPath(fixture.dirs.workspace, sourceChatId);
+      const before = await fixture.client.getMessages(sourceChatId);
+      const rows = probeTranscriptLedger(ledger);
+      expect(readOpenCodeSessionCount(source.databasePath)).toBe(1);
+
+      const saved = corruptFirstMessage(source.databasePath, source.agentSessionId);
+      try {
+        const failure = await rejectionOf(fixture.client.reloadChat(sourceChatId));
+        expect(failure).toBeInstanceOf(GarconWsRequestError);
+        expect(failure).toMatchObject({ response: { code: 'HISTORY_LOAD_FAILED' } });
+        expect(await fixture.client.getMessages(sourceChatId)).toEqual(before);
+        expect(probeTranscriptLedger(ledger)).toEqual(rows);
+      } finally {
+        const db = new Database(source.databasePath);
+        try {
+          db.query('UPDATE message SET data = ? WHERE id = ?').run(saved.data, saved.id);
+        } finally {
+          db.close();
+        }
+      }
+
+      const transport = OpenCodeTransportController.forFixture(fixture);
+      const forkPath = `/session/${encodeURIComponent(source.agentSessionId)}/fork`;
+      const childChatId = fixture.newChatId();
+      await transport.holdNextResponse(forkPath);
+      const outcome = fixture.client.forkChat({ sourceChatId, chatId: childChatId }).then(
+        () => null,
+        (error: unknown) => error,
+      );
+      const response = await transport.waitForResponseHeld(forkPath);
+      let childId: string;
+      try {
+        const db = new Database(source.databasePath, { readonly: true });
+        try {
+          const children = db.query<{ id: string }, [string]>('SELECT id FROM session WHERE id != ?').all(source.agentSessionId);
+          expect(children).toHaveLength(1);
+          childId = children[0]!.id;
+        } finally {
+          db.close();
+        }
+        corruptFirstMessage(source.databasePath, childId);
+      } finally {
+        await transport.releaseResponse(response);
+      }
+      expect(await outcome).toBeInstanceOf(GarconApiError);
+      await transport.waitForRequest('GET', `/session/${encodeURIComponent(childId)}/message`);
+      await transport.waitForRequest('DELETE', `/session/${encodeURIComponent(childId)}`);
+      expect(readOpenCodeSessionCount(source.databasePath)).toBe(1);
+      expect((await fixture.client.listChats()).sessions.map(({ id }) => id)).toEqual([sourceChatId]);
+      const childLedger = transcriptLedgerPath(fixture.dirs.workspace, childChatId);
+      if (existsSync(childLedger)) {
+        // Collision detection may have opened the file, but no view may have been seeded.
+        const db = new Database(childLedger, { readonly: true });
+        try {
+          expect(db.query('SELECT view_id FROM transcript_views').all()).toEqual([]);
+          expect(db.query('SELECT ordinal FROM transcript_rows').all()).toEqual([]);
+        } finally {
+          db.close();
+        }
+      }
+      expect(await fixture.client.getMessages(sourceChatId)).toEqual(before);
+      expect(probeTranscriptLedger(ledger)).toEqual(rows);
+
+      const repaired = await fixture.client.forkChat({ sourceChatId, chatId: childChatId });
+      expect(repaired.chat.id).toBe(childChatId);
+      const child = await fixture.client.getMessages(childChatId);
+      expect(userContents(child.messages)).toEqual([prompt]);
+      expect(assistantContents(child.messages)).toEqual([reply]);
+    }, withScriptedOpenCode());
+  }, 120_000);
 });
+
+function corruptFirstMessage(path: string, sessionId: string): { id: string; data: string } {
+  const db = new Database(path);
+  try {
+    const stored = db.query<{ id: string; data: string }, [string]>(`
+      SELECT id, data FROM message WHERE session_id = ? ORDER BY id LIMIT 1
+    `).get(sessionId);
+    if (!stored) throw new Error(`Native session ${sessionId} had no message to corrupt.`);
+    db.query('UPDATE message SET data = ? WHERE id = ?').run('{}', stored.id);
+    return stored;
+  } finally {
+    db.close();
+  }
+}
 
 function requireEnvironment(): ScriptedOpenCodeTestEnvironment {
   if (!environment) throw new Error('Scripted OpenCode environment was not initialized.');

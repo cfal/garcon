@@ -1,10 +1,11 @@
 import { expect, test } from 'bun:test';
 import type { AgentRunFinishedMessage, ExecutorsChangedMessage } from '../../../common/ws-events.js';
-import { tcpLinkProxy } from '../../../server/remote/__tests__/tcp-link-proxy.js';
+import { tcpLinkProxy } from '../../../legacy/server/remote/__tests__/tcp-link-proxy.js';
 import { assistantContents } from '../../support/chat-assertions.js';
+import { remoteBackendsForTrace } from '../../support/execution-backend.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 
-for (const executionBackend of ['remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const executionBackend of remoteBackendsForTrace()) {
   test(`a queue resumed while its executor reconnects holds its turn until the executor is ready (${executionBackend})`, async () => {
     let proxy: Awaited<ReturnType<typeof tcpLinkProxy>> | undefined;
     try {

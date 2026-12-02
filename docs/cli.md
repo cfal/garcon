@@ -1,13 +1,13 @@
 # Garcon CLI And Server
 
-`bun cli/main.ts` controls ordinary Garcon chats through an already-running server. Chats started or resumed from the CLI stay visible in the SPA with their tools, permission requests, transcript, queue, and Stop controls.
+`garcon-cli` controls ordinary Garcon chats through an already-running server. Chats started or resumed from the CLI stay visible in the SPA with their tools, permission requests, transcript, queue, and Stop controls.
 
-The examples below run from a Garcon checkout. `bun run build-exe` produces `dist/garcon-cli-linux-x64` and `dist/garcon-cli-darwin-arm64`; their help and command syntax use the `garcon-cli` name.
+The examples use the native binaries by name: `garcon-server`, `garcon-executor`, and `garcon-cli`. Release bundles ship them in `bin/`; a source build places them in `target/release/` (`cargo build --release -p garcon-server -p garcon-executor -p garcon-cli`). None of them needs Bun at runtime. `garcon-server executor` runs the same worker as `garcon-executor`.
 
 ## Server Configuration
 
 ```bash
-bun run start --port 8080 --bind-address 127.0.0.1 \
+garcon-server --port 8080 --bind-address 127.0.0.1 \
   --project-base-dir /path/to/repos
 ```
 
@@ -17,6 +17,8 @@ Common options and environment variables:
 - `GARCON_BIND_ADDRESS` / `--bind-address`: server bind address.
 - `GARCON_BASE_PATH` / `--base-path`: URL mount for the webapp, API, and WebSockets. Defaults to the origin root; requires a restart, not a rebuild.
 - `GARCON_PUBLIC_URL` / `--public-url`: external HTTP(S) base URL for executor onboarding and shared-page metadata. Its pathname must match the configured base path.
+- `GARCON_TRUST_PROXY` / `--trust-proxy`: use `X-Forwarded-For` and `X-Real-IP` for client addresses in rate limits. Set it only behind a proxy that overwrites those headers.
+- `--runtime-origin`: overrides the listener origin the controller publishes in `runtime.json` for CLI discovery.
 - `GARCON_CONFIG_DIR` / `--config-dir`: base config directory. Defaults to `~/.garcon` from `HOME`; Windows uses `%USERPROFILE%\.garcon` and ignores `HOME`.
 - `GARCON_WORKSPACE` / `--workspace`: named workspace under the config directory.
 - `GARCON_WORKSPACE_DIR` / `--workspace-dir`: explicit workspace directory.
@@ -37,7 +39,7 @@ For Codex and Pi, a bare executable name uses `PATH`. A relative path such as `.
 
 Pi wrappers must wait for `pi --list-models` to finish before exiting. Wrappers and extensions should stop their helpers before returning. On POSIX, Garcon stops Pi's process group, but not helpers that have left it. On Windows, Garcon cannot reliably stop a helper after its parent exits. On either platform, a surviving helper that keeps Pi's stdout or stderr open can make discovery time out after 20 seconds.
 
-Run `bun run help` for the complete server option list.
+Run `garcon-server --help` for the complete server option list.
 
 Explicit flags take precedence over environment variables; nonempty environment values take precedence over defaults. The controller, executor, and CLI share `--config-dir` / `GARCON_CONFIG_DIR`, defaulting to `~/.garcon`. Relative roots are resolved from the process's working directory. Workspace options configure controller storage only, not CLI discovery or executor storage.
 
@@ -47,7 +49,7 @@ One prebuilt application works at `/`, `/garcon/`, or a nested mount such as
 `/tools/garcon/`. Configure the controller at startup:
 
 ```bash
-bun run start --base-path /tools/garcon \
+garcon-server --base-path /tools/garcon \
   --public-url https://garcon.example.com/tools/garcon/
 ```
 
@@ -97,7 +99,7 @@ in shell history. For example, read a mode-0600 file into the environment:
 
 ```bash
 GARCON_CONTROLLER_URL="$(cat /private/controller-connection-url)" \
-bun server/main.ts executor \
+garcon-executor \
   --config-dir "$HOME/.garcon" --project-base-dir /path/to/repos
 ```
 
@@ -111,7 +113,7 @@ privileged processes or retained by diagnostics.
 For a controller that connects to a worker, start a TLS listener:
 
 ```bash
-bun server/main.ts executor --listen 19781 --bind-address 0.0.0.0 \
+garcon-executor --listen 19781 --bind-address 0.0.0.0 \
   --tls-cert /private/fullchain.pem --tls-private-key /private/key.pem \
   --config-dir "$HOME/.garcon" \
   --project-base-dir /path/to/repos
@@ -128,7 +130,7 @@ Proxy paths and queries are preserved. Routine startup output contains no secret
 Reveal the existing listener credential explicitly, then paste it into the editor:
 
 ```bash
-bun server/main.ts executor connection-url --config-dir "$HOME/.garcon" \
+garcon-executor connection-url --config-dir "$HOME/.garcon" \
   --advertise-url wss://worker.example.com/executor
 ```
 
@@ -142,9 +144,9 @@ One controller and one executor may run simultaneously under the same config roo
 Enable **Allow workspace CLI access** for the executor in the controller's editor. Then an ordinary shell on that worker can use the same root, without a runtime UUID:
 
 ```bash
-GARCON_CONFIG_DIR="$HOME/.garcon" bun cli/main.ts list agents
+GARCON_CONFIG_DIR="$HOME/.garcon" garcon-cli list agents
 # Explicit flags override the environment:
-bun cli/main.ts --config-dir "$HOME/.garcon" --runtime executor list agents
+garcon-cli --config-dir "$HOME/.garcon" --runtime executor list agents
 ```
 
 **Allow executor management via CLI** is a separate, default-off grant. It is
@@ -191,20 +193,20 @@ gateway. Keep the same explicit `--config-dir` and `--runtime` selectors when
 following up on a mutation.
 
 ```bash
-bun cli/main.ts executor list --json
-bun cli/main.ts executor create --label 'Build executor' --direction executor-connects \
+garcon-cli executor list --json
+garcon-cli executor create --label 'Build executor' --direction executor-connects \
   --advertise-url 'wss://controller.example.com/executor/{executorId}' --json
-bun cli/main.ts executor connection <executor-id> --output ./worker-connection.txt
-bun cli/main.ts executor create --label 'Listening worker' --direction controller-connects \
+garcon-cli executor connection <executor-id> --output ./worker-connection.txt
+garcon-cli executor create --label 'Listening worker' --direction controller-connects \
   --connection-url - < ./listener-connection.txt
-bun cli/main.ts executor update <executor-id> --allow-controller-cli true --allow-executor-management true
-bun cli/main.ts executor wait <executor-id> --ready --timeout 60 --json
-bun cli/main.ts executor providers --json
-bun cli/main.ts executor assign-provider <executor-id> --provider existing-profile
-bun cli/main.ts executor unassign-provider <executor-id> --provider existing-profile
-bun cli/main.ts executor disable <executor-id>
-bun cli/main.ts executor enable <executor-id>
-bun cli/main.ts executor delete <executor-id>
+garcon-cli executor update <executor-id> --allow-controller-cli true --allow-executor-management true
+garcon-cli executor wait <executor-id> --ready --timeout 60 --json
+garcon-cli executor providers --json
+garcon-cli executor assign-provider <executor-id> --provider existing-profile
+garcon-cli executor unassign-provider <executor-id> --provider existing-profile
+garcon-cli executor disable <executor-id>
+garcon-cli executor enable <executor-id>
+garcon-cli executor delete <executor-id>
 ```
 
 Executor IDs are UUIDs; labels are not selectors. New labels and renames must be
@@ -269,13 +271,13 @@ or the originating executor through its gateway. Selection requires ordinary
 workspace CLI access, not the administrative management grant.
 
 ```bash
-bun cli/main.ts executor list --json
-bun cli/main.ts list models --executor <executor-id> --agent codex --json
-bun cli/main.ts start-async --executor <executor-id> --cwd /srv/project \
+garcon-cli executor list --json
+garcon-cli list models --executor <executor-id> --agent codex --json
+garcon-cli start-async --executor <executor-id> --cwd /srv/project \
   --agent codex --model <model-id> 'Review the changes'
-bun cli/main.ts --runtime executor start --executor local --cwd /srv/controller-project \
+garcon-cli --runtime executor start --executor local --cwd /srv/controller-project \
   --agent codex --model <model-id> 'Review the controller project'
-bun cli/main.ts lookup-native-session <native-session-id> --executor <executor-id>
+garcon-cli lookup-native-session <native-session-id> --executor <executor-id>
 ```
 
 `--runtime` selects the authenticated origin; `--executor` never changes that
@@ -429,15 +431,15 @@ same scheduler; CLI management does not add an action wrapper to prompt text.
 Tickets belong to the selected Garcon workspace, independently of chats and Git. All commands use the authenticated server API; the CLI never opens the ticket database or starts an agent.
 
 ```bash
-bun cli/main.ts ticket create --title 'Preserve failed-save drafts' --cwd /path/to/worktree
-bun cli/main.ts ticket create --title 'Release checklist' --project 'September release' --priority 1
-bun cli/main.ts ticket list --ready --json
-bun cli/main.ts ticket read G-42
-bun cli/main.ts ticket update G-42 --expected-revision 1 --patch '{"status":"in-review","labels":["ui"]}'
-bun cli/main.ts ticket claim G-42 --expected-revision 2 --from-chat 1000000000000001
-bun cli/main.ts ticket comment G-42 --stdin
-bun cli/main.ts ticket history G-42 --limit 20
-bun cli/main.ts ticket close G-42 --expected-revision 3 --resolution done --comment 'Verified through the API.'
+garcon-cli ticket create --title 'Preserve failed-save drafts' --cwd /path/to/worktree
+garcon-cli ticket create --title 'Release checklist' --project 'September release' --priority 1
+garcon-cli ticket list --ready --json
+garcon-cli ticket read G-42
+garcon-cli ticket update G-42 --expected-revision 1 --patch '{"status":"in-review","labels":["ui"]}'
+garcon-cli ticket claim G-42 --expected-revision 2 --from-chat 1000000000000001
+garcon-cli ticket comment G-42 --stdin
+garcon-cli ticket history G-42 --limit 20
+garcon-cli ticket close G-42 --expected-revision 3 --resolution done --comment 'Verified through the API.'
 ```
 
 `project` is an arbitrary, editable string, not a directory capability. New creates resolve an omitted project from `--cwd` or the process directory. Normal Git worktrees share the primary repository path; non-Git contexts use their canonical folder. If Git fails or cannot identify the primary checkout, the default is the canonical `--cwd` or process directory. An explicit `--project` bypasses filesystem lookup. Lists default to all projects and nonclosed tickets, not the process directory. Use `--include-closed` or an explicit `--status closed` to include closed work.
@@ -455,12 +457,12 @@ Ticket results and rejection feedback queue as hidden server control input for a
 Additional mutations:
 
 ```bash
-bun cli/main.ts ticket release G-42 --expected-revision 4
-bun cli/main.ts ticket reopen G-42 --expected-revision 5
-bun cli/main.ts ticket comment-edit G-42 --comment-id 33333333-3333-4333-8333-333333333333 --expected-revision 1 --body 'Updated progress.'
-bun cli/main.ts ticket comment-delete G-42 --comment-id 33333333-3333-4333-8333-333333333333 --expected-revision 2
-bun cli/main.ts ticket link G-42 --expected-revision 6 --target-id G-43 --target-revision 1 --link-kind blocks
-bun cli/main.ts ticket unlink G-42 --expected-revision 7 --target-id G-43 --target-revision 2 --link-kind blocks
+garcon-cli ticket release G-42 --expected-revision 4
+garcon-cli ticket reopen G-42 --expected-revision 5
+garcon-cli ticket comment-edit G-42 --comment-id 33333333-3333-4333-8333-333333333333 --expected-revision 1 --body 'Updated progress.'
+garcon-cli ticket comment-delete G-42 --comment-id 33333333-3333-4333-8333-333333333333 --expected-revision 2
+garcon-cli ticket link G-42 --expected-revision 6 --target-id G-43 --target-revision 1 --link-kind blocks
+garcon-cli ticket unlink G-42 --expected-revision 7 --target-id G-43 --target-revision 2 --link-kind blocks
 ```
 
 `related` is an undirected alternative to `blocks`. Parent grouping does not imply blocking. Canceled blockers remain unresolved until unlinked or later closed as Done. Comment edit/remove is author-only. Removal hides the current comment body but preserves all previous versions in activity history; it is not redaction.
@@ -468,9 +470,9 @@ bun cli/main.ts ticket unlink G-42 --expected-revision 7 --target-id G-43 --targ
 Reads are bounded. Lists accept project, status, priority, one label, assignee, ready, and literal title/description query filters. List/history limits default to 50, maximum 100. Follow returned continuations with the same filters:
 
 ```bash
-bun cli/main.ts ticket list --before-number 100 --expected-collection-revision 12
-bun cli/main.ts ticket read G-42 --include-description false --comment-limit 10 --before-comment-sequence 21 --expected-collection-revision 12
-bun cli/main.ts ticket history G-42 --before-sequence 300 --limit 20
+garcon-cli ticket list --before-number 100 --expected-collection-revision 12
+garcon-cli ticket read G-42 --include-description false --comment-limit 10 --before-comment-sequence 21 --expected-collection-revision 12
+garcon-cli ticket history G-42 --before-sequence 300 --limit 20
 ```
 
 List/comment continuations require the returned collection revision; refresh from the first page if it changed. Immutable activity history needs no revision fence. `--include-description false --comment-limit 0` reads only metadata and links. Responses never silently truncate authored bodies.
@@ -489,7 +491,7 @@ the original text.
 Start a visible chat and wait for its accepted turn:
 
 ```bash
-bun cli/main.ts \
+garcon-cli \
   --runtime controller \
   start \
   --cwd /path/to/project \
@@ -512,14 +514,14 @@ turn id: 7fc16cb7-53e0-4c10-a4a4-cd85900eb548
 Resume the same agent session without repeating its saved selection:
 
 ```bash
-bun cli/main.ts --runtime controller resume 1785337200123456 \
+garcon-cli --runtime controller resume 1785337200123456 \
   "Address the review findings."
 ```
 
 Start a chat without waiting for its turn to settle:
 
 ```bash
-bun cli/main.ts --runtime controller start-async \
+garcon-cli --runtime controller start-async \
   --cwd /path/to/project \
   --agent codex \
   --model gpt-5.4 \
@@ -563,7 +565,7 @@ starts do not inherit parent tags or preamble selection; a child can independent
 match defaults only from its own creation context.
 
 ```bash
-bun cli/main.ts \
+garcon-cli \
   --runtime controller \
   start \
   --cwd /path/to/project \
@@ -583,17 +585,17 @@ Interrupting the terminal detaches the CLI without stopping work in Garcon.
 Create a whole-chat fork at the source chat's current transcript watermark:
 
 ```bash
-bun cli/main.ts --runtime controller fork 1785337200123456
+garcon-cli --runtime controller fork 1785337200123456
 ```
 
 Add a prompt to atomically create the fork and start its first turn. This is one
 server operation, not a fork followed by a separately admitted resume:
 
 ```bash
-bun cli/main.ts --runtime controller fork 1785337200123456 \
+garcon-cli --runtime controller fork 1785337200123456 \
   "Continue the investigation in a separate chat."
 
-bun cli/main.ts --runtime controller fork-async 1785337200123456 \
+garcon-cli --runtime controller fork-async 1785337200123456 \
   --json "Run the independent review."
 ```
 
@@ -627,12 +629,12 @@ Incomplete execution metadata is rejected rather than assumed conversational.
 Query the running server rather than guessing provider, model, permission, or effort values:
 
 ```bash
-bun cli/main.ts list agents
-bun cli/main.ts list providers --agent codex
-bun cli/main.ts list endpoints --provider local-openai --agent codex
-bun cli/main.ts list models --agent codex --provider local-openai
-bun cli/main.ts list permissions --agent codex
-bun cli/main.ts list reasoning-efforts --agent codex
+garcon-cli list agents
+garcon-cli list providers --agent codex
+garcon-cli list endpoints --provider local-openai --agent codex
+garcon-cli list models --agent codex --provider local-openai
+garcon-cli list permissions --agent codex
+garcon-cli list reasoning-efforts --agent codex
 ```
 
 List commands print compact tables and accept `--json` for scripts and agents.
@@ -657,7 +659,7 @@ Start, resume, and `resume-async` messages can add a visual header with `--messa
 Presentation distinguishes the ordinary user message in Garcon and is not included in the prompt sent to the agent. `--collapsible` starts the message body collapsed.
 
 ```bash
-bun cli/main.ts --runtime controller resume 1785337200123456 \
+garcon-cli --runtime controller resume 1785337200123456 \
   --message-title "Deployment constraint" \
   --color 0ea5e9,7dd3fc \
   --collapsible \
@@ -675,8 +677,8 @@ Local bindings). Human lists, search hits, and status show the executor separate
 from the project path, since identical paths can refer to different hosts.
 
 ```bash
-bun cli/main.ts --runtime controller chats --json
-bun cli/main.ts --runtime controller chats \
+garcon-cli --runtime controller chats --json
+garcon-cli --runtime controller chats \
   --filter 'project:/garcon tag:cli is:!archived' \
   --limit 50 --offset 0
 ```
@@ -706,10 +708,10 @@ advance that activity field.
 Search normalized transcript content and join each hit to chat metadata:
 
 ```bash
-bun cli/main.ts --runtime controller transcript-search enable
-bun cli/main.ts --runtime controller transcript-search rebuild --json
-bun cli/main.ts --runtime controller transcript-search status --json
-bun cli/main.ts --runtime controller search '"version bump"' \
+garcon-cli --runtime controller transcript-search enable
+garcon-cli --runtime controller transcript-search rebuild --json
+garcon-cli --runtime controller transcript-search status --json
+garcon-cli --runtime controller search '"version bump"' \
   --filter 'project:/garcon agent:codex' \
   --sort relevance --limit 20 --offset 0 --snippets 3 --json
 ```
@@ -788,10 +790,10 @@ queries exit as argument failures.
 Read bounded context around a search ordinal while pinning the transcript view:
 
 ```bash
-bun cli/main.ts --runtime controller read 1785337200123456 84 \
+garcon-cli --runtime controller read 1785337200123456 84 \
   -B 5 -A 5 --transcript-view-id view-1
 
-bun cli/main.ts --runtime controller read 1785337200123456 84 \
+garcon-cli --runtime controller read 1785337200123456 84 \
   --before-context 3 --after-context 8 --include tools --json
 ```
 
@@ -824,7 +826,7 @@ categories are included. Use `export` for the complete archival transcript.
 Reattach to an accepted turn without submitting its prompt again:
 
 ```bash
-bun cli/main.ts --runtime controller wait 1785337200123456 \
+garcon-cli --runtime controller wait 1785337200123456 \
   --turn 7fc16cb7-53e0-4c10-a4a4-cd85900eb548
 ```
 
@@ -833,8 +835,8 @@ bun cli/main.ts --runtime controller wait 1785337200123456 \
 Inspect current chat-level progress when no retained turn handle is available:
 
 ```bash
-bun cli/main.ts --runtime controller status 1785337200123456
-bun cli/main.ts --runtime controller status 1785337200123456 \
+garcon-cli --runtime controller status 1785337200123456
+garcon-cli --runtime controller status 1785337200123456 \
   --messages 20 --json
 ```
 
@@ -861,7 +863,7 @@ Status is a one-shot, non-transactional observation. Use `wait` with the exact a
 Submit an exact pending permission decision using every fence shown by status:
 
 ```bash
-bun cli/main.ts --runtime controller permission-decision 1785337200123456 \
+garcon-cli --runtime controller permission-decision 1785337200123456 \
   permission-occurrence-id allow \
   --run run-id --server-instance server-instance-id --json
 ```
@@ -869,7 +871,7 @@ bun cli/main.ts --runtime controller permission-decision 1785337200123456 \
 Answer a structured question with the exact IDs shown by `status`:
 
 ```bash
-bun cli/main.ts --runtime controller permission-answer 1785337200123456 \
+garcon-cli --runtime controller permission-answer 1785337200123456 \
   permission-occurrence-id \
   --answers '[{"questionId":"question-id","selectedOptionIds":["option-id"]}]' \
   --run run-id --server-instance server-instance-id --json
@@ -917,15 +919,15 @@ executor CLI gateway return the same status; this does not change CLI syntax.
 Set lifecycle and metadata to explicit desired values:
 
 ```bash
-bun cli/main.ts archive 1785337200123456
-bun cli/main.ts unarchive 1785337200123456
-bun cli/main.ts pin 1785337200123456
-bun cli/main.ts unpin 1785337200123456
-bun cli/main.ts rename 1785337200123456 "Review complete"
-bun cli/main.ts set-tags 1785337200123456 --tag review --tag complete
-bun cli/main.ts set-tags 1785337200123456 --clear
-bun cli/main.ts set-parent 1785337200123456 1785337200123457
-bun cli/main.ts set-parent 1785337200123456 --clear
+garcon-cli archive 1785337200123456
+garcon-cli unarchive 1785337200123456
+garcon-cli pin 1785337200123456
+garcon-cli unpin 1785337200123456
+garcon-cli rename 1785337200123456 "Review complete"
+garcon-cli set-tags 1785337200123456 --tag review --tag complete
+garcon-cli set-tags 1785337200123456 --clear
+garcon-cli set-parent 1785337200123456 1785337200123457
+garcon-cli set-parent 1785337200123456 --clear
 ```
 
 These commands are desired-state setters, not wrappers around toggle routes.
@@ -975,8 +977,8 @@ unrecorded snapshot lineage. The upgrade is incompatible with older binaries.
 Export the complete transcript at one pinned ledger watermark as Markdown or XML:
 
 ```bash
-bun cli/main.ts --runtime controller export 1785337200123456
-bun cli/main.ts --runtime controller export 1785337200123456 \
+garcon-cli --runtime controller export 1785337200123456
+garcon-cli --runtime controller export 1785337200123456 \
   --format xml --exclude tools --exclude reasoning \
   --output transcript.xml
 ```
@@ -1010,7 +1012,7 @@ transcript Worker also admits at most eight waiting jobs behind its active job.
 Create a bounded XML projection for whole-chat summarization:
 
 ```bash
-bun cli/main.ts --runtime controller handoff 1785337200123456 \
+garcon-cli --runtime controller handoff 1785337200123456 \
   --context-window-size 131072 --output handoff.xml
 ```
 
@@ -1027,14 +1029,14 @@ Use a handoff artifact for comprehensive high-level synthesis. Use complete XML 
 `resume-async` submits to an existing chat and returns as soon as Garcon accepts it. The turn stays visible and stoppable in the SPA and inherits the target chat's saved execution settings.
 
 ```bash
-bun cli/main.ts --runtime controller resume-async 1785337200123456 \
+garcon-cli --runtime controller resume-async 1785337200123456 \
   "Implement the reviewed changes and run the focused tests."
 ```
 
 If the target is busy, the command exits `3` without queueing or steering. Pass `--allow-steer` to deliver into the active turn instead. `--allow-steer` never queues:
 
 ```bash
-bun cli/main.ts --runtime controller resume-async 1785337200123456 \
+garcon-cli --runtime controller resume-async 1785337200123456 \
   --allow-steer \
   --message-title "New blocker" \
   --message-style error \
@@ -1078,7 +1080,7 @@ CLI exit codes:
 `add-row` appends a durable presentation-only row without submitting agent work. It is excluded from model context and transcript search.
 
 ```bash
-bun cli/main.ts --runtime controller add-row 1785337200123456 \
+garcon-cli --runtime controller add-row 1785337200123456 \
   --color 7c3aed,c4b5fd \
   --markdown \
   --collapsible \
@@ -1094,7 +1096,7 @@ a duplicate.
 `stop` interrupts the active turn through the same command as the SPA Stop button:
 
 ```bash
-bun cli/main.ts --runtime controller stop 1785337200123456
+garcon-cli --runtime controller stop 1785337200123456
 ```
 
 `stop --json` emits one versioned envelope with the chat-scoped stop receipt,
@@ -1127,6 +1129,8 @@ These are runtime metadata, not configuration. Named and explicit-directory cont
 
 Timestamps express preference, not liveness. After selection, the CLI verifies the endpoint's identity with a capability-free HMAC challenge before sending its bearer token, then fetches authenticated controller context. A stale file, failed verification, denied gateway, or disconnected controller fails the command; it never triggers fallback to the other role or rereads a replacement during discovery. Selection and controller identity remain fixed throughout the invocation, including retries. Starting another role can change the target of a later `auto` invocation. An explicit role prevents switching roles, but still selects whichever process currently holds that role, potentially with a different controller workspace after restart. Warnings never contaminate JSON stdout.
 
+The CLI never sends a request to a loopback controller or executor gateway through a proxy, whatever `HTTP_PROXY`, `HTTPS_PROXY`, `ALL_PROXY` and `NO_PROXY` say, so the bearer token stays on the host. This covers the identity probe, the context request and every command request. Loopback is decided from the URL being requested: the literal name `localhost` in any case, with or without a trailing dot, any address in `127.0.0.0/8`, `::1`, and an IPv4-mapped loopback address. Other names, including `*.localhost`, keep the environment's proxy handling. Discovery accepts only loopback runtime URLs. The CLI never follows redirects: a redirected request fails, so the decision made for the requested URL holds for the whole request.
+
 Controllers export their resolved `GARCON_CONFIG_DIR` and `GARCON_RUNTIME=controller` to terminals and provider subprocesses. Workers export the same root setting and `GARCON_RUNTIME=executor`. Explicit CLI flags can override either value. Nested controllers and workers install their own role before spawning children. Generated follow-up commands and ticket retry prefixes carry the resolved root and explicit role, preserving their origin across separate invocations.
 
-Run `bun cli/main.ts --help` for the complete command and option reference.
+Run `garcon-cli --help` for the complete command and option reference.

@@ -1,0 +1,199 @@
+use std::{cell::Cell, path::Path, rc::Rc, time::Duration};
+
+use futures::future::LocalBoxFuture;
+use garcon_base::{domain_error::DomainError, keyed_lock::KeyedLock};
+use garcon_chats::store::{ChatRegistry, NewChatRegistryEntry};
+use garcon_contract::preambles::ChatPreambleSelection;
+use garcon_ledger::{
+    contracts::{TranscriptView, TranscriptViewId, TranscriptViewStatus, transcript_view_id},
+    store::InitializeViewInput,
+    view_reader::TranscriptViewAdoption,
+};
+use serde_json::json;
+use tokio::{sync::Notify, task::LocalSet, time::timeout};
+
+use super::*;
+use crate::control_state::empty_stored_chat_execution_control;
+
+const PARENT: &str = "1000000000000001";
+const CHILD: &str = "1000000000000002";
+const PARENT_VIEW: &str = "01010101-0101-4101-8101-010101010101";
+const CHILD_VIEW: &str = "02020202-0202-4202-8202-020202020202";
+
+#[derive(Clone, Copy)]
+enum Adoption {
+    Current,
+    Unavailable,
+    WaitForAbort,
+}
+
+struct Adopter {
+    behavior: Adoption,
+    entered: Notify,
+    calls: Cell<usize>,
+}
+
+impl TranscriptViewAdoption for Adopter {
+    fn ensure<'a>(
+        &'a self,
+        chat_id: &'a str,
+        signal: Option<TranscriptReadSignal<'a>>,
+    ) -> LocalBoxFuture<'a, ExecutionOperationResult<TranscriptView>> {
+        Box::pin(async move {
+            assert_eq!(chat_id, CHILD);
+            self.calls.set(self.calls.get() + 1);
+            let signal = signal.expect("pre-admission adoption receives the source signal");
+            self.entered.notify_one();
+            match self.behavior {
+                Adoption::Unavailable => {
+                    return Err(DomainError::new(
+                        ErrorCode::TRANSCRIPT_UNAVAILABLE,
+                        "fixture history unavailable",
+                        422,
+                        false,
+                    )
+                    .into());
+                }
+                Adoption::WaitForAbort => signal.token().cancelled().await,
+                Adoption::Current => {}
+            }
+            signal.check()?;
+            Ok(TranscriptView {
+                view_id: transcript_view_id(CHILD_VIEW).unwrap(),
+                status: TranscriptViewStatus::Current,
+                content_start_ordinal: 1,
+                created_at: "2030-01-01T00:00:00.000Z".into(),
+            })
+        })
+    }
+}
+
+async fn fixture(
+    path: &Path,
+    delegated: bool,
+    behavior: Adoption,
+) -> (
+    CommandSupport,
+    TranscriptLedgerStore,
+    Rc<Adopter>,
+    TranscriptViewId,
+) {
+    let chats = ChatRegistry::open(path).await.unwrap();
+    for id in [PARENT, CHILD] {
+        let mut entry = NewChatRegistryEntry::new(
+            ChatId::parse_str(id).unwrap(),
+            "codex".into(),
+            "fixture-model".into(),
+            "/fixture".into(),
+            ChatPreambleSelection {
+                revision: 0,
+                ordered_preamble_ids: Vec::new(),
+            },
+        );
+        if id == CHILD && delegated {
+            entry.entry.parent_chat_id = Some(ChatId::parse_str(PARENT).unwrap());
+        }
+        chats.add_chat(entry).unwrap();
+    }
+    let transcripts =
+        TranscriptLedgerStore::new(path.to_str().unwrap(), Default::default()).unwrap();
+    let parent = transcripts
+        .initialize_current_view(
+            PARENT,
+            InitializeViewInput {
+                view_id: Some(transcript_view_id(PARENT_VIEW).unwrap()),
+                content_start_ordinal: 1,
+                rows: &[],
+            },
+        )
+        .unwrap();
+    let adoption = Rc::new(Adopter {
+        behavior,
+        entered: Notify::new(),
+        calls: Cell::new(0),
+    });
+    let support = CommandSupport {
+        chats,
+        adoption: adoption.clone(),
+        chat_mutation_lock: Rc::new(KeyedLock::new()),
+        now: Rc::new(|| 0.0),
+        tasks: Default::default(),
+    };
+    (support, transcripts, adoption, parent.view_id)
+}
+
+fn request(view: &TranscriptViewId) -> AgentResumeRequest<'_> {
+    AgentResumeRequest {
+        source_chat_id: PARENT,
+        source_view_id: view,
+        chat_id: CHILD,
+        command: "Fixture follow-up.",
+        client_request_id: "fixture-request".into(),
+        client_message_id: "fixture-message".into(),
+    }
+}
+
+#[tokio::test]
+async fn rejects_unauthorized_or_stale_resume_before_adoption() {
+    LocalSet::new().run_until(async {
+        for (delegated, expected) in [(false, ErrorCode::AGENT_RESUME_NOT_DELEGATED), (true, ErrorCode::STALE_TRANSCRIPT_VIEW)] {
+            let root = tempfile::tempdir().unwrap();
+            let (support, transcripts, adoption, _) = fixture(root.path(), delegated, Adoption::Current).await;
+            let stale = transcript_view_id(CHILD_VIEW).unwrap();
+            let result = prepare_resume(&support, &transcripts, request(&stale), &CancellationToken::new()).await;
+            let failure = resume_failure(result.unwrap_err());
+            assert!(matches!(failure.kind, AgentResumeFailureKind::DomainOrValidation(code) if code == expected));
+            assert_eq!(adoption.calls.get(), 0);
+            assert!(transcripts.existing_current_view(CHILD).unwrap().is_none());
+        }
+    }).await;
+}
+
+#[tokio::test]
+async fn resumes_with_only_the_childs_adopted_view_and_exact_direct_input() {
+    LocalSet::new().run_until(async {
+        let root = tempfile::tempdir().unwrap();
+        let (support, transcripts, adoption, view) = fixture(root.path(), true, Adoption::Current).await;
+        let prepared = prepare_resume(&support, &transcripts, request(&view), &CancellationToken::new()).await.unwrap();
+        assert_eq!(serde_json::to_value(prepared).unwrap(), json!({
+            "chatId": CHILD, "transcriptViewId": CHILD_VIEW, "command": "Fixture follow-up.", "images": [],
+            "clientRequestId": "fixture-request", "clientMessageId": "fixture-message",
+        }));
+        assert_eq!(adoption.calls.get(), 1);
+    }).await;
+}
+
+#[tokio::test]
+async fn distinguishes_failed_and_cancelled_adoption_from_shared_admission_errors() {
+    LocalSet::new().run_until(async {
+        let root = tempfile::tempdir().unwrap();
+        let (support, transcripts, _, view) = fixture(root.path(), true, Adoption::Unavailable).await;
+        let error = prepare_resume(&support, &transcripts, request(&view), &CancellationToken::new()).await.unwrap_err();
+        let failure = resume_failure(error);
+        assert!(matches!(failure.kind, AgentResumeFailureKind::Preparation));
+        assert_eq!(failure.cause.to_string(), "Delegated child transcript could not be prepared before admission");
+        assert_eq!(failure.cause.source().unwrap().to_string(), "fixture history unavailable");
+
+        let root = tempfile::tempdir().unwrap();
+        let (support, transcripts, adoption, view) = fixture(root.path(), true, Adoption::WaitForAbort).await;
+        let parent_key = format!("chat:{PARENT}");
+        let child_key = format!("chat:{CHILD}");
+        let keys = [parent_key.as_str(), child_key.as_str()];
+        let signal = CancellationToken::new();
+        timeout(Duration::from_secs(5), async {
+            let work = support.chat_mutation_lock.run_exclusive_many(&keys, || prepare_resume(&support, &transcripts, request(&view), &signal));
+            let stop = async { adoption.entered.notified().await; signal.cancel(); };
+            let (result, ()) = tokio::join!(work, stop);
+            assert!(result.unwrap_err().is::<LockAborted>());
+            assert!(transcripts.existing_current_view(CHILD).unwrap().is_none());
+            support.chat_mutation_lock.run_exclusive_many(&keys, || async {}).await;
+        }).await.unwrap();
+
+        let busy = CommandExecutionControlError { validation: validation(ErrorCode::SESSION_BUSY, "fixture busy", 409), control: Box::new(empty_stored_chat_execution_control("fixture-instance")) };
+        assert!(matches!(resume_failure(Box::new(busy)).kind, AgentResumeFailureKind::DomainOrValidation(ErrorCode::SESSION_BUSY)));
+        for (code, expected) in [(ErrorCode::PREAMBLE_SLASH_COMMAND_BLOCKED, AgentPreambleRejectionReason::SlashCommandBlocked), (ErrorCode::PREAMBLE_SELECTION_COMPOSITION_INVALID, AgentPreambleRejectionReason::CompositionInvalid)] {
+            let error: Box<dyn Error> = DomainError::new(code, "fixture preamble", 422, false).into();
+            assert!(matches!(resume_failure(error).kind, AgentResumeFailureKind::Preamble(reason) if reason == expected));
+        }
+    }).await;
+}

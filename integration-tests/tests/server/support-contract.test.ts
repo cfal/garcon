@@ -4,11 +4,19 @@ import * as filesystem from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { connect, createServer, type AddressInfo, type Socket } from 'node:net';
+import { HELD_BUFFER_BYTES, tcpLinkProxy, type ProxyConnection } from '../../../legacy/server/remote/__tests__/tcp-link-proxy.js';
 import { ProtocolError } from 'puppeteer-core';
+import {
+  antigravityAcpFrames,
+  antigravityObservation,
+  antigravityObservations,
+} from '../../support/antigravity-ledger-probe.js';
 import { BoundedLog } from '../../support/bounded-log.js';
 import { Deferred, withTimeout } from '../../support/deferred.js';
 import { FakeAnthropicServer } from '../../support/fake-anthropic-server.js';
 import { FakeClaudeModel } from '../../support/fake-claude-model.js';
+import { FAKE_GEMINI_API_KEY, FakeGeminiModel, geminiText } from '../../support/fake-gemini-model.js';
 import {
   codexAssistantMessage,
   FakeCodexModel,
@@ -60,6 +68,20 @@ import {
   type OpenCodeProcessState,
 } from '../../support/opencode-process-supervisor.js';
 import { rejectionOf, throwingRejectionOf } from '../../support/promise-assertions.js';
+import {
+  classifyStrays,
+  configDirMarker,
+  failingStrays,
+  findFixtureStrays,
+  linuxUptimeTicks,
+  reapFixtureStrays,
+  recordStrays,
+  strayLine,
+  type FixtureStray,
+  type ReapedStray,
+  type StrayAttribution,
+  type StrayProcessTable,
+} from '../../support/fixture-strays.js';
 
 class ControlledWebSocket extends EventTarget {
   readyState = 0;
@@ -521,6 +543,68 @@ describe('integration support contracts', () => {
     }
   });
 
+  test('reads only newline-terminated Antigravity ledger observations while the probe appends', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'garcon-agy-probe-'));
+    try {
+      const fixture = {
+        executionDirs: { root: home, config: home, workspace: home, project: home, home },
+      } satisfies Pick<IntegrationFixture, 'executionDirs'>;
+      const path = join(home, 'agy-ledger-observations.jsonl');
+      const initialize = JSON.stringify({ method: 'initialize', source: 'synthetic-source', texts: [], rows: [] });
+      const prompt = JSON.stringify({
+        method: 'session/prompt', source: 'synthetic-source', texts: ['Synthetic prompt'], rows: [],
+      });
+      // A read that lands inside an append sees the record cut inside a string.
+      const torn = prompt.slice(0, prompt.indexOf('Synthetic prompt') + 'Synthetic '.length);
+      await writeFile(path, `${initialize}\n${torn}`);
+      expect(await antigravityObservations(fixture)).toEqual([JSON.parse(initialize)]);
+      await writeFile(path, `${initialize}\n${prompt}\n`);
+      expect(await antigravityObservations(fixture)).toEqual([JSON.parse(initialize), JSON.parse(prompt)]);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  test('waits through a missing Antigravity observation log but surfaces a corrupted record', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'garcon-agy-probe-'));
+    try {
+      const fixture = {
+        executionDirs: { root: home, config: home, workspace: home, project: home, home },
+      } satisfies Pick<IntegrationFixture, 'executionDirs'>;
+      const path = join(home, 'agy-ledger-observations.jsonl');
+      const initialize = JSON.stringify({ method: 'initialize', source: 'synthetic-source', texts: [], rows: [] });
+      const waiting = antigravityObservation(fixture, 'initialize', 5_000);
+      await Bun.sleep(60);
+      await writeFile(path, `${initialize}\n`);
+      expect(await waiting).toEqual(JSON.parse(initialize));
+
+      await writeFile(path, `${initialize}\n{"method":"session/prompt",\n`);
+      expect(await throwingRejectionOf(antigravityObservation(fixture, 'session/prompt', 5_000)))
+        .toThrow(SyntaxError);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
+  test('reads only newline-terminated Antigravity ACP frames while the probe appends', async () => {
+    const home = await mkdtemp(join(tmpdir(), 'garcon-agy-probe-'));
+    try {
+      const fixture = {
+        executionDirs: { root: home, config: home, workspace: home, project: home, home },
+      } satisfies Pick<IntegrationFixture, 'executionDirs'>;
+      const path = join(home, 'agy-ledger-frames.jsonl');
+      const update = JSON.stringify({ source: 'synthetic-source', kind: 'update', update: 'agent_message_chunk', rows: [] });
+      const reply = JSON.stringify({ source: 'synthetic-source', kind: 'reply', stopReason: 'end_turn', rows: [] });
+      const torn = reply.slice(0, reply.indexOf('end_turn') + 'end_'.length);
+      await writeFile(path, `${update}\n${torn}`);
+      expect(await antigravityAcpFrames(fixture)).toEqual([JSON.parse(update)]);
+      await writeFile(path, `${update}\n${reply}\n`);
+      expect(await antigravityAcpFrames(fixture)).toEqual([JSON.parse(update), JSON.parse(reply)]);
+    } finally {
+      await rm(home, { recursive: true, force: true });
+    }
+  });
+
   test('reads only complete atomic JSON snapshots', async () => {
     const root = await mkdtemp(join(tmpdir(), 'garcon-atomic-json-'));
     try {
@@ -670,7 +754,8 @@ describe('integration support contracts', () => {
       exited: new Promise<number>(() => undefined),
     } satisfies BackendReadinessProcess;
 
-    expect(await waitForBackendReady(backend, 43123)).toBe('http://127.0.0.1:43123');
+    // The OS-assigned port is known only from the readiness line.
+    expect(await waitForBackendReady(backend)).toBe('http://127.0.0.1:43123');
   });
 
   test('does not spawn a provider when shutdown lands inside startup', async () => {
@@ -759,6 +844,118 @@ describe('integration support contracts', () => {
     expect(processIdentityAlive(process.pid, startTimeTicks)).toBe(true);
     expect(processIdentityAlive(process.pid, `${startTimeTicks}-reused`)).toBe(false);
   });
+
+  test('holds new link proxy connections unanswered until they are released', async () => {
+    const accepted: Socket[] = [];
+    const target = createServer(socket => {
+      accepted.push(socket);
+      socket.on('data', chunk => socket.write(chunk));
+    });
+    await new Promise<void>(resolve => target.listen(0, '127.0.0.1', resolve));
+    const proxy = await tcpLinkProxy(new URL(`ws://127.0.0.1:${(target.address() as AddressInfo).port}/`));
+    const client = connect(Number(new URL(proxy.url).port), '127.0.0.1');
+    try {
+      proxy.holdConnections();
+      await new Promise<void>(resolve => client.once('connect', resolve));
+      client.write('held bytes');
+      for (let retry = 0; retry < 500 && proxy.heldConnections === 0; retry++) await Bun.sleep(2);
+      expect(proxy.heldConnections).toBe(1);
+      expect(proxy.connections).toBe(0);
+      expect(accepted).toHaveLength(0);
+      const echoed = new Promise<string>(resolve => client.once('data', chunk => resolve(chunk.toString())));
+      proxy.releaseConnections();
+      expect(await withTimeout(echoed, 5_000, () => 'released connection echo')).toBe('held bytes');
+      expect(proxy.heldConnections).toBe(0);
+      expect(proxy.connections).toBe(1);
+      expect(accepted).toHaveLength(1);
+    } finally {
+      client.destroy();
+      await proxy.close();
+      await new Promise<void>(resolve => target.close(() => resolve()));
+    }
+  });
+
+  test('keeps counting a held proxy direction after a heartbeat-sized first chunk', async () => {
+    await withProxiedConnection(async ({ client, path, delivered }) => {
+      const before = path.received.toTarget;
+      path.hold();
+      // A link heartbeat crossing the held lane first must not hide the request that follows it.
+      const heartbeat = Buffer.alloc(20, 0x89);
+      const payload = Buffer.alloc(4096, 0x61);
+      client.write(heartbeat);
+      await path.waitForBytes('toTarget', before + heartbeat.length);
+      client.write(payload);
+      await path.waitForBytes('toTarget', before + heartbeat.length + payload.length);
+      expect(delivered()).toHaveLength(0);
+      path.restore();
+      expect(await delivered.atLeast(heartbeat.length + payload.length)).toEqual(Buffer.concat([heartbeat, payload]));
+    });
+  });
+
+  test('bounds what a held proxy direction reads, so its sender meets backpressure', async () => {
+    await withProxiedConnection(async ({ client, peer, path, delivered, returned }) => {
+      const before = path.received.toTarget;
+      path.hold('toTarget');
+      const payload = Buffer.alloc(32 * 1024 * 1024);
+      for (let index = 0; index < payload.length; index += 4) payload.writeUInt32BE(index, index);
+      client.write(payload);
+      await path.waitForBytes('toTarget', before + HELD_BUFFER_BYTES);
+
+      // Reverse traffic gives an unbounded reader time to pass the cap without a sleep.
+      const reverse = Buffer.alloc(8 * 1024 * 1024, 0x62);
+      peer.write(reverse);
+      expect((await returned.atLeast(reverse.length)).equals(reverse)).toBe(true);
+      expect(path.received.toTarget - before).toBeLessThan(2 * HELD_BUFFER_BYTES);
+      expect(delivered()).toHaveLength(0);
+      path.restore();
+      expect((await delivered.atLeast(payload.length)).equals(payload)).toBe(true);
+    });
+  });
+
+  test('blackholing a held proxy direction discards queued bytes before restore', async () => {
+    await withProxiedConnection(async ({ client, path, delivered }) => {
+      const held = Buffer.from('held bytes');
+      path.hold('toTarget');
+      client.write(held);
+      await path.waitForBytes('toTarget', held.length);
+      path.blackhole();
+      path.restore();
+
+      const live = Buffer.from('live bytes');
+      client.write(live);
+      expect(await delivered.atLeast(live.length)).toEqual(live);
+    });
+  });
+
+  test('blackholing a saturated held proxy direction resumes counting without forwarding', async () => {
+    await withProxiedConnection(async ({ client, path, delivered }) => {
+      const payload = Buffer.alloc(4 * HELD_BUFFER_BYTES, 0x61);
+      path.hold('toTarget');
+      client.write(payload);
+      await path.waitForBytes('toTarget', HELD_BUFFER_BYTES);
+      path.blackhole();
+      await path.waitForBytes('toTarget', payload.length);
+      expect(delivered()).toHaveLength(0);
+    });
+  }, 15_000);
+
+  test('switching the held proxy direction flushes only the newly unheld direction', async () => {
+    await withProxiedConnection(async ({ client, peer, path, delivered, returned }) => {
+      const outbound = Buffer.alloc(HELD_BUFFER_BYTES, 0x61);
+      path.hold('toTarget');
+      client.write(outbound);
+      await path.waitForBytes('toTarget', outbound.length);
+
+      const inbound = Buffer.from('held reverse bytes');
+      path.hold('fromTarget');
+      peer.write(inbound);
+      await path.waitForBytes('fromTarget', inbound.length);
+      expect((await delivered.atLeast(outbound.length)).equals(outbound)).toBe(true);
+      expect(returned()).toHaveLength(0);
+      path.restore();
+      expect(await returned.atLeast(inbound.length)).toEqual(inbound);
+    });
+  }, 15_000);
 
   test('settles deferred values only once', async () => {
     const deferred = new Deferred<string>();
@@ -1699,4 +1896,310 @@ describe('integration support contracts', () => {
       fake.stop();
     }
   });
+
+  test('releases a held Gemini turn exactly once, only after the next scripted request', async () => {
+    const model = FakeGeminiModel.start();
+    const stream = (text: string, tools?: unknown[]) => fetch(
+      `${model.baseUrl}/v1beta/models/fixture-model:streamGenerateContent?alt=sse`,
+      {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-goog-api-key': FAKE_GEMINI_API_KEY },
+        body: JSON.stringify({ contents: [{ role: 'user', parts: [{ text }] }], ...(tools ? { tools } : {}) }),
+      },
+    );
+    try {
+      const held = model.scriptHeldTurn([geminiText('held reply')]);
+      model.scriptTurn([geminiText('next reply')]);
+      let heldAnswered = false;
+      const first = stream('first', []).then((response) => {
+        heldAnswered = true;
+        return response.text();
+      });
+      await held.requested;
+      let releases = 0;
+      const barrier = model.releaseAfterNextRequest({
+        release: () => {
+          releases += 1;
+          held.release();
+        },
+      });
+
+      // Auxiliary traffic is not the next scripted request.
+      expect(await (await stream('title')).text()).toContain('Scripted Title');
+      expect(releases).toBe(0);
+      expect(heldAnswered).toBe(false);
+
+      const next = await stream('next', []);
+      expect((await barrier).lastUserText).toBe('next');
+      expect(releases).toBe(1);
+      expect(await first).toContain('held reply');
+      expect(await next.text()).toContain('next reply');
+      expect(releases).toBe(1);
+      model.assertSettled();
+    } finally {
+      model.stop();
+    }
+  });
 });
+
+describe('fixture strays', () => {
+  const linux = process.platform === 'linux';
+  const controllerMarker = configDirMarker('/fixture/config');
+  const workerMarker = configDirMarker('/fixture/worker-config');
+
+  function attribution(overrides: Partial<StrayAttribution>): StrayAttribution {
+    return {
+      controllerMarker,
+      workerMarker,
+      inProcess: false,
+      controllerRust: false,
+      workerRust: false,
+      controllerCrashTicks: null,
+      workerCrashTicks: null,
+      ...overrides,
+    };
+  }
+
+  function marked(configDir: string, command: string[]): Bun.Subprocess {
+    return Bun.spawn(command, {
+      env: { PATH: '/usr/bin:/bin', GARCON_CONFIG_DIR: configDir },
+      stdin: 'ignore',
+      stdout: 'ignore',
+      stderr: 'ignore',
+    });
+  }
+
+  describe.skipIf(!linux)('reaping', () => {
+    test('finds only processes that carry the exact marker', async () => {
+      const configDir = `/tmp/garcon-stray-${crypto.randomUUID()}`;
+      const child = marked(configDir, ['sleep', '30']);
+      const neighbour = marked(`${configDir}-other`, ['sleep', '30']);
+      try {
+        const strays = findFixtureStrays([configDirMarker(configDir)]);
+        expect(strays.map(({ pid }) => pid)).toEqual([child.pid]);
+        expect(strays[0]!.executable).toBe('sleep');
+        expect(strays[0]!.startTimeTicks).toBeLessThanOrEqual(linuxUptimeTicks()!);
+      } finally {
+        child.kill('SIGKILL');
+        neighbour.kill('SIGKILL');
+        await Promise.all([child.exited, neighbour.exited]);
+      }
+    });
+
+    test('kills a marked process that outlives the grace period and reports it', async () => {
+      const configDir = `/tmp/garcon-stray-${crypto.randomUUID()}`;
+      const child = marked(configDir, ['sleep', '30']);
+      const strays = await reapFixtureStrays([configDirMarker(configDir)], 100);
+      expect(strays.map(({ pid, executable, outcome }) => [pid, executable, outcome]))
+        .toEqual([[child.pid, 'sleep', { kind: 'killed' }]]);
+      expect(await child.exited).not.toBe(0);
+      expect(child.signalCode).toBe('SIGKILL');
+      expect(findFixtureStrays([configDirMarker(configDir)])).toEqual([]);
+    });
+
+    test('records the executable of a process whose arguments span lines, never the arguments', async () => {
+      const configDir = `/tmp/garcon-stray-${crypto.randomUUID()}`;
+      const marker = configDirMarker(configDir);
+      // Stops itself with a shell builtin, so it has no descendants left to carry the marker.
+      const child = marked(configDir, ['/bin/sh', '-c', 'kill -STOP $$', 'secret=first\nsecond line']);
+      try {
+        const [stray] = findFixtureStrays([marker]);
+        expect(stray!.executable).toBe('sh');
+        const [classified] = classifyStrays(
+          [{ ...stray!, outcome: { kind: 'killed' } }],
+          attribution({ controllerMarker: marker, workerMarker: marker }),
+        );
+        const line = strayLine(classified!);
+        expect(line).toBe(`pid=${child.pid} side=shared stack=original outcome=killed executable=sh`);
+        expect(line).not.toContain('secret');
+      } finally {
+        child.kill('SIGKILL');
+        await child.exited;
+        expect(findFixtureStrays([marker])).toEqual([]);
+      }
+    });
+
+    test('leaves a marked process that exits within the grace period unreported', async () => {
+      const configDir = `/tmp/garcon-stray-${crypto.randomUUID()}`;
+      const child = marked(configDir, ['sleep', '0.2']);
+      expect(await reapFixtureStrays([configDirMarker(configDir)], 5_000)).toEqual([]);
+      expect(await child.exited).toBe(0);
+    });
+  });
+
+  test('reports only processes it signalled, and a refused signal apart from a kill', async () => {
+    const found: FixtureStray[] = [4242, 4243, 4244, 4245, 4246, 4247].map((pid) => ({
+      pid, startTimeTicks: 500, executable: 'opencode', marker: workerMarker,
+    }));
+    const signalled: number[] = [];
+    const processes: StrayProcessTable = {
+      find: () => found,
+      startTimeTicks: (pid) => (pid === 4243 ? 501 : pid === 4244 ? null : 500),
+      carriesMarker: (pid) => pid !== 4245,
+      kill: (pid) => {
+        signalled.push(pid);
+        if (pid === 4246) throw Object.assign(new Error('kill() failed: ESRCH'), { code: 'ESRCH' });
+        if (pid === 4247) throw Object.assign(new Error('kill() failed: EPERM'), { code: 'EPERM' });
+      },
+    };
+    const reaped = await reapFixtureStrays([workerMarker], 0, processes);
+    expect(signalled).toEqual([4242, 4246, 4247]);
+    expect(classifyStrays(reaped, attribution({ workerRust: true })).map(strayLine)).toEqual([
+      'pid=4242 side=worker stack=rust outcome=killed executable=opencode',
+      'pid=4247 side=worker stack=rust outcome=unsignalled error=EPERM executable=opencode',
+    ]);
+  });
+
+  describe('classification', () => {
+    const stray = (marker: string, startTimeTicks = 500, executable = 'opencode'): ReapedStray => ({
+      pid: 4242, startTimeTicks, executable, marker, outcome: { kind: 'killed' },
+    });
+
+    test('attributes a stray to the side whose marker it carries', () => {
+      const [controller, worker] = classifyStrays(
+        [stray(controllerMarker), stray(workerMarker)],
+        attribution({ workerRust: true }),
+      );
+      expect([controller!.side, controller!.rust]).toEqual(['controller', false]);
+      expect([worker!.side, worker!.rust]).toEqual(['worker', true]);
+    });
+
+    test('counts a shared marker as Rust only when every side that exports it runs Rust', () => {
+      const shared = { controllerMarker, workerMarker: controllerMarker };
+      const sides = (overrides: Partial<StrayAttribution>) => classifyStrays(
+        [stray(controllerMarker)], attribution({ ...shared, ...overrides }),
+      ).map(({ side, rust }) => [side, rust]);
+      expect(sides({ controllerRust: true })).toEqual([['shared', false]]);
+      expect(sides({ controllerRust: true, workerRust: true })).toEqual([['shared', true]]);
+      expect(sides({ inProcess: true, controllerRust: true })).toEqual([['controller', true]]);
+      expect(sides({ inProcess: true, workerRust: true })).toEqual([['controller', false]]);
+    });
+
+    test("marks strays that started no later than their own side's latest crash", () => {
+      const classified = classifyStrays(
+        [stray(workerMarker, 499), stray(workerMarker, 500), stray(workerMarker, 501)],
+        attribution({ workerRust: true, workerCrashTicks: 500 }),
+      );
+      expect(classified.map(({ beforeCrash }) => beforeCrash)).toEqual([true, true, false]);
+      expect(classifyStrays([stray(workerMarker)], attribution({})).map(({ beforeCrash }) => beforeCrash))
+        .toEqual([false]);
+    });
+
+    test("does not excuse one side's stray by the other side's crash", () => {
+      const byWorkerCrash = classifyStrays([stray(controllerMarker, 400)], attribution({ workerCrashTicks: 500 }));
+      const byControllerCrash = classifyStrays([stray(workerMarker, 400)], attribution({ controllerCrashTicks: 500 }));
+      expect([byWorkerCrash[0]!.beforeCrash, byControllerCrash[0]!.beforeCrash]).toEqual([false, false]);
+    });
+
+    test('excuses a shared-marker stray that predates either crash', () => {
+      const shared = { workerMarker: controllerMarker };
+      const beforeCrash = (overrides: Partial<StrayAttribution>) => classifyStrays(
+        [stray(controllerMarker, 450)], attribution({ ...shared, ...overrides }),
+      )[0]!.beforeCrash;
+      expect(beforeCrash({ controllerCrashTicks: 400, workerCrashTicks: 500 })).toBe(true);
+      expect(beforeCrash({ workerCrashTicks: 500 })).toBe(true);
+      expect(beforeCrash({ controllerCrashTicks: 400 })).toBe(false);
+    });
+
+    test('fails only Rust-side strays after the crash boundary, and only when opted in', () => {
+      const classified = classifyStrays(
+        [stray(controllerMarker, 600), stray(workerMarker, 400), stray(workerMarker, 600)],
+        attribution({ workerRust: true, workerCrashTicks: 500 }),
+      );
+      expect(failingStrays(classified, false)).toEqual([]);
+      expect(failingStrays(classified, true).map(({ marker, startTimeTicks }) => [marker, startTimeTicks]))
+        .toEqual([[workerMarker, 600]]);
+    });
+
+    test('describes a stray on one line, encoding control characters in the executable name', () => {
+      const [classified, multiline] = classifyStrays(
+        [stray(workerMarker, 400), stray(workerMarker, 600, 'two\nlines\\tab\t')],
+        attribution({ workerRust: true, workerCrashTicks: 500 }),
+      );
+      expect(strayLine(classified!)).toBe('pid=4242 side=worker stack=rust before-crash outcome=killed executable=opencode');
+      const line = strayLine(multiline!);
+      expect(line).toBe('pid=4242 side=worker stack=rust outcome=killed executable=two\\x0alines\\\\tab\\x09');
+      expect(line).not.toContain('\n');
+    });
+
+    test('records stray lines under the trace directory only when that sink is enabled', async () => {
+      const traceDir = await mkdtemp(join(tmpdir(), 'garcon-stray-trace-'));
+      const line = 'pid=4242 side=worker stack=rust executable=opencode';
+      try {
+        await recordStrays([line], { traceDir, strayLog: '' });
+        await recordStrays([line], { traceDir, strayLog: '' });
+        expect(await readFile(join(traceDir, 'diagnostics', 'strays.log'), 'utf8')).toBe(`${line}\n${line}\n`);
+        await recordStrays([line], { traceDir: '', strayLog: '' });
+      } finally {
+        await rm(traceDir, { recursive: true, force: true });
+      }
+    });
+
+    test('appends to the runner stray log when it names one, and writes nothing without strays', async () => {
+      const directory = await mkdtemp(join(tmpdir(), 'garcon-stray-log-'));
+      const strayLog = join(directory, 'suite.xml.strays');
+      try {
+        await recordStrays([], { traceDir: directory, strayLog });
+        expect(await Bun.file(strayLog).exists()).toBe(false);
+        expect(await Bun.file(join(directory, 'diagnostics', 'strays.log')).exists()).toBe(false);
+        await recordStrays(['pid=1 side=controller stack=rust executable=a'], { traceDir: '', strayLog });
+        await recordStrays(['pid=2 side=worker stack=original executable=b'], { traceDir: '', strayLog });
+        expect(await readFile(strayLog, 'utf8')).toBe(
+          'pid=1 side=controller stack=rust executable=a\npid=2 side=worker stack=original executable=b\n',
+        );
+      } finally {
+        await rm(directory, { recursive: true, force: true });
+      }
+    });
+  });
+});
+
+interface ProxiedConnection {
+  client: Socket;
+  peer: Socket;
+  path: ProxyConnection;
+  delivered: ReturnType<typeof collectProxyBytes>;
+  returned: ReturnType<typeof collectProxyBytes>;
+}
+
+async function withProxiedConnection(run: (connection: ProxiedConnection) => Promise<void>): Promise<void> {
+  const accepted = Promise.withResolvers<Socket>();
+  const target = createServer(socket => accepted.resolve(socket));
+  await new Promise<void>(resolve => target.listen(0, '127.0.0.1', resolve));
+  const proxy = await tcpLinkProxy(new URL(`ws://127.0.0.1:${(target.address() as AddressInfo).port}/`));
+  const client = connect(Number(new URL(proxy.url).port), '127.0.0.1');
+  try {
+    // The proxy dials the target when it attaches the client, so an accepted target means a captured path.
+    const peer = await accepted.promise;
+    const [id] = proxy.activeConnectionIds;
+    await run({ client, peer, path: proxy.capture(id!), delivered: collectProxyBytes(peer), returned: collectProxyBytes(client) });
+  } finally {
+    client.destroy();
+    await proxy.close();
+    await new Promise<void>(resolve => target.close(() => resolve()));
+  }
+}
+
+function collectProxyBytes(socket: Socket) {
+  const chunks: Buffer[] = [];
+  let total = 0;
+  const watchers = new Set<() => void>();
+  socket.on('data', (chunk: Buffer) => {
+    chunks.push(chunk);
+    total += chunk.length;
+    for (const watcher of watchers) watcher();
+  });
+  return Object.assign(() => Buffer.concat(chunks), {
+    atLeast(bytes: number) {
+      return withTimeout(new Promise<Buffer>(resolve => {
+        const check = () => {
+          if (total < bytes) return;
+          watchers.delete(check);
+          resolve(Buffer.concat(chunks));
+        };
+        watchers.add(check);
+        check();
+      }), 10_000, () => `${bytes} bytes delivered through the proxy`);
+    },
+  });
+}

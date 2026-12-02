@@ -4,7 +4,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import ts from 'typescript';
 
 const root = resolve(import.meta.dir, '../..');
-const server = join(root, 'server');
+const server = join(root, 'legacy/server');
 
 function sources(directory) {
   return readdirSync(directory, { withFileTypes: true }).flatMap((entry) => {
@@ -67,7 +67,7 @@ describe('server ownership boundaries', () => {
   });
 
   test('worker and provider Bun subprocesses supply explicit environments', () => {
-    for (const directory of [join(server, 'runtime'), join(server, 'remote'), join(root, 'server-agents')]) {
+    for (const directory of [join(server, 'runtime'), join(server, 'remote'), join(root, 'legacy/server-agents')]) {
       for (const filename of sources(directory)) {
         const tree = ts.createSourceFile(filename, readFileSync(filename, 'utf8'), ts.ScriptTarget.Latest, true);
         function visit(node) {

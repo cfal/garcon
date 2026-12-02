@@ -2,10 +2,12 @@ import { expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
 import { join } from 'node:path';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
-import { assistantContents } from '../../support/chat-assertions.js';
+import { assistantContents, countUserContent } from '../../support/chat-assertions.js';
 import { GarconWsRequestError } from '../../support/garcon-client.js';
+import { backendsForTrace } from '../../support/execution-backend.js';
+import { waitForBulk } from '../../support/executor-bulk-fixture.js';
 
-for (const backend of ['remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const backend of backendsForTrace(['remote-controller-dials', 'remote-executor-dials'])) {
   test(`worker loss settles other chats after one terminal write fails (${backend})`, async () => {
     await withIntegrationFixture(`worker-loss-ledger-fence-${backend}`, async (fixture) => {
       const failedChat = fixture.newChatId();
@@ -31,6 +33,8 @@ for (const backend of ['remote-controller-dials', 'remote-executor-dials'] as co
       await healthyAbort;
       expect(await fixture.client.waitForTurnTerminal(healthyChat, healthy.turnId)).toMatchObject({ type: 'agent-run-failed' });
       await fixture.client.waitForProcessing(healthyChat, false);
+      // The replacement worker publishes bulk readiness after primary readiness; observe it before requesting a snapshot.
+      await waitForBulk(fixture);
       expect((await fixture.client.reconnectState([])).processing).toEqual({ outcome: 'snapshot', chats: [] });
       expect(fixture.fakeProviders.openAi.requests()).toHaveLength(2);
       const followup = await fixture.client.runDirectChat({ chatId: healthyChat, content: 'Synthetic followup', agent: fixture.directAgents.openAi });
@@ -56,6 +60,7 @@ for (const backend of ['remote-controller-dials', 'remote-executor-dials'] as co
       const after = await fixture.client.getMessages(chatId);
       expect(after.transcriptViewId).toBe(before.transcriptViewId);
       expect(fixture.fakeProviders.openAi.requests()).toHaveLength(requestCount);
+      await waitForBulk(fixture);
       expect((await fixture.client.reconnectState([])).processing).toEqual({ outcome: 'snapshot', chats: [] });
       const terminals = fixture.client.eventRecords().filter(({ parsed }) => parsed.type === 'agent-run-failed' && parsed.chatId === chatId);
       expect(terminals).toHaveLength(1);
@@ -109,5 +114,44 @@ for (const backend of ['remote-controller-dials', 'remote-executor-dials'] as co
       expect(await fixture.client.waitForTurnTerminal(chatId, followup.turnId)).toMatchObject({ type: 'agent-run-finished' });
       expect(fixture.fakeProviders.openAi.requests()).toHaveLength(requestCount + 1);
     }, { executionBackend: backend });
+  }, 30_000);
+
+  test(`[TLV5-L07.02-SERVER-SHUTDOWN-01] [TLV5-A08-SERVER-RESTART-01] graceful controller restart aborts the old turn on the surviving worker (${backend})`, async () => {
+    await withIntegrationFixture(`remote-graceful-restart-${backend}`, async (fixture) => {
+      const chatId = fixture.newChatId();
+      const agent = fixture.directAgents.openAi;
+      const content = 'Synthetic held input for graceful restart';
+      const workerPids = [...fixture.executionProcessIds];
+      expect(workerPids).toHaveLength(1);
+      const held = fixture.fakeProviders.openAi.holdNext({ lastUserText: content });
+      await fixture.client.startDirectChat({ chatId, content, projectPath: fixture.dirs.project, agent });
+      await held.received;
+      const before = await fixture.client.getMessages(chatId);
+      expect(before.messages).toHaveLength(1);
+      const aborted = held.expectAbort();
+      await Promise.all([aborted, fixture.restartGarcon({ preserveExecutorWorker: true })]);
+
+      expect([...fixture.executionProcessIds]).toEqual(workerPids);
+      const after = await fixture.client.getMessages(chatId);
+      expect(after.transcriptViewId).toBe(before.transcriptViewId);
+      expect(after.messages).toEqual(before.messages);
+      expect(assistantContents(after.messages)).toEqual([]);
+      expect(fixture.fakeProviders.openAi.requests()).toHaveLength(1);
+
+      const followup = 'Synthetic fresh input after graceful restart';
+      const composed = `${content}\n\n${followup}`;
+      const next = fixture.fakeProviders.openAi.holdNext({ lastUserText: composed });
+      const newTurn = await fixture.client.runDirectChat({ chatId, content: followup, agent });
+      expect((await next.received).lastUserText).toBe(composed);
+      expect(next.releaseText('Synthetic fresh output')).toBe(true);
+      const terminal = await fixture.client.waitForTurnTerminal(chatId, newTurn.turnId);
+      expect(terminal.type).toBe('agent-run-finished');
+      const settled = await fixture.client.getMessages(chatId);
+      expect(assistantContents(settled.messages)).toEqual(['Synthetic fresh output']);
+      expect(countUserContent(settled.messages, content)).toBe(1);
+      expect(countUserContent(settled.messages, followup)).toBe(1);
+      expect(settled.messages.find(({ ordinal }) => ordinal === before.messages[0]?.ordinal)).toEqual(before.messages[0]);
+      expect(fixture.fakeProviders.openAi.requests()).toHaveLength(2);
+    }, { executionBackend: backend, executorReadiness: 'primary-and-bulk' });
   }, 30_000);
 }

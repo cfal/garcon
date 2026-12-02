@@ -1,0 +1,320 @@
+use std::{error::Error, rc::Rc};
+
+use garcon_chats::chat_list_projector::ProjectedChatListEntry;
+use garcon_contract::{
+    chat_command_contracts::{
+        AgentTurnAcknowledgement, ForkRunCommandResponse, parse_fork_run_command_request,
+    },
+    chat_execution_command_parsing::parse_agent_handoff_command_request,
+    chat_fork_command_parsing::parse_fork_chat_command_request,
+    chat_id::ChatId,
+    self_handoff_contracts::parse_self_handoff_run_command_request,
+};
+use garcon_execution::{
+    fork_commands::ForkCommands, handoff_commands::HandoffCommands,
+    self_handoff_commands::SelfHandoffCommands,
+};
+use http::{Method, Request, StatusCode};
+use serde::Serialize;
+
+use crate::{
+    compose_routes::RouteMap,
+    http_route_types::{Route, RouteResult},
+    json_route::{json_response, read_json_body, read_json_body_with},
+};
+
+use super::{
+    command_error, command_error_with_control, parse_launch_body, validate_attachments, validation,
+};
+
+#[derive(Clone)]
+pub struct ForkHandoffRoutes {
+    pub fork: Rc<ForkCommands>,
+    pub continuation: Rc<SelfHandoffCommands>,
+    pub handoff: Rc<HandoffCommands>,
+}
+
+#[derive(Clone, Copy)]
+enum Command {
+    Fork,
+    ForkRun,
+    Continue,
+    Handoff,
+}
+
+pub fn create_fork_handoff_routes(commands: ForkHandoffRoutes) -> RouteMap<Route> {
+    [
+        ("/api/v1/chats/fork", Command::Fork),
+        ("/api/v1/chats/fork-run", Command::ForkRun),
+        ("/api/v1/chats/handoff-run", Command::Continue),
+        ("/api/v1/chats/agent-handoff", Command::Handoff),
+    ]
+    .into_iter()
+    .map(|(path, command)| {
+        let commands = commands.clone();
+        let route = Route::new(Default::default(), move |request, _, context| {
+            let commands = commands.clone();
+            async move {
+                let (parts, mut body) = request.into_parts();
+                let signal = body.cancellation().clone();
+                let request = Request::from_parts(parts, &mut body);
+                let (value, raw_command) = match command {
+                    Command::ForkRun | Command::Continue => {
+                        read_json_body_with(request, parse_launch_body).await?
+                    }
+                    _ => (read_json_body(request).await?, None),
+                };
+                let result = async {
+                    match command {
+                        Command::Fork => {
+                            let input =
+                                parse_fork_chat_command_request(&value).map_err(validation)?;
+                            body.disable_idle_timeout();
+                            context.assert_current()?;
+                            let result = commands.fork.fork_chat(input, signal).await?;
+                            Ok(json_response(
+                                StatusCode::OK,
+                                &ForkChat {
+                                    success: result.success,
+                                    chat: ProjectedChatListEntry(result.chat),
+                                },
+                            )?)
+                        }
+                        Command::ForkRun => {
+                            let mut input =
+                                parse_fork_run_command_request(&value).map_err(validation)?;
+                            body.disable_idle_timeout();
+                            validate_attachments(&mut input.images)?;
+                            context.assert_current()?;
+                            accepted(commands.fork.submit_fork_run(input, raw_command).await?)
+                        }
+                        Command::Continue => {
+                            let mut input = parse_self_handoff_run_command_request(&value)
+                                .map_err(validation)?;
+                            validate_attachments(&mut input.images)?;
+                            context.assert_current()?;
+                            accepted(commands.continuation.submit(input, raw_command).await?)
+                        }
+                        Command::Handoff => {
+                            let input =
+                                parse_agent_handoff_command_request(&value).map_err(validation)?;
+                            body.disable_idle_timeout();
+                            context.assert_current()?;
+                            let result = commands.handoff.submit_selection(input, signal).await?;
+                            Ok(json_response(
+                                StatusCode::OK,
+                                &HandoffChat {
+                                    success: result.success,
+                                    chat_id: result.chat_id,
+                                    chat: ProjectedChatListEntry(result.chat),
+                                },
+                            )?)
+                        }
+                    }
+                }
+                .await;
+                result.or_else(|error: Box<dyn Error>| {
+                    command_error_response(command, error.as_ref())
+                })
+            }
+        })
+        .workspace_mutation();
+        (path.into(), [(Method::POST, route)].into())
+    })
+    .collect()
+}
+
+fn command_error_response(command: Command, error: &(dyn Error + 'static)) -> RouteResult {
+    match command {
+        Command::Handoff => command_error_with_control(error),
+        _ => command_error(error),
+    }
+}
+
+#[derive(Serialize)]
+struct ForkChat {
+    success: bool,
+    chat: ProjectedChatListEntry,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HandoffChat {
+    success: bool,
+    chat_id: ChatId,
+    chat: ProjectedChatListEntry,
+}
+
+#[derive(Serialize)]
+struct AcceptedFork {
+    #[serde(flatten)]
+    result: AgentTurnAcknowledgement,
+    chat: ProjectedChatListEntry,
+}
+
+fn accepted(result: ForkRunCommandResponse) -> RouteResult {
+    Ok(json_response(
+        StatusCode::ACCEPTED,
+        &AcceptedFork {
+            result: result.accepted,
+            chat: ProjectedChatListEntry(result.chat),
+        },
+    )?)
+}
+
+#[cfg(test)]
+mod tests {
+    use garcon_base::domain_error::DomainError;
+    use garcon_cases::{CaseError, replay, text};
+    use garcon_contract::error_codes::ErrorCode;
+    use garcon_execution::{
+        command_validation_error::CommandValidationError,
+        control_state::empty_stored_chat_execution_control,
+        session_commands::CommandExecutionControlError,
+    };
+    use garcon_interface::errors::{
+        AgentCallError, AgentDeliveryOutcome, AgentIntegrationError, AgentIntegrationErrorCode,
+    };
+    use serde_json::{Value, json};
+
+    use super::*;
+
+    fn envelope(error: &(dyn Error + 'static)) -> (u16, Value) {
+        let response = command_error_response(Command::ForkRun, error).unwrap();
+        let body = garcon_js::json::from_slice(response.body().as_ref().unwrap()).unwrap();
+        (response.status().as_u16(), body)
+    }
+
+    #[test]
+    fn keeps_command_validation_and_domain_errors_in_the_same_http_envelope() {
+        let validation: Box<dyn Error> = Box::new(CommandValidationError::new(
+            ErrorCode::SESSION_BUSY,
+            "Synthetic conflict",
+            409,
+            true,
+        ));
+        let domain: Box<dyn Error> = Box::new(DomainError::new(
+            ErrorCode::SESSION_BUSY,
+            "Synthetic conflict",
+            409,
+            true,
+        ));
+        for error in [validation, domain] {
+            assert_eq!(
+                envelope(error.as_ref()),
+                (
+                    409,
+                    json!({
+                        "success": false,
+                        "error": "Synthetic conflict",
+                        "errorCode": "SESSION_BUSY",
+                        "retryable": true,
+                    })
+                )
+            );
+        }
+    }
+
+    #[test]
+    fn preserves_command_failure_and_retry_policy() {
+        let integration = |code, message: &str, retryable| {
+            AgentIntegrationError::new(code, message.to_owned(), retryable, None)
+        };
+        let unknown = AgentDeliveryOutcome::Unknown;
+        let cases: Vec<(Box<dyn Error>, u16, Value)> = vec![
+            (
+                Box::new(integration(
+                    AgentIntegrationErrorCode::SESSION_BUSY,
+                    "Session changed",
+                    true,
+                )),
+                409,
+                json!({ "errorCode": "SESSION_BUSY", "error": "Session changed", "retryable": true }),
+            ),
+            (
+                Box::new(integration(
+                    AgentIntegrationErrorCode::UNAVAILABLE,
+                    "Catalog unavailable",
+                    true,
+                )),
+                503,
+                json!({ "errorCode": "UNAVAILABLE", "error": "Catalog unavailable", "retryable": true }),
+            ),
+            (
+                Box::new(integration(
+                    AgentIntegrationErrorCode::TIMEOUT,
+                    "Discovery timed out",
+                    true,
+                )),
+                504,
+                json!({ "errorCode": "TIMEOUT", "error": "Discovery timed out", "retryable": true }),
+            ),
+            (
+                Box::new(integration(
+                    AgentIntegrationErrorCode::TIMEOUT,
+                    "Settings not confirmed",
+                    false,
+                )),
+                504,
+                json!({ "errorCode": "TIMEOUT", "error": "Settings not confirmed", "retryable": false }),
+            ),
+            (
+                Box::new(AgentCallError::new(unknown, "Dispatch unconfirmed")),
+                503,
+                json!({ "errorCode": "OUTCOME_UNKNOWN", "error": "Dispatch unconfirmed", "retryable": false }),
+            ),
+            (
+                Box::new(AgentCallError::with_code(
+                    unknown,
+                    "Dispatch unconfirmed",
+                    AgentIntegrationErrorCode::SESSION_BUSY,
+                )),
+                503,
+                json!({ "errorCode": "SESSION_BUSY", "error": "Dispatch unconfirmed", "retryable": false }),
+            ),
+        ];
+        for (error, status, fields) in cases {
+            let mut expected = fields;
+            expected["success"] = json!(false);
+            assert_eq!(envelope(error.as_ref()), (status, expected));
+        }
+    }
+
+    #[test]
+    fn busy_fork_and_handoff_routes_match_bun() {
+        replay(
+            concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cases/fork-handoff-busy"),
+            |function, args| {
+                if function != "busyCommandResponse" {
+                    return Err(CaseError::unhandled(function));
+                }
+                let (command, code, message) = match text(function, args.first())? {
+                    Some("fork-run") => (
+                        Command::ForkRun,
+                        ErrorCode::SESSION_BUSY,
+                        "Another chat turn already owns execution",
+                    ),
+                    Some("handoff-run") => (
+                        Command::Continue,
+                        ErrorCode::SESSION_BUSY,
+                        "Another chat turn already owns execution",
+                    ),
+                    Some("agent-handoff") => (
+                        Command::Handoff,
+                        ErrorCode::AGENT_HANDOFF_REQUIRES_IDLE,
+                        "Agent handoff requires an idle chat with an empty queue.",
+                    ),
+                    _ => return Err(CaseError::undeliverable("Invalid busy fixture command")),
+                };
+                let error: Box<dyn Error> = Box::new(CommandExecutionControlError {
+                    validation: CommandValidationError::new(code, message, 409, true),
+                    control: Box::new(empty_stored_chat_execution_control("fixture-instance")),
+                });
+                let response = command_error_response(command, error.as_ref()).unwrap();
+                let body: Value =
+                    garcon_js::json::from_slice(response.body().as_ref().unwrap()).unwrap();
+                Ok(json!({ "status": response.status().as_u16(), "body": body }))
+            },
+        );
+    }
+}

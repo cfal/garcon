@@ -1,0 +1,40 @@
+[package]
+name = "garcon-cli"
+version = "0.0.0"
+description = "Garcon's command-line client."
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+async-trait.workspace = true
+base64 = "0.23"
+garcon-contract.workspace = true
+garcon-js.workspace = true
+garcon-outbound.workspace = true
+getrandom = "0.4"
+hmac = "0.12"
+indexmap.workspace = true
+regex = "1"
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+url.workspace = true
+uuid = { version = "1", features = ["v4"] }
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs", "process"] }
+
+[dev-dependencies]
+garcon-cases.workspace = true
+tempfile.workspace = true
+
+[[test]]
+name = "http_policy"
+harness = false

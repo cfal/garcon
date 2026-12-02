@@ -1,0 +1,15 @@
+{"fn":"delegatedStartSelectionTrace","args":["",{}]}
+{"fn":"delegatedStartSelectionTrace","args":["model=\"second\"",{}]}
+{"fn":"delegatedStartSelectionTrace","args":["provider=\"Example Proxy\" model=\"east:second\"",{}]}
+{"fn":"delegatedStartSelectionTrace","args":["agent=\"test\" model=\"second\"",{}]}
+{"fn":"delegatedStartSelectionTrace","args":["agent=\"test\" model=\"second\" reasoning-effort=\"none\"",{}]}
+{"fn":"delegatedStartSelectionTrace","args":["",{"executorId":"22222222-2222-4222-8222-222222222222"}]}
+{"fn":"delegatedStartSelectionTrace","args":["executor=\"local\"",{"executorId":"22222222-2222-4222-8222-222222222222"}]}
+{"fn":"delegatedStartSelectionTrace","args":["",{"apiProviderId":null,"modelEndpointId":null,"modelProtocol":null}]}
+{"fn":"delegatedStartSelectionTrace","args":["",{"modelProtocol":null}]}
+{"fn":"delegatedStartSelectionTrace","args":["",{"modelProtocol":"anthropic-messages"}]}
+{"fn":"delegatedStartSelectionTrace","args":["",{"modelEndpointId":"removed"}]}
+{"fn":"delegatedStartSelectionTrace","args":["",{"apiProviderId":"removed"}]}
+{"fn":"delegatedStartSelectionTrace","args":["",{"model":"west:first"}]}
+{"fn":"delegatedStartSelectionTrace","args":["",{"agentSettingsById":{}}]}
+{"fn":"delegatedStartSelectionTrace","args":["provider=\"provider\" model=\"second\"",{}]}

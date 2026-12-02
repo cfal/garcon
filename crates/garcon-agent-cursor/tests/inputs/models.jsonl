@@ -1,0 +1,4 @@
+{"fn":"parseCursorModelsOutput","args":["auto\nfoo_bar/sub/model\nGPT-5 - Label\nfoo:bar + malformed\n"]}
+{"fn":"parseCursorModelsOutput","args":["- model\nAvailable\n- custom_1\u00a0\u2014\u00a0Custom 1\r\n * gemini-test \u2013 Other\nfoo-bar ( Optional label )\n"]}
+{"fn":"parseCursorModelsOutput","args":["__proto__ - invalid start\nconstructor\nname (nested (label))\nfoo\nfoo - Duplicate\nfo+o\n"]}
+{"fn":"parseCursorModelsOutput","args":["\u3000\nNO MODELS AVAILABLE\n - model-x - \nmodel-y ()\n# heading\n"]}

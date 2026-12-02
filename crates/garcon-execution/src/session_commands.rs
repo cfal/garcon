@@ -1,0 +1,570 @@
+//! Existing-chat input admission, deletion, Stop, Interrupt and Send, and permission decisions.
+
+mod compact;
+mod delete;
+mod permission;
+mod project_path;
+mod stop;
+
+pub use delete::DeleteChatCommandResponse;
+pub use permission::PermissionCommandRouter;
+pub use stop::StopCommandResponse;
+
+use std::{error::Error, rc::Rc};
+
+use garcon_base::{
+    domain_error::{DomainError, as_domain_error},
+    errors::{DiagnosticError, ErrorMetadata},
+};
+use garcon_chats::{
+    chat_tag_mutation_service::{ChatBoardDomainError, ChatTagMutationService},
+    registry_contracts::ChatRegistryEntry,
+};
+use garcon_contract::{
+    chat_command_contracts::{
+        AgentRunCommandRequest, AgentTurnAcknowledgement, AgentTurnCommandResponse, CommandStatus,
+        PermissionFallbackPolicy,
+    },
+    chat_id::ChatId,
+    chat_modes::PermissionMode,
+    chat_tag_mutations::{
+        ApplyChatTagDeltaRequest, CHAT_TAG_ERROR_CODES, ChatTagSaveFailedCode,
+        ChatTagSaveUnknownCode, CommandTagMutationOutcome,
+    },
+    error_codes::ErrorCode,
+    execution_defaults::{is_permission_mode_supported, is_thinking_mode_supported},
+    user_message_presentation::UserMessagePresentation,
+};
+use garcon_js::{OptionalNullable, json::Opaque};
+use garcon_ledger::store::TranscriptLedgerStore;
+
+use crate::{
+    agent_run_command_input::{agent_run_command_payload, run_exclusions, run_options_for_command},
+    attachment_admission::{
+        AttachmentSupportInput, CatalogCapabilities, assert_attachments_supported,
+    },
+    chat_command_settlement::ChatCommandSettlement,
+    command_ledger::{
+        CommandLedger, CommandLedgerRecord, CommandLedgerStatus, LedgerAcceptInput,
+        LedgerAcceptResult, PRE_SCHEDULE_FAILURE_ERROR_CODE, command_ledger_key,
+        command_payload_hash,
+    },
+    command_support::{
+        CommandSupport, QuestionReplyInput, accepted_record, assert_content, assert_question_reply,
+        idempotency_conflict, require_message_id, require_request_id, validation,
+    },
+    command_validation_error::CommandValidationError,
+    control_state::StoredChatExecutionControlState,
+    directory::AgentDirectory,
+    session_types::RunAgentTurnOptions,
+    turn_identity::TurnCommandType,
+    types::{
+        AcceptedDirectInput, AcceptedExecutionCommand, ChatExecutionCommands,
+        DirectInputPreparation, DirectInputScheduleOutcome, ExecutionOperationResult,
+    },
+};
+
+#[derive(Debug, thiserror::Error)]
+#[error("{validation}")]
+pub struct CommandExecutionControlError {
+    #[source]
+    pub validation: CommandValidationError,
+    pub control: Box<StoredChatExecutionControlState>,
+}
+
+impl DiagnosticError for CommandExecutionControlError {
+    fn diagnostic_metadata(&self) -> ErrorMetadata<'_> {
+        ErrorMetadata {
+            name: "CommandExecutionControlError",
+            code: Some(self.validation.code.as_str()),
+        }
+    }
+}
+
+#[derive(Debug, thiserror::Error)]
+#[error("Handoff input must go through the handoff command path")]
+pub struct RunRequiresHandoff;
+
+pub struct ScheduleAcceptedHttpRun {
+    pub content: String,
+    pub client_message_id: String,
+    pub options: RunAgentTurnOptions,
+    pub user_message_presentation: Option<UserMessagePresentation>,
+    pub admission_deadline: Option<f64>,
+    pub preparation: Option<Rc<dyn DirectInputPreparation>>,
+    pub handoff: bool,
+}
+
+pub struct SessionCommands {
+    pub support: CommandSupport,
+    pub queue: Rc<dyn ChatExecutionCommands>,
+    pub ledger: Rc<CommandLedger>,
+    pub directory: Rc<AgentDirectory>,
+    pub catalog: Rc<crate::catalog_service::AgentCatalogService>,
+    pub transcripts: Rc<TranscriptLedgerStore>,
+    pub tags: Rc<ChatTagMutationService>,
+    pub new_id: Rc<dyn Fn() -> String>,
+}
+
+impl SessionCommands {
+    /// Admits only direct requests. The caller must route handoff requests
+    /// separately; this method does not silently downgrade them to a run.
+    pub async fn submit_direct_run(
+        self: &Rc<Self>,
+        input: AgentRunCommandRequest,
+    ) -> ExecutionOperationResult<AgentTurnCommandResponse> {
+        if input.handoff.is_some() {
+            return Err(RunRequiresHandoff.into());
+        }
+        let owner = self.clone();
+        self.support
+            .with_chat_mutation_lock(input.chat_id.clone(), move |deadline| async move {
+                owner.submit_direct_run_locked(input, None, deadline).await
+            })
+            .await
+    }
+
+    /// The caller holds the chat mutation lock and supplies its original deadline.
+    pub async fn submit_direct_run_locked(
+        &self,
+        input: AgentRunCommandRequest,
+        raw_command: Option<String>,
+        deadline: f64,
+    ) -> ExecutionOperationResult<AgentTurnCommandResponse> {
+        if input.handoff.is_some() {
+            return Err(RunRequiresHandoff.into());
+        }
+        let chat_id = input.chat_id.as_str();
+        self.support
+            .assert_current_transcript_view(chat_id, &input.transcript_view_id)
+            .await?;
+        assert_question_reply(
+            &self.support.chats,
+            &self.transcripts,
+            QuestionReplyInput {
+                chat_id,
+                transcript_view_id: &input.transcript_view_id,
+                content: &input.command,
+                expected_agent_id: input.expected_agent_id.as_deref(),
+                expected_epoch: input.expected_agent_ownership_epoch.as_deref(),
+                reply: input.question_reply.as_ref(),
+            },
+        )?;
+        let request = require_request_id(&input.client_request_id)?;
+        let message = require_message_id(&input.client_message_id)?;
+        let payload = agent_run_command_payload(&input, message)?;
+        let existing = self
+            .ledger
+            .get_record(&command_ledger_key("agent-run", chat_id, request))
+            .await;
+        let accepted = if let Some(record) = replay_direct(&self.support, existing, &payload)? {
+            LedgerAcceptResult::Duplicate { record }
+        } else {
+            self.assert_run_selection(&input)?;
+            self.accept_http_run(&input, request, payload).await?
+        };
+        let accepted = self
+            .schedule_accepted_http_run_locked(
+                accepted,
+                direct_http_run(&input, message, raw_command, Some(deadline)),
+            )
+            .await?;
+        let response = AgentTurnCommandResponse {
+            accepted,
+            relationships: Default::default(),
+            chat: OptionalNullable::ABSENT,
+        };
+        Ok(self.apply_post_admission_tags(response, &input).await)
+    }
+
+    /// Admits a prepared non-handoff request directly through the command
+    /// ledger. The caller holds the mutation lock and has validated selection
+    /// and transcript view; this does not apply the browser replay policy.
+    pub async fn submit_http_run_locked(
+        &self,
+        input: &AgentRunCommandRequest,
+        raw_command: Option<String>,
+        admission_deadline: Option<f64>,
+    ) -> ExecutionOperationResult<AgentTurnAcknowledgement> {
+        if input.handoff.is_some() {
+            return Err(RunRequiresHandoff.into());
+        }
+        let request = require_request_id(&input.client_request_id)?;
+        let message = require_message_id(&input.client_message_id)?;
+        let payload = agent_run_command_payload(input, message)?;
+        let accepted = self.accept_http_run(input, request, payload).await?;
+        self.schedule_accepted_http_run_locked(
+            accepted,
+            direct_http_run(input, message, raw_command, admission_deadline),
+        )
+        .await
+    }
+
+    async fn accept_http_run(
+        &self,
+        input: &AgentRunCommandRequest,
+        request: &str,
+        payload: Opaque,
+    ) -> ExecutionOperationResult<LedgerAcceptResult> {
+        Ok(self
+            .ledger
+            .accept(&LedgerAcceptInput {
+                command_type: "agent-run".into(),
+                chat_id: input.chat_id.to_string(),
+                client_request_id: request.into(),
+                payload,
+                turn_id: Some((self.new_id)()),
+                entry_id: None,
+            })
+            .await?)
+    }
+
+    /// Schedules a ledger acceptance while the caller holds the affected chat
+    /// locks. Fork and handoff supply their preparation; they project their own
+    /// response after admission.
+    pub async fn schedule_accepted_http_run_locked(
+        &self,
+        accepted: LedgerAcceptResult,
+        input: ScheduleAcceptedHttpRun,
+    ) -> ExecutionOperationResult<AgentTurnAcknowledgement> {
+        let (record, mut duplicate) = accepted_record(accepted)?;
+        let turn = record
+            .turn_id
+            .clone()
+            .filter(|turn| !turn.is_empty())
+            .ok_or_else(|| format!("Agent turn command {} has no turnId", record.key))?;
+        let chat_id = ChatId::parse_str(&record.chat_id)?;
+        let chat = chat_id.as_str();
+        if !duplicate || record.status == CommandLedgerStatus::Accepted {
+            let options = RunAgentTurnOptions {
+                client_request_id: Some(record.client_request_id.clone()),
+                client_message_id: Some(input.client_message_id),
+                turn_id: Some(turn.clone()),
+                ..input.options
+            };
+            let scheduled = self
+                .queue
+                .schedule_direct_input(AcceptedDirectInput {
+                    command: AcceptedExecutionCommand {
+                        key: record.key,
+                        chat_id: chat.into(),
+                        client_request_id: record.client_request_id.clone(),
+                        turn_id: Some(turn.clone()),
+                        entry_id: None,
+                    },
+                    content: input.content,
+                    options,
+                    user_message_presentation: input.user_message_presentation,
+                    settlement: Rc::new(ChatCommandSettlement::new(self.ledger.clone())),
+                    admission_deadline: input.admission_deadline,
+                    dispatch: None,
+                    preparation: input.preparation,
+                })
+                .await;
+            match scheduled {
+                Ok(outcome) => duplicate |= outcome == DirectInputScheduleOutcome::Duplicate,
+                Err(error) => {
+                    return Err(with_current_execution_control(
+                        self.queue.as_ref(),
+                        chat,
+                        error,
+                        input.handoff,
+                    )
+                    .await);
+                }
+            }
+        }
+        Ok(AgentTurnAcknowledgement {
+            success: true,
+            command_type: record.command_type,
+            client_request_id: record.client_request_id,
+            chat_id,
+            turn_id: turn,
+            accepted_at: record.accepted_at,
+            status: if duplicate {
+                CommandStatus::Duplicate
+            } else {
+                CommandStatus::Accepted
+            },
+            tag_mutation: None,
+        })
+    }
+
+    fn assert_run_selection(&self, input: &AgentRunCommandRequest) -> ExecutionOperationResult<()> {
+        let chat = self
+            .support
+            .chats
+            .get_chat(input.chat_id.as_str())
+            .ok_or_else(|| validation(ErrorCode::SESSION_NOT_FOUND, "Session not found", 404))?;
+        assert_content(&input.command, input.images.as_deref())?;
+        if input
+            .expected_agent_ownership_epoch
+            .as_ref()
+            .is_some_and(|expected| expected != &chat.agent_ownership_epoch)
+        {
+            return Err(validation(
+                ErrorCode::STALE_CHAT_OWNERSHIP,
+                "Chat ownership changed while selecting execution settings",
+                409,
+            )
+            .into());
+        }
+        if let Some(expected) = &input.expected_agent_id
+            && expected != &chat.agent_id
+        {
+            return Err(validation(
+                ErrorCode::EXPECTED_AGENT_MISMATCH,
+                format!("Expected agent {expected}, but chat uses {}", chat.agent_id),
+                409,
+            )
+            .into());
+        }
+        let effective_model = input.model.as_deref().unwrap_or(&chat.model);
+        if input.model.as_deref().is_none_or(str::is_empty) && chat.model.is_empty() {
+            return Err(validation(
+                ErrorCode::INCOMPLETE_EXECUTION_CONFIG,
+                "The chat has no model and this turn did not provide one",
+                422,
+            )
+            .into());
+        }
+        assert_attachments_supported(
+            &CatalogCapabilities::new(self.directory.clone(), self.catalog.clone()),
+            AttachmentSupportInput {
+                model: Some(effective_model),
+                api_provider_id: requested(
+                    &input.routing.api_provider_id,
+                    chat.api_provider_id.as_deref(),
+                ),
+                model_endpoint_id: requested(
+                    &input.routing.model_endpoint_id,
+                    chat.model_endpoint_id.as_deref(),
+                ),
+                ..AttachmentSupportInput::from_chat(
+                    &chat,
+                    input.images.as_deref().unwrap_or_default(),
+                )
+            },
+        )?;
+        if input.permission_fallback_policy == Some(PermissionFallbackPolicy::RequireExplicitBypass)
+            && input.permission_mode.is_none()
+            && matches!(
+                chat.permission_mode,
+                PermissionMode::ManualBypass | PermissionMode::BypassPermissions
+            )
+        {
+            return Err(validation(
+                ErrorCode::EXPLICIT_BYPASS_REQUIRED,
+                format!(
+                    "Persisted permission mode {} requires an explicit override",
+                    chat.permission_mode.as_str()
+                ),
+                422,
+            )
+            .into());
+        }
+        if input
+            .agent_settings
+            .as_ref()
+            .is_some_and(|settings| settings.owner_id != chat.agent_id)
+        {
+            return Err(validation(
+                ErrorCode::VALIDATION_FAILED,
+                format!("agentSettings must be owned by {}", chat.agent_id),
+                400,
+            )
+            .into());
+        }
+        if input
+            .agent_settings
+            .as_ref()
+            .or_else(|| chat.agent_settings_by_id.get(&chat.agent_id))
+            .is_none_or(|settings| settings.owner_id != chat.agent_id)
+        {
+            return Err(validation(
+                ErrorCode::INCOMPLETE_EXECUTION_CONFIG,
+                format!("The chat has no valid settings for agent {}", chat.agent_id),
+                422,
+            )
+            .into());
+        }
+        self.assert_execution_modes(&chat, input)
+    }
+
+    fn assert_execution_modes(
+        &self,
+        chat: &ChatRegistryEntry,
+        input: &AgentRunCommandRequest,
+    ) -> ExecutionOperationResult<()> {
+        if input.permission_mode.is_none() && input.thinking_mode.is_none() {
+            return Ok(());
+        }
+        let agent = &chat.agent_id;
+        let integration = self
+            .directory
+            .get(agent, chat.executor_id.as_deref())
+            .ok_or_else(|| {
+                DomainError::new(
+                    ErrorCode::UNSUPPORTED_AGENT,
+                    format!("Unsupported agent: {agent}"),
+                    422,
+                    false,
+                )
+            })?;
+        let descriptor = &integration.descriptor;
+        if let Some(mode) = input.permission_mode
+            && !is_permission_mode_supported(mode, &descriptor.supported_permission_modes)
+        {
+            return Err(DomainError::new(
+                ErrorCode::VALIDATION_FAILED,
+                format!(
+                    "Permission mode {} is not supported by {agent}",
+                    mode.as_str()
+                ),
+                422,
+                false,
+            )
+            .into());
+        }
+        if let Some(mode) = input.thinking_mode
+            && !is_thinking_mode_supported(mode, &descriptor.supported_thinking_modes)
+        {
+            return Err(DomainError::new(
+                ErrorCode::VALIDATION_FAILED,
+                format!(
+                    "Thinking mode {} is not supported by {agent}",
+                    mode.as_str()
+                ),
+                422,
+                false,
+            )
+            .into());
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn apply_post_admission_tags(
+        &self,
+        mut response: AgentTurnCommandResponse,
+        input: &AgentRunCommandRequest,
+    ) -> AgentTurnCommandResponse {
+        let Some(tags) = input.tags_to_add.as_ref().filter(|tags| !tags.is_empty()) else {
+            return response;
+        };
+        let outcome = self
+            .tags
+            .apply_delta_while_chat_locked(ApplyChatTagDeltaRequest {
+                chat_id: input.chat_id.to_string(),
+                add_tags: Some(tags.clone()),
+                remove_tags: None,
+            })
+            .await;
+        response.accepted.tag_mutation = Some(match outcome {
+            Ok(outcome) => CommandTagMutationOutcome::Applied {
+                added_tags: outcome.added_tags,
+            },
+            Err(error)
+                if error
+                    .downcast_ref::<ChatBoardDomainError>()
+                    .is_some_and(|error| error.code == CHAT_TAG_ERROR_CODES.save_unknown) =>
+            {
+                CommandTagMutationOutcome::Unknown {
+                    error_code: ChatTagSaveUnknownCode::ChatTagSaveUnknown,
+                    recovery_required: true,
+                }
+            }
+            Err(_) => CommandTagMutationOutcome::NotApplied {
+                error_code: ChatTagSaveFailedCode::ChatTagSaveFailed,
+                retryable: true,
+            },
+        });
+        response
+    }
+}
+
+fn direct_http_run(
+    input: &AgentRunCommandRequest,
+    message: &str,
+    raw_command: Option<String>,
+    admission_deadline: Option<f64>,
+) -> ScheduleAcceptedHttpRun {
+    ScheduleAcceptedHttpRun {
+        content: input.command.clone(),
+        client_message_id: message.into(),
+        options: RunAgentTurnOptions {
+            raw_command,
+            images: input.images.clone(),
+            transcript_view_id: Some(input.transcript_view_id.clone()),
+            excluded_resend_ordinals: run_exclusions(input),
+            command_type: Some(TurnCommandType::AgentRun),
+            ..run_options_for_command(input)
+        },
+        user_message_presentation: input.user_message_presentation.clone(),
+        admission_deadline,
+        preparation: None,
+        handoff: false,
+    }
+}
+
+fn requested<'a>(input: &'a OptionalNullable<String>, stored: Option<&'a str>) -> Option<&'a str> {
+    if input.is_absent() {
+        stored
+    } else {
+        input.as_deref()
+    }
+}
+
+fn replay_direct(
+    support: &CommandSupport,
+    existing: Option<CommandLedgerRecord>,
+    payload: &Opaque,
+) -> ExecutionOperationResult<Option<CommandLedgerRecord>> {
+    let Some(record) = existing else {
+        return Ok(None);
+    };
+    if record.payload_hash != command_payload_hash(payload) {
+        return Err(idempotency_conflict().into());
+    }
+    if record.public_terminal_at().is_none() {
+        if record.status == CommandLedgerStatus::Failed
+            && record
+                .error_code()
+                .is_some_and(|code| code == PRE_SCHEDULE_FAILURE_ERROR_CODE)
+        {
+            return Ok(None);
+        }
+        support.throw_recorded_execution_failure(&record)?;
+    }
+    Ok(Some(record))
+}
+
+pub(crate) async fn with_current_execution_control(
+    queue: &dyn ChatExecutionCommands,
+    chat: &str,
+    error: Box<dyn Error>,
+    handoff: bool,
+) -> Box<dyn Error> {
+    if let Some(domain) = as_domain_error(&*error)
+        && domain.code == ErrorCode::SESSION_BUSY
+        && let Ok(control) = queue.read_chat_execution_control(chat).await
+    {
+        return Box::new(CommandExecutionControlError {
+            validation: CommandValidationError::new(
+                if handoff {
+                    ErrorCode::AGENT_HANDOFF_REQUIRES_IDLE
+                } else {
+                    domain.code
+                },
+                if handoff {
+                    "Agent handoff requires an idle chat with an empty queue."
+                } else {
+                    &domain.message
+                },
+                domain.status,
+                domain.retryable,
+            ),
+            control: Box::new(control),
+        });
+    }
+    error
+}

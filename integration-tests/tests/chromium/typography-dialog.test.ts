@@ -15,7 +15,7 @@ import {
   ToolResultMessage,
   WebSearchToolUseMessage,
 } from "../../../common/chat-types.js";
-import { TranscriptLedgerStore } from "../../../server/controller/ledger/store.js";
+import { TranscriptLedgerStore } from "../../../legacy/server/controller/ledger/store.js";
 
 test("typography readiness does not imply authenticated settings are mounted", async () => {
   await withChromiumFixture(

@@ -1,17 +1,18 @@
 import { expect, test } from 'bun:test';
 import { appendFile, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { discoverRuntime } from '../../../cli/discovery.js';
-import { GarconClient } from '../../../cli/garcon-client.js';
+import { discoverRuntime } from '../../../legacy/cli/discovery.js';
+import { GarconClient } from '../../../legacy/cli/garcon-client.js';
 import type { ExecutionGitResults } from '../../../common/git-execution.js';
 import type { ExecutorSnapshot } from '../../../common/executors.js';
 import type { ReadTextResponse } from '../../../common/file-contracts.js';
 import type { ChatDetailsResponse } from '../../../common/chat-details.js';
 import type { TerminalCreateResponse, TerminalListResponse, TerminalStreamServerMessage } from '../../../common/terminal.js';
+import { remoteBackendsForTrace } from '../../support/execution-backend.js';
 import { initializeFixtureRepository } from '../../support/git-fixture.js';
-import { BULK_BACKENDS, observePending, withBulkFixture } from '../../support/executor-bulk-fixture.js';
+import { observePending, withBulkFixture } from '../../support/executor-bulk-fixture.js';
 
-for (const backend of BULK_BACKENDS) {
+for (const backend of remoteBackendsForTrace()) {
   test(`held Files, Git, history and reverse CLI leave eight active turns and primary controls responsive (${backend})`, async () => {
     await withBulkFixture('bulk-isolation', backend, async (fixture, proxy, primary, bulk) => {
       const { client, directAgents, fakeProviders } = fixture;

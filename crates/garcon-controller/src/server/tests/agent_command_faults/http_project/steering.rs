@@ -1,0 +1,450 @@
+use std::cell::Cell;
+
+use async_trait::async_trait;
+use futures::future::LocalBoxFuture;
+use garcon_base::keyed_lock::KeyedLock;
+use garcon_contract::chat_types::UserMessage;
+use garcon_contract::{
+    chat_command_contracts::{ProjectPathPatchResponse, parse_project_path_patch_request},
+    error_codes::ErrorCode,
+    ws_requests::AgentCommandImage,
+};
+use garcon_execution::{
+    accepted_input_transcript::{
+        AcceptedInputTranscriptPort, AcceptedInputTranscriptResult, IdentifiedUserInput,
+    },
+    chat_command_settlement::ChatCommandSettlement,
+    chat_execution_control_repository::InMemoryChatExecutionControlRepository,
+    chat_execution_coordinator::{
+        ChatExecutionCoordinatorDeps, ChatExecutionCoordinatorHost, ChatExecutionCoordinatorOptions,
+    },
+    command_ledger::{CommandLedger, LedgerAcceptInput, LedgerAcceptResult},
+    command_validation_error::CommandValidationError,
+    control_state::{StoredChatExecutionControlState, StoredQueueEntryStatus},
+    queued_steer_delivery::QueuedSteerContent,
+    session_commands::SessionCommands,
+    session_types::{AgentSteerOptions, RunAgentTurnOptions},
+    turn_identity::TurnIdentity,
+    types::{
+        AcceptedExecutionCommand, AcceptedQueueSteerCreate, AgentTurnRunnerPort,
+        ExecutionOperationResult, PrepareSteerDelivery, ProjectAdmissionPort,
+        QueuedAttachmentAdmissionPort,
+    },
+};
+use garcon_interface::{
+    resources::{AgentResourceRef, AgentResourceScope},
+    services::{AgentSteerResult, AgentSteerTarget, AgentSteerTargetKind},
+};
+use garcon_js::clock::ManualClock;
+use garcon_ledger::{
+    contracts::TranscriptView, sqlite_operations::LedgerResult, store::TranscriptReadSignal,
+    view_reader::TranscriptViewAdoption,
+};
+
+use super::*;
+
+type Gate = (oneshot::Sender<()>, oneshot::Receiver<()>);
+
+#[derive(Default)]
+struct Pause(Cell<Option<Gate>>);
+
+impl Pause {
+    fn arm(&self) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
+        let (entered, observing) = oneshot::channel();
+        let (resume, paused) = oneshot::channel();
+        self.0.set(Some((entered, paused)));
+        (observing, resume)
+    }
+
+    async fn wait(&self) {
+        if let Some((entered, resume)) = self.0.take() {
+            entered.send(()).unwrap();
+            resume.await.unwrap();
+        }
+    }
+}
+
+#[derive(Default)]
+struct SteerPorts {
+    admission: Pause,
+    delivery: Pause,
+    context: Pause,
+    admissions: Cell<usize>,
+}
+
+#[async_trait(?Send)]
+impl ChatExecutionCoordinatorHost for SteerPorts {
+    fn chat_exists(&self, chat_id: &str) -> bool {
+        chat_id == CHAT
+    }
+    fn can_dispatch(&self, _: &str) -> bool {
+        false
+    }
+    fn is_control_input_view_current(&self, _: &str, _: &str) -> ExecutionOperationResult<bool> {
+        Ok(true)
+    }
+    async fn resolve_steer_content(
+        &self,
+        input: QueuedSteerContent<'_>,
+    ) -> ExecutionOperationResult<String> {
+        self.context.wait().await;
+        Ok(input.content.into())
+    }
+}
+
+#[async_trait(?Send)]
+impl AgentTurnRunnerPort for SteerPorts {
+    async fn run_agent_turn(
+        &self,
+        _: &str,
+        _: &str,
+        _: RunAgentTurnOptions,
+    ) -> ExecutionOperationResult<()> {
+        panic!("unexpected launch")
+    }
+    async fn capture_steer_target(
+        &self,
+        _: &str,
+        _: Option<f64>,
+    ) -> ExecutionOperationResult<Option<AgentSteerTarget>> {
+        Ok(Some(AgentResourceRef {
+            scope: AgentResourceScope {
+                executor_id: "local".into(),
+                instance_id: "fixture".into(),
+                integration_id: AGENT.into(),
+            },
+            kind: AgentSteerTargetKind::SteerTarget,
+            id: "target".into(),
+        }))
+    }
+    async fn steer_input(
+        &self,
+        _: &str,
+        _: &str,
+        _: &AgentSteerOptions,
+        _: Option<&AgentSteerTarget>,
+        prepare: PrepareSteerDelivery<'_>,
+        _: Option<f64>,
+    ) -> ExecutionOperationResult<AgentSteerResult> {
+        prepare().await?;
+        self.delivery.wait().await;
+        Ok(AgentSteerResult::Accepted)
+    }
+    async fn abort_session(&self, _: &str) -> ExecutionOperationResult<bool> {
+        Ok(true)
+    }
+    fn is_chat_running(&self, _: &str) -> bool {
+        false
+    }
+}
+
+#[async_trait(?Send)]
+impl AcceptedInputTranscriptPort for SteerPorts {
+    fn has_matching_input(
+        &self,
+        _: &str,
+        _: &UserMessage,
+        _: &garcon_execution::types::UserInputAdmissionOptions,
+    ) -> ExecutionOperationResult<bool> {
+        Ok(false)
+    }
+    async fn admit_input(
+        &self,
+        _: &str,
+        _: UserMessage,
+        _: IdentifiedUserInput<'_>,
+    ) -> ExecutionOperationResult<AcceptedInputTranscriptResult> {
+        self.admissions.set(self.admissions.get() + 1);
+        self.admission.wait().await;
+        Ok(AcceptedInputTranscriptResult { inserted: true })
+    }
+    fn admit_queued_input(
+        &self,
+        _: &str,
+        _: UserMessage,
+        _: IdentifiedUserInput<'_>,
+    ) -> ExecutionOperationResult<AcceptedInputTranscriptResult> {
+        panic!("unexpected queued turn admission")
+    }
+    fn discard_prepared_input(&self, _: &str, _: Option<&str>) -> ExecutionOperationResult<()> {
+        Ok(())
+    }
+}
+
+#[async_trait(?Send)]
+impl ProjectAdmissionPort for SteerPorts {
+    async fn assert_available(&self, _: &str, _: Option<f64>) -> ExecutionOperationResult<()> {
+        Ok(())
+    }
+}
+
+impl QueuedAttachmentAdmissionPort for SteerPorts {
+    fn assert_supported(&self, _: &str, _: &[AgentCommandImage]) -> ExecutionOperationResult<()> {
+        Ok(())
+    }
+}
+
+struct Adoption {
+    delegate: Rc<dyn TranscriptViewAdoption>,
+    pause: Pause,
+    calls: Cell<usize>,
+}
+
+impl TranscriptViewAdoption for Adoption {
+    fn ensure<'a>(
+        &'a self,
+        chat: &'a str,
+        signal: Option<TranscriptReadSignal<'a>>,
+    ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
+        Box::pin(async move {
+            self.calls.set(self.calls.get() + 1);
+            self.pause.wait().await;
+            self.delegate.ensure(chat, signal).await
+        })
+    }
+}
+
+struct ProjectSteering<'a> {
+    fixture: &'a Fixture,
+    view: Rc<Adoption>,
+    ports: Rc<SteerPorts>,
+    queue: Rc<ChatExecutionCoordinator>,
+    commands: Rc<SessionCommands>,
+    input: Value,
+}
+
+impl<'a> ProjectSteering<'a> {
+    fn new(fixture: &'a Fixture, input: Value) -> Self {
+        let clock = Rc::new(ManualClock::new(1000));
+        let ports = Rc::new(SteerPorts::default());
+        let queue = ChatExecutionCoordinator::new(
+            ChatExecutionCoordinatorDeps {
+                turn_runner: ports.clone(),
+                input_transcript: ports.clone(),
+                get_drain_options: Rc::new(|_| Ok(RunAgentTurnOptions::default())),
+                controls: Rc::new(InMemoryChatExecutionControlRepository::new(
+                    "fixture".into(),
+                )),
+                options: ChatExecutionCoordinatorOptions {
+                    host: ports.clone(),
+                    project_admission: ports.clone(),
+                    attachment_admission: ports.clone(),
+                    selection_admission_lock: Rc::new(KeyedLock::new()),
+                    working_directory_settlement: None,
+                    unhandled_rejections: Rc::new(install_unhandled_rejection_policy(Rc::new(
+                        create_logger("fixture"),
+                    ))),
+                },
+            },
+            clock.clone(),
+            || uuid::Uuid::new_v4().to_string(),
+            || 0.0,
+        );
+        let source = &fixture.controller.chats().execution.session_commands;
+        let view = Rc::new(Adoption {
+            delegate: source.support.adoption.clone(),
+            pause: Pause::default(),
+            calls: Cell::new(0),
+        });
+        let mut support = source.support.clone();
+        support.adoption = view.clone();
+        let commands = Rc::new(SessionCommands {
+            support,
+            queue: queue.clone(),
+            ledger: Rc::new(CommandLedger::new(Default::default(), clock).unwrap()),
+            directory: source.directory.clone(),
+            catalog: source.catalog.clone(),
+            transcripts: source.transcripts.clone(),
+            tags: source.tags.clone(),
+            new_id: source.new_id.clone(),
+        });
+        Self {
+            fixture,
+            view,
+            ports,
+            queue,
+            commands,
+            input,
+        }
+    }
+
+    fn reserve_turn(&self) {
+        self.queue
+            .reserve_direct_turn(
+                CHAT,
+                &TurnIdentity {
+                    turn_id: Some("turn".into()),
+                    client_request_id: Some("request".into()),
+                },
+            )
+            .unwrap();
+    }
+
+    async fn enqueue(&self) {
+        let ledger = &self.commands.ledger;
+        let LedgerAcceptResult::Accepted { record } = ledger
+            .accept(&LedgerAcceptInput {
+                command_type: "steer".into(),
+                chat_id: CHAT.into(),
+                client_request_id: "steer-request".into(),
+                payload: json!({"content":"Synthetic guidance"}).into(),
+                turn_id: None,
+                entry_id: Some("steer-entry".into()),
+            })
+            .await
+            .unwrap()
+        else {
+            panic!("expected a new steer receipt");
+        };
+        self.queue
+            .enqueue_accepted_steer(AcceptedQueueSteerCreate {
+                command: AcceptedExecutionCommand {
+                    key: record.key,
+                    chat_id: record.chat_id,
+                    client_request_id: record.client_request_id,
+                    turn_id: None,
+                    entry_id: "steer-entry".into(),
+                },
+                content: "Synthetic guidance".into(),
+                raw_content: None,
+                client_message_id: "steer-input".into(),
+                transcript_view_id: self.fixture.view.to_string(),
+                settlement: Rc::new(ChatCommandSettlement::new(ledger.clone())),
+            })
+            .await
+            .unwrap();
+    }
+
+    async fn control(&self) -> StoredChatExecutionControlState {
+        self.queue.read_chat_execution_control(CHAT).await.unwrap()
+    }
+
+    async fn update(&self) -> ExecutionOperationResult<ProjectPathPatchResponse> {
+        let runtime = &self.fixture.controller.chats().execution.runtime;
+        self.commands
+            .update_project_path(
+                parse_project_path_patch_request(&self.input).unwrap(),
+                runtime.registry.clone(),
+                runtime.manager.clone(),
+            )
+            .await
+    }
+}
+
+#[tokio::test]
+async fn project_path_update_preserves_a_reserved_steer_after_stop_during_s_settlement() {
+    for after_admission in [false, true] {
+        with_project(true, async |fixture, previous, _, input| {
+            let f = ProjectSteering::new(fixture, input);
+            f.reserve_turn();
+            let gate = if after_admission {
+                &f.ports.delivery
+            } else {
+                &f.ports.admission
+            };
+            let (entered, resume) = gate.arm();
+            f.enqueue().await;
+            timeout(WAIT, entered).await.unwrap().unwrap();
+            f.queue.stop_active_turn(CHAT).await.unwrap();
+            assert!(!f.queue.owns_execution(CHAT));
+            let before = f.control().await;
+            assert_eq!(before.entries[0].id, "steer-entry");
+            assert_eq!(before.entries[0].status, StoredQueueEntryStatus::Steering);
+            assert!(before.recently_dispatched.is_empty());
+
+            let error = f.update().await.unwrap_err();
+            let error = error.downcast_ref::<CommandValidationError>().unwrap();
+            assert_eq!(error.code, ErrorCode::CHAT_NOT_IDLE);
+            assert_eq!(error.status, 409);
+            assert!(error.retryable);
+            assert_eq!(f.view.calls.get(), 0);
+            assert!(fixture.provider.prepared_project_paths.borrow().is_empty());
+            assert_eq!(
+                fixture
+                    .controller
+                    .chats()
+                    .registry()
+                    .get_chat(CHAT)
+                    .unwrap()
+                    .project_path,
+                previous
+            );
+            assert_eq!(f.control().await, before);
+            assert!(!f.queue.owns_execution(CHAT));
+
+            resume.send(()).unwrap();
+            timeout(WAIT, f.queue.wait_for_dispatches())
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(f.update().await.unwrap().success);
+            let cleared = f.control().await;
+            assert!(cleared.entries.is_empty());
+            assert_eq!(cleared.recently_dispatched.len(), 1);
+            assert_eq!(cleared.recently_dispatched[0].entry_id, "steer-entry");
+        })
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn project_path_update_still_discards_unreserved_queued_guidance() {
+    with_project(true, async |fixture, _, next, input| {
+        let f = ProjectSteering::new(fixture, input);
+        f.enqueue().await;
+        assert_eq!(
+            f.control().await.entries[0].status,
+            StoredQueueEntryStatus::Queued
+        );
+        assert!(f.update().await.unwrap().success);
+        assert_eq!(f.ports.admissions.get(), 0);
+        assert_eq!(fixture.provider.prepared_project_paths.borrow().len(), 1);
+        assert_eq!(
+            fixture
+                .controller
+                .chats()
+                .registry()
+                .get_chat(CHAT)
+                .unwrap()
+                .project_path,
+            next
+        );
+        assert!(f.control().await.entries.is_empty());
+        timeout(WAIT, f.queue.wait_for_dispatches())
+            .await
+            .unwrap()
+            .unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_captured_steer_cannot_admit_after_the_project_path_snapshot_reservation() {
+    with_project(true, async |fixture, _, _, input| {
+        let f = ProjectSteering::new(fixture, input);
+        f.reserve_turn();
+        let (building, context) = f.ports.context.arm();
+        let (held, view) = f.view.pause.arm();
+        f.enqueue().await;
+        timeout(WAIT, building).await.unwrap().unwrap();
+        f.queue.interrupt_active_turn(CHAT).await.unwrap();
+        let (updated, _) = timeout(WAIT, async {
+            tokio::join!(f.update(), async {
+                held.await.unwrap();
+                context.send(()).unwrap();
+                f.queue.wait_for_dispatches().await.unwrap();
+                assert_eq!(f.ports.admissions.get(), 0);
+                assert_eq!(
+                    f.control().await.entries[0].status,
+                    StoredQueueEntryStatus::Queued
+                );
+                view.send(()).unwrap();
+            })
+        })
+        .await
+        .unwrap();
+        assert!(updated.unwrap().success);
+        assert!(f.control().await.entries.is_empty());
+    })
+    .await;
+}

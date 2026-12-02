@@ -1,0 +1,23 @@
+{
+  "name": "pull-request-reviews",
+  "description": "Snapshots, recovery and history reads, repository configuration validation and review mutations that cannot reach a real executor or GitHub.",
+  "steps": [
+    { "name": "empty-snapshot", "http": { "method": "GET", "path": "/api/v1/pull-request-reviews" } },
+    { "name": "empty-recovery", "http": { "method": "GET", "path": "/api/v1/pull-request-reviews/runs/recovery" } },
+    { "name": "bad-cursor", "http": { "method": "GET", "path": "/api/v1/pull-request-reviews/runs/recovery?cursor=%5B%22invalid%22%2C1%5D" } },
+    { "name": "missing-review", "http": { "method": "GET", "path": "/api/v1/pull-request-reviews/runs/detail?runId=missing" } },
+    { "name": "bad-number", "http": { "method": "GET", "path": "/api/v1/pull-request-reviews/runs?repositoryId=missing&number=01" } },
+    { "name": "missing-repository", "http": { "method": "GET", "path": "/api/v1/pull-request-reviews/runs?repositoryId=missing&number=1" } },
+    { "name": "malformed-repository-input", "http": { "method": "POST", "path": "/api/v1/pull-request-reviews/repositories", "json": [] } },
+    { "name": "invalid-repository-input", "http": { "method": "POST", "path": "/api/v1/pull-request-reviews/repositories", "json": {} } },
+    { "name": "missing-repository-update", "http": { "method": "PUT", "path": "/api/v1/pull-request-reviews/repositories", "json": { "id": "missing" } } },
+    { "name": "missing-repository-remove", "http": { "method": "DELETE", "path": "/api/v1/pull-request-reviews/repositories", "json": { "id": "missing" } } },
+    { "name": "missing-repository-scan", "http": { "method": "POST", "path": "/api/v1/pull-request-reviews/scan", "json": { "repositoryId": "missing" } } },
+    { "name": "scan-empty-store", "http": { "method": "POST", "path": "/api/v1/pull-request-reviews/scan", "json": {} } },
+    { "name": "missing-repository-review", "http": { "method": "POST", "path": "/api/v1/pull-request-reviews/runs", "json": { "repositoryId": "missing", "number": 1 } } },
+    { "name": "missing-review-stop", "http": { "method": "POST", "path": "/api/v1/pull-request-reviews/runs/stop", "json": { "runId": "missing" } } },
+    { "name": "missing-review-post", "http": { "method": "POST", "path": "/api/v1/pull-request-reviews/runs/post", "json": { "runId": "missing" } } },
+    { "name": "abandon-unconfirmed", "http": { "method": "POST", "path": "/api/v1/pull-request-reviews/runs/abandon", "json": { "runId": "missing", "confirm": false } } },
+    { "name": "abandon-missing-post", "http": { "method": "POST", "path": "/api/v1/pull-request-reviews/runs/abandon", "json": { "runId": "missing", "confirm": true } } }
+  ]
+}

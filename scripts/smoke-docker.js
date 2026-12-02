@@ -5,10 +5,9 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 
-const image = process.argv[2];
-if (!image || process.argv.length !== 3) {
-  throw new Error('Usage: bun scripts/smoke-docker.js <image>');
-}
+const [image, ...extra] = process.argv.slice(2);
+if (!image || extra.length) throw new Error('Usage: bun scripts/smoke-docker.js <image>');
+const workerCommand = ['garcon-executor'];
 
 const prefix = `garcon-smoke-${crypto.randomUUID()}`;
 const network = `${prefix}-network`;
@@ -108,17 +107,19 @@ async function verifyControllerStartup() {
   `]);
   const local = await jsonCli(controller, ['--runtime', 'controller', 'executor', 'show', 'local']);
   assert.equal(local.projectBasePath, '/projects');
-  await docker(['exec', controller, 'bun', '-e', String.raw`
-    const root = await fetch('http://127.0.0.1:8080/');
-    const html = await root.text();
-    const asset = html.match(/\/_app\/[^"'\s>]+/);
-    if (!root.ok || !asset) throw new Error('Missing packaged web app');
-    if (!(await fetch('http://127.0.0.1:8080' + asset[0])).ok) throw new Error('Missing web asset');
-    if ((await fetch('http://127.0.0.1:8080/api/v1/preambles')).status !== 401) {
-      throw new Error('Controller authentication must remain enabled');
-    }
+  await docker(['exec', controller, 'sh', '-euc', String.raw`
+    asset=$(curl -fsS http://127.0.0.1:8080/ | grep -oE '/_app/[^"'"'"'[:space:]>]+' | head -n 1)
+    test -n "$asset"
+    curl -fsS -o /dev/null "http://127.0.0.1:8080$asset"
+    test "$(curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/v1/preambles)" = 401
   `]);
-  console.log('Controller: default startup, web assets, authentication, and CLI passed.');
+  // The packaged server runs without Bun, and the image carries no TypeScript server.
+  await docker(['exec', controller, 'sh', '-euc', String.raw`
+    if command -v bun || command -v bunx; then exit 1; fi
+    for path in /app/node_modules /app/server /app/server-agents /app/cli /usr/local/bin/bun; do test ! -e "$path"; done
+    ps -o args= -p 1 | grep -q 'garcon-server'
+  `]);
+  console.log('Controller: default startup without Bun, web assets, authentication, and CLI passed.');
 }
 
 async function verifyExecutorConnects() {
@@ -131,18 +132,18 @@ async function verifyExecutorConnects() {
   const connection = (await readFile(connectionFile, 'utf8')).trim();
   const envFile = path.join(directory, 'executor.env');
   await writeFile(envFile, `GARCON_CONTROLLER_URL=${connection}\n`, { mode: 0o600 });
-  await startContainer(dialer, ['bun', 'server/main.ts', 'executor', '--project-base-dir', '/projects', '--no-tls'],
+  await startContainer(dialer, [...workerCommand, '--project-base-dir', '/projects', '--no-tls'],
     ['--env-file', envFile, '--env', 'GARCON_RUNTIME=executor']);
   await verifyExecutorAccessAndRestart(created.id, dialer);
   console.log('Executor-connects: enrollment, CLI grant, target catalog, and restart passed.');
 }
 
 async function verifyControllerConnects() {
-  const listenerCommand = ['bun', 'server/main.ts', 'executor', '--project-base-dir', '/projects',
+  const listenerCommand = [...workerCommand, '--project-base-dir', '/projects',
     '--listen', '19781', '--bind-address', '0.0.0.0', '--no-tls'];
   const listenerOptions = ['--env', 'GARCON_RUNTIME=executor'];
   await startContainer(listener, listenerCommand, listenerOptions);
-  const reveal = ['exec', listener, 'bun', '/app/server/main.ts', 'executor', 'connection-url',
+  const reveal = ['exec', listener, ...workerCommand, 'connection-url',
     '--advertise-url', `ws://${listener}:19781/executor`, '--no-tls'];
   const deadline = Date.now() + 60_000;
   let credential;

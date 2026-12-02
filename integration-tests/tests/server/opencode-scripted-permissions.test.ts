@@ -7,7 +7,7 @@ import {
   chatCompletionsText,
   chatCompletionsToolUse,
 } from '../../support/fake-chat-completions-model.js';
-import type { GarconTestClient } from '../../support/garcon-client.js';
+import type { ChatMessagesPage, GarconTestClient } from '../../support/garcon-client.js';
 import {
   withIntegrationFixture,
   type IntegrationFixtureOptions,
@@ -18,6 +18,7 @@ import {
   waitForVisibleResponse,
 } from '../../support/live-agent.js';
 import {
+  openCodeNativeSession,
   scriptedOpenCodeRunRequest,
   scriptedOpenCodeStartRequest,
   startScriptedOpenCodeTestEnvironment,
@@ -29,10 +30,9 @@ import { rejectionOf } from '../../support/promise-assertions.js';
 // blockers while manualBypass remains automatic only for ordinary tool approval.
 let environment: ScriptedOpenCodeTestEnvironment | undefined;
 
-const describeOnLinux = process.platform === 'linux' ? describe : describe.skip;
 const PERMISSION_OCCURRENCE_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
-describeOnLinux('scripted OpenCode permissions', () => {
+describe.skipIf(process.platform !== 'linux')('scripted OpenCode permissions', () => {
   beforeEach(() => {
     environment = startScriptedOpenCodeTestEnvironment();
   });
@@ -42,7 +42,7 @@ describeOnLinux('scripted OpenCode permissions', () => {
     environment = undefined;
   });
 
-  test('asks in default mode, resolves allow-once, executes the tool, and continues', async () => {
+  test('[TLV5-PERM.02-OPENCODE-SCRIPTED-01] asks in default mode, resolves allow-once, executes the tool, and continues', async () => {
     const testEnvironment = requireEnvironment();
     const toolMarker = marker('ALLOWED_OUTPUT');
     const reply = marker('ALLOWED_REPLY');
@@ -68,6 +68,8 @@ describeOnLinux('scripted OpenCode permissions', () => {
         chatId,
         cursor,
       );
+      const pending = await fixture.client.getMessages(chatId);
+      expectPendingPermission(pending, permissionOccurrenceId);
       const decision = await fixture.client.sendPermissionDecision({
         clientRequestId: crypto.randomUUID(),
         chatId,
@@ -87,10 +89,9 @@ describeOnLinux('scripted OpenCode permissions', () => {
       expect(await readMarker(fixture.dirs.project, 'allowed-marker.txt')).toBe(toolMarker);
 
       const transcript = await fixture.client.getMessages(chatId);
-      expect(transcript.messages.some((entry) =>
-        entry.message.type === 'permission-resolved'
-        && entry.message.permissionOccurrenceId === permissionOccurrenceId
-        && entry.message.allowed)).toBe(true);
+      expectPermissionTerminal(pending, transcript, permissionOccurrenceId, {
+        type: 'permission-resolved', allowed: true,
+      });
       const bash = messagesOfType(transcript.messages, 'bash-tool-use').find(
         (message) => message.command === command,
       );
@@ -104,7 +105,46 @@ describeOnLinux('scripted OpenCode permissions', () => {
     }, withScriptedOpenCode());
   }, 120_000);
 
-  test('resolves rejection without executing the command or wedging the chat', async () => {
+  test('[TLV5-PERM.01-OPENCODE-SCRIPTED-01] allocates a fresh occurrence UUID for each permission on a resumed session', async () => {
+    const { model } = requireEnvironment();
+    await withIntegrationFixture('opencode-distinct-permission-occurrences', async (fixture) => {
+      const chatId = fixture.newChatId();
+      const occurrences: string[] = [];
+      for (const phase of ['start', 'resume'] as const) {
+        const output = marker(phase);
+        const reply = `Reply for ${output}`;
+        model.scriptTurn([chatCompletionsToolUse(`call_${phase}`, 'bash', {
+          command: `printf %s ${output} > ${phase}.marker`,
+        })]);
+        model.scriptTurn([chatCompletionsText(reply)]);
+        const input = { chatId, command: `Request ${output}`, permissionMode: 'default' as const };
+        const cursor = fixture.client.markEvents();
+        const turn = phase === 'start'
+          ? await fixture.client.startChat(scriptedOpenCodeStartRequest({ ...input, projectPath: fixture.dirs.project }))
+          : await fixture.client.runChat(scriptedOpenCodeRunRequest(input));
+        const permissionOccurrenceId = await waitForBashPermissionRequest(fixture.client, chatId, cursor);
+        expect(permissionOccurrenceId).toMatch(PERMISSION_OCCURRENCE_UUID);
+        expect(occurrences).not.toContain(permissionOccurrenceId);
+        occurrences.push(permissionOccurrenceId);
+        expect((await fixture.client.sendPermissionDecision({
+          clientRequestId: crypto.randomUUID(), chatId, permissionOccurrenceId, allow: true, alwaysAllow: false,
+        })).status).toBe('accepted');
+        await waitForVisibleResponse({ fixture, chatId, turnId: turn.turnId, marker: reply, afterIndex: cursor });
+        expect(await readMarker(fixture.dirs.project, `${phase}.marker`)).toBe(output);
+      }
+      const { messages } = await fixture.client.getMessages(chatId);
+      expect(messagesOfType(messages, 'permission-request').map(({ permissionOccurrenceId }) => permissionOccurrenceId))
+        .toEqual(occurrences);
+      expect(messagesOfType(messages, 'permission-resolved').map(({ permissionOccurrenceId }) => permissionOccurrenceId))
+        .toEqual(occurrences);
+      const native = await openCodeNativeSession(fixture, chatId);
+      expect(model.requests().map(({ sessionIdHeader }) => sessionIdHeader))
+        .toEqual(Array(4).fill(native.agentSessionId));
+      model.assertSettled();
+    }, withScriptedOpenCode());
+  }, 120_000);
+
+  test('[TLV5-PERM.02-OPENCODE-SCRIPTED-02] resolves rejection without executing the command or wedging the chat', async () => {
     const testEnvironment = requireEnvironment();
     const reply = marker('REJECTED_REPLY');
     const command = `printf %s nope > rejected-marker.txt`;
@@ -129,13 +169,15 @@ describeOnLinux('scripted OpenCode permissions', () => {
         chatId,
         cursor,
       );
-      await fixture.client.sendPermissionDecision({
+      const pending = await fixture.client.getMessages(chatId);
+      expectPendingPermission(pending, permissionOccurrenceId);
+      expect(await fixture.client.sendPermissionDecision({
         clientRequestId: crypto.randomUUID(),
         chatId,
         permissionOccurrenceId,
         allow: false,
         alwaysAllow: false,
-      });
+      })).toMatchObject({ status: 'accepted' });
 
       await waitForVisibleResponse({
         fixture,
@@ -147,10 +189,9 @@ describeOnLinux('scripted OpenCode permissions', () => {
       expect(await rejectionOf(access(join(fixture.dirs.project, 'rejected-marker.txt')))).toMatchObject({ code: 'ENOENT' });
 
       const transcript = await fixture.client.getMessages(chatId);
-      expect(transcript.messages.some((entry) =>
-        entry.message.type === 'permission-resolved'
-        && entry.message.permissionOccurrenceId === permissionOccurrenceId
-        && !entry.message.allowed)).toBe(true);
+      expectPermissionTerminal(pending, transcript, permissionOccurrenceId, {
+        type: 'permission-resolved', allowed: false,
+      });
       const rejectedTool = messagesOfType(transcript.messages, 'bash-tool-use').find(
         (message) => message.command === command,
       );
@@ -311,7 +352,7 @@ describeOnLinux('scripted OpenCode permissions', () => {
     }, withScriptedOpenCode());
   }, 120_000);
 
-  test('cancels a pending question once on interrupt and leaves the next turn clean', async () => {
+  test('[TLV5-PERM.02-OPENCODE-SCRIPTED-03] [TLV5-PERM.07-OPENCODE-SCRIPTED-01] cancels a pending question once on interrupt and leaves the next turn clean', async () => {
     const testEnvironment = requireEnvironment();
     testEnvironment.model.scriptTurn([chatCompletionsToolUse(
       'call_question_interrupted',
@@ -344,6 +385,17 @@ describeOnLinux('scripted OpenCode permissions', () => {
         throw new Error('Interrupted OpenCode question request was not found.');
       }
       const permissionOccurrenceId = permission.message.permissionOccurrenceId;
+      const pending = await fixture.client.getMessages(chatId);
+      expectPendingPermission(pending, permissionOccurrenceId);
+      const beforeStop = await fixture.client.getChatSnapshot(chatId, 0);
+      expect(beforeStop.transientFeed.rows).toContainEqual(permission);
+      const staleControl = {
+        serverInstanceId: beforeStop.transientFeed.serverInstanceId,
+        chatId,
+        runId: permission.runId,
+        permissionOccurrenceId,
+      };
+      const native = await openCodeNativeSession(fixture, chatId);
 
       const stopCursor = fixture.client.markEvents();
       expect(await fixture.client.stopChat({
@@ -369,12 +421,26 @@ describeOnLinux('scripted OpenCode permissions', () => {
       );
 
       const stopped = await fixture.client.getMessages(chatId);
-      expect(messagesOfType(stopped.messages, 'permission-cancelled')).toEqual([
-        expect.objectContaining({
-          permissionOccurrenceId,
-        }),
-      ]);
-      expect(messagesOfType(stopped.messages, 'permission-resolved')).toEqual([]);
+      expectPermissionTerminal(pending, stopped, permissionOccurrenceId, { type: 'permission-cancelled' });
+      const afterStop = await fixture.client.getChatSnapshot(chatId, 0);
+      expect(afterStop.transientFeed.serverInstanceId).toBe(staleControl.serverInstanceId);
+      expect(afterStop.transientFeed.rows.some(row => row.permissionOccurrenceId === permissionOccurrenceId)).toBe(false);
+      expect(await rejectionOf(fixture.client.sendPermissionDecision({
+        clientRequestId: crypto.randomUUID(),
+        chatId,
+        permissionOccurrenceId,
+        allow: false,
+        alwaysAllow: false,
+        control: staleControl,
+        response: {
+          type: 'ask-user-question-response',
+          outcome: 'skipped',
+          reason: 'Stopped question',
+        },
+      }))).toMatchObject({
+        status: 409,
+        body: { errorCode: 'PERMISSION_NOT_ACTIONABLE', retryable: false },
+      });
 
       testEnvironment.model.reset();
       const recoveryReply = 'SCRIPTED_OPENCODE_QUESTION_INTERRUPT_RECOVERY_REPLY';
@@ -394,9 +460,15 @@ describeOnLinux('scripted OpenCode permissions', () => {
       });
 
       const recovered = await fixture.client.getMessages(chatId);
-      expect(messagesOfType(recovered.messages, 'permission-cancelled')).toHaveLength(1);
-      expect(messagesOfType(recovered.messages, 'permission-resolved')).toEqual([]);
+      expect(recovered.transcriptViewId).toBe(stopped.transcriptViewId);
+      expect(permissionLifecycle(recovered)).toEqual(permissionLifecycle(stopped));
       expect(messagesOfType(recovered.messages, 'unknown-tool-use')).toEqual([]);
+      expect(testEnvironment.model.requests().map(({ sessionIdHeader, lastUserText }) => ({
+        sessionIdHeader, lastUserText,
+      }))).toEqual([
+        { sessionIdHeader: native.agentSessionId, lastUserText: 'SCRIPTED_OPENCODE_QUESTION_INTERRUPT_PROMPT' },
+        { sessionIdHeader: native.agentSessionId, lastUserText: 'SCRIPTED_OPENCODE_QUESTION_INTERRUPT_RECOVERY_PROMPT' },
+      ]);
       testEnvironment.model.assertSettled();
     }, withScriptedOpenCode());
   }, 120_000);
@@ -972,6 +1044,42 @@ describeOnLinux('scripted OpenCode permissions', () => {
     }, withScriptedOpenCode());
   }, 120_000);
 });
+
+function permissionLifecycle(page: ChatMessagesPage) {
+  return page.messages.filter(({ message }) =>
+    message.type === 'permission-request' || message.type === 'permission-resolved'
+    || message.type === 'permission-cancelled' || message.type === 'permission-expired');
+}
+
+function expectPendingPermission(page: ChatMessagesPage, permissionOccurrenceId: string): void {
+  expect(permissionLifecycle(page)).toEqual([
+    expect.objectContaining({
+      ordinal: expect.any(Number),
+      message: expect.objectContaining({ type: 'permission-request', permissionOccurrenceId }),
+    }),
+  ]);
+}
+
+function expectPermissionTerminal(
+  pending: ChatMessagesPage,
+  settled: ChatMessagesPage,
+  permissionOccurrenceId: string,
+  terminal: { type: 'permission-resolved'; allowed: boolean } | { type: 'permission-cancelled' },
+): void {
+  const [request] = permissionLifecycle(pending);
+  if (!request) throw new Error('Missing the original durable permission request.');
+  const lifecycle = permissionLifecycle(settled);
+  expect(settled.chatId).toBe(pending.chatId);
+  expect(settled.transcriptViewId).toBe(pending.transcriptViewId);
+  expect(lifecycle).toEqual([
+    request,
+    expect.objectContaining({
+      ordinal: expect.any(Number),
+      message: expect.objectContaining({ ...terminal, permissionOccurrenceId }),
+    }),
+  ]);
+  expect(lifecycle[1]!.ordinal).toBeGreaterThan(request.ordinal);
+}
 
 async function waitForBashPermissionRequest(
   client: GarconTestClient,

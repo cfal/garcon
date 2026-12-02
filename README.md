@@ -28,7 +28,9 @@ Garcon runs agents, terminals, files, Git, and pull request commands on the host
 
 ## Install
 
-Requirements: [Bun](https://bun.sh/), Git (2.29 or newer for Workbench Push), a modern browser, and at least one coding agent CLI (signed in) or API provider. Install the CLIs you use on each executor and put them on its service `PATH`. Source setup and prebuilt Garcon executables do not provision them; the Docker image does. Pull request features also need an authenticated GitHub CLI (`gh`).
+Requirements: Git (2.29 or newer for Workbench Push), a modern browser, and at least one coding agent CLI (signed in) or API provider. Install the CLIs you use on each executor and put them on its service `PATH`. Source setup and prebuilt Garcon executables do not provision them; the Docker image does. Pull request features also need an authenticated GitHub CLI (`gh`).
+
+Garcon runs as native binaries and does not need Bun at runtime. Building from source needs a Rust toolchain ([rustup](https://rustup.rs/) installs the version pinned in `rust-toolchain.toml`), a C toolchain, and [Bun](https://bun.sh/) for the one build step that uses it: installing the web app's dependencies and building the web app that the server serves.
 
 Choose one path:
 
@@ -37,18 +39,19 @@ Choose one path:
 | Try it in a terminal                        | [Run once](#run-once)                         |
 | Keep it running, start at login, auto-restart | [Keep it running](#keep-it-running)         |
 | Run everything inside a container           | [Docker](#docker)                             |
-| Download a prebuilt server                  | [Release downloads](#release-downloads)       |
+| Download a prebuilt Linux server            | [Release downloads](#release-downloads)       |
 
 ### Run once
 
 ```bash
 git clone https://github.com/cfal/garcon.git
 cd garcon
-bun run setup
-bun run start --project-base-dir ~/repos
+bun run setup   # install dependencies (build time only)
+bun run build   # build the web app the server serves (build time only)
+cargo run --release -p garcon-server -- --project-base-dir ~/repos
 ```
 
-Replace `~/repos` with the folder that holds your projects. Open `http://127.0.0.1:8080`. The server stops when the terminal closes or you press Ctrl+C. Contributors running integration tests or the full `bun run check` also need `bun run setup:integration`; normal setup skips those test tools.
+Replace `~/repos` with the folder that holds your projects. Open `http://127.0.0.1:8080`. The first `cargo run` compiles the server, which takes several minutes, and can take half an hour on a small machine. Later runs can start `target/release/garcon-server` directly; it finds the checkout's `web/build` on its own. The server stops when the terminal closes or you press Ctrl+C. Contributors running integration tests or the full `bun run check` also need `bun run setup:integration`; normal setup skips those test tools.
 
 Want to use your own domain, such as `https://garcon.example.com`? Interactive setup offers **Connect a custom domain with Cloudflare Tunnel** (optional, default No). The [Cloudflare Tunnel guide](docs/cloudflare-tunnel.md) covers prerequisites, background startup, Docker, and removal. You can also connect later, after starting Garcon and creating your account:
 
@@ -66,7 +69,7 @@ The image bundles Claude Code, Codex, Cursor Agent, OpenCode, Amp, Factory Droid
 
 ### Release downloads
 
-Starting with v0.4.0, [GitHub releases](https://github.com/cfal/garcon/releases) include server/CLI archives, source, checksums, provenance, and explicitly labeled native previews. Native previews are not signed production distributions; Android connections remain disabled and iOS is simulator-only. Human publication starts Docker promotion to the exact version tag and, for the current stable release, `latest`. See [release verification and operations](docs/releases.md).
+[GitHub releases](https://github.com/cfal/garcon/releases) include the Linux x64 server bundle (`garcon-server`, `garcon-controller`, `garcon-executor`, `garcon-cli`, and the web app, with `SHA256SUMS`), a statically linked Linux x64 executor, source, checksums, provenance, and explicitly labeled native previews. Extract the bundle and run `bin/garcon-server --project-base-dir ~/repos` from it; no Bun or Node is needed. Windows server downloads return with the native Windows build. Native previews are not signed production distributions; Android connections remain disabled and iOS is simulator-only. Human publication starts Docker promotion to the exact version tag and, for the current stable release, `latest`. See [release verification and operations](docs/releases.md).
 
 ## First Run
 
@@ -94,13 +97,13 @@ The projects root is also a file-access boundary: Garcon's file browser and proj
 
 Only one server can use a workspace at a time. A second copy fails with `Workspace is already in use or could not be locked`.
 
-Run `bun run help` for every option, and see the [server configuration reference](docs/cli.md#server-configuration) for agent CLI overrides such as `CLAUDE_BINARY` and `GARCON_CODEX_CLI`.
+Run `garcon-server --help` for every option, and see the [server configuration reference](docs/cli.md#server-configuration) for agent CLI overrides such as `CLAUDE_BINARY` and `GARCON_CODEX_CLI`.
 
 ## Keep It Running
 
 Each recipe starts Garcon at login, restarts it after a crash, writes a log, pins the config folder, and runs as your normal user. While the service runs, do not also start Garcon by hand on the same config folder.
 
-Use absolute paths. Services do not load your shell profile, so set `PATH` to include the folders that hold `bun` and your agent CLIs. Copy the value from `echo $PATH` in a working terminal.
+Use absolute paths. The recipes run a source build's `target/release/garcon-server`; for a release bundle, use its `bin/garcon-server` instead. Services do not load your shell profile, so set `PATH` to include the folders that hold your agent CLIs. Copy the value from `echo $PATH` in a working terminal.
 
 ### Linux (systemd user service)
 
@@ -114,8 +117,8 @@ After=network-online.target
 [Service]
 WorkingDirectory=%h/garcon
 Environment=GARCON_CONFIG_DIR=%h/.garcon
-Environment=PATH=%h/.bun/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
-ExecStart=%h/.bun/bin/bun run start --project-base-dir %h/repos
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=%h/garcon/target/release/garcon-server --project-base-dir %h/repos
 Restart=always
 RestartSec=10
 
@@ -146,16 +149,14 @@ Create `~/Library/LaunchAgents/` first. Save this as `~/Library/LaunchAgents/app
   <key>WorkingDirectory</key><string>/Users/you/garcon</string>
   <key>ProgramArguments</key>
   <array>
-    <string>/Users/you/.bun/bin/bun</string>
-    <string>run</string>
-    <string>start</string>
+    <string>/Users/you/garcon/target/release/garcon-server</string>
     <string>--project-base-dir</string>
     <string>/Users/you/repos</string>
   </array>
   <key>EnvironmentVariables</key>
   <dict>
     <key>GARCON_CONFIG_DIR</key><string>/Users/you/.garcon</string>
-    <key>PATH</key><string>/Users/you/.bun/bin:/Users/you/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
+    <key>PATH</key><string>/Users/you/.local/bin:/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
   </dict>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
@@ -176,21 +177,22 @@ launchctl bootout gui/$(id -u)/app.garcon && rm ~/Library/LaunchAgents/app.garco
 
 ### Windows (Task Scheduler)
 
-Run in a normal, non-administrator PowerShell window. Set the first two paths:
+Windows runs a source build of the native server; CI builds and tests the standalone controller and executor on Windows, and Windows downloads return with the native Windows build. Run in a normal, non-administrator PowerShell window. Set the first two paths:
 
 ```powershell
 $repo = 'D:\repos\garcon'
 $projects = 'D:\repos'
 $config = "$env:USERPROFILE\.garcon"
-$bun = (Get-Command bun -CommandType Application -ErrorAction Stop).Source
+$server = Join-Path $repo 'target\release\garcon-server.exe'
 $powershell = (Get-Command powershell.exe -CommandType Application -ErrorAction Stop).Source
 $hostDir = "$env:LOCALAPPDATA\garcon-host"
 foreach ($folder in @($repo, $projects)) {
   if (!(Test-Path -LiteralPath $folder -PathType Container)) { throw "Folder does not exist: $folder" }
 }
+if (!(Test-Path -LiteralPath $server -PathType Leaf)) { throw "Build the server first: $server" }
 New-Item -ItemType Directory -Force $hostDir | Out-Null
 
-@{ repo = $repo; projects = $projects; config = $config; bun = $bun; path = $env:PATH } |
+@{ repo = $repo; projects = $projects; config = $config; server = $server; path = $env:PATH } |
   ConvertTo-Json | Set-Content "$hostDir\host.json" -Encoding UTF8
 @'
 $ErrorActionPreference = 'Continue'
@@ -199,7 +201,7 @@ $env:GARCON_CONFIG_DIR = $hostConfig.config
 $env:PATH = $hostConfig.path
 Set-Location -LiteralPath $hostConfig.repo
 while ($true) {
-  & $hostConfig.bun run start --config-dir $hostConfig.config --project-base-dir $hostConfig.projects *>> (Join-Path $PSScriptRoot 'garcon.log')
+  & $hostConfig.server --config-dir $hostConfig.config --project-base-dir $hostConfig.projects *>> (Join-Path $PSScriptRoot 'garcon.log')
   Start-Sleep -Seconds 10
 }
 '@ | Set-Content "$hostDir\run.ps1" -Encoding UTF8
@@ -223,7 +225,7 @@ Stop-ScheduledTask -TaskName Garcon                                        # sto
 $hostConfig = Get-Content "$env:LOCALAPPDATA\garcon-host\host.json" -Raw -Encoding UTF8 | ConvertFrom-Json
 $runtime = Get-Content -LiteralPath (Join-Path $hostConfig.config 'runtime.json') -Raw | ConvertFrom-Json
 $serverProcess = Get-CimInstance Win32_Process -Filter "ProcessId = $($runtime.pid)"
-if ($serverProcess.ExecutablePath -eq $hostConfig.bun -and $serverProcess.CommandLine -and $serverProcess.CommandLine.Contains($hostConfig.config)) {
+if ($serverProcess.ExecutablePath -eq $hostConfig.server -and $serverProcess.CommandLine -and $serverProcess.CommandLine.Contains($hostConfig.config)) {
   Stop-Process -Id $serverProcess.ProcessId                                  # stop only this Garcon server
 }
 Start-ScheduledTask -TaskName Garcon                                       # start
@@ -256,7 +258,7 @@ Stopping only the server process makes the loop restart it within about 10 secon
 Follow these rules when asked to install or host Garcon:
 
 - Use the [Keep it running](#keep-it-running) recipe for the user's OS. Do not write a custom service manager or edit files in the Garcon repository.
-- Confirm these with the user before writing anything: the repository path, the projects folder (`--project-base-dir`), and the config folder (`GARCON_CONFIG_DIR`). Resolve `bun` and every path to an absolute path and check that each exists.
+- Confirm these with the user before writing anything: the repository path, the projects folder (`--project-base-dir`), and the config folder (`GARCON_CONFIG_DIR`). Resolve the `garcon-server` binary and every path to an absolute path and check that each exists.
 - Before starting, check for a running copy: read `<config>/runtime.json` (`pid`, `baseUrl`, `workspaceDir`) and check whether port 8080 is in use. Never start a second copy on the same config folder. Never print `localCapability` from that file; it is a credential.
 - If more than one `.garcon` folder exists, show the user what each contains and ask which to keep. Do not merge or delete workspaces without explicit approval.
 - Run as the user's normal account, never as root or administrator.
@@ -270,7 +272,7 @@ The [garcon-skills](https://github.com/cfal/garcon-skills) package and the [CLI]
 
 ### Developing Garcon
 
-Read [AGENTS.md](AGENTS.md) for the repository's engineering rules, then [docs/file-structure.md](docs/file-structure.md). Validate changes with `bun run check`, `bun run test`, and `bun run start --port 0`; never stop a server you did not start.
+Read [AGENTS.md](AGENTS.md) for the repository's engineering rules, then [docs/file-structure.md](docs/file-structure.md). Validate changes with `bun run check`, `bun run test`, and a timed `cargo run --release -p garcon-server -- --port 0`; never stop a server you did not start.
 
 ## Why Garcon
 
@@ -356,21 +358,21 @@ The CLI drives ordinary visible Garcon chats through an already-running server. 
 
 ```bash
 # Start detached work with explicit lineage.
-bun cli/main.ts --runtime controller start-async --cwd /path/to/project \
+garcon-cli --runtime controller start-async --cwd /path/to/project \
   --parent 1785337200123456 --agent codex --model gpt-5.4 \
   --permissions acceptEdits "Implement the validation and run focused tests."
 
 # Find prior work, then read exact context around a durable transcript row.
-bun cli/main.ts --runtime controller search '"version bump"' --json
-bun cli/main.ts --runtime controller read 1785337200123456 84 -B 5 -A 5
+garcon-cli --runtime controller search '"version bump"' --json
+garcon-cli --runtime controller read 1785337200123456 84 -B 5 -A 5
 
 # Inspect or steer work without creating a hidden session.
-bun cli/main.ts --runtime controller status 1785337200123456 --messages 20
-bun cli/main.ts --runtime controller resume-async 1785337200123456 \
+garcon-cli --runtime controller status 1785337200123456 --messages 20
+garcon-cli --runtime controller resume-async 1785337200123456 \
   --allow-steer "Address the review finding and rerun the tests."
 ```
 
-See the [CLI and server guide](docs/cli.md) for the full command and connection reference. `bun run build-exe` produces standalone Linux x64 and macOS arm64 executables.
+See the [CLI and server guide](docs/cli.md) for the full command and connection reference. `garcon-cli` ships in the server bundle and builds with `cargo build --release -p garcon-cli`.
 
 The companion [cfal/garcon-skills](https://github.com/cfal/garcon-skills) package exposes the same control plane to Claude, Codex, Pi, and other skill-aware agents:
 
@@ -421,9 +423,9 @@ before enabling remote access.
 To disable authentication for a trusted single-user environment:
 
 ```bash
-bun run start --disable-auth
+garcon-server --disable-auth
 # or
-GARCON_DISABLE_AUTH=true bun run start
+GARCON_DISABLE_AUTH=true garcon-server
 ```
 
 Do not expose an unauthenticated instance to an untrusted network. Garcon does not sandbox agents or their commands. Review the [security notes](docs/security.md) before exposing it beyond a trusted network.
@@ -432,14 +434,17 @@ Do not expose an unauthenticated instance to an untrusted network. Garcon does n
 
 ```bash
 bun run build      # Build the SvelteKit frontend
-bun run build-exe  # Build and smoke-test standalone executables
+bun run build-exe  # Build the Linux x64 server bundle in dist/rust and smoke-test it without Bun
 bun run check      # Lint and type-check
 bun run test       # Run server, CLI, and web tests
 ```
 
 - `web/`: SvelteKit and Svelte 5 frontend.
-- `server/`: Bun server, chat lifecycle, providers, Git, auth, and notifications.
-- `server-agents/`: agent-specific runtimes and translation behind the integration boundary.
+- `crates/`: the native server, executor, and CLI, with the Cargo workspace manifest at the root. See [docs/rust/README.md](docs/rust/README.md).
+- `parity/`: the record and replay harness that compares the native build with the reference.
+- `legacy/server/`: the TypeScript reference server, kept for comparison tooling until it is retired; `bun run start:original` starts it explicitly.
+- `legacy/server-agents/`: the reference agent-specific runtimes and translation behind the integration boundary.
+- `legacy/cli/`: the TypeScript reference CLI; `bun run cli:original` runs it.
 - `common/`: shared chat, transport, agent, provider, and API contracts.
 - `integration-tests/`: black-box server, provider, and browser workflows.
 

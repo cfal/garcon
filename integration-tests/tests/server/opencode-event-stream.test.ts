@@ -1,6 +1,12 @@
+import { Database } from 'bun:sqlite';
 import { existsSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import type { ChatMessagesMessage } from '../../../common/ws-events.js';
 import { chatCompletionsText } from '../../support/fake-chat-completions-model.js';
+import type { ChatMessagesPage } from '../../support/garcon-client.js';
+import { rejectionOf } from '../../support/promise-assertions.js';
 import {
   withIntegrationFixture,
   type IntegrationFixture,
@@ -13,8 +19,11 @@ import {
 } from '../../support/live-agent.js';
 import { OpenCodeTransportController } from '../../support/opencode-transport-controller.js';
 import {
+  OPENCODE_TEST_MODEL_ID,
+  OPENCODE_TEST_PROVIDER,
   openCodeNativeSession,
   openCodePaths,
+  readExecutionSupervisorStates,
   readOpenCodeSessionCount,
   readOpenCodeSessionRows,
   scriptedOpenCodeRunRequest,
@@ -22,6 +31,8 @@ import {
   startScriptedOpenCodeTestEnvironment,
   type ScriptedOpenCodeTestEnvironment,
 } from '../../support/scripted-opencode.js';
+import { droppedTranscriptSinkWarnings } from '../../support/transcript-sink-warnings.js';
+import { probeTranscriptLedger, transcriptLedgerPath } from '../../support/transcript-ledger-probe.js';
 
 // Locks the 119ecb4f transport contracts against the real pinned binary through the
 // supervisor's reverse proxy: readiness waits for the connected frame and a transient event
@@ -175,7 +186,81 @@ describe.skipIf(process.platform !== 'linux')('OpenCode global event stream thro
     }, withScriptedOpenCode());
   }, 120_000);
 
-  test('[TLV5-L07.08-OPENCODE-CROSS-CHAT-SCRIPTED-01] absorbs a stale publish without failing another chat', async () => {
+  test('[TLV5-L05.03-OPENCODE-SCRIPTED-01] [TLV5-L07.06-OPENCODE-SCRIPTED-01] [TLV5-TEST.03-OPENCODE-SCRIPTED-01] commits buffered native output after the Garcon interrupt terminal', async () => {
+    const testEnvironment = requireEnvironment();
+    const lateReply = marker('LATE_OPEN_SINK_REPLY');
+    const peerReply = marker('LATE_OPEN_SINK_PEER_REPLY');
+    const held = testEnvironment.model.scriptHeldTurn([chatCompletionsText(lateReply)]);
+
+    await withIntegrationFixture('opencode-late-open-sink', async (fixture) => {
+      const transport = OpenCodeTransportController.forFixture(fixture);
+      const chatId = fixture.newChatId();
+      const ledger = transcriptLedgerPath(fixture.dirs.workspace, chatId);
+      await fixture.client.startChat(scriptedOpenCodeStartRequest({
+        chatId, projectPath: fixture.dirs.project, command: marker('LATE_OPEN_SINK_PROMPT'),
+      }));
+      await held.requested;
+      if (fixture.client.executorId !== 'local') {
+        await fixture.client.get('/api/v1/models?executorId=local');
+      }
+      const connection = await transport.activeGlobalConnectionId();
+      await transport.holdGlobalStreamThroughMarkers(connection, lateReply, peerReply);
+      held.release();
+      await transport.waitForStartMarkerHeld(connection);
+      const stopCursor = fixture.client.markEvents();
+      expect(await fixture.client.stopChat({ chatId, clientRequestId: crypto.randomUUID() }))
+        .toMatchObject({ outcome: 'interrupt-requested' });
+      await fixture.client.waitForProcessing(chatId, false, { afterIndex: stopCursor });
+      const before = probeTranscriptLedger(ledger);
+      expect(before.filter(({ kind }) => kind === 'run-ended')).toEqual([
+        expect.objectContaining({ value: expect.objectContaining({ outcome: 'interrupted', origin: 'core' }) }),
+      ]);
+      expect(JSON.stringify(before)).not.toContain(lateReply);
+      const beforePage = await fixture.client.getMessages(chatId);
+      const lateOrdinal = before.at(-1)!.ordinal + 1;
+
+      testEnvironment.model.scriptTurn([chatCompletionsText(peerReply)]);
+      const peerId = fixture.newChatId();
+      const peerCursor = fixture.client.markEvents();
+      const peer = await fixture.client.startChat(scriptedOpenCodeStartRequest({
+        chatId: peerId, projectPath: fixture.dirs.project, command: marker('LATE_OPEN_SINK_PEER_PROMPT'),
+      }));
+      await transport.waitForEndMarkerBuffered(connection);
+      await transport.releaseGlobalConnection(connection);
+      await fixture.client.waitForEvent(
+        (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === chatId
+          && event.transcriptViewId === beforePage.transcriptViewId
+          && event.messages.some(({ ordinal }) => ordinal === lateOrdinal),
+        'OpenCode late row on the interrupted chat',
+        { afterIndex: stopCursor, timeoutMs: LIVE_TURN_TIMEOUT_MS },
+      );
+      await waitForVisibleResponse({ fixture, chatId: peerId, turnId: peer.turnId, marker: peerReply, afterIndex: peerCursor });
+
+      const after = probeTranscriptLedger(ledger);
+      expect(after.slice(0, before.length)).toEqual(before);
+      expect(after.slice(before.length)).toEqual([
+        expect.objectContaining({
+          ordinal: lateOrdinal, kind: 'provider-row',
+          value: expect.objectContaining({ type: 'assistant-message', content: lateReply }),
+        }),
+      ]);
+      const latePage = await fixture.client.getMessages(chatId);
+      expect(latePage.transcriptViewId).toBe(beforePage.transcriptViewId);
+      expect(assertSingleLiveAssistant(fixture, latePage, stopCursor, lateReply).ordinal).toBe(lateOrdinal);
+      const peerPage = await fixture.client.getMessages(peerId);
+      const peerRow = assertSingleLiveAssistant(fixture, peerPage, peerCursor, peerReply);
+      expect(peerPage.transcriptViewId).not.toBe(latePage.transcriptViewId);
+      expect(probeTranscriptLedger(transcriptLedgerPath(fixture.dirs.workspace, peerId))
+        .filter(({ kind }) => kind === 'provider-row')).toEqual([
+        expect.objectContaining({
+          ordinal: peerRow.ordinal,
+          value: expect.objectContaining({ type: 'assistant-message', content: peerReply }),
+        }),
+      ]);
+    }, withScriptedOpenCode());
+  }, 120_000);
+
+  test('[TLV5-L07.08-OPENCODE-CROSS-CHAT-SCRIPTED-01] [TLV5-TEST.03-OPENCODE-SCRIPTED-02] absorbs a stale publish without failing another chat', async () => {
     const testEnvironment = requireEnvironment();
     const staleReply = marker('CROSS_CHAT_STALE_REPLY');
     const liveReply = marker('CROSS_CHAT_LIVE_REPLY');
@@ -233,6 +318,9 @@ describe.skipIf(process.platform !== 'linux')('OpenCode global event stream thro
         marker: handoffReply,
         afterIndex: handoffCursor,
       });
+      const staleLedger = transcriptLedgerPath(fixture.dirs.workspace, staleChatId);
+      const stalePage = await fixture.client.getMessages(staleChatId);
+      const staleRows = probeTranscriptLedger(staleLedger);
 
       testEnvironment.model.scriptTurn([chatCompletionsText(liveReply)]);
       const liveChatId = fixture.newChatId();
@@ -264,21 +352,23 @@ describe.skipIf(process.platform !== 'linux')('OpenCode global event stream thro
       });
       const dropLogLines = fixture.executionLogs.slice(dropLogCursor);
       const dropLogs = dropLogLines.join('\n');
-      expect(dropLogLines.flatMap((line, index) => line.includes(
-        '[agent-integration:opencode] Dropped a provider event for an unavailable transcript sink',
-      ) ? [dropLogLines.slice(index, index + 6).join('\n')] : []).filter((block) => (
-        block.includes(`chatId: "${staleChatId}"`)
-        && block.includes('eventType: "rows"')
+      expect(droppedTranscriptSinkWarnings(dropLogLines, 'opencode').filter(fields => (
+        fields.chatId === staleChatId && fields.eventType === 'rows'
       ))).toHaveLength(1);
-      expect(dropLogs).toContain(`chatId: "${staleChatId}"`);
-      expect(dropLogs).toContain('eventType: "rows"');
       expect(dropLogs).not.toContain(staleReply);
 
-      expect(JSON.stringify((await fixture.client.getMessages(staleChatId)).messages))
-        .not.toContain(staleReply);
-      const liveMessages = JSON.stringify((await fixture.client.getMessages(liveChatId)).messages);
-      expect(liveMessages).not.toContain(staleReply);
-      expect(liveMessages.match(new RegExp(liveReply, 'g'))).toHaveLength(1);
+      expect(await fixture.client.getMessages(staleChatId)).toEqual(stalePage);
+      expect(probeTranscriptLedger(staleLedger)).toEqual(staleRows);
+      const livePage = await fixture.client.getMessages(liveChatId);
+      const liveRow = assertSingleLiveAssistant(fixture, livePage, liveCursor, liveReply);
+      expect(livePage.transcriptViewId).not.toBe(stalePage.transcriptViewId);
+      expect(probeTranscriptLedger(transcriptLedgerPath(fixture.dirs.workspace, liveChatId))
+        .filter(({ kind }) => kind === 'provider-row')).toEqual([
+        expect.objectContaining({
+          ordinal: liveRow.ordinal,
+          value: expect.objectContaining({ type: 'assistant-message', content: liveReply }),
+        }),
+      ]);
       expect((await controller.connections())).toEqual([
         expect.objectContaining({
           id: sharedConnection,
@@ -294,7 +384,220 @@ describe.skipIf(process.platform !== 'linux')('OpenCode global event stream thro
       testEnvironment.model.assertSettled();
     }, withScriptedOpenCode());
   }, 120_000);
+
+  test('[TLV5-HANDOFF.02-OPENCODE-SCRIPTED-01] fences pending handoff admission and publication without blocking reads', async () => {
+    const environment = requireEnvironment();
+    const lateReply = marker('PENDING_HANDOFF_LATE_REPLY');
+    const peerReply = marker('PENDING_HANDOFF_PEER_REPLY');
+    const held = environment.model.scriptHeldTurn([chatCompletionsText(lateReply)]);
+
+    await withIntegrationFixture('opencode-pending-handoff-fence', async (fixture) => {
+      const chatId = fixture.newChatId();
+      const ledger = transcriptLedgerPath(fixture.dirs.workspace, chatId);
+      const transport = OpenCodeTransportController.forFixture(fixture);
+      await fixture.client.startChat(scriptedOpenCodeStartRequest({
+        chatId, projectPath: fixture.dirs.project, command: marker('PENDING_HANDOFF_SOURCE'),
+      }));
+      await held.requested;
+      if (fixture.client.executorId !== 'local') {
+        await fixture.client.get('/api/v1/models?executorId=local');
+      }
+      const connection = await transport.activeGlobalConnectionId();
+      await transport.holdGlobalStreamThroughMarkers(connection, lateReply, peerReply);
+      held.release();
+      await transport.waitForStartMarkerHeld(connection);
+      const stopCursor = fixture.client.markEvents();
+      expect(await fixture.client.stopChat({ chatId, clientRequestId: crypto.randomUUID() }))
+        .toMatchObject({ outcome: 'interrupt-requested' });
+      await fixture.client.waitForProcessing(chatId, false, { afterIndex: stopCursor });
+      const before = await fixture.client.getMessages(chatId);
+      const rows = probeTranscriptLedger(ledger);
+      const source = (await fixture.client.listChats()).sessions.find(({ id }) => id === chatId);
+      if (!source) throw new Error('Handoff source was not registered.');
+
+      const database = new Database(ledger);
+      try {
+        // Fails roll-forward only after the controller has durably decided the handoff.
+        database.exec(`CREATE TRIGGER hold_handoff_boundary BEFORE INSERT ON transcript_rows
+          WHEN NEW.kind = 'agent-switch' BEGIN SELECT RAISE(ABORT, 'Synthetic handoff boundary failure'); END;`);
+      } finally {
+        database.close();
+      }
+      const { agentId, provider, agentSettings } = fixture.directAgents.openAi;
+      const pending = { status: 409, body: { errorCode: 'OWNERSHIP_TRANSFER_PENDING', retryable: true } };
+      expect(await rejectionOf(fixture.client.post('/api/v1/chats/agent-handoff', {
+        chatId,
+        clientRequestId: crypto.randomUUID(),
+        handoff: {
+          expectedAgentOwnershipEpoch: source.agentOwnershipEpoch,
+          target: {
+            agentId, agentSettings, model: provider.model, apiProviderId: provider.providerId,
+            modelEndpointId: provider.endpointId, modelProtocol: provider.protocol,
+            permissionMode: 'default', thinkingMode: 'none',
+          },
+        },
+      }))).toMatchObject(pending);
+      const journal = JSON.parse(await readFile(join(fixture.dirs.workspace, 'agent-ownership-journal.json'), 'utf8'));
+      expect(journal).toMatchObject({ ownershipIntents: [{
+        chatId, kind: 'handoff', phase: 'commit-decided',
+        watermark: { viewId: before.transcriptViewId, ordinal: before.lastOrdinal },
+      }] });
+      const calls = environment.model.requests().length;
+      expect(await rejectionOf(fixture.client.runChat(scriptedOpenCodeRunRequest({
+        chatId, command: marker('PENDING_HANDOFF_BLOCKED_INPUT'),
+      })))).toMatchObject(pending);
+      expect(environment.model.requests()).toHaveLength(calls);
+      expect(await fixture.client.getMessages(chatId)).toEqual(before);
+
+      const dropLogCursor = fixture.executionLogs.length;
+      environment.model.scriptTurn([chatCompletionsText(peerReply)]);
+      const peerId = fixture.newChatId();
+      const cursor = fixture.client.markEvents();
+      const peer = await fixture.client.startChat(scriptedOpenCodeStartRequest({
+        chatId: peerId, projectPath: fixture.dirs.project, command: marker('PENDING_HANDOFF_PEER'),
+      }));
+      await transport.waitForEndMarkerBuffered(connection);
+      await transport.releaseGlobalConnection(connection);
+      await waitForVisibleResponse({ fixture, chatId: peerId, turnId: peer.turnId, marker: peerReply, afterIndex: cursor });
+      const warnings = fixture.executionLogs.slice(dropLogCursor);
+      expect(droppedTranscriptSinkWarnings(warnings, 'opencode').filter((fields) => (
+        fields.chatId === chatId && fields.eventType === 'rows'
+      ))).toHaveLength(1);
+      expect(warnings.join('\n')).not.toContain(lateReply);
+      expect(probeTranscriptLedger(ledger)).toEqual(rows);
+      expect(await fixture.client.getMessages(chatId)).toEqual(before);
+    }, withScriptedOpenCode());
+  }, 120_000);
+
+  test('[TLV5-L07.05-OPENCODE-SCRIPTED-01] [TLV5-TEST.09-OPENCODE-SCRIPTED-01] drops real native content with no Garcon operation identity', async () => {
+    const { model } = requireEnvironment();
+    const ownedReply = marker('UNOWNED_BASE_REPLY');
+    const outsideInput = marker('UNOWNED_NATIVE_INPUT');
+    const outsideReply = marker('UNOWNED_NATIVE_REPLY');
+    const recoveryInput = marker('UNOWNED_RECOVERY_INPUT');
+    const recoveryReply = marker('UNOWNED_RECOVERY_REPLY');
+    model.scriptTurn([chatCompletionsText(ownedReply)]);
+
+    await withIntegrationFixture('opencode-unowned-native-part', async (fixture) => {
+      const { client } = fixture;
+      const chatId = fixture.newChatId();
+      const firstCursor = client.markEvents();
+      const first = await client.startChat(scriptedOpenCodeStartRequest({
+        chatId, projectPath: fixture.dirs.project, command: marker('UNOWNED_BASE_INPUT'),
+      }));
+      await waitForVisibleResponse({ fixture, chatId, turnId: first.turnId, marker: ownedReply, afterIndex: firstCursor });
+      const native = await openCodeNativeSession(fixture, chatId);
+      const ledger = transcriptLedgerPath(fixture.dirs.workspace, chatId);
+      const before = probeTranscriptLedger(ledger);
+      const page = await client.getMessages(chatId);
+      const transport = OpenCodeTransportController.forFixture(fixture);
+      const connection = await transport.activeGlobalConnectionId();
+      const supervisors = (await readExecutionSupervisorStates(fixture)).filter(({ status }) => status === 'running');
+      if (supervisors.length !== 1 || !supervisors[0]?.backendUrl) {
+        throw new Error('Expected one proxied, fixture-owned OpenCode backend.');
+      }
+
+      const logCursor = fixture.executionLogs.length;
+      const outsideCursor = client.markEvents();
+      const endpoint = new URL(`/session/${encodeURIComponent(native.agentSessionId)}/message`, supervisors[0].backendUrl);
+      endpoint.searchParams.set('directory', fixture.executionDirs.project);
+      model.scriptTurn([chatCompletionsText(outsideReply)]);
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          model: { providerID: OPENCODE_TEST_PROVIDER, modelID: OPENCODE_TEST_MODEL_ID },
+          parts: [{ type: 'text', text: outsideInput }],
+        }),
+        signal: AbortSignal.timeout(LIVE_TURN_TIMEOUT_MS),
+      });
+      await response.arrayBuffer();
+      expect(response.status).toBe(200);
+      const { parts } = readOpenCodeSessionRows(native);
+      for (const content of [outsideInput, outsideReply]) {
+        const part = parts.find(({ data }) => data.type === 'text' && data.text === content);
+        if (!part) throw new Error('The native prompt did not persist both text parts.');
+        const warning = await waitForUnownedPartWarning(fixture, logCursor, {
+          eventType: 'message.part.updated',
+          sessionId: native.agentSessionId,
+          messageId: part.message_id,
+          partId: part.id,
+        });
+        expect(warning).not.toContain(outsideInput);
+        expect(warning).not.toContain(outsideReply);
+      }
+      expect(probeTranscriptLedger(ledger)).toEqual(before);
+      expect(await client.getMessages(chatId)).toEqual(page);
+      expect(client.eventsSince(outsideCursor).filter(event =>
+        event.type === 'chat-messages' && event.chatId === chatId)).toEqual([]);
+
+      model.scriptTurn([chatCompletionsText(recoveryReply)]);
+      const recoveryCursor = client.markEvents();
+      const recovered = await client.runChat(scriptedOpenCodeRunRequest({ chatId, command: recoveryInput }));
+      await waitForVisibleResponse({ fixture, chatId, turnId: recovered.turnId, marker: recoveryReply, afterIndex: recoveryCursor });
+      const final = probeTranscriptLedger(ledger);
+      expect(final.slice(0, before.length)).toEqual(before);
+      expect(final.slice(before.length)).toEqual([
+        expect.objectContaining({
+          kind: 'user-input',
+          value: expect.objectContaining({ message: expect.objectContaining({ type: 'user-message', content: recoveryInput }) }),
+        }),
+        expect.objectContaining({ kind: 'provider-row', value: expect.objectContaining({ content: recoveryReply }) }),
+        expect.objectContaining({ kind: 'run-ended', value: expect.objectContaining({ outcome: 'finished' }) }),
+      ]);
+      expect(model.requests().slice(1).map(({ sessionIdHeader, lastUserText }) => ({ sessionIdHeader, lastUserText }))).toEqual([
+        { sessionIdHeader: native.agentSessionId, lastUserText: outsideInput },
+        { sessionIdHeader: native.agentSessionId, lastUserText: recoveryInput },
+      ]);
+      expect(await transport.activeGlobalConnectionId()).toBe(connection);
+      model.assertSettled();
+    }, withScriptedOpenCode());
+  }, 120_000);
 });
+
+async function waitForUnownedPartWarning(
+  fixture: IntegrationFixture,
+  cursor: number,
+  fields: Readonly<Record<string, string>>,
+): Promise<string> {
+  const deadline = Date.now() + LIVE_TURN_TIMEOUT_MS;
+  do {
+    const lines = fixture.executionLogs.slice(cursor);
+    for (const [index, line] of lines.entries()) {
+      if (!line.includes('Ignoring an OpenCode event without an operation identity')) continue;
+      let record = line;
+      if (line.trimEnd().endsWith('{')) {
+        const end = lines.findIndex((entry, offset) => offset > index && entry.trimEnd().endsWith('}'));
+        if (end === -1) continue;
+        record = lines.slice(index, end + 1).join('\n');
+      }
+      if (Object.entries(fields).every(([name, value]) => {
+        const quoted = JSON.stringify(value);
+        return record.includes(`"${name}":${quoted}`) || record.includes(`${name}: ${quoted}`);
+      })) return record;
+    }
+    await Bun.sleep(15);
+  } while (Date.now() < deadline);
+  throw new Error(`OpenCode did not warn about the unowned provider part: ${JSON.stringify(fields)}`);
+}
+
+function assertSingleLiveAssistant(
+  fixture: IntegrationFixture,
+  page: ChatMessagesPage,
+  cursor: number,
+  content: string,
+) {
+  const replies = page.messages.filter(({ message }) => message.type === 'assistant-message');
+  expect(replies).toEqual([expect.objectContaining({ message: expect.objectContaining({ content }) })]);
+  const row = replies[0]!;
+  const live = fixture.client.eventsSince(cursor).flatMap(event => {
+    if (event.type !== 'chat-messages' || event.chatId !== page.chatId) return [];
+    return event.messages.filter(({ message }) => message.type === 'assistant-message')
+      .map(reply => ({ chatId: event.chatId, transcriptViewId: event.transcriptViewId, ...reply }));
+  });
+  expect(live).toEqual([{ chatId: page.chatId, transcriptViewId: page.transcriptViewId, ...row }]);
+  return row;
+}
 
 function requireEnvironment(): ScriptedOpenCodeTestEnvironment {
   if (!environment) throw new Error('Scripted OpenCode environment was not initialized.');

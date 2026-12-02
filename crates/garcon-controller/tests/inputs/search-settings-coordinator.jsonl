@@ -1,0 +1,15 @@
+{"fn":"runSettingsScript","args":[{"enabled":false,"steps":[{"operation":"enable","enabled":true}],"fail":{"stage":"persist","message":"disk full"}}]}
+{"fn":"runSettingsScript","args":[{"enabled":true,"steps":[{"operation":"enable","enabled":false}]}]}
+{"fn":"runSettingsScript","args":[{"enabled":false,"steps":[{"operation":"toggleTogether"}]}]}
+{"fn":"runSettingsScript","args":[{"enabled":false,"steps":[{"operation":"enable","enabled":false},{"operation":"enable","enabled":false}],"fail":{"stage":"delete","message":"busy"}}]}
+{"fn":"runSettingsScript","args":[{"enabled":true,"steps":[{"operation":"enable","enabled":true},{"operation":"enable","enabled":true}],"fail":{"stage":"start","message":"reader unavailable"}}]}
+{"fn":"runSettingsScript","args":[{"enabled":false,"steps":[{"operation":"enable","enabled":false}]}]}
+{"fn":"runSettingsScript","args":[{"enabled":true,"steps":[{"operation":"enable","enabled":true}]}]}
+{"fn":"runSettingsScript","args":[{"enabled":false,"steps":[{"operation":"enable","enabled":true,"patch":true}]}]}
+{"fn":"runSettingsScript","args":[{"enabled":true,"steps":[{"operation":"rebuild"}]}]}
+{"fn":"runSettingsScript","args":[{"enabled":false,"steps":[{"operation":"rebuild"}]}]}
+{"fn":"runSettingsScript","args":[{"enabled":true,"steps":[{"operation":"rebuild"}],"fail":{"stage":"start","message":"reader unavailable"}}]}
+{"fn":"runSettingsScript","args":[{"enabled":false,"steps":[{"operation":"enable","enabled":false,"patch":true}],"fail":{"stage":"delete","message":"busy"}}]}
+{"fn":"runSettingsScript","args":[{"enabled":true,"steps":[{"operation":"enable","enabled":false}],"fail":{"stage":"confirm","message":"directory durability not confirmed"}}]}
+{"fn":"runSettingsScript","args":[{"enabled":false,"steps":[{"operation":"rebuild"}],"fail":{"stage":"confirm","message":"directory durability not confirmed"}}]}
+{"fn":"runSettingsScript","args":[{"enabled":true,"steps":[{"operation":"enable","enabled":true,"patch":true}],"fail":{"stage":"persist","message":"disk full"}}]}

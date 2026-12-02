@@ -159,11 +159,29 @@ describeOnLinux('scripted OpenCode provider upgrade contracts', () => {
           ]);
           const transcript = await fixture.client.getMessages(chatId);
           // Parallel reads publish in completion order.
-          expect(
-            messagesOfType(transcript.messages, 'read-tool-use')
-              .map((tool) => tool.toolId)
-              .sort(),
-          ).toEqual([pngCall, gifCall].sort());
+          const reads = messagesOfType(transcript.messages, 'read-tool-use');
+          expect(reads.map((tool) => tool.toolId).sort()).toEqual([pngCall, gifCall].sort());
+          expect(messagesOfType(transcript.messages, 'tool-result')).toHaveLength(2);
+          for (const [index, read] of reads.entries()) {
+            const ordinal = 3 + index * 2;
+            expect(transcript.messages.find((row) => row.ordinal === ordinal)?.message).toMatchObject({
+              type: 'read-tool-use',
+              toolId: read.toolId,
+              filePath: read.toolId === pngCall ? pngPath : gifPath,
+            });
+            expect(transcript.messages.find((row) => row.ordinal === ordinal + 1)?.message).toMatchObject({
+              type: 'tool-result',
+              toolId: read.toolId,
+              isError: false,
+            });
+          }
+          expect(transcript.messages.find((row) => row.ordinal === 7)?.message).toMatchObject({
+            type: 'assistant-message', content: reply,
+          });
+          const liveRows = fixture.client.eventsSince(cursor).flatMap((event) =>
+            event.type === 'chat-messages' && event.chatId === chatId ? event.messages : []);
+          const readAndReply = (row: { ordinal: number }) => row.ordinal >= 3 && row.ordinal <= 7;
+          expect(liveRows.filter(readAndReply)).toEqual(transcript.messages.filter(readAndReply));
           expect(messagesOfType(transcript.messages, 'unknown-tool-use')).toHaveLength(0);
 
           const supervisors = await readExecutionSupervisorStates(fixture);

@@ -7,8 +7,8 @@ import { fileURLToPath } from 'node:url';
 import { parseAgentTurnReceipt } from '../../../common/agent-turn-receipt.js';
 import { ToolResultMessage } from '../../../common/chat-types.js';
 import type { JsonValue } from '../../../common/json.js';
-import { TranscriptLedgerStore } from '../../../server/controller/ledger/store.js';
-import { TranscriptLedgerService } from '../../../server/controller/ledger/service.js';
+import { TranscriptLedgerStore } from '../../../legacy/server/controller/ledger/store.js';
+import { TranscriptLedgerService } from '../../../legacy/server/controller/ledger/service.js';
 import { withIntegrationFixture, type IntegrationFixtureOptions } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 

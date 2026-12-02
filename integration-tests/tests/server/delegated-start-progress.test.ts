@@ -5,17 +5,19 @@ import type { AgentRunFinishedMessage } from '../../../common/ws-events.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { messagesOfType } from '../../support/chat-assertions.js';
 import { COMPACTION_MODEL, CHILD_TASK, prepareDelegatedHistory, requestSnapshotChild,
-  waitForStartOutcome, startupPhases } from '../../support/delegated-start-progress.js';
+  waitForParentTurnsFinished, waitForStartOutcome, startupPhases } from '../../support/delegated-start-progress.js';
 
 describe('delegated startup progress', () => {
   test('preserves committed preparation rows across a crash without replaying startup', async () => {
     await withIntegrationFixture('delegated-start-progress-crash', async (fixture) => {
       const parent = await prepareDelegatedHistory(fixture);
       const compacting = fixture.fakeProviders.openAi.holdNext({ model: COMPACTION_MODEL });
-      const { cursor } = await requestSnapshotChild(fixture, parent);
+      const { cursor, turnId } = await requestSnapshotChild(fixture, parent);
       const accepted = await waitForStartOutcome(fixture, parent, 'accepted', cursor);
       if (accepted.status !== 'accepted') throw new Error('Missing child');
       await compacting.received;
+      // The parent's acknowledgment settles independently of the held child compaction.
+      await waitForParentTurnsFinished(fixture, parent, turnId, cursor, 1);
       const phases = await startupPhases(fixture, accepted.chatId);
       const aborted = compacting.expectAbort();
       await fixture.crashAndRestartGarcon();
@@ -58,6 +60,8 @@ describe('delegated startup progress', () => {
 
       compacting.releaseText('<summary>Synthetic retained context.</summary>');
       await waitForStartOutcome(fixture, parent, 'completed', cursor);
+      // The acknowledgment, the independent turn, and the completed outcome's delivery.
+      await waitForParentTurnsFinished(fixture, parent, turnId, cursor, 3);
       expect(await startupPhases(fixture, child)).toEqual(['preparing-context', 'compacting-context', 'starting-agent', 'started']);
       await fixture.restartGarcon();
       expect(await startupPhases(fixture, child)).toEqual(['preparing-context', 'compacting-context', 'starting-agent', 'started']);
@@ -69,7 +73,7 @@ describe('delegated startup progress', () => {
       const parent = await prepareDelegatedHistory(fixture);
       const first = fixture.fakeProviders.openAi.holdNext({ model: COMPACTION_MODEL });
       const second = fixture.fakeProviders.openAi.holdNext({ model: COMPACTION_MODEL });
-      const { cursor } = await requestSnapshotChild(fixture, parent);
+      const { cursor, turnId } = await requestSnapshotChild(fixture, parent);
       const accepted = await waitForStartOutcome(fixture, parent, 'accepted', cursor);
       if (accepted.status !== 'accepted') throw new Error('Missing child');
       await first.received;
@@ -78,6 +82,8 @@ describe('delegated startup progress', () => {
       second.releaseText('Invalid synthetic summary.');
       expect(await waitForStartOutcome(fixture, parent, 'failed', cursor))
         .toMatchObject({ chatId: accepted.chatId, errorCode: 'CARRYOVER_COMPACTION_FAILED' });
+      // The acknowledgment and the failed outcome's delivery.
+      await waitForParentTurnsFinished(fixture, parent, turnId, cursor, 2);
       expect(await startupPhases(fixture, accepted.chatId)).toEqual(['preparing-context', 'compacting-context', 'failed']);
       expect((await fixture.client.listChats()).sessions.some((chat) => chat.id === accepted.chatId)).toBe(true);
       await fixture.restartGarcon();
@@ -89,7 +95,7 @@ describe('delegated startup progress', () => {
     await withIntegrationFixture('delegated-start-compaction-stop', async (fixture) => {
       const parent = await prepareDelegatedHistory(fixture);
       const compacting = fixture.fakeProviders.openAi.holdNext({ model: COMPACTION_MODEL });
-      const { cursor } = await requestSnapshotChild(fixture, parent);
+      const { cursor, turnId } = await requestSnapshotChild(fixture, parent);
       const accepted = await waitForStartOutcome(fixture, parent, 'accepted', cursor);
       if (accepted.status !== 'accepted') throw new Error('Missing child');
       await compacting.received;
@@ -99,6 +105,8 @@ describe('delegated startup progress', () => {
       await aborted;
       expect(await waitForStartOutcome(fixture, parent, 'interrupted', cursor))
         .toMatchObject({ chatId: accepted.chatId, reason: 'user-stop' });
+      // The acknowledgment and the interrupted outcome's delivery.
+      await waitForParentTurnsFinished(fixture, parent, turnId, cursor, 2);
       expect(await startupPhases(fixture, accepted.chatId)).toEqual(['preparing-context', 'compacting-context', 'interrupted']);
       expect((await fixture.client.listChats()).sessions.find((chat) => chat.id === accepted.chatId)?.processingPhase).toBeNull();
     });

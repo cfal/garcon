@@ -1,0 +1,621 @@
+//! Ports the controller's chat command and Clear HTTP boundaries.
+
+use std::{error::Error, rc::Rc};
+
+use garcon_base::{
+    domain_error::DomainError, http_body::MalformedJsonError, http_error::json_error,
+};
+use garcon_chats::{chat_list_projector::ProjectedChatListEntry, store::ChatRegistry};
+use garcon_contract::{
+    chat_clear::parse_clear_chat_request,
+    chat_command_contracts::{
+        AgentRunCommandRequest, AgentTurnAcknowledgement, PartialChatRelationships,
+        QueueEntryCreateCommandRequest, parse_agent_run_command_request,
+        parse_queue_entry_create_command_request, parse_queue_entry_delete_command_request,
+        parse_queue_entry_move_command_request, parse_queue_entry_replace_command_request,
+        parse_queue_mutation_request, parse_queue_resume_request,
+    },
+    error_codes::ErrorCode,
+};
+use garcon_execution::{
+    command_project_path::StartProjectUnavailableError,
+    command_validation_error::CommandValidationError,
+    control_projection::ClientChatExecutionControlState,
+    control_state::{StoredChatExecutionControlState, to_client_chat_execution_control_state},
+    handoff_commands::HandoffCommands,
+    queue_commands::{QueueAction, QueueCommands, QueueEntryResponse},
+    session_commands::{CommandExecutionControlError, SessionCommands},
+    types::{
+        ChatExecutionQueries, ExecutionOperationResult, QueueEntryMutationError,
+        QueuePauseChangedError,
+    },
+};
+use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode};
+use garcon_js::OptionalNullable;
+use garcon_ledger::clear::TranscriptClearService;
+use http::{HeaderValue, Method, Request, StatusCode, header::LOCATION};
+use serde::Serialize;
+use serde_json::Value;
+use url::Url;
+
+use crate::{
+    compose_routes::RouteMap,
+    http_route_types::{HttpRouteContext, Route, RouteResult},
+    json_route::{json_response, read_json_body, read_json_body_with, unknown_error_response},
+};
+
+mod attachments;
+mod control;
+mod fork_handoff;
+mod reads;
+mod settings;
+mod start;
+mod steer;
+use attachments::validate_attachments;
+pub use control::{
+    create_chat_compact_routes, create_chat_delete_routes, create_chat_permission_routes,
+    create_chat_stop_routes,
+};
+pub use fork_handoff::{ForkHandoffRoutes, create_fork_handoff_routes};
+pub use reads::create_chat_command_read_routes;
+pub use settings::create_chat_settings_routes;
+pub use start::create_chat_start_routes;
+pub use steer::create_chat_steer_routes;
+
+fn parse_launch_body(text: &str) -> Result<(Value, Option<String>), MalformedJsonError> {
+    parse_command_source(text, "command")
+}
+
+fn parse_command_source(
+    text: &str,
+    field: &str,
+) -> Result<(Value, Option<String>), MalformedJsonError> {
+    if text.is_empty() {
+        return Ok((Value::Object(Default::default()), None));
+    }
+    let (body, [command]) =
+        garcon_js::json::parse_with_unpaired_surrogate_sources(text, [&[field]])
+            .map_err(|_| MalformedJsonError)?;
+    let command = if field == "content" {
+        command
+            .map(|token| {
+                garcon_js::json::map_json_string_chunks(token, |chunk, _| Ok(chunk.into()))
+            })
+            .transpose()
+            .map_err(|_| MalformedJsonError)?
+    } else {
+        command.map(str::to_owned)
+    };
+    Ok((body, command))
+}
+
+#[cfg(test)]
+#[test]
+fn preserves_only_the_effective_ill_formed_launch_command_token() {
+    let (body, raw) = parse_launch_body(
+        r#"{"command":"first","co\u006dmand":"literal \\ud800; \udC01 \ud83d\ude03 \ufffd"}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        body["command"],
+        "literal \\ud800; \u{fffd} \u{1f603} \u{fffd}"
+    );
+    assert_eq!(
+        raw.as_deref(),
+        Some(r#""literal \\ud800; \udC01 \ud83d\ude03 \ufffd""#)
+    );
+    for text in [
+        r#"{"command":"\ud800","command":"\ufffd","ignored":"\udc00"}"#,
+        r#"{"command":"\ufffd","nested":{"command":"\ud800"}}"#,
+        r#"{"command":"\ud83d\ude03 \\ud800"}"#,
+    ] {
+        assert!(parse_launch_body(text).unwrap().1.is_none(), "{text}");
+    }
+    assert!(parse_launch_body(r#"{"command":"\ud800",}"#).is_err());
+}
+
+#[cfg(test)]
+#[test]
+fn queue_surrogate_source_keeps_code_units_and_normalizes_equivalent_escapes() {
+    let (body, raw) = parse_command_source(
+        r#"{"content":"first","co\u006etent":"\u0061 \uD800 \ufffd"}"#,
+        "content",
+    )
+    .unwrap();
+    assert_eq!(body["content"], "a \u{fffd} \u{fffd}");
+    assert_eq!(raw, Some(format!(r#""a \ud800 {}""#, '\u{fffd}')));
+    assert!(
+        parse_command_source(r#"{"content":"\ufffd","ignored":"\ud800"}"#, "content")
+            .unwrap()
+            .1
+            .is_none()
+    );
+}
+
+pub fn create_chat_queue_routes(
+    registry: Rc<ChatRegistry>,
+    queries: Rc<dyn ChatExecutionQueries>,
+    commands: Rc<QueueCommands>,
+) -> RouteMap<Route> {
+    let read = Route::new(Default::default(), move |_, url, _| {
+        let registry = registry.clone();
+        let queries = queries.clone();
+        async move { read_queue(&registry, queries.as_ref(), &url).await }
+    });
+    let write = |command| {
+        let commands = commands.clone();
+        queue_write_route(async move |body, raw_content| {
+            write_queue(&commands, command, body, raw_content).await
+        })
+    };
+    let create = {
+        let commands = commands.clone();
+        queue_entry_create_route(async move |input, raw_content| {
+            commands.create(input, raw_content).await
+        })
+    };
+    RouteMap::from([
+        ("/api/v1/chats/queue".into(), [(Method::GET, read)].into()),
+        (
+            "/api/v1/chats/queue/entries".into(),
+            [
+                (Method::POST, create),
+                (Method::PUT, write(QueueCommand::Replace)),
+                (Method::DELETE, write(QueueCommand::Delete)),
+            ]
+            .into(),
+        ),
+        (
+            "/api/v1/chats/queue/entries/move".into(),
+            [(Method::PUT, write(QueueCommand::Move))].into(),
+        ),
+        (
+            "/api/v1/chats/queue/clear".into(),
+            [(Method::POST, write(QueueCommand::Clear))].into(),
+        ),
+        (
+            "/api/v1/chats/queue/pause".into(),
+            [(Method::POST, write(QueueCommand::Pause))].into(),
+        ),
+        (
+            "/api/v1/chats/queue/resume".into(),
+            [(Method::POST, write(QueueCommand::Resume))].into(),
+        ),
+    ])
+}
+
+fn queue_write_route(
+    write: impl AsyncFn(&Value, Option<String>) -> RouteResult + 'static,
+) -> Route {
+    let write = Rc::new(write);
+    Route::new(Default::default(), move |request, _, context| {
+        let write = write.clone();
+        async move {
+            let (body, raw_content) =
+                read_json_body_with(request, |text| parse_command_source(text, "content")).await?;
+            if let Err(error) = context.assert_current() {
+                return command_error(&error);
+            }
+            write(&body, raw_content)
+                .await
+                .or_else(|error| queue_error(error.as_ref()))
+        }
+    })
+    .workspace_mutation()
+}
+
+fn queue_entry_create_route(
+    create: impl AsyncFn(
+        QueueEntryCreateCommandRequest,
+        Option<String>,
+    ) -> ExecutionOperationResult<QueueEntryResponse>
+    + 'static,
+) -> Route {
+    queue_write_route(async move |body, raw_content| {
+        let mut input = parse_queue_entry_create_command_request(body).map_err(validation)?;
+        validate_attachments(&mut input.images)?;
+        Ok(json_response(
+            StatusCode::ACCEPTED,
+            &create(input, raw_content).await?,
+        )?)
+    })
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct QueueReadResponse<'a> {
+    success: bool,
+    chat_id: &'a str,
+    control: ClientChatExecutionControlState,
+}
+
+async fn read_queue(
+    registry: &ChatRegistry,
+    queries: &dyn ChatExecutionQueries,
+    url: &Url,
+) -> RouteResult {
+    let chat_id = url
+        .query_pairs()
+        .find_map(|(key, value)| (key == "chatId").then_some(value));
+    let Some(chat_id) = chat_id.as_deref().filter(|chat_id| !chat_id.is_empty()) else {
+        return Ok(json_error(
+            "chatId query parameter is required",
+            400.0,
+            None,
+            None,
+            None,
+        )?
+        .map(Some));
+    };
+    if !registry.has_chat(chat_id) {
+        return Ok(json_error(
+            "Session not found",
+            404.0,
+            Some("SESSION_NOT_FOUND"),
+            None,
+            None,
+        )?
+        .map(Some));
+    }
+    let control = queries.read_chat_execution_control(chat_id).await?;
+    Ok(json_response(
+        StatusCode::OK,
+        &QueueReadResponse {
+            success: true,
+            chat_id,
+            control: to_client_chat_execution_control_state(&control),
+        },
+    )?)
+}
+
+#[derive(Clone, Copy)]
+enum QueueCommand {
+    Replace,
+    Delete,
+    Move,
+    Clear,
+    Pause,
+    Resume,
+}
+
+async fn write_queue(
+    commands: &Rc<QueueCommands>,
+    command: QueueCommand,
+    body: &Value,
+    raw_content: Option<String>,
+) -> RouteResult {
+    use QueueCommand::*;
+    match command {
+        Replace => {
+            let input = parse_queue_entry_replace_command_request(body).map_err(validation)?;
+            Ok(json_response(
+                StatusCode::OK,
+                &commands.replace(input, raw_content).await?,
+            )?)
+        }
+        Delete => {
+            let input = parse_queue_entry_delete_command_request(body).map_err(validation)?;
+            Ok(json_response(
+                StatusCode::OK,
+                &commands.delete(input).await?,
+            )?)
+        }
+        Move => {
+            let input = parse_queue_entry_move_command_request(body).map_err(validation)?;
+            Ok(json_response(
+                StatusCode::OK,
+                &commands.move_entry(input).await?,
+            )?)
+        }
+        Clear | Pause => {
+            let input = parse_queue_mutation_request(body).map_err(validation)?;
+            let action = if matches!(command, Clear) {
+                QueueAction::Clear
+            } else {
+                QueueAction::Pause
+            };
+            Ok(json_response(
+                StatusCode::OK,
+                &commands.mutate(input.chat_id, action).await?,
+            )?)
+        }
+        Resume => {
+            let input = parse_queue_resume_request(body).map_err(validation)?;
+            Ok(json_response(
+                StatusCode::OK,
+                &commands
+                    .mutate(
+                        input.chat_id,
+                        QueueAction::Resume {
+                            pause_id: input.pause_id,
+                        },
+                    )
+                    .await?,
+            )?)
+        }
+    }
+}
+
+pub fn create_chat_run_routes(
+    registry: Rc<ChatRegistry>,
+    commands: Rc<SessionCommands>,
+    handoffs: Rc<HandoffCommands>,
+) -> RouteMap<Route> {
+    let post = Route::new(Default::default(), move |request, mut url, context| {
+        let registry = registry.clone();
+        let commands = commands.clone();
+        let handoffs = handoffs.clone();
+        async move {
+            // Routing stripped the mount prefix, but Location is relative to the browser request.
+            url.set_path(request.uri().path());
+            let (parts, mut body) = request.into_parts();
+            let (value, raw_command) =
+                read_json_body_with(Request::from_parts(parts, &mut body), parse_launch_body)
+                    .await?;
+            let result = async {
+                let mut input = parse_agent_run_command_request(&value).map_err(validation)?;
+                validate_attachments(&mut input.images)?;
+                if input.handoff.is_some() {
+                    body.disable_idle_timeout();
+                }
+                run_chat(
+                    &registry,
+                    &commands,
+                    &handoffs,
+                    &url,
+                    input,
+                    raw_command,
+                    context,
+                )
+                .await
+            }
+            .await;
+            match result {
+                Ok(reply) => Ok(reply),
+                Err(error) => command_error_with_control(error.as_ref()),
+            }
+        }
+    })
+    .workspace_mutation();
+    RouteMap::from([("/api/v1/chats/run".into(), [(Method::POST, post)].into())])
+}
+
+async fn run_chat(
+    registry: &ChatRegistry,
+    commands: &Rc<SessionCommands>,
+    handoffs: &Rc<HandoffCommands>,
+    url: &Url,
+    input: AgentRunCommandRequest,
+    raw_command: Option<String>,
+    context: HttpRouteContext,
+) -> RouteResult {
+    let chat_id = input.chat_id.clone();
+    let result = if input.handoff.is_some() {
+        context.assert_current()?;
+        handoffs.submit_run(input, raw_command).await?
+    } else {
+        commands
+            .support
+            .with_chat_mutation_locks(std::slice::from_ref(&chat_id), {
+                let commands = commands.clone();
+                move |deadline| async move {
+                    context.assert_current()?;
+                    commands
+                        .submit_direct_run_locked(input, raw_command, deadline)
+                        .await
+                }
+            })
+            .await?
+    };
+    let relationships = result.chat.as_option().map_or_else(
+        || relationships(registry, chat_id.as_str()),
+        |chat| PartialChatRelationships {
+            parent_chat_id: chat.parent_chat_id.clone().into(),
+            lineage: chat.lineage.clone().into(),
+        },
+    );
+    let location = receipt_location(url, &result.accepted.chat_id, &result.accepted.turn_id)?;
+    #[derive(Serialize)]
+    struct RunReply {
+        #[serde(flatten)]
+        accepted: AgentTurnAcknowledgement,
+        #[serde(skip_serializing_if = "OptionalNullable::is_absent")]
+        chat: OptionalNullable<ProjectedChatListEntry>,
+        #[serde(flatten)]
+        relationships: PartialChatRelationships,
+    }
+    let chat = if result.chat.is_absent() {
+        OptionalNullable::ABSENT
+    } else {
+        result
+            .chat
+            .as_option()
+            .cloned()
+            .map(ProjectedChatListEntry)
+            .into()
+    };
+    let mut reply = json_response(
+        StatusCode::ACCEPTED,
+        &RunReply {
+            accepted: result.accepted,
+            chat,
+            relationships,
+        },
+    )?;
+    reply.headers_mut().insert(LOCATION, location);
+    Ok(reply)
+}
+
+fn receipt_location(
+    url: &Url,
+    chat_id: &garcon_contract::chat_id::ChatId,
+    turn_id: &str,
+) -> Result<HeaderValue, Box<dyn Error>> {
+    let mut receipt = url.join("turn-receipt")?;
+    receipt
+        .query_pairs_mut()
+        .append_pair("chatId", chat_id.as_str())
+        .append_pair("turnId", turn_id);
+    Ok(HeaderValue::from_str(
+        &receipt[url::Position::BeforePath..],
+    )?)
+}
+
+fn relationships(registry: &ChatRegistry, chat_id: &str) -> PartialChatRelationships {
+    let chat = registry.get_chat(chat_id);
+    PartialChatRelationships {
+        parent_chat_id: chat
+            .as_ref()
+            .and_then(|chat| chat.parent_chat_id.clone())
+            .into(),
+        lineage: chat.and_then(|chat| chat.lineage).into(),
+    }
+}
+
+pub fn create_chat_clear_routes(service: Rc<TranscriptClearService>) -> RouteMap<Route> {
+    clear_routes(async move |request, signal| service.clear(request, signal).await)
+}
+
+fn clear_routes(
+    clear: impl AsyncFn(
+        garcon_contract::chat_clear::ClearChatRequest,
+        tokio_util::sync::CancellationToken,
+    ) -> Result<garcon_contract::chat_clear::ClearChatResponse, Box<dyn Error>>
+    + 'static,
+) -> RouteMap<Route> {
+    let clear = Rc::new(clear);
+    let post = Route::new(Default::default(), move |request, _, _| {
+        let clear = clear.clone();
+        async move {
+            let signal = request.body().cancellation().clone();
+            let body = read_json_body(request).await?;
+            let outcome = async {
+                let input = parse_clear_chat_request(&body).map_err(validation)?;
+                Ok(json_response(StatusCode::OK, &clear(input, signal).await?)?)
+            }
+            .await;
+            outcome.or_else(|error: Box<dyn Error>| unknown_error_response(error.as_ref()))
+        }
+    })
+    .workspace_mutation();
+    RouteMap::from([("/api/v1/chats/clear".into(), [(Method::POST, post)].into())])
+}
+
+#[cfg(test)]
+mod clear_tests;
+#[cfg(test)]
+mod queue_entry_tests;
+
+fn validation(
+    error: garcon_contract::command_request_validation::CommandRequestValidationError,
+) -> DomainError {
+    DomainError::new_validation(error.to_string())
+}
+
+fn command_error(error: &(dyn Error + 'static)) -> RouteResult {
+    let validation = error
+        .downcast_ref::<CommandValidationError>()
+        .or_else(|| {
+            error
+                .downcast_ref::<CommandExecutionControlError>()
+                .map(|error| &error.validation)
+        })
+        .or_else(|| {
+            error
+                .downcast_ref::<StartProjectUnavailableError>()
+                .map(|error| &error.validation)
+        });
+    if let Some(error) = validation {
+        return Ok(json_error(
+            &error.message,
+            f64::from(error.status),
+            Some(error.code.as_str()),
+            Some(error.retryable),
+            None,
+        )?
+        .map(Some));
+    }
+    if let Some(error) = error.downcast_ref::<AgentIntegrationError>() {
+        let status = match error.code {
+            AgentIntegrationErrorCode::SESSION_BUSY => Some(409.0),
+            AgentIntegrationErrorCode::UNAVAILABLE => Some(503.0),
+            AgentIntegrationErrorCode::TIMEOUT => Some(504.0),
+            _ => None,
+        };
+        if let Some(status) = status {
+            return Ok(json_error(
+                &error.message,
+                status,
+                Some(error.code.as_str()),
+                Some(error.retryable),
+                None,
+            )?
+            .map(Some));
+        }
+    }
+    unknown_error_response(error)
+}
+
+fn command_error_with_control(error: &(dyn Error + 'static)) -> RouteResult {
+    if let Some(error) = error.downcast_ref::<CommandExecutionControlError>() {
+        control_error(
+            &error.validation.message,
+            error.validation.code,
+            error.validation.status,
+            error.validation.retryable,
+            &error.control,
+        )
+    } else {
+        command_error(error)
+    }
+}
+
+fn queue_error(error: &(dyn Error + 'static)) -> RouteResult {
+    let with_control = error
+        .downcast_ref::<QueueEntryMutationError>()
+        .map(|err| (&err.domain, &err.control))
+        .or_else(|| {
+            error
+                .downcast_ref::<QueuePauseChangedError>()
+                .map(|err| (&err.domain, &err.control))
+        });
+    match with_control {
+        Some((domain, control)) => control_error(
+            &domain.message,
+            domain.code,
+            domain.status,
+            domain.retryable,
+            control,
+        ),
+        None => command_error(error),
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ControlErrorResponse<'a> {
+    success: bool,
+    error: &'a str,
+    error_code: &'static str,
+    retryable: bool,
+    control: ClientChatExecutionControlState,
+}
+
+fn control_error(
+    error: &str,
+    error_code: ErrorCode,
+    status: u16,
+    retryable: bool,
+    control: &StoredChatExecutionControlState,
+) -> RouteResult {
+    Ok(json_response(
+        StatusCode::from_u16(status)?,
+        &ControlErrorResponse {
+            success: false,
+            error,
+            error_code: error_code.as_str(),
+            retryable,
+            control: to_client_chat_execution_control_state(control),
+        },
+    )?)
+}

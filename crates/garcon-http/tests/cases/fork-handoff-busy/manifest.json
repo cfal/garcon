@@ -1,0 +1,11 @@
+{
+  "module": "crates/garcon-http/tests/oracles/fork-handoff-busy.ts",
+  "tests": [],
+  "inputs": "crates/garcon-http/tests/inputs/fork-handoff-busy.jsonl",
+  "guards": [],
+  "jsonArguments": [],
+  "bunVersion": "1.4.3",
+  "notCaptured": [],
+  "cases": 3,
+  "sha256": "79c89221cb81e298159201d3bbe05f870a3f8ee7e8176eea151d2f9a117b354f"
+}

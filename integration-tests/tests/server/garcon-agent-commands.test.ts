@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ChatRegistrySnapshot } from '../../../server/controller/chats/registry-contracts.js';
+import type { ChatRegistrySnapshot } from '../../../legacy/server/controller/chats/registry-contracts.js';
 import type { ChatMessagesMessage } from '../../../common/ws-events.js';
 import type { PreamblesMutationResponse, PreamblesSnapshot } from '../../../common/preambles.js';
 import type { ApiProviderCatalogEntry } from '../../../common/api-providers.js';
@@ -19,6 +19,16 @@ async function waitForOutcome(fixture: IntegrationFixture, chatId: string, type:
   const notice = messagesOfType(event.messages, 'transcript-notice').find((message) => message.detail?.type === type);
   if (!notice?.detail || notice.detail.type !== type) throw new Error('Missing action outcome');
   return notice.detail;
+}
+
+async function waitForAssistantTerminal(fixture: IntegrationFixture, chatId: string, content: string, cursor: number) {
+  const reply = await fixture.client.waitForEvent(
+    (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === chatId
+      && event.messages.some(({ message }) => message.type === 'assistant-message' && message.content === content),
+    'final assistant message', { afterIndex: cursor },
+  );
+  const afterIndex = fixture.client.events().lastIndexOf(reply) + 1;
+  expect((await fixture.client.waitForTurnTerminal(chatId, undefined, { afterIndex })).type).toBe('agent-run-finished');
 }
 
 describe('assistant start and schedule commands', () => {
@@ -75,8 +85,15 @@ describe('assistant start and schedule commands', () => {
           projectPath: fixture.dirs.project, parentChatId: source, lineage: null,
           preambleSelection: { revision: 0, orderedPreambleIds: [] },
         });
+        const childTerminal = await fixture.client.waitForTurnTerminal(outcome.chatId, undefined, { afterIndex: cursor });
+        expect(childTerminal.type).toBe('agent-run-finished');
+        await fixture.client.waitForProcessing(outcome.chatId, false, { afterIndex: cursor });
       }
-      await fixture.fakeProviders.openAi.waitForRequest({ lastUserText: garconCommandResultContent(outcome) });
+      const commandResult = garconCommandResultContent(outcome);
+      await fixture.fakeProviders.openAi.waitForRequest({ lastUserText: commandResult });
+      if (selection !== 'native-only') {
+        await waitForAssistantTerminal(fixture, source, `echo:${commandResult}`, cursor);
+      }
       await fixture.restartGarcon();
       expect((await fixture.client.listChats()).sessions).toHaveLength(selection === 'native-only' ? 1 : 2);
       expect(userContents((await fixture.client.getMessages(source)).messages)).toEqual([prompt]);
@@ -86,7 +103,7 @@ describe('assistant start and schedule commands', () => {
     });
   }, 60_000);
 
-  test.each([false, true])('resolves provider display names before child admission (ambiguous: %s)', async (ambiguous) => {
+  test.each([['false', false], ['true', true]] as const)('resolves provider display names before child admission (ambiguous: %s)', async (_label, ambiguous) => {
     await withIntegrationFixture(`agent-command-provider-name-${ambiguous}`, async (fixture) => {
       const agent = fixture.directAgents.openAi;
       if (ambiguous) await fixture.client.createOpenAiProvider(fixture.fakeProviders.openAi.baseUrl);
@@ -148,9 +165,13 @@ describe('assistant start and schedule commands', () => {
         .toEqual(['Schedule the synthetic action.', '<garcon-schedule-action />']);
       expect((await fixture.client.listChats()).sessions).toHaveLength(1);
       expect((await fixture.client.getScheduledPrompts()).prompts).toEqual([]);
+      if (process.env.GARCON_TEST_TRACE_DIR) {
+        await waitForAssistantTerminal(fixture, source, 'Scheduled action complete.', cursor);
+        await fixture.client.ping();
+      }
     });
   }, 120_000);
-  test.each([false, true])('creates one independent child with persisted parentage and schedules wrapped input in the source chat (held acknowledgment: %s)', async (holdAcknowledgment) => {
+  test.each([['false', false], ['true', true]] as const)('creates one independent child with persisted parentage and schedules wrapped input in the source chat (held acknowledgment: %s)', async (_label, holdAcknowledgment) => {
     await withIntegrationFixture(`agent-command-creation-${holdAcknowledgment}`, async (fixture) => {
       const agent = fixture.directAgents.openAi;
       const source = fixture.newChatId();
@@ -206,6 +227,17 @@ describe('assistant start and schedule commands', () => {
       ]);
       expect(startResult.lastUserText).toBe(expectedStartResult);
       expect(scheduleResult.lastUserText).toBe(expectedScheduleResult);
+      if (!holdAcknowledgment && process.env.GARCON_TEST_TRACE_DIR) {
+        const acknowledgments = await Promise.all([expectedStartResult, expectedScheduleResult].map((result) =>
+          fixture.client.waitForEvent(
+            (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === source
+              && event.messages.some(({ message }) => message.type === 'assistant-message' && message.content === `echo:${result}`),
+            'private action result acknowledged', { afterIndex: cursor },
+          )));
+        const afterIndex = Math.max(...acknowledgments.map((event) => fixture.client.events().lastIndexOf(event))) + 1;
+        await fixture.client.waitForTurnTerminal(source, undefined, { afterIndex });
+        await fixture.client.ping();
+      }
       await fixture.restartGarcon();
       expect((await fixture.client.listChats()).sessions.find((chat) => chat.id === startOutcome.chatId)?.parentChatId)
         .toEqual(source);
@@ -241,6 +273,13 @@ describe('assistant start and schedule commands', () => {
       const persisted: ChatRegistrySnapshot = JSON.parse(await readFile(join(fixture.dirs.workspace, 'chats.json'), 'utf8'));
       const registry = persisted.sessions[outcome.chatId]!;
       expect(registry.preambleSelection).toEqual({ revision: 0, orderedPreambleIds: [] });
+      if (process.env.GARCON_TEST_TRACE_DIR) {
+        await Promise.all([
+          waitForAssistantTerminal(fixture, source, `echo:${garconCommandResultContent(outcome)}`, cursor),
+          fixture.client.waitForTurnTerminal(outcome.chatId, undefined, { afterIndex: cursor }),
+        ]);
+        await fixture.client.ping();
+      }
     });
   }, 60_000);
 });

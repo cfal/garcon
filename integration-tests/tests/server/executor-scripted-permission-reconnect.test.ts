@@ -1,10 +1,11 @@
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
 import type { ChatProcessingUpdatedMessage } from '../../../common/ws-events.js';
-import { tcpLinkProxy } from '../../../server/remote/__tests__/tcp-link-proxy.js';
+import { tcpLinkProxy } from '../../../legacy/server/remote/__tests__/tcp-link-proxy.js';
 import { messagesOfType } from '../../support/chat-assertions.js';
 import { runCli } from '../../support/cli-fixture.js';
 import { withTimeout } from '../../support/deferred.js';
+import { remoteBackendsForTrace } from '../../support/execution-backend.js';
 import { waitForExecutorReconnect } from '../../support/executor-link.js';
 import { waitForBulk } from '../../support/executor-bulk-fixture.js';
 import { claudeText, claudeToolUse } from '../../support/fake-claude-model.js';
@@ -12,7 +13,7 @@ import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { liveClaudeStartRequest } from '../../support/live-claude.js';
 import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
 
-for (const executionBackend of ['remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const executionBackend of remoteBackendsForTrace()) {
   test(`an answer sent during a link blip waits for the executor and reaches a real Claude permission once (${executionBackend})`, async () => {
     const environment = await startScriptedClaudeTestEnvironment();
     let proxy: Awaited<ReturnType<typeof tcpLinkProxy>> | undefined;

@@ -11,7 +11,11 @@
         "typescript-eslint": "^8.71.2",
       },
     },
-    "cli": {
+    "common": {
+      "name": "@garcon/common",
+      "version": "0.1.0",
+    },
+    "legacy/cli": {
       "name": "@garcon/cli",
       "version": "0.1.0",
       "bin": {
@@ -24,22 +28,7 @@
         "@types/bun": "^1.4.3",
       },
     },
-    "common": {
-      "name": "@garcon/common",
-      "version": "0.1.0",
-    },
-    "native": {
-      "name": "garcon-native",
-      "version": "0.4.2",
-      "dependencies": {
-        "@tauri-apps/api": "2.12.4",
-      },
-      "devDependencies": {
-        "@tauri-apps/cli": "2.12.4",
-        "happy-dom": "^21.0.4",
-      },
-    },
-    "server": {
+    "legacy/server": {
       "name": "@garcon/server",
       "version": "0.1.0",
       "dependencies": {
@@ -74,7 +63,7 @@
         "@types/proper-lockfile": "4.1.4",
       },
     },
-    "server-agents/amp": {
+    "legacy/server-agents/amp": {
       "name": "@garcon/server-agent-amp",
       "version": "0.1.0",
       "dependencies": {
@@ -87,7 +76,7 @@
         "typescript": "^6.0.3",
       },
     },
-    "server-agents/antigravity": {
+    "legacy/server-agents/antigravity": {
       "name": "@garcon/server-agent-antigravity",
       "version": "0.1.0",
       "dependencies": {
@@ -100,7 +89,7 @@
         "typescript": "^6.0.3",
       },
     },
-    "server-agents/claude": {
+    "legacy/server-agents/claude": {
       "name": "@garcon/server-agent-claude",
       "version": "0.1.0",
       "dependencies": {
@@ -114,7 +103,7 @@
         "typescript": "^6.0.3",
       },
     },
-    "server-agents/codex": {
+    "legacy/server-agents/codex": {
       "name": "@garcon/server-agent-codex",
       "version": "0.1.0",
       "dependencies": {
@@ -130,7 +119,7 @@
         "typescript": "^6.0.3",
       },
     },
-    "server-agents/common": {
+    "legacy/server-agents/common": {
       "name": "@garcon/server-agent-common",
       "version": "0.1.0",
       "dependencies": {
@@ -142,7 +131,7 @@
         "typescript": "^6.0.3",
       },
     },
-    "server-agents/cursor": {
+    "legacy/server-agents/cursor": {
       "name": "@garcon/server-agent-cursor",
       "version": "0.1.0",
       "dependencies": {
@@ -155,7 +144,7 @@
         "typescript": "^6.0.3",
       },
     },
-    "server-agents/direct-anthropic-compatible": {
+    "legacy/server-agents/direct-anthropic-compatible": {
       "name": "@garcon/server-agent-direct-anthropic-compatible",
       "version": "0.1.0",
       "dependencies": {
@@ -168,7 +157,7 @@
         "typescript": "^6.0.3",
       },
     },
-    "server-agents/direct-openai-compatible": {
+    "legacy/server-agents/direct-openai-compatible": {
       "name": "@garcon/server-agent-direct-openai-compatible",
       "version": "0.1.0",
       "dependencies": {
@@ -181,7 +170,7 @@
         "typescript": "^6.0.3",
       },
     },
-    "server-agents/direct-openai-responses-compatible": {
+    "legacy/server-agents/direct-openai-responses-compatible": {
       "name": "@garcon/server-agent-direct-openai-responses-compatible",
       "version": "0.1.0",
       "dependencies": {
@@ -194,7 +183,7 @@
         "typescript": "^6.0.3",
       },
     },
-    "server-agents/factory": {
+    "legacy/server-agents/factory": {
       "name": "@garcon/server-agent-factory",
       "version": "0.1.0",
       "dependencies": {
@@ -207,7 +196,7 @@
         "typescript": "^6.0.3",
       },
     },
-    "server-agents/interface": {
+    "legacy/server-agents/interface": {
       "name": "@garcon/server-agent-interface",
       "version": "0.1.0",
       "dependencies": {
@@ -218,7 +207,7 @@
         "typescript": "^6.0.3",
       },
     },
-    "server-agents/opencode": {
+    "legacy/server-agents/opencode": {
       "name": "@garcon/server-agent-opencode",
       "version": "0.1.0",
       "dependencies": {
@@ -233,7 +222,7 @@
         "typescript": "^6.0.3",
       },
     },
-    "server-agents/pi": {
+    "legacy/server-agents/pi": {
       "name": "@garcon/server-agent-pi",
       "version": "0.1.0",
       "dependencies": {
@@ -246,7 +235,7 @@
         "typescript": "^6.0.3",
       },
     },
-    "server-agents/shell": {
+    "legacy/server-agents/shell": {
       "name": "@garcon/server-agent-shell",
       "version": "0.1.0",
       "dependencies": {
@@ -257,6 +246,27 @@
       "devDependencies": {
         "@types/bun": "^1.4.3",
         "typescript": "^6.0.3",
+      },
+    },
+    "native": {
+      "name": "garcon-native",
+      "version": "0.4.2",
+      "dependencies": {
+        "@tauri-apps/api": "2.12.4",
+      },
+      "devDependencies": {
+        "@tauri-apps/cli": "2.12.4",
+        "happy-dom": "^21.0.4",
+      },
+    },
+    "parity": {
+      "name": "@garcon/parity",
+      "version": "0.1.0",
+      "dependencies": {
+        "@garcon/common": "workspace:*",
+      },
+      "devDependencies": {
+        "@types/bun": "^1.4.3",
       },
     },
     "web": {
@@ -520,39 +530,41 @@
 
     "@floating-ui/utils": ["@floating-ui/utils@0.2.12", "", {}, "sha512-HpCo8tmWzLVad5s2d19EhAz5zqrrQ6s69qd6moPMQvkOuSwDT1YgRfWSVuc4ennqrgv3OHppiOGMQ7oC13yIww=="],
 
-    "@garcon/cli": ["@garcon/cli@workspace:cli"],
+    "@garcon/cli": ["@garcon/cli@workspace:legacy/cli"],
 
     "@garcon/common": ["@garcon/common@workspace:common"],
 
-    "@garcon/server": ["@garcon/server@workspace:server"],
+    "@garcon/parity": ["@garcon/parity@workspace:parity"],
 
-    "@garcon/server-agent-amp": ["@garcon/server-agent-amp@workspace:server-agents/amp"],
+    "@garcon/server": ["@garcon/server@workspace:legacy/server"],
 
-    "@garcon/server-agent-antigravity": ["@garcon/server-agent-antigravity@workspace:server-agents/antigravity"],
+    "@garcon/server-agent-amp": ["@garcon/server-agent-amp@workspace:legacy/server-agents/amp"],
 
-    "@garcon/server-agent-claude": ["@garcon/server-agent-claude@workspace:server-agents/claude"],
+    "@garcon/server-agent-antigravity": ["@garcon/server-agent-antigravity@workspace:legacy/server-agents/antigravity"],
 
-    "@garcon/server-agent-codex": ["@garcon/server-agent-codex@workspace:server-agents/codex"],
+    "@garcon/server-agent-claude": ["@garcon/server-agent-claude@workspace:legacy/server-agents/claude"],
 
-    "@garcon/server-agent-common": ["@garcon/server-agent-common@workspace:server-agents/common"],
+    "@garcon/server-agent-codex": ["@garcon/server-agent-codex@workspace:legacy/server-agents/codex"],
 
-    "@garcon/server-agent-cursor": ["@garcon/server-agent-cursor@workspace:server-agents/cursor"],
+    "@garcon/server-agent-common": ["@garcon/server-agent-common@workspace:legacy/server-agents/common"],
 
-    "@garcon/server-agent-direct-anthropic-compatible": ["@garcon/server-agent-direct-anthropic-compatible@workspace:server-agents/direct-anthropic-compatible"],
+    "@garcon/server-agent-cursor": ["@garcon/server-agent-cursor@workspace:legacy/server-agents/cursor"],
 
-    "@garcon/server-agent-direct-openai-compatible": ["@garcon/server-agent-direct-openai-compatible@workspace:server-agents/direct-openai-compatible"],
+    "@garcon/server-agent-direct-anthropic-compatible": ["@garcon/server-agent-direct-anthropic-compatible@workspace:legacy/server-agents/direct-anthropic-compatible"],
 
-    "@garcon/server-agent-direct-openai-responses-compatible": ["@garcon/server-agent-direct-openai-responses-compatible@workspace:server-agents/direct-openai-responses-compatible"],
+    "@garcon/server-agent-direct-openai-compatible": ["@garcon/server-agent-direct-openai-compatible@workspace:legacy/server-agents/direct-openai-compatible"],
 
-    "@garcon/server-agent-factory": ["@garcon/server-agent-factory@workspace:server-agents/factory"],
+    "@garcon/server-agent-direct-openai-responses-compatible": ["@garcon/server-agent-direct-openai-responses-compatible@workspace:legacy/server-agents/direct-openai-responses-compatible"],
 
-    "@garcon/server-agent-interface": ["@garcon/server-agent-interface@workspace:server-agents/interface"],
+    "@garcon/server-agent-factory": ["@garcon/server-agent-factory@workspace:legacy/server-agents/factory"],
 
-    "@garcon/server-agent-opencode": ["@garcon/server-agent-opencode@workspace:server-agents/opencode"],
+    "@garcon/server-agent-interface": ["@garcon/server-agent-interface@workspace:legacy/server-agents/interface"],
 
-    "@garcon/server-agent-pi": ["@garcon/server-agent-pi@workspace:server-agents/pi"],
+    "@garcon/server-agent-opencode": ["@garcon/server-agent-opencode@workspace:legacy/server-agents/opencode"],
 
-    "@garcon/server-agent-shell": ["@garcon/server-agent-shell@workspace:server-agents/shell"],
+    "@garcon/server-agent-pi": ["@garcon/server-agent-pi@workspace:legacy/server-agents/pi"],
+
+    "@garcon/server-agent-shell": ["@garcon/server-agent-shell@workspace:legacy/server-agents/shell"],
 
     "@humanfs/core": ["@humanfs/core@0.19.2", "", { "dependencies": { "@humanfs/types": "^0.15.0" } }, "sha512-UhXNm+CFMWcbChXywFwkmhqjs3PRCmcSa/hfBgLIb7oQ5HNb1wS0icWsGtSAUNgefHeI+eBrA8I1fxmbHsGdvA=="],
 

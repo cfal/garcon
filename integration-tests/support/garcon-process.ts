@@ -3,6 +3,8 @@ import { join } from 'node:path';
 import { BoundedLog } from './bounded-log.js';
 import { Deferred, withTimeout } from './deferred.js';
 import { fixtureAuthToken, prepareFixtureAuth } from './fixture-auth.js';
+import { linuxUptimeTicks } from './fixture-strays.js';
+import { recordSuiteLaunch } from './suite-launch-evidence.js';
 
 const SERVER_READY_PATTERN = /Started at (http:\/\/[^\s]+)/;
 const LOG_CAPACITY = 2_000;
@@ -88,21 +90,36 @@ export async function pumpLines(
   }
 }
 
+export function controllerLaunch(repoRoot: string) {
+  const controller = process.env.GARCON_TEST_CONTROLLER ?? 'original';
+  if (controller === 'original') return { controller, command: [process.execPath, 'legacy/server/main.ts'] };
+  const releaseBinary = join(repoRoot, 'target/release/garcon-server');
+  if (controller === 'rust') {
+    return {
+      controller,
+      command: [process.env.GARCON_TEST_RUST_CONTROLLER_BINARY ?? releaseBinary],
+    };
+  }
+  throw new Error(`Unknown controller: ${controller}`);
+}
+
 export class GarconProcess {
   readonly #child: GarconChild;
   readonly #logs = new BoundedLog<string>(LOG_CAPACITY);
   readonly #stdoutPump: Promise<void>;
   readonly #stderrPump: Promise<void>;
   #baseUrl = '';
+  #startedAt = 0;
   #authToken: string | null = null;
   #credentials: { username: string; password: string } | null = null;
   #expectedExit = false;
   #unexpectedExit: string | null = null;
   #exitCode: number | null = null;
+  #crashedAtTicks: number | null = null;
 
   private constructor(
     child: GarconChild,
-    ready: Deferred<string>,
+    ready: Deferred<{ baseUrl: string; startedAt: number }>,
     redactedEnvironment: Record<string, string>,
   ) {
     this.#child = child;
@@ -113,7 +130,7 @@ export class GarconProcess {
       if (match) {
         const clientUrl = new URL(match[1]);
         clientUrl.hostname = '127.0.0.1';
-        ready.resolve(clientUrl.href.replace(/\/$/, ''));
+        ready.resolve({ baseUrl: clientUrl.href.replace(/\/$/, ''), startedAt: performance.now() });
       }
     };
     const captureLine = (line: string) => {
@@ -131,7 +148,8 @@ export class GarconProcess {
   }
 
   static async start(options: GarconProcessOptions): Promise<GarconProcess> {
-    const ready = new Deferred<string>();
+    const ready = new Deferred<{ baseUrl: string; startedAt: number }>();
+    const launch = controllerLaunch(options.repoRoot);
     const environment = isolatedEnvironment(options.homeDir, options.environment);
     await mkdir(environment.TMPDIR, { recursive: true });
     const credentials = options.authentication === 'existing' ? null : await prepareFixtureAuth(options.configDir);
@@ -140,8 +158,7 @@ export class GarconProcess {
       : ['--workspace-dir', options.workspaceDir];
     const child = Bun.spawn({
       cmd: [
-        process.execPath,
-        'server/main.ts',
+        ...launch.command,
         '--port',
         String(options.port ?? 0),
         '--bind-address',
@@ -165,11 +182,14 @@ export class GarconProcess {
     );
 
     try {
-      instance.#baseUrl = await withTimeout(
+      await recordSuiteLaunch('controller', launch.controller);
+      const started = await withTimeout(
         ready.promise,
         options.startupTimeoutMs ?? 20_000,
         () => `Timed out waiting for Garcon startup.\n${instance.describeLogs()}`,
       );
+      instance.#baseUrl = started.baseUrl;
+      instance.#startedAt = started.startedAt;
       if (credentials) instance.#authToken = await fixtureAuthToken(instance.#baseUrl, credentials);
       instance.#credentials = credentials;
       return instance;
@@ -181,6 +201,10 @@ export class GarconProcess {
 
   get baseUrl(): string {
     return this.#baseUrl;
+  }
+
+  get startedAt(): number {
+    return this.#startedAt;
   }
 
   get authToken(): string | null {
@@ -195,6 +219,11 @@ export class GarconProcess {
 
   get logs(): readonly string[] {
     return this.#logs.values();
+  }
+
+  /** When crash() killed this process, in process start-time ticks; null otherwise. */
+  get crashedAtTicks(): number | null {
+    return this.#crashedAtTicks;
   }
 
   get isRunning(): boolean {
@@ -231,6 +260,7 @@ export class GarconProcess {
   async crash(): Promise<void> {
     if (this.#exitCode !== null) return;
     this.#expectedExit = true;
+    this.#crashedAtTicks = linuxUptimeTicks();
     this.#child.kill('SIGKILL');
     await withTimeout(
       this.#child.exited,

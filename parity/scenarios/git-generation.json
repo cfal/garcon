@@ -1,0 +1,21 @@
+{
+  "name": "git-generation",
+  "description": "Commit messages use staged data from the repository executor; Git names use the saved title model.",
+  "server": {
+    "projectFixture": "git",
+    "modelFixture": "openai-sse-git",
+    "files": { "workspace/workspace-version.json": "{\"version\":10}" }
+  },
+  "steps": [
+    { "name": "invalid-name", "http": { "method": "POST", "path": "/api/v1/git/generate-name", "json": { "previousName": "old" } } },
+    { "name": "invalid-query", "http": { "method": "POST", "path": "/api/v1/git/generate-name?executorId=local", "json": { "description": "Synthetic", "previousName": "old" } } },
+    { "name": "invalid-commit-input", "http": { "method": "POST", "path": "/api/v1/git/generate-commit-message", "json": { "project": "{{projectDir}}", "files": [] } } },
+    { "name": "bad-agent", "http": { "method": "POST", "path": "/api/v1/git/generate-commit-message", "json": { "project": "{{projectDir}}", "files": ["example.txt"], "agentId": false } } },
+    { "name": "bad-reasoning-mode", "http": { "method": "POST", "path": "/api/v1/git/generate-commit-message", "json": { "project": "{{projectDir}}", "files": ["example.txt"], "thinkingMode": "unknown" } } },
+    { "name": "no-staged-changes", "http": { "method": "POST", "path": "/api/v1/git/generate-commit-message", "json": { "project": "{{projectDir}}", "files": ["example.txt"] } } },
+    { "name": "stage-change", "http": { "method": "POST", "path": "/api/v1/git/stage-paths", "json": { "project": "{{projectDir}}", "paths": ["example.txt"], "mode": "stage" } } },
+    { "name": "unavailable-repository", "http": { "method": "POST", "path": "/api/v1/git/generate-commit-message", "json": { "executorId": "33333333-3333-4333-8333-333333333333", "project": "{{projectDir}}", "files": ["example.txt"] } } },
+    { "name": "commit-message", "http": { "method": "POST", "path": "/api/v1/git/generate-commit-message", "json": { "project": "{{projectDir}}", "files": ["example.txt"] } } },
+    { "name": "branch-name", "http": { "method": "POST", "path": "/api/v1/git/generate-name", "json": { "description": "Synthetic branch", "previousName": "old-fixture" } } }
+  ]
+}

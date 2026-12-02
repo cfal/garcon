@@ -4,9 +4,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { buildSessionProjection, type SessionEntry } from '@earendil-works/pi-coding-agent';
 import { rejectionOf } from '../../support/promise-assertions.js';
-import { EventLoopSteps } from '../../../server-agents/common/src/shared/event-loop.js';
-import { loadPiChatMessages } from '../../../server-agents/pi/src/agents/pi/history-loader.js';
-import { projectPiHistory, type PiSessionEntry } from '../../../server-agents/pi/src/agents/pi/session-projection.js';
+import { EventLoopSteps } from '../../../legacy/server-agents/common/src/shared/event-loop.js';
+import { loadPiChatMessages } from '../../../legacy/server-agents/pi/src/agents/pi/history-loader.js';
+import { projectPiHistory, type PiSessionEntry } from '../../../legacy/server-agents/pi/src/agents/pi/session-projection.js';
 
 const at = '2026-01-01T00:00:00.000Z';
 function entry(id: string, parentId: string | null | undefined, fields: PiSessionEntry): PiSessionEntry {

@@ -87,7 +87,7 @@ await Promise.all(workspaceRoots.map(resetNonIsolatedDependencies));
 
 const installRoots = [
   repositoryRoot,
-  path.join(repositoryRoot, "server"),
+  path.join(repositoryRoot, "legacy/server"),
   path.join(repositoryRoot, "web"),
 ];
 for (const installRoot of installRoots) {

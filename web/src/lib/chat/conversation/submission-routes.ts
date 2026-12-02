@@ -23,6 +23,7 @@ type RouteDeps = Pick<
 	| 'chatState'
 	| 'composerState'
 	| 'lifecycle'
+	| 'trackTurnReply'
 	| 'conversationUi'
 	| 'startupCoordinator'
 	| 'scrollToBottom'
@@ -268,12 +269,14 @@ export async function submitDraftRoute(
 		submission.clientMessageId,
 	);
 	deps.startupCoordinator.beginLocalStartup(chatId);
+	const pendingReply = deps.trackTurnReply(chatId);
 	try {
 		const response = await submission.submit();
 		deps.chatState.markOptimisticUserInputDelivered(context.chatId, submission.clientMessageId);
 		deps.sessions.applyStartEntry(response.chat);
-		if (response.status === 'accepted') deps.lifecycle.beginTurn(chatId);
-		else deps.startupCoordinator.completeStartup(chatId);
+		if (!pendingReply.apply(response)) {
+			deps.startupCoordinator.completeStartup(chatId);
+		}
 		return 'accepted';
 	} catch (error) {
 		console.error('[SessionController] Failed to start chat:', error);
@@ -290,6 +293,8 @@ export async function submitDraftRoute(
 				refreshUnavailableProject(deps, context, failure);
 			},
 		});
+	} finally {
+		pendingReply.dispose();
 	}
 }
 
@@ -314,11 +319,12 @@ export async function submitRunRoute(
 		context,
 		submission.clientMessageId,
 	);
+	const pendingReply = deps.trackTurnReply(context.chatId);
 	try {
 		const response = await submission.submit();
 		deps.chatState.markOptimisticUserInputDelivered(context.chatId, submission.clientMessageId);
 		deps.chatState.clearResendExclusions();
-		deps.lifecycle.beginTurn(context.chatId);
+		pendingReply.apply(response);
 		if (response.tagMutation) {
 			void deps.sessions.observeCommandTagMutation(context.chatId, response.tagMutation);
 		}
@@ -334,6 +340,8 @@ export async function submitRunRoute(
 			refreshControl: () => queue.settleControlRefresh(queue.startControlRefresh(context.chatId)),
 			onRejected: (failure) => refreshUnavailableProject(deps, context, failure),
 		});
+	} finally {
+		pendingReply.dispose();
 	}
 }
 

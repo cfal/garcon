@@ -2,6 +2,8 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { appendFile, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isRecord } from '../../../common/json.js';
+import type { PreamblesMutationResponse, PreamblesSnapshot } from '../../../common/preambles.js';
+import type { AppliedPreambleReference } from '../../../common/transcript-notice-details.js';
 import {
   assistantContents,
   countUserContent,
@@ -17,8 +19,9 @@ import { forkAfterSourceSettles } from '../../support/fork-test-support.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import {
   LIVE_TURN_TIMEOUT_MS,
+  reloadFromNativeHistory,
   reloadUntilNativeContains,
-  reloadUntilNativeStableAfterPrompt,
+  reloadUntilNativeHasRows,
   waitForVisibleResponse,
 } from '../../support/live-agent.js';
 import {
@@ -30,6 +33,7 @@ import {
   startScriptedClaudeTestEnvironment,
   type ScriptedClaudeTestEnvironment,
 } from '../../support/scripted-claude.js';
+import { probeTranscriptLedger, transcriptLedgerPath } from '../../support/transcript-ledger-probe.js';
 
 describe('scripted Claude persistence', () => {
   let environment: ScriptedClaudeTestEnvironment | undefined;
@@ -92,6 +96,319 @@ describe('scripted Claude persistence', () => {
       serverEnvironment: testEnvironment.serverEnvironment,
     });
   });
+
+  test('[TLV5-PREAMBLE.03-CLAUDE-SCRIPTED-01] [TLV5-PREAMBLE.04-CLAUDE-SCRIPTED-01] sends the selected prefix once and reconstructs its receipt on Reload and native fork', async () => {
+    if (!environment) throw new Error('Scripted Claude environment was not initialized.');
+    const { model, serverEnvironment } = environment;
+    const prompt = 'Record one synthetic preamble application.';
+    const followup = 'Continue without repeating the prefix.';
+    const reply = 'CLAUDE_PREAMBLE_COMPLETE';
+    const followupReply = 'CLAUDE_PREAMBLE_FOLLOWUP';
+    model.scriptTurn([claudeText(reply)]);
+    model.scriptTurn([claudeText(followupReply)]);
+    const requestStart = model.markRequests();
+
+    await withIntegrationFixture('claude-scripted-preamble-receipt', async (fixture) => {
+      const { client, dirs, executionDirs } = fixture;
+      const chatId = fixture.newChatId();
+      const definitions = [
+        { title: 'Selected A', enabled: true, body: 'SYNTHETIC_PREAMBLE_A \u{10437}' },
+        { title: 'Selected B', enabled: false, body: 'SYNTHETIC_PREAMBLE_B {{chat_id}}' },
+      ];
+      let revision = (await client.get<PreamblesSnapshot>('/api/v1/preambles')).revision;
+      const selected: AppliedPreambleReference[] = [];
+      for (const { title, enabled, body } of definitions) {
+        const { snapshot } = await client.post<PreamblesMutationResponse>('/api/v1/preambles', {
+          expectedRevision: revision,
+          preamble: { title, enabled, content: body, scope: { type: 'global' } },
+        });
+        revision = snapshot.revision;
+        const preamble = snapshot.preambles.find((entry) => entry.title === title);
+        if (!preamble) throw new Error(`The catalog did not save ${title}.`);
+        selected.unshift({ id: preamble.id, title });
+      }
+
+      const initial = await client.startChat({
+        ...liveClaudeStartRequest({
+          chatId, projectPath: executionDirs.project, command: prompt, permissionMode: 'bypassPermissions',
+        }),
+        orderedPreambleIds: selected.map(({ id }) => id),
+      });
+      expect((await client.waitForTurnTerminal(chatId, initial.turnId, { timeoutMs: LIVE_TURN_TIMEOUT_MS })).type)
+        .toBe('agent-run-finished');
+      const follow = await client.runChat(liveClaudeRunRequest({
+        chatId, command: followup, permissionMode: 'bypassPermissions',
+      }));
+      expect((await client.waitForTurnTerminal(chatId, follow.turnId, { timeoutMs: LIVE_TURN_TIMEOUT_MS })).type)
+        .toBe('agent-run-finished');
+
+      // The CLI prepends its own attribution reminder before Garcon's input.
+      const providerInputs = model.requestsSince(requestStart).map(({ lastUserText }) =>
+        lastUserText.replace(/^(?:<system-reminder>[\s\S]*?<\/system-reminder>\n\n)*/u, ''));
+      const [a, b] = definitions.map(({ body }) => body.replace('{{chat_id}}', chatId));
+      expect(providerInputs).toEqual([
+        `<garcon-preambles version="1">\n${b}\n\n${a}\n</garcon-preambles>\n\n<!-- garcon-preamble-input --> ${prompt}`,
+        followup,
+      ]);
+      const assertApplied = (page: Awaited<ReturnType<GarconTestClient['getMessages']>>) => {
+        expect(userContents(page.messages)).toEqual([prompt, followup]);
+        expect(assistantContents(page.messages)).toEqual([reply, followupReply]);
+        const notices = page.messages.filter(({ message }) => message.type === 'transcript-notice'
+          && message.detail?.type === 'preamble-application');
+        expect(notices).toEqual([expect.objectContaining({
+          message: expect.objectContaining({ detail: { type: 'preamble-application', preambles: selected } }),
+        })]);
+        const firstInput = page.messages.find(({ message }) => message.type === 'user-message'
+          && message.content === prompt);
+        expect(firstInput?.ordinal).toBe(notices[0]!.ordinal + 1);
+        expect(JSON.stringify(page.messages)).not.toContain('SYNTHETIC_PREAMBLE_');
+      };
+
+      const before = await client.getMessages(chatId);
+      assertApplied(before);
+      await reloadUntilNativeContains(fixture, chatId, followupReply);
+      const reloaded = await client.getMessages(chatId);
+      expect(reloaded.transcriptViewId).not.toBe(before.transcriptViewId);
+      assertApplied(reloaded);
+
+      const forkId = fixture.newChatId();
+      await forkAfterSourceSettles(fixture, chatId, forkId);
+      const fork = await client.getMessages(forkId);
+      expect(fork.transcriptViewId).not.toBe(reloaded.transcriptViewId);
+      assertApplied(fork);
+      const [sourceSession, forkSession] = await Promise.all([chatId, forkId].map((id) =>
+        waitForPersistedNativeSession({ directories: dirs, chatId: id, agentId: 'claude' })));
+      expect(forkSession.agentSessionId).not.toBe(sourceSession.agentSessionId);
+      model.assertSettled();
+    }, { serverEnvironment });
+  }, 60_000);
+
+  test('[TLV5-L10.02-CLAUDE-SCRIPTED-01] reloads the current Claude binding without duplicating the frozen handoff prefix', async () => {
+    if (!environment) throw new Error('Scripted Claude environment was not initialized.');
+    const { model, serverEnvironment } = environment;
+    const originalPrompt = 'Synthetic input for the former owner.';
+    const originalReply = `echo:${originalPrompt}`;
+    const prompt = 'Synthetic input for the current owner.';
+    const reply = 'CLAUDE_AFTER_HANDOFF';
+    const nativeOnly = 'CLAUDE_CURRENT_NATIVE_ONLY';
+    model.scriptTurn([claudeText(reply)]);
+
+    await withIntegrationFixture('claude-scripted-reload-frozen-prefix', async (fixture) => {
+      const { client, dirs, executionDirs } = fixture;
+      const chatId = fixture.newChatId();
+      const first = await client.startDirectChat({
+        chatId,
+        content: originalPrompt,
+        projectPath: executionDirs.project,
+        agent: fixture.directAgents.openAi,
+      });
+      expect((await client.waitForTurnTerminal(chatId, first.turnId)).type).toBe('agent-run-finished');
+      const older = await client.getMessages(chatId);
+      expect(userContents(older.messages)).toEqual([originalPrompt]);
+      expect(assistantContents(older.messages)).toEqual([originalReply]);
+
+      const owner = (await client.listChats()).sessions.find((chat) => chat.id === chatId);
+      if (!owner?.agentOwnershipEpoch) throw new Error('The original binding was not established.');
+      const { agentId, model: targetModel, permissionMode, thinkingMode, agentSettings } =
+        liveClaudeStartRequest({ chatId, projectPath: executionDirs.project, command: prompt });
+      const handoff = await client.runChat({
+        clientRequestId: crypto.randomUUID(),
+        clientMessageId: crypto.randomUUID(),
+        chatId,
+        command: prompt,
+        handoff: {
+          expectedAgentOwnershipEpoch: owner.agentOwnershipEpoch,
+          target: { agentId, model: targetModel, permissionMode, thinkingMode, agentSettings },
+        },
+      });
+      expect((await client.waitForTurnTerminal(chatId, handoff.turnId, { timeoutMs: LIVE_TURN_TIMEOUT_MS })).type)
+        .toBe('agent-run-finished');
+      const before = await client.getMessages(chatId);
+      expect(before.transcriptViewId).toBe(older.transcriptViewId);
+      expect(userContents(before.messages)).toEqual([originalPrompt, prompt]);
+      expect(assistantContents(before.messages)).toEqual([originalReply, reply]);
+      const request = model.requests().at(-1);
+      expect(request?.lastUserText).toContain(originalPrompt);
+      expect(request?.lastUserText).toContain(originalReply);
+      expect(request?.lastUserText).toEndWith(prompt);
+
+      const binding = await waitForPersistedNativeSession({ directories: dirs, chatId, agentId: 'claude' });
+      const path = binding.nativeSession?.value.path;
+      if (typeof path !== 'string') throw new Error('Claude did not establish a native history file.');
+      await appendFile(path, `${JSON.stringify({
+        type: 'assistant',
+        sessionId: binding.agentSessionId,
+        uuid: '00000000-0000-4000-8000-000000000011',
+        cwd: executionDirs.project,
+        timestamp: '2099-01-01T00:00:00.000Z',
+        message: { role: 'assistant', content: [{ type: 'text', text: nativeOnly }] },
+      })}\n`, 'utf8');
+
+      expect(await client.getMessages(chatId)).toEqual(before);
+      await reloadUntilNativeContains(fixture, chatId, nativeOnly);
+      const after = await client.getMessages(chatId);
+      expect(after.transcriptViewId).not.toBe(before.transcriptViewId);
+      expect(userContents(after.messages)).toEqual([originalPrompt, prompt]);
+      expect(assistantContents(after.messages)).toEqual([originalReply, reply, nativeOnly]);
+      expect(after.messages.slice(0, older.messages.length).map(({ message }) => message))
+        .toEqual(older.messages.map(({ message }) => message));
+      const afterBinding = await waitForPersistedNativeSession({ directories: dirs, chatId, agentId: 'claude' });
+      expect(afterBinding.agentSessionId).toBe(binding.agentSessionId);
+      expect(afterBinding.nativeSession).toEqual(binding.nativeSession);
+      model.assertSettled();
+    }, { serverEnvironment });
+  }, 60_000);
+
+  test('[TLV5-L10.02-CLAUDE-SCRIPTED-02] reloads only the current Claude session after switching away and back', async () => {
+    if (!environment) throw new Error('Scripted Claude environment was not initialized.');
+    const { model, serverEnvironment } = environment;
+    const first = 'Synthetic input to the retired Claude session.';
+    const firstReply = 'CLAUDE_RETIRED_REPLY';
+    const middle = 'Synthetic input to the intermediate provider.';
+    const middleReply = 'DIRECT_INTERMEDIATE_REPLY';
+    const last = 'Synthetic input to the current Claude session.';
+    const lastReply = 'CLAUDE_CURRENT_REPLY';
+    const retiredOnly = 'CLAUDE_OLD_EXTERNAL_WRITE';
+    const currentOnly = 'CLAUDE_CURRENT_EXTERNAL_WRITE';
+
+    await withIntegrationFixture('claude-reload-current-binding', async (fixture) => {
+      const { client, dirs, executionDirs } = fixture;
+      const chatId = fixture.newChatId();
+      const projectPath = executionDirs.project;
+      const target = liveClaudeStartRequest({
+        chatId, projectPath, command: first, permissionMode: 'bypassPermissions',
+      });
+      model.scriptTurn([claudeText(firstReply)]);
+      const firstCursor = client.markEvents();
+      const initial = await client.startChat(target);
+      await waitForVisibleResponse({
+        fixture, chatId, turnId: initial.turnId, marker: firstReply, afterIndex: firstCursor,
+      });
+      const retired = await waitForPersistedNativeSession({ directories: dirs, chatId, agentId: 'claude' });
+      const retiredPath = retired.nativeSession?.value.path;
+      if (typeof retiredPath !== 'string') throw new Error('The retired Claude history has no native path.');
+      await waitForClaudeNativeReply(retiredPath, firstReply);
+
+      const direct = fixture.directAgents.anthropic;
+      const middleCursor = client.markEvents();
+      const held = fixture.fakeProviders.anthropic.holdNext({ model: direct.provider.model });
+      let intermediate;
+      try {
+        intermediate = await client.handoffDirectChat({ chatId, content: middle, agent: direct });
+        await held.received;
+      } finally {
+        held.releaseText(middleReply);
+      }
+      await waitForVisibleResponse({
+        fixture, chatId, turnId: intermediate.turnId, marker: middleReply, afterIndex: middleCursor,
+      });
+      const { chat } = await client.getChatSnapshot(chatId, 0);
+      const { agentId, model: targetModel, permissionMode, thinkingMode, agentSettings } = target;
+      await client.post('/api/v1/chats/agent-handoff', {
+        chatId, clientRequestId: crypto.randomUUID(),
+        handoff: {
+          expectedAgentOwnershipEpoch: chat.agentOwnershipEpoch,
+          target: { agentId, model: targetModel, permissionMode, thinkingMode, agentSettings },
+        },
+      });
+      const frozen = await client.getMessages(chatId);
+      const prefix = frozen.messages.filter(({ message }) => message.type !== 'transcript-notice')
+        .map(({ message }, index) => ({ ordinal: index + 1, message }));
+      expect(prefix.map(({ message }) => message.type)).toEqual([
+        'user-message', 'assistant-message', 'agent-switch',
+        'user-message', 'assistant-message', 'agent-switch',
+      ]);
+
+      model.scriptTurn([claudeText(lastReply)]);
+      const lastCursor = client.markEvents();
+      const continued = await client.runChat(liveClaudeRunRequest({
+        chatId, command: last, permissionMode: 'bypassPermissions',
+      }));
+      await waitForVisibleResponse({
+        fixture, chatId, turnId: continued.turnId, marker: lastReply, afterIndex: lastCursor,
+      });
+      const current = await waitForPersistedNativeSession({ directories: dirs, chatId, agentId: 'claude' });
+      const currentPath = current.nativeSession?.value.path;
+      if (typeof currentPath !== 'string') throw new Error('The current Claude history has no native path.');
+      expect(current.agentSessionId).not.toBe(retired.agentSessionId);
+      expect(currentPath).not.toBe(retiredPath);
+      await waitForClaudeNativeReply(currentPath, lastReply);
+
+      for (const [path, sessionId, text, uuid] of [
+        [retiredPath, retired.agentSessionId, retiredOnly, '00000000-0000-4000-8000-000000000021'],
+        [currentPath, current.agentSessionId, currentOnly, '00000000-0000-4000-8000-000000000022'],
+      ] as const) {
+        await appendFile(path, `${JSON.stringify({
+          type: 'assistant', sessionId, uuid, cwd: projectPath,
+          timestamp: '2099-01-01T00:00:00.000Z',
+          message: { role: 'assistant', content: [{ type: 'text', text }] },
+        })}\n`, 'utf8');
+      }
+      const before = await client.getMessages(chatId);
+      expect(before.transcriptViewId).toBe(frozen.transcriptViewId);
+      expect(assistantContents(before.messages)).toEqual([firstReply, middleReply, lastReply]);
+
+      await reloadFromNativeHistory(fixture, chatId);
+      const after = await client.getMessages(chatId);
+      expect(after.transcriptViewId).not.toBe(before.transcriptViewId);
+      expect(after.messages.slice(0, prefix.length)).toEqual(prefix);
+      expect(userContents(after.messages)).toEqual([first, middle, last]);
+      expect(assistantContents(after.messages)).toEqual([firstReply, middleReply, lastReply, currentOnly]);
+      const rows = probeTranscriptLedger(transcriptLedgerPath(dirs.workspace, chatId));
+      expect(rows.map(({ ordinal }) => ordinal)).toEqual(rows.map((_, index) => index + 1));
+      expect(rows.filter(({ kind }) => kind === 'session')).toHaveLength(1);
+      const afterBinding = await waitForPersistedNativeSession({ directories: dirs, chatId, agentId: 'claude' });
+      expect(afterBinding.agentSessionId).toBe(current.agentSessionId);
+      expect(afterBinding.nativeSession).toEqual(current.nativeSession);
+      model.assertSettled();
+    }, { serverEnvironment });
+  }, 120_000);
+
+  test('[TLV5-FORK.03-CLAUDE-SCRIPTED-01] seeds a materialized fork from native history ahead of the source ledger', async () => {
+    if (!environment) throw new Error('Scripted Claude environment was not initialized.');
+    const { model, serverEnvironment } = environment;
+    const prompt = 'Start a synthetic source for native fork.';
+    const reply = 'CLAUDE_FORK_LIVE_REPLY';
+    const nativeOnly = 'CLAUDE_FORK_NATIVE_ONLY';
+    model.scriptTurn([claudeText(reply)]);
+
+    await withIntegrationFixture('claude-scripted-fork-native-seed', async (fixture) => {
+      const { client, dirs, executionDirs } = fixture;
+      const chatId = fixture.newChatId();
+      const started = await client.startChat(liveClaudeStartRequest({
+        chatId, command: prompt, projectPath: executionDirs.project, permissionMode: 'bypassPermissions',
+      }));
+      expect((await client.waitForTurnTerminal(chatId, started.turnId, { timeoutMs: LIVE_TURN_TIMEOUT_MS })).type)
+        .toBe('agent-run-finished');
+      const binding = await waitForPersistedNativeSession({ directories: dirs, chatId, agentId: 'claude' });
+      const path = binding.nativeSession?.value.path;
+      if (typeof path !== 'string') throw new Error('Claude did not establish a native history file.');
+      const before = await client.getMessages(chatId);
+      expect(assistantContents(before.messages)).toEqual([reply]);
+      await appendFile(path, `${JSON.stringify({
+        type: 'assistant',
+        sessionId: binding.agentSessionId,
+        uuid: '00000000-0000-4000-8000-000000000012',
+        cwd: executionDirs.project,
+        timestamp: '2099-01-01T00:00:00.000Z',
+        message: { role: 'assistant', content: [{ type: 'text', text: nativeOnly }] },
+      })}\n`, 'utf8');
+
+      const childId = fixture.newChatId();
+      await forkAfterSourceSettles(fixture, chatId, childId);
+      const childBinding = await waitForPersistedNativeSession({ directories: dirs, chatId: childId, agentId: 'claude' });
+      expect(childBinding.agentSessionId).not.toBe(binding.agentSessionId);
+      const childPath = childBinding.nativeSession?.value.path;
+      if (typeof childPath !== 'string') throw new Error('The materialized fork has no native history file.');
+      expect(await readFile(childPath, 'utf8')).toContain(nativeOnly);
+      const child = await client.getMessages(childId);
+      expect(child.transcriptViewId).not.toBe(before.transcriptViewId);
+      expect(userContents(child.messages)).toEqual([prompt]);
+      expect(assistantContents(child.messages)).toEqual([reply, nativeOnly]);
+      expect(await client.getMessages(chatId)).toEqual(before);
+      model.assertSettled();
+    }, { serverEnvironment });
+  }, 60_000);
 
   test('preserves parallel tool branches through reload, fork, and resume', async () => {
     if (!environment) throw new Error('Scripted Claude environment was not initialized.');
@@ -229,7 +546,9 @@ describe('scripted Claude persistence', () => {
         marker: reply,
         afterIndex: cursor,
       });
-      await reloadUntilNativeStableAfterPrompt(fixture, chatId, prompt);
+      await reloadUntilNativeHasRows(fixture, chatId, (rows) =>
+        userContents(rows).includes(prompt) && assistantContents(rows).includes(reply),
+      'the baseline prompt and reply before adding provider rows');
 
       const binding = await waitForPersistedNativeSession({
         directories: fixture.dirs,
@@ -473,7 +792,11 @@ describe('scripted Claude persistence', () => {
       const liveQueuedPrompt = live.messages.find((entry) =>
         entry.message.type === 'user-message' && entry.message.content === queuedPrompt);
       if (!liveQueuedPrompt) throw new Error('Live queued prompt was not committed.');
-      const reloaded = await reloadUntilNativeStableAfterPrompt(fixture, chatId, queuedPrompt);
+      const reloaded = await reloadUntilNativeHasRows(fixture, chatId, (rows) => {
+        const replies = assistantContents(rows);
+        return userContents(rows).includes(queuedPrompt)
+          && replies.includes(sourceReply) && replies.includes(queuedReply);
+      }, 'the queued prompt and both scripted replies');
       const reloadedQueuedPrompt = reloaded.messages.find((entry) =>
         entry.message.type === 'user-message' && entry.message.content === queuedPrompt);
       if (!reloadedQueuedPrompt) throw new Error('Reloaded queued prompt was not imported.');
@@ -491,6 +814,23 @@ describe('scripted Claude persistence', () => {
 
 function marker(label: string): string {
   return `SCRIPTED_CLAUDE_${label}_${crypto.randomUUID().replaceAll('-', '')}`;
+}
+
+async function waitForClaudeNativeReply(path: string, reply: string): Promise<void> {
+  const file = Bun.file(path);
+  const deadline = Date.now() + LIVE_TURN_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    if (await file.exists() && (await file.text()).split('\n').slice(0, -1).some((line) => {
+      if (line.length === 0) return false;
+      const entry: unknown = JSON.parse(line);
+      return isRecord(entry) && entry.type === 'assistant'
+        && isRecord(entry.message) && Array.isArray(entry.message.content)
+        && entry.message.content.some((part: unknown) =>
+          isRecord(part) && part.type === 'text' && part.text === reply);
+    })) return;
+    await Bun.sleep(25);
+  }
+  throw new Error(`Claude did not persist ${reply} in its native history.`);
 }
 
 function expectToolTurn(

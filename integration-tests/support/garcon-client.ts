@@ -116,6 +116,12 @@ import {
 import { Deferred, withTimeout } from './deferred.js';
 import { INTEGRATION_ANTHROPIC_API_KEY } from './anthropic-test-contract.js';
 import { INTEGRATION_OPENAI_API_KEY } from './openai-test-contract.js';
+import type { ClientTrace } from '../../parity/src/trace-sink.js';
+import type { Json } from '../../parity/src/wildcard.js';
+
+const traceDirectory = process.env.GARCON_TEST_TRACE_DIR;
+const traceTools = traceDirectory ? await import('../../parity/src/trace-sink.js') : null;
+if (traceTools) await traceTools.installTraceTestContext();
 
 export interface HttpExchange {
   method: string;
@@ -210,9 +216,14 @@ export interface GarconTestClientOptions {
   executorId?: string;
   authToken?: string | null;
   createWebSocket?: (url: string, protocols: string[]) => GarconWebSocket;
+  traceAfterControllerRestart?: boolean;
+  beforeConnect?: (client: GarconTestClient) => Promise<void>;
+  traceServerTimeZone?: string;
   redactSensitiveDiagnostics?: boolean;
   requestTimeoutMs?: number;
 }
+
+type RequestTraceOptions = { trace?: 'omit' };
 
 export type CommittedUserInputMessage = ChatMessagesMessage;
 
@@ -331,6 +342,7 @@ export class GarconTestClient {
   readonly #createWebSocket: (url: string, protocols: string[]) => GarconWebSocket;
   readonly #redactSensitiveDiagnostics: boolean;
   readonly #requestTimeoutMs: number;
+  readonly #trace: ClientTrace | undefined;
   readonly #exchanges: HttpExchange[] = [];
   readonly #eventRecords: EventRecord[] = [];
   readonly #waiters = new Set<EventWaiter>();
@@ -345,11 +357,15 @@ export class GarconTestClient {
     this.#createWebSocket = options.createWebSocket ?? ((url, protocols) => new WebSocket(url, protocols));
     this.#redactSensitiveDiagnostics = options.redactSensitiveDiagnostics === true;
     this.#requestTimeoutMs = options.requestTimeoutMs ?? REQUEST_TIMEOUT_MS;
+    if (traceDirectory && traceTools) {
+      this.#trace = new traceTools.ClientTrace(traceDirectory, new URL(baseUrl).origin, this.#authToken,
+        (value) => redact(value) as Json, options.traceServerTimeZone);
+    }
   }
 
   static async connect(baseUrl: string, options: GarconTestClientOptions = {}): Promise<GarconTestClient> {
     const client = new GarconTestClient(baseUrl, options);
-    await client.reconnect();
+    await client.#connectSocket(options.traceAfterControllerRestart, options.beforeConnect);
     return client;
   }
 
@@ -357,7 +373,7 @@ export class GarconTestClient {
     return this.#baseUrl;
   }
 
-  fetch(path: string, init: RequestInit = {}): Promise<Response> {
+  fetch(path: string, init: RequestInit = {}, options?: RequestTraceOptions): Promise<Response> {
     if (!path.startsWith('/') || path.startsWith('//')) throw new Error('Fixture requests require an app-relative path');
     const url = new URL(this.#baseUrl + path);
     if (url.origin !== new URL(this.#baseUrl).origin) throw new Error('Fixture requests must stay on the controller origin');
@@ -365,10 +381,11 @@ export class GarconTestClient {
     if (this.#authToken && !headers.has('Authorization')) headers.set('Authorization', `Bearer ${this.#authToken}`);
     const timeout = AbortSignal.timeout(this.#requestTimeoutMs);
     const signal = init.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
-    return fetch(url, { ...init, headers, signal }).catch((error: unknown) => {
+    const send = (options: RequestInit) => fetch(url, { ...options, headers, signal }).catch((error: unknown) => {
       if (!timeout.aborted || init.signal?.aborted) throw error;
       throw new Error(`${init.method ?? 'GET'} ${url.pathname} did not respond within ${this.#requestTimeoutMs} ms`, { cause: error });
     });
+    return this.#trace && options?.trace !== 'omit' ? this.#trace.http(url, init, headers, send) : send(init);
   }
 
   markEvents(): number {
@@ -401,10 +418,16 @@ export class GarconTestClient {
   }
 
   async reconnect(): Promise<void> {
+    await this.#connectSocket();
+  }
+
+  async #connectSocket(afterControllerRestart?: boolean, beforeConnect?: GarconTestClientOptions['beforeConnect']): Promise<void> {
     await this.#waitForReceives();
     this.assertProtocolHealthy();
     if (this.#socket && this.#socket.readyState === WEB_SOCKET_OPEN) return;
     const wsUrl = this.#baseUrl.replace(/^http/, 'ws') + '/ws';
+    this.#trace?.reconnect(afterControllerRestart);
+    if (beforeConnect) await beforeConnect(this);
     const socket = this.#createWebSocket(wsUrl, webSocketProtocolsForAuth(this.#authToken));
     this.#socket = socket;
     const opened = new Deferred<void>();
@@ -412,7 +435,7 @@ export class GarconTestClient {
     socket.addEventListener('error', () => opened.reject(new Error(`WebSocket failed to connect: ${wsUrl}`)));
     socket.addEventListener('message', (event) => {
       if (this.#socket !== socket) return;
-      this.#scheduleReceive((event as MessageEvent).data);
+      this.#scheduleReceive(socket, (event as MessageEvent).data);
     });
     await withTimeout(opened.promise, 10_000, () => `Timed out connecting WebSocket: ${wsUrl}`);
   }
@@ -775,17 +798,17 @@ export class GarconTestClient {
 
   async waitForSearchPhase(
     phases: readonly TranscriptSearchPhase[],
-    options: { timeoutMs: number },
+    options: { timeoutMs: number; matches?: (status: TranscriptSearchStatusResponse) => boolean } & RequestTraceOptions,
   ): Promise<TranscriptSearchStatusResponse> {
     const deadline = Date.now() + options.timeoutMs;
     let last: TranscriptSearchStatusResponse | null = null;
     while (Date.now() < deadline) {
-      last = await this.get<TranscriptSearchStatusResponse>('/api/v1/chats/search/status');
-      if (phases.includes(last.phase)) return last;
+      last = await this.request<TranscriptSearchStatusResponse>('GET', '/api/v1/chats/search/status', undefined, options);
+      if (phases.includes(last.phase) && (options.matches?.(last) ?? true)) return last;
       await Bun.sleep(250);
     }
     throw new Error(
-      `Search phase ${JSON.stringify(phases)} not reached. Last: ${JSON.stringify(last)}`,
+      `Timed out waiting for search phase ${JSON.stringify(phases)} to match. Last: ${JSON.stringify(last)}`,
     );
   }
 
@@ -950,11 +973,11 @@ export class GarconTestClient {
     };
   }
 
-  async ping(): Promise<WsPongMessage> {
+  async ping(options: { trace?: 'omit' } = {}): Promise<WsPongMessage> {
     const clientRequestId = crypto.randomUUID();
     const sentAt = Date.now();
     const afterIndex = this.markEvents();
-    this.sendWs(new WsPingRequest(clientRequestId, sentAt));
+    this.sendWs(new WsPingRequest(clientRequestId, sentAt), options);
     return await this.waitForEvent(
       (message): message is WsPongMessage =>
         message.type === 'ws-pong' && message.clientRequestId === clientRequestId,
@@ -1197,8 +1220,8 @@ export class GarconTestClient {
     })), this.#redactSensitiveDiagnostics), null, 2);
   }
 
-  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const { response, parsed } = await this.requestRaw(method, path, body);
+  private async request<T>(method: string, path: string, body?: unknown, options?: RequestTraceOptions): Promise<T> {
+    const { response, parsed } = await this.requestRaw(method, path, body, options);
     if (!response.ok) throw new GarconApiError(response.status, parsed, method, path);
     return parsed as T;
   }
@@ -1207,13 +1230,19 @@ export class GarconTestClient {
     method: string,
     path: string,
     body?: unknown,
+    options?: RequestTraceOptions,
   ): Promise<{ response: Response; parsed: unknown }> {
+    const socket = this.#socket;
+    const observeReply = options?.trace !== 'omit'
+      ? this.#trace?.beginAction(method, path, body, socket?.readyState === WEB_SOCKET_OPEN)
+      : undefined;
     const response = await this.fetch(path, {
       method,
       headers: body === undefined ? undefined : { 'content-type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
-    });
+    }, options);
     const parsed = await responseBody(response);
+    observeReply?.(response.ok, parsed, this.#socket === socket && socket?.readyState === WEB_SOCKET_OPEN);
     this.#exchanges.push({
       method,
       path,
@@ -1228,18 +1257,20 @@ export class GarconTestClient {
 
   sendTerminal(message: TerminalStreamClientMessage): void {
     if (!this.#socket || this.#socket.readyState !== WEB_SOCKET_OPEN) throw new Error('Garcon WebSocket is not connected');
+    this.#trace?.send(message);
     this.#socket.send(JSON.stringify(message));
   }
 
-  private sendWs(message: ClientWsMessage): void {
+  private sendWs(message: ClientWsMessage, options?: { trace?: 'omit' }): void {
     if (!this.#socket || this.#socket.readyState !== WEB_SOCKET_OPEN) {
       throw new Error('Garcon WebSocket is not connected');
     }
+    if (options?.trace !== 'omit') this.#trace?.send(message);
     this.#socket.send(JSON.stringify(message));
   }
 
-  #scheduleReceive(data: string | ArrayBuffer | Blob): void {
-    const task = this.#receiveMessage(data).finally(() => this.#receiveTasks.delete(task));
+  #scheduleReceive(socket: GarconWebSocket, data: string | ArrayBuffer | Blob): void {
+    const task = this.#receiveMessage(socket, data).finally(() => this.#receiveTasks.delete(task));
     this.#receiveTasks.add(task);
   }
 
@@ -1249,7 +1280,7 @@ export class GarconTestClient {
     }
   }
 
-  async #receiveMessage(data: string | ArrayBuffer | Blob): Promise<void> {
+  async #receiveMessage(socket: GarconWebSocket, data: string | ArrayBuffer | Blob): Promise<void> {
     try {
       const text = typeof data === 'string'
         ? data
@@ -1260,6 +1291,7 @@ export class GarconTestClient {
       if (!isRecord(raw)) throw new Error(`WebSocket payload is not an object: ${text}`);
       const parsed = parseServerWsMessage(raw);
       if (!parsed) throw new Error(`Unknown or malformed WebSocket payload: ${text}`);
+      if (this.#socket === socket) this.#trace?.receive(raw);
       const index = this.#eventRecords.length;
       this.#eventRecords.push({ raw, parsed, receivedAt: Date.now() });
       for (const waiter of this.#waiters) {

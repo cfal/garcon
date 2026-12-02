@@ -1,0 +1,18 @@
+{
+  "name": "handoff-continuation",
+  "description": "A provider-neutral continuation inherits the source owner and accepts the first prompt in its new chat.",
+  "server": {
+    "modelFixture": "openai-sse",
+    "files": {
+      "workspace/workspace-version.json": "{\"version\":10}",
+      "workspace/project-settings.json": "{\"features\":{\"transcriptSearch\":{\"enabled\":false}},\"chatNames\":{\"1000000000000001\":\"Synthetic source title\"}}"
+    }
+  },
+  "steps": [
+    { "name": "source-view", "http": { "method": "GET", "path": "/api/v1/chats/rows?chatId=1000000000000001" } },
+    { "name": "same-target", "http": { "method": "POST", "path": "/api/v1/chats/handoff-run", "json": { "sourceChatId": "1000000000000001", "chatId": "1000000000000001", "clientRequestId": "same-target", "clientMessageId": "same-target-input", "command": "Synthetic prompt." } } },
+    { "name": "continue", "http": { "method": "POST", "path": "/api/v1/chats/handoff-run", "json": { "sourceChatId": "1000000000000001", "chatId": "1000000000000002", "clientRequestId": "continuation", "clientMessageId": "continuation-input", "command": "Synthetic continuation." } } },
+    { "name": "continue-retry", "http": { "method": "POST", "path": "/api/v1/chats/handoff-run", "waitForModelRequest": true, "json": { "sourceChatId": "1000000000000001", "chatId": "1000000000000002", "clientRequestId": "continuation", "clientMessageId": "continuation-input", "command": "Synthetic continuation." } } },
+    { "name": "continue-conflict", "http": { "method": "POST", "path": "/api/v1/chats/handoff-run", "json": { "sourceChatId": "1000000000000001", "chatId": "1000000000000002", "clientRequestId": "continuation", "clientMessageId": "continuation-input", "command": "Different synthetic continuation." } } }
+  ]
+}

@@ -7,27 +7,18 @@ import { cliEnvironment } from '../../support/cli-environment.js';
 import {
   type IntegrationFixture,
   cliConnectionArguments,
+  spawnCli,
   withCliFixture,
 } from '../../support/cli-fixture.js';
 
 const REPO_ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const WORKSPACE = 'cli-search-integration';
 
-function marker(prefix: string): string {
-  return `${prefix}${crypto.randomUUID().replaceAll('-', '')}`;
-}
-
 async function runCli(
   fixture: IntegrationFixture,
   arguments_: readonly string[],
 ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
-  const child = Bun.spawn({
-    cmd: [
-      process.execPath,
-      'cli/main.ts',
-      ...cliConnectionArguments(fixture),
-      ...arguments_,
-    ],
+  const child = spawnCli([...cliConnectionArguments(fixture), ...arguments_], {
     cwd: REPO_ROOT,
     env: cliEnvironment({ HOME: fixture.dirs.home }),
     stdin: 'ignore',
@@ -187,12 +178,12 @@ describe('garcon-cli chat research', () => {
       await fs.mkdir(projectPath);
       const parentChatId = fixture.newChatId();
       const chatId = fixture.newChatId();
-      const firstTerm = marker('firstclause');
-      const secondTerm = marker('secondclause');
+      const firstTerm = 'syntheticfirstclause';
+      const secondTerm = 'syntheticsecondclause';
       const agent = fixture.directAgents.openAi;
       const parent = await fixture.client.startDirectChat({
         chatId: parentChatId,
-        content: marker('parentclause'),
+        content: 'syntheticparentclause',
         projectPath: fixture.executionDirs.project,
         agent,
       });

@@ -3,14 +3,15 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ReadTextResponse, SaveTextResponse } from '../../../common/file-contracts.js';
 import type { ExecutorsChangedMessage } from '../../../common/ws-events.js';
-import { tcpLinkProxy } from '../../../server/remote/__tests__/tcp-link-proxy.js';
+import { tcpLinkProxy } from '../../../legacy/server/remote/__tests__/tcp-link-proxy.js';
+import { remoteBackendsForTrace } from '../../support/execution-backend.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { waitForBulk } from '../../support/executor-bulk-fixture.js';
 
 // Matches the browser's request timeout, which the interactive budget answers within.
 const BROWSER_REQUEST_TIMEOUT_MS = 30_000;
 
-for (const executionBackend of ['remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const executionBackend of remoteBackendsForTrace()) {
   test(`a file save sent into a silent link is saved once the executor reconnects (${executionBackend})`, async () => {
     let proxy: Awaited<ReturnType<typeof tcpLinkProxy>> | undefined;
     try {
@@ -116,10 +117,11 @@ for (const executionBackend of ['remote-controller-dials', 'remote-executor-dial
         expect(stopped.outcome).toBe('interrupt-requested');
 
         // The Stop reaches the native turn once the executor reconnects, which can
-        // wait for the dialer's next attempt.
+        // wait for the dialer's next attempt. An attempt already sent into the silent
+        // link is left to time out like the ones before it, so the published failure
+        // does not depend on where the restore falls in the redial cycle.
         const reconnectCursor = client.markEvents();
         proxy!.restore();
-        proxy!.disconnect();
         await client.waitForEvent(
           (event): event is ExecutorsChangedMessage => event.type === 'executors-changed'
             && event.executors.some(executor => executor.id === client.executorId && executor.availability === 'ready'),

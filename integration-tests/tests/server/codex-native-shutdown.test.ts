@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { mkdtempDisposable, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { CodexAppServerClient } from '../../../server-agents/codex/src/agents/codex/app-server/client.js';
+import { CodexAppServerClient } from '../../../legacy/server-agents/codex/src/agents/codex/app-server/client.js';
 import { CODEX_BINARY } from '../../support/pinned-agent-binaries.js';
 
 describe('pinned Codex shutdown compatibility', () => {

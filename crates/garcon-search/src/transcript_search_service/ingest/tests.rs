@@ -1,0 +1,51 @@
+use std::{future::poll_fn, rc::Rc, task::Poll};
+
+use tokio::task::LocalSet;
+
+use crate::transcript_search_service::tests::{Logs, directory, service};
+
+use super::*;
+
+#[tokio::test]
+async fn unavailable_indexer_does_not_drain_the_entire_backlog_in_one_poll() {
+    LocalSet::new()
+        .run_until(async {
+            let dir = directory();
+            let service = service(dir.path(), Rc::new(Logs::default()));
+            service.enable(&CancellationToken::new()).await.unwrap();
+            service.indexer.retire();
+
+            let (first, replies) = {
+                let mut ingest = service.ingest.borrow_mut();
+                let replies = ["first", "second"].map(|chat_id| {
+                    let (answer, receive) = oneshot::channel();
+                    ingest.chats.insert(chat_id.into());
+                    ingest.urgent.push_back(Job {
+                        work: Work::Delete(chat_id.into()),
+                        answer,
+                    });
+                    receive
+                });
+                (ingest.next().unwrap(), replies)
+            };
+
+            let guard = DrainGuard::claim(&service, &first);
+            let mut drain =
+                std::pin::pin!(service.drain_ingest(first, service.lifecycle_token(), guard));
+            assert!(
+                poll_fn(|cx| Poll::Ready(drain.as_mut().poll(cx)))
+                    .await
+                    .is_pending()
+            );
+            drain.await;
+            for reply in replies {
+                assert!(matches!(
+                    reply.await.unwrap(),
+                    Err(SearchServiceError::Unavailable)
+                ));
+            }
+            assert_eq!(service.ingest.borrow().queued(), 0);
+            service.close().await;
+        })
+        .await;
+}

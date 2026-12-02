@@ -5,12 +5,12 @@ import { fileURLToPath } from 'node:url';
 import { parseTicketDetail, parseTicketPage } from '../../../common/ticket-responses.js';
 import { parseTicketWriteResult } from '../../../common/ticket-records.js';
 import { cliEnvironment } from '../../support/cli-environment.js';
-import { cliConnectionArguments, withCliFixture, type IntegrationFixture } from '../../support/cli-fixture.js';
+import { cliConnectionArguments, spawnCli, withCliFixture, type IntegrationFixture } from '../../support/cli-fixture.js';
 
 const REPO_ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 
 async function runCli(fixture: IntegrationFixture, args: readonly string[], body?: string) {
-  const child = Bun.spawn({ cmd: [process.execPath, 'cli/main.ts', ...cliConnectionArguments(fixture), 'ticket', ...args], cwd: REPO_ROOT,
+  const child = spawnCli([...cliConnectionArguments(fixture), 'ticket', ...args], { cwd: REPO_ROOT,
     env: cliEnvironment(),
     stdin: 'pipe', stdout: 'pipe', stderr: 'pipe' });
   if (body !== undefined) child.stdin.write(body);

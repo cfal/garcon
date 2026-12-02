@@ -1,0 +1,749 @@
+use garcon_contract::chat_modes::{PermissionMode, ThinkingMode};
+use garcon_stores::settings::SettingsStore;
+
+use super::*;
+
+const CHILD: &str = "1111111111111112";
+const MISSING: &str = "1111111111111113";
+const OVERSIZED: &str = "178372590000007231252";
+
+#[tokio::test]
+async fn scheduled_start_holds_the_chat_lock_across_the_replay_await() {
+    with_chat(async |f| {
+        let commands = &f.controller.chats().execution.start_commands;
+        let mut input: garcon_execution::start_commands::ChatStartInput =
+            garcon_contract::chat_command_contracts::parse_start_chat_command_request(
+                &f.start_input(),
+            )
+            .unwrap()
+            .into();
+        input.origin = garcon_contract::chat_command_contracts::ChatStartOrigin::Scheduled;
+        input.agent_id = "unknown-agent".into();
+        let mut start = std::pin::pin!(commands.submit_start(input));
+        assert!(futures::poll!(&mut start).is_pending());
+        let key = format!("chat:{CHILD}");
+        let lock = &commands.support.chat_mutation_lock;
+        let mut later = std::pin::pin!(lock.run_exclusive(&key, || std::future::ready(()), None));
+        assert!(futures::poll!(&mut later).is_pending());
+        let failure = start.await.unwrap_err();
+        assert!(failure.to_string().contains("Unsupported agent"));
+        later.await.unwrap();
+        f.assert_child_not_created(CHILD);
+    })
+    .await;
+}
+
+impl Fixture {
+    fn start_input(&self) -> Value {
+        json!({"origin":"interactive","clientRequestId":"start-request","clientMessageId":"start-message",
+            "chatId":CHILD,"agentId":AGENT,"projectPath":self._root.path(),"model":MODEL,
+            "agentSettings":settings(),"title":"Synthetic child","command":"Initial prompt"})
+    }
+
+    fn startup_preferences(&self) -> Rc<SettingsStore> {
+        self.controller
+            .chats()
+            .execution
+            .start_commands
+            .settings
+            .clone()
+    }
+
+    fn assert_child_not_created(&self, chat: &str) {
+        assert!(!self.controller.chats().registry().has_chat(chat));
+        assert!(
+            self.startup_preferences()
+                .snapshot()
+                .recent_agent_settings
+                .is_empty()
+        );
+    }
+
+    async fn reject_start(
+        &self,
+        input: Value,
+        expected_status: u16,
+        code: &str,
+        message: Option<&str>,
+    ) {
+        let (status, _, body) = self.http("POST", "start", input).await;
+        assert_eq!(status, expected_status, "{body}");
+        assert_eq!(body["errorCode"], code);
+        if let Some(message) = message {
+            assert_eq!(body["error"], message);
+        }
+        self.assert_child_not_created(CHILD);
+        assert_eq!(self.provider.start_count.get(), 0);
+    }
+}
+
+async fn with_chat(check: impl AsyncFnOnce(&Fixture)) {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::open(false).await;
+            check(&f).await;
+            f.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn rejects_a_nonexistent_parent_before_creating_the_child() {
+    with_chat(async |f| {
+        let mut input = f.start_input();
+        input["parentChatId"] = json!(MISSING);
+        input["origin"] = json!("cli");
+        f.reject_start(
+            input,
+            404,
+            "SESSION_NOT_FOUND",
+            Some(&format!("Parent chat not found: {MISSING}")),
+        )
+        .await;
+        assert!(f.store.existing_current_view(CHILD).unwrap().is_none());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn rejects_missing_agents_instead_of_defaulting_to_claude() {
+    with_chat(async |f| {
+        let mut input = f.start_input();
+        input.as_object_mut().unwrap().remove("agentId");
+        f.reject_start(input, 400, "VALIDATION_FAILED", Some("agentId is required"))
+            .await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn rejects_unsupported_agents_instead_of_defaulting_to_claude() {
+    with_chat(async |f| {
+        let mut input = f.start_input();
+        input["agentId"] = json!("unknown-provider");
+        input["agentSettings"]["ownerId"] = json!("unknown-provider");
+        f.reject_start(
+            input,
+            400,
+            "UNSUPPORTED_AGENT",
+            Some("Unsupported agent: unknown-provider"),
+        )
+        .await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn rejects_the_removed_options_bag_instead_of_silently_dropping_it() {
+    with_chat(async |f| {
+        let mut input = f.start_input();
+        input["options"] = json!({"images":[]});
+        f.reject_start(
+            input,
+            400,
+            "VALIDATION_FAILED",
+            Some("options is not supported"),
+        )
+        .await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn requires_request_and_message_identity() {
+    with_chat(async |f| {
+        for field in ["clientRequestId", "clientMessageId"] {
+            let mut input = f.start_input();
+            input.as_object_mut().unwrap().remove(field);
+            f.reject_start(
+                input,
+                400,
+                "VALIDATION_FAILED",
+                Some(&format!("{field} is required")),
+            )
+            .await;
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn rejects_oversized_numeric_chat_ids_before_persistence() {
+    with_chat(async |f| {
+        let mut input = f.start_input();
+        input["chatId"] = json!(OVERSIZED);
+        f.reject_start(input, 400, "VALIDATION_FAILED", None).await;
+        f.assert_child_not_created(OVERSIZED);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn rejects_image_attachments_when_the_selected_factory_model_does_not_support_images() {
+    LocalSet::new().run_until(async {
+        let root = tempfile::tempdir().unwrap();
+        let base = root.path().to_str().unwrap().to_owned();
+        let mut config = config(root.path());
+        config.auth_disabled = true;
+        config.project_base_path.clone_from(&base);
+        let provider = Rc::new(Provider::default());
+        provider.catalog_model.set(Some(("glm-5", false)));
+        let controller = Controller::start(config, Rc::new(Local::for_agent(base, &provider, "factory")))
+            .await.unwrap();
+        let (status, _, body) = http_runs::request(&controller, "POST", "start", json!({
+            "origin":"interactive", "clientRequestId":"start-request", "clientMessageId":"start-message",
+            "chatId":CHILD, "agentId":"factory", "projectPath":root.path(), "model":"glm-5",
+            "agentSettings":{"ownerId":"factory","schemaVersion":1,"values":{}},
+            "command":"Review the synthetic diagram",
+            "images":[{"data":"data:image/png;base64,abc","name":"diagram.png"}],
+        })).await;
+        assert_eq!(status, 422, "{body}");
+        assert_eq!(body["errorCode"], "UNSUPPORTED_AGENT");
+        assert_eq!(body["error"], "Attachments unsupported for agent: factory");
+        assert!(!controller.chats().registry().has_chat(CHILD));
+        assert_eq!(provider.start_count.get(), 0);
+        controller.shutdown().await.unwrap();
+    }).await;
+}
+
+#[tokio::test]
+async fn accepts_a_scalar_parent_id_and_records_server_authored_delegation_parentage() {
+    with_chat(async |f| {
+        let mut input = f.start_input();
+        input["parentChatId"] = json!(CHAT);
+        input["origin"] = json!("cli");
+        let (status, _, body) = f.http("POST", "start", input).await;
+        assert_eq!(status, 202, "{body}");
+        assert_eq!(body["chat"]["id"], CHILD);
+        assert_eq!(body["chat"]["parentChatId"], CHAT);
+        assert_eq!(body["chat"]["lineage"], Value::Null);
+        let child = f.controller.chats().registry().get_chat(CHILD).unwrap();
+        assert_eq!(
+            child.parent_chat_id.as_ref().map(ChatId::as_str),
+            Some(CHAT)
+        );
+        assert!(child.lineage.is_none());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn records_startup_recents_after_the_agent_session_starts() {
+    with_chat(async |f| {
+        let preferences = f.startup_preferences();
+        let during_launch = preferences.clone();
+        let durable = f.store.clone();
+        let project = f._root.path().to_str().unwrap().to_owned();
+        f.provider.before_start.set(Some(Box::new(move |request| {
+            assert!(during_launch.snapshot().recent_agent_settings.is_empty());
+            assert_eq!(request.context.project_path, project);
+            assert_eq!(request.context.chat_id, CHILD);
+            assert_eq!(request.prompt, "Initial prompt");
+            let rows = durable.current_rows(CHILD).unwrap();
+            assert!(rows.iter().any(|row| matches!(&row.data,
+                LedgerRowData::UserInput { detail }
+                    if detail.client_message_id.as_deref() == Some("start-message")
+                        && detail.message.content == "Initial prompt"
+            )));
+            Ok(())
+        })));
+        let (status, _, body) = f.http("POST", "start", f.start_input()).await;
+        assert_eq!(status, 202, "{body}");
+        assert_eq!(body["commandType"], "chat-start");
+        assert_eq!(body["clientRequestId"], "start-request");
+        assert_eq!(f.provider.start_count.get(), 1);
+        let saved = preferences.snapshot();
+        let [recent] = saved.recent_agent_settings.as_slice() else {
+            panic!("expected one startup selection");
+        };
+        assert_eq!(recent.agent_id, AGENT);
+        assert_eq!(recent.model, MODEL);
+        assert!(recent.api_provider_id.is_none());
+        assert!(recent.model_endpoint_id.is_none());
+        assert!(recent.model_protocol.is_none());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn publishes_session_creation_before_start_releases_its_reservation() {
+    with_chat(async |f| {
+        use super::transcript_publication::Browser;
+
+        timeout(WAIT, async {
+            let mut browser = Browser::connect(&f.controller).await;
+            browser
+                .send(json!({"type":"ws-ping","clientRequestId":"ready","sentAt":0}))
+                .await;
+            browser.next_matching(&["ws-pong"]).await;
+            let (entered, launching) = oneshot::channel();
+            let (release, held) = oneshot::channel();
+            f.provider.start.set(Some(entered));
+            f.provider.start_release.set(Some(held));
+            let watch = async {
+                let mut frames = Vec::new();
+                assert_eq!(launching.await.unwrap().chat, CHILD);
+                release.send(()).unwrap();
+                while frames.len() < 5 {
+                    let frame = browser
+                        .next_matching(&[
+                            "chat-messages",
+                            "chat-session-created",
+                            "chat-processing-updated",
+                        ])
+                        .await;
+                    if frame["chatId"] == CHILD {
+                        if frame["type"] == "chat-processing-updated" {
+                            assert_eq!(frame["phase"], "running");
+                        }
+                        frames.push(frame);
+                    }
+                }
+                assert_eq!(
+                    frames
+                        .iter()
+                        .map(|frame| frame["type"].as_str().unwrap())
+                        .collect::<Vec<_>>(),
+                    [
+                        "chat-processing-updated",
+                        "chat-messages",
+                        "chat-messages",
+                        "chat-session-created",
+                        "chat-processing-updated",
+                    ],
+                    "session creation must precede reservation release processing",
+                );
+                assert_eq!(frames[1]["firstOrdinal"], 1);
+                assert_eq!(frames[2]["firstOrdinal"], 2);
+            };
+            let ((status, _, body), ()) =
+                tokio::join!(f.http("POST", "start", f.start_input()), watch);
+            assert_eq!(status, 202, "{body}");
+        })
+        .await
+        .unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn keeps_a_successfully_started_chat_when_startup_preference_recording_fails() {
+    with_chat(async |f| {
+        let destination = f._root.path().join("workspace/project-settings.json");
+        let backup = destination.with_extension("backup");
+        let file = destination.clone();
+        let saved = backup.clone();
+        f.provider.before_start.set(Some(Box::new(move |_| {
+            if file.is_file() {
+                std::fs::rename(&file, &saved).unwrap();
+            }
+            std::fs::create_dir(file).unwrap();
+            Ok(())
+        })));
+        let (status, _, body) = f.http("POST", "start", f.start_input()).await;
+        std::fs::remove_dir(&destination).unwrap();
+        if backup.is_file() {
+            std::fs::rename(backup, destination).unwrap();
+        }
+        assert_eq!(status, 202, "{body}");
+        assert_eq!(body["success"], true);
+        assert!(f.controller.chats().registry().has_chat(CHILD));
+        assert!(
+            f.startup_preferences()
+                .snapshot()
+                .recent_agent_settings
+                .is_empty()
+        );
+        assert_eq!(f.provider.start_count.get(), 1);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn discards_the_attempted_defaults_when_agent_startup_fails() {
+    with_chat(async |f| {
+        let preferences = f.startup_preferences();
+        let before = preferences.snapshot().execution_defaults.clone();
+        f.provider
+            .before_start
+            .set(Some(Box::new(|_| Err("synthetic launch failure".into()))));
+        let (status, _, body) = f.http("POST", "start", f.start_input()).await;
+        assert_eq!(status, 500, "{body}");
+        assert_eq!(body["error"], "Internal server error");
+        assert_eq!(f.provider.start_count.get(), 1);
+        f.assert_child_not_created(CHILD);
+        let saved = preferences.snapshot();
+        assert_eq!(saved.execution_defaults, before);
+        assert!(!saved.normal_chat_ids.iter().any(|chat| chat == CHILD));
+        let record = f
+            .controller
+            .chats()
+            .execution
+            .runtime
+            .command_ledger
+            .get_record(&format!("chat-start:{CHILD}:start-request"))
+            .await
+            .unwrap();
+        assert_eq!(record.status, CommandLedgerStatus::Failed);
+        assert!(
+            f.store
+                .current_rows(CHILD)
+                .unwrap()
+                .iter()
+                .all(|row| { !matches!(row.data, LedgerRowData::Session { .. }) })
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn definite_start_rejection_publishes_one_terminal_after_compensation() {
+    use super::transcript_publication::Browser;
+    use garcon_execution::listener_dispatch::ListenerWork;
+    use garcon_ledger::service::TranscriptCommitEvent;
+
+    with_chat(async |f| {
+        let mut browser = Browser::connect(&f.controller).await;
+        browser
+            .send(json!({"type":"ws-ping","clientRequestId":"ready","sentAt":0}))
+            .await;
+        browser.next_matching(&["ws-pong"]).await;
+
+        let (entered, committed) = oneshot::channel();
+        let (release, held) = oneshot::channel();
+        let gate = Cell::new(Some((entered, held)));
+        let _hold = f
+            .controller
+            .chats()
+            .execution
+            .runtime
+            .registry
+            .subscribe_transcript_commits(Rc::new(move |event| {
+                if let TranscriptCommitEvent::RunEnded {
+                    chat_id,
+                    run_id,
+                    row,
+                    ..
+                } = event.as_ref()
+                    && chat_id == CHILD
+                    && let Some((entered, held)) = gate.take()
+                {
+                    assert!(matches!(
+                        row.data,
+                        LedgerRowData::RunEnded {
+                            outcome: RunOutcome::Failed,
+                            ..
+                        }
+                    ));
+                    entered.send(run_id.clone()).unwrap();
+                    return ListenerWork::Pending(Box::pin(async move {
+                        held.await?;
+                        Ok(())
+                    }));
+                }
+                ListenerWork::Synchronous(Ok(()))
+            }));
+        f.provider.before_start.set(Some(Box::new(|_| {
+            Err("synthetic definite launch rejection".into())
+        })));
+
+        timeout(WAIT, async {
+            let (reply, turn) = tokio::join!(f.http("POST", "start", f.start_input()), async {
+                let turn = committed.await.unwrap();
+                let mut activity = Vec::new();
+                let mut saw_terminal_row = false;
+                loop {
+                    let event = browser
+                        .next_matching(&[
+                            "chat-messages",
+                            "chat-activity-updated",
+                            "chat-session-deleted",
+                            "agent-run-failed",
+                            "agent-run-finished",
+                        ])
+                        .await;
+                    if event["chatId"] != CHILD {
+                        continue;
+                    }
+                    match event["type"].as_str().unwrap() {
+                        "chat-messages" if event["turnId"] == turn => saw_terminal_row = true,
+                        "chat-messages" => {}
+                        "chat-activity-updated" => activity.push(event["activityStatus"].clone()),
+                        "chat-session-deleted" => break,
+                        _ => panic!("terminal preceded compensation: {event}"),
+                    }
+                }
+                activity.dedup();
+                assert_eq!(activity, [json!("working")]);
+                assert!(saw_terminal_row, "compensation overtook the committed row");
+                assert!(!f.controller.chats().registry().has_chat(CHILD));
+                release.send(()).unwrap();
+                turn
+            });
+            assert_eq!(reply.0, 500, "{}", reply.2);
+            f.ledger.drain_commit_notifications().await;
+            browser
+                .send(json!({"type":"ws-ping","clientRequestId":"after-failure","sentAt":0}))
+                .await;
+            let mut tail = Vec::new();
+            loop {
+                let event = browser
+                    .next_matching(&[
+                        "chat-processing-updated",
+                        "chat-activity-updated",
+                        "agent-run-failed",
+                        "agent-run-finished",
+                        "ws-pong",
+                    ])
+                    .await;
+                if event["type"] == "ws-pong" {
+                    break;
+                }
+                if event["chatId"] == CHILD {
+                    tail.push(event);
+                }
+            }
+            assert_eq!(
+                tail.len(),
+                2,
+                "expected idle and one committed failure, with no activity for a deleted chat: {tail:?}"
+            );
+            assert_eq!(tail[0]["type"], "chat-processing-updated");
+            assert_eq!(tail[0]["phase"], Value::Null);
+            assert_eq!(tail[1]["type"], "agent-run-failed");
+            assert_eq!(tail[1]["turnId"], turn);
+            assert_eq!(tail[1]["clientRequestId"], "start-request");
+            assert_eq!(tail[1]["error"], "synthetic definite launch rejection");
+        })
+        .await
+        .unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_late_start_rejection_keeps_the_committed_completion_after_compensation() {
+    use super::transcript_publication::Browser;
+    use garcon_execution::listener_dispatch::ListenerWork;
+    use garcon_interface::producer::AgentRunOutcome;
+    use garcon_ledger::service::TranscriptCommitEvent;
+
+    for (provider_outcome, stored_outcome, expected) in [
+        (
+            AgentRunOutcome::Finished {
+                final_response: None,
+            },
+            RunOutcome::Finished,
+            "finished",
+        ),
+        (
+            AgentRunOutcome::Interrupted,
+            RunOutcome::Interrupted,
+            "interrupted",
+        ),
+    ] {
+        with_chat(async |f| {
+            timeout(WAIT, async {
+                let mut browser = Browser::connect(&f.controller).await;
+                browser
+                    .send(json!({"type":"ws-ping","clientRequestId":"ready","sentAt":0}))
+                    .await;
+                browser.next_matching(&["ws-pong"]).await;
+
+                let (reject_launch, launch_reply) = oneshot::channel();
+                f.provider
+                    .start_reply_after_terminal
+                    .set(Some(launch_reply));
+                f.provider
+                    .start_terminal_outcome
+                    .set(Some(provider_outcome));
+                let (entered, committed) = oneshot::channel();
+                let (release, held) = oneshot::channel();
+                let gate = Cell::new(Some((entered, held)));
+                let _pause = f
+                    .controller
+                    .chats()
+                    .execution
+                    .runtime
+                    .registry
+                    .subscribe_transcript_commits(Rc::new(move |event| {
+                        if let TranscriptCommitEvent::RunEnded {
+                            chat_id,
+                            run_id,
+                            row,
+                            ..
+                        } = event.as_ref()
+                            && chat_id == CHILD
+                            && let Some((entered, held)) = gate.take()
+                        {
+                            assert!(matches!(&row.data, LedgerRowData::RunEnded { outcome, .. }
+                                if *outcome == stored_outcome));
+                            entered.send(run_id.clone()).unwrap();
+                            return ListenerWork::Pending(Box::pin(async move {
+                                held.await?;
+                                Ok(())
+                            }));
+                        }
+                        ListenerWork::Synchronous(Ok(()))
+                    }));
+
+                let ((status, _, reply), turn) =
+                    tokio::join!(f.http("POST", "start", f.start_input()), async {
+                        let turn = committed.await.unwrap();
+                        reject_launch
+                            .send(Err("Synthetic late startup rejection".into()))
+                            .unwrap();
+                        turn
+                    });
+                assert_eq!(status, 500, "{reply}");
+                assert!(!f.controller.chats().registry().has_chat(CHILD));
+                release.send(()).unwrap();
+                f.ledger.drain_commit_notifications().await;
+
+                browser
+                    .send(json!({"type":"ws-ping","clientRequestId":"after-terminal","sentAt":0}))
+                    .await;
+                let mut observed = Vec::new();
+                loop {
+                    let event = browser
+                        .next_matching(&[
+                            "chat-messages",
+                            "chat-session-deleted",
+                            "chat-processing-updated",
+                            "chat-activity-updated",
+                            "agent-run-finished",
+                            "agent-run-failed",
+                            "ws-pong",
+                        ])
+                        .await;
+                    if event["type"] == "ws-pong" {
+                        break;
+                    }
+                    if event["chatId"] != CHILD {
+                        continue;
+                    }
+                    match event["type"].as_str().unwrap() {
+                        "chat-messages" if event["turnId"] == turn => observed.push("row"),
+                        "chat-session-deleted" => observed.push("deleted"),
+                        "chat-processing-updated" if event["phase"].is_null() => {
+                            observed.push("idle")
+                        }
+                        "chat-activity-updated" if observed.contains(&"deleted") => {
+                            panic!("activity published for the removed chat: {event}");
+                        }
+                        "agent-run-finished" => {
+                            assert_eq!(event["turnId"], turn);
+                            assert_eq!(event["clientRequestId"], "start-request");
+                            assert_eq!(event["outcome"], expected);
+                            observed.push("terminal");
+                        }
+                        "agent-run-failed" => {
+                            panic!("launch rejection replaced the committed outcome: {event}")
+                        }
+                        _ => {}
+                    }
+                }
+                assert_eq!(
+                    observed,
+                    ["row", "deleted", "idle", "terminal"],
+                    "{expected}"
+                );
+            })
+            .await
+            .unwrap();
+        })
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn refused_scheduled_start_publishes_the_committed_terminal_row_before_compensation() {
+    with_chat(async |f| {
+        use super::transcript_publication::Browser;
+
+        let mut browser = Browser::connect(&f.controller).await;
+        browser
+            .send(json!({"type":"ws-ping","clientRequestId":"ready","sentAt":0}))
+            .await;
+        browser.next_matching(&["ws-pong"]).await;
+        f.provider
+            .before_start
+            .set(Some(Box::new(|_| Err("synthetic launch refusal".into()))));
+        let commands = &f.controller.chats().execution.start_commands;
+        let mut input: garcon_execution::start_commands::ChatStartInput =
+            garcon_contract::chat_command_contracts::parse_start_chat_command_request(
+                &f.start_input(),
+            )
+            .unwrap()
+            .into();
+        input.origin = garcon_contract::chat_command_contracts::ChatStartOrigin::Scheduled;
+        assert!(commands.submit_start(input).await.is_err());
+        f.assert_child_not_created(CHILD);
+
+        let mut activity = Vec::new();
+        let mut rows = Vec::new();
+        loop {
+            let event = browser
+                .next_matching(&[
+                    "chat-activity-updated",
+                    "chat-messages",
+                    "chat-session-deleted",
+                ])
+                .await;
+            if event["chatId"] != CHILD {
+                continue;
+            }
+            match event["type"].as_str().unwrap() {
+                "chat-activity-updated" => activity.push(event["activityStatus"].clone()),
+                "chat-messages" => rows.push(event),
+                "chat-session-deleted" => break,
+                _ => unreachable!(),
+            }
+        }
+        let [first, terminal] = rows.as_slice() else {
+            panic!("expected input and terminal fanout before removal, got {rows:?}");
+        };
+        assert_eq!(first["firstOrdinal"], 1);
+        assert_eq!(terminal["firstOrdinal"], 2);
+        assert_eq!(terminal["messages"], json!([]));
+        assert!(terminal["turnId"].as_str().is_some_and(|id| !id.is_empty()));
+        assert_eq!(activity, [json!("working"), json!("working")]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn normalizes_invalid_universal_modes_without_altering_integration_settings() {
+    with_chat(async |f| {
+        let mut input = f.start_input();
+        input["permissionMode"] = json!("bogus");
+        input["thinkingMode"] = json!("very-hard");
+        input["agentSettings"]["values"]["vendorOption"] = json!("sometimes");
+        let expected = input["agentSettings"].clone();
+        f.provider.before_start.set(Some(Box::new(move |request| {
+            assert_eq!(request.context.permission_mode, PermissionMode::Default);
+            assert_eq!(request.context.thinking_mode, ThinkingMode::None);
+            assert_eq!(request.context.settings.values["vendorOption"], "sometimes");
+            Ok(())
+        })));
+        let (status, _, body) = f.http("POST", "start", input).await;
+        assert_eq!(status, 202, "{body}");
+        let chat = f.controller.chats().registry().get_chat(CHILD).unwrap();
+        assert_eq!(chat.permission_mode, PermissionMode::Default);
+        assert_eq!(chat.thinking_mode, ThinkingMode::None);
+        assert_eq!(
+            serde_json::to_value(&chat.agent_settings_by_id[AGENT]).unwrap(),
+            expected
+        );
+        let preferences = f.startup_preferences();
+        let snapshot = preferences.snapshot();
+        let defaults = &snapshot.execution_defaults.by_agent[AGENT];
+        assert_eq!(defaults.permission_mode, Some(PermissionMode::Default));
+        assert_eq!(defaults.thinking_mode, Some(ThinkingMode::None));
+        assert_eq!(
+            serde_json::to_value(&defaults.agent_settings_by_id.as_ref().unwrap()[AGENT]).unwrap(),
+            expected
+        );
+    })
+    .await;
+}

@@ -1,0 +1,821 @@
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+use garcon_chats::{
+    agent_ownership_journal::{OwnershipAgent, OwnershipAgentDirectory, OwnershipLedger},
+    metadata_store::{MetadataIndexOptions, ledger_transcript_source::LedgerMetadataSource},
+    store::RegistryEvent,
+};
+use garcon_contract::{
+    agent_integration::AgentSettingsEnvelope,
+    chat_id::parse_chat_id,
+    chat_types::{ChatMessage, parse_chat_message},
+    preamble_prefix::create_preamble_prefix,
+    preambles::PendingPreambleBoundary,
+};
+use garcon_interface::{
+    native_history::{
+        AgentHistoryImport, AgentHistoryImportRequest, AgentHistoryStream,
+        AgentImportedTranscriptRow,
+    },
+    resources::{AgentInstanceCallOptions, AgentResourceScope},
+    transcript::AgentChatReference,
+};
+use garcon_js::clock::ManualClock;
+use garcon_ledger::{
+    contracts::{RunOrigin, RunOutcome, transcript_view_id},
+    input_submission::input_detail,
+    native_history_seed::{NativeHistorySeedInput, import_native_history_drafts},
+};
+use serde_json::{Value, json};
+use tokio::task::LocalSet;
+use tokio_util::sync::CancellationToken;
+
+use super::*;
+
+const SOURCE: &str = "1795810498301000";
+pub(crate) const TARGET: &str = "1795810498301001";
+const AT: &str = "2026-11-28T09:00:00.000Z";
+const CRASH_ARTIFACT: &str = "synthetic-native-fork.jsonl";
+const FORK_CRASH_EXIT: i32 = 77;
+
+struct NoAgents;
+impl OwnershipAgentDirectory for NoAgents {
+    fn get(&self, _: &str, _: Option<&str>) -> Option<OwnershipAgent> {
+        None
+    }
+}
+
+struct FixtureLedger(Rc<TranscriptLedgerStore>);
+#[async_trait(?Send)]
+impl OwnershipLedger for FixtureLedger {
+    async fn delete_chat(&self, chat_id: &str) -> ExecutionOperationResult<()> {
+        self.0.delete_chat(chat_id)
+    }
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum ForkMode {
+    Native,
+    DeepNative,
+    Unmaterialized,
+    CancelAfterFork,
+    MissingHistory,
+    ExitBeforeRegistration,
+}
+
+pub(crate) struct Sessions {
+    mode: ForkMode,
+    crash_artifact: Option<PathBuf>,
+    native_user_prompts: Cell<Option<Vec<String>>>,
+    pub(crate) calls: RefCell<Vec<Value>>,
+}
+
+struct NativePrompts(Vec<String>);
+
+impl AgentHistoryImport for NativePrompts {
+    fn load(
+        &self,
+        request: AgentHistoryImportRequest,
+        _: Option<AgentInstanceCallOptions>,
+    ) -> AgentHistoryStream<'_> {
+        assert_eq!(request.chat.chat_id, TARGET);
+        assert_eq!(
+            request.chat.agent_session_id.as_deref(),
+            Some("forked-session")
+        );
+        let rows = self
+            .0
+            .iter()
+            .map(|text| AgentImportedTranscriptRow {
+                message: parse_chat_message(
+                    &json!({"type":"user-message","timestamp":AT,"content":text}),
+                )
+                .unwrap()
+                .unwrap(),
+                provider_meta: None,
+            })
+            .collect::<Vec<_>>();
+        Box::pin(futures::stream::iter([Ok(rows)]))
+    }
+}
+
+#[async_trait(?Send)]
+impl ForkSessions for Sessions {
+    async fn fork(
+        &self,
+        input: ForkSessionRequest<'_>,
+    ) -> ExecutionOperationResult<Option<ForkedAgentSessionOutcome>> {
+        self.calls.borrow_mut().push(json!({
+            "fork": input.point.as_ref().map(|point| point.ordinal),
+            "providerMeta": input.point.and_then(|point| point.provider_meta).map(Opaque::as_value),
+        }));
+        if matches!(self.mode, ForkMode::Unmaterialized) {
+            return Ok(Some(ForkedAgentSessionOutcome::Unmaterialized));
+        }
+        let session = StartedAgentSession {
+            agent_session_id: "forked-session".into(),
+            native_session: None,
+            native_seed_receipt: None,
+        };
+        let cleanup = NativeForkCleanup {
+            scope: AgentResourceScope {
+                executor_id: "local".into(),
+                instance_id: "fork-fixture".into(),
+                integration_id: "test".into(),
+            },
+            session: session.clone(),
+        };
+        if matches!(self.mode, ForkMode::CancelAfterFork) {
+            input.signal.token().cancel();
+        }
+        if let Some(path) = &self.crash_artifact {
+            std::fs::write(path, &session.agent_session_id)?;
+        }
+        Ok(Some(ForkedAgentSessionOutcome::Materialized {
+            session,
+            cleanup: Box::new(cleanup),
+        }))
+    }
+
+    async fn discard(&self, cleanup: &NativeForkCleanup) -> ExecutionOperationResult<()> {
+        self.calls.borrow_mut().push(json!({"discard": cleanup.session.agent_session_id, "instance": cleanup.scope.instance_id}));
+        Ok(())
+    }
+
+    async fn read_history(
+        &self,
+        input: ForkNativeHistoryInput<'_>,
+    ) -> ExecutionOperationResult<Option<Vec<LedgerRowDraft>>> {
+        self.calls
+            .borrow_mut()
+            .push(json!({"readHistory": input.fork.session.agent_session_id}));
+        if self.crash_artifact.is_some() {
+            // The native artifact exists, but core has not created the target ledger or registry entry.
+            std::process::exit(FORK_CRASH_EXIT);
+        }
+        if let Some(prompts) = self.native_user_prompts.take() {
+            let source = input.source_session;
+            return import_native_history_drafts(NativeHistorySeedInput {
+                chat: AgentChatReference {
+                    chat_id: input.target_chat_id.into(),
+                    agent_id: source.agent_id.clone(),
+                    agent_session_id: Some(input.fork.session.agent_session_id.clone()),
+                    project_path: source.project_path.clone(),
+                    model: source.model.clone(),
+                    native_session: input.fork.session.native_session.clone(),
+                    carry_over_revision: "synthetic-revision".into(),
+                    native_seed_receipt: input.fork.session.native_seed_receipt.clone(),
+                    settings: AgentSettingsEnvelope {
+                        owner_id: source.agent_id.clone(),
+                        schema_version: 1,
+                        values: json!({}).into(),
+                    },
+                },
+                importer: &NativePrompts(prompts),
+                signal: input.signal,
+                now: &|| Ok(AT.into()),
+                preamble_evidence: input.preamble_evidence,
+                on_rows_read: None,
+            })
+            .await
+            .map(Some);
+        }
+        if matches!(self.mode, ForkMode::MissingHistory) {
+            return Err(DomainError::new(
+                ErrorCode::HISTORY_LOAD_FAILED,
+                "Synthetic native history is unavailable",
+                409,
+                true,
+            )
+            .into());
+        }
+        if matches!(self.mode, ForkMode::DeepNative) {
+            let depth = garcon_js::json::MAX_JSON_DEPTH - 2;
+            let wire = format!(
+                r#"{{"type":"tool-result","timestamp":"{AT}","toolId":"synthetic-tool","content":{}"child native leaf"{}}}"#,
+                r#"{"nested":"#.repeat(depth),
+                "}".repeat(depth),
+            );
+            let wire = Opaque::parse(&wire)?;
+            let message = parse_chat_message(wire.as_value())?.unwrap();
+            return Ok(Some(vec![LedgerRowDraft {
+                at: AT.into(),
+                provider_meta: None,
+                data: LedgerRowData::ProviderRow { message },
+            }]));
+        }
+        Ok(Some(vec![assistant(
+            "Reply from the fork",
+            "fork-position",
+        )]))
+    }
+}
+
+#[test]
+fn fork_seeds_a_depth_limit_native_row_on_a_small_stack() {
+    std::thread::Builder::new()
+        .stack_size(1024 * 1024)
+        .spawn(|| {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(LocalSet::new().run_until(async {
+                    let root = tempfile::tempdir().unwrap();
+                    let (service, _, source) =
+                        fixture(root.path(), ForkMode::DeepNative, true).await;
+                    let target = parse_chat_id(&json!(TARGET)).unwrap();
+                    let fork = service
+                        .create(ForkChatInput {
+                            source: &source.entry,
+                            source_chat_id: &source.id,
+                            target_chat_id: &target,
+                            signal: TranscriptReadSignal::new(&CancellationToken::new()),
+                            up_to_ordinal: Some(3),
+                            allow_handoff_fork: false,
+                        })
+                        .await
+                        .unwrap();
+                    let rows = service.ledger.current_rows(TARGET).unwrap();
+                    let LedgerRowData::ProviderRow {
+                        message: ChatMessage::ToolResult(result),
+                    } = &rows.last().unwrap().data
+                    else {
+                        panic!("expected the child native tool result");
+                    };
+                    let mut nested = result.content.as_value();
+                    for _ in 0..(garcon_js::json::MAX_JSON_DEPTH - 2) {
+                        nested = &nested["nested"];
+                    }
+                    assert_eq!(nested, "child native leaf");
+                    fork.rollback().await.unwrap();
+                }));
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}
+
+fn assistant(content: &str, position: &str) -> LedgerRowDraft {
+    LedgerRowDraft {
+        at: AT.into(),
+        provider_meta: Some(json!({"position": position}).into()),
+        data: LedgerRowData::ProviderRow {
+            message: parse_chat_message(
+                &json!({"type":"assistant-message","timestamp":AT,"content":content}),
+            )
+            .unwrap()
+            .unwrap(),
+        },
+    }
+}
+
+pub(crate) async fn fixture(
+    root: &Path,
+    mode: ForkMode,
+    seed: bool,
+) -> (ForkChatService, Rc<Sessions>, NewChatRegistryEntry) {
+    let store = Rc::new(
+        TranscriptLedgerStore::new(
+            root.join("ledger").to_str().unwrap(),
+            garcon_ledger::store::TranscriptLedgerStoreOptions {
+                create_view_id: Some(Rc::new(|| transcript_view_id("target-view").unwrap())),
+                now: Some(Rc::new(|| Ok(AT.into()))),
+                ..Default::default()
+            },
+        )
+        .unwrap(),
+    );
+    let clock = Rc::new(ManualClock::new(
+        garcon_js::date_parse::date_parse(AT).unwrap(),
+    ));
+    let registry = ChatRegistry::open(root).await.unwrap();
+    let settings = SettingsStore::open(root.to_str().unwrap(), Default::default())
+        .await
+        .unwrap();
+    let ownership = AgentOwnershipJournal::open(
+        root,
+        registry.clone(),
+        Rc::new(NoAgents),
+        Rc::new(FixtureLedger(store.clone())),
+        Rc::new(|id| id == "local"),
+        Default::default(),
+    )
+    .await
+    .unwrap();
+    let metadata = MetadataIndex::open(
+        registry.clone(),
+        Rc::new(LedgerMetadataSource::new(store.clone())),
+        MetadataIndexOptions {
+            clock: clock.clone(),
+            ..Default::default()
+        },
+    )
+    .await;
+    let sessions = Rc::new(Sessions {
+        mode,
+        crash_artifact: matches!(mode, ForkMode::ExitBeforeRegistration)
+            .then(|| root.join(CRASH_ARTIFACT)),
+        native_user_prompts: Cell::default(),
+        calls: RefCell::default(),
+    });
+    let mut source = NewChatRegistryEntry::new(
+        parse_chat_id(&json!(SOURCE)).unwrap(),
+        "test".into(),
+        "model".into(),
+        "/fixture".into(),
+        ChatPreambleSelection {
+            revision: 2,
+            ordered_preamble_ids: vec![],
+        },
+    );
+    source.entry.agent_session_id = Some("source-session".into());
+    source.entry.tags = vec!["fixture".into()];
+    if let Some(entry) = registry.get_chat(SOURCE) {
+        source.entry = entry;
+    } else {
+        registry.add_chat(source.clone()).unwrap();
+    }
+    if seed {
+        store
+            .initialize_current_view(
+                SOURCE,
+                InitializeViewInput {
+                    view_id: Some(transcript_view_id("source-view").unwrap()),
+                    content_start_ordinal: 2,
+                    rows: &[
+                        assistant("Earlier binding", "old-position"),
+                        assistant("Source reply", "source-position"),
+                        LedgerRowDraft {
+                            at: AT.into(),
+                            provider_meta: None,
+                            data: LedgerRowData::Notice {
+                                message: "Synthetic diagnostic".into(),
+                                detail: LedgerNoticeDetail::Other(json!({}).into()),
+                            },
+                        },
+                    ],
+                },
+            )
+            .unwrap();
+    }
+    (
+        ForkChatService {
+            registry,
+            settings,
+            metadata,
+            ledger: store,
+            ownership,
+            sessions: sessions.clone(),
+            clock,
+            new_ownership_epoch: Some(Rc::new(|| "new-epoch".into())),
+        },
+        sessions,
+        source,
+    )
+}
+
+#[tokio::test]
+async fn tlv5_preamble_04_native_forks_refuse_unproven_prefixes_and_retry_after_persistence() {
+    LocalSet::new()
+        .run_until(async {
+            let prefix = create_preamble_prefix(&["Synthetic fork preamble"]).unwrap().unwrap();
+            let wrong = create_preamble_prefix(&["Different synthetic preamble"]).unwrap().unwrap();
+            let native_prompt = format!("{}Visible native prompt", prefix.prefix);
+            for (name, prompts, expected_code, status, retryable) in [
+                ("provider persistence lag", vec![], ErrorCode::HISTORY_LOAD_FAILED, 409, true),
+                ("unmatched receipt", vec![format!("{}Visible native prompt", wrong.prefix)], ErrorCode::PREAMBLE_ENVELOPE_MISMATCH, 422, false),
+                ("unsupported framing", vec!["<garcon-preambles version=\"2\">\nVisible native prompt".into()], ErrorCode::PREAMBLE_ENVELOPE_MISMATCH, 422, false),
+                ("excess applications", vec![native_prompt.clone(), native_prompt.clone()], ErrorCode::PREAMBLE_ENVELOPE_MISMATCH, 422, false),
+            ] {
+                let root = tempfile::tempdir().unwrap();
+                let (service, sessions, source) = fixture(root.path(), ForkMode::Native, true).await;
+                let view = service.ledger.current_view(SOURCE).unwrap().unwrap();
+                let Some(ChatMessage::User(user)) = parse_chat_message(&json!({
+                    "type": "user-message", "timestamp": AT, "content": "Visible source prompt",
+                })).unwrap() else { panic!("expected a user input") };
+                let mut input = input_detail(user, vec![], Some("source-input".into()), false);
+                input.preamble_boundary = Some(PendingPreambleBoundary::NewChat {
+                    ownership_epoch: "source-epoch".into(),
+                });
+                input.preamble_prefix_receipt = Some(prefix.receipt.clone());
+                let drafts = [
+                    LedgerRowData::Notice {
+                        message: "Preambles applied".into(),
+                        detail: LedgerNoticeDetail::Other(json!({
+                            "type": "preamble-application", "preambles": [{
+                                "id": "3502b645-222b-49d2-ac39-1c91f9fb1174", "title": "Synthetic rules",
+                            }]
+                        }).into()),
+                    },
+                    LedgerRowData::UserInput { detail: input },
+                    LedgerRowData::RunEnded { outcome: RunOutcome::Finished, origin: RunOrigin::Provider, error: None },
+                ].map(|data| LedgerRowDraft { at: AT.into(), provider_meta: None, data });
+                service.ledger.append(SOURCE, &view.view_id, &drafts).unwrap();
+                let original = service.ledger.current_rows(SOURCE).unwrap();
+                let target = parse_chat_id(&json!(TARGET)).unwrap();
+                let token = CancellationToken::new();
+                let fork = || service.create(ForkChatInput {
+                    source: &source.entry,
+                    source_chat_id: &source.id,
+                    target_chat_id: &target,
+                    signal: TranscriptReadSignal::new(&token),
+                    up_to_ordinal: None,
+                    allow_handoff_fork: true,
+                });
+
+                sessions.native_user_prompts.set(Some(prompts));
+                let error = fork().await.err().expect("native history must fail before publication");
+                let domain = as_domain_error(error.as_ref()).unwrap();
+                assert_eq!((domain.code, domain.status, domain.retryable), (expected_code, status, retryable), "{name}: {error}");
+                assert!(service.registry.get_chat(TARGET).is_none(), "{name}");
+                assert!(service.ledger.current_view(TARGET).unwrap().is_none(), "{name}");
+                assert_eq!(service.ledger.current_rows(SOURCE).unwrap(), original, "{name}");
+                assert_eq!(sessions.calls.borrow().last().unwrap(), &json!({
+                    "discard": "forked-session", "instance": "fork-fixture",
+                }));
+
+                sessions.native_user_prompts.set(Some(vec![native_prompt.clone()]));
+                let forked = fork().await.unwrap();
+                assert_eq!(forked.agent_session_id.as_deref(), Some("forked-session"), "{name}");
+                let rows = service.ledger.current_rows(TARGET).unwrap();
+                let pair = rows.windows(2).find(|pair| matches!(
+                    pair[0].data, LedgerRowData::Notice { detail: LedgerNoticeDetail::Other(ref detail), .. }
+                        if detail["type"] == "preamble-application"
+                )).expect("the private prefix is reconstructed as an addressed notice and input");
+                assert!(matches!(&pair[1].data, LedgerRowData::UserInput { detail }
+                    if detail.message.content == "Visible native prompt"
+                        && detail.preamble_prefix_receipt.as_ref() == Some(&prefix.receipt)));
+                forked.rollback().await.unwrap();
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn tlv5_a15_a_crash_after_native_materialization_does_not_journal_an_unregistered_fork() {
+    const ROOT_ENV: &str = "GARCON_TEST_FORK_CRASH_ROOT";
+    LocalSet::new()
+        .run_until(async {
+            if let Some(root) = std::env::var_os(ROOT_ENV) {
+                let (service, _, source) =
+                    fixture(Path::new(&root), ForkMode::ExitBeforeRegistration, true).await;
+                service.registry.flush().await.unwrap();
+                let target = parse_chat_id(&json!(TARGET)).unwrap();
+                let token = CancellationToken::new();
+                let result = service
+                    .create(ForkChatInput {
+                        source: &source.entry,
+                        source_chat_id: &source.id,
+                        target_chat_id: &target,
+                        signal: TranscriptReadSignal::new(&token),
+                        up_to_ordinal: None,
+                        allow_handoff_fork: false,
+                    })
+                    .await;
+                panic!("Expected abrupt exit after materialization, got {:?}", result.err());
+            }
+
+            let root = tempfile::tempdir().unwrap();
+            let child = Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", concat!(
+                    "fork_chat::tests::",
+                    "tlv5_a15_a_crash_after_native_materialization_does_not_journal_an_unregistered_fork"
+                )])
+                .env(ROOT_ENV, root.path())
+                .output()
+                .unwrap();
+            assert_eq!(
+                child.status.code(),
+                Some(FORK_CRASH_EXIT),
+                "{}\n{}",
+                String::from_utf8_lossy(&child.stdout),
+                String::from_utf8_lossy(&child.stderr)
+            );
+            assert!(!root.path().join("agent-ownership-journal.json").exists());
+            let (reopened, _, _) = fixture(root.path(), ForkMode::Native, false).await;
+            assert!(reopened.registry.get_chat(TARGET).is_none());
+            assert!(reopened.ledger.current_view(TARGET).unwrap().is_none());
+            assert_eq!(
+                std::fs::read_to_string(root.path().join(CRASH_ARTIFACT)).unwrap(),
+                "forked-session"
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn tlv5_fork_03_seeds_from_the_forked_native_session_instead_of_source_rows() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let (service, sessions, source) = fixture(root.path(), ForkMode::Native, true).await;
+            let target = parse_chat_id(&json!(TARGET)).unwrap();
+            let token = CancellationToken::new();
+            let fork = service
+                .create(ForkChatInput {
+                    source: &source.entry,
+                    source_chat_id: &source.id,
+                    target_chat_id: &target,
+                    signal: TranscriptReadSignal::new(&token),
+                    up_to_ordinal: Some(3),
+                    allow_handoff_fork: false,
+                })
+                .await
+                .unwrap();
+            assert_eq!(fork.agent_session_id.as_deref(), Some("forked-session"));
+            assert_eq!(
+                *sessions.calls.borrow(),
+                [
+                    json!({"fork": 3,"providerMeta":{"position":"source-position"}}),
+                    json!({"readHistory":"forked-session"})
+                ]
+            );
+            assert_eq!(
+                service
+                    .ledger
+                    .current_view(TARGET)
+                    .unwrap()
+                    .unwrap()
+                    .content_start_ordinal,
+                2
+            );
+            let rows = service.ledger.current_rows(TARGET).unwrap();
+            assert_eq!(rows.len(), 3);
+            assert!(rows[0].provider_meta.is_none());
+            assert!(matches!(rows[1].data, LedgerRowData::Session { .. }));
+            assert_eq!(
+                rows[2].provider_meta.as_ref().unwrap()["position"],
+                "fork-position"
+            );
+            let entry = service.registry.get_chat(TARGET).unwrap();
+            assert_eq!(entry.lineage.unwrap().ordinal, 3);
+            assert_eq!(entry.preamble_selection.revision, 0);
+            assert_eq!(entry.tags, ["fixture"]);
+            fork.rollback().await.unwrap();
+            fork.rollback().await.unwrap();
+            assert!(service.registry.get_chat(TARGET).is_none());
+            assert!(
+                service
+                    .ledger
+                    .existing_current_view(TARGET)
+                    .unwrap()
+                    .is_none()
+            );
+            assert_eq!(sessions.calls.borrow().len(), 3);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn tlv5_fork_01_hands_the_facet_the_uncorrelated_row_not_an_older_position() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let (service, sessions, source) = fixture(root.path(), ForkMode::Native, true).await;
+            let watermark = service.ledger.high_watermark(SOURCE).unwrap();
+            let mut uncorrelated = assistant("Uncorrelated reply", "unused");
+            uncorrelated.provider_meta = None;
+            service
+                .ledger
+                .append(SOURCE, &watermark.view_id, &[uncorrelated])
+                .unwrap();
+            service
+                .create(ForkChatInput {
+                    source: &source.entry,
+                    source_chat_id: &source.id,
+                    target_chat_id: &parse_chat_id(&json!(TARGET)).unwrap(),
+                    signal: TranscriptReadSignal::new(&CancellationToken::new()),
+                    up_to_ordinal: Some(4),
+                    allow_handoff_fork: false,
+                })
+                .await
+                .unwrap();
+            assert_eq!(
+                sessions.calls.borrow()[0],
+                json!({ "fork": 4, "providerMeta": null })
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn tlv5_adopt_08_discards_a_native_fork_when_its_selected_history_cannot_be_read() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let (service, sessions, source) =
+                fixture(root.path(), ForkMode::MissingHistory, true).await;
+            let result = service
+                .create(ForkChatInput {
+                    source: &source.entry,
+                    source_chat_id: &source.id,
+                    target_chat_id: &parse_chat_id(&json!(TARGET)).unwrap(),
+                    signal: TranscriptReadSignal::new(&CancellationToken::new()),
+                    up_to_ordinal: None,
+                    allow_handoff_fork: true,
+                })
+                .await;
+            let Err(error) = result else {
+                panic!("native read failure did not abort the fork");
+            };
+            assert_eq!(
+                as_domain_error(error.as_ref()).unwrap().code,
+                ErrorCode::HISTORY_LOAD_FAILED
+            );
+            assert_eq!(
+                sessions.calls.borrow().last().unwrap(),
+                &json!({"discard":"forked-session","instance":"fork-fixture"})
+            );
+            assert!(service.registry.get_chat(TARGET).is_none());
+            assert!(
+                service
+                    .ledger
+                    .existing_current_view(TARGET)
+                    .unwrap()
+                    .is_none()
+            );
+        })
+        .await;
+}
+
+fn bun(root: &Path, mode: &str, kind: &str) -> Value {
+    let out = Command::new("bun")
+        .env("GARCON_LOG_LEVEL", "silent")
+        .arg(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/tests/oracles/fork-chat.ts"
+        ))
+        .arg(mode)
+        .arg(root)
+        .arg(kind)
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    garcon_js::json::from_slice(&out.stdout).unwrap()
+}
+
+async fn stored_target(store: &TranscriptLedgerStore) -> String {
+    let view = store.current_view(TARGET).unwrap();
+    let watermark = store.high_watermark(TARGET).unwrap();
+    store
+        .with_stored_rows_through(
+            TARGET,
+            &watermark,
+            |rows| async move {
+                Ok(serde_json::to_string(&json!({ "view": view, "rows": rows })).unwrap())
+            },
+            None,
+        )
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn tlv5_fork_05_builds_the_target_ledger_before_registration_and_matches_bun_in_both_directions()
+ {
+    LocalSet::new()
+        .run_until(async {
+            for (kind, mode, consent) in [
+                ("native", ForkMode::Native, false),
+                ("handoff", ForkMode::Unmaterialized, true),
+            ] {
+                let original = tempfile::tempdir().unwrap();
+                let expected = serde_json::to_string(&bun(original.path(), "write", kind)).unwrap();
+                let (service, _, _) = fixture(original.path(), mode, false).await;
+                assert_eq!(stored_target(&service.ledger).await, expected);
+                service.ledger.close().unwrap();
+
+                let bun_source = tempfile::tempdir().unwrap();
+                bun(bun_source.path(), "seed", kind);
+                let (service, _, source) = fixture(bun_source.path(), mode, false).await;
+                let target = parse_chat_id(&json!(TARGET)).unwrap();
+                let store = service.ledger.clone();
+                let published = Rc::new(Cell::new(false));
+                let seen = published.clone();
+                let _subscription = service.registry.subscribe(Rc::new(move |event| {
+                    if matches!(event, RegistryEvent::ChatAdded(chat) if chat.as_str() == TARGET) {
+                        assert!(store.existing_current_view(TARGET)?.is_some());
+                        seen.set(true);
+                    }
+                    Ok(())
+                }));
+                let occupied = parse_chat_id(&json!("1795810498301002")).unwrap();
+                service
+                    .registry
+                    .add_chat(NewChatRegistryEntry::new(
+                        occupied.clone(),
+                        "test".into(),
+                        "model".into(),
+                        "/fixture".into(),
+                        ChatPreambleSelection {
+                            revision: 0,
+                            ordered_preamble_ids: vec![],
+                        },
+                    ))
+                    .unwrap();
+                service
+                    .settings
+                    .set_session_name(&occupied, "New Session (1)")
+                    .await
+                    .unwrap();
+                let token = CancellationToken::new();
+                service
+                    .create(ForkChatInput {
+                        source: &source.entry,
+                        source_chat_id: &source.id,
+                        target_chat_id: &target,
+                        signal: TranscriptReadSignal::new(&token),
+                        up_to_ordinal: Some(3),
+                        allow_handoff_fork: consent,
+                    })
+                    .await
+                    .unwrap();
+                assert!(published.get());
+                assert_eq!(
+                    service.settings.chat_name(TARGET).as_deref(),
+                    Some("New Session (2)")
+                );
+                assert_eq!(stored_target(&service.ledger).await, expected);
+                service.ledger.close().unwrap();
+                assert_eq!(
+                    serde_json::to_string(&bun(bun_source.path(), "read", kind)).unwrap(),
+                    expected
+                );
+
+                let rust_source = tempfile::tempdir().unwrap();
+                let (service, _, _) = fixture(rust_source.path(), mode, true).await;
+                service.ledger.close().unwrap();
+                assert_eq!(
+                    serde_json::to_string(&bun(rust_source.path(), "fork", kind)).unwrap(),
+                    expected
+                );
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn tlv5_fork_02_and_04_require_handoff_fork_consent_and_discard_on_cancellation() {
+    LocalSet::new()
+        .run_until(async {
+            for (mode, consent) in [
+                (ForkMode::Unmaterialized, false),
+                (ForkMode::Unmaterialized, true),
+                (ForkMode::CancelAfterFork, false),
+            ] {
+                let root = tempfile::tempdir().unwrap();
+                let (service, sessions, source) = fixture(root.path(), mode, true).await;
+                let target = parse_chat_id(&json!(TARGET)).unwrap();
+                let token = CancellationToken::new();
+                let result = service
+                    .create(ForkChatInput {
+                        source: &source.entry,
+                        source_chat_id: &source.id,
+                        target_chat_id: &target,
+                        signal: TranscriptReadSignal::new(&token),
+                        up_to_ordinal: None,
+                        allow_handoff_fork: consent,
+                    })
+                    .await;
+                match (mode, consent, result) {
+                    (ForkMode::Unmaterialized, false, Err(error)) => {
+                        assert_eq!(
+                            as_domain_error(error.as_ref()).unwrap().code,
+                            ErrorCode::TRANSCRIPT_NOT_YET_PERSISTED
+                        );
+                        assert!(service.registry.get_chat(TARGET).is_none());
+                    }
+                    (ForkMode::Unmaterialized, true, Ok(fork)) => {
+                        assert!(fork.agent_session_id.is_none());
+                        let child = service.registry.get_chat(TARGET).unwrap();
+                        assert!(child.agent_session_id.is_none());
+                        assert!(child.native_session.is_none());
+                        assert!(child.native_seed_receipt.is_none());
+                        assert_eq!(
+                            *sessions.calls.borrow(),
+                            [json!({"fork":null,"providerMeta":null})]
+                        );
+                        assert_eq!(service.ledger.high_watermark(TARGET).unwrap().ordinal, 2);
+                    }
+                    (ForkMode::CancelAfterFork, false, Err(error)) => {
+                        assert!(error.is::<garcon_base::keyed_lock::LockAborted>());
+                        assert_eq!(
+                            sessions.calls.borrow().last().unwrap(),
+                            &json!({"discard":"forked-session","instance":"fork-fixture"})
+                        );
+                        assert!(service.registry.get_chat(TARGET).is_none());
+                    }
+                    _ => panic!("unexpected fork outcome"),
+                }
+            }
+        })
+        .await;
+}

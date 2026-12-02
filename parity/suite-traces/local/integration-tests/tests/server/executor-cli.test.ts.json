@@ -1,0 +1,66 @@
+{
+  "Local PTY and provider inherit the resolved controller discovery environment": {
+    "projection": 8,
+    "broadcastOrder": {},
+    "broadcasts": {
+      "[null,\"terminal-attached\"]": {
+        "1": [
+          {
+            "attachmentId": "{{attachmentId1}}",
+            "output": {
+              "data": "$ printf 'child-env:%s:%s:%s:%s:%s:%s:%s:end\\n' \"$GARCON_CONFIG_DIR\" \"$GARCON_RUNTIME\" \"${GARCON_CLI_RUNTIME-unset}\" \"${GARCON_WORKSPACE-unset}\" \"${GARCON_WORKSPACE_DIR-unset}\" \"${GARCON_CONTROLLER_URL:+present}\" \"${GARCON_AGENT_EXECUTOR_CONFIG:+present}\"; printf '\\n%s\\n' '{{terminalFence1}}'\r\nchild-env:{{fixtureRoot1}}/config:controller:unset:unset:unset:::end\r\n\r\n{{terminalFence1}}\r\n$ ",
+              "sequenceBreaks": []
+            },
+            "terminal": {
+              "attachmentStatus": "attached",
+              "createdAt": "{{timestamp}}",
+              "displaySequence": 1,
+              "exitCode": null,
+              "initialWorkingDirectory": "{{fixtureRoot1}}/project",
+              "processStatus": "running",
+              "terminalId": "{{terminalId1}}",
+              "title": null
+            },
+            "type": "terminal-attached"
+          }
+        ]
+      }
+    },
+    "chatOrder": {
+      "terminal": {
+        "1": {
+          "[\"{{terminalId1}}\",\"{{attachmentId1}}\"]": [
+            {
+              "type": "terminal-attached",
+              "chat": null,
+              "detail": []
+            },
+            {
+              "type": "terminal-output",
+              "chat": null,
+              "detail": 1
+            }
+          ]
+        }
+      }
+    },
+    "receiveOrder": {
+      "1": [
+        [
+          null,
+          "terminal-attached",
+          "{{terminalId1}}",
+          "running",
+          "attached"
+        ],
+        [
+          null,
+          "terminal-output",
+          "{{terminalId1}}",
+          1
+        ]
+      ]
+    },
+    "replyPayloads": {}
+  }
+}

@@ -1,0 +1,45 @@
+{
+  "name": "chat-read-seeded",
+  "description": "Chat list grouping and metadata, details, process-local selection, snapshots and reconnect controls over a seeded registry without provider calls.",
+  "server": {
+    "files": {
+      "workspace/workspace-version.json": "{\"version\":10}",
+      "workspace/api-provider-assignments.json": "{\"version\":1,\"revision\":0,\"assignments\":{}}",
+      "workspace/project-settings.json": "{\"features\":{\"transcriptSearch\":{\"enabled\":false}},\"pinnedChatIds\":[\"1000000000000003\"],\"normalChatIds\":[\"1000000000000002\"],\"archivedChatIds\":[\"1000000000000001\"],\"chatNames\":{\"1000000000000003\":\"Pinned synthetic chat\"}}",
+      "workspace/chats.json": "{\n  \"version\":6,\n  \"sessions\":{\n    \"1000000000000001\":{\"agentId\":\"direct-openai-compatible\",\"agentOwnershipEpoch\":\"archived-epoch\",\"agentSettingsById\":{},\"projectPath\":\"/srv/seeded-project\",\"carryOverSegments\":[],\"nativeSeedReceipt\":null,\"carryOverMigrationQuarantine\":null,\"parentChatId\":null,\"lineage\":null},\n    \"1000000000000002\":{\"agentId\":\"direct-openai-compatible\",\"agentOwnershipEpoch\":\"normal-epoch\",\"agentSettingsById\":{},\"projectPath\":\"/srv/seeded-project\",\"tags\":[\"synthetic\"],\"carryOverSegments\":[],\"nativeSeedReceipt\":null,\"carryOverMigrationQuarantine\":null,\"parentChatId\":\"1000000000000003\",\"lineage\":null},\n    \"1000000000000003\":{\"agentId\":\"direct-openai-compatible\",\"agentOwnershipEpoch\":\"pinned-epoch\",\"agentSettingsById\":{},\"projectPath\":\"/srv/seeded-project\",\"carryOverSegments\":[],\"nativeSeedReceipt\":null,\"carryOverMigrationQuarantine\":null,\"parentChatId\":null,\"lineage\":null}\n  }\n}"
+    }
+  },
+  "steps": [
+    { "name": "list-before-selection", "http": { "method": "GET", "path": "/api/v1/chats" } },
+    { "name": "details-no-id", "http": { "method": "GET", "path": "/api/v1/chats/details" } },
+    { "name": "details-unknown-chat", "http": { "method": "GET", "path": "/api/v1/chats/details?chatId=1999999999999999" } },
+    { "name": "details-seeded-chat", "http": { "method": "GET", "path": "/api/v1/chats/details?chatId=1000000000000002" } },
+    { "name": "snapshot-no-id", "http": { "method": "GET", "path": "/api/v1/chats/snapshot" } },
+    { "name": "snapshot-invalid-id", "http": { "method": "GET", "path": "/api/v1/chats/snapshot?chatId=%201000000000000002" } },
+    { "name": "snapshot-unknown-chat", "http": { "method": "GET", "path": "/api/v1/chats/snapshot?chatId=1999999999999999&limit=0" } },
+    { "name": "snapshot-zero-limit", "http": { "method": "GET", "path": "/api/v1/chats/snapshot?chatId=1000000000000002&limit=0" } },
+    { "name": "snapshot-zero-padded-limit", "http": { "method": "GET", "path": "/api/v1/chats/snapshot?chatId=1000000000000002&limit=000" } },
+    { "name": "snapshot-invalid-limits", "http": { "method": "GET", "path": "/api/v1/chats/snapshot?chatId=1000000000000002&limit=1e2" } },
+    { "name": "snapshot-too-large-limit", "http": { "method": "GET", "path": "/api/v1/chats/snapshot?chatId=1000000000000002&limit=9007199254740992" } },
+    { "name": "snapshot-first-value-wins", "http": { "method": "GET", "path": "/api/v1/chats/snapshot?chatId=1000000000000002&chatId=1999999999999999&limit=0&limit=-1" } },
+    { "name": "set-selection", "http": { "method": "PUT", "path": "/api/v1/chats/last-selected", "json": { "chatId": "  1000000000000002\t" } } },
+    { "name": "selection-unknown-chat", "http": { "method": "PUT", "path": "/api/v1/chats/last-selected", "json": { "chatId": "1999999999999999" } } },
+    { "name": "selection-missing-id", "http": { "method": "PUT", "path": "/api/v1/chats/last-selected", "json": {} } },
+    { "name": "selection-blank-id", "http": { "method": "PUT", "path": "/api/v1/chats/last-selected", "json": { "chatId": "\t " } } },
+    { "name": "selection-numeric-id", "http": { "method": "PUT", "path": "/api/v1/chats/last-selected", "json": { "chatId": 1000000000000002 } } },
+    { "name": "list-retains-selection", "http": { "method": "GET", "path": "/api/v1/chats" } },
+    { "name": "clear-selection", "http": { "method": "PUT", "path": "/api/v1/chats/last-selected", "json": { "chatId": null } } },
+    { "name": "list-after-clearing-selection", "http": { "method": "GET", "path": "/api/v1/chats" } },
+    {
+      "name": "reconnect-with-existing-and-missing-controls",
+      "ws": {
+        "path": "/ws",
+        "send": [{
+          "type": "reconnect-state-query", "clientRequestId": "seeded-reconnect",
+          "controlChatIds": ["1000000000000002", "1999999999999999", "1000000000000003"]
+        }],
+        "frames": 1
+      }
+    }
+  ]
+}

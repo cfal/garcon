@@ -25,7 +25,7 @@ export interface ConversationPermissionServiceOptions {
 		| 'sessions'
 		| 'chatState'
 		| 'agentState'
-		| 'lifecycleForChat'
+		| 'trackTurnReply'
 		| 'conversationUi'
 		| 'appShell'
 		| 'canSubmitToExecutor'
@@ -169,11 +169,12 @@ export class ConversationPermissionService {
 				modelEndpointId: selection.modelEndpointId,
 				modelProtocol: selection.modelProtocol,
 			});
+			const pendingReply = deps.trackTurnReply(chatId);
 			void submission
 				.submit()
-				.then(() => {
+				.then((response) => {
 					if (!deps.sessions.byId[chatId]) return;
-					deps.lifecycleForChat(chatId).beginTurn(chatId);
+					pendingReply.apply(response);
 				})
 				.catch(async (error) => {
 					if (isExecutionControlAdmissionConflict(error)) {
@@ -189,7 +190,8 @@ export class ConversationPermissionService {
 							? m.chat_notice_delivery_outcome_unconfirmed()
 							: m.chat_notice_failed_resume_plan({ detail: errorDetail(error) }),
 					);
-				});
+				})
+				.finally(pendingReply.dispose);
 		};
 
 		switch (choice) {

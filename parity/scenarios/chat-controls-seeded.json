@@ -1,0 +1,41 @@
+{
+  "name": "chat-controls-seeded",
+  "description": "Validates the selected project, updates a seeded chat, and exercises idle controls and deletion.",
+  "server": {
+    "modelFixture": "openai-sse",
+    "projectFixture": "git",
+    "files": {
+      "project/nested/example.txt": "Synthetic project content\n",
+      "workspace/workspace-version.json": "{\"version\":10}",
+      "workspace/project-settings.json": "{\"features\":{\"transcriptSearch\":{\"enabled\":false}}}"
+    }
+  },
+  "steps": [
+    { "name": "running", "http": { "method": "GET", "path": "/api/v1/chats/running" } },
+    { "name": "missing-path", "http": { "method": "GET", "path": "/api/v1/chats/validate-start" } },
+    { "name": "unknown-path", "http": { "method": "GET", "path": "/api/v1/chats/validate-start?path={{projectDir}}/missing" } },
+    { "name": "valid-project", "http": { "method": "GET", "path": "/api/v1/chats/validate-start?path={{projectDir}}&executorId=local" } },
+    { "name": "validate-chat-explicit-path", "http": { "method": "GET", "path": "/api/v1/chats/validate-start?path={{projectDir}}/nested/example.txt&chatId=1000000000000001" } },
+    { "name": "unavailable-executor", "http": { "method": "GET", "path": "/api/v1/chats/validate-start?path={{projectDir}}&executorId=33333333-3333-4333-8333-333333333333" } },
+    { "name": "reject-invalid-lookup", "http": { "method": "POST", "path": "/api/v1/chats/lookup-native-session", "json": {} } },
+    { "name": "no-native-session", "http": { "method": "POST", "path": "/api/v1/chats/lookup-native-session", "json": { "nativeSessionId": "synthetic-session", "agent": "direct-openai-compatible", "executorId": "local" } } },
+    { "name": "reject-permission-decision", "http": { "method": "POST", "path": "/api/v1/chats/permissions/decision", "json": { "allow": true, "alwaysAllow": false } } },
+    { "name": "unknown-compact-chat", "http": { "method": "POST", "path": "/api/v1/chats/compact", "json": { "chatId": "1000000000000009", "clientRequestId": "unknown-compact" } } },
+    { "name": "settings", "http": { "method": "PATCH", "path": "/api/v1/chats/execution-settings", "json": { "chatId": "1000000000000001", "permissionMode": "default", "thinkingMode": "none" } } },
+    { "name": "reject-malformed-settings-patch", "http": { "method": "PATCH", "path": "/api/v1/chats/execution-settings", "json": { "chatId": "1000000000000001", "agentSettingsPatch": [] } } },
+    { "name": "reject-stale-settings", "http": { "method": "PATCH", "path": "/api/v1/chats/execution-settings", "json": { "chatId": "1000000000000001", "permissionMode": "default", "expectedAgentOwnershipEpoch": "old-epoch" } } },
+    { "name": "model", "http": { "method": "PATCH", "path": "/api/v1/chats/model", "json": { "chatId": "1000000000000001", "model": "synthetic", "apiProviderId": "parity_openai", "modelEndpointId": "parity_openai_endpoint", "modelProtocol": "openai-compatible" } } },
+    { "name": "rebind-project", "http": { "method": "PATCH", "path": "/api/v1/chats/project-path", "json": { "chatId": "1000000000000001", "projectPath": "{{projectDir}}/nested", "expectedExecutorId": "local", "expectedAgentOwnershipEpoch": "fixture-epoch", "expectedProjectPath": "{{projectDir}}" } } },
+    { "name": "target", "http": { "method": "GET", "path": "/api/v1/chats/rows?chatId=1000000000000001" } },
+    { "name": "run", "http": { "method": "POST", "path": "/api/v1/chats/run", "json": { "clientRequestId": "fixture-run", "clientMessageId": "fixture-input", "chatId": "1000000000000001", "transcriptViewId": "{{target.body.transcriptViewId}}", "command": "Synthetic prompt for native session lookup" } } },
+    { "name": "completed-receipt", "http": { "method": "GET", "path": "/api/v1/chats/turn-receipt?chatId=1000000000000001&turnId={{run.body.turnId}}", "waitForTurnReceipt": true } },
+    { "name": "session-details", "http": { "method": "GET", "path": "/api/v1/chats/details?chatId=1000000000000001" } },
+    { "name": "lookup-bound-session", "http": { "method": "POST", "path": "/api/v1/chats/lookup-native-session", "json": { "nativeSessionId": "{{session-details.body.agentSessionId}}", "agent": "direct-openai-compatible", "executorId": "local" } } },
+    { "name": "stop-idle-chat", "http": { "method": "POST", "path": "/api/v1/chats/stop", "json": { "chatId": "1000000000000001", "clientRequestId": "stop-idle" } } },
+    { "name": "repeat-stop", "http": { "method": "POST", "path": "/api/v1/chats/stop", "json": { "chatId": "1000000000000001", "clientRequestId": "stop-idle" } } },
+    { "name": "interrupt-idle-chat", "http": { "method": "POST", "path": "/api/v1/chats/interrupt-and-send", "json": { "chatId": "1000000000000001", "clientRequestId": "interrupt-idle" } } },
+    { "name": "remember-chat", "http": { "method": "PUT", "path": "/api/v1/chats/last-selected", "json": { "chatId": "1000000000000001" } } },
+    { "name": "delete-chat", "http": { "method": "DELETE", "path": "/api/v1/chats?chatId=1000000000000001" } },
+    { "name": "list-after-delete", "http": { "method": "GET", "path": "/api/v1/chats" } }
+  ]
+}

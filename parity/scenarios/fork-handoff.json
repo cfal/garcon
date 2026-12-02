@@ -1,0 +1,26 @@
+{
+  "name": "fork-handoff",
+  "description": "Fork and handoff command validation, immutable lineage, consent retries, and one accepted fork run.",
+  "server": {
+    "modelFixture": "openai-sse",
+    "files": {
+      "workspace/workspace-version.json": "{\"version\":10}",
+      "workspace/project-settings.json": "{\"features\":{\"transcriptSearch\":{\"enabled\":false}}}"
+    }
+  },
+  "steps": [
+    { "name": "unknown-fork-source", "http": { "method": "POST", "path": "/api/v1/chats/fork", "json": { "sourceChatId": "1000000000000009", "chatId": "1000000000000002" } } },
+    { "name": "invalid-fork-point", "http": { "method": "POST", "path": "/api/v1/chats/fork", "json": { "sourceChatId": "1000000000000001", "chatId": "1000000000000002", "upToOrdinal": 1 } } },
+    { "name": "source-view", "http": { "method": "GET", "path": "/api/v1/chats/rows?chatId=1000000000000001" } },
+    { "name": "stale-fork-point", "http": { "method": "POST", "path": "/api/v1/chats/fork", "json": { "sourceChatId": "1000000000000001", "chatId": "1000000000000002", "upToOrdinal": 1, "transcriptViewId": "other-view" } } },
+    { "name": "fork-beyond-watermark", "http": { "method": "POST", "path": "/api/v1/chats/fork", "json": { "sourceChatId": "1000000000000001", "chatId": "1000000000000002", "upToOrdinal": 1, "transcriptViewId": "{{source-view.body.transcriptViewId}}" } } },
+    { "name": "fork", "http": { "method": "POST", "path": "/api/v1/chats/fork", "json": { "sourceChatId": "1000000000000001", "chatId": "1000000000000002", "clientRequestId": "fork-fixture" } } },
+    { "name": "fork-consent-retry", "http": { "method": "POST", "path": "/api/v1/chats/fork", "json": { "sourceChatId": "1000000000000001", "chatId": "1000000000000002", "clientRequestId": "fork-fixture", "allowHandoffFork": true } } },
+    { "name": "fork-conflicting-retry", "http": { "method": "POST", "path": "/api/v1/chats/fork", "json": { "sourceChatId": "1000000000000009", "chatId": "1000000000000002", "clientRequestId": "fork-fixture" } } },
+    { "name": "handoff-target-collision", "http": { "method": "POST", "path": "/api/v1/chats/handoff-run", "json": { "sourceChatId": "1000000000000001", "chatId": "1000000000000002", "clientRequestId": "continuation", "clientMessageId": "continuation-input", "command": "Synthetic continuation." } } },
+    { "name": "handoff-stale-owner", "http": { "method": "POST", "path": "/api/v1/chats/agent-handoff", "json": { "chatId": "1000000000000001", "clientRequestId": "switch", "handoff": { "expectedAgentOwnershipEpoch": "wrong-epoch", "target": { "agentId": "codex", "model": "synthetic" } } } } },
+    { "name": "handoff-same-owner", "http": { "method": "POST", "path": "/api/v1/chats/agent-handoff", "json": { "chatId": "1000000000000001", "clientRequestId": "switch", "handoff": { "expectedAgentOwnershipEpoch": "fixture-epoch", "target": { "agentId": "direct-openai-compatible", "model": "synthetic" } } } } },
+    { "name": "run-handoff-missing-project", "http": { "method": "POST", "path": "/api/v1/chats/run", "json": { "chatId": "1000000000000001", "transcriptViewId": "{{source-view.body.transcriptViewId}}", "clientRequestId": "switch-missing-project", "clientMessageId": "switch-input", "command": "Synthetic handoff input.", "handoff": { "expectedAgentOwnershipEpoch": "fixture-epoch", "target": { "agentId": "codex", "model": "synthetic", "projectPath": "{{projectDir}}/missing" } } } } },
+    { "name": "fork-run", "http": { "method": "POST", "path": "/api/v1/chats/fork-run", "json": { "sourceChatId": "1000000000000001", "chatId": "1000000000000003", "clientRequestId": "fork-run", "clientMessageId": "fork-run-input", "command": "Synthetic first fork input." } } }
+  ]
+}

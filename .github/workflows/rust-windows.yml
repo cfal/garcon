@@ -1,0 +1,66 @@
+name: Rust Windows Smoke
+
+on:
+  push:
+    branches: [main, rust-server]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows-smoke:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    env:
+      CARGO_BUILD_JOBS: 1
+      CARGO_INCREMENTAL: 0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.3
+      - uses: dtolnay/rust-toolchain@1.99.1
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: . -> target
+
+      - name: Install Bun oracle dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Check native Git for the executor RPC fixture
+        run: git --version
+
+      - name: Test the controller
+        run: cargo test --locked -p garcon-controller --lib
+
+      - name: Test the executor
+        run: cargo test --locked -p garcon-executor --lib
+
+      - name: Test PTY thread start failures
+        run: cargo test --locked -p garcon-runtime --lib terminals::pty::thread_refusal_tests
+
+      - name: Test Win32 error code mapping
+        shell: bash
+        run: |
+          cargo test --locked -p garcon-base --test integration \
+            errors_fs_interop::maps_win32_codes_to_buns_diagnostic_names -- --exact | tee "$RUNNER_TEMP/win32-codes.log"
+          grep -q '^test result: ok\. 1 passed' "$RUNNER_TEMP/win32-codes.log"
+
+      - name: Test deep Code Mode programs on small stacks
+        run: |
+          cargo test --locked -p garcon-agent-codex --lib code_mode_command_parser
+          cargo test --locked -p garcon-agent-codex --test cases code_mode_command_parser
+
+      - name: Build the controller and executor
+        run: cargo build --locked -p garcon-controller -p garcon-executor
+
+      - name: Start both binaries and open and close a worker PTY
+        run: |
+          Get-Command powershell.exe -CommandType Application -ErrorAction Stop
+          bun scripts/smoke-rust-processes.js target/debug

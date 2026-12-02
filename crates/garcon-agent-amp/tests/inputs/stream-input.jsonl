@@ -1,0 +1,3 @@
+{"fn":"buildAmpUserInput","args":["hello\u00a0\u212a\u0131\u4e2d\ud83d\ude00e\u0301\n\"","synthetic-1"]}
+{"fn":"buildAmpUserInput","args":["next\r\nline","synthetic-2",[],true]}
+{"fn":"buildAmpUserInput","args":["image","synthetic-3",[{"kind":"image","name":"synthetic\nimage.png","mimeType":"image/png","data":"data:IMAGE/PNG;base64,eA=="},{"kind":"image","name":"","mimeType":"image/gif","data":"data:image/gif;base64,eA=="},{"kind":"image","name":"invalid.png","mimeType":"image/png","data":"not an attachment"}]]}

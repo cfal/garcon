@@ -6,14 +6,45 @@ import { withTimeout } from './deferred.js';
 import { BoundedLog } from './bounded-log.js';
 import type { IntegrationDirectories } from './integration-fixture.js';
 import { parseExecutors, type ExecutorConnection } from '../../common/executors.js';
+import { recordSuiteLaunch } from './suite-launch-evidence.js';
 
 export type ExecutionBackend = 'in-process' | 'remote-controller-dials' | 'remote-executor-dials';
+export type ExecutorReadiness = 'primary' | 'primary-and-bulk';
 
 export function executionBackend(value = process.env.GARCON_TEST_EXECUTION_BACKEND ?? 'in-process'): ExecutionBackend {
   if (value !== 'in-process' && value !== 'remote-controller-dials' && value !== 'remote-executor-dials') {
     throw new Error(`Unknown execution backend: ${value}`);
   }
   return value;
+}
+
+export function remoteBackendsForTrace(env = process.env): readonly Exclude<ExecutionBackend, 'in-process'>[] {
+  const traced = env.GARCON_TEST_TRACE_DIR && executionBackend(env.GARCON_TEST_EXECUTION_BACKEND ?? 'in-process');
+  return !traced || traced === 'in-process' ? ['remote-controller-dials', 'remote-executor-dials'] : [traced];
+}
+
+/** Yields the lane's own remote backend, and nothing on the in-process lane, for worker-only tests in suites every lane runs. */
+export function remoteLaneBackends(env = process.env): readonly Exclude<ExecutionBackend, 'in-process'>[] {
+  const lane = executionBackend(env.GARCON_TEST_EXECUTION_BACKEND ?? 'in-process');
+  return lane === 'in-process' ? [] : [lane];
+}
+
+export function backendsForTrace<const T extends ExecutionBackend>(choices: readonly T[], env = process.env): readonly T[] {
+  if (!env.GARCON_TEST_TRACE_DIR) return choices;
+  const selected = executionBackend(env.GARCON_TEST_EXECUTION_BACKEND ?? 'in-process');
+  return choices.filter(backend => backend === selected);
+}
+
+export function executorLaunch(repoRoot: string): { command: string[] } {
+  const worker = process.env.GARCON_TEST_WORKER ?? 'original';
+  if (worker === 'original') return { command: [process.execPath, 'legacy/server/main.ts', 'executor'] };
+  if (worker === 'rust') {
+    const combined = process.env.GARCON_TEST_RUST_COMBINED_BINARY;
+    return combined
+      ? { command: [combined, 'executor'] }
+      : { command: [process.env.GARCON_TEST_RUST_EXECUTOR_BINARY ?? join(repoRoot, 'target/release/garcon-executor')] };
+  }
+  throw new Error(`Unknown worker: ${worker}`);
 }
 
 const WORKER_PORT_SPAN = 10_000;
@@ -54,7 +85,8 @@ export class ExecutorProcess {
   #stopping = false;
   #unexpectedExit: Error | null = null;
 
-  private constructor(readonly child: Bun.Subprocess<'ignore', 'pipe', 'pipe'>, private readonly launch: { repoRoot: string; configDir: string }) {
+  private constructor(readonly child: Bun.Subprocess<'ignore', 'pipe', 'pipe'>,
+    private readonly launch: ReturnType<typeof executorLaunch> & { repoRoot: string; configDir: string }) {
     void this.#connected.promise.catch(() => undefined);
     void this.#listening.promise.catch(() => undefined);
     const capture = (line: string) => {
@@ -86,10 +118,12 @@ export class ExecutorProcess {
     readonly environment: Record<string, string>;
     readonly connection: { readonly kind: 'listen'; readonly port: number; readonly bindAddress?: string } | { readonly kind: 'dial'; readonly url: string };
   }): Promise<ExecutorProcess> {
+    const implementation = process.env.GARCON_TEST_WORKER ?? 'original';
+    const launch = executorLaunch(input.repoRoot);
     const env = isolatedEnvironment(input.directories.home, input.environment);
     await mkdir(env.TMPDIR, { recursive: true });
     const child = Bun.spawn({
-      cmd: [process.execPath, 'server/main.ts', 'executor',
+      cmd: [...launch.command,
         ...(input.connection.kind === 'listen' ? ['--listen', String(input.connection.port)] : []),
         ...(input.connection.kind === 'listen' && input.connection.bindAddress ? ['--bind-address', input.connection.bindAddress] : []),
         '--no-tls', '--config-dir', input.directories.config,
@@ -97,7 +131,14 @@ export class ExecutorProcess {
       cwd: input.repoRoot, env: { ...env, GARCON_CONTROLLER_URL: input.connection.kind === 'dial' ? input.connection.url : '' },
       stdin: 'ignore', stdout: 'pipe', stderr: 'pipe',
     });
-    return new ExecutorProcess(child, { repoRoot: input.repoRoot, configDir: input.directories.config });
+    const worker = new ExecutorProcess(child, { ...launch, repoRoot: input.repoRoot, configDir: input.directories.config });
+    try {
+      await recordSuiteLaunch('worker', implementation);
+      return worker;
+    } catch (error) {
+      await worker.stop().catch(() => undefined);
+      throw error;
+    }
   }
 
   get logs(): readonly string[] { return this.#logs.values(); }
@@ -105,9 +146,9 @@ export class ExecutorProcess {
   async connectionUrl(): Promise<string> {
     const address = new URL(await this.listening());
     if (address.hostname === '0.0.0.0' || address.hostname === '[::]') address.hostname = '127.0.0.1';
-    const reveal = Bun.spawn([process.execPath, 'server/main.ts', 'executor', 'connection-url',
+    const reveal = Bun.spawn([...this.launch.command, 'connection-url',
       '--config-dir', this.launch.configDir, '--advertise-url', address.href, '--no-tls'],
-    { cwd: this.launch.repoRoot, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' });
+    { cwd: this.launch.repoRoot, env: process.env, stdin: 'ignore', stdout: 'pipe', stderr: 'pipe' });
     const result = (await new Response(reveal.stdout).text()).trim();
     if (await reveal.exited !== 0) throw new Error('Worker credential reveal failed');
     return result;
@@ -163,7 +204,7 @@ export class ExecutionBackendFixture {
   get logs(): readonly string[] { return [...this.#completedLogs, ...(this.#worker?.logs ?? [])]; }
   get executorId(): string { return this.#executorId ?? 'local'; }
 
-  async start(options: GarconProcessOptions): Promise<GarconProcess> {
+  async start(options: GarconProcessOptions, readiness: ExecutorReadiness = 'primary'): Promise<GarconProcess> {
     // A stopped worker still owns its port for the next launch.
     const workerConnection = this.#workerLaunch?.connection;
     const reservedPorts = workerConnection?.kind === 'listen' ? [workerConnection.port] : [];
@@ -230,7 +271,7 @@ export class ExecutionBackendFixture {
       }
       if (!this.#worker) throw new Error('Remote lane did not launch a worker');
       await this.#worker.connected();
-      await this.#waitReady();
+      await this.#waitReady(readiness);
       if (this.#worker.child.pid === controller.pid) throw new Error('Remote lane reused the controller process');
       return controller;
     } catch (error) {
@@ -268,17 +309,18 @@ export class ExecutionBackendFixture {
     return response.json() as Promise<T>;
   }
 
-  async #waitReady(): Promise<void> {
+  async #waitReady(readiness: ExecutorReadiness = 'primary'): Promise<void> {
     const deadline = Date.now() + 20_000;
     while (Date.now() < deadline) {
       this.#worker?.assertNoUnexpectedExit();
       const result = await this.#request<{ executors: unknown }>('/api/v1/executors');
       const executors = parseExecutors(result.executors);
       if (!executors) throw new Error('Invalid executor snapshot');
-      if (executors.some((executor) => executor.id === this.#executorId && executor.availability === 'ready')) return;
+      if (executors.some((executor) => executor.id === this.#executorId && executor.availability === 'ready'
+        && (readiness === 'primary' || executor.bulk?.availability === 'ready'))) return;
       await Bun.sleep(50);
     }
-    throw new Error(`Controller did not initialize execution worker\n${this.logs.join('\n')}`);
+    throw new Error(`Controller did not initialize execution worker (${readiness})\n${this.logs.join('\n')}`);
   }
 
   async stop(): Promise<void> {

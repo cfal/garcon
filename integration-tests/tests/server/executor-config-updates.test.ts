@@ -2,8 +2,9 @@ import { expect, test } from 'bun:test';
 import type { ExecutorConnection, ExecutorSnapshot } from '../../../common/executors.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
+import { backendsForTrace } from '../../support/execution-backend.js';
 
-test.each(['remote-controller-dials', 'remote-executor-dials'] as const)(
+test.each(backendsForTrace(['remote-controller-dials', 'remote-executor-dials']))(
   'unchanged connection updates preserve busy work while disabling is rejected (%s)', async executionBackend => {
   await withIntegrationFixture(`executor-busy-config-${executionBackend}`, async fixture => {
     const { client } = fixture;
@@ -33,7 +34,7 @@ test.each(['remote-controller-dials', 'remote-executor-dials'] as const)(
   }, { executionBackend });
 }, 60_000);
 
-test('advertised URL edits preserve a busy executor and its running turn', async () => {
+test.skipIf(!backendsForTrace(['remote-executor-dials']).length)('advertised URL edits preserve a busy executor and its running turn', async () => {
   await withIntegrationFixture('executor-advertised-url', async (fixture) => {
     const { client } = fixture;
     const id = client.executorId;

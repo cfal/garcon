@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs';
 import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { releaseInputs } from '../release-assets.js';
 
 const workflow = name => Bun.YAML.parse(readFileSync(resolve(import.meta.dir, `../../.github/workflows/${name}.yml`), 'utf8'));
 
@@ -27,6 +28,34 @@ test('release assembly depends on same-run server and native gates, with distinc
   expect(download.with.pattern).toBe('garcon-*');
   expect(download.with['merge-multiple']).toBe(false);
   expect(download.with['run-id']).toBeUndefined();
+});
+
+test('the release job smokes and uploads exactly the Linux Rust release inputs', () => {
+  const steps = workflow('build-exe').jobs['build-exe'].steps;
+  const uploads = steps.filter(step => step.uses?.startsWith('actions/upload-artifact@'))
+    .map(step => step.with.name.replace('${{ env.PACKAGE_VERSION }}', '0.4.0'));
+  expect(uploads).toEqual(releaseInputs('0.4.0').filter(entry => !entry.target).map(entry => entry.artifact));
+  const commands = steps.map(step => step.run ?? '');
+  expect(commands.join('\n')).not.toMatch(/--original|smoke-exe|windows/i);
+  const index = command => commands.indexOf(command);
+  const verify = steps.find(step => step.name === 'Verify the static Linux executor');
+  expect(verify['working-directory']).toBe('dist/rust-static-executor');
+  expect(verify.run).toContain('sha256sum --check --strict garcon-executor-linux-x86_64-musl.sha256');
+  expect(verify.run).toContain('readelf -lW -dW garcon-executor-linux-x86_64-musl');
+  const order = [index('bun run build-exe:compile'), index('bun run build-exe:smoke'),
+    index('bun scripts/build-exe.js --static-executor'), steps.indexOf(verify)];
+  expect(order.every(value => value >= 0)).toBe(true);
+  expect([...order].sort((a, b) => a - b)).toEqual(order);
+  const firstUpload = steps.findIndex(step => step.uses?.startsWith('actions/upload-artifact@'));
+  expect(Math.max(...order)).toBeLessThan(firstUpload);
+  const bundleUpload = steps.find(step => step.with?.path === 'dist/rust/');
+  expect(bundleUpload.with['include-hidden-files']).toBe(true);
+  expect(bundleUpload.with['if-no-files-found']).toBe('error');
+  const cache = steps.find(step => step.uses?.startsWith('Swatinem/rust-cache@'));
+  expect(cache.if).toBe("${{ !startsWith(github.ref, 'refs/tags/') }}");
+  expect(cache.with.workspaces).toBe('. -> target');
+  expect(steps.indexOf(cache)).toBeGreaterThan(steps.findIndex(step => step.run?.includes('rustup toolchain install')));
+  expect(steps.indexOf(cache)).toBeLessThan(steps.findIndex(step => step.run === 'bun run build-exe:compile'));
 });
 
 test('only the final publisher can mutate releases and attestations', () => {

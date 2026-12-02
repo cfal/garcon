@@ -6,6 +6,7 @@ import { cliEnvironment } from '../../support/cli-environment.js';
 import {
   withCliFixture,
   cliConnectionArguments,
+  spawnCli,
   type IntegrationFixture,
 } from '../../support/cli-fixture.js';
 import { claudeText, claudeToolUse } from '../../support/fake-claude-model.js';
@@ -174,13 +175,7 @@ async function runCli(
   fixture: IntegrationFixture,
   arguments_: readonly string[],
 ): Promise<{ exitCode: number; stdout: string; stderr: string }> {
-  const child = Bun.spawn({
-    cmd: [
-      process.execPath,
-      'cli/main.ts',
-      ...cliConnectionArguments(fixture),
-      ...arguments_,
-    ],
+  const child = spawnCli([...cliConnectionArguments(fixture), ...arguments_], {
     cwd: REPO_ROOT,
     env: cliEnvironment(),
     stdout: 'pipe',

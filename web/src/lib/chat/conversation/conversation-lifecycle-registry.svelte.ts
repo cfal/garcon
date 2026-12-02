@@ -1,4 +1,4 @@
-import type { ChatProcessingPhase } from '$shared/chat-types';
+import { isStopSatisfied, type ChatProcessingPhase } from '$shared/chat-types';
 import type { ChatSessionsPort } from '$lib/chat/sessions/chat-sessions-contract.js';
 import type { ConversationUiPort } from './conversation-ui-state.svelte.js';
 import {
@@ -6,11 +6,14 @@ import {
 	type StoppingSnapshot,
 } from './conversation-lifecycle-state.svelte.js';
 import type { ChatProcessingPresentationRegistry } from '$lib/ws/chat-processing-reconciler.svelte.js';
+import type { WsPushEvents } from '$lib/ws/connection.svelte.js';
+import { ConversationTurnReplies, type PendingTurnReply } from './conversation-turn-replies.js';
 
 export interface ConversationLifecyclePort {
 	forChat(chatId: string): ConversationLifecycleState;
 	get(chatId: string): ConversationLifecycleState | null;
 	beginTurn(chatId: string): void;
+	trackTurnReply(chatId: string): PendingTurnReply;
 	clearTurnStatus(chatId: string): void;
 	beginStopping(chatId: string, requestId: string): StoppingSnapshot | null;
 	restoreStopping(
@@ -31,15 +34,21 @@ export interface ConversationLifecyclePort {
 export class ConversationLifecycleRegistry implements ConversationLifecyclePort {
 	readonly #byChatId = $state.raw<Record<string, ConversationLifecycleState>>({});
 	readonly #removeProcessingPresentation: () => void;
+	readonly #removeTerminalListeners: readonly (() => void)[];
+	readonly #turnReplies = new ConversationTurnReplies((chatId) =>
+		this.forChat(chatId).beginTurnFromReply(chatId),
+	);
 
 	constructor(options: {
 		sessions: Pick<ChatSessionsPort, 'processingPhase'>;
 		processing: ChatProcessingPresentationRegistry;
+		pushEvents: WsPushEvents;
 		conversationUi: Pick<ConversationUiPort, 'clearTurnPermissionRequestsForChat'>;
 	}) {
 		this.#removeProcessingPresentation = options.processing.addPresentation({
 			currentChatId: null,
 			matchesChat: () => true,
+			reconnectChatIds: () => this.pendingReplyChatIds(),
 			applyProcessingPhase: (chatId, phase) => this.applyProcessingPhase(chatId, phase),
 			applyProcessingSnapshotPhase: (chatId, phase, sentAt) =>
 				this.applyProcessingSnapshotPhase(chatId, phase, sentAt),
@@ -47,6 +56,15 @@ export class ConversationLifecycleRegistry implements ConversationLifecyclePort 
 				options.conversationUi.clearTurnPermissionRequestsForChat(chatId),
 		});
 		this.#processingPhase = (chatId) => options.sessions.processingPhase(chatId);
+		this.#removeTerminalListeners = [
+			options.pushEvents.onMessageType('agent-run-finished', ({ chatId, turnId }) =>
+				this.#turnReplies.recordTerminal(chatId, turnId)),
+			options.pushEvents.onMessageType('agent-run-failed', ({ chatId, turnId }) =>
+				this.#turnReplies.recordTerminal(chatId, turnId)),
+			options.pushEvents.onMessageType('chat-session-stopped', ({ chatId, outcome }) => {
+				if (isStopSatisfied(outcome)) this.#turnReplies.recordStopped(chatId);
+			}),
+		];
 	}
 
 	readonly #processingPhase: (chatId: string) => ChatProcessingPhase | null;
@@ -69,6 +87,14 @@ export class ConversationLifecycleRegistry implements ConversationLifecyclePort 
 		this.forChat(chatId).beginTurn(chatId);
 	}
 
+	trackTurnReply(chatId: string): PendingTurnReply {
+		return this.#turnReplies.track(chatId);
+	}
+
+	pendingReplyChatIds(): Iterable<string> {
+		return this.#turnReplies.pendingChatIds();
+	}
+
 	clearTurnStatus(chatId: string): void {
 		this.get(chatId)?.clearTurnStatus(chatId);
 	}
@@ -87,6 +113,7 @@ export class ConversationLifecycleRegistry implements ConversationLifecyclePort 
 
 	applyProcessingPhase(chatId: string, phase: ChatProcessingPhase | null): void {
 		if (phase === null) {
+			this.#turnReplies.recordStopped(chatId);
 			this.get(chatId)?.applyProcessingPhase(chatId, null);
 			return;
 		}
@@ -99,6 +126,7 @@ export class ConversationLifecycleRegistry implements ConversationLifecyclePort 
 		sentAt: number | null,
 	): void {
 		if (phase === null) {
+			this.#turnReplies.recordStopped(chatId);
 			this.get(chatId)?.applyProcessingSnapshotPhase(chatId, null, sentAt);
 			return;
 		}
@@ -118,6 +146,8 @@ export class ConversationLifecycleRegistry implements ConversationLifecyclePort 
 
 	destroy(): void {
 		this.#removeProcessingPresentation();
+		for (const remove of this.#removeTerminalListeners) remove();
+		this.#turnReplies.clear();
 		for (const chatId of Object.keys(this.#byChatId)) delete this.#byChatId[chatId];
 	}
 }

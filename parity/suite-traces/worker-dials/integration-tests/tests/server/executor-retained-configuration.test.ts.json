@@ -1,0 +1,2466 @@
+{
+  "retained generation targets do not block unrelated settings edits (remote-controller-dials)": {
+    "projection": 8,
+    "broadcastOrder": {},
+    "broadcasts": {
+      "[null,\"api-providers-invalidated\"]": {
+        "1": [
+          {
+            "type": "api-providers-invalidated"
+          },
+          {
+            "type": "api-providers-invalidated"
+          },
+          {
+            "type": "api-providers-invalidated"
+          },
+          {
+            "type": "api-providers-invalidated"
+          },
+          {
+            "type": "api-providers-invalidated"
+          },
+          {
+            "type": "api-providers-invalidated"
+          },
+          {
+            "type": "api-providers-invalidated"
+          }
+        ]
+      },
+      "[null,\"executors-changed\"]": {
+        "1": [
+          {
+            "executors": [
+              {
+                "allowControllerCli": true,
+                "allowExecutorManagement": true,
+                "availability": "ready",
+                "bulk": null,
+                "direction": null,
+                "enabled": true,
+                "executorServices": {
+                  "directoryCreation": true,
+                  "files": true,
+                  "gh": true,
+                  "git": true,
+                  "terminals": true
+                },
+                "id": "local",
+                "instanceId": "{{uuid}}",
+                "kind": "local",
+                "label": "Local",
+                "lastError": null,
+                "projectBasePath": "{{fixture1}}/project"
+              }
+            ],
+            "type": "executors-changed"
+          }
+        ]
+      },
+      "[null,\"settings-changed\"]": {
+        "1": [
+          {
+            "settings": {
+              "executionDefaults": {
+                "byAgent": {},
+                "global": {
+                  "agentSettingsById": {},
+                  "permissionMode": "default",
+                  "thinkingMode": "none"
+                }
+              },
+              "features": {
+                "agentCommands": {
+                  "chatIdDiscovery": true,
+                  "enabled": true,
+                  "resumeAgent": true,
+                  "schedule": true,
+                  "sendMessage": true,
+                  "startAgent": true,
+                  "tickets": true
+                },
+                "transcriptSearch": {
+                  "enabled": false
+                }
+              },
+              "paths": {
+                "browseStartPath": "",
+                "pinnedProjectPaths": [],
+                "recentProjectPaths": []
+              },
+              "pinnedChatIds": [],
+              "projectBasePath": "{{fixture1}}/project",
+              "recentAgentSettings": [],
+              "telegram": {
+                "botFirstName": null,
+                "botTokenAvailable": false,
+                "botUsername": null,
+                "linkUrl": null,
+                "pendingLink": false,
+                "recipientDisplayName": null,
+                "recipientLinked": false,
+                "recipientUsername": null
+              },
+              "ui": {
+                "chatTitle": {
+                  "enabled": false
+                }
+              },
+              "uiEffective": {
+                "agentSwitchCompaction": {
+                  "agentId": "amp",
+                  "apiProviderId": null,
+                  "contextWindowTokens": 500000,
+                  "enabled": false,
+                  "executorId": "local",
+                  "model": "medium",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "auto",
+                  "thinkingMode": "none"
+                },
+                "chatTitle": {
+                  "agentId": "amp",
+                  "apiProviderId": null,
+                  "enabled": false,
+                  "executorId": "local",
+                  "model": "medium",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "manual",
+                  "thinkingMode": "none"
+                },
+                "commitMessage": {
+                  "agentId": "amp",
+                  "apiProviderId": null,
+                  "executorId": "local",
+                  "model": "medium",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "auto",
+                  "thinkingMode": "none"
+                },
+                "promptRefinement": {
+                  "agentId": "amp",
+                  "apiProviderId": null,
+                  "executorId": "local",
+                  "model": "medium",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "auto",
+                  "thinkingMode": "none"
+                }
+              },
+              "version": 1
+            },
+            "type": "settings-changed"
+          },
+          {
+            "settings": {
+              "executionDefaults": {
+                "byAgent": {},
+                "global": {
+                  "agentSettingsById": {},
+                  "permissionMode": "default",
+                  "thinkingMode": "none"
+                }
+              },
+              "features": {
+                "agentCommands": {
+                  "chatIdDiscovery": true,
+                  "enabled": true,
+                  "resumeAgent": true,
+                  "schedule": true,
+                  "sendMessage": true,
+                  "startAgent": true,
+                  "tickets": true
+                },
+                "transcriptSearch": {
+                  "enabled": false
+                }
+              },
+              "paths": {
+                "browseStartPath": "",
+                "pinnedProjectPaths": [],
+                "recentProjectPaths": []
+              },
+              "pinnedChatIds": [],
+              "projectBasePath": "{{fixture1}}/project",
+              "recentAgentSettings": [],
+              "telegram": {
+                "botFirstName": null,
+                "botTokenAvailable": false,
+                "botUsername": null,
+                "linkUrl": null,
+                "pendingLink": false,
+                "recipientDisplayName": null,
+                "recipientLinked": false,
+                "recipientUsername": null
+              },
+              "ui": {
+                "agentSwitchCompaction": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "thinkingMode": "none"
+                },
+                "chatTitle": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "thinkingMode": "none"
+                },
+                "commitMessage": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "thinkingMode": "none"
+                },
+                "promptRefinement": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "thinkingMode": "none"
+                }
+              },
+              "uiEffective": {
+                "agentSwitchCompaction": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "contextWindowTokens": 500000,
+                  "enabled": false,
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "source": "manual",
+                  "thinkingMode": "none"
+                },
+                "chatTitle": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "enabled": false,
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "source": "manual",
+                  "thinkingMode": "none"
+                },
+                "commitMessage": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "source": "manual",
+                  "thinkingMode": "none"
+                },
+                "promptRefinement": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "source": "manual",
+                  "thinkingMode": "none"
+                }
+              },
+              "version": 2
+            },
+            "type": "settings-changed"
+          },
+          {
+            "settings": {
+              "executionDefaults": {
+                "byAgent": {},
+                "global": {
+                  "agentSettingsById": {},
+                  "permissionMode": "default",
+                  "thinkingMode": "none"
+                }
+              },
+              "features": {
+                "agentCommands": {
+                  "chatIdDiscovery": true,
+                  "enabled": true,
+                  "resumeAgent": true,
+                  "schedule": true,
+                  "sendMessage": true,
+                  "startAgent": true,
+                  "tickets": true
+                },
+                "transcriptSearch": {
+                  "enabled": false
+                }
+              },
+              "paths": {
+                "browseStartPath": "",
+                "pinnedProjectPaths": [],
+                "recentProjectPaths": []
+              },
+              "pinnedChatIds": [],
+              "projectBasePath": "{{fixture1}}/project",
+              "recentAgentSettings": [],
+              "telegram": {
+                "botFirstName": null,
+                "botTokenAvailable": false,
+                "botUsername": null,
+                "linkUrl": null,
+                "pendingLink": false,
+                "recipientDisplayName": null,
+                "recipientLinked": false,
+                "recipientUsername": null
+              },
+              "ui": {
+                "agentSwitchCompaction": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "thinkingMode": "none"
+                },
+                "chatTitle": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "thinkingMode": "none"
+                },
+                "commitMessage": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "thinkingMode": "none"
+                },
+                "promptRefinement": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "thinkingMode": "none"
+                }
+              },
+              "uiEffective": {
+                "agentSwitchCompaction": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "contextWindowTokens": 500000,
+                  "enabled": false,
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "source": "manual",
+                  "thinkingMode": "none"
+                },
+                "chatTitle": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "enabled": false,
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "source": "manual",
+                  "thinkingMode": "none"
+                },
+                "commitMessage": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "source": "manual",
+                  "thinkingMode": "none"
+                },
+                "promptRefinement": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "source": "manual",
+                  "thinkingMode": "none"
+                }
+              },
+              "version": 3
+            },
+            "type": "settings-changed"
+          },
+          {
+            "settings": {
+              "executionDefaults": {
+                "byAgent": {},
+                "global": {
+                  "agentSettingsById": {},
+                  "permissionMode": "default",
+                  "thinkingMode": "none"
+                }
+              },
+              "features": {
+                "agentCommands": {
+                  "chatIdDiscovery": true,
+                  "enabled": true,
+                  "resumeAgent": true,
+                  "schedule": true,
+                  "sendMessage": true,
+                  "startAgent": true,
+                  "tickets": true
+                },
+                "transcriptSearch": {
+                  "enabled": false
+                }
+              },
+              "paths": {
+                "browseStartPath": "",
+                "pinnedProjectPaths": [],
+                "recentProjectPaths": []
+              },
+              "pinnedChatIds": [],
+              "projectBasePath": "{{fixture1}}/project",
+              "recentAgentSettings": [],
+              "telegram": {
+                "botFirstName": null,
+                "botTokenAvailable": false,
+                "botUsername": null,
+                "linkUrl": null,
+                "pendingLink": false,
+                "recipientDisplayName": null,
+                "recipientLinked": false,
+                "recipientUsername": null
+              },
+              "ui": {
+                "agentSwitchCompaction": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "contextWindowTokens": 200000,
+                  "enabled": false,
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "thinkingMode": "none"
+                },
+                "chatTitle": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "enabled": false,
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "thinkingMode": "none"
+                },
+                "commitMessage": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "thinkingMode": "none",
+                  "useCommonDirPrefix": true
+                },
+                "promptRefinement": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "customPrompt": "Synthetic instructions: {{USER_PROMPT}}",
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "thinkingMode": "none"
+                }
+              },
+              "uiEffective": {
+                "agentSwitchCompaction": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "contextWindowTokens": 200000,
+                  "enabled": false,
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "source": "manual",
+                  "thinkingMode": "none"
+                },
+                "chatTitle": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "enabled": false,
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "source": "manual",
+                  "thinkingMode": "none"
+                },
+                "commitMessage": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "source": "manual",
+                  "thinkingMode": "none",
+                  "useCommonDirPrefix": true
+                },
+                "promptRefinement": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "customPrompt": "Synthetic instructions: {{USER_PROMPT}}",
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "source": "manual",
+                  "thinkingMode": "none"
+                }
+              },
+              "version": 4
+            },
+            "type": "settings-changed"
+          },
+          {
+            "settings": {
+              "executionDefaults": {
+                "byAgent": {},
+                "global": {
+                  "agentSettingsById": {},
+                  "permissionMode": "default",
+                  "thinkingMode": "none"
+                }
+              },
+              "features": {
+                "agentCommands": {
+                  "chatIdDiscovery": true,
+                  "enabled": true,
+                  "resumeAgent": true,
+                  "schedule": true,
+                  "sendMessage": true,
+                  "startAgent": true,
+                  "tickets": true
+                },
+                "transcriptSearch": {
+                  "enabled": false
+                }
+              },
+              "paths": {
+                "browseStartPath": "",
+                "pinnedProjectPaths": [],
+                "recentProjectPaths": []
+              },
+              "pinnedChatIds": [],
+              "projectBasePath": "{{fixture1}}/project",
+              "recentAgentSettings": [],
+              "telegram": {
+                "botFirstName": null,
+                "botTokenAvailable": false,
+                "botUsername": null,
+                "linkUrl": null,
+                "pendingLink": false,
+                "recipientDisplayName": null,
+                "recipientLinked": false,
+                "recipientUsername": null
+              },
+              "ui": {
+                "agentSwitchCompaction": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "contextWindowTokens": 200000,
+                  "enabled": false,
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "thinkingMode": "none"
+                },
+                "chatTitle": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "enabled": true,
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "thinkingMode": "none"
+                },
+                "commitMessage": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "thinkingMode": "none",
+                  "useCommonDirPrefix": true
+                },
+                "promptRefinement": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "customPrompt": "Synthetic instructions: {{USER_PROMPT}}",
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "thinkingMode": "none"
+                }
+              },
+              "uiEffective": {
+                "agentSwitchCompaction": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "contextWindowTokens": 200000,
+                  "enabled": false,
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "source": "manual",
+                  "thinkingMode": "none"
+                },
+                "chatTitle": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "enabled": true,
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "source": "manual",
+                  "thinkingMode": "none"
+                },
+                "commitMessage": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "source": "manual",
+                  "thinkingMode": "none",
+                  "useCommonDirPrefix": true
+                },
+                "promptRefinement": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "customPrompt": "Synthetic instructions: {{USER_PROMPT}}",
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "source": "manual",
+                  "thinkingMode": "none"
+                }
+              },
+              "version": 5
+            },
+            "type": "settings-changed"
+          }
+        ]
+      }
+    },
+    "chatOrder": {
+      "executors-changed": {
+        "1": {
+          "global": [
+            {
+              "type": "executors-changed",
+              "chat": null,
+              "detail": [
+                [
+                  "local",
+                  "ready",
+                  null
+                ]
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "receiveOrder": {
+      "1": [
+        [
+          null,
+          "ws-pong"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "settings-changed",
+          1
+        ],
+        [
+          null,
+          "settings-changed",
+          2
+        ],
+        [
+          null,
+          "executors-changed"
+        ],
+        [
+          null,
+          "settings-changed",
+          3
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "settings-changed",
+          4
+        ],
+        [
+          null,
+          "settings-changed",
+          5
+        ]
+      ]
+    },
+    "replyPayloads": {
+      "1": {
+        "{{requestOnSocket1-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ]
+      }
+    }
+  },
+  "retained generation targets do not block unrelated settings edits (remote-executor-dials)": {
+    "projection": 8,
+    "broadcastOrder": {},
+    "broadcasts": {
+      "[null,\"api-providers-invalidated\"]": {
+        "1": [
+          {
+            "type": "api-providers-invalidated"
+          },
+          {
+            "type": "api-providers-invalidated"
+          },
+          {
+            "type": "api-providers-invalidated"
+          },
+          {
+            "type": "api-providers-invalidated"
+          },
+          {
+            "type": "api-providers-invalidated"
+          },
+          {
+            "type": "api-providers-invalidated"
+          },
+          {
+            "type": "api-providers-invalidated"
+          }
+        ]
+      },
+      "[null,\"executors-changed\"]": {
+        "1": [
+          {
+            "executors": [
+              {
+                "allowControllerCli": true,
+                "allowExecutorManagement": true,
+                "availability": "ready",
+                "bulk": null,
+                "direction": null,
+                "enabled": true,
+                "executorServices": {
+                  "directoryCreation": true,
+                  "files": true,
+                  "gh": true,
+                  "git": true,
+                  "terminals": true
+                },
+                "id": "local",
+                "instanceId": "{{uuid}}",
+                "kind": "local",
+                "label": "Local",
+                "lastError": null,
+                "projectBasePath": "{{fixture1}}/project"
+              }
+            ],
+            "type": "executors-changed"
+          }
+        ]
+      },
+      "[null,\"settings-changed\"]": {
+        "1": [
+          {
+            "settings": {
+              "executionDefaults": {
+                "byAgent": {},
+                "global": {
+                  "agentSettingsById": {},
+                  "permissionMode": "default",
+                  "thinkingMode": "none"
+                }
+              },
+              "features": {
+                "agentCommands": {
+                  "chatIdDiscovery": true,
+                  "enabled": true,
+                  "resumeAgent": true,
+                  "schedule": true,
+                  "sendMessage": true,
+                  "startAgent": true,
+                  "tickets": true
+                },
+                "transcriptSearch": {
+                  "enabled": false
+                }
+              },
+              "paths": {
+                "browseStartPath": "",
+                "pinnedProjectPaths": [],
+                "recentProjectPaths": []
+              },
+              "pinnedChatIds": [],
+              "projectBasePath": "{{fixture1}}/project",
+              "recentAgentSettings": [],
+              "telegram": {
+                "botFirstName": null,
+                "botTokenAvailable": false,
+                "botUsername": null,
+                "linkUrl": null,
+                "pendingLink": false,
+                "recipientDisplayName": null,
+                "recipientLinked": false,
+                "recipientUsername": null
+              },
+              "ui": {
+                "chatTitle": {
+                  "enabled": false
+                }
+              },
+              "uiEffective": {
+                "agentSwitchCompaction": {
+                  "agentId": "amp",
+                  "apiProviderId": null,
+                  "contextWindowTokens": 500000,
+                  "enabled": false,
+                  "executorId": "local",
+                  "model": "medium",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "auto",
+                  "thinkingMode": "none"
+                },
+                "chatTitle": {
+                  "agentId": "amp",
+                  "apiProviderId": null,
+                  "enabled": false,
+                  "executorId": "local",
+                  "model": "medium",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "manual",
+                  "thinkingMode": "none"
+                },
+                "commitMessage": {
+                  "agentId": "amp",
+                  "apiProviderId": null,
+                  "executorId": "local",
+                  "model": "medium",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "auto",
+                  "thinkingMode": "none"
+                },
+                "promptRefinement": {
+                  "agentId": "amp",
+                  "apiProviderId": null,
+                  "executorId": "local",
+                  "model": "medium",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "auto",
+                  "thinkingMode": "none"
+                }
+              },
+              "version": 1
+            },
+            "type": "settings-changed"
+          },
+          {
+            "settings": {
+              "executionDefaults": {
+                "byAgent": {},
+                "global": {
+                  "agentSettingsById": {},
+                  "permissionMode": "default",
+                  "thinkingMode": "none"
+                }
+              },
+              "features": {
+                "agentCommands": {
+                  "chatIdDiscovery": true,
+                  "enabled": true,
+                  "resumeAgent": true,
+                  "schedule": true,
+                  "sendMessage": true,
+                  "startAgent": true,
+                  "tickets": true
+                },
+                "transcriptSearch": {
+                  "enabled": false
+                }
+              },
+              "paths": {
+                "browseStartPath": "",
+                "pinnedProjectPaths": [],
+                "recentProjectPaths": []
+              },
+              "pinnedChatIds": [],
+              "projectBasePath": "{{fixture1}}/project",
+              "recentAgentSettings": [],
+              "telegram": {
+                "botFirstName": null,
+                "botTokenAvailable": false,
+                "botUsername": null,
+                "linkUrl": null,
+                "pendingLink": false,
+                "recipientDisplayName": null,
+                "recipientLinked": false,
+                "recipientUsername": null
+              },
+              "ui": {
+                "agentSwitchCompaction": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "thinkingMode": "none"
+                },
+                "chatTitle": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "thinkingMode": "none"
+                },
+                "commitMessage": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "thinkingMode": "none"
+                },
+                "promptRefinement": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "thinkingMode": "none"
+                }
+              },
+              "uiEffective": {
+                "agentSwitchCompaction": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "contextWindowTokens": 500000,
+                  "enabled": false,
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "source": "manual",
+                  "thinkingMode": "none"
+                },
+                "chatTitle": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "enabled": false,
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "source": "manual",
+                  "thinkingMode": "none"
+                },
+                "commitMessage": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "source": "manual",
+                  "thinkingMode": "none"
+                },
+                "promptRefinement": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "source": "manual",
+                  "thinkingMode": "none"
+                }
+              },
+              "version": 2
+            },
+            "type": "settings-changed"
+          },
+          {
+            "settings": {
+              "executionDefaults": {
+                "byAgent": {},
+                "global": {
+                  "agentSettingsById": {},
+                  "permissionMode": "default",
+                  "thinkingMode": "none"
+                }
+              },
+              "features": {
+                "agentCommands": {
+                  "chatIdDiscovery": true,
+                  "enabled": true,
+                  "resumeAgent": true,
+                  "schedule": true,
+                  "sendMessage": true,
+                  "startAgent": true,
+                  "tickets": true
+                },
+                "transcriptSearch": {
+                  "enabled": false
+                }
+              },
+              "paths": {
+                "browseStartPath": "",
+                "pinnedProjectPaths": [],
+                "recentProjectPaths": []
+              },
+              "pinnedChatIds": [],
+              "projectBasePath": "{{fixture1}}/project",
+              "recentAgentSettings": [],
+              "telegram": {
+                "botFirstName": null,
+                "botTokenAvailable": false,
+                "botUsername": null,
+                "linkUrl": null,
+                "pendingLink": false,
+                "recipientDisplayName": null,
+                "recipientLinked": false,
+                "recipientUsername": null
+              },
+              "ui": {
+                "agentSwitchCompaction": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "thinkingMode": "none"
+                },
+                "chatTitle": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "thinkingMode": "none"
+                },
+                "commitMessage": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "thinkingMode": "none"
+                },
+                "promptRefinement": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "thinkingMode": "none"
+                }
+              },
+              "uiEffective": {
+                "agentSwitchCompaction": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "contextWindowTokens": 500000,
+                  "enabled": false,
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "source": "manual",
+                  "thinkingMode": "none"
+                },
+                "chatTitle": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "enabled": false,
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "source": "manual",
+                  "thinkingMode": "none"
+                },
+                "commitMessage": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "source": "manual",
+                  "thinkingMode": "none"
+                },
+                "promptRefinement": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "source": "manual",
+                  "thinkingMode": "none"
+                }
+              },
+              "version": 3
+            },
+            "type": "settings-changed"
+          },
+          {
+            "settings": {
+              "executionDefaults": {
+                "byAgent": {},
+                "global": {
+                  "agentSettingsById": {},
+                  "permissionMode": "default",
+                  "thinkingMode": "none"
+                }
+              },
+              "features": {
+                "agentCommands": {
+                  "chatIdDiscovery": true,
+                  "enabled": true,
+                  "resumeAgent": true,
+                  "schedule": true,
+                  "sendMessage": true,
+                  "startAgent": true,
+                  "tickets": true
+                },
+                "transcriptSearch": {
+                  "enabled": false
+                }
+              },
+              "paths": {
+                "browseStartPath": "",
+                "pinnedProjectPaths": [],
+                "recentProjectPaths": []
+              },
+              "pinnedChatIds": [],
+              "projectBasePath": "{{fixture1}}/project",
+              "recentAgentSettings": [],
+              "telegram": {
+                "botFirstName": null,
+                "botTokenAvailable": false,
+                "botUsername": null,
+                "linkUrl": null,
+                "pendingLink": false,
+                "recipientDisplayName": null,
+                "recipientLinked": false,
+                "recipientUsername": null
+              },
+              "ui": {
+                "agentSwitchCompaction": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "contextWindowTokens": 200000,
+                  "enabled": false,
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "thinkingMode": "none"
+                },
+                "chatTitle": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "enabled": false,
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "thinkingMode": "none"
+                },
+                "commitMessage": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "thinkingMode": "none",
+                  "useCommonDirPrefix": true
+                },
+                "promptRefinement": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "customPrompt": "Synthetic instructions: {{USER_PROMPT}}",
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "thinkingMode": "none"
+                }
+              },
+              "uiEffective": {
+                "agentSwitchCompaction": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "contextWindowTokens": 200000,
+                  "enabled": false,
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "source": "manual",
+                  "thinkingMode": "none"
+                },
+                "chatTitle": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "enabled": false,
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "source": "manual",
+                  "thinkingMode": "none"
+                },
+                "commitMessage": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "source": "manual",
+                  "thinkingMode": "none",
+                  "useCommonDirPrefix": true
+                },
+                "promptRefinement": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "customPrompt": "Synthetic instructions: {{USER_PROMPT}}",
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "source": "manual",
+                  "thinkingMode": "none"
+                }
+              },
+              "version": 4
+            },
+            "type": "settings-changed"
+          },
+          {
+            "settings": {
+              "executionDefaults": {
+                "byAgent": {},
+                "global": {
+                  "agentSettingsById": {},
+                  "permissionMode": "default",
+                  "thinkingMode": "none"
+                }
+              },
+              "features": {
+                "agentCommands": {
+                  "chatIdDiscovery": true,
+                  "enabled": true,
+                  "resumeAgent": true,
+                  "schedule": true,
+                  "sendMessage": true,
+                  "startAgent": true,
+                  "tickets": true
+                },
+                "transcriptSearch": {
+                  "enabled": false
+                }
+              },
+              "paths": {
+                "browseStartPath": "",
+                "pinnedProjectPaths": [],
+                "recentProjectPaths": []
+              },
+              "pinnedChatIds": [],
+              "projectBasePath": "{{fixture1}}/project",
+              "recentAgentSettings": [],
+              "telegram": {
+                "botFirstName": null,
+                "botTokenAvailable": false,
+                "botUsername": null,
+                "linkUrl": null,
+                "pendingLink": false,
+                "recipientDisplayName": null,
+                "recipientLinked": false,
+                "recipientUsername": null
+              },
+              "ui": {
+                "agentSwitchCompaction": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "contextWindowTokens": 200000,
+                  "enabled": false,
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "thinkingMode": "none"
+                },
+                "chatTitle": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "enabled": true,
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "thinkingMode": "none"
+                },
+                "commitMessage": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "thinkingMode": "none",
+                  "useCommonDirPrefix": true
+                },
+                "promptRefinement": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "customPrompt": "Synthetic instructions: {{USER_PROMPT}}",
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "thinkingMode": "none"
+                }
+              },
+              "uiEffective": {
+                "agentSwitchCompaction": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "contextWindowTokens": 200000,
+                  "enabled": false,
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "source": "manual",
+                  "thinkingMode": "none"
+                },
+                "chatTitle": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "enabled": true,
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "source": "manual",
+                  "thinkingMode": "none"
+                },
+                "commitMessage": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "source": "manual",
+                  "thinkingMode": "none",
+                  "useCommonDirPrefix": true
+                },
+                "promptRefinement": {
+                  "agentId": "direct-openai-compatible",
+                  "apiProviderId": "{{providerId1}}",
+                  "customPrompt": "Synthetic instructions: {{USER_PROMPT}}",
+                  "executorId": "{{uuid}}",
+                  "model": "integration-echo",
+                  "modelEndpointId": "{{providerId1}}_openai",
+                  "modelProtocol": "openai-compatible",
+                  "source": "manual",
+                  "thinkingMode": "none"
+                }
+              },
+              "version": 5
+            },
+            "type": "settings-changed"
+          }
+        ]
+      }
+    },
+    "chatOrder": {
+      "executors-changed": {
+        "1": {
+          "global": [
+            {
+              "type": "executors-changed",
+              "chat": null,
+              "detail": [
+                [
+                  "local",
+                  "ready",
+                  null
+                ]
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "receiveOrder": {
+      "1": [
+        [
+          null,
+          "ws-pong"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "settings-changed",
+          1
+        ],
+        [
+          null,
+          "settings-changed",
+          2
+        ],
+        [
+          null,
+          "executors-changed"
+        ],
+        [
+          null,
+          "settings-changed",
+          3
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "settings-changed",
+          4
+        ],
+        [
+          null,
+          "settings-changed",
+          5
+        ]
+      ]
+    },
+    "replyPayloads": {
+      "1": {
+        "{{requestOnSocket1-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ]
+      }
+    }
+  },
+  "unchanged preamble scopes remain editable after executor loss and deletion (remote-controller-dials)": {
+    "projection": 8,
+    "broadcastOrder": {},
+    "broadcasts": {
+      "[null,\"api-providers-invalidated\"]": {
+        "1": [
+          {
+            "type": "api-providers-invalidated"
+          },
+          {
+            "type": "api-providers-invalidated"
+          },
+          {
+            "type": "api-providers-invalidated"
+          },
+          {
+            "type": "api-providers-invalidated"
+          },
+          {
+            "type": "api-providers-invalidated"
+          },
+          {
+            "type": "api-providers-invalidated"
+          },
+          {
+            "type": "api-providers-invalidated"
+          }
+        ]
+      },
+      "[null,\"executors-changed\"]": {
+        "1": [
+          {
+            "executors": [
+              {
+                "allowControllerCli": true,
+                "allowExecutorManagement": true,
+                "availability": "ready",
+                "bulk": null,
+                "direction": null,
+                "enabled": true,
+                "executorServices": {
+                  "directoryCreation": true,
+                  "files": true,
+                  "gh": true,
+                  "git": true,
+                  "terminals": true
+                },
+                "id": "local",
+                "instanceId": "{{uuid}}",
+                "kind": "local",
+                "label": "Local",
+                "lastError": null,
+                "projectBasePath": "{{fixture1}}/project"
+              },
+              {
+                "allowControllerCli": false,
+                "allowExecutorManagement": false,
+                "availability": "offline",
+                "bulk": {
+                  "availability": "offline",
+                  "lastError": null
+                },
+                "direction": "controller-connects",
+                "enabled": false,
+                "executorServices": {
+                  "directoryCreation": true,
+                  "files": true,
+                  "gh": true,
+                  "git": true,
+                  "terminals": true
+                },
+                "id": "{{uuid}}",
+                "instanceId": "{{uuid}}",
+                "kind": "remote",
+                "label": "Integration worker",
+                "lastError": null,
+                "projectBasePath": "{{fixture1}}/worker-project"
+              }
+            ],
+            "type": "executors-changed"
+          },
+          {
+            "executors": [
+              {
+                "allowControllerCli": true,
+                "allowExecutorManagement": true,
+                "availability": "ready",
+                "bulk": null,
+                "direction": null,
+                "enabled": true,
+                "executorServices": {
+                  "directoryCreation": true,
+                  "files": true,
+                  "gh": true,
+                  "git": true,
+                  "terminals": true
+                },
+                "id": "local",
+                "instanceId": "{{uuid}}",
+                "kind": "local",
+                "label": "Local",
+                "lastError": null,
+                "projectBasePath": "{{fixture1}}/project"
+              }
+            ],
+            "type": "executors-changed"
+          }
+        ]
+      },
+      "[null,\"preambles-invalidated\"]": {
+        "1": [
+          {
+            "reason": "created",
+            "type": "preambles-invalidated"
+          },
+          {
+            "reason": "updated",
+            "type": "preambles-invalidated"
+          },
+          {
+            "reason": "updated",
+            "type": "preambles-invalidated"
+          }
+        ]
+      },
+      "[null,\"settings-changed\"]": {
+        "1": [
+          {
+            "settings": {
+              "executionDefaults": {
+                "byAgent": {},
+                "global": {
+                  "agentSettingsById": {},
+                  "permissionMode": "default",
+                  "thinkingMode": "none"
+                }
+              },
+              "features": {
+                "agentCommands": {
+                  "chatIdDiscovery": true,
+                  "enabled": true,
+                  "resumeAgent": true,
+                  "schedule": true,
+                  "sendMessage": true,
+                  "startAgent": true,
+                  "tickets": true
+                },
+                "transcriptSearch": {
+                  "enabled": false
+                }
+              },
+              "paths": {
+                "browseStartPath": "",
+                "pinnedProjectPaths": [],
+                "recentProjectPaths": []
+              },
+              "pinnedChatIds": [],
+              "projectBasePath": "{{fixture1}}/project",
+              "recentAgentSettings": [],
+              "telegram": {
+                "botFirstName": null,
+                "botTokenAvailable": false,
+                "botUsername": null,
+                "linkUrl": null,
+                "pendingLink": false,
+                "recipientDisplayName": null,
+                "recipientLinked": false,
+                "recipientUsername": null
+              },
+              "ui": {
+                "chatTitle": {
+                  "enabled": false
+                }
+              },
+              "uiEffective": {
+                "agentSwitchCompaction": {
+                  "agentId": "amp",
+                  "apiProviderId": null,
+                  "contextWindowTokens": 500000,
+                  "enabled": false,
+                  "executorId": "local",
+                  "model": "medium",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "auto",
+                  "thinkingMode": "none"
+                },
+                "chatTitle": {
+                  "agentId": "amp",
+                  "apiProviderId": null,
+                  "enabled": false,
+                  "executorId": "local",
+                  "model": "medium",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "manual",
+                  "thinkingMode": "none"
+                },
+                "commitMessage": {
+                  "agentId": "amp",
+                  "apiProviderId": null,
+                  "executorId": "local",
+                  "model": "medium",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "auto",
+                  "thinkingMode": "none"
+                },
+                "promptRefinement": {
+                  "agentId": "amp",
+                  "apiProviderId": null,
+                  "executorId": "local",
+                  "model": "medium",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "auto",
+                  "thinkingMode": "none"
+                }
+              },
+              "version": 1
+            },
+            "type": "settings-changed"
+          },
+          {
+            "settings": {
+              "executionDefaults": {
+                "byAgent": {},
+                "global": {
+                  "agentSettingsById": {},
+                  "permissionMode": "default",
+                  "thinkingMode": "none"
+                }
+              },
+              "features": {
+                "agentCommands": {
+                  "chatIdDiscovery": true,
+                  "enabled": true,
+                  "resumeAgent": true,
+                  "schedule": true,
+                  "sendMessage": true,
+                  "startAgent": true,
+                  "tickets": true
+                },
+                "transcriptSearch": {
+                  "enabled": false
+                }
+              },
+              "paths": {
+                "browseStartPath": "",
+                "pinnedProjectPaths": [],
+                "recentProjectPaths": []
+              },
+              "pinnedChatIds": [],
+              "projectBasePath": "{{fixture1}}/project",
+              "recentAgentSettings": [],
+              "telegram": {
+                "botFirstName": null,
+                "botTokenAvailable": false,
+                "botUsername": null,
+                "linkUrl": null,
+                "pendingLink": false,
+                "recipientDisplayName": null,
+                "recipientLinked": false,
+                "recipientUsername": null
+              },
+              "ui": {
+                "chatTitle": {
+                  "enabled": false
+                }
+              },
+              "uiEffective": {
+                "agentSwitchCompaction": {
+                  "agentId": "amp",
+                  "apiProviderId": null,
+                  "contextWindowTokens": 500000,
+                  "enabled": false,
+                  "executorId": "local",
+                  "model": "medium",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "auto",
+                  "thinkingMode": "none"
+                },
+                "chatTitle": {
+                  "agentId": "amp",
+                  "apiProviderId": null,
+                  "enabled": false,
+                  "executorId": "local",
+                  "model": "medium",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "manual",
+                  "thinkingMode": "none"
+                },
+                "commitMessage": {
+                  "agentId": "amp",
+                  "apiProviderId": null,
+                  "executorId": "local",
+                  "model": "medium",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "auto",
+                  "thinkingMode": "none"
+                },
+                "promptRefinement": {
+                  "agentId": "amp",
+                  "apiProviderId": null,
+                  "executorId": "local",
+                  "model": "medium",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "auto",
+                  "thinkingMode": "none"
+                }
+              },
+              "version": 2
+            },
+            "type": "settings-changed"
+          }
+        ]
+      }
+    },
+    "chatOrder": {
+      "executors-changed": {
+        "1": {
+          "global": [
+            {
+              "type": "executors-changed",
+              "chat": null,
+              "detail": [
+                [
+                  "local",
+                  "ready",
+                  null
+                ],
+                [
+                  "{{uuid}}",
+                  "offline",
+                  "offline"
+                ]
+              ]
+            },
+            {
+              "type": "executors-changed",
+              "chat": null,
+              "detail": [
+                [
+                  "local",
+                  "ready",
+                  null
+                ]
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "receiveOrder": {
+      "1": [
+        [
+          null,
+          "ws-pong"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "settings-changed",
+          1
+        ],
+        [
+          null,
+          "preambles-invalidated",
+          "created"
+        ],
+        [
+          null,
+          "executors-changed"
+        ],
+        [
+          null,
+          "preambles-invalidated",
+          "updated"
+        ],
+        [
+          null,
+          "executors-changed"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "settings-changed",
+          2
+        ],
+        [
+          null,
+          "preambles-invalidated",
+          "updated"
+        ]
+      ]
+    },
+    "replyPayloads": {
+      "1": {
+        "{{requestOnSocket1-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ]
+      }
+    }
+  },
+  "unchanged preamble scopes remain editable after executor loss and deletion (remote-executor-dials)": {
+    "projection": 8,
+    "broadcastOrder": {},
+    "broadcasts": {
+      "[null,\"api-providers-invalidated\"]": {
+        "1": [
+          {
+            "type": "api-providers-invalidated"
+          },
+          {
+            "type": "api-providers-invalidated"
+          },
+          {
+            "type": "api-providers-invalidated"
+          },
+          {
+            "type": "api-providers-invalidated"
+          },
+          {
+            "type": "api-providers-invalidated"
+          },
+          {
+            "type": "api-providers-invalidated"
+          },
+          {
+            "type": "api-providers-invalidated"
+          }
+        ]
+      },
+      "[null,\"executors-changed\"]": {
+        "1": [
+          {
+            "executors": [
+              {
+                "allowControllerCli": true,
+                "allowExecutorManagement": true,
+                "availability": "ready",
+                "bulk": null,
+                "direction": null,
+                "enabled": true,
+                "executorServices": {
+                  "directoryCreation": true,
+                  "files": true,
+                  "gh": true,
+                  "git": true,
+                  "terminals": true
+                },
+                "id": "local",
+                "instanceId": "{{uuid}}",
+                "kind": "local",
+                "label": "Local",
+                "lastError": null,
+                "projectBasePath": "{{fixture1}}/project"
+              },
+              {
+                "allowControllerCli": false,
+                "allowExecutorManagement": false,
+                "availability": "offline",
+                "bulk": {
+                  "availability": "offline",
+                  "lastError": null
+                },
+                "direction": "executor-connects",
+                "enabled": false,
+                "executorServices": {
+                  "directoryCreation": true,
+                  "files": true,
+                  "gh": true,
+                  "git": true,
+                  "terminals": true
+                },
+                "id": "{{uuid}}",
+                "instanceId": "{{uuid}}",
+                "kind": "remote",
+                "label": "Integration worker",
+                "lastError": null,
+                "projectBasePath": "{{fixture1}}/worker-project"
+              }
+            ],
+            "type": "executors-changed"
+          },
+          {
+            "executors": [
+              {
+                "allowControllerCli": true,
+                "allowExecutorManagement": true,
+                "availability": "ready",
+                "bulk": null,
+                "direction": null,
+                "enabled": true,
+                "executorServices": {
+                  "directoryCreation": true,
+                  "files": true,
+                  "gh": true,
+                  "git": true,
+                  "terminals": true
+                },
+                "id": "local",
+                "instanceId": "{{uuid}}",
+                "kind": "local",
+                "label": "Local",
+                "lastError": null,
+                "projectBasePath": "{{fixture1}}/project"
+              }
+            ],
+            "type": "executors-changed"
+          }
+        ]
+      },
+      "[null,\"preambles-invalidated\"]": {
+        "1": [
+          {
+            "reason": "created",
+            "type": "preambles-invalidated"
+          },
+          {
+            "reason": "updated",
+            "type": "preambles-invalidated"
+          },
+          {
+            "reason": "updated",
+            "type": "preambles-invalidated"
+          }
+        ]
+      },
+      "[null,\"settings-changed\"]": {
+        "1": [
+          {
+            "settings": {
+              "executionDefaults": {
+                "byAgent": {},
+                "global": {
+                  "agentSettingsById": {},
+                  "permissionMode": "default",
+                  "thinkingMode": "none"
+                }
+              },
+              "features": {
+                "agentCommands": {
+                  "chatIdDiscovery": true,
+                  "enabled": true,
+                  "resumeAgent": true,
+                  "schedule": true,
+                  "sendMessage": true,
+                  "startAgent": true,
+                  "tickets": true
+                },
+                "transcriptSearch": {
+                  "enabled": false
+                }
+              },
+              "paths": {
+                "browseStartPath": "",
+                "pinnedProjectPaths": [],
+                "recentProjectPaths": []
+              },
+              "pinnedChatIds": [],
+              "projectBasePath": "{{fixture1}}/project",
+              "recentAgentSettings": [],
+              "telegram": {
+                "botFirstName": null,
+                "botTokenAvailable": false,
+                "botUsername": null,
+                "linkUrl": null,
+                "pendingLink": false,
+                "recipientDisplayName": null,
+                "recipientLinked": false,
+                "recipientUsername": null
+              },
+              "ui": {
+                "chatTitle": {
+                  "enabled": false
+                }
+              },
+              "uiEffective": {
+                "agentSwitchCompaction": {
+                  "agentId": "amp",
+                  "apiProviderId": null,
+                  "contextWindowTokens": 500000,
+                  "enabled": false,
+                  "executorId": "local",
+                  "model": "medium",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "auto",
+                  "thinkingMode": "none"
+                },
+                "chatTitle": {
+                  "agentId": "amp",
+                  "apiProviderId": null,
+                  "enabled": false,
+                  "executorId": "local",
+                  "model": "medium",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "manual",
+                  "thinkingMode": "none"
+                },
+                "commitMessage": {
+                  "agentId": "amp",
+                  "apiProviderId": null,
+                  "executorId": "local",
+                  "model": "medium",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "auto",
+                  "thinkingMode": "none"
+                },
+                "promptRefinement": {
+                  "agentId": "amp",
+                  "apiProviderId": null,
+                  "executorId": "local",
+                  "model": "medium",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "auto",
+                  "thinkingMode": "none"
+                }
+              },
+              "version": 1
+            },
+            "type": "settings-changed"
+          },
+          {
+            "settings": {
+              "executionDefaults": {
+                "byAgent": {},
+                "global": {
+                  "agentSettingsById": {},
+                  "permissionMode": "default",
+                  "thinkingMode": "none"
+                }
+              },
+              "features": {
+                "agentCommands": {
+                  "chatIdDiscovery": true,
+                  "enabled": true,
+                  "resumeAgent": true,
+                  "schedule": true,
+                  "sendMessage": true,
+                  "startAgent": true,
+                  "tickets": true
+                },
+                "transcriptSearch": {
+                  "enabled": false
+                }
+              },
+              "paths": {
+                "browseStartPath": "",
+                "pinnedProjectPaths": [],
+                "recentProjectPaths": []
+              },
+              "pinnedChatIds": [],
+              "projectBasePath": "{{fixture1}}/project",
+              "recentAgentSettings": [],
+              "telegram": {
+                "botFirstName": null,
+                "botTokenAvailable": false,
+                "botUsername": null,
+                "linkUrl": null,
+                "pendingLink": false,
+                "recipientDisplayName": null,
+                "recipientLinked": false,
+                "recipientUsername": null
+              },
+              "ui": {
+                "chatTitle": {
+                  "enabled": false
+                }
+              },
+              "uiEffective": {
+                "agentSwitchCompaction": {
+                  "agentId": "amp",
+                  "apiProviderId": null,
+                  "contextWindowTokens": 500000,
+                  "enabled": false,
+                  "executorId": "local",
+                  "model": "medium",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "auto",
+                  "thinkingMode": "none"
+                },
+                "chatTitle": {
+                  "agentId": "amp",
+                  "apiProviderId": null,
+                  "enabled": false,
+                  "executorId": "local",
+                  "model": "medium",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "manual",
+                  "thinkingMode": "none"
+                },
+                "commitMessage": {
+                  "agentId": "amp",
+                  "apiProviderId": null,
+                  "executorId": "local",
+                  "model": "medium",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "auto",
+                  "thinkingMode": "none"
+                },
+                "promptRefinement": {
+                  "agentId": "amp",
+                  "apiProviderId": null,
+                  "executorId": "local",
+                  "model": "medium",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "auto",
+                  "thinkingMode": "none"
+                }
+              },
+              "version": 2
+            },
+            "type": "settings-changed"
+          }
+        ]
+      }
+    },
+    "chatOrder": {
+      "executors-changed": {
+        "1": {
+          "global": [
+            {
+              "type": "executors-changed",
+              "chat": null,
+              "detail": [
+                [
+                  "local",
+                  "ready",
+                  null
+                ],
+                [
+                  "{{uuid}}",
+                  "offline",
+                  "offline"
+                ]
+              ]
+            },
+            {
+              "type": "executors-changed",
+              "chat": null,
+              "detail": [
+                [
+                  "local",
+                  "ready",
+                  null
+                ]
+              ]
+            }
+          ]
+        }
+      }
+    },
+    "receiveOrder": {
+      "1": [
+        [
+          null,
+          "ws-pong"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "settings-changed",
+          1
+        ],
+        [
+          null,
+          "preambles-invalidated",
+          "created"
+        ],
+        [
+          null,
+          "executors-changed"
+        ],
+        [
+          null,
+          "preambles-invalidated",
+          "updated"
+        ],
+        [
+          null,
+          "executors-changed"
+        ],
+        [
+          null,
+          "api-providers-invalidated"
+        ],
+        [
+          null,
+          "settings-changed",
+          2
+        ],
+        [
+          null,
+          "preambles-invalidated",
+          "updated"
+        ]
+      ]
+    },
+    "replyPayloads": {
+      "1": {
+        "{{requestOnSocket1-1}}": [
+          {
+            "serverTime": "{{timestamp}}",
+            "processing": {
+              "outcome": "snapshot",
+              "chats": []
+            },
+            "serverInstanceId": "{{uuid}}",
+            "type": "ws-pong"
+          }
+        ]
+      }
+    }
+  }
+}

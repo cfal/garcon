@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { ChatProcessingUpdatedMessage } from '../../../common/ws-events.js';
-import { tcpLinkProxy } from '../../../server/remote/__tests__/tcp-link-proxy.js';
+import { tcpLinkProxy } from '../../../legacy/server/remote/__tests__/tcp-link-proxy.js';
 import { assistantContents } from '../../support/chat-assertions.js';
 import { withTimeout } from '../../support/deferred.js';
 import { executionBackend } from '../../support/execution-backend.js';

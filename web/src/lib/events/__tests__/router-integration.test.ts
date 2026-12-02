@@ -4,12 +4,14 @@ import { flushSync } from 'svelte';
 import RouterIntegrationHost from './RouterIntegrationHost.svelte';
 import type { EventRouterStores } from '../router.svelte';
 import { WsConnection } from '$lib/ws/connection.svelte';
+import { ChatProcessingReconciler } from '$lib/ws/chat-processing-reconciler.svelte.js';
 import { createDrainCursor } from '$lib/ws/drain';
 import ReconnectCoordinatorTestHost from '$lib/ws/__tests__/ReconnectCoordinatorTestHost.svelte';
 import { ChatTranscriptCache } from '$lib/chat/transcript/chat-transcript-cache.svelte.js';
 import { ConversationTranscriptOverlayStore } from '$lib/chat/transcript/conversation-transcript-overlay-store.svelte.js';
 import { ConversationPanelRegistry } from '$lib/chat/conversation/conversation-panel-registry.svelte.js';
 import { ConversationLifecycleState } from '$lib/chat/conversation/conversation-lifecycle-state.svelte.js';
+import { ConversationLifecycleRegistry } from '$lib/chat/conversation/conversation-lifecycle-registry.svelte.js';
 import { reloadChatFromNative } from '$lib/chat/conversation/reload-chat.js';
 import { AssistantMessage, BashToolUseMessage, PermissionRequestMessage } from '$shared/chat-types';
 import type { CompleteChatHistoryResponse } from '$shared/chat-view';
@@ -17,6 +19,7 @@ import type { DrainHandle } from '$lib/ws/drain';
 import type { LocalNoticeType } from '$lib/chat/transcript/local-notice.js';
 import { ConversationUiState } from '$lib/chat/conversation/conversation-ui-state.svelte.js';
 import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
+import { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte.js';
 import { StartupCoordinator } from '$lib/chat/conversation/startup-coordinator.js';
 import { getChatSnapshot } from '$lib/api/chats.js';
 import * as chatsApi from '$lib/api/chats.js';
@@ -242,6 +245,206 @@ function renderRouterWithRawMessages(
 
 	render(RouterIntegrationHost, { connection, drainHandle, stores });
 }
+
+it('keeps a fork failure that arrives on the socket before the acceptance reply', async () => {
+	const socket = new RouterTestSocket();
+	vi.stubGlobal('WebSocket', class extends RouterTestSocket {
+		constructor() { super(); return socket; }
+	});
+	const connection = new WsConnection();
+	const stores = createStores();
+	const lifecycles = new ConversationLifecycleRegistry({
+		sessions: { processingPhase: () => null },
+		processing: { addPresentation: () => () => {} },
+		pushEvents: connection,
+		conversationUi: stores.conversationUi,
+	});
+	const drain = createDrainCursor(connection);
+	const view = render(RouterIntegrationHost, { connection, drainHandle: drain, stores });
+	const chatId = 'fork-target';
+	const turnId = 'fork-turn';
+	const pendingReply = lifecycles.trackTurnReply(chatId);
+	const reply = Promise.withResolvers<string>();
+	const applied = reply.promise.then((acceptedTurnId) =>
+		pendingReply.apply({ status: 'accepted', chatId, turnId: acceptedTurnId }),
+	);
+	try {
+		connection.connect('token');
+		socket.open();
+		socket.message({ type: 'agent-run-failed', chatId, turnId, error: 'Synthetic fork failure' });
+		flushSync();
+		expect(stores.chatState.appendServerNotice).toHaveBeenCalledExactlyOnceWith(
+			chatId, 'error', 'Synthetic fork failure',
+		);
+		reply.resolve(turnId);
+		await expect(applied).resolves.toBe(false);
+		expect(lifecycles.get(chatId)).toBeNull();
+	} finally {
+		pendingReply.dispose();
+		view.unmount();
+		drain.cleanup();
+		lifecycles.destroy();
+		connection.disconnect();
+		vi.unstubAllGlobals();
+	}
+});
+
+it.each(['stop', 'idle update', 'reconnect idle snapshot'] as const)(
+	'does not revive an idle chat after a %s without a run terminal', (signal) => {
+		const socket = new RouterTestSocket();
+		vi.stubGlobal('WebSocket', class extends RouterTestSocket {
+			constructor() { super(); return socket; }
+		});
+		const connection = new WsConnection();
+		const sessions = {
+			applyProcessingEvent: vi.fn(),
+			processingPhase: () => null,
+			reconcileProcessing: () => [],
+		};
+		const processing = new ChatProcessingReconciler(connection, sessions);
+		const lifecycles = new ConversationLifecycleRegistry({
+			sessions,
+			processing,
+			pushEvents: connection,
+			conversationUi: { clearTurnPermissionRequestsForChat: vi.fn() },
+		});
+		const chatId = 'pending-chat';
+		const pendingReply = lifecycles.trackTurnReply(chatId);
+		try {
+			connection.connect('token');
+			socket.open();
+			if (signal === 'stop') {
+				socket.message({ type: 'chat-session-stopped', chatId, intent: 'stop', outcome: 'interrupt-requested' });
+			} else if (signal === 'idle update') {
+				socket.message({ type: 'chat-processing-updated', chatId, phase: null });
+			} else {
+				socket.message({ type: 'reconnect-state', serverInstanceId: 'server-1',
+					processing: { outcome: 'snapshot', chats: [] }, controlResults: [] });
+			}
+			expect(pendingReply.apply({ status: 'accepted', chatId, turnId: 'turn-1' })).toBe(false);
+			expect(lifecycles.get(chatId)).toBeNull();
+			// The same evidence must not block acceptance of a later request.
+			const next = lifecycles.trackTurnReply(chatId);
+			expect(next.apply({ status: 'accepted', chatId, turnId: 'turn-2' })).toBe(true);
+			next.dispose();
+		} finally {
+			pendingReply.dispose();
+			lifecycles.destroy();
+			processing.destroy();
+			connection.disconnect();
+			vi.unstubAllGlobals();
+		}
+	},
+);
+
+it.each(['start', 'resume', 'cold-start'] as const)(
+	'keeps the same client state for the original and native refused %s socket sequences', (action) => {
+		const chatId = 'chat-a';
+		const turnId = 'refused-turn';
+		const coldStart = action === 'cold-start';
+		const error = coldStart ? 'Synthetic Codex refusal' : 'Synthetic Shell refusal';
+		const running = { type: 'chat-processing-updated', chatId, phase: 'running' };
+		const working = { type: 'chat-activity-updated', chatId, activityStatus: 'working' };
+		const idle = { type: 'chat-processing-updated', chatId, phase: null };
+		const failedActivity = { type: 'chat-activity-updated', chatId, activityStatus: 'error' };
+		const terminal = { type: 'agent-run-failed', chatId, turnId, error };
+		const rows = { type: 'chat-messages', chatId, transcriptViewId: 'generation-current', resendCandidates: [] };
+		const inputOrdinal = coldStart ? 1 : 2;
+		const prefix = [
+			running, working,
+			{ ...rows, firstOrdinal: inputOrdinal, lastOrdinal: inputOrdinal, messages: [
+				rawMessage(inputOrdinal, { type: 'user-message', timestamp: TS, content: 'Synthetic refused input' }),
+			] },
+			working,
+			{ ...rows, firstOrdinal: inputOrdinal + 1, lastOrdinal: inputOrdinal + 1, messages: [], turnId },
+			...(coldStart ? [working] : []),
+		];
+
+		function replay(tail: Array<Record<string, unknown>>) {
+			const socket = new RouterTestSocket();
+			vi.stubGlobal('WebSocket', class extends RouterTestSocket {
+				constructor() { super(); return socket; }
+			});
+			const connection = new WsConnection();
+			const sessions = new ChatSessionsStore();
+			sessions.byId = { [chatId]: chatRecord({ activityStatus: action === 'resume' ? 'complete' : null }) };
+			sessions.selectedChatId = chatId;
+			const overlays = new ConversationTranscriptOverlayStore();
+			const conversationUi = new ConversationUiState();
+			const processing = new ChatProcessingReconciler(connection, sessions);
+			const lifecycles = new ConversationLifecycleRegistry({
+				sessions, processing, pushEvents: connection, conversationUi,
+			});
+			const stores = createStores({ sessions, conversationUi });
+			stores.lifecycle.clearTurnStatus = id => lifecycles.clearTurnStatus(id);
+			stores.chatState.appendServerNotice = (id, kind, content) => {
+				overlays.appendServerNotice(id, kind, content);
+			};
+			stores.chatState.removeChatTranscript = id => {
+				overlays.remove(id);
+				lifecycles.remove(id);
+			};
+			const drain = createDrainCursor(connection);
+			const view = render(RouterIntegrationHost, { connection, drainHandle: drain, stores });
+			try {
+				connection.connect('token');
+				socket.open();
+				for (const message of prefix) {
+					socket.message(message);
+					flushSync();
+				}
+				expect(lifecycles.get(chatId)?.turnStatus).toBe('running');
+				expect(lifecycles.get(chatId)?.loadingStatusStack).not.toHaveLength(0);
+				expect(sessions.byId[chatId]?.activityStatus).toBe('working');
+				for (const message of tail) {
+					socket.message(message);
+					flushSync();
+				}
+				const lifecycle = lifecycles.get(chatId);
+				return {
+					exists: sessions.byId[chatId] !== undefined,
+					turnStatus: lifecycle?.turnStatus ?? null,
+					loading: lifecycle?.loadingStatusStack.map(entry => ({ ...entry })) ?? [],
+					activity: sessions.byId[chatId]?.activityStatus ?? null,
+					processing: sessions.processingPhase(chatId),
+					errors: overlays.viewFor(chatId)?.notices.map(({ noticeType, content }) => [noticeType, content]),
+				};
+			} finally {
+				view.unmount();
+				drain.cleanup();
+				lifecycles.destroy();
+				processing.destroy();
+				connection.disconnect();
+				vi.unstubAllGlobals();
+			}
+		}
+
+		const deleted = { type: 'chat-session-deleted', chatId };
+		const tails = {
+			start: { original: [deleted, idle, terminal], native: [deleted, idle, terminal] },
+			resume: {
+				original: [failedActivity, idle, failedActivity, terminal, idle, failedActivity, idle, failedActivity],
+				native: [failedActivity, idle, failedActivity, idle, failedActivity, terminal],
+			},
+			'cold-start': {
+				// Bun's failure fallback republishes idle before deduplicating the terminal.
+				original: [idle, failedActivity, terminal, deleted, idle],
+				native: [idle, failedActivity, terminal, deleted],
+			},
+		};
+		const original = replay(tails[action].original);
+		const native = replay(tails[action].native);
+		expect(native).toEqual(original);
+		expect(native).toEqual({
+			exists: action === 'resume',
+			turnStatus: action === 'resume' ? 'idle' : null,
+			loading: [],
+			activity: action === 'resume' ? 'error' : null,
+			processing: null,
+			errors: coldStart ? undefined : [['error', error]],
+		});
+	},
+);
 
 describe('event router integration', () => {
 	afterEach(() => {

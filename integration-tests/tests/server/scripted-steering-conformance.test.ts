@@ -1,11 +1,13 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import type { AgentRunCommandRequest, StartChatCommandRequest } from '../../../common/chat-command-contracts.js';
-import type { ChatSessionStoppedMessage } from '../../../common/ws-events.js';
+import type { AgentRunCommandRequest, StartChatCommandResponse } from '../../../common/chat-command-contracts.js';
+import type { ChatMessagesMessage, ChatSessionStoppedMessage } from '../../../common/ws-events.js';
 import { assistantContents, userContents } from '../../support/chat-assertions.js';
+import { withTimeout } from '../../support/deferred.js';
 import { claudeText } from '../../support/fake-claude-model.js';
 import { chatCompletionsText } from '../../support/fake-chat-completions-model.js';
 import { codexAssistantMessage } from '../../support/fake-codex-model.js';
 import { geminiText } from '../../support/fake-gemini-model.js';
+import type { GarconTestClient } from '../../support/garcon-client.js';
 import {
   type IntegrationDirectories,
   withIntegrationFixture,
@@ -24,11 +26,13 @@ import {
   liveCodexRunRequest,
   liveCodexStartRequest,
 } from '../../support/live-codex.js';
+import { OpenCodeTransportController } from '../../support/opencode-transport-controller.js';
 import {
   ANTIGRAVITY_BINARY,
   scriptedAntigravityRunRequest,
   scriptedAntigravityStartRequest,
   startScriptedAntigravityTestEnvironment,
+  waitForScriptedFixtureSettings,
 } from '../../support/scripted-antigravity.js';
 import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
 import { startScriptedCodexTestEnvironment } from '../../support/scripted-codex.js';
@@ -37,6 +41,7 @@ import {
   scriptedOpenCodeStartRequest,
   startScriptedOpenCodeTestEnvironment,
 } from '../../support/scripted-opencode.js';
+import { startAndObserveStartupPreferences } from '../../support/startup-preferences-barrier.js';
 
 interface HeldModelTurn {
   readonly requested: Promise<{
@@ -57,11 +62,16 @@ interface SteeringContractDriver {
     directories: IntegrationDirectories,
   ) => Record<string, unknown>;
   readonly emitsTurnTerminalOnStop?: boolean;
-  startRequest(input: {
+  // Releases the reply held through a best-effort Stop only once the model
+  // receives the next turn's request. The interrupted terminal does not mean
+  // the agent has processed the cancel, and a reply released before that can
+  // be relayed into the stopped prompt.
+  readonly releaseHeldAfterNextRequest?: (held: HeldModelTurn) => Promise<void>;
+  startChat(client: GarconTestClient, input: {
     chatId: string;
     projectPath: string;
     command: string;
-  }): StartChatCommandRequest;
+  }): Promise<StartChatCommandResponse>;
   runRequest(input: { chatId: string; command: string }): Omit<AgentRunCommandRequest, 'transcriptViewId'>;
   holdReply(reply: string): HeldModelTurn;
   scriptReply(reply: string): void;
@@ -74,6 +84,17 @@ interface SteeringContractDriver {
 interface SteeringContractEnvironment {
   readonly driver: SteeringContractDriver;
   dispose(): void | Promise<void>;
+}
+
+async function waitForCommittedAssistant(
+  client: GarconTestClient, chatId: string, reply: string, afterIndex: number,
+): Promise<void> {
+  await client.waitForEvent(
+    (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === chatId
+      && event.messages.some(({ message }) => message.type === 'assistant-message' && message.content === reply),
+    'committed OpenCode assistant row',
+    { afterIndex, timeoutMs: LIVE_TURN_TIMEOUT_MS },
+  );
 }
 
 function defineSteeringConformance(
@@ -108,11 +129,11 @@ function defineSteeringConformance(
         await withIntegrationFixture(`${driver.id}-scripted-queue-steering`, async (fixture) => {
           const chatId = fixture.newChatId();
           const activeCursor = fixture.client.markEvents();
-          const active = await fixture.client.startChat(driver.startRequest({
+          const active = await driver.startChat(fixture.client, {
             chatId,
             projectPath: fixture.dirs.project,
             command: firstPrompt,
-          }));
+          });
           if (!active.turnId) throw new Error(`${providerName} omitted the active turn id.`);
           await held.requested;
 
@@ -216,11 +237,11 @@ function defineSteeringConformance(
       try {
         await withIntegrationFixture(`${driver.id}-scripted-steering-stop`, async (fixture) => {
           const chatId = fixture.newChatId();
-          const active = await fixture.client.startChat(driver.startRequest({
+          const active = await driver.startChat(fixture.client, {
             chatId,
             projectPath: fixture.dirs.project,
             command: firstPrompt,
-          }));
+          });
           if (!active.turnId) throw new Error(`${providerName} omitted the active turn id.`);
           await held.requested;
 
@@ -230,10 +251,22 @@ function defineSteeringConformance(
             chatId,
             content: steerPrompt,
           })).toMatchObject({ status: 'accepted', turnId: active.turnId });
+          let deliverLateSteer: (() => Promise<void>) | undefined;
           if (lateSteerHeld) {
+            const cancelledCursor = fixture.client.markEvents();
             held.release();
             const lateSteerRequest = await lateSteerHeld.requested;
             expect(lateSteerRequest.userTexts).toEqual([firstPrompt, steerPrompt]);
+            if (driver.id === 'opencode') {
+              await waitForCommittedAssistant(fixture.client, chatId, cancelledReply, cancelledCursor);
+              const transport = OpenCodeTransportController.forFixture(fixture);
+              const connection = await transport.activeGlobalConnectionId();
+              // The provider completes, but Garcon cannot see the late row until after Stop.
+              await transport.holdGlobalStreamThroughMarkers(connection, lateSteerReply, lateSteerReply);
+              lateSteerHeld.release();
+              await transport.waitForEndMarkerBuffered(connection);
+              deliverLateSteer = () => transport.releaseGlobalConnection(connection);
+            }
           }
 
           const stopCursor = fixture.client.markEvents();
@@ -266,7 +299,19 @@ function defineSteeringConformance(
             );
           }
 
-          held.release();
+          if (deliverLateSteer) {
+            await deliverLateSteer();
+            await waitForCommittedAssistant(fixture.client, chatId, lateSteerReply, stopCursor);
+          }
+          const heldReleased = driver.releaseHeldAfterNextRequest
+            ? withTimeout(
+              driver.releaseHeldAfterNextRequest(held),
+              LIVE_TURN_TIMEOUT_MS,
+              () => `${providerName} held-reply barrier was not reached: the model never received the recovery request`,
+            )
+            : Promise.resolve(held.release());
+          // Awaited below; observing it now keeps an early rejection from being reported as unhandled.
+          heldReleased.catch(() => {});
           lateSteerHeld?.release();
           driver.scriptReply(recoveryReply);
           const recoveryCursor = fixture.client.markEvents();
@@ -274,6 +319,7 @@ function defineSteeringConformance(
             chatId,
             command: recoveryPrompt,
           }));
+          await heldReleased;
           await waitForVisibleResponse({
             fixture,
             chatId,
@@ -285,8 +331,9 @@ function defineSteeringConformance(
           const sampledUserText = driver.userTextsSince(requestCursor).join('\n');
           expect(sampledUserText).toContain(steerPrompt);
           expect(sampledUserText).toContain(recoveryPrompt);
-          expect(assistantContents((await fixture.client.getMessages(chatId)).messages).join('\n'))
-            .toContain(recoveryReply);
+          const assistants = assistantContents((await fixture.client.getMessages(chatId)).messages);
+          if (deliverLateSteer) expect(assistants).toEqual([cancelledReply, lateSteerReply, recoveryReply]);
+          else expect(assistants.join('\n')).toContain(recoveryReply);
           driver.assertSettled();
         }, {
           serverEnvironment: driver.serverEnvironment,
@@ -310,7 +357,7 @@ defineSteeringConformance('Claude', async () => {
     driver: {
       id: 'claude',
       serverEnvironment: environment.serverEnvironment,
-      startRequest: liveClaudeStartRequest,
+      startChat: (client, input) => client.startChat(liveClaudeStartRequest(input)),
       runRequest: liveClaudeRunRequest,
       holdReply: (reply) => environment.model.scriptHeldTurn([claudeText(reply)]),
       scriptReply: (reply) => environment.model.scriptTurn([claudeText(reply)]),
@@ -331,7 +378,7 @@ defineSteeringConformance('Codex', async () => {
       id: 'codex',
       serverEnvironment: environment.serverEnvironment,
       prepareWorkspace: environment.prepareWorkspace,
-      startRequest: liveCodexStartRequest,
+      startChat: (client, input) => startAndObserveStartupPreferences(client, liveCodexStartRequest(input)),
       runRequest: liveCodexRunRequest,
       holdReply: (reply) => environment.model.scriptHeldTurn([codexAssistantMessage(reply)]),
       scriptReply: (reply) => environment.model.scriptTurn([codexAssistantMessage(reply)]),
@@ -347,7 +394,7 @@ defineSteeringConformance('Codex', async () => {
 
 if (process.platform === 'linux') {
   defineSteeringConformance('OpenCode', async () => {
-    const environment = startScriptedOpenCodeTestEnvironment();
+    const environment = startScriptedOpenCodeTestEnvironment({ proxy: true, captureTransport: true });
     return {
       driver: {
         id: 'opencode',
@@ -356,7 +403,7 @@ if (process.platform === 'linux') {
         afterGarconStop: environment.afterGarconStop,
         extraDiagnostics: environment.extraDiagnostics,
         emitsTurnTerminalOnStop: false,
-        startRequest: scriptedOpenCodeStartRequest,
+        startChat: (client, input) => client.startChat(scriptedOpenCodeStartRequest(input)),
         runRequest: scriptedOpenCodeRunRequest,
         holdReply: (reply) => environment.model.scriptHeldTurn([chatCompletionsText(reply)]),
         scriptReply: (reply) => environment.model.scriptTurn([chatCompletionsText(reply)]),
@@ -379,9 +426,15 @@ if (ANTIGRAVITY_BINARY) {
         id: 'antigravity',
         serverEnvironment: environment.serverEnvironment,
         prepareWorkspace: environment.prepareWorkspace,
-        startRequest: scriptedAntigravityStartRequest,
+        startChat: async (client, input) => {
+          await waitForScriptedFixtureSettings(client);
+          return startAndObserveStartupPreferences(client, scriptedAntigravityStartRequest(input));
+        },
         runRequest: scriptedAntigravityRunRequest,
         holdReply: (reply) => environment.model.scriptHeldTurn([geminiText(reply)]),
+        releaseHeldAfterNextRequest: async (held) => {
+          await environment.model.releaseAfterNextRequest(held);
+        },
         scriptReply: (reply) => environment.model.scriptTurn([geminiText(reply)]),
         markRequests: () => environment.model.markRequests(),
         userTextsSince: (cursor) => environment.model.requestsSince(cursor)

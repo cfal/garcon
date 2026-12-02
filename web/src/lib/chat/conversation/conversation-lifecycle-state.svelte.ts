@@ -96,6 +96,12 @@ export class ConversationLifecycleState {
 		this.setLoadingStatus({ text: m.chat_loading_processing(), tokens: 0, can_interrupt: true });
 	}
 
+	/** A reply may supply missing status, not replace a Stop or socket status. */
+	beginTurnFromReply(chatId: string): void {
+		if (this.turnStatus !== 'idle' || this.loadingStatusStack.length > 0) return;
+		this.beginTurn(chatId);
+	}
+
 	/** Clears selected-turn status metadata back to idle defaults. */
 	clearTurnStatus(chatId: string): void {
 		if (this.currentChatId !== chatId) return;

@@ -6,7 +6,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import type { ChatDetailsResponse } from '../../../common/chat-details.js';
-import type { AgentOwnershipJournalFileV5 } from '../../../server/controller/chats/agent-ownership-journal-format.js';
+import type { AgentOwnershipJournalFileV5 } from '../../../legacy/server/controller/chats/agent-ownership-journal-format.js';
 import { join } from 'node:path';
 import {
   assistantContents,
@@ -17,12 +17,13 @@ import {
   withIntegrationFixture,
 } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
+import { startOpenAiAndObserveStartupPreferences } from '../../support/startup-preferences-barrier.js';
 
 describe('Direct native history persistence', () => {
   test('restores provider-owned history and model context after restart', async () => {
     await withIntegrationFixture('direct-native-history', async (fixture) => {
       const chatId = fixture.newChatId();
-      const first = await fixture.client.startDirectChat({
+      const first = await startOpenAiAndObserveStartupPreferences(fixture, {
         chatId,
         content: 'native-a',
         projectPath: fixture.dirs.project,
@@ -62,7 +63,7 @@ describe('Direct native history persistence', () => {
         'echo:native-b',
         'native-c',
       ]);
-    });
+    }, { executorReadiness: 'primary-and-bulk' });
   });
 
   test('fails a resumed turn without a provider request when native history is missing or corrupt', async () => {
@@ -73,7 +74,7 @@ describe('Direct native history persistence', () => {
         [missingChatId, 'missing-native-source'],
         [corruptChatId, 'corrupt-native-source'],
       ] as const) {
-        const started = await fixture.client.startDirectChat({
+        const started = await startOpenAiAndObserveStartupPreferences(fixture, {
           chatId,
           content,
           projectPath: fixture.dirs.project,
@@ -113,7 +114,7 @@ describe('Direct native history persistence', () => {
         });
         expect(fixture.fakeProviders.openAi.requests()).toHaveLength(requestCount);
       }
-    });
+    }, { executorReadiness: 'primary-and-bulk' });
   }, 30_000);
 
   test('deletes the current native file while retiring a running Direct turn', async () => {
@@ -140,13 +141,13 @@ describe('Direct native history persistence', () => {
       await fixture.restartGarcon();
       expect((await fixture.client.listChats()).sessions.map((chat) => chat.id))
         .not.toContain(chatId);
-    });
+    }, { executorReadiness: 'primary-and-bulk' });
   }, 30_000);
 
   test('retains an outgoing handoff file, strips the carried seed on Reload, and deletes the current file', async () => {
     await withIntegrationFixture('direct-native-history-handoff-delete', async (fixture) => {
       const chatId = fixture.newChatId();
-      const source = await fixture.client.startDirectChat({
+      const source = await startOpenAiAndObserveStartupPreferences(fixture, {
         chatId,
         content: 'handoff-native-source',
         projectPath: fixture.dirs.project,
@@ -186,7 +187,7 @@ describe('Direct native history persistence', () => {
       await waitForNativeCleanup(fixture, chatId);
       expect((await stat(outgoingPath)).isFile()).toBeTrue();
       expect(await rejectionOf(stat(currentPath))).toMatchObject({ code: 'ENOENT' });
-    });
+    }, { executorReadiness: 'primary-and-bulk' });
   }, 30_000);
 });
 

@@ -1,0 +1,386 @@
+use std::rc::Rc;
+
+use garcon_base::{
+    errors::abort_error,
+    ticket_error::{TicketDomainError, validate_ticket_input},
+};
+use garcon_chats::{
+    agent_command_composition::AgentTicketCommands,
+    agent_command_replies::{
+        AgentCommandContext, AgentCommandReplies, AgentCommandSource, ReplySource,
+        ServerControlInput,
+    },
+    store::ChatRegistry,
+};
+use garcon_contract::{
+    error_codes::ErrorCode,
+    executors::effective_executor_id,
+    garcon_ticket_command::GarconTicketCommand,
+    garcon_ticket_result::{
+        garcon_ticket_result_content, parse_ticket_command_outcome, parse_ticket_command_result,
+        ticket_command_context, ticket_command_outcome, ticket_mutation_receipt,
+    },
+    ticket_command_notice::ticket_command_notice_text,
+    ticket_commands::{TicketMutationPayload, parse_ticket_mutation_payload},
+    ticket_validation::ticket_string,
+    tickets::{TicketSource, TicketWriteResult},
+    transcript_notice_details::TranscriptNoticeDetail,
+};
+use garcon_execution::{executor_manager::ExecutorManager, ticket_project::resolve_ticket_project};
+use garcon_interface::abort_signal::AbortSignal;
+use garcon_js::clock::to_iso_string;
+use garcon_ledger::{
+    service::{TranscriptLedgerService, TranscriptNoticeInput},
+    sqlite_operations::LedgerResult,
+};
+use garcon_stores::tickets::{
+    contracts::{TicketAuthority, markup_ticket_context},
+    errors::ticket_error,
+    service::TicketService,
+    setup::TicketRuntime,
+};
+use serde_json::{Value, json};
+use tokio_util::sync::CancellationToken;
+
+#[derive(Clone)]
+pub(crate) struct TicketCommandController {
+    context: AgentCommandContext,
+    replies: AgentCommandReplies,
+    chats: Rc<ChatRegistry>,
+    ledger: Rc<TranscriptLedgerService>,
+    tickets: Rc<TicketRuntime>,
+    executors: Rc<ExecutorManager>,
+}
+
+impl TicketCommandController {
+    pub(crate) fn new(
+        context: AgentCommandContext,
+        chats: Rc<ChatRegistry>,
+        ledger: Rc<TranscriptLedgerService>,
+        tickets: Rc<TicketRuntime>,
+        executors: Rc<ExecutorManager>,
+    ) -> Self {
+        Self {
+            replies: AgentCommandReplies::new(context.replies.clone()),
+            context,
+            chats,
+            ledger,
+            tickets,
+            executors,
+        }
+    }
+
+    async fn execute(
+        &self,
+        source: &AgentCommandSource,
+        address: &ReplySource,
+        command: &GarconTicketCommand,
+        identity: &Value,
+        store_id: String,
+        signal: &CancellationToken,
+    ) -> LedgerResult<Value> {
+        let command = match command {
+            GarconTicketCommand::Mutation(command) => command,
+            GarconTicketCommand::Read(command) => {
+                return self
+                    .locked(source, address, &store_id, signal, |service| {
+                        let data = service.read_command(
+                            &command.payload,
+                            &TicketAuthority::Chat {
+                                chat_id: source.chat_id.clone(),
+                            },
+                            &|data| garcon_ticket_result_content(&success(identity, data)).len(),
+                        )?;
+                        Ok(success(identity, serde_json::to_value(data)?))
+                    })
+                    .await;
+            }
+        };
+
+        let context = markup_ticket_context(
+            store_id.clone(),
+            TicketSource {
+                chat_id: source.chat_id.clone(),
+                transcript_view_id: source.view_id.as_str().into(),
+                ordinal: source.request_ordinal,
+            },
+            &command.reference,
+            &command.payload,
+        )?;
+        let mut payload = serde_json::to_value(&command.payload)?;
+        let resolve = matches!(&command.payload, TicketMutationPayload::Create { input } if input.project.project.is_none());
+        if !resolve {
+            return self
+                .locked(source, address, &store_id, signal, |service| {
+                    if let Some(previous) = service.lookup_operation(&context)? {
+                        return mutation_success(identity, &previous);
+                    }
+                    let parsed = validate_ticket_input(|| parse_ticket_mutation_payload(&payload))?;
+                    mutation_success(identity, &service.execute(parsed, context)?)
+                })
+                .await;
+        }
+        let prepared = self
+            .locked(source, address, &store_id, signal, |service| {
+                if let Some(previous) = service.lookup_operation(&context)? {
+                    return Ok(PreparedCreate::Complete(mutation_success(
+                        identity, &previous,
+                    )?));
+                }
+                let chat = self
+                    .chats
+                    .get_chat(&source.chat_id)
+                    .ok_or_else(source_unavailable)?;
+                Ok(PreparedCreate::Resolve {
+                    directory: chat.project_path,
+                    executor: effective_executor_id(chat.executor_id.as_deref()),
+                })
+            })
+            .await?;
+        let (directory, executor) = match prepared {
+            PreparedCreate::Complete(result) => return Ok(result),
+            PreparedCreate::Resolve {
+                directory,
+                executor,
+            } => (directory, executor),
+        };
+        let project = self.resolve_project(&directory, &executor, signal).await;
+        self.locked(source, address, &store_id, signal, |service| {
+            if let Some(previous) = service.lookup_operation(&context)? {
+                return mutation_success(identity, &previous);
+            }
+            let chat = self
+                .chats
+                .get_chat(&source.chat_id)
+                .ok_or_else(source_unavailable)?;
+            if chat.project_path != directory
+                || effective_executor_id(chat.executor_id.as_deref()) != executor
+            {
+                return Err(source_unavailable());
+            }
+            payload["input"]["project"] = json!(project?);
+            let parsed = validate_ticket_input(|| parse_ticket_mutation_payload(&payload))?;
+            mutation_success(identity, &service.execute(parsed, context)?)
+        })
+        .await
+    }
+
+    async fn resolve_project(
+        &self,
+        directory: &str,
+        executor: &str,
+        signal: &CancellationToken,
+    ) -> LedgerResult<String> {
+        let value = json!(directory);
+        validate_ticket_input(|| ticket_string(&value, "directory"))?;
+        let signal = AbortSignal::from_token(signal.clone());
+        Ok(
+            resolve_ticket_project(&self.executors, executor, directory, &signal)
+                .await?
+                .project,
+        )
+    }
+
+    async fn locked<T>(
+        &self,
+        source: &AgentCommandSource,
+        address: &ReplySource,
+        store_id: &str,
+        signal: &CancellationToken,
+        operation: impl FnOnce(&TicketService) -> LedgerResult<T>,
+    ) -> LedgerResult<T> {
+        self.context
+            .replies
+            .chat_mutation_lock
+            .run_exclusive(
+                &format!("chat:{}", source.chat_id),
+                || async {
+                    if signal.is_cancelled() {
+                        return Err(abort_error());
+                    }
+                    if !self.replies.current(address, signal)? {
+                        return Err(source_unavailable());
+                    }
+                    if !(self.context.is_enabled)() {
+                        return Err(ticket_error(
+                            ErrorCode::TICKET_COMMANDS_DISABLED,
+                            "Agent ticket commands are disabled.",
+                        ));
+                    }
+                    let service = self.tickets.service()?;
+                    if service.store_id() != store_id {
+                        return Err(ticket_error(
+                            ErrorCode::TICKET_STORE_CHANGED,
+                            "Ticket storage changed before this command completed.",
+                        ));
+                    }
+                    operation(service)
+                },
+                None,
+            )
+            .await?
+    }
+
+    async fn reply(
+        &self,
+        source: &AgentCommandSource,
+        address: &ReplySource,
+        result: Value,
+        signal: &CancellationToken,
+    ) -> LedgerResult<()> {
+        let result = serde_json::to_value(parse_ticket_command_result(&result)?)?;
+        let content = garcon_ticket_result_content(&result);
+        let deliver = self
+            .context
+            .replies
+            .chat_mutation_lock
+            .run_exclusive(
+                &format!("chat:{}", source.chat_id),
+                || async {
+                    if !self.replies.current(address, signal)? {
+                        return Ok(false);
+                    }
+                    let outcome = ticket_command_outcome(&result);
+                    let detail = parse_ticket_command_outcome(outcome.as_value())
+                        .ok_or("Invalid ticket outcome")?;
+                    let text = ticket_command_notice_text(&detail);
+                    let at = to_iso_string(self.context.replies.clock.now_ms())?;
+                    if let Err(error) = self.ledger.append_notice(
+                        &source.chat_id,
+                        &source.view_id,
+                        TranscriptNoticeInput {
+                            title: None,
+                            content: &text,
+                            detail: Some(&TranscriptNoticeDetail::TicketCommandOutcome(detail)),
+                            at: Some(&at),
+                        },
+                    ) {
+                        self.replies
+                            .report(address, "ticket-outcome", error.as_ref(), None);
+                    }
+                    Ok::<_, Box<dyn std::error::Error>>(true)
+                },
+                None,
+            )
+            .await??;
+        if deliver && !signal.is_cancelled() {
+            let input = ServerControlInput {
+                content,
+                transcript_view_id: source.view_id.clone(),
+                created_at: to_iso_string(self.context.replies.clock.now_ms())?,
+                receipt: None,
+            };
+            if let Err(error) = self
+                .context
+                .replies
+                .execution
+                .queue_server_control_input(&source.chat_id, input, signal)
+                .await
+                && !signal.is_cancelled()
+            {
+                self.replies
+                    .report(address, "ticket-result-delivery", error.as_ref(), None);
+            }
+        }
+        Ok(())
+    }
+}
+
+impl AgentTicketCommands for TicketCommandController {
+    fn request(
+        &self,
+        source: AgentCommandSource,
+        command: GarconTicketCommand,
+    ) -> LedgerResult<()> {
+        let store_id = self
+            .tickets
+            .service()
+            .map(|service| service.store_id().to_owned());
+        let controller = self.clone();
+        let address = ReplySource::Request(source.clone());
+        self.replies.launch(address.clone(), move |signal| async move {
+            let identity = identity(&source, &serde_json::to_value(&command)?)?;
+            let result = match async {
+                controller.execute(&source, &address, &command, &identity, store_id?, &signal).await
+            }.await {
+                Ok(result) => result,
+                Err(_) if signal.is_cancelled() => return Ok(()),
+                Err(error) => {
+                    let failure = if error.is::<TicketDomainError>() { error } else {
+                        ticket_error(
+                            ErrorCode::TICKET_INTERNAL_ERROR,
+                            "The ticket command could not complete. Retry with the same ref to confirm its outcome.",
+                        )
+                    };
+                    let Some(domain) = failure.downcast_ref::<TicketDomainError>() else {
+                        return Err(failure);
+                    };
+                    controller.replies.report(&address, "ticket-command", domain, None);
+                    let mut result = identity;
+                    result["status"] = json!("error");
+                    result["errorCode"] = json!(ErrorCode::from(domain.code).as_str());
+                    result["message"] = json!(domain.message);
+                    result
+                }
+            };
+            controller.reply(&source, &address, result, &signal).await
+        });
+        Ok(())
+    }
+
+    fn discard_source(&self, chat_id: &str) {
+        self.replies.discard_source(chat_id);
+    }
+
+    fn shutdown(&self) {
+        self.replies.shutdown();
+    }
+}
+
+enum PreparedCreate {
+    Complete(Value),
+    Resolve { directory: String, executor: String },
+}
+
+fn identity(source: &AgentCommandSource, command: &Value) -> LedgerResult<Value> {
+    let payload = &command["payload"];
+    let mut value = json!({"command": payload["action"]});
+    if let Some(reference) = command.get("ref") {
+        value["ref"] = reference.clone();
+    }
+    if let Some(context) = ticket_command_context(command)? {
+        value["context"] = context.as_value().clone();
+    }
+    if let Some(ticket_id) = payload
+        .get("ticketId")
+        .or_else(|| payload["query"].get("ticketId"))
+    {
+        value["ticketId"] = ticket_id.clone();
+    }
+    value["requestViewId"] = json!(source.view_id.as_str());
+    value["requestOrdinal"] = json!(source.request_ordinal);
+    Ok(value)
+}
+
+fn success(identity: &Value, data: Value) -> Value {
+    let mut result = identity.clone();
+    result["status"] = json!("ok");
+    result["data"] = data;
+    result
+}
+
+fn mutation_success(identity: &Value, write: &TicketWriteResult) -> LedgerResult<Value> {
+    let mut result = success(
+        identity,
+        serde_json::to_value(ticket_mutation_receipt(write))?,
+    );
+    result["ticketId"] = json!(write.ticket.id);
+    Ok(result)
+}
+
+fn source_unavailable() -> Box<dyn std::error::Error> {
+    ticket_error(
+        ErrorCode::TICKET_SOURCE_UNAVAILABLE,
+        "The source chat, transcript view, or captured project context is no longer available.",
+    )
+}

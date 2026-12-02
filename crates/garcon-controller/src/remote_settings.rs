@@ -1,0 +1,203 @@
+//! Builds the controller's public settings snapshot, as in `remote-snapshot.ts`.
+
+use std::rc::Rc;
+
+use async_trait::async_trait;
+use garcon_base::domain_error::DomainError;
+use garcon_contract::{
+    error_codes::ErrorCode,
+    execution_defaults::is_thinking_mode_supported,
+    executors::parse_executor_id,
+    handoff_sizing::{
+        DEFAULT_HANDOFF_CONTEXT_WINDOW_TOKENS, parse_agent_switch_context_window_tokens,
+    },
+    settings::{
+        GENERATION_UI_SETTING_KEYS, RemotePathSettings, parse_executor_project_preferences,
+    },
+};
+use garcon_execution::{
+    directory::AgentDirectory,
+    generation_config_source::{
+        GenerationDiscoveryAgents, resolve_generation_contexts_for_selections,
+    },
+    generation_effective::{resolve_effective_generation_config, resolve_generation_ui_snapshot},
+};
+use garcon_http::routes::app_settings::{
+    AppSettingsHost, AppSettingsSnapshot, EffectiveSettings, RemoteSettingsSource,
+    SearchSettingsError,
+};
+use garcon_interface::resources::ExecutorResult;
+use garcon_stores::{
+    settings::{SettingsFeaturePatch, SettingsStore, sorted_pinned_project_paths},
+    telegram_settings_store::TelegramSettingsStore,
+};
+use serde_json::{Map, Value, json};
+
+#[cfg(test)]
+mod tests;
+
+use crate::search::settings_coordinator::{
+    TranscriptSearchSettingsCoordinator, TranscriptSearchSettingsError,
+};
+
+pub(crate) struct WorkspaceSettings {
+    pub settings: Rc<SettingsStore>,
+    pub telegram: Rc<TelegramSettingsStore>,
+    pub project_base_path: String,
+    pub discovery: Rc<dyn GenerationDiscoveryAgents>,
+    pub directory: Rc<AgentDirectory>,
+    pub search: Rc<TranscriptSearchSettingsCoordinator>,
+}
+
+#[async_trait(?Send)]
+impl RemoteSettingsSource for WorkspaceSettings {
+    async fn remote_settings_snapshot(&self) -> ExecutorResult<AppSettingsSnapshot> {
+        let snapshot = self.settings.snapshot();
+        let ui = snapshot.ui.as_value();
+        let paths = snapshot.paths.as_value();
+        Ok(AppSettingsSnapshot {
+            version: snapshot.remote_settings_version,
+            features: snapshot.features,
+            ui: ui.as_object().cloned().unwrap_or_default(),
+            ui_effective: effective_settings(ui, self.discovery.clone()).await?,
+            paths: RemotePathSettings {
+                pinned_project_paths: sorted_pinned_project_paths(&paths["pinnedProjectPaths"]),
+                browse_start_path: paths["browseStartPath"].as_str().unwrap_or_default().into(),
+                recent_project_paths: paths["recentProjectPaths"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .map(str::to_owned)
+                    .collect(),
+                by_executor: paths
+                    .get("byExecutor")
+                    .map(|raw| parse_executor_project_preferences(raw).unwrap_or_default()),
+            },
+            pinned_chat_ids: snapshot.pinned_chat_ids.clone(),
+            recent_agent_settings: snapshot.recent_agent_settings.clone(),
+            execution_defaults: snapshot.execution_defaults.clone(),
+            project_base_path: self.project_base_path.clone(),
+            telegram: self.telegram.public_status(),
+        })
+    }
+}
+
+async fn effective_settings(
+    ui: &Value,
+    discovery: Rc<dyn GenerationDiscoveryAgents>,
+) -> ExecutorResult<EffectiveSettings> {
+    let selections = GENERATION_UI_SETTING_KEYS.map(|key| &ui[key]);
+    let contexts = resolve_generation_contexts_for_selections(discovery, &selections, None).await?;
+    let [title, compaction, commit, refinement] = contexts.as_slice() else {
+        return Err("Generation discovery returned the wrong number of contexts".into());
+    };
+    let mut effective_compaction = resolve_generation_ui_snapshot(selections[1], compaction)?;
+    if let Some(Value::Object(fields)) = &mut effective_compaction {
+        fields.insert(
+            "enabled".into(),
+            json!(selections[1]["enabled"].as_bool() == Some(true)),
+        );
+        let window = fields
+            .get("contextWindowTokens")
+            .and_then(parse_agent_switch_context_window_tokens)
+            .unwrap_or(DEFAULT_HANDOFF_CONTEXT_WINDOW_TOKENS);
+        fields.insert("contextWindowTokens".into(), json!(window));
+    }
+    let mut commit = resolve_generation_ui_snapshot(selections[2], commit)?;
+    let mut refinement = resolve_generation_ui_snapshot(selections[3], refinement)?;
+    for value in [&mut commit, &mut refinement] {
+        if let Some(Value::Object(fields)) = value {
+            fields.shift_remove("enabled");
+        }
+    }
+    Ok(EffectiveSettings {
+        chat_title: resolve_generation_ui_snapshot(selections[0], title)?,
+        agent_switch_compaction: effective_compaction,
+        commit_message: commit,
+        prompt_refinement: refinement,
+    })
+}
+
+#[async_trait(?Send)]
+impl AppSettingsHost for WorkspaceSettings {
+    async fn assert_thinking_modes_supported(
+        &self,
+        patch: &Map<String, Value>,
+    ) -> ExecutorResult<()> {
+        let saved = self.settings.ui_settings();
+        let selections: Vec<_> = GENERATION_UI_SETTING_KEYS
+            .iter()
+            .filter_map(|&key| {
+                let selection = patch.get(key)?;
+                let mode = selection.get("thinkingMode")?;
+                let previous = &saved[key];
+                let unchanged = selection["agentId"].as_str().is_some()
+                    && selection["agentId"] == previous["agentId"]
+                    && parse_executor_id(&selection["executorId"])
+                        == parse_executor_id(&previous["executorId"])
+                    && mode == previous.get("thinkingMode").unwrap_or(&json!("none"));
+                (!unchanged).then_some(selection)
+            })
+            .collect();
+        if selections.is_empty() {
+            return Ok(());
+        }
+        let contexts =
+            resolve_generation_contexts_for_selections(self.discovery.clone(), &selections, None)
+                .await?;
+        for (selection, context) in selections.into_iter().zip(contexts) {
+            let resolved = resolve_effective_generation_config(selection, &context)?;
+            let agent_id = &resolved.agent_id;
+            if agent_id.is_empty() {
+                continue;
+            }
+            let integration = self
+                .directory
+                .get(agent_id, Some(&resolved.executor_id))
+                .ok_or_else(|| {
+                    DomainError::new(
+                        ErrorCode::UNSUPPORTED_AGENT,
+                        format!("Unsupported agent: {agent_id}"),
+                        422,
+                        false,
+                    )
+                })?;
+            if !is_thinking_mode_supported(
+                resolved.thinking_mode,
+                &integration.descriptor.supported_thinking_modes,
+            ) {
+                return Err(DomainError::new(
+                    ErrorCode::VALIDATION_FAILED,
+                    format!(
+                        "Thinking mode {} is not supported by {agent_id}",
+                        resolved.thinking_mode.as_str()
+                    ),
+                    422,
+                    false,
+                )
+                .into());
+            }
+        }
+        Ok(())
+    }
+
+    async fn set_search_enabled(
+        &self,
+        enabled: bool,
+        patch: SettingsFeaturePatch,
+    ) -> Result<(), SearchSettingsError> {
+        self.search
+            .set_enabled(enabled, patch)
+            .await
+            .map_err(
+                |error| match error.downcast::<TranscriptSearchSettingsError>() {
+                    Ok(error) => SearchSettingsError::Lifecycle {
+                        code: error.code.as_str(),
+                        message: error.message,
+                    },
+                    Err(error) => SearchSettingsError::Other(error),
+                },
+            )
+    }
+}

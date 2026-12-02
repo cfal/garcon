@@ -1,0 +1,1520 @@
+[
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/opencode-scripted-provider-upgrade.test.ts",
+    "test": "scripted OpenCode provider upgrade contracts > replays xAI PNG native tool attachments but omits GIFs without losing tool text",
+    "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-messages\\\"]\"][\"1\"][2].messages[0].message.toolId",
+    "reason": "Either parallel Read pair can complete first."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/opencode-scripted-provider-upgrade.test.ts",
+    "test": "scripted OpenCode provider upgrade contracts > replays xAI PNG native tool attachments but omits GIFs without losing tool text",
+    "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-messages\\\"]\"][\"1\"][2].messages[0].message.filePath",
+    "reason": "The Read path follows its tool ID and the fixture verifies the pairing."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/opencode-scripted-provider-upgrade.test.ts",
+    "test": "scripted OpenCode provider upgrade contracts > replays xAI PNG native tool attachments but omits GIFs without losing tool text",
+    "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-messages\\\"]\"][\"1\"][2].messages[1].message.toolId",
+    "reason": "The fixture verifies that each result ID matches its adjacent use."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/opencode-scripted-provider-upgrade.test.ts",
+    "test": "scripted OpenCode provider upgrade contracts > replays xAI PNG native tool attachments but omits GIFs without losing tool text",
+    "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-messages\\\"]\"][\"1\"][3].messages[0].message.toolId",
+    "reason": "Either parallel Read pair can complete first."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/opencode-scripted-provider-upgrade.test.ts",
+    "test": "scripted OpenCode provider upgrade contracts > replays xAI PNG native tool attachments but omits GIFs without losing tool text",
+    "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-messages\\\"]\"][\"1\"][3].messages[0].message.filePath",
+    "reason": "The Read path follows its tool ID and the fixture verifies the pairing."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/opencode-scripted-provider-upgrade.test.ts",
+    "test": "scripted OpenCode provider upgrade contracts > replays xAI PNG native tool attachments but omits GIFs without losing tool text",
+    "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-messages\\\"]\"][\"1\"][3].messages[1].message.toolId",
+    "reason": "The fixture verifies that each result ID matches its adjacent use."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-provider-upgrade.test.ts",
+    "test": "scripted OpenCode provider upgrade contracts > replays xAI PNG native tool attachments but omits GIFs without losing tool text",
+    "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-messages\\\"]\"][\"1\"][2].messages[0].message.toolId",
+    "reason": "Either parallel Read pair can complete first."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-provider-upgrade.test.ts",
+    "test": "scripted OpenCode provider upgrade contracts > replays xAI PNG native tool attachments but omits GIFs without losing tool text",
+    "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-messages\\\"]\"][\"1\"][2].messages[0].message.filePath",
+    "reason": "The Read path follows its tool ID and the fixture verifies the pairing."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-provider-upgrade.test.ts",
+    "test": "scripted OpenCode provider upgrade contracts > replays xAI PNG native tool attachments but omits GIFs without losing tool text",
+    "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-messages\\\"]\"][\"1\"][2].messages[1].message.toolId",
+    "reason": "The fixture verifies that each result ID matches its adjacent use."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-provider-upgrade.test.ts",
+    "test": "scripted OpenCode provider upgrade contracts > replays xAI PNG native tool attachments but omits GIFs without losing tool text",
+    "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-messages\\\"]\"][\"1\"][3].messages[0].message.toolId",
+    "reason": "Either parallel Read pair can complete first."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-provider-upgrade.test.ts",
+    "test": "scripted OpenCode provider upgrade contracts > replays xAI PNG native tool attachments but omits GIFs without losing tool text",
+    "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-messages\\\"]\"][\"1\"][3].messages[0].message.filePath",
+    "reason": "The Read path follows its tool ID and the fixture verifies the pairing."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-provider-upgrade.test.ts",
+    "test": "scripted OpenCode provider upgrade contracts > replays xAI PNG native tool attachments but omits GIFs without losing tool text",
+    "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-messages\\\"]\"][\"1\"][3].messages[1].message.toolId",
+    "reason": "The fixture verifies that each result ID matches its adjacent use."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/shell-notes.test.ts",
+    "test": "Notes persist without execution and preserve mixed formats across Reload (remote-controller-dials)",
+    "path": "$.broadcasts",
+    "reason": "Bun originals disagree on the executor availability track, with nine versus eight executors-changed frames on socket 1. No strict original sequence can be recorded without dropping the executor group."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/opencode-scripted-model.test.ts",
+    "test": "OpenCode against a scripted model > completes concurrent chats in two project directories without cross-attribution",
+    "path": "$.broadcasts[\"[null,\\\"settings-changed\\\"]\"][\"1\"][1].settings.paths.recentProjectPaths[0]",
+    "reason": "Either concurrent start can win admission; see OpenCode recent-path admission in known-differences.md. Compare both snapshot frames and their list lengths."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/opencode-scripted-model.test.ts",
+    "test": "OpenCode against a scripted model > completes concurrent chats in two project directories without cross-attribution",
+    "path": "$.broadcasts[\"[null,\\\"settings-changed\\\"]\"][\"1\"][2].settings.paths.recentProjectPaths[0]",
+    "reason": "The newest path depends on the winner of concurrent admission, as witnessed by the originals on both dial lanes."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/opencode-scripted-model.test.ts",
+    "test": "OpenCode against a scripted model > completes concurrent chats in two project directories without cross-attribution",
+    "path": "$.broadcasts[\"[null,\\\"settings-changed\\\"]\"][\"1\"][2].settings.paths.recentProjectPaths[1]",
+    "reason": "The older path is the other concurrent admission. All other settings fields and the title's transcript and lifetime stay strict."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-model.test.ts",
+    "test": "OpenCode against a scripted model > completes concurrent chats in two project directories without cross-attribution",
+    "path": "$.broadcasts",
+    "reason": "Concurrent starts admit either path first. Socket 1's recent-path snapshots in original runs 1 and 3 list [project/b] then [project/a, project/b]; run 2 lists [project/a] then [project/b, project/a]. Both snapshots are delivered and contain the right paths for the winning admission order."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-model.test.ts",
+    "test": "OpenCode against a scripted model > completes concurrent chats in two project directories without cross-attribution",
+    "path": "$.broadcasts",
+    "reason": "Concurrent starts admit either path first. Socket 1's recent-path snapshots in original runs 1 and 2 list [project/a] then [project/b, project/a]; run 3 lists [project/b] then [project/a, project/b]. Both snapshots are delivered and contain the right paths for the winning admission order."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-provider-upgrade.test.ts",
+    "test": "scripted OpenCode provider upgrade contracts > replays xAI PNG native tool attachments but omits GIFs without losing tool text",
+    "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-messages\\\"]\"][\"1\"][2].messages[0].message.toolId",
+    "reason": "Either parallel Read pair can complete first. The fixture requires both pairs once, adjacent matching results, and the final reply at ordinal 7."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-provider-upgrade.test.ts",
+    "test": "scripted OpenCode provider upgrade contracts > replays xAI PNG native tool attachments but omits GIFs without losing tool text",
+    "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-messages\\\"]\"][\"1\"][2].messages[0].message.filePath",
+    "reason": "The first Read path follows its tool ID and the fixture verifies the pairing."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-provider-upgrade.test.ts",
+    "test": "scripted OpenCode provider upgrade contracts > replays xAI PNG native tool attachments but omits GIFs without losing tool text",
+    "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-messages\\\"]\"][\"1\"][2].messages[1].message.toolId",
+    "reason": "The first result follows first completion; the fixture verifies its ID matches the adjacent use."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-provider-upgrade.test.ts",
+    "test": "scripted OpenCode provider upgrade contracts > replays xAI PNG native tool attachments but omits GIFs without losing tool text",
+    "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-messages\\\"]\"][\"1\"][3].messages[0].message.toolId",
+    "reason": "The second Read pair is the other concurrent completion."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-provider-upgrade.test.ts",
+    "test": "scripted OpenCode provider upgrade contracts > replays xAI PNG native tool attachments but omits GIFs without losing tool text",
+    "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-messages\\\"]\"][\"1\"][3].messages[0].message.filePath",
+    "reason": "The second Read path follows its tool ID and the fixture verifies the pairing."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-provider-upgrade.test.ts",
+    "test": "scripted OpenCode provider upgrade contracts > replays xAI PNG native tool attachments but omits GIFs without losing tool text",
+    "path": "$.broadcasts[\"[\\\"{{chatId1}}\\\",\\\"chat-messages\\\"]\"][\"1\"][3].messages[1].message.toolId",
+    "reason": "The second result follows second completion; the fixture verifies its ID matches the adjacent use."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/shell-authoring.test.ts",
+    "test": "agent commands can start and resume Shell tasks",
+    "path": "$.broadcasts",
+    "reason": "Three orders in three Bun samples. Child chat rows and source chat processing updates interleave differently, first at socket 1 index 36 in run 2 and index 86 in run 3."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/shell-authoring.test.ts",
+    "test": "agent commands can start and resume Shell tasks",
+    "path": "$.broadcasts",
+    "reason": "Two orders in three Bun samples (run 1 vs 2/3). At socket 1 index 76, a child transcript row trades places with source chat processing."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/shell-authoring.test.ts",
+    "test": "agent commands can start and resume Shell tasks",
+    "path": "$.broadcasts",
+    "reason": "Two orders in three Bun samples (runs 1/3 vs 2). At socket 1 index 76, a child transcript row trades places with source chat processing."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/shell-search.test.ts",
+    "test": "Shell search omits routine completion but retains command evidence (in-process)",
+    "path": "$.broadcasts",
+    "reason": "Two receive orders in three Bun samples (runs 1 vs 2/3). All have 87 frames on socket 1; search ready and rebuilding interleave differently with the failed turn's rows."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/shell-search.test.ts",
+    "test": "Shell search omits routine completion but retains command evidence (remote-controller-dials)",
+    "path": "$.broadcasts",
+    "reason": "Three receive orders in three Bun samples. Socket 1 has 97, 101, and 100 frames; search rebuilding/ready counts change between samples, with an attach-time bulk-ready frame in run 3."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/shell-search.test.ts",
+    "test": "Shell search omits routine completion but retains command evidence (remote-executor-dials)",
+    "path": "$.broadcasts",
+    "reason": "Three receive orders in three Bun samples. Socket 1 has 101, 97, and 98 frames; search rebuilding/ready counts change between samples, with an attach-time bulk-ready frame in run 3."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-permissions.test.ts",
+    "test": "scripted OpenCode permissions > answers the question tool through the permission channel in bypass mode",
+    "path": "$.broadcasts",
+    "reason": "Both original recordings captured nine chat-activity-updated frames on socket 1. All three original held-socket samples emitted the tenth frame (activityStatus null) after the normal close point, matching Rust."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-permissions.test.ts",
+    "test": "scripted OpenCode permissions > answers the question tool through the permission channel in bypass mode",
+    "path": "$.broadcasts",
+    "reason": "Both original recordings captured nine chat-activity-updated frames on socket 1. All three original held-socket samples emitted the tenth frame (activityStatus null) after the normal close point, matching Rust."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/pi-scripted-interrupt.test.ts",
+    "test": "scripted Pi interrupt lifecycle > stops an active tool turn and preserves the stopped transcript shape",
+    "path": "$.broadcasts",
+    "reason": "Of six original samples on controller-dials, two captured 14 chat-activity-updated frames on socket 1 and four captured 15."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/pi-scripted-interrupt.test.ts",
+    "test": "scripted Pi interrupt lifecycle > stops an active tool turn and preserves the stopped transcript shape",
+    "path": "$.broadcasts",
+    "reason": "Of seven original samples on this lane, three captured 14 chat-activity-updated frames on socket 1 and four captured 15, including an extra activityStatus null at index 9 before the next turn. Rust captured 15."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/claude-scripted-interrupt.test.ts",
+    "test": "scripted Claude interrupt lifecycle > [TLV5-A01-CLAUDE-SCRIPTED-01] reconciles persisted Claude output withheld at a controller crash only on Reload",
+    "path": "$.broadcasts",
+    "reason": "Two original recordings differed on the replacement socket: chat 1 delivered two versus one chat-activity-updated frames after the controller crash and Reload."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/claude-scripted-interrupt.test.ts",
+    "test": "scripted Claude interrupt lifecycle > [TLV5-L07.03-CLAUDE-SCRIPTED-01] fences a held Claude reply at the applicable Reload boundary",
+    "path": "$.broadcasts",
+    "reason": "Eight original full-file runs on Local captured 15 activity frames on socket 1 seven times and 14 once, differing by one null chat-activity-updated after Stop."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/claude-scripted-interrupt.test.ts",
+    "test": "scripted Claude interrupt lifecycle > [TLV5-A01-CLAUDE-SCRIPTED-01] reconciles persisted Claude output withheld at a controller crash only on Reload",
+    "path": "$.broadcasts",
+    "reason": "All six original runs delivered two native-transcript-drift notices on socket 2. Three runs also captured executors-changed with worker bulk ready on the replacement socket after controller restart, and three did not."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/claude-scripted-interrupt.test.ts",
+    "test": "scripted Claude interrupt lifecycle > [TLV5-A01-CLAUDE-SCRIPTED-01] reconciles persisted Claude output withheld at a controller crash only on Reload",
+    "path": "$.broadcasts",
+    "reason": "All six original runs delivered two native-transcript-drift notices on socket 2. One run also captured executors-changed with worker bulk ready on the replacement socket after controller restart, and five did not."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/claude-scripted-interrupt.test.ts",
+    "test": "scripted Claude interrupt lifecycle > interrupts an active command and sends its queued successor exactly once",
+    "path": "$.broadcasts",
+    "reason": "One of eight original runs delivered chat-messages at socket 1, chat 1 order index 12. The other seven had chat-processing-updated for the successor entering running at that index."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/claude-scripted-interrupt.test.ts",
+    "test": "scripted Claude interrupt lifecycle > interrupts an active command and sends its queued successor exactly once",
+    "path": "$.broadcasts",
+    "reason": "Independent original recordings differed at socket 1, chat 1 order index 12: chat-processing-updated in one and chat-messages in the other."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/opencode-scripted-permissions.test.ts",
+    "test": "scripted OpenCode permissions > answers the question tool through the permission channel in bypass mode",
+    "path": "$.broadcasts",
+    "reason": "When the original socket stayed open past the test's close point, all three samples delivered the same tenth chat-activity-updated frame (activityStatus null) that arrived before close on Rust."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/pi-scripted-interrupt.test.ts",
+    "test": "scripted Pi interrupt lifecycle > stops an active tool turn and preserves the stopped transcript shape",
+    "path": "$.broadcasts",
+    "reason": "The recorded original sent 15 chat-activity-updated broadcasts on socket 1, but the independent original comparison sent 14."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/executor-cli.test.ts",
+    "test": "CLI gateway preserves targeting, executor authority and a retained shell across restart (remote-controller-dials)",
+    "path": "$.broadcasts",
+    "reason": "The original recordings varied in the shell output timestamp and in the number of executors-changed broadcasts on replacement socket 3."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/executor-cli.test.ts",
+    "test": "a missing worker runtime file keeps execution and terminals available without falling back to Local CLI",
+    "path": "$.broadcasts",
+    "reason": "The original terminal bytes differed on whether the shell echoed the command while stty -echo was taking effect, after exact fixture aliases."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/executor-cli.test.ts",
+    "test": "shared-root roles select by start time while children and retry prefixes retain their origin: named=false",
+    "path": "$.broadcasts",
+    "reason": "Unaliased request and store IDs in the original terminal output differ across the two recordings."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/executor-cli.test.ts",
+    "test": "shared-root roles select by start time while children and retry prefixes retain their origin: named=true",
+    "path": "$.broadcasts",
+    "reason": "Unaliased request and store IDs in the original terminal output differ across the two recordings."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/executor-cli.test.ts",
+    "test": "CLI gateway preserves targeting, executor authority and a retained shell across restart (remote-executor-dials)",
+    "path": "$.broadcasts",
+    "reason": "The original recordings produced two versus three executors-changed broadcasts on replacement socket 3."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/executor-scripted-steer-reconnect.test.ts",
+    "test": "a steer queued before the turn can take it reaches that turn across a link outage (remote-executor-dials)",
+    "path": "$.broadcasts",
+    "reason": "Two original Bun 1.4.3 recordings observed six versus seven executors-changed frames on socket 1 after projecting attach-time frames. The live outage and recovery sequence is not reproducible; the test has no golden for this lane."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/repeated-agent-handoff.test.ts",
+    "test": "repeated agent handoff lifecycle > [TLV5-HANDOFF.05-SERVER-01] recovers one pending handoff while another chat remains fenced",
+    "path": "$.broadcasts",
+    "reason": "The two original recordings produced 14 versus 17 transcript-search-status broadcasts on socket 1 after startup projection, during the pending-handoff recovery."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/repeated-agent-handoff.test.ts",
+    "test": "repeated agent handoff lifecycle > [TLV5-HANDOFF.05-SERVER-01] recovers one pending handoff while another chat remains fenced",
+    "path": "$.broadcasts",
+    "reason": "The two original recordings produced 14 versus 16 transcript-search-status broadcasts on socket 1 during the pending-handoff recovery."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/repeated-agent-handoff.test.ts",
+    "test": "repeated agent handoff lifecycle > [TLV5-HANDOFF.05-SERVER-01] recovers one pending handoff while another chat remains fenced",
+    "path": "$.broadcasts",
+    "reason": "The two original recordings produced 16 versus 14 transcript-search-status broadcasts on socket 1 during the pending-handoff recovery."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/native-transcript-reload.test.ts",
+    "test": "native transcript reload > [TLV5-L08.04-SERVER-01] [TLV5-L09.05-SERVER-01] keeps drift transient until explicit native Reload",
+    "path": "$.broadcasts",
+    "reason": "The two original recordings produced 28 versus 31 transcript-search-status broadcasts on socket 1 during search indexing and reload."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/opencode-scripted-compaction.test.ts",
+    "test": "OpenCode V1 automatic compaction against a scripted model > [TLV5-OPENCODE.01-SCRIPTED-04] interruption during summary and continuation leaves the next turn clean",
+    "path": "$.broadcasts",
+    "reason": "Original runs produced 14 versus 15 chat-activity-updated broadcasts on socket 2 for the interrupted continuation."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/opencode-scripted-compaction.test.ts",
+    "test": "OpenCode V1 automatic compaction against a scripted model > a transient summary fault is retried by the provider loop and still publishes one boundary",
+    "path": "$.broadcasts",
+    "reason": "Original runs produced nine versus ten chat-activity-updated broadcasts on socket 1 during the retried compaction."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/opencode-scripted-compaction.test.ts",
+    "test": "OpenCode V1 automatic compaction against a scripted model > manual compaction runs as its own turn with a boundary row and hidden internals",
+    "path": "$.broadcasts",
+    "reason": "The two original recordings produced 15 versus 14 chat-activity-updated broadcasts on socket 1."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/opencode-scripted-compaction.test.ts",
+    "test": "OpenCode V1 automatic compaction against a scripted model > repeated manual compactions each publish one boundary row",
+    "path": "$.broadcasts",
+    "reason": "After normalizing only the scripted-model markers, two original recordings produced 12 versus 13 chat-activity-updated broadcasts on socket 1."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/native-transcript-reload.test.ts",
+    "test": "native transcript reload > [TLV5-L08.04-SERVER-01] [TLV5-L09.05-SERVER-01] keeps drift transient until explicit native Reload",
+    "path": "$.broadcasts",
+    "reason": "The two original recordings produced 31 versus 28 transcript-search-status broadcasts on socket 1 during search indexing and reload."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/native-transcript-reload.test.ts",
+    "test": "native transcript reload > [TLV5-L08.04-SERVER-01] [TLV5-L09.05-SERVER-01] keeps drift transient until explicit native Reload",
+    "path": "$.broadcasts",
+    "reason": "The two original recordings produced 30 versus 28 transcript-search-status broadcasts on socket 1 during search indexing and reload."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-compaction.test.ts",
+    "test": "OpenCode V1 automatic compaction against a scripted model > [TLV5-OPENCODE.01-SCRIPTED-04] interruption during summary and continuation leaves the next turn clean",
+    "path": "$.broadcasts",
+    "reason": "The original chat-activity-updated counts varied between 14 and 15 on both sockets during the interrupted compaction."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-compaction.test.ts",
+    "test": "OpenCode V1 automatic compaction against a scripted model > [TLV5-OPENCODE.01-SCRIPTED-04] interruption during summary and continuation leaves the next turn clean",
+    "path": "$.broadcasts",
+    "reason": "The recorded original produced 15 chat-activity-updated broadcasts on socket 1, but the reference comparison produced 14."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-compaction.test.ts",
+    "test": "OpenCode V1 automatic compaction against a scripted model > manual compaction runs as its own turn with a boundary row and hidden internals",
+    "path": "$.broadcasts",
+    "reason": "The two original recordings produced 15 versus 14 chat-activity-updated broadcasts on socket 1."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-compaction.test.ts",
+    "test": "OpenCode V1 automatic compaction against a scripted model > manual compaction runs as its own turn with a boundary row and hidden internals",
+    "path": "$.broadcasts",
+    "reason": "The two original recordings produced 15 versus 14 chat-activity-updated broadcasts on socket 1."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/transcript-search-v9-availability.test.ts",
+    "test": "transcript search v9 availability > [TLV5-SEARCH.03-SERVER-01] builds, searches, restarts idempotently, and prunes",
+    "path": "$.broadcasts",
+    "reason": "The two original recordings produced two versus one transcript-search-status broadcasts on socket 2 after rebuilding and restarting."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-compaction.test.ts",
+    "test": "OpenCode V1 automatic compaction against a scripted model > a transient summary fault is retried by the provider loop and still publishes one boundary",
+    "path": "$.broadcasts",
+    "reason": "The original emitted both nine and ten chat-activity-updated broadcasts on socket 1, with an optional trailing null."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-compaction.test.ts",
+    "test": "OpenCode V1 automatic compaction against a scripted model > a transient summary fault is retried by the provider loop and still publishes one boundary",
+    "path": "$.broadcasts",
+    "reason": "The original emitted both nine and ten chat-activity-updated broadcasts on socket 1, with an optional trailing null."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-compaction.test.ts",
+    "test": "OpenCode V1 automatic compaction against a scripted model > repeated manual compactions each publish one boundary row",
+    "path": "$.broadcasts",
+    "reason": "Follow-up original recordings produced 12 versus 13 chat-activity-updated broadcasts on socket 1."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-compaction.test.ts",
+    "test": "OpenCode V1 automatic compaction against a scripted model > repeated manual compactions each publish one boundary row",
+    "path": "$.broadcasts",
+    "reason": "The original emits a second idle chat-activity-updated after native Reload when the browser socket stays open through replacement outcome recovery; the test normally closes its socket before that recovery can publish."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/transcript-search-v9-availability.test.ts",
+    "test": "transcript search v9 availability > [TLV5-SEARCH.10-SERVER-01] discards v7/v8 files and recreates corrupt current index files",
+    "path": "$.broadcasts",
+    "reason": "The two original recordings produced two versus three settings-changed broadcasts on socket 1."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/garcon-cli.test.ts",
+    "test": "garcon-cli > detects a replacement Garcon instance on the same address",
+    "path": "$.broadcasts",
+    "reason": "In the original, socket 2 received an executors-changed broadcast in one recording and no broadcast in the other after replacing the controller."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/garcon-cli.test.ts",
+    "test": "garcon-cli > starts and resumes a visible tagged chat through a named workspace",
+    "path": "$.broadcasts",
+    "reason": "The two original recordings disagreed on whether replacement socket 2 received executors-changed after controller restart."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/garcon-cli.test.ts",
+    "test": "garcon-cli > authenticates through the runtime capability when normal auth is enabled",
+    "path": "$.broadcasts",
+    "reason": "Original recordings lacked a socket-2 executors-changed after restart that the reference comparison observed with bulk ready."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/garcon-cli.test.ts",
+    "test": "garcon-cli > starts a delegated child with durable parentage",
+    "path": "$.broadcasts",
+    "reason": "The original recordings differed on whether replacement socket 2 received executors-changed after restarting the controller."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/repeated-agent-handoff.test.ts",
+    "test": "repeated agent handoff lifecycle > preserves Direct native history through handoffs, restart, and a point fork",
+    "path": "$.broadcasts",
+    "reason": "The original recordings differed on whether replacement socket 2 received an executors-changed snapshot after restart."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/transcript-search-v9-availability.test.ts",
+    "test": "transcript search v9 availability > [TLV5-SEARCH.03-SERVER-01] builds, searches, restarts idempotently, and prunes",
+    "path": "$.broadcasts",
+    "reason": "The original recordings produced three versus two transcript-search-status broadcasts on socket 3 while pruning."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/transcript-search-v9-availability.test.ts",
+    "test": "transcript search v9 availability > [TLV5-SEARCH.10-SERVER-01] discards v7/v8 files and recreates corrupt current index files",
+    "path": "$.broadcasts",
+    "reason": "The original recording produced three settings-changed broadcasts on socket 1, but the reference comparison produced two."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/transcript-search-v9-availability.test.ts",
+    "test": "transcript search v9 availability > [TLV5-SEARCH.10-SERVER-01] discards v7/v8 files and recreates corrupt current index files",
+    "path": "$.broadcasts",
+    "reason": "The original emitted the same ready status with one indexed chat when socket 1 was held open for 1.8 seconds at its usual close point after rebuilding; normal capture can end before delivery."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/transcript-search-v9-availability.test.ts",
+    "test": "transcript search v9 availability > [TLV5-SEARCH.03-SERVER-02] rejects matches from the replaced view while old index rows still exist",
+    "path": "$.broadcasts",
+    "reason": "The original recordings produced 13 versus 15 transcript-search-status broadcasts on socket 1 during view replacement."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/transcript-search-v9-availability.test.ts",
+    "test": "transcript search v9 availability > [TLV5-SEARCH.03-SERVER-02] rejects matches from the replaced view while old index rows still exist",
+    "path": "$.broadcasts",
+    "reason": "The original recordings produced 21 versus 19 transcript-search-status broadcasts on socket 1 during view replacement."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/transcript-search-v9-availability.test.ts",
+    "test": "transcript search v9 availability > [TLV5-SEARCH.03-SERVER-02] rejects matches from the replaced view while old index rows still exist",
+    "path": "$.broadcasts",
+    "reason": "The original recordings produced 20 versus 21 transcript-search-status broadcasts on socket 1 during view replacement."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/garcon-cli.test.ts",
+    "test": "garcon-cli > looks up the exact current native session through the authenticated server",
+    "path": "$.broadcasts",
+    "reason": "Original recordings lacked a socket-2 executors-changed after restart that the reference comparison observed with bulk ready."
+  },
+  {
+    "suite": "integration-tests/tests/server/chat-boards.test.ts",
+    "test": "Chat Board server integration > persists ordered boards and transitions tags with typed invalidations",
+    "path": "$.http[18].body.value.sessions[0].activityStatus",
+    "reason": "The original session snapshot raced: activityStatus was complete in runs 1, 4 and 6 and null in runs 2, 3 and 5 of six Bun 1.4.3 runs."
+  },
+  {
+    "suite": "integration-tests/tests/server/chat-lifecycle.test.ts",
+    "test": "chat lifecycle > deduplicates identical commands and rejects conflicting identity reuse",
+    "reason": "The start-command response in chat-command-routes.ts snapshots activity before the test waits for the terminal event, so chat-activity-status.ts can project either working or complete."
+  },
+  {
+    "suite": "integration-tests/tests/server/chat-lifecycle.test.ts",
+    "test": "chat lifecycle > uses client message identity rather than content equality for duplicate submission",
+    "reason": "The start-command response in chat-command-routes.ts snapshots activity before the test waits for the terminal event, so chat-activity-status.ts can project either working or complete."
+  },
+  {
+    "suite": "integration-tests/tests/server/queue-lifecycle.test.ts",
+    "test": "queue lifecycle > interrupts and sends without assigning a false failure to the successor",
+    "path": "$.http[8].body.value.control.queue.entries",
+    "reason": "The duplicate interrupt-and-send in session-commands.ts reads control before successor dispatch in runs 1, 2, 3 and 6 (interrupt-b queued) and after dispatch in runs 4 and 5 (empty)."
+  },
+  {
+    "suite": "integration-tests/tests/server/queue-lifecycle.test.ts",
+    "test": "queue lifecycle > interrupts and sends without assigning a false failure to the successor",
+    "path": "$.http[8].body.value.control.queue.recentlyDispatched",
+    "reason": "The duplicate interrupt-and-send in session-commands.ts reads control before successor dispatch in runs 1, 2, 3 and 6 (empty) and after dispatch in runs 4 and 5 (successor present)."
+  },
+  {
+    "suite": "integration-tests/tests/server/queue-lifecycle.test.ts",
+    "test": "queue lifecycle > interrupts and sends without assigning a false failure to the successor",
+    "path": "$.http[8].body.value.control.version",
+    "reason": "The duplicate interrupt-and-send in session-commands.ts reads control before successor dispatch in runs 1, 2, 3 and 6 (version 1) and after dispatch in runs 4 and 5 (version 2)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/chat-reorder.test.ts",
+    "test": "root and child moves persist single-ID priorities without rewriting delegation",
+    "path": "$.broadcasts",
+    "reason": "On socket 1 before restart, the second async child-start outcome on {{chatId1}} lands at ordinal 7 before assistant row 8 in originals 1 and 3 and all three repeat originals, but at ordinal 9 after assistant row 7 in original 2. The first outcome is at ordinal 6 in both variants. Release runs 1 and 2 reproduce the before and after variants respectively."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/garcon-child-results.test.ts",
+    "test": "delegated snapshot turns and results > cross-agent snapshot child resumes and reports exact turns",
+    "path": "$.broadcasts",
+    "reason": "Three original orders, one per run. Relative to run 1, run 2 swaps the parent and child running/working pairs at socket 1 indices 70-73; run 3 places the parent reply before the child reply at indices 42-54."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/garcon-child-results.test.ts",
+    "test": "delegated snapshot turns and results > same-agent snapshot child resumes and reports exact turns",
+    "path": "$.broadcasts",
+    "reason": "One of three original orders receives the child reply first at socket 1 index 42; two receive the parent reply first. The differing window through the resumed turns ends at index 86."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/garcon-child-results.test.ts",
+    "test": "delegated snapshot turns and results > cross-agent snapshot child resumes and reports exact turns",
+    "path": "$.broadcasts",
+    "reason": "Two of three original orders receive the child reply first at socket 1 index 42; one receives the parent reply first. The differing window through the resumed turns ends at index 86."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/garcon-child-results.test.ts",
+    "test": "delegated snapshot turns and results > same-agent snapshot child resumes and reports exact turns",
+    "path": "$.broadcasts",
+    "reason": "All three original orders differ. Relative to run 1, run 2 advances parent running/working ahead of child rows 5 and 6 at socket 1 indices 33-36; run 3 delivers the child reply ahead of the parent reply at indices 42-54."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/garcon-child-results.test.ts",
+    "test": "delegated snapshot turns and results > cross-agent snapshot child resumes and reports exact turns",
+    "path": "$.broadcasts",
+    "reason": "All three original orders differ. Relative to run 1, run 2 delivers the parent's resume acknowledgment reply before the child reply at socket 1 indices 74-86; run 3 advances the initial parent reply before the child reply at indices 42-54. Only run 1 receives executors-changed at socket 2 index 6 after restart."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/garcon-child-results.test.ts",
+    "test": "delegated snapshot turns and results > same-agent snapshot child resumes and reports exact turns",
+    "path": "$.broadcasts",
+    "reason": "Two of three original orders send child rows 5 and 6 before parent running/working; one sends the parent frames first at socket 1 index 33. The differing window through the first pair of replies ends at index 54."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/transcript-write-fence-isolation.test.ts",
+    "test": "transcript write-fence isolation > [TLV5-L11.05-SERVER-01] keeps durable history readable after a write failure",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/2 vs 3). Run 1 vs 3, socket 1 index 17: settings-changed vs chat-messages for chat 1 (3,3) (changed span [17,24) vs [17,24); 32/32 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/transcript-write-fence-isolation.test.ts",
+    "test": "transcript write-fence isolation > releases execution after a provider-row write fails during a turn",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/3 vs 2). Run 1 vs 2, socket 1 index 36: settings-changed vs chat-messages for chat 2 (3,3) (changed span [36,37) vs [36,36); 43/42 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/transcript-write-fence-isolation.test.ts",
+    "test": "transcript write-fence isolation > releases execution after a run-ended write fails during a turn",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/3 vs 2). Run 1 vs 2, socket 1 index 37: chat-messages for chat 2 (3,3) vs settings-changed (changed span [37,37) vs [37,38); 43/44 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/transcript-write-fence-isolation.test.ts",
+    "test": "transcript write-fence isolation > [TLV5-L11.05-SERVER-01] keeps durable history readable after a write failure",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1 vs 2/3). Run 1 vs 2/3, socket 1 index 17: chat-messages for chat 1 (3,3) vs settings-changed (changed span [17,24) vs [17,24); 32/32 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/scripted-steering-conformance.test.ts",
+    "test": "Antigravity scripted steering conformance > keeps accepted guidance durable across best-effort stop",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/2 vs 3). Run 1 vs 3, socket 1 index 35: chat-processing-updated for chat 1 (running) vs chat-messages for chat 1 (6,6) (changed span [35,38) vs [35,38); 44/44 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/scripted-steering-conformance.test.ts",
+    "test": "Antigravity scripted steering conformance > uses queue position 1 as same-turn steering input exactly once",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/3 vs 2). Run 1 vs 2, socket 1 index 43: (end) vs settings-changed (changed span [43,43) vs [43,44); 43/44 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/codex-scripted-ledger.test.ts",
+    "test": "[TLV5-PREAMBLE.03-CODEX-SCRIPTED-01] [TLV5-PREAMBLE.04-CODEX-SCRIPTED-01] applies selected preambles once and restores the receipt on native Reload",
+    "path": "$.broadcasts",
+    "reason": "This unchanged test had a trailing null activity frame at socket 1 index 40 in one of six original runs; five ended at index 39. In the latest three runs, two observed settings-changed before two preamble invalidations at indices 7-9 and one observed it after both."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/codex-scripted-ledger.test.ts",
+    "test": "[TLV5-PREAMBLE.03-CODEX-SCRIPTED-01] [TLV5-PREAMBLE.04-CODEX-SCRIPTED-01] applies selected preambles once and restores the receipt on native Reload",
+    "path": "$.broadcasts",
+    "reason": "Across six original runs of this unchanged test, three received a second null activity frame at socket 1 index 40 after Reload and three ended at index 39."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/codex-scripted-ledger.test.ts",
+    "test": "[TLV5-PREAMBLE.03-CODEX-SCRIPTED-01] [TLV5-PREAMBLE.04-CODEX-SCRIPTED-01] applies selected preambles once and restores the receipt on native Reload",
+    "path": "$.broadcasts",
+    "reason": "Across six original runs of this unchanged test, one received a second null activity frame at socket 1 index 40 after Reload and five ended at index 39."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-permissions.test.ts",
+    "test": "scripted OpenCode permissions > keeps a pending question inert after restart and rejects its stale control",
+    "path": "$.broadcasts",
+    "reason": "Of nine original recordings on controller-dials, one captured executors-changed with worker bulk ready on the replacement socket after controller restart, and eight did not."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/opencode-scripted-compaction.test.ts",
+    "test": "OpenCode V1 automatic compaction against a scripted model > [TLV5-OPENCODE.01-SCRIPTED-01] [TLV5-OPENCODE.01-SCRIPTED-05] threshold compaction shows a boundary and pins native markers",
+    "path": "$.broadcasts",
+    "reason": "Of nine original recordings on controller-dials, one captured executors-changed with worker bulk ready on the replacement socket after controller restart, and eight did not."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/executor-queue-reconnect.test.ts",
+    "test": "a queue resumed while its executor reconnects holds its turn until the executor is ready (remote-controller-dials)",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 0: ws-pong vs executors-changed (changed span [0,3) vs [0,3); 48/48 total). Run 1 vs 3, socket 1 index 2: executors-changed vs api-providers-invalidated (changed span [2,3) vs [2,2); 48/47 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/executor-queue-reconnect.test.ts",
+    "test": "a queue resumed while its executor reconnects holds its turn until the executor is ready (remote-executor-dials)",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/2 vs 3). Run 1 vs 3, socket 1 index 37: chat-processing-updated for chat 1 (running) vs executors-changed (changed span [37,40) vs [37,40); 46/46 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/combined-anchor-paging.test.ts",
+    "test": "combined HTTP history partitions both directions, preserves raw reads, and fixes W under live append",
+    "path": "$.broadcasts",
+    "reason": "Across six passing original samples after the fixture barriers, five receive chat-transcript-replaced before the correlated chat-reloaded reply at socket 2 indices 17-18 and one receives the reply first. Both frames arrive every time."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/direct-native-history.test.ts",
+    "test": "Direct native history persistence > retains an outgoing handoff file, strips the carried seed on Reload, and deletes the current file",
+    "path": "$.broadcasts",
+    "reason": "Across six passing original samples after the fixture barriers, five receive a second null chat-activity-updated at socket 1 index 52 before chat-session-deleted. One proceeds directly to deletion after the preceding null activity."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/persistence-lifecycle.test.ts",
+    "test": "persistence lifecycle > [TLV5-L04.04-SERVER-RESTART-01] deduplicates committed submissions after a crash restart",
+    "path": "$.broadcasts",
+    "reason": "Across six passing original samples after the fixture barriers, five report complete activity at socket 2 indices 4 and 9 and one reports null at both. Processing and transcript ordinals are unchanged."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/transcript-search-lazy-adoption.test.ts",
+    "test": "transcript search maintenance adoption > [TLV5-L01.02-SEARCH-LAZY-ADOPTION-SERVER-01][TLV5-SEARCH.11-SERVER-01] adopts and indexes without opening the chat",
+    "path": "$.broadcasts",
+    "reason": "Three passing original samples have three orders. Socket 1 captures 38, 36, and 36 frames as ready/rebuilding pulses overlap the seed turn. Socket 2 captures the startup ready before its pong in one of three runs."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/transcript-search-lazy-adoption.test.ts",
+    "test": "transcript search maintenance adoption > [TLV5-L01.02-SEARCH-LAZY-ADOPTION-SERVER-01][TLV5-SEARCH.11-SERVER-01] adopts and indexes without opening the chat",
+    "path": "$.broadcasts",
+    "reason": "Three passing original samples have three orders. Socket 1 captures 36, 38, and 36 frames; rebuilding/ready cadence differs during the seed turn, and samples 1 and 3 swap ready and settings at indices 26-27."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/transcript-search-lazy-adoption.test.ts",
+    "test": "transcript search maintenance adoption > [TLV5-L01.02-SEARCH-LAZY-ADOPTION-SERVER-01][TLV5-SEARCH.11-SERVER-01] adopts and indexes without opening the chat",
+    "path": "$.broadcasts",
+    "reason": "Three passing original samples have three orders. Socket 1 captures 36, 38, and 36 frames: search rebuilding/ready pulses move relative to seed rows, with one additional pair in run 2."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/transcript-search-pagination.test.ts",
+    "test": "pages and time-sorts transcript matches across HTTP",
+    "path": "$.broadcasts",
+    "reason": "Three passing original samples have 1697, 1695, and 1694 frames on socket 1. After the search settings frame they receive four, two, and one rebuilding snapshots respectively; all end in ready and return the same 105 matches."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/transcript-search-pagination.test.ts",
+    "test": "pages and time-sorts transcript matches across HTTP",
+    "path": "$.broadcasts",
+    "reason": "All three passing original samples have the same receive order, but socket 1 search status index 5 has activeChat {\"position\":0,\"total\":4} in run 1 and null in runs 2 and 3. No search-status payload group is excluded."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/transcript-search-pagination.test.ts",
+    "test": "pages and time-sorts transcript matches across HTTP",
+    "path": "$.broadcasts",
+    "reason": "Three passing original samples have 1697, 1700, and 1698 frames on socket 1. After the search settings frame they receive four, seven, and five rebuilding snapshots respectively; all end in ready and return the same 105 matches."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/cross-executor-handoff.test.ts",
+    "test": "same-agent handoff starts fresh on the destination and can leave a deleted source (remote-executor-dials)",
+    "path": "$.broadcasts",
+    "reason": "Two of three original samples capture the second idle chat-activity-updated at socket 1 index 68 after Reload (69 frames), and one ends at index 67 (68 frames). Earlier held-socket sampling showed that second idle update arriving after the ordinary capture boundary."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/cross-executor-handoff.test.ts",
+    "test": "same-agent handoff starts fresh on the destination and can leave a deleted source (remote-controller-dials)",
+    "path": "$.broadcasts",
+    "reason": "Five of six original samples receive api-providers-invalidated before settings-changed at socket 1 indices 43 and 44 after executor deletion; one receives those independent broadcasts in the opposite order. All six have 68 frames."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/chat-clear.test.ts",
+    "test": "Clear removes inherited fork history and Reload restores only the bound native session",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1 vs 2/3). Run 1 vs 2/3, socket 1 index 30: chat-processing-updated for chat 2 (running) vs chat-activity-updated for chat 2 (null) (changed span [30,30) vs [30,31); 97/98 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/chat-clear.test.ts",
+    "test": "cold Clear previews never substitute a later input when bounded reconstruction is unavailable",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1 vs 2/3). Run 1 vs 2/3, socket 1 index 28: chat-activity-updated for chat 1 (null) vs chat-processing-updated for chat 1 (running) (changed span [28,29) vs [28,28); 45/44 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/chat-clear.test.ts",
+    "test": "Clear removes inherited fork history and Reload restores only the bound native session",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/3 vs 2). Run 1 vs 2, socket 1 index 30: chat-processing-updated for chat 2 (running) vs chat-activity-updated for chat 2 (null) (changed span [30,30) vs [30,31); 97/98 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/chat-clear.test.ts",
+    "test": "ledger clear removes Shell history from search",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 22: settings-changed vs transcript-search-status (ready) (changed span [22,50) vs [22,49); 51/50 total). Run 1 vs 3, socket 1 index 22: settings-changed vs transcript-search-status (ready) (changed span [22,30) vs [22,28); 51/49 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/chat-clear.test.ts",
+    "test": "Clear removes inherited fork history and Reload restores only the bound native session",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/2 vs 3). Run 1 vs 3, socket 1 index 30: chat-activity-updated for chat 2 (null) vs chat-processing-updated for chat 2 (running) (changed span [30,31) vs [30,30); 98/97 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/chat-clear.test.ts",
+    "test": "ledger clear removes Shell history from search",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1 vs 2/3). Run 1 vs 2/3, socket 1 index 29: chat-messages for chat 1 (4,4) vs transcript-search-status (rebuilding) (changed span [29,43) vs [29,43); 51/51 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/chat-clear.test.ts",
+    "test": "ledger clear removes Shell history from search",
+    "path": "$.broadcasts",
+    "reason": "Eight of nine passing original samples emit 10 search-status frames on socket 1; one emits 16 as the seed turn's ingest queue drains between ledger commits. Six extra original samples and three native release samples have the same initial rebuilding resync payload (0/0 chats and no queued jobs or active chat); every native status payload occurs in the original."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/self-handoff.test.ts",
+    "test": "self handoff > allocates distinct names for a concurrent fork and handoff from different sources",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/2 vs 3). Run 1 vs 3, socket 1 index 43: chat-list-refresh-requested for chat 4 (chat-added) vs chat-title-updated for chat 3 (changed span [43,45) vs [43,45); 59/59 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/self-handoff.test.ts",
+    "test": "self handoff > allocates distinct names for a concurrent fork and handoff from different sources",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1 vs 2/3). Run 1 vs 2/3, socket 1 index 43: chat-title-updated for chat 3 vs chat-list-refresh-requested for chat 4 (chat-added) (changed span [43,45) vs [43,45); 59/59 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/self-handoff.test.ts",
+    "test": "self handoff > allocates distinct names for a concurrent fork and handoff from different sources",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/3 vs 2). Run 1 vs 2, socket 1 index 43: chat-title-updated for chat 3 vs chat-list-refresh-requested for chat 4 (chat-added) (changed span [43,45) vs [43,45); 59/59 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/shell-schedules.test.ts",
+    "test": "literal schedules preserve selection across edits and restart (in-process)",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 2 index 25: scheduled-prompts-invalidated (executed) vs chat-processing-updated for chat 4 (running) (changed span [25,57) vs [25,57); 71/71 total). Run 1 vs 3, socket 2 index 25: scheduled-prompts-invalidated (executed) vs chat-processing-updated for chat 3 (running) (changed span [25,57) vs [25,57); 71/71 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/shell-schedules.test.ts",
+    "test": "literal schedules preserve selection across edits and restart (remote-controller-dials)",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 51: settings-changed vs chat-messages for chat 3 (2,2) (changed span [51,59) vs [51,59); 94/94 total); socket 2 index 24: scheduled-prompts-invalidated (executed) vs chat-processing-updated for chat 3 (running) (changed span [24,43) vs [24,43); 71/71 total). Run 1 vs 3, socket 2 index 26: chat-processing-updated for chat 3 (running) vs chat-processing-updated for chat 4 (running) (changed span [26,58) vs [26,58); 71/71 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/shell-schedules.test.ts",
+    "test": "literal schedules preserve selection across edits and restart (remote-executor-dials)",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 2 index 24: scheduled-prompts-invalidated (executed) vs chat-processing-updated for chat 3 (running) (changed span [24,58) vs [24,58); 71/71 total). Run 1 vs 3, socket 2 index 24: scheduled-prompts-invalidated (executed) vs chat-processing-updated for chat 3 (running) (changed span [24,63) vs [24,63); 71/71 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/executor-terminals.test.ts",
+    "test": "real PTYs preserve identity and jobs through browser/controller replacement (in-process)",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/2 vs 3). Run 1 vs 3, socket 1 index 11: terminal-output ({{terminalId1}},3) vs terminal-attached ({{terminalId1}},running,attached) (changed span [11,14) vs [11,13); 16/15 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/search-result-navigation.test.ts",
+    "test": "search addresses load old rows across restart and reject replacement views",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 139: chat-messages for chat 1 (114,114) vs transcript-search-status (rebuilding) (changed span [139,139) vs [139,140); 140/141 total). Run 1 vs 3, socket 1 index 131: chat-messages for chat 1 (106,106) vs transcript-search-status (rebuilding) (changed span [131,131) vs [131,132); 140/141 total); socket 2 index 14: transcript-search-status (ready) vs chat-session-deleted for chat 1 (changed span [14,17) vs [14,15); 18/16 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/search-result-navigation.test.ts",
+    "test": "search keeps new response addresses visible after indexing is already enabled",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 142: transcript-search-status (rebuilding) vs transcript-search-status (degraded) (changed span [142,148) vs [142,149); 276/277 total). Run 1 vs 3, socket 1 index 138: chat-messages for chat 1 (113,113) vs transcript-search-status (rebuilding) (changed span [138,196) vs [138,198); 276/278 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/search-result-navigation.test.ts",
+    "test": "search addresses load old rows across restart and reject replacement views",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 67: chat-messages for chat 1 (42,42) vs transcript-search-status (ready) (changed span [67,141) vs [67,143); 141/143 total); socket 2 index 14: chat-session-deleted for chat 1 vs transcript-search-status (ready) (changed span [14,15) vs [14,17); 16/18 total). Run 1 vs 3, socket 1 index 133: transcript-search-status (rebuilding) vs chat-messages for chat 1 (108,108) (changed span [133,138) vs [133,138); 141/141 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/search-result-navigation.test.ts",
+    "test": "search keeps new response addresses visible after indexing is already enabled",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 112: transcript-search-status (ready) vs chat-messages for chat 1 (87,87) (changed span [112,167) vs [112,168); 276/277 total). Run 1 vs 3, socket 1 index 112: transcript-search-status (ready) vs chat-messages for chat 1 (87,87) (changed span [112,166) vs [112,167); 276/277 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/search-result-navigation.test.ts",
+    "test": "search addresses load old rows across restart and reject replacement views",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 127: chat-messages for chat 1 (102,102) vs transcript-search-status (rebuilding) (changed span [127,127) vs [127,128); 140/141 total). Run 1 vs 3, socket 1 index 140: (end) vs transcript-search-status (ready) (changed span [140,140) vs [140,141); 140/141 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/search-result-navigation.test.ts",
+    "test": "search keeps new response addresses visible after indexing is already enabled",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 129: transcript-search-status (rebuilding) vs chat-messages for chat 1 (104,104) (changed span [129,149) vs [129,146); 276/273 total). Run 1 vs 3, socket 1 index 129: transcript-search-status (rebuilding) vs chat-messages for chat 1 (104,104) (changed span [129,149) vs [129,145); 276/272 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/executor-restart.test.ts",
+    "test": "controller restart keeps native work alive without replay or overlapping turns (remote-controller-dials)",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/3 vs 2). Run 1 vs 2, socket 2 index 20: chat-reload-progress for chat 1 (saving) vs client-request-error for chat 1 (chat-reload,HISTORY_LOAD_FAILED) (changed span [20,20) vs [20,23); 37/40 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/executor-restart.test.ts",
+    "test": "controller restart keeps native work alive without replay or overlapping turns (remote-executor-dials)",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/3 vs 2). Run 1 vs 2, socket 2 index 4: chat-messages for chat 1 (3,3) vs executors-changed (changed span [4,4) vs [4,5); 40/41 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/executor-delete-cleanup.test.ts",
+    "test": "offline native deletion retries after restart (remote-controller-dials)",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/2 vs 3). Run 1 vs 3, socket 3 index 0: ws-pong vs executors-changed (changed span [0,0) vs [0,1); 1/2 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/codex-scripted-steer.test.ts",
+    "test": "scripted Codex strict steering > delivers concurrent steers in committed ledger order",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/3 vs 2). Run 1 vs 2, socket 1 index 17: chat-messages for chat 1 (3,3) vs settings-changed (changed span [17,20) vs [17,20); 28/28 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/codex-scripted-steer.test.ts",
+    "test": "scripted Codex strict steering > steers the active turn once ahead of a paused future queue",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 7: chat-processing-updated for chat 1 (running) vs settings-changed (changed span [7,10) vs [7,10); 48/48 total). Run 1 vs 3, socket 1 index 7: chat-processing-updated for chat 1 (running) vs settings-changed (changed span [7,19) vs [7,19); 48/48 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/codex-scripted-steer.test.ts",
+    "test": "scripted Codex strict steering > delivers concurrent steers in committed ledger order",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1 vs 2/3). Run 1 vs 2/3, socket 1 index 19: settings-changed vs chat-messages for chat 1 (4,4) (changed span [19,22) vs [19,22); 28/28 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/codex-scripted-steer.test.ts",
+    "test": "scripted Codex strict steering > steers the active turn once ahead of a paused future queue",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/2 vs 3). Run 1 vs 3, socket 1 index 17: chat-messages for chat 1 (3,3) vs settings-changed (changed span [17,47) vs [17,48); 48/49 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/codex-scripted-interrupt.test.ts",
+    "test": "scripted Codex interrupt lifecycle > imports a long legacy native tool tail before exactly one final assistant message",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 18: settings-changed vs chat-messages for chat 1 (4,4) (changed span [18,24) vs [18,24); 31/31 total). Run 1 vs 3, socket 1 index 7: settings-changed vs chat-processing-updated for chat 1 (running) (changed span [7,19) vs [7,19); 31/31 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/codex-scripted-interrupt.test.ts",
+    "test": "scripted Codex interrupt lifecycle > imports a long legacy native tool tail before exactly one final assistant message",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/2 vs 3). Run 1 vs 3, socket 1 index 18: chat-messages for chat 1 (4,4) vs settings-changed (changed span [18,24) vs [18,24); 31/31 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/codex-scripted-interrupt.test.ts",
+    "test": "scripted Codex interrupt lifecycle > imports a long legacy native tool tail before exactly one final assistant message",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1 vs 2/3). Run 1 vs 2/3, socket 1 index 18: chat-messages for chat 1 (4,4) vs settings-changed (changed span [18,24) vs [18,24); 31/31 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/codex-scripted-queue.test.ts",
+    "test": "scripted Codex queue lifecycle > drains a queued turn after a running tool turn",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 7: chat-processing-updated for chat 1 (running) vs settings-changed (changed span [7,10) vs [7,10); 37/37 total). Run 1 vs 3, socket 1 index 7: chat-processing-updated for chat 1 (running) vs settings-changed (changed span [7,22) vs [7,22); 37/37 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/codex-scripted-async-questions.test.ts",
+    "test": "async questions continue immediately and accept correlated ordinary input during and after a turn",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/2 vs 3). Run 1 vs 3, socket 1 index 17: settings-changed vs chat-messages for chat 1 (3,3) (changed span [17,19) vs [17,19); 29/29 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/codex-scripted-async-questions.test.ts",
+    "test": "steering an async answer does not resolve a simultaneous blocking question",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/3 vs 2). Run 1 vs 2, socket 1 index 17: settings-changed vs chat-messages for chat 1 (3,3) (changed span [17,19) vs [17,19); 34/34 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/codex-scripted-async-questions.test.ts",
+    "test": "async questions continue immediately and accept correlated ordinary input during and after a turn",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/2 vs 3). Run 1 vs 3, socket 2 index 3: chat-messages for chat 1 (7,7) vs executors-changed (changed span [3,3) vs [3,4); 38/39 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/codex-scripted-async-questions.test.ts",
+    "test": "steering an async answer does not resolve a simultaneous blocking question",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1 vs 2/3). Run 1 vs 2/3, socket 1 index 7: chat-processing-updated for chat 1 (running) vs settings-changed (changed span [7,10) vs [7,10); 34/34 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/codex-scripted-async-questions.test.ts",
+    "test": "async questions continue immediately and accept correlated ordinary input during and after a turn",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 17: settings-changed vs chat-messages for chat 1 (3,3) (changed span [17,19) vs [17,19); 29/29 total); socket 2 index 3: executors-changed vs chat-messages for chat 1 (7,7) (changed span [3,4) vs [3,3); 39/38 total). Run 1 vs 3, socket 2 index 3: executors-changed vs chat-messages for chat 1 (7,7) (changed span [3,4) vs [3,3); 39/38 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/codex-scripted-async-questions.test.ts",
+    "test": "steering an async answer does not resolve a simultaneous blocking question",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/2 vs 3). Run 1 vs 3, socket 1 index 7: settings-changed vs chat-processing-updated for chat 1 (running) (changed span [7,10) vs [7,10); 34/34 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/codex-scripted-fork-while-running.test.ts",
+    "test": "scripted Codex fork while running > forks streamed ledger points and rejects only a replaced view",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/3 vs 2). Run 1 vs 2, socket 1 index 7: settings-changed vs chat-processing-updated for chat 1 (running) (changed span [7,10) vs [7,10); 38/38 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/codex-scripted-questions.test.ts",
+    "test": "scripted Codex synchronous questions > answers every question atomically with independent option, note and text identities",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/3 vs 2). Run 1 vs 2, socket 1 index 7: settings-changed vs chat-processing-updated for chat 1 (running) (changed span [7,21) vs [7,21); 31/31 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/codex-scripted-questions.test.ts",
+    "test": "scripted Codex synchronous questions > keeps unanswered question history inert after restart",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 17: settings-changed vs chat-messages for chat 1 (3,3) (changed span [17,18) vs [17,17); 21/20 total). Run 1 vs 3, socket 1 index 7: settings-changed vs chat-processing-updated for chat 1 (running) (changed span [7,18) vs [7,17); 21/20 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/codex-scripted-questions.test.ts",
+    "test": "scripted Codex synchronous questions > keeps unanswered question history inert after stop",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/2 vs 3). Run 1 vs 3, socket 1 index 7: settings-changed vs chat-processing-updated for chat 1 (running) (changed span [7,13) vs [7,13); 35/35 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/codex-scripted-questions.test.ts",
+    "test": "scripted Codex synchronous questions > returns option through the original tool request, including manual bypass",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/2 vs 3). Run 1 vs 3, socket 1 index 7: chat-processing-updated for chat 1 (running) vs settings-changed (changed span [7,21) vs [7,21); 31/31 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/codex-scripted-questions.test.ts",
+    "test": "scripted Codex synchronous questions > returns skip through the original tool request, including manual bypass",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/3 vs 2). Run 1 vs 2, socket 1 index 17: chat-messages for chat 1 (3,3) vs settings-changed (changed span [17,21) vs [17,21); 31/31 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/codex-scripted-questions.test.ts",
+    "test": "scripted Codex synchronous questions > returns text through the original tool request, including manual bypass",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1 vs 2/3). Run 1 vs 2/3, socket 1 index 17: chat-messages for chat 1 (3,3) vs settings-changed (changed span [17,21) vs [17,21); 31/31 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/codex-scripted-questions.test.ts",
+    "test": "scripted Codex synchronous questions > answers every question atomically with independent option, note and text identities",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/2 vs 3). Run 1 vs 3, socket 1 index 18: chat-messages for chat 1 (3,3) vs settings-changed (changed span [18,22) vs [18,22); 32/32 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/codex-scripted-questions.test.ts",
+    "test": "scripted Codex synchronous questions > keeps unanswered question history inert after restart",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/3 vs 2). Run 1 vs 2, socket 1 index 18: chat-messages for chat 1 (3,3) vs settings-changed (changed span [18,18) vs [18,19); 21/22 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/codex-scripted-questions.test.ts",
+    "test": "scripted Codex synchronous questions > keeps unanswered question history inert after stop",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 35: chat-messages for chat 1 (5,5) vs settings-changed (changed span [35,36) vs [35,36); 36/36 total). Run 1 vs 3, socket 1 index 7: settings-changed vs executors-changed (changed span [7,36) vs [7,36); 36/36 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/codex-scripted-questions.test.ts",
+    "test": "scripted Codex synchronous questions > returns notes through the original tool request, including manual bypass",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/2 vs 3). Run 1 vs 3, socket 1 index 18: settings-changed vs chat-messages for chat 1 (3,3) (changed span [18,22) vs [18,22); 32/32 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/codex-scripted-questions.test.ts",
+    "test": "scripted Codex synchronous questions > returns option through the original tool request, including manual bypass",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 18: chat-messages for chat 1 (3,3) vs settings-changed (changed span [18,22) vs [18,22); 32/32 total). Run 1 vs 3, socket 1 index 7: executors-changed vs settings-changed (changed span [7,22) vs [7,22); 32/32 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/codex-scripted-questions.test.ts",
+    "test": "scripted Codex synchronous questions > returns text through the original tool request, including manual bypass",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 7: settings-changed vs executors-changed (changed span [7,9) vs [7,9); 32/32 total). Run 1 vs 3, socket 1 index 18: settings-changed vs chat-messages for chat 1 (3,3) (changed span [18,22) vs [18,22); 32/32 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/codex-scripted-questions.test.ts",
+    "test": "scripted Codex synchronous questions > answers every question atomically with independent option, note and text identities",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 7: settings-changed vs executors-changed (changed span [7,22) vs [7,22); 32/32 total). Run 1 vs 3, socket 1 index 18: settings-changed vs chat-messages for chat 1 (3,3) (changed span [18,22) vs [18,22); 32/32 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/codex-scripted-questions.test.ts",
+    "test": "scripted Codex synchronous questions > keeps unanswered question history inert after restart",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 7: settings-changed vs executors-changed (changed span [7,22) vs [7,22); 22/22 total). Run 1 vs 3, socket 1 index 7: settings-changed vs executors-changed (changed span [7,9) vs [7,9); 22/22 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/codex-scripted-questions.test.ts",
+    "test": "scripted Codex synchronous questions > keeps unanswered question history inert after stop",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/3 vs 2). Run 1 vs 2, socket 1 index 18: settings-changed vs chat-messages for chat 1 (3,3) (changed span [18,36) vs [18,36); 36/36 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/codex-scripted-questions.test.ts",
+    "test": "scripted Codex synchronous questions > returns notes through the original tool request, including manual bypass",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/2 vs 3). Run 1 vs 3, socket 1 index 18: settings-changed vs chat-messages for chat 1 (3,3) (changed span [18,22) vs [18,22); 32/32 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/codex-scripted-questions.test.ts",
+    "test": "scripted Codex synchronous questions > returns option through the original tool request, including manual bypass",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1 vs 2/3). Run 1 vs 2/3, socket 1 index 18: chat-messages for chat 1 (3,3) vs settings-changed (changed span [18,22) vs [18,22); 32/32 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/codex-scripted-questions.test.ts",
+    "test": "scripted Codex synchronous questions > returns skip through the original tool request, including manual bypass",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/2 vs 3). Run 1 vs 3, socket 1 index 18: settings-changed vs chat-messages for chat 1 (3,3) (changed span [18,22) vs [18,22); 32/32 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/codex-scripted-questions.test.ts",
+    "test": "scripted Codex synchronous questions > returns text through the original tool request, including manual bypass",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1 vs 2/3). Run 1 vs 2/3, socket 1 index 7: settings-changed vs executors-changed (changed span [7,9) vs [7,9); 32/32 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/codex-scripted-terminal-errors.test.ts",
+    "test": "fails an incomplete Codex response once after its visible output and resumes normally",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 18: chat-messages for chat 1 (4,4) vs settings-changed (changed span [18,25) vs [18,25); 37/37 total). Run 1 vs 3, socket 1 index 17: chat-messages for chat 1 (3,3) vs settings-changed (changed span [17,25) vs [17,25); 37/37 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/codex-scripted-terminal-errors.test.ts",
+    "test": "preserves terminal bio_policy failures through native pagination and restart",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 17: settings-changed vs chat-messages for chat 1 (3,3) (changed span [17,19) vs [17,19); 48/48 total). Run 1 vs 3, socket 1 index 17: settings-changed vs chat-messages for chat 1 (3,3) (changed span [17,19) vs [17,19); 48/48 total); socket 2 index 7: chat-activity-updated for chat 1 (null) vs (end) (changed span [7,8) vs [7,7); 8/7 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/codex-scripted-terminal-errors.test.ts",
+    "test": "preserves terminal inference_hook_denied failures through native pagination and restart",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/2 vs 3). Run 1 vs 3, socket 2 index 7: chat-activity-updated for chat 1 (null) vs (end) (changed span [7,8) vs [7,7); 8/7 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/codex-scripted-terminal-errors.test.ts",
+    "test": "preserves terminal policy_capacity_unavailable failures through native pagination and restart",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/3 vs 2). Run 1 vs 2, socket 1 index 18: settings-changed vs chat-messages for chat 1 (4,4) (changed span [18,26) vs [18,26); 48/48 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/codex-scripted-terminal-errors.test.ts",
+    "test": "fails an incomplete Codex response once after its visible output and resumes normally",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1 vs 2/3). Run 1 vs 2/3, socket 1 index 17: settings-changed vs chat-messages for chat 1 (3,3) (changed span [17,25) vs [17,25); 37/37 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/codex-scripted-terminal-errors.test.ts",
+    "test": "preserves terminal bio_policy failures through native pagination and restart",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/2 vs 3). Run 1 vs 3, socket 1 index 17: chat-messages for chat 1 (3,3) vs settings-changed (changed span [17,24) vs [17,24); 48/48 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/codex-scripted-terminal-errors.test.ts",
+    "test": "preserves terminal inference_hook_denied failures through native pagination and restart",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/3 vs 2). Run 1 vs 2, socket 1 index 17: settings-changed vs chat-messages for chat 1 (3,3) (changed span [17,24) vs [17,24); 48/48 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/codex-scripted-terminal-errors.test.ts",
+    "test": "preserves terminal policy_capacity_unavailable failures through native pagination and restart",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/2 vs 3). Run 1 vs 3, socket 1 index 18: chat-messages for chat 1 (4,4) vs settings-changed (changed span [18,24) vs [18,24); 48/48 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/codex-scripted-terminal-errors.test.ts",
+    "test": "fails an incomplete Codex response once after its visible output and resumes normally",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 17: chat-messages for chat 1 (3,3) vs settings-changed (changed span [17,27) vs [17,27); 37/37 total). Run 1 vs 3, socket 1 index 18: chat-messages for chat 1 (4,4) vs settings-changed (changed span [18,27) vs [18,27); 37/37 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/codex-scripted-terminal-errors.test.ts",
+    "test": "preserves terminal bio_policy failures through native pagination and restart",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/3 vs 2). Run 1 vs 2, socket 1 index 18: settings-changed vs chat-messages for chat 1 (4,4) (changed span [18,28) vs [18,28); 48/48 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/codex-scripted-terminal-errors.test.ts",
+    "test": "preserves terminal inference_hook_denied failures through native pagination and restart",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1 vs 2/3). Run 1 vs 2/3, socket 1 index 17: settings-changed vs chat-messages for chat 1 (3,3) (changed span [17,19) vs [17,19); 48/48 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/codex-scripted-terminal-errors.test.ts",
+    "test": "preserves terminal model_not_found failures through native pagination and restart",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 7: chat-processing-updated for chat 1 (running) vs settings-changed (changed span [7,19) vs [7,19); 48/48 total). Run 1 vs 3, socket 1 index 7: chat-processing-updated for chat 1 (running) vs settings-changed (changed span [7,24) vs [7,24); 48/48 total)."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/codex-scripted-terminal-errors.test.ts",
+    "test": "preserves terminal policy_capacity_unavailable failures through native pagination and restart",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 17: chat-messages for chat 1 (3,3) vs settings-changed (changed span [17,19) vs [17,19); 48/48 total). Run 1 vs 3, socket 1 index 18: settings-changed vs chat-messages for chat 1 (4,4) (changed span [18,28) vs [18,28); 48/48 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/executor-shutdown.test.ts",
+    "test": "shutdown closes browser sockets and aborts remote work without waiting for its reply",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/3 vs 2). Run 1 vs 2, socket 1 index 11: executors-changed vs api-providers-invalidated (changed span [11,13) vs [11,13); 22/22 total)."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/codex-scripted-questions.test.ts",
+    "test": "scripted Codex synchronous questions > returns skip through the original tool request, including manual bypass",
+    "path": "$.broadcasts",
+    "reason": "3 orders in three original samples (runs 1 vs 2 vs 3). Run 1 vs 2, socket 1 index 7: executors-changed vs settings-changed (changed span [7,22) vs [7,22); 32/32 total). Run 1 vs 3, socket 1 index 7: executors-changed vs settings-changed (changed span [7,9) vs [7,9); 32/32 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/codex-scripted-questions.test.ts",
+    "test": "scripted Codex synchronous questions > returns notes through the original tool request, including manual bypass",
+    "path": "$.broadcasts",
+    "reason": "2 orders in three original samples (runs 1/2 vs 3). Run 1 vs 3, socket 1 index 17: chat-messages for chat 1 (3,3) vs settings-changed (changed span [17,21) vs [17,21); 31/31 total)."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/lazy-native-sessions.test.ts",
+    "test": "startup and ledger reads do not require native history (remote-controller-dials)",
+    "path": "$.broadcasts",
+    "reason": "Re-enabling the controller dial can race the old worker's exit. Socket 2 reports TRANSPORT_CLOSED then TRANSPORT_ERROR if the dial closes before a session attaches. If it attaches first, describe fails after the close and inserts an offline setup-error snapshot between those two errors. Three of thirteen native release runs saw the second variant; four original samples saw the first. Accepted shared admission race; see Accepted interleaving in known-differences.md."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/preambles.test.ts",
+    "test": "preambles > applies preambles to scheduled new chats",
+    "path": "$.broadcasts",
+    "reason": "Both scheduled turns reach their terminal and the socket observes a pong. With the same schedule time, runs 1 and 2 assign chatId1 to the defaults chat and chatId2 to the explicit chat; run 3 reverses those aliases. The per-chat preamble order remains correct."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/preambles.test.ts",
+    "test": "preambles > applies preambles to scheduled new chats",
+    "path": "$.broadcasts",
+    "reason": "Both scheduled turns reach their terminal and the socket observes a pong. With the same schedule time, runs 1 and 2 assign chatId1 to the defaults chat and chatId2 to the explicit chat; run 3 reverses those aliases. The per-chat preamble order remains correct."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/preambles.test.ts",
+    "test": "preambles > applies preambles to scheduled new chats",
+    "path": "$.broadcasts",
+    "reason": "Both scheduled turns reach their terminal and the socket observes a pong. With the same schedule time, runs 1 and 3 assign chatId1 to the defaults chat and chatId2 to the explicit chat; run 2 reverses those aliases. The per-chat preamble order remains correct."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/scripted-agent-commands.test.ts",
+    "test": "scripted provider agent commands > claude accepts a child start with explicit selection and receives its private result through its real binary",
+    "path": "$.broadcasts",
+    "reason": "Control disposition race (known-differences.md#accepted-interleaving): all three Bun samples queue (parent ordinals 5-7: terminal, acknowledgment, terminal); standalone release a62704b29 steers (ordinals 5-6: acknowledgment, terminal). Both deliver the acknowledgment once. No single golden represents both branches."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/scripted-agent-commands.test.ts",
+    "test": "scripted provider agent commands > claude accepts a child start with inherited selection and receives its private result through its real binary",
+    "path": "$.broadcasts",
+    "reason": "Control disposition race (known-differences.md#accepted-interleaving): parent ordinals 5-7 are terminal, acknowledgment, terminal when queued; ordinals 5-6 are acknowledgment, terminal when steered. Both deliver the acknowledgment once. No single golden represents both branches."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/scripted-agent-commands.test.ts",
+    "test": "scripted provider agent commands > claude accepts a child start with model-only selection and receives its private result through its real binary",
+    "path": "$.broadcasts",
+    "reason": "Control disposition race (known-differences.md#accepted-interleaving): parent ordinals 5-7 are terminal, acknowledgment, terminal when queued; ordinals 5-6 are acknowledgment, terminal when steered. Bun itself took the steered branch in one of three samples. No single golden represents both branches."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/scripted-agent-commands.test.ts",
+    "test": "scripted provider agent commands > claude accepts a child start with explicit selection and receives its private result through its real binary",
+    "path": "$.broadcasts",
+    "reason": "Control disposition race (known-differences.md#accepted-interleaving): parent ordinals 5-7 are terminal, acknowledgment, terminal when queued; ordinals 5-6 are acknowledgment, terminal when steered. Both deliver the acknowledgment once. No single golden represents both branches."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/scripted-agent-commands.test.ts",
+    "test": "scripted provider agent commands > claude accepts a child start with inherited selection and receives its private result through its real binary",
+    "path": "$.broadcasts",
+    "reason": "Control disposition race (known-differences.md#accepted-interleaving): parent ordinals 5-7 are terminal, acknowledgment, terminal when queued; ordinals 5-6 are acknowledgment, terminal when steered. Both deliver the acknowledgment once. No single golden represents both branches."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/scripted-agent-commands.test.ts",
+    "test": "scripted provider agent commands > claude accepts a child start with model-only selection and receives its private result through its real binary",
+    "path": "$.broadcasts",
+    "reason": "Control disposition race (known-differences.md#accepted-interleaving): parent ordinals 5-7 are terminal, acknowledgment, terminal when queued; ordinals 5-6 are acknowledgment, terminal when steered. Both deliver the acknowledgment once. No single golden represents both branches."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/claude-scripted-persistence.test.ts",
+    "test": "scripted Claude persistence > preserves parallel tool branches through reload, fork, and resume",
+    "path": "$.broadcasts",
+    "reason": "The original reload can store the parallel tool results in either completion order: SCRIPTED_PARALLEL_ALPHA then SCRIPTED_PARALLEL_BETA, or BETA then ALPHA. Both literal results are present; no single strict golden represents both orders."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/claude-scripted-persistence.test.ts",
+    "test": "scripted Claude persistence > preserves parallel tool branches through reload, fork, and resume",
+    "path": "$.broadcasts",
+    "reason": "The original reload can store the parallel tool results in either completion order: SCRIPTED_PARALLEL_ALPHA then SCRIPTED_PARALLEL_BETA, or BETA then ALPHA. Both literal results are present; no single strict golden represents both orders."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/claude-scripted-persistence.test.ts",
+    "test": "scripted Claude persistence > preserves parallel tool branches through reload, fork, and resume",
+    "path": "$.broadcasts",
+    "reason": "The original reload can store the parallel tool results in either completion order: SCRIPTED_PARALLEL_ALPHA then SCRIPTED_PARALLEL_BETA, or BETA then ALPHA. Both literal results are present; no single strict golden represents both orders."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/antigravity-scripted-model.test.ts",
+    "test": "scripted Antigravity > fails only the rejected model turn and continues the same chat",
+    "path": "$.broadcasts",
+    "reason": "Socket 1 settings-changed revisions by original run: 1 -> [1, 2]; 2 -> [1, 2]; 3 -> [1]. Revision 2 adds the executor's recent project path and Antigravity model settings. The test does not wait for that publication, so no single golden represents these capture windows."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/scripted-agent-commands.test.ts",
+    "test": "scripted provider agent commands > claude reports exact snapshot-child results and repairs a malformed resume with literal prompts through its real binary",
+    "path": "$.broadcasts",
+    "reason": "Control disposition race (known-differences.md#accepted-interleaving): three Bun runs queue the start and resume acknowledgments after their source terminals, ending parent turns at ordinals 6, 11, 13, 18. Activity is working, complete, null, working, complete, working, complete, null, working, complete. Two release native captures steer both acknowledgments into the running turns, ending at 10 and 16 with activity working, complete, working, complete. Both deliver each accepted and completed result exactly once; both capture the final terminal. No single golden represents both turn structures."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/scripted-agent-commands.test.ts",
+    "test": "scripted provider agent commands > claude reports exact snapshot-child results and repairs a malformed resume with literal prompts through its real binary",
+    "path": "$.broadcasts",
+    "reason": "Control disposition race (known-differences.md#claude-snapshot-child-disposition). On parent socket 1, original runs 1/2/3/confirmation 4 record terminal row ordinals [5,11,13,18]/[6,11,17]/[6,11,14,18]/[5,11,14,18]. Start/resume acknowledgments are queued/queued, queued/steered, queued/queued, queued/queued, respectively. Release native 1 steers both [10,16]; native 2 queues start and steers resume [6,11,17]. The original takes both dispositions and all runs deliver each result once. A fixture that deterministically selects the disposition and waits through the final parent terminal would restore strict coverage."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/scripted-agent-commands.test.ts",
+    "test": "scripted provider agent commands > claude reports exact snapshot-child results and repairs a malformed resume with literal prompts through its real binary",
+    "path": "$.broadcasts",
+    "reason": "Control disposition race (known-differences.md#claude-snapshot-child-disposition). On parent socket 1, original runs 1/2/3 steer both acknowledgments [10,16]; confirmation 4 steers start and queues resume [10,12,17]. Release native 1 steers both [10,16]; native 2 queues start and captures terminal rows [5,11] before the socket closes without observing the final terminal. The original takes both dispositions and all runs deliver each result once. A fixture that deterministically selects the disposition and waits through the final parent terminal would restore strict coverage."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/garcon-agent-commands.test.ts",
+    "test": "assistant start and schedule commands > creates one independent child with persisted parentage and schedules wrapped input in the source chat (held acknowledgment: false)",
+    "path": "$.broadcasts",
+    "reason": "Bun 1.4.3 on socket 1 places the parent agent-start-outcome notice (accepted) at ordinal 9 in runs 1 and 4, and ordinal 7 in runs 2 and 3. The schedule outcome stays at ordinal 6. Ordered original table (runs 1/2/3/4): accepted notice 9/7/7/9; no single strict golden spans both positions."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/garcon-agent-commands.test.ts",
+    "test": "assistant start and schedule commands > resolves provider display names before child admission (ambiguous: false)",
+    "path": "$.broadcasts",
+    "reason": "Capture-end variance on the parent, socket 1. All four original runs assert the same provider selection and model receipt of the command result, but the fixture does not wait for the parent's second terminal on that socket. Per-run table (runs 1/2/3/confirmation 4): last distinct activity working/working/working/complete; activity transition counts 4/4/4/5; terminal row ordinals [4]/[4]/[4]/[4,7]. The two release native captures have [4] and stop at working, as in originals 1-3. Declaration applies only to the unambiguous title on controller-dials."
+  },
+  {
+    "lane": "local",
+    "suite": "integration-tests/tests/server/garcon-agent-commands.test.ts",
+    "test": "assistant start and schedule commands > creates one independent child with persisted parentage and schedules wrapped input in the source chat (held acknowledgment: false)",
+    "path": "$.chatOrder.viewNotices[\"1\"][\"{{chatId1}}\"][0].detail[1][0][1]",
+    "reason": "Accepted non-turn notice placement (known-differences.md#accepted-interleaving). On parent socket 1, the rehearsal originals put the standalone accepted agent-start-outcome at ordinal 9 (left) or 7 (right), after request ordinal 3 and its terminal row 5 in both. The schedule notice stays at 6. Both originals match the strict golden with only this fixed-anchor ordinal excluded; the notice kind, payload, trigger, and other tracks remain checked."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/executor-rpc-continuity.test.ts",
+    "test": "a new chat start into a silent link fails in time without creating the chat (remote-controller-dials)",
+    "path": "$.broadcasts",
+    "reason": "Primary versus bulk heartbeat phase is not ordered (known-differences.md#accepted-interleaving). Socket 1 tuples are (primary status, primary error, bulk status, bulk error), with P=EXECUTOR_UNAVAILABLE, B=EXECUTOR_BULK_UNAVAILABLE, -=null. Primary-first: (ready,P,ready,-), (ready,P,offline,-), (reconnecting,P,offline,-), seen in 3/3 Bun and 3/3 release native samples at 669db7685. The same heartbeat race also admits bulk-first: (ready,-,reconnecting,B), (ready,P,reconnecting,B), (ready,P,offline,B), (reconnecting,P,offline,B), observed in Bun on worker-dials only. Both fail the start with 503 without creating a chat."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/executor-rpc-continuity.test.ts",
+    "test": "a new chat start into a silent link fails in time without creating the chat (remote-executor-dials)",
+    "path": "$.broadcasts",
+    "reason": "Primary versus bulk heartbeat phase is not ordered (known-differences.md#accepted-interleaving). Socket 1 tuples are (primary status, primary error, bulk status, bulk error), with P=EXECUTOR_UNAVAILABLE, B=EXECUTOR_BULK_UNAVAILABLE, -=null. Primary-first: (ready,P,ready,-), (ready,P,offline,-), (reconnecting,P,offline,-), seen in 2/3 Bun and 3/3 release native samples at 669db7685. Bulk-first: (ready,-,reconnecting,B), (ready,P,reconnecting,B), (ready,P,offline,B), (reconnecting,P,offline,B), seen in 1/3 Bun samples. Both fail the start with 503 without creating a chat."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/executor-bulk-reconnect.test.ts",
+    "test": "bulk mutation recovery preserves native turns and never reapplies a completed save (remote-controller-dials)",
+    "path": "$.broadcasts[\"[null,\\\"executors-changed\\\"]\"][\"1\"][0].executors[1].bulk.lastError.message",
+    "reason": "The proxy disconnect closes both bulk legs at once, and the controller fails the bulk attempt on whichever detection reaches it first: its own transport loss, \"Executor connection lost\" (legacy/server/remote/transport/message-session.ts:128), or the worker's bulk-lost frame on the primary socket, \"Peer lost the bulk connection\" (bulk-connection.ts:165, sent at :240). BulkConnection.#fail (bulk-connection.ts:229) publishes the first and drops the second, and nothing about the dial direction orders a close on one socket against a frame on another. code and availability stay compared. The alternate has been captured on both dial lanes. Original captures at the first loss, per lane: controller-dials 4 \"Executor connection lost\" to 1 \"Peer lost the bulk connection\", worker-dials 4 to 1. Both alternates came from the fce0b96f3 evidence run on a 4-core host; the transport message came from that run on an 8-core host and from three rehearsal captures per lane whose host core counts were not recorded."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/executor-bulk-reconnect.test.ts",
+    "test": "bulk mutation recovery preserves native turns and never reapplies a completed save (remote-controller-dials)",
+    "path": "$.broadcasts[\"[null,\\\"executors-changed\\\"]\"][\"1\"][2].executors[1].bulk.lastError.message",
+    "reason": "The proxy disconnect closes both bulk legs at once, and the controller fails the bulk attempt on whichever detection reaches it first: its own transport loss, \"Executor connection lost\" (legacy/server/remote/transport/message-session.ts:128), or the worker's bulk-lost frame on the primary socket, \"Peer lost the bulk connection\" (bulk-connection.ts:165, sent at :240). BulkConnection.#fail (bulk-connection.ts:229) publishes the first and drops the second, and nothing about the dial direction orders a close on one socket against a frame on another. code and availability stay compared. The alternate has been captured on both dial lanes. Original captures at the first loss, per lane: controller-dials 4 \"Executor connection lost\" to 1 \"Peer lost the bulk connection\", worker-dials 4 to 1. Both alternates came from the fce0b96f3 evidence run on a 4-core host; the transport message came from that run on an 8-core host and from three rehearsal captures per lane whose host core counts were not recorded. This is the second of the test's three bulk losses, governed by the same race; all 5 original captures on each dial lane show \"Executor connection lost\" here."
+  },
+  {
+    "lane": "controller-dials",
+    "suite": "integration-tests/tests/server/executor-bulk-reconnect.test.ts",
+    "test": "bulk mutation recovery preserves native turns and never reapplies a completed save (remote-controller-dials)",
+    "path": "$.broadcasts[\"[null,\\\"executors-changed\\\"]\"][\"1\"][4].executors[1].bulk.lastError.message",
+    "reason": "The proxy disconnect closes both bulk legs at once, and the controller fails the bulk attempt on whichever detection reaches it first: its own transport loss, \"Executor connection lost\" (legacy/server/remote/transport/message-session.ts:128), or the worker's bulk-lost frame on the primary socket, \"Peer lost the bulk connection\" (bulk-connection.ts:165, sent at :240). BulkConnection.#fail (bulk-connection.ts:229) publishes the first and drops the second, and nothing about the dial direction orders a close on one socket against a frame on another. code and availability stay compared. The alternate has been captured on both dial lanes. Original captures at the first loss, per lane: controller-dials 4 \"Executor connection lost\" to 1 \"Peer lost the bulk connection\", worker-dials 4 to 1. Both alternates came from the fce0b96f3 evidence run on a 4-core host; the transport message came from that run on an 8-core host and from three rehearsal captures per lane whose host core counts were not recorded. This is the third of the test's three bulk losses, governed by the same race; all 5 original captures on each dial lane show \"Executor connection lost\" here."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/executor-bulk-reconnect.test.ts",
+    "test": "bulk mutation recovery preserves native turns and never reapplies a completed save (remote-executor-dials)",
+    "path": "$.broadcasts[\"[null,\\\"executors-changed\\\"]\"][\"1\"][0].executors[1].bulk.lastError.message",
+    "reason": "The proxy disconnect closes both bulk legs at once, and the controller fails the bulk attempt on whichever detection reaches it first: its own transport loss, \"Executor connection lost\" (legacy/server/remote/transport/message-session.ts:128), or the worker's bulk-lost frame on the primary socket, \"Peer lost the bulk connection\" (bulk-connection.ts:165, sent at :240). BulkConnection.#fail (bulk-connection.ts:229) publishes the first and drops the second, and nothing about the dial direction orders a close on one socket against a frame on another. code and availability stay compared. The alternate has been captured on both dial lanes. Original captures at the first loss, per lane: controller-dials 4 \"Executor connection lost\" to 1 \"Peer lost the bulk connection\", worker-dials 4 to 1. Both alternates came from the fce0b96f3 evidence run on a 4-core host; the transport message came from that run on an 8-core host and from three rehearsal captures per lane whose host core counts were not recorded."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/executor-bulk-reconnect.test.ts",
+    "test": "bulk mutation recovery preserves native turns and never reapplies a completed save (remote-executor-dials)",
+    "path": "$.broadcasts[\"[null,\\\"executors-changed\\\"]\"][\"1\"][2].executors[1].bulk.lastError.message",
+    "reason": "The proxy disconnect closes both bulk legs at once, and the controller fails the bulk attempt on whichever detection reaches it first: its own transport loss, \"Executor connection lost\" (legacy/server/remote/transport/message-session.ts:128), or the worker's bulk-lost frame on the primary socket, \"Peer lost the bulk connection\" (bulk-connection.ts:165, sent at :240). BulkConnection.#fail (bulk-connection.ts:229) publishes the first and drops the second, and nothing about the dial direction orders a close on one socket against a frame on another. code and availability stay compared. The alternate has been captured on both dial lanes. Original captures at the first loss, per lane: controller-dials 4 \"Executor connection lost\" to 1 \"Peer lost the bulk connection\", worker-dials 4 to 1. Both alternates came from the fce0b96f3 evidence run on a 4-core host; the transport message came from that run on an 8-core host and from three rehearsal captures per lane whose host core counts were not recorded. This is the second of the test's three bulk losses, governed by the same race; all 5 original captures on each dial lane show \"Executor connection lost\" here."
+  },
+  {
+    "lane": "worker-dials",
+    "suite": "integration-tests/tests/server/executor-bulk-reconnect.test.ts",
+    "test": "bulk mutation recovery preserves native turns and never reapplies a completed save (remote-executor-dials)",
+    "path": "$.broadcasts[\"[null,\\\"executors-changed\\\"]\"][\"1\"][4].executors[1].bulk.lastError.message",
+    "reason": "The proxy disconnect closes both bulk legs at once, and the controller fails the bulk attempt on whichever detection reaches it first: its own transport loss, \"Executor connection lost\" (legacy/server/remote/transport/message-session.ts:128), or the worker's bulk-lost frame on the primary socket, \"Peer lost the bulk connection\" (bulk-connection.ts:165, sent at :240). BulkConnection.#fail (bulk-connection.ts:229) publishes the first and drops the second, and nothing about the dial direction orders a close on one socket against a frame on another. code and availability stay compared. The alternate has been captured on both dial lanes. Original captures at the first loss, per lane: controller-dials 4 \"Executor connection lost\" to 1 \"Peer lost the bulk connection\", worker-dials 4 to 1. Both alternates came from the fce0b96f3 evidence run on a 4-core host; the transport message came from that run on an 8-core host and from three rehearsal captures per lane whose host core counts were not recorded. This is the third of the test's three bulk losses, governed by the same race; all 5 original captures on each dial lane show \"Executor connection lost\" here."
+  }
+]

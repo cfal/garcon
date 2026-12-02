@@ -51,7 +51,7 @@ jobs:
           bun-version: 1.4.3
 
       - name: Install server dependencies
-        working-directory: server
+        working-directory: legacy/server
         run: bun install --frozen-lockfile
 
       - name: Install integration-test dependencies
@@ -83,12 +83,27 @@ jobs:
           TEST_TIMEOUT: ${{ matrix.suite.test_timeout }}
           TEST_SCRIPT: ${{ matrix.suite.script }}
           GARCON_TEST_EXECUTION_BACKEND: ${{ matrix.execution_backend }}
+          # Only the remote server legs capture: capture narrows backend loops to the leg's own lane,
+          # and the in-process leg is the only one that runs the remote variants of single-run suites.
+          # On a remote leg it drops only the other dial direction's copies, which the other remote
+          # leg and the in-process leg still run.
+          GARCON_TEST_TRACE_DIR: ${{ matrix.execution_backend != 'in-process' && matrix.suite.script && format('{0}/traces', runner.temp) || '' }}
         run: |
-          if [ -n "$TEST_SCRIPT" ]; then
-            bun run "$TEST_SCRIPT" --shard="$TEST_SHARD"
-          else
-            bun test --max-concurrency=1 --timeout="$TEST_TIMEOUT" --shard="$TEST_SHARD" "$TEST_PATH"
+          junit=()
+          if [ -n "$GARCON_TEST_TRACE_DIR" ]; then
+            junit=(--reporter=junit "--reporter-outfile=$RUNNER_TEMP/server-lane.xml")
           fi
+          if [ -n "$TEST_SCRIPT" ]; then
+            bun run "$TEST_SCRIPT" --shard="$TEST_SHARD" "${junit[@]}"
+          else
+            bun test --max-concurrency=1 --timeout="$TEST_TIMEOUT" --shard="$TEST_SHARD" "${junit[@]}" "$TEST_PATH"
+          fi
+
+      - name: Check trace coverage against the lane's goldens
+        if: ${{ matrix.execution_backend != 'in-process' && matrix.suite.script }}
+        env:
+          GARCON_TEST_EXECUTION_BACKEND: ${{ matrix.execution_backend }}
+        run: bun parity/cli.ts traces coverage --junit "$RUNNER_TEMP/server-lane.xml" "$RUNNER_TEMP/traces"
 
       - name: Upload server integration diagnostics
         if: ${{ failure() }}
@@ -158,7 +173,7 @@ jobs:
 
       - name: Install server dependencies
         if: steps.claude-config.outputs.available == 'true'
-        working-directory: server
+        working-directory: legacy/server
         run: bun install --frozen-lockfile
 
       - name: Install integration-test dependencies
@@ -256,7 +271,7 @@ jobs:
 
       - name: Install server dependencies
         if: steps.codex-key.outputs.available == 'true'
-        working-directory: server
+        working-directory: legacy/server
         run: bun install --frozen-lockfile
 
       - name: Install integration-test dependencies
@@ -350,7 +365,7 @@ jobs:
 
       - name: Install server dependencies
         if: steps.opencode-key.outputs.available == 'true'
-        working-directory: server
+        working-directory: legacy/server
         run: bun install --frozen-lockfile
 
       - name: Install integration-test dependencies
@@ -407,6 +422,9 @@ jobs:
     env:
       LIGHTPANDA_VERSION: 0.3.5
       LIGHTPANDA_SHA256: 5713d49d06e8d4948d3358b6ce859ecca8e6f07dc312134d9f54999fb6e66c52
+      # The project's linux/amd64 image of the same release; its /usr/bin/lightpanda has the
+      # same SHA-256. Used only when the release download fails.
+      LIGHTPANDA_IMAGE: lightpanda/browser@sha256:572d61475f97628becaba46a90eac4bce57c31bcbb238baca658b4689587e9d9
       LIGHTPANDA_DISABLE_TELEMETRY: "true"
       LIGHTPANDA_DISABLE_CORE_DUMP: "1"
 
@@ -420,7 +438,7 @@ jobs:
           bun-version: 1.4.3
 
       - name: Install server dependencies
-        working-directory: server
+        working-directory: legacy/server
         run: bun install --frozen-lockfile
 
       - name: Install web dependencies
@@ -452,9 +470,15 @@ jobs:
           mkdir -p "$LIGHTPANDA_DIR"
 
           if [ ! -f "$LIGHTPANDA_BIN" ]; then
-            curl --fail --location --retry 3 \
+            if ! curl --fail --location --retry 5 --retry-all-errors --retry-delay 10 \
               --output "$LIGHTPANDA_BIN" \
-              "https://github.com/lightpanda-io/browser/releases/download/${LIGHTPANDA_VERSION}/lightpanda-x86_64-linux"
+              "https://github.com/lightpanda-io/browser/releases/download/${LIGHTPANDA_VERSION}/lightpanda-x86_64-linux"; then
+              rm -f "$LIGHTPANDA_BIN"
+              docker pull --quiet "$LIGHTPANDA_IMAGE"
+              container=$(docker create "$LIGHTPANDA_IMAGE")
+              docker cp "$container:/usr/bin/lightpanda" "$LIGHTPANDA_BIN"
+              docker rm "$container" > /dev/null
+            fi
           fi
 
           printf '%s  %s\n' "$LIGHTPANDA_SHA256" "$LIGHTPANDA_BIN" | sha256sum --check
@@ -497,7 +521,7 @@ jobs:
           bun-version: 1.4.3
 
       - name: Install server dependencies
-        working-directory: server
+        working-directory: legacy/server
         run: bun install --frozen-lockfile
 
       - name: Install web dependencies
@@ -580,7 +604,7 @@ jobs:
           bun-version: 1.4.3
 
       - name: Install server dependencies
-        working-directory: server
+        working-directory: legacy/server
         run: bun install --frozen-lockfile
 
       - name: Install web dependencies

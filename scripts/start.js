@@ -1,5 +1,8 @@
 #!/usr/bin/env bun
 
+// Starts the TypeScript reference server, which the comparison tooling still uses.
+// Garcon itself runs as the native garcon-server binary.
+
 import { isWebBuildCurrent } from './web-build-cache.js';
 
 if (await isWebBuildCurrent()) {
@@ -7,5 +10,4 @@ if (await isWebBuildCurrent()) {
 } else {
   await import('./build-web.js');
 }
-
-await import('../server/main.js');
+await import('../legacy/server/main.js');

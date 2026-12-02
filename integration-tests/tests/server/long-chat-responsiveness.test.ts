@@ -32,35 +32,37 @@ test('a long chat reloads, reads combined history, forks, and renders while the 
     await fixture.client.waitForTurnTerminal(chatId, started.turnId);
     await appendSyntheticHistory(await directSessionPath(fixture, chatId), TURNS);
 
-    const probe = startPingProbe(fixture);
-    const reloaded = await fixture.client.reloadChat(chatId);
-    const notice = await fixture.client.post<AddChatRowResponse>('/api/v1/chats/rows', {
-      clientRequestId: 'synthetic-responsiveness-request',
-      clientMessageId: 'synthetic-responsiveness-row',
-      chatId,
-      transcriptViewId: reloaded.transcriptViewId,
-      presentation: { style: 'notice' },
-      format: 'plain',
-      disclosure: 'expanded',
-      content: 'Synthetic non-anchor row.',
-    } satisfies AddChatRowRequest);
-    const request: TranscriptAnchorRequest = { chatId, direction: 'backward', anchorsRemaining: 200 };
-    const combined = parseTranscriptAnchorResponse(request,
-      await fixture.client.post<unknown>('/api/v1/chats/combined-messages', request));
-    if (!isCompleteTranscriptAnchorResponse(combined)) throw new Error('Synthetic history unavailable');
-    expect(combined).toMatchObject({
-      pageStatus: 'complete', anchorsRemaining: 0,
-      startOrdinal: notice.ordinal - 200, endOrdinal: notice.ordinal + 1,
+    const responsiveness = await withPingProbe(fixture, async () => {
+      const reloaded = await fixture.client.reloadChat(chatId);
+      const notice = await fixture.client.post<AddChatRowResponse>('/api/v1/chats/rows', {
+        clientRequestId: 'synthetic-responsiveness-request',
+        clientMessageId: 'synthetic-responsiveness-row',
+        chatId,
+        transcriptViewId: reloaded.transcriptViewId,
+        presentation: { style: 'notice' },
+        format: 'plain',
+        disclosure: 'expanded',
+        content: 'Synthetic non-anchor row.',
+      } satisfies AddChatRowRequest);
+      const request: TranscriptAnchorRequest = { chatId, direction: 'backward', anchorsRemaining: 200 };
+      const combined = parseTranscriptAnchorResponse(request,
+        await fixture.client.post<unknown>('/api/v1/chats/combined-messages', request));
+      if (!isCompleteTranscriptAnchorResponse(combined)) throw new Error('Synthetic history unavailable');
+      expect(combined).toMatchObject({
+        pageStatus: 'complete', anchorsRemaining: 0,
+        startOrdinal: notice.ordinal - 200, endOrdinal: notice.ordinal + 1,
+      });
+      expect(combined.messages.map(entry => entry.ordinal)).toEqual(
+        Array.from({ length: 201 }, (_, index) => notice.ordinal - 200 + index),
+      );
+      const fork = await fixture.client.forkChat({ sourceChatId: chatId, chatId: fixture.newChatId() });
+      const artifact = await fixture.client.get<ChatHandoffArtifactResponse>(
+        `/api/v1/chats/handoff-artifact?${new URLSearchParams({ chatId, contextWindowTokens: '131072' })}`,
+      );
+      return { reloaded, fork, artifact };
     });
-    expect(combined.messages.map(entry => entry.ordinal)).toEqual(
-      Array.from({ length: 201 }, (_, index) => notice.ordinal - 200 + index),
-    );
-    const fork = await fixture.client.forkChat({ sourceChatId: chatId, chatId: fixture.newChatId() });
-    const artifact = await fixture.client.get<ChatHandoffArtifactResponse>(
-      `/api/v1/chats/handoff-artifact?${new URLSearchParams({ chatId, contextWindowTokens: '131072' })}`,
-    );
-    const responsiveness = await probe.stop();
 
+    const { reloaded, fork, artifact } = responsiveness.result;
     expect(reloaded.lastOrdinal).toBeGreaterThan(TURNS * 2);
     expect((await fixture.client.getMessages(fork.chat.id)).lastOrdinal).toBeGreaterThan(TURNS * 2);
     expect(artifact.sourceEntryCount).toBeGreaterThan(TURNS * 2);
@@ -70,26 +72,31 @@ test('a long chat reloads, reads combined history, forks, and renders while the 
   });
 }, 180_000);
 
-function startPingProbe(fixture: IntegrationFixture) {
+async function withPingProbe<T>(fixture: IntegrationFixture, workload: () => Promise<T>) {
   let stopped = false;
   let maxRoundTripMs = 0;
   let samples = 0;
   const probing = (async () => {
     while (!stopped) {
       const sentAt = performance.now();
-      await fixture.client.ping();
+      await fixture.client.ping({ trace: 'omit' });
       maxRoundTripMs = Math.max(maxRoundTripMs, performance.now() - sentAt);
       samples += 1;
       await Bun.sleep(PING_INTERVAL_MS);
     }
-  })();
-  return {
-    async stop() {
-      stopped = true;
-      await probing;
-      return { maxRoundTripMs, samples };
-    },
-  };
+    return null;
+  })().catch((error: unknown) => ({ error }));
+
+  let result: T;
+  let probeFailure: Awaited<typeof probing>;
+  try {
+    result = await workload();
+  } finally {
+    stopped = true;
+    probeFailure = await probing;
+  }
+  if (probeFailure) throw probeFailure.error;
+  return { result, maxRoundTripMs, samples };
 }
 
 async function appendSyntheticHistory(path: string, turns: number): Promise<void> {

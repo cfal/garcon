@@ -6,14 +6,52 @@
 import { describe, expect, test } from 'bun:test';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ChatListEntry } from '../../../common/chat-list.js';
 import type { ChatLineage } from '../../../common/chat-parentage.js';
 import type { ForkRunCommandResponse } from '../../../common/chat-command-contracts.js';
-import { CURRENT_WORKSPACE_VERSION } from '../../../server/controller/migrations/index.js';
+import { CURRENT_WORKSPACE_VERSION } from '../../../legacy/server/controller/migrations/index.js';
 import { messagesOfType, userContents } from '../../support/chat-assertions.js';
 import { expectedCarriedInput } from '../../support/carried-context.js';
-import { withIntegrationFixture } from '../../support/integration-fixture.js';
+import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
+import { startAndObserveStartupPreferences } from '../../support/startup-preferences-barrier.js';
+
+async function exerciseHandoffNames(fixture: IntegrationFixture) {
+  const client = fixture.client;
+  const sourceChatId = fixture.newChatId();
+  const started = await client.startDirectChat({
+    chatId: sourceChatId,
+    content: 'source request',
+    projectPath: fixture.dirs.project,
+    agent: fixture.directAgents.openAi,
+  });
+  await client.waitForTurnTerminal(sourceChatId, started.turnId);
+  await client.updateSessionName(sourceChatId, 'Topic');
+
+  const firstFork = await client.forkChat({ sourceChatId, chatId: fixture.newChatId() });
+  const archived = await client.toggleArchive(firstFork.chat.id);
+
+  const handoff = async (sourceId: string) => {
+    const request = {
+      clientRequestId: crypto.randomUUID(),
+      clientMessageId: crypto.randomUUID(),
+      sourceChatId: sourceId,
+      chatId: fixture.newChatId(),
+      command: 'continue the work',
+    };
+    const response = await client.post<ForkRunCommandResponse>('/api/v1/chats/handoff-run', request);
+    await client.waitForTurnTerminal(response.chat.id, response.turnId);
+    return { request, response };
+  };
+  const second = await handoff(sourceChatId);
+  const replay = await client.post<ForkRunCommandResponse>('/api/v1/chats/handoff-run', second.request);
+  const nested = await handoff(second.response.chat.id);
+  await client.deleteChat(firstFork.chat.id);
+  const replacement = await handoff(sourceChatId);
+  return {
+    sourceChatId, firstFork, archived, replay,
+    second: second.response, nested: nested.response, replacement: replacement.response,
+  };
+}
 
 describe('self handoff', () => {
   test('continues in a new chat carrying the source history', async () => {
@@ -34,7 +72,7 @@ describe('self handoff', () => {
       const sourceAnchor = await client.getMessages(sourceChatId);
 
       const held = fixture.fakeProviders.openAi.holdNext({ model: agent.provider.model });
-      const response = await client.post<{ chat: ChatListEntry }>(
+      const response = await client.post<ForkRunCommandResponse>(
         '/api/v1/chats/handoff-run',
         {
           clientRequestId: crypto.randomUUID(),
@@ -64,6 +102,7 @@ describe('self handoff', () => {
         carriedInput,
       ]);
       expect(held.releaseText('echo:continue the work')).toBeTrue();
+      await client.waitForTurnTerminal(targetChatId, response.turnId);
 
       const chats = (await client.listChats()).sessions;
       const source = chats.find((chat) => chat.id === sourceChatId);
@@ -90,47 +129,22 @@ describe('self handoff', () => {
     });
   }, 60_000);
 
-  test('shares collision-based names with forks, reuses gaps, and migrates legacy counters', async () => {
+  test('shares collision-based names with forks and reuses gaps', async () => {
     await withIntegrationFixture('self-handoff-names', async (fixture) => {
-      const client = fixture.client;
-      const sourceChatId = fixture.newChatId();
-      const started = await client.startDirectChat({
-        chatId: sourceChatId,
-        content: 'source request',
-        projectPath: fixture.dirs.project,
-        agent: fixture.directAgents.openAi,
-      });
-      await client.waitForTurnTerminal(sourceChatId, started.turnId);
-      await client.updateSessionName(sourceChatId, 'Topic');
-
-      const firstFork = await client.forkChat({ sourceChatId, chatId: fixture.newChatId() });
+      const { firstFork, archived, second, replay, nested, replacement } = await exerciseHandoffNames(fixture);
       expect(firstFork.chat.title).toBe('Topic (1)');
-      expect((await client.toggleArchive(firstFork.chat.id)).isArchived).toBeTrue();
-
-      const handoff = async (sourceId: string) => {
-        const request = {
-          clientRequestId: crypto.randomUUID(),
-          clientMessageId: crypto.randomUUID(),
-          sourceChatId: sourceId,
-          chatId: fixture.newChatId(),
-          command: 'continue the work',
-        };
-        const response = await client.post<ForkRunCommandResponse>('/api/v1/chats/handoff-run', request);
-        await client.waitForTurnTerminal(response.chat.id, response.turnId);
-        return { request, response };
-      };
-      const second = await handoff(sourceChatId);
-      expect(second.response.chat.title).toBe('Topic (2)');
-      const replay = await client.post<ForkRunCommandResponse>('/api/v1/chats/handoff-run', second.request);
+      expect(archived.isArchived).toBeTrue();
+      expect(second.chat.title).toBe('Topic (2)');
       expect(replay.status).toBe('duplicate');
       expect(replay.chat.title).toBe('Topic (2)');
+      expect(nested.chat.title).toBe('Topic (2) (1)');
+      expect(replacement.chat.title).toBe('Topic (1)');
+    });
+  }, 60_000);
 
-      const nested = await handoff(second.response.chat.id);
-      expect(nested.response.chat.title).toBe('Topic (2) (1)');
-      await client.deleteChat(firstFork.chat.id);
-      const replacement = await handoff(sourceChatId);
-      expect(replacement.response.chat.title).toBe('Topic (1)');
-
+  test('migrates legacy fork counters from a version 7 workspace', async () => {
+    await withIntegrationFixture('self-handoff-legacy-counters', async (fixture) => {
+      const { sourceChatId, second, nested, replacement } = await exerciseHandoffNames(fixture);
       const registryPath = join(fixture.dirs.workspace, 'chats.json');
       let beforeMigration: unknown;
       await fixture.restartGarcon({
@@ -165,9 +179,9 @@ describe('self handoff', () => {
         .toEqual({ version: CURRENT_WORKSPACE_VERSION });
       const chats = (await fixture.client.listChats()).sessions;
       expect(chats.find((chat) => chat.id === sourceChatId)?.title).toBe('Topic');
-      expect(chats.find((chat) => chat.id === second.response.chat.id)?.title).toBe('Topic (2)');
-      expect(chats.find((chat) => chat.id === replacement.response.chat.id)?.title).toBe('Topic (1)');
-      expect(chats.find((chat) => chat.id === nested.response.chat.id)?.title).toBe('Topic (2) (1)');
+      expect(chats.find((chat) => chat.id === second.chat.id)?.title).toBe('Topic (2)');
+      expect(chats.find((chat) => chat.id === replacement.chat.id)?.title).toBe('Topic (1)');
+      expect(chats.find((chat) => chat.id === nested.chat.id)?.title).toBe('Topic (2) (1)');
     });
   }, 60_000);
 
@@ -211,12 +225,14 @@ describe('self handoff', () => {
         [sourceChatId, 'source request'],
         [otherChatId, 'unrelated chat'],
       ] as const) {
-        const started = await client.startDirectChat({
+        const held = fixture.fakeProviders.openAi.holdNext({ lastUserText: content });
+        const started = await startAndObserveStartupPreferences(client, client.directStartRequest({
           chatId,
           content,
           projectPath: fixture.dirs.project,
           agent,
-        });
+        }));
+        held.releaseEcho();
         expect((await client.waitForTurnTerminal(chatId, started.turnId)).type)
           .toBe('agent-run-finished');
       }

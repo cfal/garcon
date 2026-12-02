@@ -15,6 +15,7 @@ import {
   reloadUntilNativeContains,
 } from '../../support/live-agent.js';
 import { liveCodexStartRequest } from '../../support/live-codex.js';
+import { createLiveCodexProtocolProbe } from '../../support/live-codex-protocol-probe.js';
 import {
   startScriptedCodexTestEnvironment,
   type ScriptedCodexTestEnvironment,
@@ -153,18 +154,21 @@ describe('scripted Codex strict steering', () => {
     const testEnvironment = environment;
     let firstReleasePath = '';
     let secondReleasePath = '';
+    const gates = ['call_first_chat_id_gate', 'call_second_chat_id_gate'] as const;
+    const serverEnvironment = { ...testEnvironment.serverEnvironment };
+    const protocol = createLiveCodexProtocolProbe(serverEnvironment, { chatIdSteerAfterCommandStarts: gates });
     const receivedReply = marker('CHAT_ID_RECEIVED');
     testEnvironment.model.scriptTurn(() => [
       codexAssistantMessage(`<garcon-get-chat-id />${marker('CHAT_ID_REQUEST')}`),
       codexExecCommandCall(
-        'call_first_chat_id_gate',
+        gates[0],
         `while [ ! -f "${firstReleasePath}" ]; do sleep 0.05; done`,
       ),
     ]);
     const firstSteeredHeld = testEnvironment.model.scriptHeldTurn(() => [
       codexAssistantMessage(`<garcon-get-chat-id />${marker('CHAT_ID_SECOND_REQUEST')}`),
       codexExecCommandCall(
-        'call_second_chat_id_gate',
+        gates[1],
         `while [ ! -f "${secondReleasePath}" ]; do sleep 0.05; done`,
       ),
     ]);
@@ -248,10 +252,16 @@ describe('scripted Codex strict steering', () => {
         const reloaded = await fixture.client.getMessages(chatId);
         expect(userContents(reloaded.messages)).toHaveLength(1);
         expect(JSON.stringify(reloaded.messages)).not.toContain('<garcon-chat-id>');
+        expect(reloaded.lastOrdinal).toBe(13);
+        expect(fixture.client.events().findLast(event => event.type === 'chat-reload-progress'
+          && event.chatId === chatId && event.phase === 'saving')).toMatchObject({ rows: 12 });
         testEnvironment.model.assertSettled();
       }, {
-        serverEnvironment: testEnvironment.serverEnvironment,
-        prepareWorkspace: testEnvironment.prepareWorkspace,
+        serverEnvironment,
+        async prepareWorkspace(directories) {
+          await testEnvironment.prepareWorkspace(directories);
+          await protocol.prepareWorkspace(directories);
+        },
       });
     } finally {
       if (firstReleasePath) {
