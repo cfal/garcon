@@ -330,13 +330,13 @@ async function run() {
   const executorPath = Bun.argv.find(argument => argument.startsWith('--executor-path='))?.slice('--executor-path='.length);
   const executorCommand = executorPath ? [path.resolve(executorPath)] : [executablePath, 'executor'];
   if (!(await Bun.file(executablePath).exists())) {
-    throw new Error(`Missing executable at ${executablePath}. Run "bun run build-exe:compile" first.`);
+    throw new Error(`Missing executable at ${executablePath}. Run "bun run build-exe:original" first.`);
   }
   if (!(await Bun.file(executablePaths.cli).exists())) {
-    throw new Error(`Missing CLI executable at ${executablePaths.cli}. Run "bun run build-exe:compile" first.`);
+    throw new Error(`Missing CLI executable at ${executablePaths.cli}. Run "bun run build-exe:original" first.`);
   }
   if (!Bun.which(piBinary)) {
-    throw new Error('Missing pinned Pi CLI. Run "bun run setup:integration" before build-exe:smoke.');
+    throw new Error('Missing pinned Pi CLI. Run "bun run setup:integration" before build-exe:original:smoke.');
   }
   const cliHelp = Bun.spawnSync([executablePaths.cli, '--help']);
   if (cliHelp.exitCode !== 0 || !cliHelp.stdout.toString().startsWith('Usage:\n  garcon-cli')) {
