@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { BoundedLog } from './bounded-log.js';
 import { Deferred, withTimeout } from './deferred.js';
 import { fixtureAuthToken, prepareFixtureAuth } from './fixture-auth.js';
+import { linuxUptimeTicks } from './fixture-strays.js';
 import { recordSuiteLaunch } from './suite-launch-evidence.js';
 
 const SERVER_READY_PATTERN = /Started at (http:\/\/[^\s]+)/;
@@ -114,6 +115,7 @@ export class GarconProcess {
   #expectedExit = false;
   #unexpectedExit: string | null = null;
   #exitCode: number | null = null;
+  #crashedAtTicks: number | null = null;
 
   private constructor(
     child: GarconChild,
@@ -219,6 +221,11 @@ export class GarconProcess {
     return this.#logs.values();
   }
 
+  /** When crash() killed this process, in process start-time ticks; null otherwise. */
+  get crashedAtTicks(): number | null {
+    return this.#crashedAtTicks;
+  }
+
   get isRunning(): boolean {
     return this.#exitCode === null;
   }
@@ -253,6 +260,7 @@ export class GarconProcess {
   async crash(): Promise<void> {
     if (this.#exitCode !== null) return;
     this.#expectedExit = true;
+    this.#crashedAtTicks = linuxUptimeTicks();
     this.#child.kill('SIGKILL');
     await withTimeout(
       this.#child.exited,

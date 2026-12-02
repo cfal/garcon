@@ -1,12 +1,13 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { appendFile, mkdir } from 'node:fs/promises';
-import { join } from 'node:path';
+import { basename, join } from 'node:path';
 
 /** A process that still carries a fixture's configuration root after the fixture stopped. */
 export interface FixtureStray {
   pid: number;
   startTimeTicks: number;
-  command: string;
+  /** The executable's file name; arguments are never recorded. */
+  executable: string;
   /** The configuration-root marker the process carries. */
   marker: string;
 }
@@ -20,7 +21,9 @@ export interface StrayAttribution {
   inProcess: boolean;
   controllerRust: boolean;
   workerRust: boolean;
-  crashBoundaryTicks: number | null;
+  /** When each side last crashed, or null when it only ever stopped gracefully. */
+  controllerCrashTicks: number | null;
+  workerCrashTicks: number | null;
 }
 
 export interface ClassifiedStray extends FixtureStray {
@@ -42,11 +45,16 @@ export function configDirMarker(configDir: string): string {
   return `GARCON_CONFIG_DIR=${configDir}`;
 }
 
-/** The current time in the same units as a process start time. */
+/**
+ * An upper bound, in process start-time ticks, on the start of any process
+ * that started before this call. /proc/uptime and /proc/<pid>/stat round the
+ * same clock differently, so a process started just before this read can
+ * report a start one tick later; the bound rounds up and adds that tick.
+ */
 export function linuxUptimeTicks(): number | null {
   try {
     const seconds = Number(readFileSync('/proc/uptime', 'utf8').split(/\s+/)[0]);
-    return Number.isFinite(seconds) ? Math.floor(seconds * USER_HZ) : null;
+    return Number.isFinite(seconds) ? Math.ceil(seconds * USER_HZ) + 1 : null;
   } catch {
     return null;
   }
@@ -61,6 +69,28 @@ function processStartTicks(pid: number): { zombie: boolean; startTimeTicks: numb
     return { zombie: fields[0] === 'Z', startTimeTicks };
   } catch {
     return null;
+  }
+}
+
+function carriesMarker(pid: number, marker: string): boolean {
+  try {
+    return readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0').includes(marker);
+  } catch {
+    return false;
+  }
+}
+
+function executableName(pid: number): string {
+  try {
+    const name = basename(readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0')[0] ?? '');
+    if (name) return name;
+  } catch {
+    // Falls back to the kernel's short name below.
+  }
+  try {
+    return readFileSync(`/proc/${pid}/comm`, 'utf8').trim();
+  } catch {
+    return '';
   }
 }
 
@@ -83,21 +113,17 @@ export function findFixtureStrays(markers: readonly string[]): FixtureStray[] {
     if (marker === undefined) continue;
     const stat = processStartTicks(pid);
     if (!stat || stat.zombie) continue;
-    let command = '';
-    try {
-      command = readFileSync(`/proc/${pid}/cmdline`, 'utf8').split('\0').join(' ').trim();
-    } catch {
-      // Keeps the PID when the command line is no longer readable.
-    }
-    strays.push({ pid, startTimeTicks: stat.startTimeTicks, command, marker });
+    strays.push({ pid, startTimeTicks: stat.startTimeTicks, executable: executableName(pid), marker });
   }
   return strays;
 }
 
 /**
  * Waits briefly for marked processes to exit on their own, then SIGKILLs the
- * ones that remain and returns them. A PID whose start time changed belongs to
- * a new process and is left alone.
+ * ones that remain and returns them. Each PID's start time and marker are read
+ * again just before its signal, and a mismatch means a new process that is
+ * left alone. A PID can still be reused between that check and the signal;
+ * closing the window needs a process handle, which this cleanup does not use.
  */
 export async function reapFixtureStrays(
   markers: readonly string[],
@@ -111,6 +137,7 @@ export async function reapFixtureStrays(
   }
   for (const stray of strays) {
     if (processStartTicks(stray.pid)?.startTimeTicks !== stray.startTimeTicks) continue;
+    if (!carriesMarker(stray.pid, stray.marker)) continue;
     try {
       process.kill(stray.pid, 'SIGKILL');
     } catch {
@@ -123,8 +150,9 @@ export async function reapFixtureStrays(
 /**
  * Attributes each stray to the side whose marker it carries. A shared marker,
  * an in-process runtime or a shared configuration root, is Rust only when
- * every side that exports it runs Rust. A stray that started no later than
- * the latest crash may belong to the crashed generation.
+ * every side that exports it runs Rust. A stray that started no later than its
+ * side's latest crash may belong to the crashed generation; a shared marker
+ * takes the later of the two crashes.
  */
 export function classifyStrays(
   strays: readonly FixtureStray[],
@@ -140,8 +168,13 @@ export function classifyStrays(
       : side === 'worker'
         ? attribution.workerRust
         : attribution.controllerRust && attribution.workerRust;
-    const beforeCrash = attribution.crashBoundaryTicks !== null
-      && stray.startTimeTicks <= attribution.crashBoundaryTicks;
+    const crashes = side === 'controller'
+      ? [attribution.controllerCrashTicks]
+      : side === 'worker'
+        ? [attribution.workerCrashTicks]
+        : [attribution.controllerCrashTicks, attribution.workerCrashTicks];
+    const boundary = Math.max(...crashes.map((ticks) => ticks ?? -1));
+    const beforeCrash = boundary >= 0 && stray.startTimeTicks <= boundary;
     return { ...stray, side, rust, beforeCrash };
   });
 }
@@ -157,21 +190,38 @@ export function failingStrays(
   return failOnStrays ? strays.filter(({ rust, beforeCrash }) => rust && !beforeCrash) : [];
 }
 
-export function strayLine(stray: ClassifiedStray): string {
-  const crash = stray.beforeCrash ? ' before-crash' : '';
-  return `pid=${stray.pid} side=${stray.side} stack=${stray.rust ? 'rust' : 'original'}${crash} command=${stray.command}`;
+// Keeps one record per line whatever the executable name contains.
+function encodeControl(text: string): string {
+  return Array.from(text, (character) => {
+    const code = character.charCodeAt(0);
+    if (character === '\\') return '\\\\';
+    if (code < 0x20 || code === 0x7f) return `\\x${code.toString(16).padStart(2, '0')}`;
+    return character;
+  }).join('');
 }
 
-/**
- * Appends stray lines to the suites runner's stray log, which it keeps with a
- * suite's evidence, and under the suite's trace directory, which it copies
- * when it keeps raw captures; trace reading ignores that file.
- */
-export async function recordStrays(
-  lines: readonly string[],
-  traceDir = process.env.GARCON_TEST_TRACE_DIR,
-  strayLog = process.env[SUITE_STRAY_LOG],
-): Promise<void> {
+export function strayLine(stray: ClassifiedStray): string {
+  const crash = stray.beforeCrash ? ' before-crash' : '';
+  const stack = stray.rust ? 'rust' : 'original';
+  return `pid=${stray.pid} side=${stray.side} stack=${stack}${crash} executable=${encodeControl(stray.executable)}`;
+}
+
+/** Where stray lines go; an empty or absent sink is disabled. */
+export interface StraySinks {
+  /** The suites runner's stray log, kept with a suite's evidence. */
+  strayLog?: string;
+  /** The suite trace directory, copied when the runner keeps raw captures. */
+  traceDir?: string;
+}
+
+/** The sinks the suites runner names for this test process. */
+export function suiteStraySinks(environment: NodeJS.ProcessEnv = process.env): StraySinks {
+  return { strayLog: environment[SUITE_STRAY_LOG], traceDir: environment.GARCON_TEST_TRACE_DIR };
+}
+
+/** Appends stray lines to each enabled sink; trace reading ignores the trace file. */
+export async function recordStrays(lines: readonly string[], sinks: StraySinks): Promise<void> {
+  const { strayLog, traceDir } = sinks;
   if (lines.length === 0) return;
   const text = `${lines.join('\n')}\n`;
   if (strayLog) await appendFile(strayLog, text);

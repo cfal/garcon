@@ -123,8 +123,8 @@ test("keeps a passing suite's stray lines with its evidence and reports them per
   const repo = await mkdtemp(join(tmpdir(), 'garcon-suite-strays-'));
   const cli = fileURLToPath(new URL('../suites-cli.ts', import.meta.url));
   const testDir = join(repo, 'integration-tests/tests/e2e');
-  const first = 'pid=4242 side=controller stack=rust command=opencode serve --hostname=127.0.0.1 --port=0';
-  const second = 'pid=4243 side=controller stack=rust command=sleep 30';
+  const first = 'pid=4242 side=controller stack=rust executable=opencode';
+  const second = 'pid=4243 side=controller stack=rust executable=sleep';
   const fixture = (setup: string) => `
 import { appendFile } from 'node:fs/promises';
 import { expect, test } from 'bun:test';

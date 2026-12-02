@@ -35,6 +35,7 @@ import {
   reapFixtureStrays,
   recordStrays,
   strayLine,
+  suiteStraySinks,
 } from './fixture-strays.js';
 import { GarconProcess } from './garcon-process.js';
 import { ExecutionBackendFixture, executionBackend, type ExecutionBackend, type ExecutorReadiness } from './execution-backend.js';
@@ -241,8 +242,9 @@ export class IntegrationFixture {
   readonly #clients = new Map<string, GarconTestClient>();
   readonly #completedRuns: IntegrationProcessRunDiagnostics[] = [];
   #disposed = false;
-  // Processes started before the latest crash may belong to the crashed generation.
-  #lastCrashTicks: number | null = null;
+  // Processes a side started before its latest crash may belong to the crashed generation.
+  #controllerCrashTicks: number | null = null;
+  #workerCrashTicks: number | null = null;
 
   private constructor(input: {
     dirs: IntegrationDirectories;
@@ -473,6 +475,7 @@ export class IntegrationFixture {
   } = {}): Promise<void> {
     await this.#closeClients();
     await this.garcon.stop();
+    this.#noteControllerCrash();
     if (!options.preserveExecutorWorker) await this.#backend.stop();
     this.#archiveCurrentRun();
     this.#clients.clear();
@@ -488,7 +491,7 @@ export class IntegrationFixture {
     const previousPort = Number(new URL(this.garcon.baseUrl).port);
     await this.#closeClients();
     await this.garcon.crash();
-    this.#lastCrashTicks = linuxUptimeTicks();
+    this.#noteControllerCrash();
     if (!options.preserveExecutorWorker) await this.#backend.stop();
     const expiredAt = new Date(Date.now() - 60_000);
     for (const directory of new Set([this.dirs.config, this.dirs.workspace])) {
@@ -502,7 +505,7 @@ export class IntegrationFixture {
 
   async crashAndRestartExecutorWorker(projectBasePath?: string): Promise<void> {
     // Taken before the replacement starts, so its own startup children count.
-    this.#lastCrashTicks = linuxUptimeTicks();
+    this.#workerCrashTicks = linuxUptimeTicks();
     await this.#backend.crashAndRestartWorker(projectBasePath);
   }
 
@@ -592,8 +595,6 @@ export class IntegrationFixture {
     if (this.#disposed) return;
     this.#disposed = true;
     const errors: unknown[] = [];
-    // A Garcon that already exited, as after a final crash, did not stop gracefully.
-    if (!this.garcon.isRunning) this.#lastCrashTicks = linuxUptimeTicks();
     try {
       await this.#closeClients();
     } catch (error) {
@@ -625,6 +626,7 @@ export class IntegrationFixture {
         errors.push(error);
       }
     }
+    this.#noteControllerCrash();
     try {
       await this.#reapStrays();
     } catch (error) {
@@ -678,15 +680,22 @@ export class IntegrationFixture {
       inProcess: this.#backend.backend === 'in-process',
       controllerRust: (process.env.GARCON_TEST_CONTROLLER ?? 'original') === 'rust',
       workerRust: (process.env.GARCON_TEST_WORKER ?? 'original') === 'rust',
-      crashBoundaryTicks: this.#lastCrashTicks,
+      controllerCrashTicks: this.#controllerCrashTicks,
+      workerCrashTicks: this.#workerCrashTicks,
     });
     const lines = strays.map(strayLine);
     console.warn(`Integration fixture ${this.dirs.root} killed processes it left behind:\n${lines.join('\n')}`);
-    await recordStrays(lines);
+    await recordStrays(lines, suiteStraySinks());
     const failing = failingStrays(strays, process.env.GARCON_TEST_FAIL_ON_STRAYS === '1');
     if (failing.length > 0) {
       throw new Error(`A Rust side left processes behind after a graceful stop:\n${failing.map(strayLine).join('\n')}`);
     }
+  }
+
+  // Only crash() marks a boundary; a graceful stop or an unexpected exit does not.
+  #noteControllerCrash(): void {
+    const crashed = this.garcon.crashedAtTicks;
+    if (crashed !== null) this.#controllerCrashTicks = Math.max(this.#controllerCrashTicks ?? crashed, crashed);
   }
 
   async #startReplacementGarcon(
