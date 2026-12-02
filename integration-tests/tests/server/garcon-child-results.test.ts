@@ -57,10 +57,13 @@ describe('delegated snapshot turns and results', () => {
       await child.received;
       await ack.received;
       ack.releaseText('Synthetic interruption admission observed.');
-      child.expectAbort();
       await acknowledgmentFinished(fixture, parent, 'Synthetic interruption admission observed.', cursor);
-      if (interruption === 'chat-deleted') await fixture.client.deleteChat(admitted.chatId);
-      else await fixture.client.stopChat({ chatId: admitted.chatId, clientRequestId: 'synthetic-stop' });
+      await Promise.all([
+        child.expectAbort(),
+        interruption === 'chat-deleted'
+          ? fixture.client.deleteChat(admitted.chatId)
+          : fixture.client.stopChat({ chatId: admitted.chatId, clientRequestId: 'synthetic-stop' }),
+      ]);
       const interrupted = await outcome(fixture, parent, 'interruption', 'interrupted', cursor);
       expect(interrupted).toMatchObject({ chatId: admitted.chatId, reason: interruption, output: { availability: 'unavailable', reason: 'no-final-response' } });
       expect((await terminal.received).lastUserText).toBe(garconCommandResultContent(interrupted));
