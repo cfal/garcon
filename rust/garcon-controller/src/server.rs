@@ -119,19 +119,19 @@ pub struct Controller {
     logger: Rc<dyn Logger>,
 }
 
-/// Runs the native controller in the calling process.
-pub fn run_native(
+/// Runs the controller in the calling process with the Local executor it is given.
+pub fn run_with_local(
     binary: ServerBinary,
     startup: ControllerStartup,
     local: Rc<dyn ExecutionRuntimeApi>,
 ) -> ExitCode {
-    run_native_with_local(binary, startup, async move |_| Ok(local))
+    run_starting_local(binary, startup, async move |_| Ok(local))
 }
 
 /// Runs the controller-only binary on its server thread, without a Local executor.
 pub fn run_controller_only(startup: ControllerStartup) -> ExitCode {
     run_on_server_thread("garcon-controller", move || {
-        run_native(
+        run_with_local(
             ServerBinary::ControllerOnly,
             startup,
             Rc::new(UnavailableLocalExecutor),
@@ -141,7 +141,7 @@ pub fn run_controller_only(startup: ControllerStartup) -> ExitCode {
 
 /// Builds Local on the controller's LocalSet after the workspace and provider
 /// policy are open and before the listener is bound.
-pub fn run_native_with_local(
+pub fn run_starting_local(
     binary: ServerBinary,
     startup: ControllerStartup,
     start_local: impl AsyncFnOnce(
