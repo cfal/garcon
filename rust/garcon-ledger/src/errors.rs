@@ -114,6 +114,17 @@ pub enum LedgerCodecError {
     Serialize(#[from] serde_json::Error),
 }
 
+impl LedgerCodecError {
+    /// The variants the original throws as a `TypeError`. Failure fences return
+    /// them to the caller as domain errors instead of fencing the chat.
+    pub fn is_domain_error(&self) -> bool {
+        match self {
+            Self::Type(_) | Self::InvalidAsyncQuestionReply(_) | Self::Serialize(_) => true,
+            Self::InvalidAgentSwitchExecutor | Self::MalformedStoredJson(_) => false,
+        }
+    }
+}
+
 impl DiagnosticError for LedgerCodecError {
     fn diagnostic_metadata(&self) -> ErrorMetadata<'_> {
         let name = match self {
@@ -204,4 +215,56 @@ fn safe_field(
         })
         .unwrap_or("UNKNOWN")
         .into()
+}
+
+#[cfg(test)]
+mod tests {
+    use garcon_base::stored_json::parse_stored_json;
+
+    use super::*;
+
+    // Fails to compile when a variant is added, so the cases below must grow with it.
+    fn variant(error: &LedgerCodecError) -> usize {
+        match error {
+            LedgerCodecError::Type(_) => 0,
+            LedgerCodecError::InvalidAgentSwitchExecutor => 1,
+            LedgerCodecError::MalformedStoredJson(_) => 2,
+            LedgerCodecError::InvalidAsyncQuestionReply(_) => 3,
+            LedgerCodecError::Serialize(_) => 4,
+        }
+    }
+
+    #[test]
+    fn a_codec_error_is_a_domain_error_exactly_when_its_name_is_type_error() {
+        let cases = [
+            (
+                LedgerCodecError::Type("Stored chat message is invalid".into()),
+                "TypeError",
+            ),
+            (LedgerCodecError::InvalidAgentSwitchExecutor, "Error"),
+            (
+                LedgerCodecError::MalformedStoredJson(
+                    parse_stored_json("{", "Ledger payload").unwrap_err(),
+                ),
+                "MalformedStoredJsonError",
+            ),
+            (
+                LedgerCodecError::InvalidAsyncQuestionReply(InvalidAsyncQuestionReply::Reply),
+                "TypeError",
+            ),
+            (
+                LedgerCodecError::Serialize(
+                    garcon_js::json::from_str::<serde_json::Value>("{").unwrap_err(),
+                ),
+                "TypeError",
+            ),
+        ];
+        let mut covered: Vec<_> = cases.iter().map(|(error, _)| variant(error)).collect();
+        covered.sort_unstable();
+        assert_eq!(covered, [0, 1, 2, 3, 4], "every variant has a case");
+        for (error, name) in &cases {
+            assert_eq!(error.diagnostic_metadata().name, *name, "{error:?}");
+            assert_eq!(error.is_domain_error(), *name == "TypeError", "{error:?}");
+        }
+    }
 }
