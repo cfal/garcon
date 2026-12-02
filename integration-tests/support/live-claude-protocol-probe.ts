@@ -76,6 +76,14 @@ async function readProbeEntries(path: string): Promise<LiveClaudeProbeEntry[]> {
   }
 }
 
+// The forwarder appends each record as one line while the test polls, so the
+// segment after the last newline may be a record that is still being written.
+function completeJsonLines<T>(text: string): T[] {
+  const lines = text.split('\n');
+  lines.pop();
+  return lines.filter(Boolean).map((line) => JSON.parse(line) as T);
+}
+
 async function waitForProbeEntry<T extends LiveClaudeProbeEntry>(
   path: () => string,
   predicate: (entry: LiveClaudeProbeEntry) => entry is T,
@@ -149,8 +157,9 @@ exec "$GARCON_LIVE_CLAUDE_BUN_BINARY" "$GARCON_LIVE_CLAUDE_FORWARDER" "$@"
       await writeFile(ledgerAddressPath, path);
     },
     async readLedgerObservations() {
-      return (await readFile(ledgerObservationsPath, 'utf8')).trim().split('\n').filter(Boolean)
-        .map((line) => JSON.parse(line) as LiveClaudeLedgerObservation);
+      return completeJsonLines<LiveClaudeLedgerObservation>(
+        await readFile(ledgerObservationsPath, 'utf8'),
+      );
     },
     async waitForAssistantHeld() {
       await waitForProbeEntry(
@@ -165,8 +174,7 @@ exec "$GARCON_LIVE_CLAUDE_BUN_BINARY" "$GARCON_LIVE_CLAUDE_FORWARDER" "$@"
     },
     async readContextObservations() {
       try {
-        return (await readFile(contextPath, 'utf8')).split('\n').filter(Boolean)
-          .map(line => JSON.parse(line) as LiveClaudeContextObservation);
+        return completeJsonLines<LiveClaudeContextObservation>(await readFile(contextPath, 'utf8'));
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
         throw error;
