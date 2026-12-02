@@ -1081,6 +1081,9 @@ impl CodexAppServerClient {
             #[cfg(windows)]
             let status = wait_child(&mut child, signal_commands).await;
             let code = status.map_or(1, exit_code);
+            // signal() checks this publication to avoid a reaped and possibly reused
+            // pid, so it must happen in the poll that reaped the child, with no await
+            // before it. Nothing run from watch_exit may signal a held process handle.
             let _exited = defer(move || {
                 let _ = exit.send(Some(code));
             });
