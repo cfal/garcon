@@ -34,7 +34,7 @@ pub(super) fn create_generation_routes(
     });
     Ok(compose_routes([
         &create_generation_model_test_routes(generation.clone()),
-        &create_prompt_refinement_routes(generation, trust_proxy, SystemClock)?,
+        &create_prompt_refinement_routes(generation, trust_proxy, Rc::new(SystemClock))?,
         &create_title_generation_routes(chats, title_generator),
     ])?)
 }
