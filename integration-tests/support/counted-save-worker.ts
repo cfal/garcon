@@ -6,6 +6,8 @@ import { RpcReplyJournal } from '../../legacy/server/remote/transport/rpc-journa
 import type { ExecutorRpcRequest } from '../../legacy/server/remote/transport/rpc-protocol.js';
 import { WebSocketLink } from '../../legacy/server/remote/transport/websocket-link.js';
 import { ExecutionRuntime } from '../../legacy/server/runtime/execution-runtime.js';
+import { withTimeout } from './deferred.js';
+import { observePending } from './executor-bulk-fixture.js';
 
 export function countedSaveWorker(secret: string, project: string) {
   const instanceId = crypto.randomUUID();
@@ -30,7 +32,7 @@ export function countedSaveWorker(secret: string, project: string) {
   });
   return {
     link, instanceId, saves, reconciliations,
-    dropNextSaveReply() {
+    async dropNextSaveReply<T>(label: string, save: () => Promise<T>) {
       const lost = Promise.withResolvers<string>();
       const next = saves.length;
       fault.inject = encoded => {
@@ -40,7 +42,18 @@ export function countedSaveWorker(secret: string, project: string) {
         lost.resolve(frame.id);
         return 'drop';
       };
-      return lost.promise;
+      try {
+        const call = observePending(save());
+        const expected = `a successful files.save reply for ${label} on the worker's bulk lane`;
+        const id = await withTimeout(Promise.race([
+          lost.promise,
+          call.result.then(
+            () => { throw new Error(`Caller succeeded before observing ${expected}`); },
+            cause => { throw new Error(`Caller rejected before observing ${expected}`, { cause }); },
+          ),
+        ]), 30_000, () => `Timed out waiting for ${expected}`);
+        return { call, id };
+      } finally { fault.inject = () => null; }
     },
     async dispose() {
       await link.dispose();

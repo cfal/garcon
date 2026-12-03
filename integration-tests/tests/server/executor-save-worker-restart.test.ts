@@ -4,10 +4,11 @@ import { join } from 'node:path';
 import type { ExecutorConnection, ExecutorSnapshot } from '../../../common/executors.js';
 import type { FileRevision, ReadTextResponse, SaveTextResponse } from '../../../common/file-contracts.js';
 import type { ExecutorsChangedMessage } from '../../../common/ws-events.js';
-import type { ProxyConnection } from '../../../legacy/server/remote/__tests__/tcp-link-proxy.js';
+import { tcpLinkProxy, type ProxyConnection } from '../../../legacy/server/remote/__tests__/tcp-link-proxy.js';
 import { createExecutorSecret, executorConnectionUrl, parseConnectionUrl } from '../../../legacy/server/remote/transport/connection-url.js';
 import { getFileRevision } from '../../../legacy/server/runtime/files/file-revision.js';
 import { countedSaveWorker } from '../../support/counted-save-worker.js';
+import { withTimeout } from '../../support/deferred.js';
 import { backendsForTrace, reusableListenPort } from '../../support/execution-backend.js';
 import { BULK_BACKENDS, observePending, waitForBulk, waitForFileText, withBulkFixture } from '../../support/executor-bulk-fixture.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
@@ -34,10 +35,10 @@ for (const backend of backendsForTrace(BULK_BACKENDS)) {
         const call = observePending(save(content, expectedRevision));
         const stop = new AbortController();
         try {
-          await Promise.race([
-            waitForFileText(file, text => text === content, AbortSignal.any([stop.signal, AbortSignal.timeout(30_000)])),
+          await withTimeout(Promise.race([
+            waitForFileText(file, text => text === content, stop.signal),
             call.result.then(() => { throw new Error('Save replied while the bulk reply was held'); }),
-          ]);
+          ]), 30_000, () => `Save did not write "${content}" to ${file} while the bulk reply was held`);
         } finally { stop.abort(); }
         const revision = await getFileRevision(file);
         expect(revision).not.toBe(expectedRevision);
@@ -90,6 +91,7 @@ for (const backend of backendsForTrace(BULK_BACKENDS)) {
       const secret = connection?.secret ?? createExecutorSecret();
       const first = countedSaveWorker(secret, dirs.project);
       const second = countedSaveWorker(secret, dirs.project);
+      let proxy: Awaited<ReturnType<typeof tcpLinkProxy>> | undefined;
       try {
         const port = outbound ? await reusableListenPort() : 0;
         const connect = (peer: typeof first) => {
@@ -100,7 +102,8 @@ for (const backend of backendsForTrace(BULK_BACKENDS)) {
           peer.link.dial(url.href);
         };
         const listener = connect(first);
-        const { id: executorId } = inbound ?? await register('controller-connects', executorConnectionUrl(listener!, secret));
+        if (listener) proxy = await tcpLinkProxy(new URL(listener));
+        const { id: executorId } = inbound ?? await register('controller-connects', executorConnectionUrl(proxy!.url, secret));
         const ready = (instanceId: string, afterIndex: number) => client.waitForEvent(
           (e): e is ExecutorsChangedMessage => e.type === 'executors-changed'
             && e.executors.some(peer => peer.id === executorId && peer.instanceId === instanceId
@@ -110,28 +113,29 @@ for (const backend of backendsForTrace(BULK_BACKENDS)) {
         await writeFile(join(dirs.project, 'file.txt'), 'original');
         const route = `/api/v1/files/text?${new URLSearchParams({ executorId, projectPath: dirs.project, path: 'file.txt' })}`;
         const save = (content: string, expectedRevision: FileRevision) =>
-          observePending(client.put<SaveTextResponse>(route, { content, expectedRevision, conflictResolution: 'reject' }));
+          client.put<SaveTextResponse>(route, { content, expectedRevision, conflictResolution: 'reject' });
         const before = await client.get<ReadTextResponse>(route);
-        const firstReply = first.dropNextSaveReply();
-        const same = save('same worker', before.revision);
-        const sameId = await firstReply;
+        const { call: same, id: sameId } = await first.dropNextSaveReply('same-worker reconnect', () => save('same worker', before.revision));
         expect(same.settled).toBe(false);
         first.link.bulk!.close();
         const saved = await same.result;
         expect(first.saves).toEqual([sameId]);
         expect(first.reconciliations.flat()).toContain(sameId);
 
-        const secondReply = first.dropNextSaveReply();
-        const pending = save('old worker', saved.revision);
-        const parkedId = await secondReply;
+        const { call: pending, id: parkedId } = await first.dropNextSaveReply('worker replacement', () => save('old worker', saved.revision));
         expect(pending.settled).toBe(false);
         const replacing = client.markEvents();
-        await first.link.dispose();
+        // A redial can arrive while neither worker listens. The proxy holds it without publishing a refusal.
+        const redial = proxy && withTimeout(proxy.holdConnections(), 30_000,
+          () => 'Controller did not redial the proxy before worker replacement');
+        await Promise.all([first.link.dispose(), redial]);
+        if (proxy) expect(proxy.heldConnections).toBeGreaterThan(0);
         connect(second);
+        proxy?.releaseConnections();
         await ready(second.instanceId, replacing);
         expect(await rejectionOf(pending.result)).toMatchObject({ status: 503, body: { errorCode: 'FILE_SAVE_OUTCOME_UNKNOWN' } });
         const reopened = await client.get<ReadTextResponse>(route);
-        const fresh = await save('new worker', reopened.revision).result;
+        const fresh = await save('new worker', reopened.revision);
         expect(fresh.revision).not.toBe(reopened.revision);
         expect(first.saves).toEqual([sameId, parkedId]);
         expect(second.reconciliations.length).toBeGreaterThan(0);
@@ -139,8 +143,8 @@ for (const backend of backendsForTrace(BULK_BACKENDS)) {
         expect(second.saves).toHaveLength(1);
         expect(first.saves).not.toContain(second.saves[0]!);
       } finally {
-        await first.dispose();
-        await second.dispose();
+        try { await first.dispose(); await second.dispose(); }
+        finally { await proxy?.close(); }
       }
     }, { executionBackend: 'in-process' });
   }, 120_000);
