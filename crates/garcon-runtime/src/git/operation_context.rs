@@ -211,6 +211,10 @@ pub fn git_operation_signal() -> Option<CancellationToken> {
     current().map(|context| context.signal.clone())
 }
 
+pub(super) fn git_operation_deadline() -> Option<Instant> {
+    current().map(|context| context.deadline)
+}
+
 pub(crate) fn mark_git_mutation_dispatched() {
     if let Some(current) = current() {
         current.mutation_dispatched.set(true);

@@ -17,13 +17,14 @@ use garcon_interface::resources::ExecutorResult;
 use garcon_js::{math_round, path::native, timer_delay, trim};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::process::{Child, Command};
-use tokio::time::{Instant, sleep, sleep_until};
+use tokio::time::{Instant, sleep, sleep_until, timeout};
 use tokio_util::io::ReaderStream;
 use tokio_util::sync::CancellationToken;
 
 use super::operation_context::{
-    ScopedGitOptions, assert_git_working_path, git_operation_options, is_git_cancellation,
-    mark_git_mutation_dispatched, mark_git_output_truncated, track_git_process,
+    ScopedGitOptions, assert_git_working_path, git_operation_deadline, git_operation_options,
+    is_git_cancellation, mark_git_mutation_dispatched, mark_git_output_truncated,
+    track_git_process,
 };
 use super::types::{GitCommandOptions, GitCommandResult, GitCommandTrace, GitProcessError};
 
@@ -32,6 +33,7 @@ const GIT_LOCK_MAX_RETRIES: usize = 50;
 const GIT_DEFAULT_TIMEOUT_MS: f64 = 30_000.0;
 const GIT_DEFAULT_MAX_STDOUT_BYTES: usize = 64 * 1024 * 1024;
 const GIT_DEFAULT_MAX_STDERR_BYTES: usize = 2 * 1024 * 1024;
+const GIT_BLOB_REAP_BUDGET: Duration = Duration::from_secs(5);
 #[cfg(unix)]
 const GIT_TERMINATION_GRACE: Duration = Duration::from_millis(250);
 
@@ -629,38 +631,65 @@ pub fn read_git_blob_prefix(
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
             .kill_on_drop(true);
+        #[cfg(unix)]
+        command.process_group(0);
         apply_environment(&mut command, &options.options);
+        let default_deadline = Instant::now() + timer_delay(GIT_DEFAULT_TIMEOUT_MS);
+        let deadline =
+            git_operation_deadline().map_or(default_deadline, |d| d.min(default_deadline));
         let child = command
             .spawn()
             .map_err(|error| git_spawn_error(cwd, &options.options, error))?;
-        Ok((options, child))
+        Ok((options, child, deadline))
     })();
     track_git_process(async move {
-        let (options, mut child) = command?;
-        let mut prefix = Vec::new();
+        let (options, mut child, deadline) = command?;
+        let pid = child.id();
         let stdout = child
             .stdout
             .take()
             .ok_or_else(|| io::Error::other("Git pipe was not opened"))?;
-        let result = {
-            let mut stdout = stdout.take(8192);
-            let read = stdout.read_to_end(&mut prefix);
-            tokio::pin!(read);
-            let result = tokio::select! {
-                result = &mut read => Some(result),
-                () = wait_for_abort(&options) => None,
-                () = sleep(timer_delay(options.options.timeout_ms.unwrap_or(GIT_DEFAULT_TIMEOUT_MS))) => None,
+        let capture = async {
+            let mut prefix = Vec::new();
+            let result = {
+                let mut stdout = stdout.take(8192);
+                let result = stdout.read_to_end(&mut prefix).await;
+                signal_blob(&mut child)?;
+                result
             };
-            signal_blob(&mut child)?;
-            // Bun's spawn signal stops the process, but its stdout still returns any prefix.
-            match result {
-                Some(result) => result,
-                None => read.await,
-            }
+            child.wait().await?;
+            result?;
+            Ok(prefix)
         };
-        child.wait().await?;
-        result?;
-        Ok(prefix)
+        let timed_out = tokio::select! {
+            biased;
+            () = sleep_until(deadline) => true,
+            () = wait_for_abort(&options) => false,
+            result = capture => return result,
+        };
+
+        // Dropping capture closes stdout even if a descendant still holds its write end.
+        let exit_code = timeout(GIT_BLOB_REAP_BUDGET, async {
+            if let Some(pid) = pid {
+                let _ = terminate_git_process(pid).await;
+            }
+            let _ = child.start_kill();
+            child.wait().await
+        })
+        .await
+        .ok()
+        .and_then(Result::ok)
+        .and_then(exit_code);
+        Err(make_git_process_error(
+            &["show".into()],
+            Attempt {
+                exit_code,
+                ..Attempt::default()
+            },
+            Some(timed_out),
+            Some(true),
+        )
+        .into())
     })
 }
 

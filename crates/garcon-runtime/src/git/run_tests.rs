@@ -9,16 +9,22 @@ use garcon_base::path_boundary::ProjectBoundaryError;
 use garcon_cases::{CaseError, fixtures::write_executable, replay, text};
 use garcon_contract::git_error::{GitServiceError, GitServiceErrorCode};
 use garcon_interface::{abort_signal::AbortSignal, resources::ExecutorResult};
+use rustix::io::Errno;
+use rustix::process::{Pid, test_kill_process};
 use serde_json::json;
 use tempfile::TempDir;
+use tokio::io::{AsyncBufReadExt, AsyncReadExt, BufReader};
+use tokio::net::{UnixListener, UnixStream};
 use tokio::sync::oneshot;
-use tokio::task::{LocalSet, spawn_blocking};
+use tokio::task::{JoinHandle, LocalSet, spawn_blocking};
 use tokio::time::{advance, pause};
 use tokio_util::sync::CancellationToken;
 
+use crate::ChildEnvironment;
+
 use super::operation_context::{
     check_git_cancelled, git_mutation_dispatched, git_output_truncated, is_git_cancellation,
-    with_git_operation,
+    with_git_operation, with_git_operation_with_environment,
 };
 use super::run::{
     GitOutputLimitError, assert_git_repository, git_command_env, read_git_blob_prefix,
@@ -659,19 +665,183 @@ async fn repository_probe_keeps_abort_metadata_and_blob_reads_its_bounded_binary
             .unwrap_err();
         assert!(is_git_cancellation(cancelled.as_ref()));
         assert_eq!(cancelled.to_string(), "The operation was aborted");
-        let content = format!("prefix\0{}", "x".repeat(16384));
-        let result = run_git_with_stdin(
-            path,
-            vec!["hash-object".into(), "-w".into(), "--stdin".into()],
-            content.clone(),
-            GitCommandOptions::default(),
-        )
-        .await
-        .unwrap();
-        let prefix = read_git_blob_prefix(path, result.stdout.trim(), None)
+        for size in [12, 8192, 16384] {
+            let content = format!("prefix\0{}", "x".repeat(size - 7));
+            let result = run_git_with_stdin(
+                path,
+                vec!["hash-object".into(), "-w".into(), "--stdin".into()],
+                content.clone(),
+                GitCommandOptions::default(),
+            )
             .await
             .unwrap();
-        assert_eq!(prefix, content.as_bytes()[..8192]);
+            let prefix = read_git_blob_prefix(path, result.stdout.trim(), None)
+                .await
+                .unwrap();
+            assert_eq!(prefix, content.as_bytes()[..size.min(8192)]);
+        }
+        assert!(
+            read_git_blob_prefix(path, "HEAD:missing", None)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+    })
+    .await;
+}
+
+struct BlobPeer {
+    pid: Pid,
+    stream: BufReader<UnixStream>,
+}
+
+impl BlobPeer {
+    async fn accept(listener: &UnixListener) -> Self {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut stream = BufReader::new(stream);
+        let mut pid = String::new();
+        stream.read_line(&mut pid).await.unwrap();
+        Self {
+            pid: Pid::from_raw(pid.trim().parse().unwrap()).unwrap(),
+            stream,
+        }
+    }
+
+    async fn term(&mut self) {
+        assert_eq!(self.stream.read_u8().await.unwrap(), b'T');
+    }
+
+    async fn closed(&mut self) {
+        assert_eq!(self.stream.read(&mut [0]).await.unwrap(), 0);
+    }
+
+    fn reaped(&self) {
+        assert_eq!(test_kill_process(self.pid), Err(Errno::SRCH));
+    }
+}
+
+const BLOB_OPERATION_BUDGET: Duration = Duration::from_secs(30);
+
+fn start_blob_probe(
+    mode: &str,
+    signal: CancellationToken,
+) -> (FakeGit, UnixListener, JoinHandle<ExecutorResult<Vec<u8>>>) {
+    let fixture =
+        FakeGit::new(r#"exec bun "$GIT_BLOB_FIXTURE" "$GIT_BLOB_SOCKET" "$GIT_BLOB_MODE""#);
+    let socket = fixture.0.path().join("ready.sock");
+    let listener = UnixListener::bind(&socket).unwrap();
+    let mut environment: Vec<_> = fixture
+        .options()
+        .env
+        .unwrap()
+        .into_iter()
+        .filter_map(|(key, value)| value.map(|value| (key, value)))
+        .collect();
+    environment.extend([
+        ("GIT_BLOB_SOCKET".into(), socket.into_os_string()),
+        ("GIT_BLOB_MODE".into(), mode.into()),
+        (
+            "GIT_BLOB_FIXTURE".into(),
+            concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/git-blob-prefix-peer.ts"
+            )
+            .into(),
+        ),
+    ]);
+    let environment = ChildEnvironment::from(environment);
+    let cwd = fixture.cwd().to_owned();
+    let read = tokio::task::spawn_local(async move {
+        with_git_operation_with_environment(
+            &cwd,
+            None,
+            Some(BLOB_OPERATION_BUDGET.as_secs_f64() * 1000.0),
+            false,
+            Some(environment),
+            |_| read_git_blob_prefix(&cwd, ":synthetic", Some(signal)),
+        )
+        .await
+    });
+    (fixture, listener, read)
+}
+
+#[tokio::test]
+async fn blob_prefix_abort_discards_the_partial_read() {
+    with_controlled_time(async {
+        let signal = CancellationToken::new();
+        let (_fixture, listener, read) = start_blob_probe("cooperative", signal.clone());
+        let mut git = BlobPeer::accept(&listener).await;
+        signal.cancel();
+        git.closed().await;
+        advance(Duration::from_secs(1)).await;
+        let error = process_error(read.await.unwrap());
+        assert_eq!((error.timed_out, error.aborted), (Some(false), Some(true)));
+        git.reaped();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn blob_prefix_timeout_escalates_and_reaps_git() {
+    with_controlled_time(async {
+        let (_fixture, listener, read) = start_blob_probe("stubborn", CancellationToken::new());
+        let mut git = BlobPeer::accept(&listener).await;
+        advance(BLOB_OPERATION_BUDGET + Duration::from_millis(1)).await;
+        git.term().await;
+        advance(Duration::from_secs(1)).await;
+        let error = process_error(read.await.unwrap());
+        assert_eq!(
+            (error.timed_out, error.aborted, error.code),
+            (Some(true), Some(true), Some(137))
+        );
+        git.closed().await;
+        git.reaped();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn blob_prefix_abort_kills_the_group_even_if_git_already_exited() {
+    with_controlled_time(async {
+        let signal = CancellationToken::new();
+        let (_fixture, listener, read) = start_blob_probe("group", signal.clone());
+        let mut git = BlobPeer::accept(&listener).await;
+        let mut descendant = BlobPeer::accept(&listener).await;
+        git.closed().await;
+        signal.cancel();
+        descendant.term().await;
+        advance(Duration::from_secs(1)).await;
+        let error = process_error(read.await.unwrap());
+        assert_eq!(
+            (error.timed_out, error.aborted, error.code),
+            (Some(false), Some(true), Some(0))
+        );
+        descendant.closed().await;
+        git.reaped();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn blob_prefix_abort_does_not_wait_for_an_escaped_stdout_writer() {
+    locally(async {
+        tokio::time::timeout(Duration::from_secs(10), async {
+            let signal = CancellationToken::new();
+            let (_fixture, listener, read) = start_blob_probe("escaped", signal.clone());
+            let mut git = BlobPeer::accept(&listener).await;
+            let descendant = BlobPeer::accept(&listener).await;
+            git.closed().await;
+            signal.cancel();
+            let error = process_error(read.await.unwrap());
+            assert_eq!(
+                (error.timed_out, error.aborted, error.code),
+                (Some(false), Some(true), Some(0))
+            );
+            assert_eq!(test_kill_process(descendant.pid), Ok(()));
+            git.reaped();
+        })
+        .await
+        .expect("the escaped writer must not keep the read pending");
     })
     .await;
 }
