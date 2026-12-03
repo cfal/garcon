@@ -1,6 +1,8 @@
 import { expect, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
+import fixtureOnlySuites from '../../../parity/suite-fixture-only.json';
+import nativeCounterparts from '../../../parity/suite-native-counterparts.json';
 import { selectServerSuites, serverSuiteName, SINGLE_RUN_SUITES } from '../../support/server-suite-inventory.js';
 import { STARTUP_PREFERENCES_EXCEPTIONS } from '../../support/startup-preferences-inventory.js';
 
@@ -36,6 +38,20 @@ test('server lanes share one inventory and new suites default to runtime parity'
     'shell-authoring', 'shell-continuity', 'shell-review-regressions']) {
     expect(remote).toContain(`tests/server/${name}.test.ts`);
   }
+});
+
+test('server suites without a launch fixture declare their evidence classification', async () => {
+  const launchModules = new Set([
+    'cli-fixture', 'execution-backend', 'garcon-process', 'integration-fixture', 'suite-launch-evidence',
+  ].map(name => `../../support/${name}.js`));
+  const transpiler = new Bun.Transpiler({ loader: 'ts' });
+  const undeclared: string[] = [];
+  for (const file of files) {
+    if (Object.hasOwn(fixtureOnlySuites, file) || Object.hasOwn(nativeCounterparts, file)) continue;
+    const imports = transpiler.scanImports(await readFile(`${root}/${file}`, 'utf8'));
+    if (!imports.some(({ path }) => launchModules.has(path))) undeclared.push(file);
+  }
+  expect(undeclared.sort()).toEqual([]);
 });
 
 test('matrix suites cannot silently pin their fixture or duplicate a backend matrix', async () => {

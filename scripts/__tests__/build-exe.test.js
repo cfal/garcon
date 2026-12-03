@@ -6,6 +6,88 @@ import { compileOptionsForTarget } from '../build-exe.js';
 import { requireRustBinaries, rustBundleBinaries, shippedRustProfile, writeBundleChecksums } from '../rust-packaging.js';
 
 const repoRoot = path.resolve(import.meta.dir, '../..');
+const readWorkflow = async (name) => Bun.YAML.parse(await Bun.file(path.join(repoRoot, `.github/workflows/${name}.yml`)).text());
+
+const pullRequest = "github.event_name == 'pull_request'";
+const notPullRequest = "github.event_name != 'pull_request'";
+
+function expectDistSteps(steps) {
+  const run = (name, command, options) => ({ name, run: command, ...options });
+  const action = (name, id, inputs, options) => ({
+    ...(name && { name }),
+    uses: expect.stringMatching(new RegExp(`^${id}@[0-9a-f]{40}$`)),
+    with: inputs,
+    ...options,
+  });
+  const workspace = '${{ github.workspace }}';
+  const binaries = `target/${shippedRustProfile}`;
+  const ipcSmoke = `bun crates/garcon-cli/tests/oracles/ipc-controller-smoke.ts ${binaries}/garcon-controller ${binaries}/garcon-cli`;
+  expect(steps).toEqual([
+    action('Check out repository', 'actions/checkout', { 'persist-credentials': false }),
+    action('Set up Bun', 'oven-sh/setup-bun', { 'bun-version': '1.4.3' }),
+    action('Set up Rust', 'dtolnay/rust-toolchain', { toolchain: '1.99.1' }),
+    action(undefined, 'Swatinem/rust-cache', { key: `\${{ ${pullRequest} && 'dist-probe' || 'dist-build' }}` }),
+    run('Install dependencies', 'bun install --frozen-lockfile'),
+    run('Install pinned scripted CLI fixtures', 'bun install --cwd integration-tests --frozen-lockfile'),
+    run('Build the shipped binaries',
+      `cargo build --locked --profile ${shippedRustProfile} --bin garcon-server --bin garcon-executor --bin garcon-controller --bin garcon-cli`,
+      { if: notPullRequest }),
+    run('Build the CLI IPC test probe', `cargo build --locked --profile ${shippedRustProfile} -p garcon-cli --example ipc-restart-probe`),
+    action('Download the same-run Linux x64 Rust bundle', 'actions/download-artifact',
+      { name: 'garcon-v${{ inputs.artifact-version }}-linux-x64', path: 'dist-input/bundle' }, { if: pullRequest }),
+    action('Download the same-run static Linux executor', 'actions/download-artifact',
+      { name: 'garcon-executor-v${{ inputs.artifact-version }}-linux-x86_64-musl', path: 'dist-input/static-executor' }, { if: pullRequest }),
+    run('Verify and stage the downloaded binaries', 'bun scripts/stage-rust-dist-inputs.js dist-input/bundle dist-input/static-executor',
+      { if: pullRequest }),
+    run('Exercise native CLI discovery over Unix sockets', `bun crates/garcon-cli/tests/oracles/ipc-client.ts ${binaries}/garcon-cli`),
+    run('Check private controller IPC and public browser isolation', `${ipcSmoke}\n${ipcSmoke} --configured-origin\n`),
+    run('Test independent native CLI restarts in both dial directions', String.raw`set -o pipefail
+log="$RUNNER_TEMP/cli-ipc-restart.log"
+bun test --max-concurrency=1 integration-tests/tests/server/executor-cli-ipc-restart.test.ts 2>&1 | tee "$log"
+grep -Eq '^\s*4 pass\s*$' "$log"
+if grep -Eq '^\s*[1-9][0-9]* skip\s*$' "$log"; then
+  echo 'No native CLI restart case may be skipped' >&2
+  exit 1
+fi
+`, {
+      env: {
+        GARCON_TEST_CONTROLLER: 'rust', GARCON_TEST_WORKER: 'rust',
+        GARCON_TEST_RUST_CONTROLLER_BINARY: `${workspace}/${binaries}/garcon-controller`,
+        GARCON_TEST_RUST_EXECUTOR_BINARY: `${workspace}/${binaries}/garcon-executor`,
+        GARCON_TEST_RUST_CLI_BINARY: `${workspace}/${binaries}/garcon-cli`,
+        GARCON_TEST_RUST_CLI_PROBE: `${workspace}/${binaries}/examples/ipc-restart-probe`,
+      },
+    }),
+    run('Run native smoke suites', 'bash parity/native-smoke-stage.sh', { env: { GARCON_SMOKE_RELEASE_DIR: `${workspace}/${binaries}` } }),
+    run('Install the x86-64 musl toolchain', [
+      'sudo apt-get update', 'sudo apt-get install -y --no-install-recommends build-essential musl-tools binutils file',
+      'rustup target add --toolchain 1.99.1 x86_64-unknown-linux-musl', '',
+    ].join('\n'), { if: notPullRequest }),
+    run('Package the static Linux executor', 'bun scripts/build-exe.js --static-executor', { if: notPullRequest }),
+    run('Verify and smoke-test the static executor with the host controller', String.raw`set -euo pipefail
+directory=dist/rust-static-executor
+name=garcon-executor-linux-x86_64-musl
+binary="$directory/$name"
+(cd "$directory" && sha256sum --check --strict "$name.sha256")
+file "$binary"
+ldd "$binary" || true
+headers=$(readelf -lW -dW "$binary")
+printf '%s\n' "$headers"
+if grep -Eq '^[[:space:]]*INTERP[[:space:]]|\(NEEDED\)' <<< "$headers"; then
+  echo "Static executor has an ELF interpreter or a shared library dependency" >&2
+  exit 1
+fi
+bun scripts/smoke-rust-processes.js ${binaries} --static-executor "$binary"
+`),
+    action('Upload the static Linux executor', 'actions/upload-artifact', {
+      name: 'garcon-executor-linux-x86_64-musl', path: 'dist/rust-static-executor/', 'if-no-files-found': 'error',
+    }),
+    run('Replay recordings against the original', 'bun run parity:replay'),
+    run('Replay recordings against the native controller',
+      `bun parity/cli.ts replay --build ${binaries}/garcon-server --report parity/replay-report-native.md`),
+    run('Check the committed native replay report', 'git diff --exit-code parity/replay-report-native.md'),
+  ]);
+}
 
 describe('compileOptionsForTarget', () => {
   test('uses Bun target resolution when no executable is configured', () => {
@@ -99,23 +181,9 @@ describe('Rust packaging', () => {
     }
   });
 
-  test('CI smoke-tests and replays the binaries built with the shipped profile', async () => {
-    const workflow = Bun.YAML.parse(await Bun.file(path.join(repoRoot, '.github/workflows/rust-parity.yml')).text());
-    const packaging = workflow.jobs['rust-dist'];
-    const run = (name) => packaging.steps.find((step) => step.name === name);
-    const binaries = `target/${shippedRustProfile}`;
-    expect(run('Build the shipped binaries')['working-directory']).toBeUndefined();
-    expect(run('Build the shipped binaries').run).toEndWith(
-      `--profile ${shippedRustProfile} --bin garcon-server --bin garcon-executor --bin garcon-controller --bin garcon-cli`);
-    expect(run('Run native smoke suites').env.GARCON_SMOKE_RELEASE_DIR).toBe(`\${{ github.workspace }}/${binaries}`);
-    expect(run('Package the static Linux executor').run).toBe('bun scripts/build-exe.js --static-executor');
-    expect(run('Verify and smoke-test the static executor with the host controller').run)
-      .toContain(`bun scripts/smoke-rust-processes.js ${binaries} --static-executor "$binary"`);
-    expect(run('Replay recordings against the original').run).toBe('bun run parity:replay');
-    expect(run('Replay recordings against the native controller').run)
-      .toBe(`bun parity/cli.ts replay --build ${binaries}/garcon-server --report parity/replay-report-native.md`);
-    expect(JSON.stringify(packaging)).not.toContain('target/release');
-    const tests = workflow.jobs['rust-parity'].steps.filter((step) => step.run?.startsWith('cargo test'));
+  test('Rust Parity runs workspace tests with the release profile', async () => {
+    const parity = await readWorkflow('rust-parity');
+    const tests = parity.jobs['rust-parity'].steps.filter((step) => step.run?.startsWith('cargo test'));
     expect(tests.length).toBeGreaterThan(0);
     for (const step of tests) {
       expect(step['working-directory']).toBeUndefined();
@@ -123,10 +191,46 @@ describe('Rust packaging', () => {
     }
   });
 
+  test('PR distribution validation uses only verified same-run inputs and builds just the test probe', async () => {
+    const build = await readWorkflow('build-exe');
+    const parity = await readWorkflow('rust-parity');
+    const dist = await readWorkflow('rust-dist');
+    const uses = './.github/workflows/rust-dist.yml';
+    const permissions = { contents: 'read' };
+    expect(build.jobs['rust-dist']).toEqual({
+      needs: ['version', 'build-exe'], if: pullRequest, permissions, uses,
+      with: { 'artifact-version': '${{ needs.version.outputs.version }}' },
+    });
+    expect(parity.jobs['rust-dist']).toEqual({ if: notPullRequest, permissions, uses });
+    for (const [name, job] of Object.entries(build.jobs)) {
+      if (name !== 'rust-dist') expect([job.needs].flat()).not.toContain('rust-dist');
+    }
+    expect(Object.keys(dist.on)).toEqual(['workflow_call']);
+    expect(Object.keys(dist.on.workflow_call)).toEqual(['inputs']);
+    expect(Object.keys(dist.jobs)).toEqual(['rust-dist']);
+    const job = dist.jobs['rust-dist'];
+    expect(job.permissions).toEqual(permissions);
+    expect(job.if).toBeUndefined();
+    expect(job['continue-on-error']).toBeUndefined();
+    expectDistSteps(job.steps);
+  });
+
+  test.each([
+    'Check private controller IPC and public browser isolation',
+    'Test independent native CLI restarts in both dial directions',
+    'Upload the static Linux executor',
+    'Check the committed native replay report',
+  ])('rejects a reusable dist workflow without %s', async (removed) => {
+    const dist = await readWorkflow('rust-dist');
+    const steps = dist.jobs['rust-dist'].steps;
+    const planted = steps.filter(step => step.name !== removed);
+    expect(planted).toHaveLength(steps.length - 1);
+    expect(() => expectDistSteps(planted)).toThrow();
+  });
+
   test('Rust formatting and Linux and Windows GNU Clippy run independently of parity', async () => {
-    const workflow = async (name) => Bun.YAML.parse(await Bun.file(path.join(repoRoot, `.github/workflows/${name}.yml`)).text());
-    const parity = await workflow('rust-parity');
-    const lint = await workflow('rust-lint');
+    const parity = await readWorkflow('rust-parity');
+    const lint = await readWorkflow('rust-lint');
     expect(lint.on).toEqual(parity.on);
     expect(lint.permissions).toEqual({ contents: 'read' });
     expect(Object.keys(lint.jobs)).toEqual(['rust-lint']);

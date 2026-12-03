@@ -1,0 +1,90 @@
+name: Rust macOS Smoke
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  macos-smoke:
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      CARGO_BUILD_JOBS: "1"
+      CARGO_INCREMENTAL: "0"
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Record runner and start time
+        run: |
+          date +%s > "$RUNNER_TEMP/macos-smoke-start"
+          sw_vers
+          uname -a
+          test "$(uname -m)" = arm64
+          xcode-select --print-path
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.3
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@263313d2989f864a2b8613f97277288638e7d8f8 # 1.99.1
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        id: rust-cache
+
+      - name: Install oracle dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Test the local IPC endpoint
+        # The fixture root counts toward the Unix socket pathname limit.
+        env:
+          TMPDIR: /tmp
+        run: |
+          log="$RUNNER_TEMP/ipc-endpoint.log"
+          cargo test --locked -p garcon-ipc --lib -- --show-output | tee "$log"
+          grep -Fx 'test unix::tests::both_roles_count_encoded_bytes_including_the_leaf ... ok' "$log"
+          grep -Fx 'test unix::tests::peer_close_before_credential_check ... ok' "$log"
+          echo 'Both roles bound a 103-byte path and refused a 104-byte path.'
+
+      - name: Test local CLI IPC with two macOS accounts
+        run: /bin/bash scripts/test-unix-ipc-accounts.sh
+
+      - name: Test the shared contract library
+        run: cargo test --locked -p garcon-contract --lib
+
+      - name: Build the native CLI, controller, and executor
+        run: cargo build --locked -p garcon-cli -p garcon-controller -p garcon-executor
+
+      - name: Exercise the native CLI with controller and worker
+        env:
+          TMPDIR: /tmp
+        run: bun crates/garcon-cli/tests/oracles/ipc-client.ts target/debug/garcon-cli
+
+      - name: Exercise controller IPC and public browser isolation
+        env:
+          TMPDIR: /tmp
+        run: bun crates/garcon-cli/tests/oracles/ipc-controller-smoke.ts target/debug/garcon-controller target/debug/garcon-cli
+
+      - name: Report cache and elapsed time
+        if: always()
+        env:
+          RUST_CACHE_HIT: ${{ steps.rust-cache.outputs.cache-hit }}
+        run: |
+          if [[ -r "$RUNNER_TEMP/macos-smoke-start" ]]; then
+            elapsed=$(( $(date +%s) - $(<"$RUNNER_TEMP/macos-smoke-start") ))
+            printf 'Rust exact cache hit: %s\nElapsed through smoke steps: %s seconds\n' "${RUST_CACHE_HIT:-not reported}" "$elapsed" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
