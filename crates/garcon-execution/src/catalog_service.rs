@@ -4,7 +4,7 @@ use std::{cell::RefCell, collections::HashSet, error::Error, rc::Rc};
 
 use futures::future::try_join_all;
 use garcon_base::{
-    errors::{ErrorInput, is_abort_error, is_diagnostic_abort_error},
+    errors::{ErrorInput, is_abort_error},
     event_loop::microtask_hop,
     executor_disconnect::as_agent_call_error,
     keyed_lock::LockAborted,
@@ -441,7 +441,9 @@ impl AgentCatalogService {
                     ));
                 }
                 let aborted = match execution_error_input(error.as_ref()) {
-                    ErrorInput::Diagnostic(error) => is_diagnostic_abort_error(error),
+                    ErrorInput::Diagnostic(error) => {
+                        error.diagnostic_metadata().name == "AbortError"
+                    }
                     _ => is_abort_error(error.as_ref()),
                 };
                 if aborted

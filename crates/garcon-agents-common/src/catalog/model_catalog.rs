@@ -5,10 +5,7 @@ use std::rc::Rc;
 
 use async_trait::async_trait;
 use futures::future::LocalBoxFuture;
-use garcon_base::{
-    errors::{NamedError, is_abort_error},
-    keyed_lock::LockAborted,
-};
+use garcon_base::{errors::NamedError, keyed_lock::LockAborted};
 use garcon_contract::agents::AgentModelOption;
 use garcon_contract::models::SharedModelOption;
 use garcon_interface::host::AgentLogger;
@@ -65,7 +62,7 @@ impl AgentCatalog for ModelCatalog {
                         || error.is::<LockAborted>()
                         || error
                             .downcast_ref::<NamedError>()
-                            .is_some_and(|error| is_abort_error(error))
+                            .is_some_and(|error| error.name == "AbortError")
                     {
                         return Err(error);
                     }

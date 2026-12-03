@@ -1,7 +1,7 @@
 use std::{error::Error, fmt, rc::Rc};
 
 use garcon_agents_common::execution::admission::{assert_execution_open, mark_execution_started};
-use garcon_base::errors::{NamedError, is_abort_error};
+use garcon_base::errors::NamedError;
 use garcon_contract::{agent_execution::AgentAttachment, chat_modes::ThinkingMode};
 use garcon_interface::{execution::AgentExecutionAdmission, resources::ExecutorResult};
 use indexmap::IndexMap;
@@ -17,10 +17,9 @@ pub(crate) fn restore_admission_abort(
     admission: Option<&dyn AgentExecutionAdmission>,
     error: Box<dyn Error>,
 ) -> Box<dyn Error> {
-    if error
-        .downcast_ref::<NamedError>()
-        .is_some_and(|error| is_abort_error(error) && error.message == "The operation was aborted.")
-        && let Some(admission) = admission.filter(|admission| admission.signal().is_cancelled())
+    if error.downcast_ref::<NamedError>().is_some_and(|error| {
+        error.name == "AbortError" && error.message == "The operation was aborted."
+    }) && let Some(admission) = admission.filter(|admission| admission.signal().is_cancelled())
         && let Some(reason) = admission.abort_reason()
     {
         return reason.into();

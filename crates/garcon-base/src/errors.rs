@@ -38,7 +38,6 @@ use crate::{
 
 mod node_io_codes;
 
-const ABORT_ERROR_NAME: &str = "AbortError";
 const TIMEOUT_ERROR_NAME: &str = "TimeoutError";
 
 #[derive(Clone, Copy)]
@@ -100,22 +99,12 @@ pub fn has_node_error_code(error: ErrorInput<'_>, code: &str) -> bool {
 
 /// Matches the outer error's diagnostic name, not its code, message, or sources.
 pub fn is_abort_error(error: &(dyn Error + 'static)) -> bool {
-    error_metadata(error).name == ABORT_ERROR_NAME
+    error_metadata(error).name == "AbortError"
 }
 
 /// Matches the outer error's diagnostic name, not its code, message, or sources.
 pub fn is_timeout_error(error: &(dyn Error + 'static)) -> bool {
     error_metadata(error).name == TIMEOUT_ERROR_NAME
-}
-
-/// Checks metadata explicitly exposed by a caller's typed diagnostic boundary.
-pub fn is_diagnostic_abort_error(error: &dyn DiagnosticError) -> bool {
-    error.diagnostic_metadata().name == ABORT_ERROR_NAME
-}
-
-/// Matches either name under the generation timeout classifier's ASCII folding.
-pub fn is_abort_or_timeout_name_ignore_ascii_case(name: &str) -> bool {
-    name.eq_ignore_ascii_case(ABORT_ERROR_NAME) || name.eq_ignore_ascii_case(TIMEOUT_ERROR_NAME)
 }
 
 pub fn diagnostic_error_code(error: ErrorInput<'_>) -> &str {
@@ -296,10 +285,9 @@ mod tests {
 
     #[test]
     fn classifies_cancellation_names_without_unwrapping_sources() {
-        const ABORT: [bool; 3] = [true, false, true];
-        const TIMEOUT: [bool; 3] = [false, true, true];
-        const FOLDED_ONLY: [bool; 3] = [false, false, true];
-        const NEITHER: [bool; 3] = [false; 3];
+        const ABORT: [bool; 2] = [true, false];
+        const TIMEOUT: [bool; 2] = [false, true];
+        const NEITHER: [bool; 2] = [false; 2];
 
         let named = |name: &str| NamedError {
             name: name.into(),
@@ -310,7 +298,6 @@ mod tests {
         let rc: Rc<dyn Error> = Rc::new(named("TimeoutError"));
         let boxed_wrapper = Box::new(named("AbortError"));
         let diagnostic = ExplicitDiagnostic("AbortError");
-        let unrelated_diagnostic = ExplicitDiagnostic("TimeoutError");
         let shared_abort = SharedDiagnosticError::from_diagnostic(ExplicitDiagnostic("AbortError"));
         let shared_timeout = share_error(timeout_error());
         let shadowed =
@@ -333,7 +320,7 @@ mod tests {
             false,
             None,
         );
-        let cases: &[(&str, &(dyn Error + 'static), [bool; 3])] = &[
+        let cases: &[(&str, &(dyn Error + 'static), [bool; 2])] = &[
             ("boxed referent", boxed.as_ref(), ABORT),
             ("Rc referent", rc.as_ref(), TIMEOUT),
             ("Box as the error", &boxed_wrapper, NEITHER),
@@ -363,8 +350,8 @@ mod tests {
                 &SourceOnly(timeout_error()),
                 NEITHER,
             ),
-            ("case-folded abort", &named("abortERROR"), FOLDED_ONLY),
-            ("case-folded timeout", &named("TIMEOUTerror"), FOLDED_ONLY),
+            ("case-folded abort", &named("abortERROR"), NEITHER),
+            ("case-folded timeout", &named("TIMEOUTerror"), NEITHER),
             ("similar name", &named("OpenCodeTimeoutError"), NEITHER),
             ("trailing space", &named("AbortError "), NEITHER),
             (
@@ -384,15 +371,8 @@ mod tests {
             ),
         ];
         for &(label, error, expected) in cases {
-            let actual = [
-                is_abort_error(error),
-                is_timeout_error(error),
-                is_abort_or_timeout_name_ignore_ascii_case(error_metadata(error).name),
-            ];
+            let actual = [is_abort_error(error), is_timeout_error(error)];
             assert_eq!(actual, expected, "{label}");
-        }
-        for (error, expected) in [(&diagnostic, true), (&unrelated_diagnostic, false)] {
-            assert_eq!(is_diagnostic_abort_error(error), expected, "{error:?}");
         }
     }
 
