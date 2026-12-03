@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { PIN } from '../bun-version.js';
 import { evidencePath, prepareEvidenceAttempt, writeSuiteReport } from '../suite-evidence.js';
 import { originalTraceCensus } from '../suite-evidence-census.js';
+import { suitesCli } from '../suites-cli.js';
 import { groupTrace, writeTraces } from '../traces.js';
 
 const commit = '0123456789abcdef0123456789abcdef01234567';
@@ -27,6 +28,36 @@ test('writes the selected inputs and outcomes under the tested commit', async ()
 test('rejects abbreviated revisions and output paths in an evidence run', () => {
   expect(() => evidencePath('/repo', 'HEAD')).toThrow('full lowercase Git commit SHA');
   expect(() => evidencePath('/repo', commit, '../bad.md')).toThrow('Markdown filename');
+});
+
+test('accepts only explicitly declared fixture-only suites without launches', async () => {
+  const repo = await mkdtemp(join(tmpdir(), 'garcon-suite-fixture-only-'));
+  try {
+    const dir = join(repo, 'integration-tests/tests/server');
+    const declared = 'tests/server/codex-fixture.test.ts';
+    const undeclared = 'tests/server/undeclared-fixture.test.ts';
+    await mkdir(dir, { recursive: true });
+    const parity = join(repo, 'server/parity');
+    await mkdir(parity, { recursive: true });
+    await mkdir(join(repo, '.github/workflows'), { recursive: true });
+    await writeFile(join(repo, PIN), `bun-version: ${Bun.version}\n`);
+    await writeFile(join(parity, 'trace-unstable.json'), '[]');
+    await writeFile(join(parity, 'known-differences.json'), '[]');
+    await writeFile(join(parity, 'search-rebuild-progress.json'), '[]');
+    await writeFile(join(parity, 'suite-trace-regressions.json'), '{"lanes":{}}');
+    const fixture = "import { expect, test } from 'bun:test'; test('passes', () => expect(true).toBe(true));";
+    const file = (suite: string) => join(repo, 'integration-tests', suite);
+    await writeFile(file(declared), fixture);
+    await writeFile(file(undeclared), fixture);
+    const command = ['--left', 'original,original,original', '--right', 'original,original,original', '--lanes', 'local'];
+    expect(await suitesCli([...command, declared], repo)).toBe(1);
+    expect(await suitesCli([...command, '--allow-fixture-only', declared], repo)).toBe(0);
+    expect(await suitesCli([...command, '--allow-fixture-only', undeclared], repo)).toBe(1);
+    await writeFile(file(declared), fixture + `\nawait Bun.write(process.env.GARCON_TEST_SUITE_LAUNCH_LOG!, 'controller:original\\n');`);
+    expect(await suitesCli([...command, '--allow-fixture-only', declared], repo)).toBe(1);
+  } finally {
+    await rm(repo, { recursive: true, force: true });
+  }
 });
 
 function rawPath(report: string, location: string): string {
