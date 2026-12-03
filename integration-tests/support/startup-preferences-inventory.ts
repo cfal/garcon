@@ -52,6 +52,27 @@ export const STARTUP_PREFERENCES_EXCEPTIONS = {
     status: 500,
     reason: 'The scripted native start fails before preferences are saved; verify no settings write.',
   },
+  absentCodexCli: {
+    kind: 'verified-refusal',
+    suite: 'codex-optional-cli',
+    title: /^Codex auth distinguishes an absent CLI from a failed probe and uses the installed override for device login$/,
+    status: 500,
+    reason: 'The missing CLI prevents the native start; verify the rejected start does not write preferences.',
+  },
+  refusedPiDefaultModel: {
+    kind: 'verified-refusal',
+    suite: 'pi-scripted-model',
+    title: /^Pi against a scripted model > exposes the scripted model in the catalog and rejects the default model$/,
+    status: 500,
+    reason: 'Pi refuses a default model before launching; verify the rejected start does not write preferences.',
+  },
+  oversizedExecutorStart: {
+    kind: 'verified-refusal',
+    suite: 'executor-isolation',
+    title: /^oversized chat input does not interrupt another chat on the executor \(remote-(controller|executor)-dials\)$/,
+    status: 503,
+    reason: 'The executor link refuses the oversized request before sending it; verify no settings write.',
+  },
   beforeSettingsObserver: {
     kind: 'early',
     suite: 'chat-settings-publication',

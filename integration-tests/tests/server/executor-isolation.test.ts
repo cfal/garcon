@@ -100,7 +100,7 @@ for (const backend of remoteBackendsForTrace()) {
           projectPath: fixture.dirs.project, agent: directAgents.anthropic,
         }),
         images: [{ name: 'first.png', data }, { name: 'second.png', data }],
-      }))).toMatchObject({
+      }, 'oversizedExecutorStart'))).toMatchObject({
         status: 503,
         body: { errorCode: 'UNAVAILABLE', error: 'The request is too large to send to the executor.' },
       });

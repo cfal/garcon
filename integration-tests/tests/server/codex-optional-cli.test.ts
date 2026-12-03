@@ -19,9 +19,11 @@ test('Codex auth distinguishes an absent CLI from a failed probe and uses the in
 
     const chatId = fixture.newChatId();
     const cursor = client.markEvents();
-    await rejectionOf(client.startChat(liveCodexStartRequest({
+    expect(await rejectionOf(client.startChat(liveCodexStartRequest({
       chatId, projectPath: executionDirs.project, command: 'Synthetic request.',
-    })));
+    }), 'absentCodexCli'))).toMatchObject({
+      status: 500, body: { errorCode: 'INTERNAL_ERROR', error: 'Internal server error' },
+    });
     expect(await client.waitForTurnTerminal(chatId, undefined, { afterIndex: cursor })).toMatchObject({
       type: 'agent-run-failed', error: expect.stringContaining('GARCON_CODEX_CLI'),
     });
