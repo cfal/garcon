@@ -162,7 +162,7 @@ export class GarconProcess {
         '--port',
         String(options.port ?? 0),
         '--bind-address',
-        '0.0.0.0',
+        '127.0.0.1',
         '--config-dir',
         options.configDir,
         ...workspaceArguments,

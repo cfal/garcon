@@ -61,7 +61,7 @@ function canListen(port: number): Promise<boolean> {
   return new Promise((resolve) => {
     const server = createServer();
     server.once('error', () => resolve(false));
-    server.listen(port, '0.0.0.0', () => server.close(() => resolve(true)));
+    server.listen(port, '127.0.0.1', () => server.close(() => resolve(true)));
   });
 }
 
@@ -124,8 +124,8 @@ export class ExecutorProcess {
     await mkdir(env.TMPDIR, { recursive: true });
     const child = Bun.spawn({
       cmd: [...launch.command,
-        ...(input.connection.kind === 'listen' ? ['--listen', String(input.connection.port)] : []),
-        ...(input.connection.kind === 'listen' && input.connection.bindAddress ? ['--bind-address', input.connection.bindAddress] : []),
+        ...(input.connection.kind === 'listen'
+          ? ['--listen', String(input.connection.port), '--bind-address', input.connection.bindAddress ?? '127.0.0.1'] : []),
         '--no-tls', '--config-dir', input.directories.config,
         '--project-base-dir', input.directories.project],
       cwd: input.repoRoot, env: { ...env, GARCON_CONTROLLER_URL: input.connection.kind === 'dial' ? input.connection.url : '' },
@@ -227,7 +227,7 @@ export class ExecutionBackendFixture {
         const url = await this.#worker.listening();
         this.#workerLaunch = {
           ...this.#workerLaunch,
-          connection: { kind: 'listen', port: Number(new URL(url).port) },
+          connection: { ...connection, port: Number(new URL(url).port) },
         };
       }
     };
