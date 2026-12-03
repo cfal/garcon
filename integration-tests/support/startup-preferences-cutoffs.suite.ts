@@ -5,6 +5,7 @@ import type { SettingsChangedMessage } from '../../contract/ws-events.js';
 import { Deferred, withTimeout } from './deferred.js';
 import { GarconTestClient } from './garcon-client.js';
 import { createIntegrationFixture, type IntegrationFixture } from './integration-fixture.js';
+import { throwingRejectionOf } from './promise-assertions.js';
 
 class HeldSettingsSocket extends EventTarget {
   readonly held = new Deferred<MessageEvent<string>>();
@@ -132,7 +133,7 @@ test('normal teardown rejects a committed frame never delivered to its owning so
     const persisted = await origin.get<RemoteSettingsSnapshot>('/api/v1/app/settings');
     expect(persisted.version).toBe(version);
     expect(persisted.recentAgentSettings[0]?.agentId).toBe(fixture.directAgents.openAi.agentId);
-    await expect(fixture.dispose()).rejects.toThrow(new RegExp(
+    expect(await throwingRejectionOf(fixture.dispose())).toThrow(new RegExp(
       `Startup preferences on socket generation 1:.*timed out.*trace socket 1:.*"persistedVersion":${persisted.version}.*publication not observed`,
     ));
     expect(gated.closeStarted.settled).toBe(true);
