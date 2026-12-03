@@ -62,10 +62,10 @@ fn encode_generation_error(error: &(dyn std::error::Error + 'static)) -> Result<
     let Some(error) = as_domain_error(error) else {
         return Err(CaseError::undeliverable(error.to_string()));
     };
-    Ok(json!({
-        "$":"error", "name": error.kind.name(), "message": error.message,
-        "properties":{"code":error.code.as_str(),"status":error.status,"retryable":error.retryable}
-    }))
+    Err(CaseError::new(error.kind.name(), error.message.as_str())
+        .with_property("code", error.code.as_str())
+        .with_property("status", error.status)
+        .with_property("retryable", error.retryable))
 }
 
 #[test]

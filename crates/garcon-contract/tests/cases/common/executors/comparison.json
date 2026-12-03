@@ -1,0 +1,22 @@
+{
+  "relax": {
+    "parseUpdateExecutorRequest": {
+      "unordered": [
+        "$.connection"
+      ],
+      "reason": "The parser reads a received object by field name; collection order and the sender JSON contract are unchanged."
+    },
+    "parseExecutorSnapshot": {
+      "unordered": [
+        "$"
+      ],
+      "reason": "The parser reads a received object by field name; collection order and the sender JSON contract are unchanged."
+    },
+    "parseExecutors": {
+      "unordered": [
+        "$[*]"
+      ],
+      "reason": "The parser reads a received object by field name; collection order and the sender JSON contract are unchanged."
+    }
+  }
+}

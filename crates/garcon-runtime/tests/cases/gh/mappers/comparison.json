@@ -1,3 +1,11 @@
 {
-  "exactErrorText": ["*"]
+  "relax": {
+    "buildReviewTarget": {
+      "unordered": [
+        "$.viewer",
+        "$.markedComments[*].author"
+      ],
+      "reason": "The parser carries upstream viewer and author records; consumers identify them by named fields."
+    }
+  }
 }

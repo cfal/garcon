@@ -1,4 +1,19 @@
 {
-  "exactErrorText": ["*"],
-  "legacyReturnedErrors": ["new AuthValidationError"]
+  "relax": {
+    "parseAuthSessionResponse": {
+      "unordered": ["$"],
+      "reason": "The browser consumes decoded credentials and user fields by name; this is not the HTTP response serializer."
+    },
+    "parseAuthStatusResponse": {
+      "unordered": ["$"],
+      "reason": "The browser reads decoded authentication status fields by name and does not serialize the DTO."
+    },
+    "parseAuthUserResponse": {
+      "unordered": ["$"],
+      "reason": "The browser reads the decoded user fields by name and does not serialize the DTO."
+    }
+  },
+  "legacyReturnedErrors": [
+    "new AuthValidationError"
+  ]
 }

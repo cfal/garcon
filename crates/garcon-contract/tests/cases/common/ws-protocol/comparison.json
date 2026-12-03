@@ -1,0 +1,14 @@
+{
+  "relax": {
+    "parsePrimaryWsClientMessage": {
+      "errorName": true,
+      "errorMessage": true,
+      "reason": "No production caller uses this wrapper. The controller socket parser and its published fault remain exact."
+    },
+    "parsePrimaryWsServerMessage": {
+      "errorName": true,
+      "errorMessage": true,
+      "reason": "No production caller uses this wrapper. The browser socket parser and its diagnostics remain exact."
+    }
+  }
+}

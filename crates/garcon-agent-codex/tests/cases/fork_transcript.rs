@@ -12,7 +12,7 @@ use garcon_js::{
     date_parse::date_parse,
     json::{Opaque, as_number},
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 
 #[test]
 fn fork_target_paths_match_bun_date_and_path_rules() {
@@ -23,7 +23,7 @@ fn fork_target_paths_match_bun_date_and_path_rules() {
                 return Err(CaseError::unhandled(function));
             }
             let arg = &args[0];
-            Ok(outcome(
+            outcome(
                 create_codex_fork_target_path(ForkJsonlTargetPathInput {
                     source_path: text(function, Some(&arg["sourcePath"]))?.unwrap().into(),
                     target_agent_session_id: text(function, Some(&arg["targetAgentSessionId"]))?
@@ -35,7 +35,7 @@ fn fork_target_paths_match_bun_date_and_path_rules() {
                         .unwrap_or(i64::MAX),
                 })
                 .map(Value::String),
-            ))
+            )
         },
     );
 }
@@ -50,10 +50,10 @@ fn rollout_fork_entry_rewrites_match_bun() {
             }
             let entry = Opaque::from_value(unknown(function, args.first())?.into_owned());
             let context = unknown(function, args.get(1))?;
-            Ok(outcome(
+            outcome(
                 rewrite_codex_fork_transcript_entry(&entry, &fork_context(&context))
                     .map(|result| value_for_rewrite(result, entry)),
-            ))
+            )
         },
     );
 }
@@ -81,7 +81,7 @@ fn stateful_fork_rewrites_preserve_selected_message_prefixes() {
                         .map(|result| value_for_rewrite(result, entry))
                 })
                 .collect::<ExecutorResult<Vec<_>>>();
-            Ok(outcome(rewritten.map(Value::Array)))
+            outcome(rewritten.map(Value::Array))
         },
     );
 }
@@ -102,6 +102,6 @@ fn value_for_rewrite(rewrite: ForkEntryRewrite, entry: Opaque) -> Value {
     }
 }
 
-fn outcome(result: ExecutorResult<Value>) -> Value {
-    result.unwrap_or_else(|error| json!({"$":"error", "name":error_metadata(error.as_ref()).name, "message":error.to_string(), "properties":{}}))
+fn outcome(result: ExecutorResult<Value>) -> Result<Value, CaseError> {
+    result.map_err(|error| CaseError::new(error_metadata(error.as_ref()).name, error.to_string()))
 }

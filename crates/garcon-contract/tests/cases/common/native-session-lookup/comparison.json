@@ -1,4 +1,5 @@
 {
-  "exactErrorText": ["parseNativeSessionId", "parseNativeSessionLookupRequest"],
-  "legacyReturnedErrors": ["new NativeSessionLookupValidationError"]
+  "legacyReturnedErrors": [
+    "new NativeSessionLookupValidationError"
+  ]
 }

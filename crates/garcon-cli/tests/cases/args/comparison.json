@@ -1,3 +1,10 @@
 {
-  "exactErrorText": ["*"]
+  "relax": {
+    "parseCliArgs": {
+      "unordered": [
+        "$"
+      ],
+      "reason": "Private dispatch result; the CLI branches on the command and reads named arguments, not their order."
+    }
+  }
 }

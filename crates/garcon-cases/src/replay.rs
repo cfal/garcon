@@ -6,7 +6,7 @@ use std::path::Path;
 use serde_json::{Map, Value, json};
 
 use crate::compare::{self, Difference};
-use crate::comparison_policy::ComparisonPolicy;
+use crate::comparison_policy::{ComparisonPolicy, Relaxation};
 use crate::manifest::{self, RecordedCase};
 use crate::markers;
 
@@ -142,11 +142,24 @@ fn check_result(
     policy: &ComparisonPolicy,
     known_differences: &mut usize,
 ) -> Option<Difference> {
-    let legacy_return = policy.legacy_returns_error(&case.function);
+    let legacy_return = policy.legacy_returned_errors.contains(&case.function);
     let (expected, expected_rejected) = recorded_outcome(&case.result, legacy_return);
-    let original_kind = outcome_difference(&expected, expected_rejected, rejected, true);
+    let compare_original = || {
+        outcome_difference(&expected, expected_rejected, rejected, true).or_else(|| {
+            let relaxation = policy.relaxation(&case.function);
+            let expected = rejection_fields(&expected, expected_rejected, relaxation);
+            let actual = rejection_fields(actual, rejected, relaxation);
+            compare::first_difference(&expected, &actual).or_else(|| {
+                compare::ordered_result_difference(
+                    &expected,
+                    &actual,
+                    relaxation.map(|rule| &rule.unordered),
+                )
+            })
+        })
+    };
     if let Some(known) = &case.known {
-        if original_kind.is_none() && compare::first_difference(&expected, actual).is_none() {
+        if compare_original().is_none() {
             return Some(Difference {
                 path: "$.result".to_owned(),
                 kind: "stale-known-difference",
@@ -164,23 +177,7 @@ fn check_result(
         *known_differences += 1;
         return None;
     }
-    if let Some(difference) = original_kind {
-        return Some(in_case(difference));
-    }
-    let keep_text = policy.keeps_error_text(&case.function);
-    let expected = rejection_fields(&expected, expected_rejected, keep_text);
-    let actual = rejection_fields(actual, rejected, keep_text);
-    compare::first_difference(&expected, &actual)
-        .or_else(|| {
-            if policy.orders_result(&case.function) {
-                compare::ordered_result_difference(&expected, &actual, |field| {
-                    policy.orders_fields_below(&case.function, field)
-                })
-            } else {
-                None
-            }
-        })
-        .map(in_case)
+    compare_original().map(in_case)
 }
 
 fn recorded_outcome(result: &Value, legacy_return: bool) -> (Cow<'_, Value>, bool) {
@@ -214,14 +211,24 @@ fn outcome_difference(
     })
 }
 
-fn rejection_fields(result: &Value, rejected: bool, keep_text: bool) -> Cow<'_, Value> {
-    if rejected && markers::kind(result) == Some("error") {
+fn rejection_fields<'a>(
+    result: &'a Value,
+    rejected: bool,
+    relaxation: Option<&Relaxation>,
+) -> Cow<'a, Value> {
+    if let Some(rule) = relaxation
+        && rejected
+        && markers::kind(result) == Some("error")
+        && (rule.error_name || rule.error_message)
+    {
         let mut fields = result
             .as_object()
             .expect("error marker is an object")
             .clone();
-        fields.shift_remove("name");
-        if !keep_text {
+        if rule.error_name {
+            fields.shift_remove("name");
+        }
+        if rule.error_message {
             fields.shift_remove("message");
         }
         Cow::Owned(Value::Object(fields))
@@ -250,8 +257,16 @@ where
     for case in &recording.cases {
         let difference = match dispatch(&case.function, &case.args) {
             Ok(value) => {
-                // Some dispatchers build the legacy rejection marker directly.
-                let (value, rejected) = recorded_outcome(&value, false);
+                let rejected = markers::kind(&value) == Some("error")
+                    && recording
+                        .policy
+                        .legacy_encoded_rejections
+                        .contains(&case.function);
+                let value = if markers::kind(&value) == Some("returned-error") {
+                    recorded_outcome(&value, true).0
+                } else {
+                    Cow::Borrowed(&value)
+                };
                 check_result(
                     case,
                     &value,
@@ -378,9 +393,8 @@ fn render(report: &Report<'_>) -> String {
 
 /// Calls `dispatch` for every recorded case of `cases_dir` with the case's
 /// function name and arguments, and compares what it returns with the
-/// recorded result. Objects are unordered by default; rejection diagnostics
-/// compare domain fields, not engine names or messages. A corpus can opt into
-/// result key order or exact error text in `comparison.json`. Prints the first
+/// recorded result. Object order and rejection diagnostics are exact by default.
+/// A corpus can register scoped relaxations in `comparison.json`. Prints the first
 /// difference of each failing case and groups differences by path and kind,
 /// then panics unless every case matches. An approved `known-differences.jsonl`
 /// entry must match the port's result exactly and fails if the result matches
@@ -437,10 +451,112 @@ mod tests {
     }
 
     #[test]
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "test vectors are already in recording form"
+    )]
+    fn shared_comparison_vectors() {
+        let fixture: Value = serde_json::from_str(include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../../parity/src/__tests__/fixtures/unit-comparison.json"
+        )))
+        .unwrap();
+        let vectors = fixture["vectors"].as_array().unwrap();
+        let cases: Vec<_> = vectors
+            .iter()
+            .map(|v| {
+                (
+                    v["fn"].as_str().unwrap(),
+                    json!([v["actual"]]),
+                    v["expected"].clone(),
+                )
+            })
+            .collect();
+        let (dir, _) = recording(&cases);
+        let recording = policy(dir.path(), &fixture["policy"]);
+        let report = check(&recording, &mut |_, args| {
+            let value = &args[0];
+            if markers::kind(value) == Some("rejection") {
+                let mut error = CaseError::new(
+                    value["name"].as_str().unwrap(),
+                    value["message"].as_str().unwrap(),
+                );
+                for (key, value) in value["properties"].as_object().unwrap() {
+                    error = error.with_property(key, value.clone());
+                }
+                Err(error)
+            } else {
+                Ok(value.clone())
+            }
+        });
+        for (case, vector) in recording.cases.iter().zip(vectors) {
+            let received = report
+                .failures
+                .iter()
+                .find(|failure| failure.case.id == case.id)
+                .map(|failure| {
+                    json!([
+                        format!(
+                            "${}",
+                            failure.difference.path.strip_prefix("$.result").unwrap()
+                        ),
+                        failure.difference.kind
+                    ])
+                });
+            assert_eq!(
+                received.unwrap_or(Value::Null),
+                vector["difference"],
+                "{}",
+                vector["id"]
+            );
+        }
+        for vector in fixture["selectorVectors"].as_array().unwrap() {
+            let (dir, _) = self::recording(&[("f", json!([]), vector["result"].clone())]);
+            std::fs::write(
+                dir.path().join("comparison.json"),
+                vector["policy"].as_str().unwrap(),
+            )
+            .unwrap();
+            let loaded = manifest::read(dir.path());
+            if let Some(expected) = vector["error"].as_str() {
+                assert!(
+                    matches!(loaded, Err(ref error) if error.contains(expected)),
+                    "{vector}"
+                );
+            } else {
+                assert!(loaded.unwrap().policy.relaxation("f").is_some(), "{vector}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_legacy_error_marker_in_ok_is_not_an_unregistered_rejection() {
+        let error = json!({"$":"error", "name":"Error", "message":"bad", "properties":{}});
+        let (dir, strict) = recording(&[("parse", json!([]), error.clone())]);
+        assert_eq!(
+            check(&strict, &mut |_, _| Ok(error.clone())).failures[0]
+                .difference
+                .kind,
+            "type"
+        );
+        let legacy = policy(dir.path(), &json!({"legacyEncodedRejections":["parse"]}));
+        assert_eq!(
+            check(&legacy, &mut |_, _| Ok(error.clone())).stats.passed,
+            1
+        );
+    }
+
+    #[test]
     fn replay_compares_objects_structurally_and_arrays_in_order() {
-        let (_dir, recording) = recording(
+        let (dir, _) = recording(
             &["reordered", "missing", "extra", "changed", "array"]
                 .map(|function| (function, json!([]), json!({"z": [1, 2], "a": 3}))),
+        );
+        let recording = policy(
+            dir.path(),
+            &json!({
+                "relax": {"reordered": {"unordered": ["$"], "reason": "Private DTO."}}
+            }),
         );
         let report = check(&recording, &mut |function, _| {
             Ok(match function {
@@ -476,9 +592,15 @@ mod tests {
             "$": "error", "name": "TypeError", "message": "Bun parser diagnostic",
             "properties": {"code": "INVALID", "status": 400},
         });
-        let (_dir, recording) = recording(
+        let (dir, _) = recording(
             &["equivalent", "code", "status", "returned"]
                 .map(|function| (function, json!([]), original.clone())),
+        );
+        let rule =
+            json!({"errorName": true, "errorMessage": true, "reason": "Private diagnostic."});
+        let recording = policy(
+            dir.path(),
+            &json!({"relax": {"equivalent": rule, "code": rule, "status": rule}}),
         );
         let report = check(&recording, &mut |function, _| {
             if function == "returned" {
@@ -516,12 +638,11 @@ mod tests {
     }
 
     #[test]
-    fn replay_reports_marked_key_order_after_checking_values() {
-        let (dir, _) = recording(&[
+    fn replay_reports_key_order_after_checking_values() {
+        let (_dir, recording) = recording(&[
             ("orderOnly", json!([]), json!({"z": 1, "a": 2})),
             ("valueAndOrder", json!([]), json!({"z": 1, "a": 2})),
         ]);
-        let recording = policy(dir.path(), &json!({"orderedResults": ["*"]}));
         let report = super::check(
             &recording,
             &mut |function, _| {
@@ -538,31 +659,37 @@ mod tests {
 
     #[test]
     #[should_panic(expected = "FAIL parse#0 at $.result.items[0] (key-order)")]
-    fn marked_replay_rejects_out_of_order_integer_keys_in_nested_serialized_results() {
+    fn replay_rejects_out_of_order_integer_keys_in_nested_serialized_results() {
         let (dir, _) = recording(&[(
             "parse",
             json!([]),
             json!({"items": [{"2": 2, "11": 11, "a": 0}]}),
         )]);
-        policy(dir.path(), &json!({"orderedResults": ["parse"]}));
         replay(dir.path(), |_, _| {
             Ok(json!({"items": [{"11": 11, "2": 2, "a": 0}]}))
         });
     }
 
     #[test]
-    fn an_order_marker_only_applies_to_its_function() {
+    fn a_relaxation_only_applies_to_its_function_and_deleting_it_restores_strictness() {
         let (dir, _) = recording(&[
             ("ordered", json!([]), json!({"rows": [{"z": 1, "a": 2}]})),
             ("unordered", json!([]), json!({"rows": [{"z": 1, "a": 2}]})),
         ]);
-        let recording = policy(dir.path(), &json!({"orderedResults": ["ordered"]}));
-        let report = check(&recording, &mut |_, _| {
-            Ok(json!({"rows": [{"a": 2, "z": 1}]}))
-        });
+        let mut actual = |_: &str, _: &[Value]| Ok(json!({"rows": [{"a": 2, "z": 1}]}));
+        let metadata = policy(
+            dir.path(),
+            &json!({"relax": {
+                "unordered": {"unordered":["$.rows[*]"], "reason": "Private DTO."}
+            }}),
+        );
+        let report = check(&metadata, &mut actual);
         assert_eq!(report.stats.passed, 1);
         assert_eq!(report.failures[0].case.function, "ordered");
         assert_eq!(report.failures[0].difference.path, "$.result.rows[0]");
+        std::fs::remove_file(dir.path().join("comparison.json")).unwrap();
+        let strict = manifest::read(dir.path()).unwrap();
+        assert_eq!(check(&strict, &mut actual).failures.len(), 2);
     }
 
     #[test]
@@ -587,8 +714,7 @@ mod tests {
         let recording = policy(
             dir.path(),
             &json!({
-                "orderedResults": ["envelope"],
-                "unorderedResultFields": {"envelope": ["receipt"]}
+                "relax": {"envelope": {"unordered": ["$.receipt"], "reason": "Caller-owned DTO."}}
             }),
         );
         let report = check(&recording, &mut |_, args| {
@@ -608,16 +734,16 @@ mod tests {
         let (dir, _) = recording(&[("parse", json!([]), json!("serialized text"))]);
         std::fs::write(
             dir.path().join("comparison.json"),
-            r#"{"orderedResults":["parse"]}"#,
+            r#"{"relax":{"parse":{"unordered":["$"],"reason":"Test fixture."}}}"#,
         )
         .unwrap();
         assert!(matches!(manifest::read(dir.path()), Err(error)
-            if error.contains("orderedResults: no applicable result for parse")));
+            if error.contains("relax: no orderable result for parse")));
     }
 
     #[test]
     fn serialized_json_and_nested_error_values_do_not_get_relaxed() {
-        let (_dir, recording) = recording(&[
+        let (dir, _) = recording(&[
             ("bytes", json!([]), json!(r#"{"z":1,"a":2}"#)),
             (
                 "nested",
@@ -627,6 +753,12 @@ mod tests {
                 }}),
             ),
         ]);
+        let recording = policy(
+            dir.path(),
+            &json!({"relax": {
+                "nested": {"errorMessage": true, "reason": "Only the outer message is private."}
+            }}),
+        );
         let report = check(&recording, &mut |function, _| {
             if function == "bytes" {
                 return Ok(json!(r#"{"a":2,"z":1}"#));
@@ -844,6 +976,52 @@ mod tests {
     }
 
     #[test]
+    fn a_strict_key_order_difference_can_be_approved_but_becomes_stale_if_relaxed() {
+        let (directory, _) = recording(&[("f", json!([]), json!({"z": 1, "a": 2}))]);
+        let approved = approval(
+            directory.path(),
+            &json!({"fn": "f", "args": [], "result": {"a": 2, "z": 1}, "reason": "synthetic fixture"}),
+        );
+        let mut port = |_: &str, _: &[Value]| Ok(json!({"a": 2, "z": 1}));
+        assert_eq!(check(&approved, &mut port).stats.known_differences, 1);
+
+        let relaxed = policy(
+            directory.path(),
+            &json!({"relax": {"f": {"unordered": ["$"], "reason": "Private DTO."}}}),
+        );
+        assert_eq!(
+            check(&relaxed, &mut port).failures[0].difference.kind,
+            "stale-known-difference"
+        );
+    }
+
+    #[test]
+    fn an_approval_of_only_a_relaxed_rejection_diagnostic_is_stale() {
+        let (directory, _) = recording(&[(
+            "f",
+            json!([]),
+            json!({"$": "error", "name": "TypeError", "message": "original", "properties": {}}),
+        )]);
+        let strict = approval(
+            directory.path(),
+            &json!({"fn": "f", "args": [], "result": {"$": "error", "name": "Error", "message": "new", "properties": {}}, "reason": "synthetic fixture"}),
+        );
+        let mut port = |_: &str, _: &[Value]| Err(CaseError::new("Error", "new"));
+        assert_eq!(check(&strict, &mut port).stats.known_differences, 1);
+
+        let relaxed = policy(
+            directory.path(),
+            &json!({"relax": {"f": {
+                "errorName": true, "errorMessage": true, "reason": "Private diagnostic."
+            }}}),
+        );
+        assert_eq!(
+            check(&relaxed, &mut port).failures[0].difference.kind,
+            "stale-known-difference"
+        );
+    }
+
+    #[test]
     fn an_approval_without_a_recorded_case_fails_to_load() {
         let (directory, _) = recording(&[("f", json!([1]), json!("original"))]);
         std::fs::write(
@@ -912,7 +1090,12 @@ mod tests {
             "properties": { "code": "E_X", "status": 404 },
         });
         let (directory, _) = recording(&[("f", json!([1]), thrown)]);
-        let recording = policy(directory.path(), &json!({"exactErrorText": ["f"]}));
+        let recording = policy(
+            directory.path(),
+            &json!({"relax": {
+                "f": {"errorName": true, "reason": "Callers display only the message."}
+            }}),
+        );
         let same = || {
             CaseError::new("DomainError", "nope")
                 .with_property("code", "E_X")

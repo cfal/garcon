@@ -1,12 +1,14 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { chmod, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, join, relative, resolve } from 'node:path';
 import { sameJson, writeCases, type CaptureRecord, type GuardSpec, type JsonArgument, type RecordedCase } from '../unit/cases.js';
 import { encodeString } from '../unit/encode.js';
 import { askGuards, captureTests, evaluateInputs, recordUnit, type Input } from '../unit/record.js';
+import { compareUnitOutcome, readComparisonPolicy } from '../unit/comparison.js';
 import { replayCases, replayUnit } from '../unit/replay.js';
 import { MAX_VARIANTS_PER_FUNCTION } from '../unit/traps.js';
+import type { Json } from '../wildcard.js';
 import { isLabel, isTag } from './fixtures/unit/typed.js';
 
 const repoRoot = resolve(import.meta.dir, '../../..');
@@ -466,6 +468,42 @@ describe('a guard', () => {
 });
 
 describe('replayUnit', () => {
+  test('shared comparison vectors', async () => {
+    const directory = await temporary();
+    const comparisonVectors: {
+      policy: Json;
+      vectors: { id: string; fn: string; expected: Json; actual: Json; difference: [string, string] | null }[];
+      selectorVectors: { result: Json; policy: string; error: string | null }[];
+    } = JSON.parse(await readFile(new URL('./fixtures/unit-comparison.json', import.meta.url), 'utf8'));
+    const cases = comparisonVectors.vectors.map(({ id, fn, expected }) =>
+      ({ id, fn, args: [], result: expected, origin: 'test' }));
+    await writeFile(join(directory, 'comparison.json'), JSON.stringify(comparisonVectors.policy));
+    const policy = await readComparisonPolicy(directory, cases);
+    for (const [index, vector] of comparisonVectors.vectors.entries()) {
+      const difference = compareUnitOutcome(cases[index]!, vector.actual, policy);
+      expect(difference && [difference.path, difference.kind], vector.id).toEqual(vector.difference);
+    }
+    for (const vector of comparisonVectors.selectorVectors) {
+      await writeFile(join(directory, 'comparison.json'), vector.policy);
+      const parsed = readComparisonPolicy(directory, [{ id: 'f#0', fn: 'f', args: [], result: vector.result, origin: 'test' }]);
+      if (vector.error === null) {
+        expect((await parsed).relax?.has('f')).toBe(true);
+      } else {
+        await expect(parsed).rejects.toThrow(vector.error);
+      }
+    }
+  });
+
+  test('original replay requires the recorded JavaScript boundary markers', () => {
+    const undefinedMarker = { $: 'undefined' };
+    const boundary = (expected: Json, actual: Json) => compareUnitOutcome(
+      { id: 'echo#0', fn: 'echo', args: [], result: expected, origin: 'test' }, actual, {},
+    );
+    expect(boundary({ optional: undefinedMarker }, {})?.path).toBe('$.optional');
+    expect(boundary([undefinedMarker], [null])?.path).toBe('$[0]');
+    expect(boundary({ $: 'number', value: '-0' }, 0)?.path).toBe('$');
+  });
+
   test('compares rejections by their domain fields, not their engine text or name', async () => {
     const directory = await temporary();
     const original = { $: 'error', name: 'TypeError', message: 'engine text', properties: { code: 'E_X', status: 418 } };
@@ -474,13 +512,15 @@ describe('replayUnit', () => {
       { id: 'reject#1', fn: 'reject', args: ['E_X'], result: { ...original, properties: { ...original.properties, code: 'E_WRONG' } }, origin: 'test' },
       { id: 'reject#2', fn: 'reject', args: ['E_X'], result: 'accepted', origin: 'test' },
     ], { module: fixture('functions.ts'), tests: [], inputs: null, guards: [], jsonArguments: [], bunVersion, notCaptured: [] });
+    const metadata = join(directory, 'comparison.json');
+    await writeFile(metadata, '{"relax":{"reject":{"errorName":true,"errorMessage":true,"reason":"Private diagnostic."}}}');
     expect((await replayUnit(repoRoot, directory)).cases.map((entry) => entry.difference?.path ?? null))
       .toEqual([null, '$.properties.code', '$']);
-    await writeFile(join(directory, 'comparison.json'), '{"exactErrorText":["reject"]}');
+    await rm(metadata);
     expect((await replayUnit(repoRoot, directory)).cases[0]?.difference?.path).toBe('$.message');
   });
 
-  test('compares values and array order, and checks object order for marked results only', async () => {
+  test('compares values and array order, and relaxes object order only for registered functions', async () => {
     const directory = await temporary();
     const original = { z: [1, 2], a: 3 };
     await writeCases(directory, [
@@ -490,12 +530,14 @@ describe('replayUnit', () => {
       { id: 'echo#3', fn: 'echo', args: [{ a: 4, z: [1, 2] }], result: original, origin: 'test' },
       { id: 'echo#4', fn: 'echo', args: [{ a: 3, z: [2, 1] }], result: original, origin: 'test' },
     ], { module: fixture('functions.ts'), tests: [], inputs: null, guards: [], jsonArguments: [], bunVersion, notCaptured: [] });
+    const metadata = join(directory, 'comparison.json');
+    await writeFile(metadata, '{"relax":{"echo":{"unordered":["$"],"reason":"Private DTO."}}}');
     expect((await replayUnit(repoRoot, directory)).cases.map((entry) => entry.difference?.path ?? null))
       .toEqual([null, '$.a', '$.b', '$.a', '$.z[0]']);
-    await writeFile(join(directory, 'comparison.json'), '{"orderedResults":["echo"]}');
-    expect((await replayUnit(repoRoot, directory)).cases[0]?.difference?.kind).toBe('order');
-    await writeFile(join(directory, 'comparison.json'), '{"orderedResults":["gone"]}');
-    await expect(replayUnit(repoRoot, directory)).rejects.toThrow('orderedResults: no applicable result for gone');
+    await rm(metadata);
+    expect((await replayUnit(repoRoot, directory)).cases[0]?.difference?.kind).toBe('key-order');
+    await writeFile(metadata, '{"relax":{"gone":{"unordered":["$"],"reason":"Private DTO."}}}');
+    await expect(replayUnit(repoRoot, directory)).rejects.toThrow('relax: no orderable result for gone');
   });
 
   test('does not treat a returned Error as a rejection with the same fields', async () => {
@@ -520,7 +562,7 @@ describe('replayUnit', () => {
       { id: 'echo#1', fn: 'echo', args: [{ receipt: { z: 1, a: 2 }, id: 5 }], result, origin: 'test' },
       { id: 'echo#2', fn: 'echo', args: [{ id: 5, receipt: { a: 3, z: 1 } }], result, origin: 'test' },
     ], { module: fixture('functions.ts'), tests: [], inputs: null, guards: [], jsonArguments: [], bunVersion, notCaptured: [] });
-    await writeFile(join(directory, 'comparison.json'), '{"orderedResults":["echo"],"unorderedResultFields":{"echo":["receipt"]}}');
+    await writeFile(join(directory, 'comparison.json'), '{"relax":{"echo":{"unordered":["$.receipt"],"reason":"Caller-owned DTO."}}}');
     expect((await replayUnit(repoRoot, directory)).cases.map((entry) => entry.difference?.path ?? null))
       .toEqual([null, '$', '$.receipt.a']);
   });

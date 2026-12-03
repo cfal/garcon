@@ -13,7 +13,7 @@ use garcon_contract::usage::UsageReadRequest;
 use garcon_interface::errors::AgentIntegrationError;
 use garcon_js::{Number, date_parse::date_parse, json::from_slice};
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde_json::Value;
 
 fn wire<T: Serialize>(value: T) -> Value {
     from_slice(&serde_json::to_vec(&value).unwrap()).unwrap()
@@ -144,22 +144,21 @@ fn usage_aggregate_counts_match_the_wire_boundary() {
                     dedupe_key: None,
                 });
             }
-            Ok(
-                match runtime.block_on(async {
-                    usage
-                        .finish(&mut EventLoopSteps::new("usage-aggregation-test"), None)
-                        .await
-                }) {
-                    Ok(result) => wire(result),
-                    Err(error) => {
-                        let error = error
-                            .downcast_ref::<AgentIntegrationError>()
-                            .expect("typed usage report error");
-                        json!({"$":"error","name":"AgentIntegrationError","message":error.message,
-                    "properties":{"code":error.code.as_str(),"retryable":error.retryable}})
-                    }
-                },
-            )
+            match runtime.block_on(async {
+                usage
+                    .finish(&mut EventLoopSteps::new("usage-aggregation-test"), None)
+                    .await
+            }) {
+                Ok(result) => Ok(wire(result)),
+                Err(error) => {
+                    let error = error
+                        .downcast_ref::<AgentIntegrationError>()
+                        .expect("typed usage report error");
+                    Err(CaseError::new("AgentIntegrationError", &error.message)
+                        .with_property("code", error.code.as_str())
+                        .with_property("retryable", error.retryable))
+                }
+            }
         },
     );
 }

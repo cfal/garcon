@@ -1,0 +1,10 @@
+{
+  "relax": {
+    "convertFactoryToolUse": {
+      "unordered": [
+        "$.fields.todos[*]"
+      ],
+      "reason": "The shared parser reconstructs this nested DTO; readers consume named fields and not the fixture property order."
+    }
+  }
+}

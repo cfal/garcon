@@ -1,7 +1,16 @@
 {
-  "orderedResults": ["*"],
-  "unorderedResultFields": {
-    "startJsonEnvelope": ["turnReceipt"],
-    "resumeJsonEnvelope": ["turnReceipt"]
+  "relax": {
+    "startJsonEnvelope": {
+      "unordered": [
+        "$.turnReceipt"
+      ],
+      "reason": "The fixture passes through a caller-supplied receipt before parsing; actual CLI callers use the shared receipt parser."
+    },
+    "resumeJsonEnvelope": {
+      "unordered": [
+        "$.turnReceipt"
+      ],
+      "reason": "The fixture passes through a caller-supplied receipt before parsing; actual CLI callers use the shared receipt parser."
+    }
   }
 }

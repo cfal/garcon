@@ -1,3 +1,7 @@
 {
-  "exactErrorText": ["parseConnectionUrl", "validateExecutorSocketUrl"]
+  "legacyEncodedRejections": [
+    "executorConnectionUrl",
+    "parseConnectionUrl",
+    "validateExecutorSocketUrl"
+  ]
 }

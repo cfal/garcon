@@ -1,3 +1,5 @@
 {
-  "legacyReturnedErrors": ["new GitServiceError"]
+  "legacyReturnedErrors": [
+    "new GitServiceError"
+  ]
 }

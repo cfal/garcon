@@ -1,0 +1,7 @@
+{
+  "legacyEncodedRejections": [
+    "createNativeSeedReceipt",
+    "retargetNativeSeedReceipt",
+    "receiptForCarriedContext"
+  ]
+}

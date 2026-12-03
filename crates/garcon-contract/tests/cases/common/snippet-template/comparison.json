@@ -1,4 +1,10 @@
 {
-  "exactErrorText": ["expandScheduledSnippetTemplate", "expandSnippetTemplate"],
-  "legacyReturnedErrors": ["new SnippetExpansionError", "new ScheduledSnippetBoundaryError"]
+  "legacyReturnedErrors": [
+    "new SnippetExpansionError",
+    "new ScheduledSnippetBoundaryError"
+  ],
+  "legacyEncodedRejections": [
+    "expandSnippetTemplate",
+    "expandScheduledSnippetTemplate"
+  ]
 }

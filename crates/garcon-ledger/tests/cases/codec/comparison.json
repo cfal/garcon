@@ -1,0 +1,11 @@
+{
+  "legacyEncodedRejections": [
+    "decodeLedgerRow",
+    "decodeStoredLedgerRow",
+    "decodeClonedStoredRows",
+    "parseLedgerCliRowNoticeDetail",
+    "fingerprintDecodedCliRow",
+    "parseLedgerPreambleSelectionChangedNoticeDetail",
+    "transcriptViewId"
+  ]
+}

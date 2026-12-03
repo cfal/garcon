@@ -1,3 +1,6 @@
 {
-  "exactErrorText": ["*"]
+  "legacyEncodedRejections": [
+    "resolveAuthMethod",
+    "antigravityPrompt"
+  ]
 }

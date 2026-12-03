@@ -1,5 +1,11 @@
 {
-  "orderedResults": ["parseControllerCliRequest", "parseCliHttpResponse"],
-  "exactErrorText": ["*"],
-  "legacyReturnedErrors": ["cliRequestTooLarge"]
+  "legacyReturnedErrors": [
+    "cliRequestTooLarge"
+  ],
+  "legacyEncodedRejections": [
+    "cliRoute",
+    "cliOperation",
+    "parseControllerCliRequest",
+    "parseCliHttpResponse"
+  ]
 }

@@ -44,7 +44,7 @@ export function hasWildcard(value: string): boolean {
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
-type DifferenceKind = 'value' | 'type' | 'missing' | 'extra' | 'length' | 'order';
+type DifferenceKind = 'value' | 'type' | 'missing' | 'extra' | 'length' | 'order' | 'key-order';
 
 export interface Difference {
   path: string;

@@ -1,0 +1,10 @@
+{
+  "relax": {
+    "runtimeOptions": {
+      "unordered": [
+        "$"
+      ],
+      "reason": "In-process provider options; consumers read named fields rather than serializing the object."
+    }
+  }
+}

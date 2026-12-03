@@ -1,0 +1,9 @@
+{
+  "relax": {
+    "garconInitializeParams": {
+      "errorName": true,
+      "errorMessage": true,
+      "reason": "Only trap inputs pass null; ACP startup supplies typed options or omits them. No caller branches on or publishes that engine exception."
+    }
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "relax": {
+    "normalizeCodexJsonlEntry": {
+      "unordered": [
+        "$.canonical[*].fields.questions[*]"
+      ],
+      "reason": "The shared parser reconstructs this nested DTO; readers consume named fields and not the fixture property order."
+    }
+  },
+  "legacyEncodedRejections": [
+    "normalizeCodexJsonlEntry"
+  ]
+}

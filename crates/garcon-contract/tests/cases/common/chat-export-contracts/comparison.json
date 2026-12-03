@@ -1,3 +1,5 @@
 {
-  "legacyReturnedErrors": ["new TranscriptExportContractError"]
+  "legacyReturnedErrors": [
+    "new TranscriptExportContractError"
+  ]
 }

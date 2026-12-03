@@ -1,4 +1,5 @@
 {
-  "exactErrorText": ["parseChatSnapshotResponse"],
-  "legacyReturnedErrors": ["new ChatSnapshotContractError"]
+  "legacyReturnedErrors": [
+    "new ChatSnapshotContractError"
+  ]
 }

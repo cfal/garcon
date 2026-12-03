@@ -1,4 +1,8 @@
 {
-  "exactErrorText": ["expandTemplate"],
-  "legacyReturnedErrors": ["new TemplateExpansionTooLongError"]
+  "legacyReturnedErrors": [
+    "new TemplateExpansionTooLongError"
+  ],
+  "legacyEncodedRejections": [
+    "expandTemplate"
+  ]
 }

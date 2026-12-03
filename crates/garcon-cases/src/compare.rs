@@ -6,6 +6,7 @@
 //! `[..hex:44]` matches exactly 44 lowercase hexadecimal characters.
 
 use serde_json::{Map, Number, Value};
+use std::collections::HashSet;
 
 use crate::markers;
 
@@ -66,7 +67,7 @@ fn child_path(path: &str, key: &str) -> String {
     if is_identifier(key) {
         format!("{path}.{key}")
     } else {
-        format!("{path}[{key:?}]")
+        format!("{path}[{}]", Value::String(key.to_owned()))
     }
 }
 
@@ -250,23 +251,27 @@ pub fn first_difference_exact(expected: &Value, actual: &Value) -> Option<Differ
 
 /// Compares the serialized object order after structural comparison passed.
 pub(crate) fn first_key_order_difference(expected: &Value, actual: &Value) -> Option<Difference> {
-    ordered_result_difference(expected, actual, |_| true)
+    ordered_result_difference(expected, actual, None)
 }
 
 pub(crate) fn ordered_result_difference(
     expected: &Value,
     actual: &Value,
-    orders_fields_below: impl Fn(&str) -> bool,
+    unordered: Option<&HashSet<String>>,
 ) -> Option<Difference> {
-    compare_key_order(expected, actual, "$", &orders_fields_below)
+    compare_key_order(expected, actual, "$", "$", unordered)
 }
 
 fn compare_key_order(
     expected: &Value,
     actual: &Value,
     path: &str,
-    orders_fields_below: &impl Fn(&str) -> bool,
+    pattern: &str,
+    unordered: Option<&HashSet<String>>,
 ) -> Option<Difference> {
+    if unordered.is_some_and(|paths| paths.contains(pattern)) {
+        return None;
+    }
     match (expected, actual) {
         (Value::Object(entries), Value::Object(others)) => {
             // A recorded undefined property can be absent at the JSON boundary.
@@ -276,26 +281,77 @@ fn compare_key_order(
                 let actual = Value::Array(others.keys().cloned().map(Value::String).collect());
                 return Some(Difference::new(path, "key-order", &expected, &actual));
             }
-            keys()
-                .filter(|key| path != "$" || orders_fields_below(key))
-                .find_map(|key| {
-                    compare_key_order(
-                        &entries[key],
-                        &others[key],
-                        &child_path(path, key),
-                        orders_fields_below,
-                    )
-                })
+            keys().find_map(|key| {
+                compare_key_order(
+                    &entries[key],
+                    &others[key],
+                    &child_path(path, key),
+                    &child_path(pattern, key),
+                    unordered,
+                )
+            })
         }
         (Value::Array(items), Value::Array(others)) => items
             .iter()
             .zip(others)
             .enumerate()
             .find_map(|(index, (item, other))| {
-                compare_key_order(item, other, &array_path(path, index), orders_fields_below)
+                compare_key_order(
+                    item,
+                    other,
+                    &array_path(path, index),
+                    &format!("{pattern}[*]"),
+                    unordered,
+                )
             }),
         _ => None,
     }
+}
+
+pub(crate) fn has_orderable_subtree(value: &Value, wanted: &str) -> bool {
+    fn orderable_fields(fields: &Map<String, Value>) -> bool {
+        fields.len() > 1 || fields.values().any(orderable)
+    }
+
+    fn orderable(value: &Value) -> bool {
+        match value {
+            Value::Object(fields) => match markers::kind(value) {
+                None => orderable_fields(fields),
+                Some("object") => value["value"].as_object().is_some_and(orderable_fields),
+                _ => false,
+            },
+            Value::Array(items) => items.iter().any(orderable),
+            _ => false,
+        }
+    }
+
+    fn walk(value: &Value, path: &str, wanted: &str, wrapped_object: bool) -> bool {
+        if path == wanted {
+            return if wrapped_object {
+                value.as_object().is_some_and(orderable_fields)
+            } else {
+                orderable(value)
+            };
+        }
+        if !wanted.starts_with(path) {
+            return false;
+        }
+        match value {
+            Value::Object(fields) => fields.iter().any(|(name, item)| {
+                walk(
+                    item,
+                    &child_path(path, name),
+                    wanted,
+                    !wrapped_object && name == "value" && markers::kind(value) == Some("object"),
+                )
+            }),
+            Value::Array(items) => items
+                .iter()
+                .any(|value| walk(value, &format!("{path}[*]"), wanted, false)),
+            _ => false,
+        }
+    }
+    walk(value, "$", wanted, false)
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]

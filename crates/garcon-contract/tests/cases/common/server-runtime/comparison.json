@@ -1,3 +1,5 @@
 {
-  "legacyReturnedErrors": ["new ServerRuntimeContractError"]
+  "legacyReturnedErrors": [
+    "new ServerRuntimeContractError"
+  ]
 }

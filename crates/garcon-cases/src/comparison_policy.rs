@@ -1,18 +1,27 @@
 use std::collections::{HashMap, HashSet};
+use std::fmt;
 use std::fs;
 use std::path::Path;
 
-use serde_json::Value;
+use serde::{Deserialize, Deserializer, de};
+use serde_json::{Map, Value};
 
+use crate::compare::has_orderable_subtree;
 use crate::manifest::RecordedCase;
 use crate::markers;
 
 #[derive(Default)]
+pub(crate) struct Relaxation {
+    pub unordered: HashSet<String>,
+    pub error_name: bool,
+    pub error_message: bool,
+}
+
+#[derive(Default)]
 pub(crate) struct ComparisonPolicy {
-    ordered_results: HashSet<String>,
-    unordered_result_fields: HashMap<String, HashSet<String>>,
-    exact_error_text: HashSet<String>,
-    legacy_returned_errors: HashSet<String>,
+    relaxations: HashMap<String, Relaxation>,
+    pub legacy_returned_errors: HashSet<String>,
+    pub legacy_encoded_rejections: HashSet<String>,
 }
 
 impl ComparisonPolicy {
@@ -30,120 +39,181 @@ impl ComparisonPolicy {
             Err(error) => return Err(format!("{}: {error}", path.display())),
         };
         let parse = || {
-            let value: Value = serde_json::from_str(&text).map_err(|error| error.to_string())?;
-            let fields = value.as_object().ok_or("expected a comparison object")?;
-            let mut policy = Self::default();
-            for (field, selectors) in fields {
-                if field == "unorderedResultFields" {
-                    continue;
-                }
-                let (target, matches_result): (&mut HashSet<String>, fn(&Value) -> bool) =
-                    match field.as_str() {
-                        "orderedResults" => (&mut policy.ordered_results, has_ordered_keys),
-                        "exactErrorText" => (&mut policy.exact_error_text, is_rejection),
-                        "legacyReturnedErrors" => {
-                            (&mut policy.legacy_returned_errors, is_returned_error)
-                        }
-                        _ => return Err(format!("unknown comparison field: {field}")),
-                    };
-                let selectors = selectors
-                    .as_array()
-                    .filter(|entries| !entries.is_empty())
-                    .ok_or_else(|| format!("{field} needs a nonempty function list"))?;
-                for selector in selectors {
-                    let function = selector
-                        .as_str()
-                        .filter(|name| !name.trim().is_empty())
-                        .ok_or_else(|| format!("{field} needs nonempty function names"))?;
-                    if !target.insert(function.to_owned()) {
-                        return Err(format!("{field}: duplicate selector {function}"));
-                    }
-                    if function == "*" && (selectors.len() != 1 || field == "legacyReturnedErrors")
-                    {
-                        return Err(format!("{field}: unexpected wildcard selector"));
-                    }
-                    if !cases.iter().any(|case| {
-                        (function == "*" || case.function == function)
-                            && matches_result(&case.result)
-                    }) {
-                        return Err(format!("{field}: no applicable result for {function}"));
-                    }
-                }
-            }
-            if let Some(exceptions) = fields.get("unorderedResultFields") {
-                let exceptions = exceptions
-                    .as_object()
-                    .filter(|entries| !entries.is_empty())
-                    .ok_or("unorderedResultFields needs a nonempty function map")?;
-                for (function, fields) in exceptions {
-                    if !policy.orders_result(function) {
-                        return Err(format!("unorderedResultFields: {function} is not ordered"));
-                    }
-                    let list = fields
-                        .as_array()
-                        .filter(|entries| !entries.is_empty())
-                        .ok_or("unorderedResultFields needs a nonempty field list")?;
-                    let mut fields = HashSet::new();
-                    for field in list {
-                        let field = field
-                            .as_str()
-                            .ok_or("unorderedResultFields needs field names")?;
-                        if !fields.insert(field.to_owned()) {
-                            return Err(format!(
-                                "unorderedResultFields: duplicate field {function}.{field}"
-                            ));
-                        }
-                        if !cases.iter().any(|case| {
-                            case.function == *function
-                                && case.result.get(field).is_some_and(has_ordered_keys)
-                        }) {
-                            return Err(format!(
-                                "unorderedResultFields: no applicable field {function}.{field}"
-                            ));
-                        }
-                    }
-                    policy
-                        .unordered_result_fields
-                        .insert(function.clone(), fields);
-                }
-            }
-            Ok(policy)
+            let UniquePolicyValue(value) =
+                serde_json::from_str(&text).map_err(|error| error.to_string())?;
+            Self::parse(&value, cases)
         };
         parse().map_err(|error| format!("{}: {error}", path.display()))
     }
 
-    pub(crate) fn orders_result(&self, function: &str) -> bool {
-        self.ordered_results.contains("*") || self.ordered_results.contains(function)
+    fn parse(value: &Value, cases: &[RecordedCase]) -> Result<Self, String> {
+        let fields = value.as_object().ok_or("expected a comparison object")?;
+        let mut policy = Self::default();
+        for (field, selectors) in fields {
+            match field.as_str() {
+                "relax" => {
+                    let reasons = selectors
+                        .as_object()
+                        .filter(|map| !map.is_empty())
+                        .ok_or("relax needs a nonempty function map")?;
+                    for (function, fields) in reasons {
+                        policy
+                            .relaxations
+                            .insert(function.clone(), relaxation(function, fields, cases)?);
+                    }
+                }
+                "legacyReturnedErrors" | "legacyEncodedRejections" => {
+                    let returned = field == "legacyReturnedErrors";
+                    let names = strings(selectors, field)?;
+                    for function in &names {
+                        if !cases.iter().any(|case| {
+                            case.function == *function
+                                && markers::kind(&case.result) == Some("error")
+                        }) {
+                            return Err(format!("{field}: no applicable result for {function}"));
+                        }
+                    }
+                    if returned {
+                        policy.legacy_returned_errors = names;
+                    } else {
+                        policy.legacy_encoded_rejections = names;
+                    }
+                }
+                _ => return Err(format!("unknown comparison field: {field}")),
+            }
+        }
+        if !policy
+            .legacy_returned_errors
+            .is_disjoint(&policy.legacy_encoded_rejections)
+        {
+            return Err(
+                "legacy Error returns and encoded rejections must select different functions"
+                    .into(),
+            );
+        }
+        for (function, rule) in &policy.relaxations {
+            if (rule.error_name || rule.error_message)
+                && !cases.iter().any(|case| {
+                    case.function == *function
+                        && (markers::kind(&case.result) == Some("rejection")
+                            || (markers::kind(&case.result) == Some("error")
+                                && !policy.legacy_returned_errors.contains(function)))
+                })
+            {
+                return Err(format!("relax: no rejection for {function}"));
+            }
+        }
+        Ok(policy)
     }
 
-    pub(crate) fn keeps_error_text(&self, function: &str) -> bool {
-        self.exact_error_text.contains("*") || self.exact_error_text.contains(function)
-    }
-
-    pub(crate) fn orders_fields_below(&self, function: &str, field: &str) -> bool {
-        !self
-            .unordered_result_fields
-            .get(function)
-            .is_some_and(|fields| fields.contains(field))
-    }
-
-    pub(crate) fn legacy_returns_error(&self, function: &str) -> bool {
-        self.legacy_returned_errors.contains(function)
+    pub(crate) fn relaxation(&self, function: &str) -> Option<&Relaxation> {
+        self.relaxations.get(function)
     }
 }
 
-fn is_rejection(value: &Value) -> bool {
-    matches!(markers::kind(value), Some("error" | "rejection"))
-}
+// A Value normally discards duplicates before policy validation sees them.
+struct UniquePolicyValue(Value);
 
-fn is_returned_error(value: &Value) -> bool {
-    matches!(markers::kind(value), Some("error" | "returned-error"))
-}
+impl<'de> Deserialize<'de> for UniquePolicyValue {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct PolicyValueVisitor;
 
-fn has_ordered_keys(value: &Value) -> bool {
-    match value {
-        Value::Object(fields) => fields.len() > 1 || fields.values().any(has_ordered_keys),
-        Value::Array(items) => items.iter().any(has_ordered_keys),
-        _ => false,
+        impl<'de> de::Visitor<'de> for PolicyValueVisitor {
+            type Value = UniquePolicyValue;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a policy object, array, string or boolean")
+            }
+
+            fn visit_map<M: de::MapAccess<'de>>(self, mut map: M) -> Result<Self::Value, M::Error> {
+                let mut fields = Map::new();
+                while let Some(key) = map.next_key::<String>()? {
+                    if fields.contains_key(&key) {
+                        return Err(de::Error::custom(format_args!(
+                            "duplicate policy key {key}"
+                        )));
+                    }
+                    fields.insert(key, map.next_value::<UniquePolicyValue>()?.0);
+                }
+                Ok(UniquePolicyValue(Value::Object(fields)))
+            }
+
+            fn visit_seq<S: de::SeqAccess<'de>>(self, mut seq: S) -> Result<Self::Value, S::Error> {
+                let mut items = Vec::new();
+                while let Some(UniquePolicyValue(value)) = seq.next_element()? {
+                    items.push(value);
+                }
+                Ok(UniquePolicyValue(Value::Array(items)))
+            }
+
+            fn visit_str<E: de::Error>(self, value: &str) -> Result<Self::Value, E> {
+                Ok(UniquePolicyValue(Value::String(value.to_owned())))
+            }
+
+            fn visit_bool<E: de::Error>(self, value: bool) -> Result<Self::Value, E> {
+                Ok(UniquePolicyValue(Value::Bool(value)))
+            }
+        }
+
+        deserializer.deserialize_any(PolicyValueVisitor)
     }
+}
+
+fn strings(value: &Value, field: &str) -> Result<HashSet<String>, String> {
+    let list = value
+        .as_array()
+        .filter(|list| !list.is_empty())
+        .ok_or_else(|| format!("{field} needs a nonempty list"))?;
+    let mut names = HashSet::new();
+    for value in list {
+        let name = value
+            .as_str()
+            .filter(|name| !name.trim().is_empty() && *name != "*")
+            .ok_or_else(|| format!("{field} needs an explicit, nonempty name"))?;
+        if !names.insert(name.to_owned()) {
+            return Err(format!("{field}: duplicate {name}"));
+        }
+    }
+    Ok(names)
+}
+
+fn relaxation(function: &str, value: &Value, cases: &[RecordedCase]) -> Result<Relaxation, String> {
+    if function.trim().is_empty() || function == "*" {
+        return Err("relax needs an explicit function name".into());
+    }
+    let fields = value
+        .as_object()
+        .ok_or_else(|| format!("relax: expected an object for {function}"))?;
+    let mut rule = Relaxation::default();
+    if !fields
+        .get("reason")
+        .and_then(Value::as_str)
+        .is_some_and(|reason| !reason.trim().is_empty())
+    {
+        return Err(format!("relax: missing reason for {function}"));
+    }
+    for (field, value) in fields {
+        match (field.as_str(), value) {
+            ("reason", _) => {}
+            ("unordered", value) => {
+                rule.unordered = strings(value, field)?;
+                for path in &rule.unordered {
+                    if !cases.iter().any(|case| {
+                        case.function == function && has_orderable_subtree(&case.result, path)
+                    }) {
+                        return Err(format!(
+                            "relax: no orderable result for {function} at {path}"
+                        ));
+                    }
+                }
+            }
+            ("errorName", Value::Bool(true)) => rule.error_name = true,
+            ("errorMessage", Value::Bool(true)) => rule.error_message = true,
+            _ => return Err(format!("relax: invalid {field} for {function}")),
+        }
+    }
+    if rule.unordered.is_empty() && !rule.error_name && !rule.error_message {
+        return Err(format!("relax: no relaxation for {function}"));
+    }
+    Ok(rule)
 }

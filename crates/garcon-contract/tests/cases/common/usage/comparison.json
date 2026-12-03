@@ -1,0 +1,13 @@
+{
+  "relax": {
+    "usageDayFormatter": {
+      "errorName": true,
+      "errorMessage": true,
+      "reason": "Usage admission validates the time zone before aggregation. The browser catches formatter construction failure and retries with UTC without displaying it."
+    }
+  },
+  "legacyEncodedRejections": [
+    "usageDayFormatter",
+    "isUsageWindowInRange"
+  ]
+}

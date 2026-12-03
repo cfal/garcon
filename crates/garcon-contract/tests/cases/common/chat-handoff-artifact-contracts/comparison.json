@@ -1,3 +1,5 @@
 {
-  "legacyReturnedErrors": ["new ChatHandoffArtifactContractError"]
+  "legacyReturnedErrors": [
+    "new ChatHandoffArtifactContractError"
+  ]
 }

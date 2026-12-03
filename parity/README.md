@@ -16,39 +16,53 @@ CI replays the shipped binary the same way from `target/dist`.
 
 ## Recorded Unit Cases
 
-Unit replay compares results structurally. JSON object members are unordered;
-array elements, serialized strings, digests, and encoded byte values are not.
-It distinguishes acceptance from rejection, compares all recorded properties
-of a thrown Error (including domain code, status, and details), and ignores its
-top-level JavaScript name and diagnostic text by default. Returned Errors,
-nested Error values, and non-Error thrown payloads are still compared as
-values. Scenario and suite-trace comparisons are unchanged.
+Unit replay checks object order, values, acceptance versus rejection, and
+recorded rejection names, messages, and properties. Error recording includes
+own string-named fields but not prototype getters or symbol properties. A
+caller-visible distinction not represented by those fields needs a consumer
+test. Scenario and suite-trace comparisons are unchanged.
 
 A corpus can place `comparison.json` next to `manifest.json` and
 `cases.jsonl`:
 
 ```json
 {
-  "orderedResults": ["serializeEnvelope"],
-  "exactErrorText": ["validateRequest"]
+  "relax": {
+    "decodePrivateOptions": {
+      "unordered": ["$.items[*]"],
+      "reason": "The only caller reads decoded option items by field name."
+    },
+    "parsePrivateValue": {
+      "errorName": true,
+      "errorMessage": true,
+      "reason": "The caller catches the failure and substitutes a fixed message."
+    }
+  }
 }
 ```
 
-Use `orderedResults` when an object stands in for bytes whose property order
-is part of the contract; prefer recording the actual serialized string when
-available. Use `exactErrorText` when an Error's message is displayed or
-published, rather than just describing an internal rejection. A sole `"*"`
-selects the whole corpus for either rule. `legacyReturnedErrors` names
-functions whose old top-level Error marker represents a successful return;
-new recordings distinguish returned and thrown Errors directly.
+Register only exact function names and explain why the consumers cannot
+observe each relaxation. `unordered` names result subtrees, with `$` at
+the root and `[*]` for array elements. A selector must reach a plain object
+with more than one key; marker metadata alone does not qualify. Object keys
+outside the subtree stay ordered. `errorName` and `errorMessage` affect
+only the outer thrown Error. Duplicate keys and selectors that no longer
+apply are errors. No policy, removed policy, and new functions are strict.
+Object members and values, array order, serialized strings, digests, encoded
+bytes, and returned Errors retain their value checks.
 
-For an ordered result that embeds a caller-owned object, use
-`unorderedResultFields` to map the function name to top-level fields whose
-contents still compare structurally. The envelope's own keys stay ordered.
+Old recordings used the same top-level marker for returned and thrown Errors.
+`legacyReturnedErrors` disambiguates exact functions. Rust test adapters
+named in `legacyEncodedRejections` can still supply a legacy throw marker
+through their JSON result; all other adapters must return an actual error.
+New recordings distinguish these outcomes directly.
 
-The recorder retains comparison metadata and raw diagnostics. The case
-checksum, wildcard controls, and exact native known-difference approvals
-continue to apply.
+The native JSON boundary allows omitted recorded-undefined members, null in
+an undefined array slot, and integer zero for recorded negative zero.
+Original unit replay checks its markers directly. These are separate from
+policy. A whole-result wildcard is not evidence of outcome kind. The case
+checksum, wildcard controls, and exact native approvals continue to apply.
+An approval is stale when the case passes without it under the active policy.
 `--build` always selects the native approvals; without it, the original
 must match its recording without approvals. Rust is launched directly with
 no controller selector. The TypeScript original remains the reference,

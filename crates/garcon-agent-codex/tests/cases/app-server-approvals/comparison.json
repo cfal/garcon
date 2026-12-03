@@ -1,3 +1,14 @@
 {
-  "exactErrorText": ["buildApprovalResponse"]
+  "relax": {
+    "buildApprovalMessage": {
+      "unordered": [
+        "$.requestedTool.questions[*]"
+      ],
+      "reason": "The shared parser reconstructs this nested DTO; readers consume named fields and not the fixture property order."
+    }
+  },
+  "legacyEncodedRejections": [
+    "buildApprovalMessage",
+    "buildApprovalResponse"
+  ]
 }

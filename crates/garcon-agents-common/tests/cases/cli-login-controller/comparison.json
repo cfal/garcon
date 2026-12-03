@@ -1,3 +1,5 @@
 {
-  "legacyReturnedErrors": ["new CliLoginSessionError"]
+  "legacyReturnedErrors": [
+    "new CliLoginSessionError"
+  ]
 }

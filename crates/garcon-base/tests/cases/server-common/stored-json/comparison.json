@@ -1,4 +1,5 @@
 {
-  "exactErrorText": ["parseStoredJson"],
-  "legacyReturnedErrors": ["new MalformedStoredJsonError"]
+  "legacyReturnedErrors": [
+    "new MalformedStoredJsonError"
+  ]
 }

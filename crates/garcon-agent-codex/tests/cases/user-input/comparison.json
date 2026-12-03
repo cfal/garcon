@@ -1,3 +1,20 @@
 {
-  "exactErrorText": ["codexUserInputResponse"]
+  "relax": {
+    "codexUserInputMessage": {
+      "unordered": [
+        "$.fields.questions[*]"
+      ],
+      "reason": "The shared parser reconstructs this nested DTO; readers consume named fields and not the fixture property order."
+    },
+    "codexHistoricalUserInput": {
+      "unordered": [
+        "$.fields.questions[*]"
+      ],
+      "reason": "The shared parser reconstructs this nested DTO; readers consume named fields and not the fixture property order."
+    }
+  },
+  "legacyEncodedRejections": [
+    "codexUserInputMessage",
+    "codexUserInputResponse"
+  ]
 }

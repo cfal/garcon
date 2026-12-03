@@ -1,3 +1,5 @@
 {
-  "legacyReturnedErrors": ["new TerminalError"]
+  "legacyReturnedErrors": [
+    "new TerminalError"
+  ]
 }

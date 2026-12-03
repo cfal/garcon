@@ -1,3 +1,5 @@
 {
-  "legacyReturnedErrors": ["unavailableService"]
+  "legacyReturnedErrors": [
+    "unavailableService"
+  ]
 }

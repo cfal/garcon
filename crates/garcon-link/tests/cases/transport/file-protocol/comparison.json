@@ -1,3 +1,7 @@
 {
-  "exactErrorText": ["*"]
+  "legacyEncodedRejections": [
+    "decodeFileData",
+    "decodeFileText",
+    "validateFileRpcRequest"
+  ]
 }

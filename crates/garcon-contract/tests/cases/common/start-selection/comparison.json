@@ -1,4 +1,5 @@
 {
-  "exactErrorText": ["*"],
-  "legacyReturnedErrors": ["new StartSelectionError"]
+  "legacyReturnedErrors": [
+    "new StartSelectionError"
+  ]
 }

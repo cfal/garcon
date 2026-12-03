@@ -1,0 +1,35 @@
+{
+  "policy": {
+    "relax": {
+      "privateObject": {"unordered": ["$.items[*]"], "reason": "Private DTO."},
+      "privateReject": {"errorName": true, "errorMessage": true, "reason": "Private diagnostic."}
+    }
+  },
+  "vectors": [
+    {"id": "nested reorder", "fn": "privateObject", "expected": {"items": [{"z": 1, "a": 2}]}, "actual": {"items": [{"a": 2, "z": 1}]}, "difference": null},
+    {"id": "nested changed value", "fn": "privateObject", "expected": {"items": [{"z": 1, "a": 2}]}, "actual": {"items": [{"a": 3, "z": 1}]}, "difference": ["$.items[0].a", "value"]},
+    {"id": "array reorder", "fn": "privateObject", "expected": {"items": [{"z": 1, "a": 2}, false]}, "actual": {"items": [false, {"a": 2, "z": 1}]}, "difference": ["$.items[0]", "type"]},
+    {"id": "array length", "fn": "privateObject", "expected": {"items": [{"z": 1, "a": 2}]}, "actual": {"items": []}, "difference": ["$.items", "length"]},
+    {"id": "missing nested field", "fn": "privateObject", "expected": {"items": [{"z": 1, "a": 2}]}, "actual": {"items": [{"z": 1}]}, "difference": ["$.items[0].a", "missing"]},
+    {"id": "extra nested field", "fn": "privateObject", "expected": {"items": [{"z": 1, "a": 2}]}, "actual": {"items": [{"a": 2, "z": 1, "extra": null}]}, "difference": ["$.items[0].extra", "extra"]},
+    {"id": "new function keeps order", "fn": "newObject", "expected": {"z": 1, "a": 2}, "actual": {"a": 2, "z": 1}, "difference": ["$", "key-order"]},
+    {"id": "private engine change", "fn": "privateReject", "expected": {"$": "error", "name": "TypeError", "message": "Old diagnostic", "properties": {"code": "E"}}, "actual": {"$": "rejection", "name": "Error", "message": "New diagnostic", "properties": {"code": "E"}}, "difference": null},
+    {"id": "private error code", "fn": "privateReject", "expected": {"$": "error", "name": "TypeError", "message": "Old diagnostic", "properties": {"code": "E"}}, "actual": {"$": "rejection", "name": "Error", "message": "New diagnostic", "properties": {"code": "WRONG"}}, "difference": ["$.properties.code", "value"]},
+    {"id": "published name", "fn": "newRejection", "expected": {"$": "error", "name": "DomainError", "message": "Bad request", "properties": {}}, "actual": {"$": "rejection", "name": "Error", "message": "Bad request", "properties": {}}, "difference": ["$.name", "value"]},
+    {"id": "published message", "fn": "newRejection", "expected": {"$": "error", "name": "Error", "message": "Bad request", "properties": {}}, "actual": {"$": "rejection", "name": "Error", "message": "Other", "properties": {}}, "difference": ["$.message", "value"]},
+    {"id": "return instead of rejection", "fn": "newRejection", "expected": {"$": "error", "name": "Error", "message": "Bad request", "properties": {}}, "actual": {"$": "returned-error", "name": "Error", "message": "Bad request", "properties": {}}, "difference": ["$", "type"]},
+    {"id": "rejection instead of return", "fn": "newReturn", "expected": {"$": "returned-error", "name": "Error", "message": "Bad request", "properties": {}}, "actual": {"$": "rejection", "name": "Error", "message": "Bad request", "properties": {}}, "difference": ["$", "type"]}
+  ],
+  "selectorVectors": [
+    {"result": {}, "policy": "{\"relax\":{},\"relax\":{}}", "error": "duplicate policy key relax"},
+    {"result": {}, "policy": "{\"relax\":{\"f\":{},\"\\u0066\":{}}}", "error": "duplicate policy key f"},
+    {"result": {}, "policy": "{\"relax\":{\"f\":{\"reason\":\"a\",\"reason\":\"b\"}}}", "error": "duplicate policy key reason"},
+    {"result": {"$": "date", "value": "2026-01-01T00:00:00.000Z"}, "policy": "{\"relax\":{\"f\":{\"unordered\":[\"$\"],\"reason\":\"Test.\"}}}", "error": "no orderable result"},
+    {"result": {"$": "object", "value": {"$": "data"}}, "policy": "{\"relax\":{\"f\":{\"unordered\":[\"$\"],\"reason\":\"Test.\"}}}", "error": "no orderable result"},
+    {"result": {"$": "object", "value": {"$": "data", "flag": true}}, "policy": "{\"relax\":{\"f\":{\"unordered\":[\"$\"],\"reason\":\"Test.\"}}}", "error": null},
+    {"result": {"$": "error", "name": "Error", "message": "Rejected", "properties": {}}, "policy": "{\"legacyReturnedErrors\":[\"f\"],\"relax\":{\"f\":{\"errorMessage\":true,\"reason\":\"Test.\"}}}", "error": "no rejection for f"},
+    {"result": {"$": "error", "name": "Error", "message": "Rejected", "properties": {}}, "policy": "{\"relax\":{\"f\":{\"unordered\":[\"$\"],\"reason\":\"Test.\"}}}", "error": "no orderable result"},
+    {"result": {"$": "map", "value": [["key", 1]]}, "policy": "{\"relax\":{\"f\":{\"unordered\":[\"$\"],\"reason\":\"Test.\"}}}", "error": "no orderable result"},
+    {"result": {"a": 1, "b": 2}, "policy": "{\"relax\":{\"*\":{\"unordered\":[\"$\"],\"reason\":\"Test.\"}}}", "error": "explicit function name"}
+  ]
+}
