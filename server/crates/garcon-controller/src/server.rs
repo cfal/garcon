@@ -11,7 +11,7 @@ mod unavailable_local_executor;
 
 use std::cell::Cell;
 use std::error::Error;
-use std::net::SocketAddr;
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::rc::Rc;
@@ -35,7 +35,7 @@ use garcon_contract::ws_revision_invalidations::TicketsInvalidatedMessage;
 use garcon_execution::remote_client::cli_dispatcher::ControllerCliDispatcher;
 use garcon_execution::scheduled_prompts::registered_commands::RegisteredScheduledPromptCommands;
 use garcon_http::app_title::resolve_public_app_title;
-use garcon_http::cli_listener::CliListener;
+use garcon_http::cli_listener::{CliListener, CliListenerOptions};
 use garcon_http::compose_routes::compose_routes;
 use garcon_http::controller_cli_routes::HttpControllerCliRoutes;
 use garcon_http::http_request::HttpAuthentication;
@@ -853,7 +853,7 @@ async fn bind_controller(
         .runtime
         .manager
         .set_cli_dispatcher(Rc::new(ControllerCliDispatcher::new(
-            cli_routes,
+            cli_routes.clone(),
             runtime.identity.instance_id.clone(),
             config.workspace_name.clone(),
             Rc::new({
@@ -863,22 +863,33 @@ async fn bind_controller(
             activities.clone(),
         )));
     features.start()?;
-    let cli_listener = CliListener::bind(
+    let (listener, address, runtime_file) = bind(config, &runtime, logger.as_ref()).await?;
+    let cli_options = CliListenerOptions {
+        web_origin: cli_web_origin(address),
+        body_limit: config.max_request_body_size.0 as usize,
+        idle_seconds: config.http_idle_timeout_seconds.0 as u8,
+        quiescing: shutting_down,
+        routes: cli_routes,
+        activities: activities.clone(),
+    };
+    let cli_listener = match CliListener::bind(
         Path::new(&config.config_dir),
         CliContext {
             server_instance_id: runtime.identity.instance_id.clone(),
             default_executor_id: "local".into(),
             workspace_name: config.workspace_name.clone(),
         },
-        shutting_down,
+        cli_options,
     )
-    .await?;
-    let (listener, address, runtime_file) = match bind(config, &runtime, logger.as_ref()).await {
-        Ok(bound) => bound,
+    .await
+    {
+        Ok(cli_listener) => cli_listener,
         Err(error) => {
-            if let Err(cleanup) = cli_listener.close().await {
+            if let Err(cleanup) =
+                remove_server_runtime(runtime_file, &runtime.identity.instance_id).await
+            {
                 logger.warn(&format!(
-                    "Failed to close CLI listener after startup failure: {cleanup}"
+                    "Failed to remove controller runtime after startup failure: {cleanup}"
                 ));
             }
             return Err(error);
@@ -900,6 +911,17 @@ async fn bind_controller(
         runtime_file,
         instance_id: runtime.identity.instance_id.clone(),
     })
+}
+
+fn cli_web_origin(address: SocketAddr) -> url::Url {
+    let ip = match address.ip() {
+        IpAddr::V4(ip) if ip.is_unspecified() => Ipv4Addr::LOCALHOST.into(),
+        IpAddr::V6(ip) if ip.is_unspecified() => Ipv6Addr::LOCALHOST.into(),
+        ip => ip,
+    };
+    let authority = SocketAddr::new(ip, address.port());
+    // INFALLIBLE: SocketAddr formats a numeric IP authority and port.
+    url::Url::parse(&format!("http://{authority}")).expect("bound web origin")
 }
 
 async fn bind_listener(

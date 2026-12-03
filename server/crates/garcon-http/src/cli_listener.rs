@@ -1,34 +1,40 @@
 //! The controller's account-private CLI HTTP listener.
 
-use std::{cell::Cell, convert::Infallible, error::Error, path::Path, rc::Rc, time::Duration};
+use std::{cell::Cell, error::Error, path::Path, rc::Rc, time::Duration};
 
 use bytes::Bytes;
-use garcon_contract::{cli_endpoint::CliEndpointContext, server_runtime::CliContext};
-use garcon_ipc::{Endpoint, Listener, RuntimeKind, ServerStream};
-use http::{Method, Request, Response, StatusCode, header};
-use http_body_util::Full;
-use hyper::{
-    body::{Body, Incoming},
-    server::conn::http1,
-    service::service_fn,
+use garcon_base::event_loop_stalls::ActivityTracker;
+use garcon_contract::{
+    cli_endpoint::CliEndpointContext,
+    server_runtime::{CLI_SERVER_INSTANCE_HEADER, CliContext},
 };
-use hyper_util::rt::{TokioIo, TokioTimer};
-use tokio::{
-    task::JoinSet,
-    time::{sleep, timeout},
-};
+use garcon_ipc::{Endpoint, Listener, RuntimeKind};
+use http::{Method, Response, StatusCode, header};
+use hyper::body::Body;
+use tokio::{task::JoinSet, time::sleep};
 use tokio_util::sync::CancellationToken;
+use url::Url;
 
 use crate::{
-    http_route::{cli_instance_mismatch, shutting_down},
+    controller_cli_routes::HttpControllerCliRoutes,
+    http_route::{cli_controller_changed, into_http, shutting_down},
     http_route_types::RouteResponse,
+    listener::{HttpRequest, HttpResponse, serve_private_cli},
 };
 
 const CONNECTION_LIMIT: usize = 32;
-const HEADER_DEADLINE: Duration = Duration::from_secs(10);
-const CONTEXT_DEADLINE: Duration = Duration::from_secs(30);
+const CONTEXT_PATH: &str = "/api/v1/cli/context";
 
 pub use garcon_ipc::Error as CloseError;
+
+pub struct CliListenerOptions {
+    pub web_origin: Url,
+    pub body_limit: usize,
+    pub idle_seconds: u8,
+    pub quiescing: Rc<Cell<bool>>,
+    pub routes: Rc<HttpControllerCliRoutes>,
+    pub activities: Rc<ActivityTracker>,
+}
 
 pub struct CliListener {
     listener: Listener,
@@ -38,7 +44,7 @@ pub struct CliListener {
 struct Context {
     body: Bytes,
     server_instance_id: String,
-    quiescing: Rc<Cell<bool>>,
+    options: CliListenerOptions,
 }
 
 impl CliListener {
@@ -46,7 +52,7 @@ impl CliListener {
     pub async fn bind(
         root: &Path,
         controller: CliContext,
-        quiescing: Rc<Cell<bool>>,
+        options: CliListenerOptions,
     ) -> Result<Self, Box<dyn Error>> {
         let endpoint = Endpoint::resolve(root, RuntimeKind::Controller).await?;
         let listener = endpoint.listen().await?;
@@ -61,7 +67,7 @@ impl CliListener {
             context: Rc::new(Context {
                 body: body.into(),
                 server_instance_id,
-                quiescing,
+                options,
             }),
         })
     }
@@ -76,7 +82,16 @@ impl CliListener {
                 accepted = self.listener.accept(), if connections.len() < CONNECTION_LIMIT => {
                     match accepted {
                         Ok(stream) => {
-                            connections.spawn_local(serve_context(stream, self.context.clone()));
+                            let context = self.context.clone();
+                            connections.spawn_local(serve_private_cli(
+                                stream,
+                                context.options.body_limit,
+                                context.options.idle_seconds,
+                                move |request| {
+                                    let context = context.clone();
+                                    async move { context.respond(request).await }
+                                },
+                            ));
                         }
                         Err(_) => tokio::select! {
                             () = stop.cancelled() => break,
@@ -87,44 +102,59 @@ impl CliListener {
             }
         }
         connections.shutdown().await;
-        self.close().await
-    }
-
-    pub async fn close(self) -> Result<(), CloseError> {
         self.listener.close().await
     }
 }
 
-async fn serve_context(stream: ServerStream, context: Rc<Context>) {
-    let connection = http1::Builder::new()
-        .timer(TokioTimer::new())
-        .header_read_timeout(HEADER_DEADLINE)
-        .max_buf_size(16 * 1024)
-        .max_headers(198)
-        .keep_alive(false)
-        .serve_connection(
-            TokioIo::new(stream),
-            service_fn(move |request| {
-                std::future::ready(Ok::<_, Infallible>(context.respond(&request)))
-            }),
-        );
-    let _ = timeout(CONTEXT_DEADLINE, connection).await;
-}
-
 impl Context {
-    fn respond(&self, request: &Request<Incoming>) -> Response<Full<Bytes>> {
-        let response = if self.quiescing.get() {
-            shutting_down()
-        } else if request.headers().contains_key(header::ORIGIN) {
-            empty(StatusCode::FORBIDDEN)
-        } else if request.method() != Method::GET || request.uri().path() != "/api/v1/cli/context" {
-            empty(StatusCode::NOT_FOUND)
+    async fn respond(&self, request: HttpRequest) -> HttpResponse {
+        let mut response = if self.options.quiescing.get() {
+            into_http(shutting_down())
+        } else if request.headers().contains_key(header::ORIGIN)
+            || request.headers().contains_key(header::UPGRADE)
+        {
+            into_http(empty(StatusCode::FORBIDDEN))
+        } else if request.method() == Method::GET && request.uri().path() == CONTEXT_PATH {
+            into_http(self.context(&request))
+        } else if let Some(route) = self.options.routes.local_route(&request) {
+            if self.matches_controller(&request) {
+                self.options
+                    .routes
+                    .invoke_local(
+                        route,
+                        request,
+                        &self.options.web_origin,
+                        &self.options.activities,
+                    )
+                    .await
+            } else {
+                into_http(cli_controller_changed())
+            }
+        } else {
+            into_http(empty(StatusCode::NOT_FOUND))
+        };
+        response.headers_mut().insert(
+            header::CACHE_CONTROL,
+            header::HeaderValue::from_static("no-store"),
+        );
+        response
+    }
+
+    fn matches_controller(&self, request: &HttpRequest) -> bool {
+        let mut supplied = request.headers().get_all(CLI_SERVER_INSTANCE_HEADER).iter();
+        supplied
+            .next()
+            .is_some_and(|value| value.as_bytes() == self.server_instance_id.as_bytes())
+            && supplied.next().is_none()
+    }
+
+    fn context(&self, request: &HttpRequest) -> RouteResponse {
+        if request.headers().contains_key(CLI_SERVER_INSTANCE_HEADER)
+            && !self.matches_controller(request)
+        {
+            cli_controller_changed()
         } else if request.body().size_hint().exact() != Some(0) {
             empty(StatusCode::BAD_REQUEST)
-        } else if let Some(mismatch) =
-            cli_instance_mismatch(request, Some(&self.server_instance_id))
-        {
-            mismatch
         } else {
             let mut response = Response::new(Some(self.body.clone()));
             response.headers_mut().insert(
@@ -132,13 +162,7 @@ impl Context {
                 header::HeaderValue::from_static("application/json;charset=utf-8"),
             );
             response
-        };
-        let mut response = response.map(|body| Full::new(body.unwrap_or_default()));
-        response.headers_mut().insert(
-            header::CACHE_CONTROL,
-            header::HeaderValue::from_static("no-store"),
-        );
-        response
+        }
     }
 }
 
