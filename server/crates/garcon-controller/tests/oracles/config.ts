@@ -1,8 +1,8 @@
 import { resolve } from 'node:path';
 import { homedir } from 'node:os';
+import { webBuildDir as originalWebBuild } from '../../../../../scripts/web-build-cache.js';
 import { initializeServerConfig, resetServerConfigForTests } from '../../../../legacy/server/controller/config.ts';
 
-const originalWebBuild = resolve(import.meta.dir, '../../../../web/build');
 const originalHome = homedir();
 const fixtureHome = '/fixture/process-home';
 const environmentKeys = [

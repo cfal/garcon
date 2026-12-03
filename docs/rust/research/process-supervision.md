@@ -42,7 +42,8 @@
 ## Rust crate
 
 `tokio 1.54.1` with `process`, `io-util`, `macros`, and a runtime
-(`rt` in the scratch probe; see `Cargo.toml` for workspace features).
+(`rt` in the scratch probe; see [`server/Cargo.toml`](../../../server/Cargo.toml)
+for workspace features).
 The piped echo/exit case passed with this version on Rust 1.99.1.
 Use `tokio::process::Command` and explicit pipe reads/drains. Unix
 `process_group(0)` sets a process group but does not create the new session
