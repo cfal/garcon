@@ -116,6 +116,9 @@ jobs:
         working-directory: server
         run: cargo build --locked --profile dist --bin garcon-server --bin garcon-executor --bin garcon-controller --bin garcon-cli
 
+      - name: Exercise native CLI discovery over Unix sockets
+        run: bun server/crates/garcon-cli/tests/oracles/ipc-client.ts server/target/dist/garcon-cli
+
       - name: Run native smoke suites
         env:
           GARCON_SMOKE_RELEASE_DIR: ${{ github.workspace }}/server/target/dist
