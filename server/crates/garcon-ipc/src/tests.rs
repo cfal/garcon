@@ -196,3 +196,74 @@ async fn cancelling_connect_while_waiting_for_the_preface_closes_the_stream() {
     drop(accepted);
     listener.close().await.unwrap();
 }
+
+#[tokio::test]
+async fn never_returns_an_http_stream_for_a_bad_magic_version_or_truncated_preface() {
+    let root = tempfile::tempdir().unwrap();
+    let endpoint = Endpoint::resolve(root.path(), RuntimeKind::Controller)
+        .await
+        .unwrap();
+    let mut listener = endpoint.listen().await.unwrap();
+    let generation = listener.generation();
+    let mut valid = [0; PREFACE_BYTES];
+    valid[..PREFACE_MAGIC.len()].copy_from_slice(PREFACE_MAGIC);
+    valid[PREFACE_MAGIC.len()..].copy_from_slice(generation.as_bytes());
+    let mut bad_magic = valid;
+    bad_magic[0] = b'X';
+    let mut bad_version = valid;
+    bad_version[PREFACE_MAGIC.len() - 1] += 1;
+
+    for preface in [
+        bad_magic.as_slice(),
+        &bad_version,
+        &valid[..PREFACE_BYTES - 1],
+    ] {
+        let truncated = preface.len() < PREFACE_BYTES;
+        let server = async {
+            let mut stream = listener.inner.accept().await.unwrap();
+            stream.write_all(preface).await.unwrap();
+            if truncated {
+                #[cfg(windows)]
+                return; // Closing the pipe is the EOF; it cannot be half-closed.
+                #[cfg(unix)]
+                stream.shutdown().await.unwrap();
+            }
+            let mut byte = [0; 1];
+            match stream.read(&mut byte).await {
+                Ok(0) => {}
+                Err(error) if error.kind() == io::ErrorKind::BrokenPipe => {}
+                other => {
+                    panic!("rejected stream got application bytes or unexpected I/O: {other:?}")
+                }
+            }
+        };
+        let client = async {
+            let error = match endpoint.connect(None).await {
+                Ok(_) => panic!("malformed preface opened an HTTP stream"),
+                Err(error) => error,
+            };
+            if truncated {
+                assert!(
+                    matches!(error, Error::Other(e) if matches!(e.kind(), io::ErrorKind::UnexpectedEof | io::ErrorKind::BrokenPipe))
+                );
+            } else {
+                assert!(matches!(
+                    error,
+                    Error::Invalid("invalid CLI endpoint preface")
+                ));
+            }
+        };
+        timeout(GUARD, async { tokio::join!(server, client) })
+            .await
+            .unwrap();
+    }
+
+    let (accepted, connected) = timeout(GUARD, async {
+        tokio::join!(listener.accept(), endpoint.connect(Some(generation)))
+    })
+    .await
+    .unwrap();
+    drop(accepted.unwrap());
+    assert_eq!(connected.unwrap().generation, listener.generation());
+    listener.close().await.unwrap();
+}

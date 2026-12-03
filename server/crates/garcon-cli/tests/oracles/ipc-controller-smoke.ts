@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
-import { access, mkdtemp, realpath, rm } from 'node:fs/promises';
+import { access, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { createConnection } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { webSocketProtocolsForAuth } from '../../../../../common/ws-auth.ts';
 import { BoundedLog } from '../../../../../integration-tests/support/bounded-log.ts';
+import { fixtureAuthToken, prepareFixtureAuth } from '../../../../../integration-tests/support/fixture-auth.ts';
 import { pumpLines } from '../../../../../integration-tests/support/garcon-process.ts';
 
 const [controller, cli, mode] = Bun.argv.slice(2);
@@ -15,6 +17,15 @@ const endpoint = join(config, '.ipc', 'cli.sock');
 const basePath = '/mounted';
 const workspace = 'context-smoke';
 const publicUrl = mode === '--configured-origin' ? `https://public.test${basePath}` : undefined;
+const formerBearer = `garcon_local_${Buffer.alloc(32, 1).toString('base64url')}`;
+const descriptorPath = join(config, 'runtime.json');
+const predecessor = JSON.stringify({
+  schemaVersion: 1, instanceId: 'synthetic-predecessor', workspaceDir: root,
+  startedAt: '2026-01-01T00:00:00.000Z', pid: process.pid,
+  baseUrl: 'http://127.0.0.1:1', localCapability: formerBearer,
+});
+const credentials = mode === '--context-only' ? undefined : await prepareFixtureAuth(config, 'synthetic-owner');
+if (credentials) await writeFile(descriptorPath, predecessor, { mode: 0o600 });
 const env = { ...process.env };
 delete env.GARCON_PUBLIC_URL;
 delete env.GARCON_DISABLE_AUTH;
@@ -153,6 +164,48 @@ function checkConnectionUrl(value: unknown, webOrigin: URL, id: string) {
   assert.equal(connection.pathname, `${basePath}/executor/${id}`);
 }
 
+async function publicUpgradeStatus(base: URL, auth: string) {
+  const socket = createConnection({ host: base.hostname, port: Number(base.port) });
+  const deadline = setTimeout(() => socket.destroy(new Error('public upgrade did not answer')), 5000);
+  try {
+    socket.write([
+      `GET ${basePath}/ws HTTP/1.1`, `Host: ${base.host}`, 'Connection: Upgrade', 'Upgrade: websocket',
+      'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==', 'Sec-WebSocket-Version: 13', auth, '', '',
+    ].join('\r\n'));
+    let head = '';
+    for await (const chunk of socket) {
+      head += chunk.toString();
+      if (!head.includes('\r\n\r\n')) continue;
+      const status = /^HTTP\/1\.1 (\d{3}) /.exec(head);
+      assert(status, 'expected an HTTP upgrade response');
+      return Number(status[1]);
+    }
+    assert.fail('public listener closed before the upgrade response');
+  } finally {
+    clearTimeout(deadline);
+    socket.destroy();
+  }
+}
+
+async function checkPublicCredentials(base: URL) {
+  assert(credentials);
+  assert.equal(await readFile(descriptorPath, 'utf8'), predecessor);
+  const browserToken = await fixtureAuthToken(`${base.origin}${basePath}`, credentials);
+  for (const [token, status] of [[formerBearer, 401], [browserToken, 200]] as const) {
+    const result = await fetch(new URL(`${basePath}/api/v1/chats`, base), {
+      headers: { authorization: `Bearer ${token}` }, signal: AbortSignal.timeout(5000),
+    });
+    assert.equal(result.status, status);
+    await result.body?.cancel();
+  }
+  assert.equal(await publicUpgradeStatus(base, `Authorization: Bearer ${formerBearer}`), 401);
+  for (const [token, status] of [[formerBearer, 401], [browserToken, 101]] as const) {
+    const protocols = webSocketProtocolsForAuth(token).join(', ');
+    assert.equal(await publicUpgradeStatus(base, `Sec-WebSocket-Protocol: ${protocols}`), status);
+  }
+  console.log('Public HTTP and WebSocket denied the predecessor bearer and accepted browser authentication');
+}
+
 async function checkApplication(base: URL, context: { serverInstanceId: string; endpointGeneration: string }) {
   assert.deepEqual((await run('chats')).chats, []);
   const fence = `X-Garcon-Server-Instance: ${context.serverInstanceId}`;
@@ -215,6 +268,7 @@ try {
     console.log('Controller IPC: native CLI accepted context and reached the expected unwired chats route (404)');
   } else {
     await checkApplication(base, context);
+    await checkPublicCredentials(base);
   }
   completed = true;
 } catch (error) {
@@ -230,6 +284,7 @@ try {
     if (completed) {
       assert.equal(code, 0);
       await assert.rejects(access(endpoint), { code: 'ENOENT' });
+      if (credentials) assert.equal(await readFile(descriptorPath, 'utf8'), predecessor);
       console.log('Controller IPC: clean process shutdown removed its socket');
     }
   } finally {

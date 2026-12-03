@@ -5,6 +5,34 @@ use crate::Endpoint;
 use super::*;
 
 #[tokio::test]
+async fn socket_addresses_canonicalize_config_roots_and_separate_roles() {
+    let parent = tempfile::tempdir().unwrap();
+    let root = parent.path().join("config");
+    let alias = parent.path().join("alias");
+    let other = parent.path().join("other");
+    fs::create_dir_all(root.join("executor")).unwrap();
+    fs::create_dir(&other).unwrap();
+    symlink(&root, &alias).unwrap();
+
+    for (role, relative) in [
+        (RuntimeKind::Controller, ".ipc/cli.sock"),
+        (RuntimeKind::Executor, "executor/.ipc/cli.sock"),
+    ] {
+        let expected = fs::canonicalize(&root).unwrap().join(relative);
+        let endpoint = Endpoint::resolve(&root, role).await.unwrap();
+        assert_eq!(endpoint.address.path, expected);
+        let through_alias = Endpoint::resolve(&alias, role).await.unwrap();
+        assert_eq!(through_alias.address.path, expected);
+        let unrelated = Endpoint::resolve(&other, role).await.unwrap();
+        assert_ne!(unrelated.address.path, expected);
+        let listener = endpoint.listen().await.unwrap();
+        assert!(through_alias.is_present().await.unwrap());
+        assert!(!unrelated.is_present().await.unwrap());
+        listener.close().await.unwrap();
+    }
+}
+
+#[tokio::test]
 async fn both_roles_count_encoded_bytes_including_the_leaf() {
     let base = tempfile::tempdir().unwrap();
     let base = fs::canonicalize(base.path()).unwrap();
