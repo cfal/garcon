@@ -5,13 +5,13 @@ use std::error::Error;
 use bytes::Bytes;
 use garcon_base::domain_error::DomainError;
 use garcon_base::errors::{ErrorInput, NamedError};
-use garcon_base::{
-    errors, http_body, http_error, portable_path, runtime_proof, server_runtime, terminal_framing,
+use garcon_base::{errors, http_body, http_error, portable_path, server_runtime, terminal_framing};
+use garcon_cases::{
+    CaseError, NativeRetirements, javascript_number, markers, replay,
+    replay_with_native_retirements, round_tripped, text, unknown,
 };
-use garcon_cases::{CaseError, javascript_number, markers, replay, round_tripped, text, unknown};
 use garcon_contract::{
     error_codes::is_error_code,
-    server_runtime::ServerRuntimeIdentity,
     terminal::{TerminalStreamServerPayload, parse_terminal_stream_server_message},
 };
 use garcon_interface::errors::{
@@ -34,34 +34,17 @@ fn duplicate_header_values(
     serde_json::from_value(raw.into_owned()).map_err(|_| CaseError::unhandled(function))
 }
 
-fn runtime_state(
-    function: &str,
-    raw: &Value,
-) -> Result<server_runtime::ServerRuntimeState, CaseError> {
-    let identity = &raw["identity"];
-    let schema_version = identity["schemaVersion"]
-        .as_u64()
-        .and_then(|number| u8::try_from(number).ok())
-        .ok_or_else(|| CaseError::unhandled(function))?;
-    let field = |key| required_text(function, identity.get(key)).map(str::to_owned);
-    Ok(server_runtime::ServerRuntimeState {
-        identity: ServerRuntimeIdentity {
-            schema_version,
-            instance_id: field("instanceId")?,
-            workspace_dir: field("workspaceDir")?,
-            started_at: field("startedAt")?,
-        },
-        local_capability: required_text(function, raw.get("localCapability"))?.to_owned(),
-    })
-}
-
 #[test]
 fn server_runtime_cases_match() {
-    let stats = replay(
+    let stats = replay_with_native_retirements(
         concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/tests/cases/server-common/server-runtime"
         ),
+        NativeRetirements {
+            sha256: "33d34124cddf59a4dc5172006224c6b5fca48f853818ad6296704a23f0628d8a",
+            cases: &[("createServerRuntimeProof", 0..=2)],
+        },
         |function, args| match function {
             "listeningServerUrl" | "advertisedServerUrl" => {
                 let address = required_text(function, args.first())?;
@@ -72,18 +55,10 @@ fn server_runtime_cases_match() {
                     server_runtime::advertised_server_url(address, port)
                 }))
             }
-            "createServerRuntimeProof" => {
-                let state = unknown(function, args.first())?;
-                server_runtime::create_server_runtime_proof(
-                    &runtime_state(function, &state)?,
-                    required_text(function, args.get(1))?,
-                )
-                .map(|result| json!(result))
-                .map_err(|error| CaseError::new("Error", error.to_string()))
-            }
             _ => Err(CaseError::unhandled(function)),
         },
     );
+    assert_eq!((stats.total, stats.native_retired), (9, 3));
     assert_eq!(stats.passed, stats.total);
     assert_eq!(stats.with_wildcards, 0);
 }
@@ -271,11 +246,15 @@ fn edge_parity_cases_match() {
         .enable_all()
         .build()
         .unwrap();
-    let stats = replay(
+    let stats = replay_with_native_retirements(
         concat!(
             env!("CARGO_MANIFEST_DIR"),
             "/tests/cases/server-common/edge-parity"
         ),
+        NativeRetirements {
+            sha256: "91bfb476b3f9a2d59bff2d66c792358554cc0b64f0efd6c04b5dfb0d46393030",
+            cases: &[("runtimeProofFixture", 0..=1)],
+        },
         |function, args| match function {
             "jsonBodyFixture" => {
                 let content_type = text(function, args.first())?;
@@ -350,15 +329,6 @@ fn edge_parity_cases_match() {
                 http_response(function, response)
             }
             "unknownHttpErrorFixture" => dispatch_unknown_http_error(function, args),
-            "runtimeProofFixture" => {
-                let raw = unknown(function, args.first())?;
-                let state = runtime_state(function, &raw)?;
-                let url = url::Url::parse(required_text(function, args.get(1))?)
-                    .map_err(|error| CaseError::new("TypeError", error.to_string()))?;
-                let response = runtime_proof::runtime_proof_response(&state, &url)
-                    .map_err(|error| CaseError::new("Error", error.to_string()))?;
-                http_response(function, response)
-            }
             "terminalFrameFixture" => {
                 let message = unknown(function, args.first())?;
                 let mut message = parse_terminal_stream_server_message(&message)
@@ -382,6 +352,7 @@ fn edge_parity_cases_match() {
             _ => Err(CaseError::unhandled(function)),
         },
     );
+    assert_eq!((stats.total, stats.native_retired), (40, 2));
     assert_eq!(stats.passed, stats.total);
     assert_eq!(stats.with_wildcards, 0);
 }

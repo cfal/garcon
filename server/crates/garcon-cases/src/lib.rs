@@ -44,6 +44,7 @@ mod result_order;
 
 pub use arguments::{bigint, javascript_number, round_tripped, text, unknown};
 pub use replay::{
-    CaseError, ReplayOptions, Stats, replay, replay_with_expected_wildcards, replay_with_options,
+    CaseError, NativeRetirements, ReplayOptions, Stats, replay, replay_with_expected_wildcards,
+    replay_with_native_retirements, replay_with_options,
 };
 pub use result_order::ResultOrderException;

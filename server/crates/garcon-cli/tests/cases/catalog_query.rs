@@ -24,7 +24,6 @@ fn catalog_listings_match_the_original() {
                 connection: CliConnectionOptions {
                     config_dir: "/synthetic".into(),
                     runtime: RuntimeSelection::Controller,
-                    server_url: None,
                 },
                 json: args["json"].as_bool().unwrap(),
                 executor_id: None,

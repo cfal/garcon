@@ -24,6 +24,7 @@ pub struct RecordedCase {
 
 pub struct Recording {
     pub module: String,
+    pub sha256: String,
     pub cases: Vec<RecordedCase>,
 }
 
@@ -198,6 +199,7 @@ pub fn read(directory: &Path) -> Result<Recording, String> {
     read_known(directory, &mut parsed)?;
     Ok(Recording {
         module,
+        sha256: digest,
         cases: parsed,
     })
 }
