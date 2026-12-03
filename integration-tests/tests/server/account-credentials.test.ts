@@ -5,7 +5,7 @@ import type { TerminalCreateResponse, TerminalListResponse } from '../../../comm
 import type { PrimaryWsServerMessage } from '../../../common/ws-protocol.js';
 import type { TicketBootstrap, TicketDetail, TicketWriteResult } from '../../../common/tickets.js';
 import { webSocketProtocolsForAuth } from '../../../common/ws-auth.js';
-import { discoverRuntime } from '../../../legacy/cli/discovery.js';
+import { discoverRuntime } from '../../../server/legacy/cli/discovery.js';
 import { CLI_SERVER_INSTANCE_HEADER } from '../../../common/server-runtime.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { GarconTestClient } from '../../support/garcon-client.js';
